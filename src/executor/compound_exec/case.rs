@@ -129,7 +129,15 @@ fn case_pattern_raw_has_outside_quotes(raw: &str) -> bool {
 /// the plain cooked path (the lexer's own admission rule for the
 /// marker is likewise `${`-carrying words only).
 fn expand_case_dq_segment(expand_word: &mut impl FnMut(&str) -> String, cooked: &str) -> String {
-    if cooked.contains("${") {
+    // A bare `$*` is the second consumer with the same provenance need
+    // (rubash#4273): unmarked, the walk reads it as the unquoted Posix
+    // interp-888 dispatch and joins with spaces under a null IFS, where
+    // GNU's quoted dispatch (subst.c:3040-3056 string_list_pos_params)
+    // joins with IFS[0] via string_list_dollar_star. A literal `$*`
+    // byte pair in the cooked segment is always an expansion
+    // introducer — cook_double_quoted_segment carries a data `$` as
+    // DATA_DOLLAR — so the byte test is exact.
+    if cooked.contains("${") || cooked.contains("$*") {
         let marked = format!(
             "{}{cooked}",
             crate::executor::markers::STORAGE_WORD_PREFIX_STR

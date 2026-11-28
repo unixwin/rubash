@@ -1024,7 +1024,11 @@ impl Executor {
                     // otherwise. On the assignment-RHS path GNU takes
                     // string_list_dollar_star (subst.c:10612-10660), where a
                     // set-but-empty IFS joins with ifs_firstc == '\0' — no
-                    // separator at all.
+                    // separator at all. A QUOTED `$*` (double quotes or a
+                    // here-document) always takes string_list_dollar_star:
+                    // string_list_pos_params (subst.c:3040-3056) checks the
+                    // quoted context BEFORE the interp-888 dollar_at
+                    // fall-through, which is unquoted-only (rubash#4273).
                     let assign_rhs = self.inside_assignment_rhs.get()
                         || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
                     // expand_no_split_dollar_star (subst.c:237): a no-split
@@ -1033,7 +1037,10 @@ impl Executor {
                     // same concatenating join as the assignment-RHS arm.
                     let no_split =
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
-                    let dollar_star = assign_rhs || no_split;
+                    // The quoted signal is the same one the rest of this
+                    // walk uses (cf. the fragment site's site_quoted).
+                    let quoted_star = in_double || double_quoted || heredoc;
+                    let dollar_star = assign_rhs || no_split || quoted_star;
                     let ifs_value = self.shell_state.env_vars.get("IFS");
                     let ifs_is_null = ifs_value.is_some_and(|ifs| ifs.is_empty());
                     let ifs_first = match ifs_value {
@@ -1087,8 +1094,8 @@ impl Executor {
                         // W_SPLITSPACE (subst.c:10665-10668 → 11535 →
                         // 12103-12107): an unquoted `$*` produced under a
                         // set-null IFS splits the assembled word on " " —
-                        // never on the assignment-RHS or no-split pattern
-                        // path, which take the dollar_star join above.
+                        // never on the assignment-RHS, no-split pattern or
+                        // quoted path, which take the dollar_star join above.
                         if ifs_is_null && !dollar_star {
                             output.push(crate::executor::markers::SPLIT_ON_SPACES_SENTINEL);
                         }

@@ -732,6 +732,11 @@ impl Executor {
                             .array_subscript_range_values(name, 0, None)
                             .unwrap_or_default()
                             .join(&self.ifs_first_char_separator())],
+                        // GNU string_list_dollar_star (subst.c:2902):
+                        // one word, joined with IFS[0].
+                        QuotedPositionalAtSegment::PositionalStar => {
+                            vec![self.positional_params_star_joined()]
+                        }
                         QuotedPositionalAtSegment::BracedAlternate(..) => {
                             let slot = alternate_slot.get();
                             alternate_slot.set(slot + 1);
@@ -1550,6 +1555,14 @@ enum QuotedPositionalAtSegment {
     /// joins the elements with IFS[0] into one word (subst.c
     /// string_list_dollar_star), keeping the same affix rules.
     ArrayStar(String, bool),
+    /// A `"$*"`/`"${*}"` span inside a quoted body: GNU subst.c:3040-3056
+    /// string_list_pos_params dispatches a quoted `*` to
+    /// string_list_dollar_star — the parameters join with IFS[0] (no
+    /// separator for a null IFS) into ONE word, with the same affix
+    /// attachment as the `ArrayStar` join. Only ever produced at a
+    /// quoted site: an unquoted `$*` is the Posix interp-888 word-list
+    /// dispatch and stays with the plain expansion paths (rubash#4273).
+    PositionalStar,
 }
 
 /// `${!name}` where `name` holds `arr[@]`/`arr[*]`: the indirect expansion
@@ -2147,6 +2160,13 @@ fn quoted_body_positional_at_segments(
     env_vars: &std::collections::HashMap<String, String>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
+    // rubash#4273: a quoted `$*` is claimed as a PositionalStar segment
+    // only under a null IFS — the one cell where the plain walk
+    // diverges from GNU (it takes the unquoted interp-888 dispatch and
+    // joins with spaces). Under a non-null or unset IFS the plain
+    // expansion already joins with IFS[0] into the single quoted word,
+    // so the `$*` stays in its literal piece and expands there.
+    let ifs_is_null = env_vars.get("IFS").is_some_and(|ifs| ifs.is_empty());
     let mut segments = Vec::new();
     let mut piece_start = 0usize;
     let mut index = 0usize;
@@ -2165,7 +2185,16 @@ fn quoted_body_positional_at_segments(
                 _ => index += 1,
             },
             '$' if body.get(index + 1) == Some(&'{') => {
-                if body.get(index + 2) == Some(&'@') && body.get(index + 3) == Some(&'}') {
+                if ifs_is_null
+                    && body.get(index + 2) == Some(&'*')
+                    && body.get(index + 3) == Some(&'}')
+                {
+                    push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                    segments.push(QuotedPositionalAtSegment::PositionalStar);
+                    saw_positional_at = true;
+                    index += 4;
+                    piece_start = index;
+                } else if body.get(index + 2) == Some(&'@') && body.get(index + 3) == Some(&'}') {
                     push_body_piece(&mut segments, &body[piece_start..index], true)?;
                     segments.push(QuotedPositionalAtSegment::PositionalAt(true));
                     saw_positional_at = true;
@@ -2326,6 +2355,17 @@ fn quoted_body_positional_at_segments(
             '$' if body.get(index + 1) == Some(&'@') => {
                 push_body_piece(&mut segments, &body[piece_start..index], true)?;
                 segments.push(QuotedPositionalAtSegment::PositionalAt(true));
+                saw_positional_at = true;
+                index += 2;
+                piece_start = index;
+            }
+            // A quoted `$*` is a word-list-source sibling of `$@` for
+            // segment purposes: it terminates the current literal piece
+            // so the expander can splice the dollar_star join between
+            // the affixes (rubash#4273).
+            '$' if ifs_is_null && body.get(index + 1) == Some(&'*') => {
+                push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                segments.push(QuotedPositionalAtSegment::PositionalStar);
                 saw_positional_at = true;
                 index += 2;
                 piece_start = index;
@@ -2594,6 +2634,23 @@ where
                     current_present = true;
                 }
             }
+            QuotedPositionalAtSegment::PositionalStar => {
+                // GNU string_list_dollar_star: a quoted `$*` contributes
+                // exactly ONE word — the parameters joined with IFS[0] —
+                // never a word list. The word is quoted data: its IFS
+                // characters are protected, and it survives empty (zero
+                // parameters join to one empty word, unlike a bare
+                // `"$@"`, which vanishes).
+                saw_positional_at = true;
+                let values = resolve_list(segment);
+                let value = values.into_iter().next().unwrap_or_default();
+                if !value.is_empty() {
+                    saw_non_empty_expansion = true;
+                }
+                current_has_quoted = true;
+                current.push_str(&protect_ifs_field_chars(&value, ifs));
+                current_present = true;
+            }
             QuotedPositionalAtSegment::PositionalAt(quoted)
             | QuotedPositionalAtSegment::ArrayAt(_, quoted)
             | QuotedPositionalAtSegment::ArrayAtSlice(_, quoted)
@@ -2684,7 +2741,9 @@ where
             if word.is_empty() {
                 return if keep_empty { vec![word] } else { Vec::new() };
             }
-            if ifs.is_some_and(|ifs| ifs.is_empty()) {
+            if ifs.is_some_and(|ifs| ifs.is_empty())
+                && !crate::executor::markers::contains_split_on_spaces_sentinel(&word)
+            {
                 return vec![decode_protected_ifs_chars(&word)];
             }
             field_split_values_with_ifs(&word, ifs)
