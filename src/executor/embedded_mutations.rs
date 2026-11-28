@@ -1511,7 +1511,12 @@ impl Executor {
                     // or set-but-null, ifs[0] otherwise. Assignment RHS
                     // takes string_list_dollar_star (subst.c:10612-10660),
                     // where a set-but-empty IFS joins with no separator
-                    // (`IFS='' x=$*` concatenates).
+                    // (`IFS='' x=$*` concatenates). A QUOTED `$*` (double
+                    // quotes or a here-document) always takes
+                    // string_list_dollar_star: string_list_pos_params
+                    // (subst.c:3040-3056) checks the quoted context BEFORE
+                    // the interp-888 dollar_at fall-through, which is
+                    // unquoted-only (rubash#4273).
                     let star_assign_rhs = self.inside_assignment_rhs.get()
                         || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
                     // expand_no_split_dollar_star (subst.c:237,
@@ -1520,7 +1525,14 @@ impl Executor {
                     // assignment-RHS arm (subst.c:3048, 10612-10660).
                     let star_no_split =
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
-                    let dollar_star = star_assign_rhs || star_no_split;
+                    // Same quoted signal as the `@` arm's quoted_at.
+                    let quoted_star = in_double
+                        || matches!(
+                            context,
+                            SubstitutionQuoteContext::DoubleQuoted
+                                | SubstitutionQuoteContext::HereDocument
+                        );
+                    let dollar_star = star_assign_rhs || star_no_split || quoted_star;
                     let star_ifs_value = self.shell_state.env_vars.get("IFS");
                     let ifs_is_null = star_ifs_value.is_some_and(|ifs| ifs.is_empty());
                     let ifs_first = match star_ifs_value {
