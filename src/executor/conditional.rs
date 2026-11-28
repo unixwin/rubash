@@ -640,7 +640,7 @@ impl Executor {
         // their unquoted segments must keep unquoted semantics, which a
         // whole-word marker cannot express.
         let marked_word;
-        let word = if raw_for_arg
+        let (word, marked) = if raw_for_arg
             .as_deref()
             .is_some_and(Self::raw_is_fully_double_quoted)
             && !word.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
@@ -650,9 +650,9 @@ impl Executor {
                 "{}{word}",
                 crate::executor::markers::STORAGE_WORD_PREFIX_STR
             );
-            marked_word.as_str()
+            (marked_word.as_str(), true)
         } else {
-            word
+            (word, false)
         };
         let expanded = if let Some(ref raw_text) = raw_for_arg {
             crate::executor::expand_word::with_pending_diagnostic_raw(raw_text, false, || {
@@ -660,6 +660,22 @@ impl Executor {
             })
         } else {
             self.expand_word_mut(word)
+        };
+        // rubash#4277: the STORAGE route claims the word before
+        // expand_assignment_word, so a fully-quoted assignment-shaped
+        // operand ("k0=v0" -> cooked `k0=\x1cv0`, the lexer's
+        // QUOTED_WORD_VALUE_PREFIX) keeps the \x1c IFS_GLUE in the
+        // comparison value: [[ "k0=v0" =~ ^k0=(v[0-9]+)$ ]] failed to
+        // match and issue2827's flood re-check (`last`) came back "miss"
+        // (CI census). A conditional word is a comparison VALUE with no
+        // field-split consumer downstream, so drop the glue for marked
+        // words (markers::strip_ifs_glue: a bare \x1c is always protocol,
+        // never user data). Unmarked words keep the old path: their glue
+        // was already consumed by expand_assignment_word.
+        let expanded = if marked {
+            crate::executor::markers::strip_ifs_glue(&expanded)
+        } else {
+            expanded
         };
         crate::executor::markers::strip_ansi_c_ifs_guard(
             // E002 is registry-zone: a typed `$'\uE002'` arrives
