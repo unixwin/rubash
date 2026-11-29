@@ -184,3 +184,5 @@ mod issue4189_procsub_redirect_first_regressions;
 mod issue4190_comsub_warning_occurrence_identity_regressions;
 #[path = "issues_3900_4199/issue4193_herestring_comsub_heredoc_warning_regressions.rs"]
 mod issue4193_herestring_comsub_heredoc_warning_regressions;
+#[path = "issues_3900_4199/issue4120_entry_poisoned_cd_chdir_line.rs"]
+mod issue4120_entry_poisoned_cd_chdir_line;

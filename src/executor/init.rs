@@ -1491,8 +1491,16 @@ impl Executor {
                 // respawn-hot path.
                 cwd_anchor: std::cell::RefCell::new(birth_anchor),
                 // variables.c:907 set_pwd via initialize_fresh_shell_env_vars
-                // above: the adopted-or-physical logical cwd.
-                logical_cwd: Some(startup_logical_cwd),
+                // above: the adopted-or-physical logical cwd. An empty
+                // startup value is the failed-birth-capture state: GNU
+                // set_pwd leaves the_current_working_directory NULL
+                // there, and the session store's None is that NULL — a
+                // Some("") would read as a live base, so the cd entry
+                // re-derivation (the `chdir:` line, rubash#4120) never
+                // fired for a shell born in a deleted cwd, though the
+                // mid-session resetpwd poison (also None) fired it.
+                logical_cwd: (!startup_logical_cwd.is_empty())
+                    .then_some(startup_logical_cwd),
                 array_compact_budget: HashMap::new(),
                 // rubash#2130: born unshaped — the ambient carriers
                 // were stripped from the import above (#2259), and
