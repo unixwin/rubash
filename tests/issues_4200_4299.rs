@@ -14,3 +14,5 @@ mod issue4266_loop_head_this_command_name;
 mod issue4272_compgen_globpat_literal_and_noglob;
 #[path = "issues_4200_4299/issue4273_ifs_null_quoted_dollar_star.rs"]
 mod issue4273_ifs_null_quoted_dollar_star;
+#[path = "issues_4200_4299/issue4274_concurrent_anchor_moves.rs"]
+mod issue4274_concurrent_anchor_moves;
