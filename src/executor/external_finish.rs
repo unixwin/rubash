@@ -759,8 +759,12 @@ impl Executor {
             }
             // variables.c:907 set_pwd: the fresh child's logical cwd
             // is the adoption the initializer just performed against
-            // its inherited $PWD (rubash#2799).
-            self.shell_state.logical_cwd = Some(child_logical_cwd);
+            // its inherited $PWD (rubash#2799). An empty adoption is
+            // the failed-capture state, stored as None — the NULL
+            // the_current_working_directory (rubash#4120, same rule
+            // as the Executor::new seed).
+            self.shell_state.logical_cwd =
+                (!child_logical_cwd.is_empty()).then_some(child_logical_cwd);
             // rubash#3108: same provenance rule as Executor::new —
             // the child table was just re-seeded by
             // initialize_fresh_shell_env_vars, so bind exported from
