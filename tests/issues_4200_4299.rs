@@ -4,6 +4,8 @@ mod common;
 mod issue4247_fc_sole_current_entry;
 #[path = "issues_4200_4299/issue4248_compound_ansic_operator_rhs.rs"]
 mod issue4248_compound_ansic_operator_rhs;
+#[path = "issues_4200_4299/issue4254_arith_error_follows_function_stderr_redirect.rs"]
+mod issue4254_arith_error_follows_function_stderr_redirect;
 #[path = "issues_4200_4299/issue4255_procsub_broken_pipe_write_error.rs"]
 mod issue4255_procsub_broken_pipe_write_error;
 #[path = "issues_4200_4299/issue4266_loop_head_this_command_name.rs"]
