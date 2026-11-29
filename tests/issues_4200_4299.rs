@@ -12,3 +12,5 @@ mod issue4266_loop_head_this_command_name;
 mod issue4272_compgen_globpat_literal_and_noglob;
 #[path = "issues_4200_4299/issue4273_ifs_null_quoted_dollar_star.rs"]
 mod issue4273_ifs_null_quoted_dollar_star;
+#[path = "issues_4200_4299/issue4227_case_syntax_error_token.rs"]
+mod issue4227_case_syntax_error_token;
