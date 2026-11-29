@@ -1825,7 +1825,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         }
         if let Some(globpat) = cs.globpat.as_deref() {
             if let crate::executor::glob::PathnameExpansion::Matches(matches) =
-                crate::executor::glob::pathname_expand_word(
+                crate::executor::glob::compgen_globpat_expand_word(
                     globpat,
                     env_vars,
                     &crate::executor::glob::env_cwd_path(env_vars),
@@ -2183,7 +2183,7 @@ where
 
     if let Some(glob_pattern) = parsed.globpat.as_deref() {
         if let crate::executor::glob::PathnameExpansion::Matches(matches) =
-            crate::executor::glob::pathname_expand_word(
+            crate::executor::glob::compgen_globpat_expand_word(
                 glob_pattern,
                 env_vars,
                 &crate::executor::glob::env_cwd_path(env_vars),
