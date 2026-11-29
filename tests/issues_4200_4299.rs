@@ -8,5 +8,7 @@ mod issue4248_compound_ansic_operator_rhs;
 mod issue4255_procsub_broken_pipe_write_error;
 #[path = "issues_4200_4299/issue4266_loop_head_this_command_name.rs"]
 mod issue4266_loop_head_this_command_name;
+#[path = "issues_4200_4299/issue4272_compgen_globpat_literal_and_noglob.rs"]
+mod issue4272_compgen_globpat_literal_and_noglob;
 #[path = "issues_4200_4299/issue4273_ifs_null_quoted_dollar_star.rs"]
 mod issue4273_ifs_null_quoted_dollar_star;

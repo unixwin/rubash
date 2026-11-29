@@ -176,7 +176,38 @@ pub(crate) fn pathname_expand_word(
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
 ) -> PathnameExpansion {
-    if word.is_empty() {
+    pathname_expand_word_gated(word, env_vars, cwd, false)
+}
+
+/// The `compgen -G` / compspec globpat entry (pcomplete.c
+/// gen_globpat_matches, shared by the compgen builtin and completion
+/// attempts): GNU hands the pattern straight to glob_filename, so the
+/// subst.c word-expansion admission gates in pathname_expand_word do
+/// NOT apply (rubash#4272). `set -f` (noglob) is a glob_expand_word_list
+/// check, not a glob.c one \u2014 an explicit -G request globs under noglob
+/// too. A pattern without unquoted metacharacters still runs the
+/// machinery: glob_vector's stat fast path (glob.c:695-752) returns its
+/// dequoted text when the named file exists, glob_filename's
+/// only_filename branch returns a trailing-slash word verbatim, and an
+/// empty pattern yields glob_vector's one empty name (glob.c:669-691).
+/// nullglob/failglob remain word-list policies \u2014 glob_filename knows
+/// neither, and both compgen call sites consume only Matches, so the
+/// Fail/NoMatch distinction never surfaces there.
+pub(crate) fn compgen_globpat_expand_word(
+    word: &str,
+    env_vars: &std::collections::HashMap<String, String>,
+    cwd: &Path,
+) -> PathnameExpansion {
+    pathname_expand_word_gated(word, env_vars, cwd, true)
+}
+
+fn pathname_expand_word_gated(
+    word: &str,
+    env_vars: &std::collections::HashMap<String, String>,
+    cwd: &Path,
+    for_compgen: bool,
+) -> PathnameExpansion {
+    if word.is_empty() && !for_compgen {
         return PathnameExpansion::NoMatch;
     }
     // The pattern's literal segments are filename text: fold a
@@ -194,13 +225,17 @@ pub(crate) fn pathname_expand_word(
     // failglob only matter for real patterns), so skip the seven option
     // lookups + the quote-aware scan. A present byte runs the full
     // pipeline unchanged.
-    if !word
-        .bytes()
-        .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'(' | b'+' | b'@' | b'!'))
+    // The compgen entry skips this admission and the noglob gate below:
+    // a pattern-free word is precisely what glob_filename's stat fast
+    // path exists for, so it must reach the machinery (rubash#4272).
+    if !for_compgen
+        && !word
+            .bytes()
+            .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'(' | b'+' | b'@' | b'!'))
     {
         return PathnameExpansion::NoMatch;
     }
-    if crate::builtins::set::shell_option_enabled(env_vars, "noglob") {
+    if !for_compgen && crate::builtins::set::shell_option_enabled(env_vars, "noglob") {
         return PathnameExpansion::NoMatch;
     }
 
@@ -215,8 +250,12 @@ pub(crate) fn pathname_expand_word(
     // Shell-side pattern check (pathexp.c unquoted_glob_pattern_p): a word
     // whose only bracket-like text is invalid (an unquoted `/` inside a
     // bracket, an unclosed bracket) is a literal word, not a pattern, so
-    // nullglob must not swallow it (glob7.tests).
-    if !unquoted_glob_pattern_p(word, extglob) {
+    // nullglob must not swallow it (glob7.tests). The compgen entry skips
+    // this whole-word check too: glob.c admits per component
+    // (glob_pattern_p inside glob_vector / glob_filename), where such
+    // text falls to the stat fast path and returns only when the literal
+    // file exists \u2014 glob.c's own outcome for it (rubash#4272).
+    if !for_compgen && !unquoted_glob_pattern_p(word, extglob) {
         return PathnameExpansion::NoMatch;
     }
 
