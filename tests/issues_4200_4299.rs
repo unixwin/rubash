@@ -1,5 +1,7 @@
 mod common;
 
+#[path = "issues_4200_4299/issue4227_case_syntax_error_token.rs"]
+mod issue4227_case_syntax_error_token;
 #[path = "issues_4200_4299/issue4247_fc_sole_current_entry.rs"]
 mod issue4247_fc_sole_current_entry;
 #[path = "issues_4200_4299/issue4248_compound_ansic_operator_rhs.rs"]
