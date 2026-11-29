@@ -57,7 +57,10 @@ fn sq_dq_sq_element_is_one_word() {
 
 #[test]
 fn dq_sq_dq_element_is_one_word() {
-    assert_script("f=(\"a\"'b'\"c\")\nprintf '<%s>\\n' \"${f[0]}\"\n", "<abc>\n");
+    assert_script(
+        "f=(\"a\"'b'\"c\")\nprintf '<%s>\\n' \"${f[0]}\"\n",
+        "<abc>\n",
+    );
 }
 
 #[test]
@@ -85,17 +88,26 @@ fn unclosed_quote_at_eof_reports_like_gnu() {
 
 #[test]
 fn ansic_tab_after_single_quoted_segment_keeps_tab() {
-    assert_script("f=('a'$'x\\ty')\nprintf '<%s>\\n' \"${f[0]}\"\n", "<ax\ty>\n");
+    assert_script(
+        "f=('a'$'x\\ty')\nprintf '<%s>\\n' \"${f[0]}\"\n",
+        "<ax\ty>\n",
+    );
 }
 
 #[test]
 fn ansic_tab_before_double_quoted_segment_keeps_tab() {
-    assert_script("f=($'x\\ty'\"z\")\nprintf '<%s>\\n' \"${f[0]}\"\n", "<x\tyz>\n");
+    assert_script(
+        "f=($'x\\ty'\"z\")\nprintf '<%s>\\n' \"${f[0]}\"\n",
+        "<x\tyz>\n",
+    );
 }
 
 #[test]
 fn ansic_newline_in_mixed_element_keeps_newline() {
-    assert_script("f=($'a\\nb'\"c\")\nprintf '<%s>\\n' \"${f[0]}\"\n", "<a\nbc>\n");
+    assert_script(
+        "f=($'a\\nb'\"c\")\nprintf '<%s>\\n' \"${f[0]}\"\n",
+        "<a\nbc>\n",
+    );
 }
 
 #[test]
@@ -112,7 +124,10 @@ fn ansic_segment_between_other_segments_keeps_tab() {
         "f=('a'$'x\\ty'$'z')\nprintf '<%s>\\n' \"${f[0]}\"\n",
         "<ax\tyz>\n",
     );
-    assert_script("f=($'x\\ty''a')\nprintf '<%s>\\n' \"${f[0]}\"\n", "<x\tya>\n");
+    assert_script(
+        "f=($'x\\ty''a')\nprintf '<%s>\\n' \"${f[0]}\"\n",
+        "<x\tya>\n",
+    );
 }
 
 #[test]
