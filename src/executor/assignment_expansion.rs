@@ -4538,6 +4538,22 @@ pub(in crate::executor) fn split_requoted_hoisted_compound_word(
                     push_span_char(&mut current, tagged);
                 }
             }
+            crate::executor::markers::ANSI_C_IFS_GUARD => {
+                // A decoded $'...' blank (lexer/quotes.rs
+                // escape_decoded_ansi_c_quotes): the guard makes the byte
+                // after it quoted data: GNU parse.y:5564-5571 hands the
+                // decoded span back wrapped by sh_single_quote, so the
+                // byte can never field-split. The walker's re-wrap is raw
+                // '...' text, which this splitter does not track as a
+                // span, so without this arm the guarded byte fell to the
+                // bare-IFS arm and split the element (rubash#4200:
+                // `f=('a'$'x\ty')` stored `ax y`). Glue the pair into
+                // the field; the storage unquote strips the guard.
+                current.push(ch);
+                if let Some(guarded) = chars.next() {
+                    current.push(guarded);
+                }
+            }
             ch if !in_span && ifs.is_some_and(|ifs| ifs.contains(ch)) => {
                 if !current.is_empty() {
                     fields.push(std::mem::take(&mut current));
