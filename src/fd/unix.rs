@@ -470,6 +470,18 @@ pub fn move_to_high_fd(fd: HANDLE) -> HANDLE {
     if fd < 0 {
         return fd;
     }
+    // rubash#4274: the probe-then-dup2 scan below is not atomic.
+    // Concurrent movers (cwd-anchor installs on the execute path,
+    // capture pipes, the signal relay pipe) all scan down from the
+    // same ceiling and probe the same first free slot; the second
+    // dup2 then closes the first mover's descriptor at that slot,
+    // leaving two owners for one fd -- the later close hits EBADF
+    // and std's IO Safety check aborts the process. GNU is
+    // single-threaded and needs no lock here; serialize the whole
+    // scan+dup2+close. The landing band, the cloexec re-arm, and
+    // the failure fallbacks are unchanged.
+    static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ceiling = high_fd_ceiling();
     for target in (4..ceiling).rev() {
         // F_GETFD < 0 means the slot is free (EBADF) — the same probe
