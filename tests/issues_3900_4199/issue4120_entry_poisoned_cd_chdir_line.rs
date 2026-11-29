@@ -108,10 +108,7 @@ fn issue4120_entry_poisoned_cd_dot_emits_chdir_line() {
     let (stdout, stderr, code) = run_entry_poisoned(&tree, "cd .\necho \"rc=$?\"\n");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "rc=0\n");
-    assert_eq!(
-        stderr,
-        format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}")
-    );
+    assert_eq!(stderr, format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}"));
 }
 
 #[test]
@@ -122,10 +119,7 @@ fn issue4120_entry_poisoned_cd_dot_twice_emits_chdir_line_once() {
     let (stdout, stderr, code) = run_entry_poisoned(&tree, "cd .\ncd .\necho \"rc=$?\"\n");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "rc=0\n");
-    assert_eq!(
-        stderr,
-        format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}")
-    );
+    assert_eq!(stderr, format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}"));
 }
 
 #[test]
@@ -134,10 +128,7 @@ fn issue4120_entry_poisoned_cd_dotdot_emits_chdir_line() {
     let (stdout, stderr, code) = run_entry_poisoned(&tree, "cd ..\necho \"rc=$?\"\n");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "rc=0\n");
-    assert_eq!(
-        stderr,
-        format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}")
-    );
+    assert_eq!(stderr, format!("{SHELL_INIT_DIAGNOSTIC}{CHDIR_DIAGNOSTIC}"));
 }
 
 #[test]

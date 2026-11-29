@@ -1499,8 +1499,7 @@ impl Executor {
                 // re-derivation (the `chdir:` line, rubash#4120) never
                 // fired for a shell born in a deleted cwd, though the
                 // mid-session resetpwd poison (also None) fired it.
-                logical_cwd: (!startup_logical_cwd.is_empty())
-                    .then_some(startup_logical_cwd),
+                logical_cwd: (!startup_logical_cwd.is_empty()).then_some(startup_logical_cwd),
                 array_compact_budget: HashMap::new(),
                 // rubash#2130: born unshaped — the ambient carriers
                 // were stripped from the import above (#2259), and
