@@ -1937,7 +1937,7 @@ impl Executor {
                 // (print_fg_signal_notice_now / the at_line reports);
                 // this formatter only renders the swapped-in line.
                 out.push_str(&self.diagnostic_prefix());
-                out.push_str(&format!("{pid:>5} {description}"));
+                out.push_str(&format!("{pid} {description}"));
                 out.push_str(&" ".repeat(padding));
                 out.push_str(&command);
                 out.push('\n');
