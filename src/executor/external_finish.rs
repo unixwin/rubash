@@ -104,6 +104,13 @@ impl Executor {
         }
         if let Some(redirect) = &cmd.redirect_out {
             let target = self.expand_redirect_target(redirect);
+            // rubash#4301: same injected-redirect discipline as the
+            // append arm below — an injected group redirect already
+            // realized by the live fd-1 File binding writes through
+            // the shared description, never a fresh open.
+            if self.injected_redirect_fd_is_bound(redirect, 1) {
+                return self.write_default_stdout(output);
+            }
             if crate::executor::execution_misc::is_closed_redirect_target(&target) {
                 return Err(cat_closed_stdout_error());
             }
@@ -151,6 +158,22 @@ impl Executor {
             crate::fd::write_file_all(&file, output)?;
         } else if let Some(redirect) = &cmd.append {
             let target = self.expand_redirect_target(redirect);
+            // rubash#4301: an injected group redirect
+            // (GROUP_REDIRECT_INJECTED_MARK) is already realized by the
+            // live fd-1 File binding — the enclosing compound opened the
+            // target once and bound fd 1 to it
+            // (open_compound_output_redirects). Re-opening it here (the
+            // parked mirror or a fresh append open) writes through a
+            // second open file description whose offset does not track
+            // the bound one, so the body's later writes through the
+            // bound handle overwrite the cat bytes — the same class the
+            // builtin ordered walk already skips via
+            // injected_redirect_fd_is_bound (niubash#532). Route through
+            // the live fd 1 instead; an `exec > f` rebind inside the
+            // body is honored the same way (the bound description is f).
+            if self.injected_redirect_fd_is_bound(redirect, 1) {
+                return self.write_default_stdout(output);
+            }
             // rubash#2329: append twin of the positional arm above.
             if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
                 cmd,
@@ -217,6 +240,15 @@ impl Executor {
             ),
             (None, None) => return Ok(None),
         };
+        // rubash#4301: an injected group redirect already realized by
+        // the live fd-1 File binding must not open a second description
+        // for the chunked copy — return None so chunks flow through
+        // write_cat_output, which routes them through the live fd 1.
+        if let Some(redirect) = redirect {
+            if self.injected_redirect_fd_is_bound(redirect, 1) {
+                return Ok(None);
+            }
+        }
         if crate::executor::execution_misc::is_closed_redirect_target(&target) {
             return Err(cat_closed_stdout_error());
         }
