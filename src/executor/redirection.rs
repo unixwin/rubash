@@ -189,6 +189,19 @@ pub(in crate::executor) enum RedirectRejection {
     /// script keeps running). The diagnostic is already reported and the
     /// status already set when the walker returns this.
     FatalNounset,
+    /// An arithmetic error inside a redirect target word, non-fatal class
+    /// (plain evalerror): GNU evalerror jumps DISCARD — the current
+    /// command's list is abandoned with status 1 and the script
+    /// continues at the next line (the -c string ends instead, per the
+    /// run_one_command DISCARD catch). The diagnostic is already
+    /// printed at expansion time.
+    ArithDiscard,
+    /// The fatal class of the same error (nounset, or POSIX-mode
+    /// non-interactive): GNU subst.c:4296 exp_jump_to_top_level
+    /// (FORCE_EOF) — the non-interactive shell ends with the mode's
+    /// fatal status. In interactive mode the same error is a DISCARD,
+    /// never this variant.
+    ArithFatal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -488,6 +501,61 @@ impl Executor {
         Ok(None)
     }
 
+    /// rubash#4300: the verdict of an arithmetic error latched while
+    /// expanding `redirect`'s target word — the arithmetic diagnostic
+    /// is already printed through the fd-2 dispatch at expansion time
+    /// (write_diagnostic_fd2), so the caller must not classify the
+    /// failed word a second time: GNU redir.c stops after the
+    /// expansion error. The verdict is the same one the argument
+    /// position raises through abort_on_expansion_errors — a DISCARD
+    /// for the plain evalerror class, a FORCE_EOF for the fatal
+    /// class (nounset, or POSIX-mode non-interactive; in interactive
+    /// mode the same error is a DISCARD, never fatal). The entry's
+    /// verdict is recorded in the per-command memo so a later site
+    /// for the SAME entry (the restricted diagnostic, the exec fd-var
+    /// re-apply, the gate itself) still sees it after the first site
+    /// consumed the latch; a command substitution's own arithmetic
+    /// failure never reaches this latch (the comsub boundary
+    /// snapshots and restores ShellState), so its empty result still
+    /// reports `ambiguous redirect` exactly like GNU. The latch is
+    /// consumed here in every class (the #3287 discipline — the site
+    /// that owns the error clears it, so the latch cannot leak into
+    /// the next command and discard it); the gate raises the recorded
+    /// verdict, so nothing downstream needs the latch standing. The
+    /// evalerror exemptions are armed either way (rubash#439 no ERR
+    /// trap, rubash#1518 no errexit promotion), so the failed
+    /// command reads as an arithmetic evalerror rather than a plain
+    /// redirect failure. Returns the verdict when an arithmetic error
+    /// is pending for this entry, None otherwise.
+    pub(in crate::executor) fn redirect_target_arithmetic_error(
+        &mut self,
+        redirect: &Redirect,
+    ) -> Option<RedirectRejection> {
+        let key = Self::redirect_target_memo_key(redirect);
+        if self.shell_state.arithmetic_expansion_error.get() {
+            let fatal = !self.invocation_interactive()
+                && (self.shell_state.arithmetic_nounset_error.get() || self.posix_mode_enabled());
+            let verdict = if fatal {
+                RedirectRejection::ArithFatal
+            } else {
+                RedirectRejection::ArithDiscard
+            };
+            self.redirect_target_arith_error
+                .borrow_mut()
+                .insert(key, verdict);
+            // rubash#439: an expansion error, not a failed command.
+            self.command_expansion_failed.set(true);
+            // rubash#1518: the arithmetic evalerror class — the
+            // reader's errexit promotion skips it.
+            self.evalerror_arith_pending.set(true);
+            self.shell_state.arithmetic_expansion_error.set(false);
+            self.shell_state.arithmetic_fatal_error.set(false);
+            self.shell_state.arithmetic_nonfatal_error.set(false);
+            return Some(verdict);
+        }
+        self.redirect_target_arith_error.borrow().get(&key).copied()
+    }
+
     /// GNU redir.c:911-919 for ONE restricted-write entry: ambiguity
     /// resolves BEFORE the restricted refusal — redirection_expand yields
     /// zero fields without an anchored quoted span, or more than one
@@ -502,6 +570,13 @@ impl Executor {
     ) -> Result<Vec<u8>, ExecuteError> {
         let var_name = redirect.fd_var.as_deref().unwrap_or_default();
         let target = self.expand_redirect_target(redirect);
+        // rubash#4300: an arithmetic error inside this word was already
+        // reported at expansion time; GNU redir.c:911-919 never runs the
+        // ambiguity classification on it. No diagnostic to return (the
+        // caller still refuses the entry with status 1).
+        if self.redirect_target_arithmetic_error(redirect).is_some() {
+            return Ok(Vec::new());
+        }
         let raw_word = redirect
             .target_metadata
             .raw
@@ -1180,6 +1255,16 @@ impl Executor {
             // simple command's redirect list, so it owns the abort.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4300: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the ambiguity
+            // classification below, and the failure is the current
+            // command's only (rc=1, the script continues).
+            if let Some(verdict) = self.redirect_target_arithmetic_error(redirect) {
+                self.exit_code = 1;
+                return Ok(Some(verdict));
             }
             let raw_word = redirect
                 .target_metadata

@@ -29,3 +29,6 @@ pub mod issue4285_if_body_stray_close_paren;
 
 #[path = "issues_4200_4299/issue4296_procsub_finish_detached.rs"]
 mod issue4296_procsub_finish_detached;
+
+#[path = "issues_4200_4299/issue4300_redirect_target_arith_error.rs"]
+pub mod issue4300_redirect_target_arith_error;
