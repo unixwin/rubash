@@ -95,7 +95,7 @@ pub(super) fn parse_if_command_standalone(
         },
         current_cmd: CommandNode::new(),
         in_subshell: false,
-        stray_close_is_error: false,
+        stray_close_is_error: true,
         section_stop: SectionStop::None,
         section_stack: Vec::new(),
         section_token_start: 0,

@@ -634,7 +634,6 @@ pub(super) fn run_inline_section(
 
     state.pending_comsub = 0;
     state.in_subshell = false;
-    state.stray_close_is_error = false;
     state.section_stop = stop;
 
     // rubash#2682: park the caller's completed/in-progress commands as
@@ -732,6 +731,37 @@ pub(super) fn compound_body_parse_error(cmd: &CommandNode) -> Option<&CommandNod
     if let Some(case_cmd) = &cmd.case_command {
         for clause in &case_cmd.clauses {
             for body in &clause.body {
+                if let Some(error) = compound_body_parse_error(body) {
+                    return Some(error);
+                }
+            }
+        }
+    }
+    if let Some(if_cmd) = &cmd.if_command {
+        for body in &if_cmd.condition {
+            if let Some(error) = compound_body_parse_error(body) {
+                return Some(error);
+            }
+        }
+        for body in &if_cmd.then_body {
+            if let Some(error) = compound_body_parse_error(body) {
+                return Some(error);
+            }
+        }
+        for branch in &if_cmd.elif_branches {
+            for body in &branch.condition {
+                if let Some(error) = compound_body_parse_error(body) {
+                    return Some(error);
+                }
+            }
+            for body in &branch.body {
+                if let Some(error) = compound_body_parse_error(body) {
+                    return Some(error);
+                }
+            }
+        }
+        if let Some(else_body) = &if_cmd.else_body {
+            for body in else_body {
                 if let Some(error) = compound_body_parse_error(body) {
                     return Some(error);
                 }
