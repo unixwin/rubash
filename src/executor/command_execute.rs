@@ -109,6 +109,7 @@ impl Executor {
         // re-executed node (loop body, function body) expands fresh.
         self.redirect_target_memo.borrow_mut().clear();
         self.redirect_target_single_glob_match.borrow_mut().clear();
+        self.redirect_target_arith_error.borrow_mut().clear();
         self.redirect_target_transport_spellings
             .borrow_mut()
             .clear();

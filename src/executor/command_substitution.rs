@@ -2495,6 +2495,7 @@ impl Executor {
             alias_introduced_words: Cell::new(0),
             redirect_target_memo: RefCell::new(HashMap::new()),
             redirect_target_single_glob_match: RefCell::new(std::collections::HashSet::new()),
+            redirect_target_arith_error: RefCell::new(std::collections::HashMap::new()),
             redirect_target_transport_spellings: RefCell::new(HashMap::new()),
             redirect_target_node_spellings: RefCell::new(HashMap::new()),
             assignment_expansion_memo: RefCell::new(HashMap::new()),

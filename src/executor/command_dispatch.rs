@@ -655,6 +655,28 @@ impl Executor {
         // already rendered the diagnostic and set status 1; the
         // FatalNounset rejection keeps its own adjudication above and
         // is not this class.
+        // rubash#4300: the arithmetic-error verdicts the gate recorded
+        // convert here, after the rejected-command fd-var undo above
+        // has run for disk targets: the non-fatal class is GNU
+        // evalerror's DISCARD (the current command's list is
+        // abandoned with status 1 — the same verdict the argument
+        // position raises through abort_on_expansion_errors), the
+        // fatal class is FORCE_EOF (the non-interactive shell ends
+        // with the mode's fatal status). A pipeline stage never
+        // reaches this conversion — its rejection is contained there
+        // by design.
+        if matches!(
+            redirect_rejection,
+            Some(super::redirection::RedirectRejection::ArithDiscard)
+        ) {
+            return Err(ExecuteError::ExpansionFailure(1));
+        }
+        if matches!(
+            redirect_rejection,
+            Some(super::redirection::RedirectRejection::ArithFatal)
+        ) {
+            return Err(ExecuteError::ExitCode(self.expansion_fatal_status()));
+        }
         if redirect_rejected
             && matches!(
                 redirect_rejection,

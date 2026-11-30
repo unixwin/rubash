@@ -2344,6 +2344,19 @@ pub struct Executor {
     /// branches, failglob pattern) leaves the gate's existing behavior
     /// untouched, so an unquoted `$var` that word-splits stays ambiguous.
     redirect_target_single_glob_match: RefCell<HashSet<String>>,
+    /// rubash#4300: the redirect nodes (same key as
+    /// redirect_target_memo) whose target expansion failed with an
+    /// arithmetic error — the diagnostic is already printed through
+    /// the fd-2 dispatch at expansion time, so the ambiguity gates
+    /// and the fd-var applier must not classify the failed word a
+    /// second time (GNU redir.c stops after the expansion error).
+    /// Recorded when the error is first observed and consulted by
+    /// a later site for the SAME entry (the restricted diagnostic,
+    /// the exec fd-var re-apply) after the first site consumed the
+    /// latch. Cleared at each execute_command entry like
+    /// redirect_target_memo.
+    redirect_target_arith_error:
+        RefCell<std::collections::HashMap<String, crate::executor::redirection::RedirectRejection>>,
     /// The transport fact the folded target string cannot carry: keys
     /// are folded redirect-target strings whose literal expansion
     /// carried raw-byte transport (a stored E000 pair or E400 escape).

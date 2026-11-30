@@ -10826,6 +10826,14 @@ impl Executor {
             return Ok(false);
         };
         let target = self.expand_redirect_target(redirect);
+        // rubash#4300: an arithmetic error inside this word was already
+        // reported at expansion time; GNU redir.c stops the walk at
+        // the first error — never open the failed (empty) target and
+        // never report it a second time. Skip the entry; the gate
+        // rejects the command on the recorded verdict.
+        if self.redirect_target_arithmetic_error(redirect).is_some() {
+            return Ok(true);
+        }
         let is_close = matches!(
             redirect.kind,
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput

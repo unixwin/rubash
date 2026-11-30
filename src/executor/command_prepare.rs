@@ -1095,6 +1095,14 @@ impl Executor {
             if rejection == super::redirection::RedirectRejection::FatalNounset {
                 self.finish_heredoc_expansion_error(cmd, Self::FATAL_PARAMETER_EXPANSION_STATUS)?;
             }
+            // rubash#4300: the arithmetic-error verdicts convert like
+            // the simple command's own gate conversion above.
+            if rejection == super::redirection::RedirectRejection::ArithDiscard {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
+            if rejection == super::redirection::RedirectRejection::ArithFatal {
+                return Err(ExecuteError::ExitCode(self.expansion_fatal_status()));
+            }
             return Ok(());
         }
         // GNU execute_cmd.c execute_null_command (4203-4278): a wordless
@@ -5166,6 +5174,29 @@ impl Executor {
             // dup fd, ambiguous redirect) keep the plain skip path —
             // running the classifier for them would kill the script where
             // GNU continues (issue518 dup_empty_quoted_word regression).
+            // rubash#4300: the arithmetic-error verdicts convert here
+            // with the same cleanup the FatalNounset arm runs below —
+            // the redirect error is the CALLER's expansion error, so a
+            // DISCARD abandons the caller's list and a fatal verdict
+            // ends the non-interactive shell, exactly like the simple
+            // command's own gate conversion.
+            if matches!(
+                rejection,
+                super::redirection::RedirectRejection::ArithDiscard
+                    | super::redirection::RedirectRejection::ArithFatal
+            ) {
+                let arith_error = if rejection == super::redirection::RedirectRejection::ArithFatal
+                {
+                    ExecuteError::ExitCode(self.expansion_fatal_status())
+                } else {
+                    ExecuteError::ExpansionFailure(1)
+                };
+                self.restore_temporary_assignments(temporary_assignments);
+                let _ = self.finish_process_substitutions(process_substitution_files);
+                let _ = self
+                    .finish_assignment_output_process_substitutions_for_command(&materialized_cmd);
+                return Some(Err(arith_error));
+            }
             let heredoc_result = if rejection == super::redirection::RedirectRejection::FatalNounset
             {
                 Some(self.finish_heredoc_expansion_error(
