@@ -70,7 +70,7 @@ impl Executor {
                         let _ = writeln!(
                             &mut line,
                             "{}{}",
-                            self.diagnostic_prefix(),
+                            self.error_prefix(),
                             crate::posix_errors::message(&error)
                         );
                         // GNU redir.c:135 redirection_error via do_redirections
@@ -2324,7 +2324,7 @@ impl Executor {
                     let _ = writeln!(
                         &mut stderr,
                         "{}{fd}: Bad file descriptor",
-                        self.diagnostic_prefix()
+                        self.error_prefix()
                     );
                     return self.finish_read_error(cmd, &stderr, 1);
                 }

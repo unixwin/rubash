@@ -100,10 +100,95 @@ fn redirect_open_failure_gates_line_segment() {
     let (status, _, stderr) = run_script(&script);
     assert_eq!(status, 1);
     let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
     assert_eq!(
         stderr,
         format!("{name}:2: /nonexistent_dir_xyz/f: No such file or directory\n")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn coproc_nounset_redirect_word_gates_line_segment() {
+    let dir = scratch_dir("coproc-nounset");
+    let script = script_with(
+        &dir,
+        "d9.sh",
+        "shopt -s gnu_errfmt\nset -u\ncoproc C1 { echo hi; } > $UNBOUND_VAR_XYZ\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 0);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}:3: UNBOUND_VAR_XYZ: unbound variable\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_input_open_failure_gates_line_segment() {
+    let dir = scratch_dir("read-redir");
+    let script = script_with(
+        &dir,
+        "d5.sh",
+        "shopt -s gnu_errfmt\nread x < /nonexistent_dir_xyz/f\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 1);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}:2: /nonexistent_dir_xyz/f: No such file or directory\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn compound_dup_bad_fd_gates_line_segment_at_closing_line() {
+    let dir = scratch_dir("compound-dup");
+    let script = script_with(&dir, "d6.sh", "shopt -s gnu_errfmt\n{\n  echo hi\n} >&9\n");
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 1);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(stderr, format!("{name}:4: 9: Bad file descriptor\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn buffered_builtin_input_redirect_failure_gates_line_segment() {
+    let dir = scratch_dir("buffered-input-redir");
+    let script = script_with(&dir, "d7.sh", "shopt -s gnu_errfmt\necho hi < /dev/fd/99\n");
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 1);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}:2: /dev/fd/99: No such file or directory\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn redirect_failure_routes_through_prior_stderr_redirect() {
+    let dir = scratch_dir("routed-redir");
+    let script = script_with(
+        &dir,
+        "d8.sh",
+        "shopt -s gnu_errfmt\necho hi 2>/dev/null > /nonexistent_dir_xyz/f\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 1);
+    assert_eq!(stdout, "");
+    assert_eq!(stderr, "");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

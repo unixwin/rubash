@@ -2849,7 +2849,7 @@ impl Executor {
         let fail = |file_word: &str, error: std::io::Error| -> String {
             let payload =
                 crate::posix_errors::message(&crate::posix_errors::path_error(file_word, error));
-            let diagnostic = format!("{}{}\n", self.diagnostic_prefix(), payload);
+            let diagnostic = format!("{}{}\n", self.error_prefix(), payload);
             self.write_diagnostic_fd2(diagnostic.as_bytes());
             self.last_command_substitution_status.set(Some(1));
             String::new()

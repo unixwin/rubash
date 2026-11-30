@@ -142,7 +142,7 @@ impl Executor {
                     let rendered = writeln!(
                         &mut message,
                         "{}{}",
-                        self.diagnostic_prefix(),
+                        self.compound_redirect_error_prefix(command),
                         crate::posix_errors::message(io_error)
                     );
                     if rendered.is_ok() {

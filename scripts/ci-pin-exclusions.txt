@@ -49,7 +49,6 @@ issue2777_stopped_job_state_regressions pins-first, fix pending (rubash#2777 OPE
 
 # First-census triage (87 stems, 283 tests) + run-2 flake (1 stem, 2 tests); see header.
 issue1025_1026_1068_1103_1359_redirect_fd_regressions PRODUCT/TIMING: #1967 CLOSED; 2 tests fail; dev/tcp cells get 0 connections delivered on plain `>` redirect; needs serial re-run (product vs timing)
-issue1038_gnu_errfmt_prefix PRODUCT: #1038 CLOSED; 1 test fails; redirect-open-failure diagnostic prefix wording; fix 6c6d523f landed; stale pin vs regression
 issue1046_groups_variable_regressions ENV: #1046 CLOSED; 1 test fails; runner group set differs from expectation (GROUPS=(1000)); environment (runner group set)
 issue1100_printf_option_parsing PRODUCT: #1100 CLOSED; 5 tests fail; printf option-parsing diagnostics; fix 63172b5e landed; stale pin vs regression
 issue1175_exec_image_regressions PRODUCT: #1175 CLOSED; 2 tests fail; exec image/pid; pin-only last touch ee83063d; product divergence
