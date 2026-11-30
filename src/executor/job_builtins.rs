@@ -1620,6 +1620,23 @@ impl Executor {
         self.emit_signal_notices(notices)
     }
 
+    /// Reader-boundary variant (rubash#4288): a notice printed at the
+    /// reader pull retires its job outright. GNU's pull-driven
+    /// notify_and_cleanup (parse.y shell_getc) deletes the row in the
+    /// same pass, so a `wait %N` in the list being read finds no
+    /// record and answers 127 — oracle-verified for
+    /// `kill -KILL %1; sleep 0.3; wait %1`, where the death was
+    /// observed by the intervening foreground wait and the notice
+    /// prints at the wait's own pull. The #2777 retained link must
+    /// therefore NOT be populated by this pass; it remains in place
+    /// for retirements driven mid-list (the `jobs` builtin's notify,
+    /// a wait's own tail cleanup), where a following wait in the
+    /// same list is the reap's peer.
+    pub(crate) fn report_pending_signal_notices_no_link(&mut self) -> Result<(), ExecuteError> {
+        let notices = std::mem::take(&mut *self.pending_signal_notices.borrow_mut());
+        self.emit_signal_notices_with_link(notices, false)
+    }
+
     /// Shared print/mark/cleanup/write core of the notice reports:
     /// format, mark exactly the printed pids J_NOTIFIED (rubash#2698),
     /// retire notified dead jobs (rubash#2896 — only a pass that
@@ -1628,6 +1645,14 @@ impl Executor {
     fn emit_signal_notices(
         &mut self,
         notices: Vec<(u32, i32, String, bool)>,
+    ) -> Result<(), ExecuteError> {
+        self.emit_signal_notices_with_link(notices, true)
+    }
+
+    fn emit_signal_notices_with_link(
+        &mut self,
+        notices: Vec<(u32, i32, String, bool)>,
+        retain_link: bool,
     ) -> Result<(), ExecuteError> {
         // rubash#3637: GNU jobs.c:4570 notify_of_job_status prints only
         // when IS_NOTIFIED (job) == 0 — a job `jobs` (or an earlier
@@ -1671,7 +1696,11 @@ impl Executor {
         // entry is deleted inside the NEXT wait's own tail cleanup
         // (jobs.c:3385) or at the next list boundary.
         if !printed_pids.is_empty() {
-            self.shell_state.job_table.cleanup_dead_jobs();
+            if retain_link {
+                self.shell_state.job_table.cleanup_dead_jobs();
+            } else {
+                self.shell_state.job_table.cleanup_dead_jobs_no_link();
+            }
         }
         if !out.is_empty() {
             // rubash#2929: the notice is a SHELL diagnostic, not a
@@ -1705,7 +1734,7 @@ impl Executor {
             .get("__RUBASH_CURRENT_LINE")
             .cloned();
         self.set_current_line_value(line);
-        let result = self.report_pending_signal_notices();
+        let result = self.report_pending_signal_notices_no_link();
         match previous {
             Some(value) => {
                 self.shell_state
