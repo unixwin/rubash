@@ -1883,7 +1883,7 @@ impl Executor {
                     // shell's fd 2 here) and an open failure takes
                     // the same Declined disposition as the loop's.
                     if let Some((name, message, _)) = self.redirect_word_expansion_error(redirect) {
-                        eprintln!("{}{}: {}", self.diagnostic_prefix(), name, message);
+                        eprintln!("{}{}: {}", self.error_prefix(), name, message);
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: CoprocFdSpec::Pipe(stdout_writer).into_stdio(),
                             child_stdin: coproc_doomed_stdin(
@@ -2004,7 +2004,7 @@ impl Executor {
             if let Some((name, message, _)) = self.redirect_word_expansion_error(redirect) {
                 write_coproc_redirect_diagnostic(
                     &err_spec,
-                    &format!("{}{}: {}\n", self.diagnostic_prefix(), name, message),
+                    &format!("{}{}: {}\n", self.error_prefix(), name, message),
                 );
                 return Ok(CoprocRedirectOutcome::Declined {
                     child_stdout: out_spec.into_stdio(),

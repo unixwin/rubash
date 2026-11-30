@@ -109,6 +109,26 @@ fn redirect_open_failure_gates_line_segment() {
 }
 
 #[test]
+fn coproc_nounset_redirect_word_gates_line_segment() {
+    let dir = scratch_dir("coproc-nounset");
+    let script = script_with(
+        &dir,
+        "d9.sh",
+        "shopt -s gnu_errfmt\nset -u\ncoproc C1 { echo hi; } > $UNBOUND_VAR_XYZ\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 0);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}:3: UNBOUND_VAR_XYZ: unbound variable\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn read_input_open_failure_gates_line_segment() {
     let dir = scratch_dir("read-redir");
     let script = script_with(
