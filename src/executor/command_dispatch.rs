@@ -62,23 +62,6 @@ impl Executor {
                 return Err(ExecuteError::ExitCode(code));
             }
         }
-        // rubash#4036: GNU execute_cmd.c:4648-4649 prints the simple-command
-        // xtrace head BEFORE do_redirections runs (execute_builtin_or_function
-        // execute_cmd.c:5606 / execute_disk_command execute_cmd.c:4938+), so
-        // `set -x; echo hi 1>&3` traces `+ echo hi` ahead of `3: Bad file
-        // descriptor`. The reject gate below therefore runs AFTER the xtrace
-        // block; its redirect-word expansion still has to see the
-        // pre-tempenv bindings (redir.c:298 redirection_expand hides the
-        // temporary environment, variables.c:1978), which the pre-pass
-        // secures for a command carrying prefix assignments by snapshotting
-        // the gate-reachable expansions into redirect_target_memo before
-        // apply_temporary_assignments binds — the gate's own
-        // expand_redirect_target calls then hit the memo. The pre-pass is a
-        // no-op when there are no prefix assignments to hide. Skipped for
-        // standalone (wordless) commands: their permanent bindings are
-        // already applied above and ARE visible to redirect expansion
-        // (rubash#2718), so the gate may expand lazily at its own position —
-        // after the head line, the GNU do_redirections point.
         if !standalone_assignments {
             self.preexpand_redirect_targets(cmd);
         }
@@ -207,8 +190,16 @@ impl Executor {
         // itself would lose them.
         let settle_superseded_net_outputs =
             self.superseded_net_output_settlement_applies(cmd, false);
+        // rubash#4043: the gate's undo-save registration must share the
+        // command's RX_UNDOABLE verdict (see move_walk_is_undoable /
+        // fd_var_walk_undoable, redir.c:1296 add_undo_redirect), so a
+        // saturated save slot reports GNU's
+        // `redirection error: cannot duplicate fd: Too many open files`
+        // (redir.c:1310 sys_error on a failed save dup) ahead of the
+        // per-entry line.
+        let undoable_walk = self.fd_var_walk_undoable(cmd);
         let redirect_rejection =
-            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs)?;
+            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?;
         let mut skip_command = redirect_rejection.is_some();
         if redirect_rejection == Some(super::redirection::RedirectRejection::FatalNounset) {
             // rubash#535: an unbound variable in a redirect word is a fatal
