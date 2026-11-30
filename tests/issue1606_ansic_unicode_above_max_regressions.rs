@@ -13,26 +13,37 @@
 //!    (#1465); the band between the Unicode maximum and the sign bit
 //!    stays literal.
 //!
-//! Verified against GNU Bash 5.3.20 (script-file probes, ambient
-//! no-locale environment — the state these tests run in, cf. the
-//! platform-default note in the #353 regressions).
+//! Verified against GNU Bash 5.3.20 (script-file probes). The
+//! above-maximum and sign-bit probes run with the locale variables
+//! removed, matching GNU's C-locale fallback. The U+10FFFF boundary
+//! control runs under `LC_ALL=C.UTF-8`: in the C locale GNU's wctomb
+//! cannot encode that non-ASCII codepoint either, while C.UTF-8 is
+//! activatable on the Linux oracle and is accepted as a UTF-8 locale
+//! name by rubash on Windows.
 
 use std::process::Command;
 
-fn rubash(script: &str) -> (String, String, Option<i32>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+fn rubash_with_locale(script: &str, locale: Option<&str>) -> (String, String, Option<i32>) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rubash"));
+    command
         .arg("-c")
         .arg(script)
         .env_remove("LC_ALL")
         .env_remove("LC_CTYPE")
-        .env_remove("LANG")
-        .output()
-        .expect("run rubash");
+        .env_remove("LANG");
+    if let Some(locale) = locale {
+        command.env("LC_ALL", locale);
+    }
+    let output = command.output().expect("run rubash");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
         output.status.code(),
     )
+}
+
+fn rubash(script: &str) -> (String, String, Option<i32>) {
+    rubash_with_locale(script, None)
 }
 
 #[test]
@@ -60,9 +71,12 @@ fn issue1606_whole_above_max_band_stays_literal() {
 #[test]
 fn issue1606_unicode_max_itself_still_encodes() {
     // Boundary control: U+10FFFF is a valid codepoint and keeps the
-    // existing UTF-8 encoding (F4 8F BF BF) under the platform default.
-    let (stdout, _stderr, code) = rubash(
+    // existing UTF-8 encoding (F4 8F BF BF) when a UTF-8 locale is
+    // active. LC_ALL is explicit because GNU's C-locale wctomb cannot
+    // encode this non-ASCII codepoint either.
+    let (stdout, _stderr, code) = rubash_with_locale(
         "b=$'\\U0010FFFF'; printf '%s' \"$b\" | od -An -tx1 | tr -d ' \\n'; echo \" lenb=${#b}\"",
+        Some("C.UTF-8"),
     );
     assert_eq!(stdout, "f48fbfbf lenb=1\n");
     assert_eq!(code, Some(0));

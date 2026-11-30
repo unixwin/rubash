@@ -22,7 +22,8 @@ fn command_and_builtin_do_not_run_time_keyword() {
     let script = dir.join("probe.sh");
     std::fs::write(
         &script,
-        "command time true; echo rc=$?\n\
+        "PATH=\"\"\n\
+         command time true; echo rc=$?\n\
          builtin time true; echo rc=$?\n\
          command time -p true; echo rc=$?\n\
          command -v time; echo v_rc=$?\n\

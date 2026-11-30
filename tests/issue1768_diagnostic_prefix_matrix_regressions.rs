@@ -22,6 +22,13 @@
 
 use std::process::Command;
 
+/// The invocation path in the same display form main.rs binds to `$0`:
+/// Windows drive spellings render POSIX-style (`D:/...` -> `/d/...`),
+/// while Unix paths pass through unchanged.
+fn invocation_display_name() -> String {
+    rubash::executor::shell_pwd_display_path(&env!("CARGO_BIN_EXE_rubash").replace('\\', "/"))
+}
+
 fn scratch(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "rubash-issue1768-{tag}-{}-{}",
@@ -98,9 +105,30 @@ fn issue1768_script_foreground_death_notice_uses_script_name() {
 
 #[test]
 fn issue1768_dash_c_command_not_found_uses_shell_name() {
-    // No script operand: get_name_for_error is the shell name
-    // (GNU invoked as `bash` prints `bash: line 1: ...`).
-    let dir = scratch("dashc");
+    // An explicit $0 operand is the shell name GNU error.c:89
+    // get_name_for_error uses verbatim (`-c <cmd> bash` prints
+    // `bash: line 1: ...`).
+    let dir = scratch("dashc-explicit");
+    let explicit = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", "/nonexistent-cmd-xyz", "bash"])
+        .current_dir(&dir)
+        .output()
+        .expect("run rubash -c with explicit $0");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&explicit.stderr).into_owned();
+    assert!(
+        stderr.starts_with("bash: line 1: /nonexistent-cmd-xyz: "),
+        "stderr: {stderr}"
+    );
+    assert_eq!(explicit.status.code(), Some(127));
+
+    // Without a $0 operand there is no rebinding: shell.c:1779-1799
+    // set_shell_name stores the binary path used as argv[0] in
+    // dollar_vars[0] verbatim (the shell.c:1613 rebind is script-file
+    // mode only). On Windows rubash's shell-visible spelling of that
+    // path is the POSIX display form; invocation_display_name is the
+    // identity on Unix.
+    let dir = scratch("dashc-invocation");
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .args(["-c", "/nonexistent-cmd-xyz"])
         .current_dir(&dir)
@@ -108,8 +136,9 @@ fn issue1768_dash_c_command_not_found_uses_shell_name() {
         .expect("run rubash -c");
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let invocation = invocation_display_name();
     assert!(
-        stderr.starts_with("bash: line 1: /nonexistent-cmd-xyz: "),
+        stderr.starts_with(&format!("{invocation}: line 1: /nonexistent-cmd-xyz: ")),
         "stderr: {stderr}"
     );
     assert_eq!(output.status.code(), Some(127));
