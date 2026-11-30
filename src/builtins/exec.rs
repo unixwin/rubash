@@ -142,6 +142,28 @@ pub(crate) fn real_shell_children_enabled() -> bool {
     REAL_SHELL_CHILDREN_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// rubash#4296: the shell-exit sweep runs a persistent output
+/// substitution's deferred body synchronously on the exiting thread,
+/// so a body that blocks (or never ends) freezes the exit with no
+/// bound. When the hosting binary's process IS the shell (rubash's
+/// own main), the sweep may instead hand the body to a detached
+/// re-exec of this binary (the `--internal-procsub-body` mode in the
+/// binary's main) and return at once. Library hosts never opt in:
+/// their process is not the shell's, and a re-exec of the host
+/// binary would not speak the engine's internal flag — their sweep
+/// keeps the synchronous delivery. The same opt-in discipline as
+/// real shell children above (rubash#2345).
+static DETACHED_PROCSUB_FINISH_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn enable_detached_procsub_finish() {
+    DETACHED_PROCSUB_FINISH_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn detached_procsub_finish_enabled() -> bool {
+    DETACHED_PROCSUB_FINISH_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// rubash#1175: attempt a true process-image replacement for
 /// `exec command ...` (builtins/exec.def exec_builtin ->
 /// execute_cmd.c:6126 shell_execve), for a dispatcher that has already

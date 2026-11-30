@@ -26,3 +26,6 @@ pub mod issue4279_wait_signal_notice_single_space;
 
 #[path = "issues_4200_4299/issue4285_if_body_stray_close_paren.rs"]
 pub mod issue4285_if_body_stray_close_paren;
+
+#[path = "issues_4200_4299/issue4296_procsub_finish_detached.rs"]
+mod issue4296_procsub_finish_detached;

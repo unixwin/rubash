@@ -154,6 +154,12 @@ fn run_main() -> i32 {
     // in-process emulation is their only sound model.
     rubash::builtins::exec::enable_real_shell_children();
 
+    // rubash#4296: this process IS the shell, so the shell-exit
+    // sweep may hand deferred procsub bodies to a detached re-exec
+    // of this binary (the --internal-procsub-body dispatch below)
+    // instead of running them synchronously on the exiting thread.
+    rubash::builtins::exec::enable_detached_procsub_finish();
+
     // rubash#590: the bash.exe shim (src/bin/bash.rs) erases Windows argv[0]
     // when it re-execs this engine, so the invocation face travels in
     // NIU_INVOKED_AS (rubash#504 forwarded the sh/ash faces for the POSIX
@@ -234,6 +240,17 @@ fn run_main() -> i32 {
     // before the GNU option parser (like --internal-*), so the GNU
     // long-option contract (LONG_OPTIONS table / show_shell_usage byte
     // parity with bash 5.3) stays untouched.
+    // rubash#4296: detached finisher for one persistent output
+    // process substitution body handed off by an exiting shell (see
+    // Executor::close_all_persistent_output_process_substitutions).
+    // argv is `--internal-procsub-body <carrier> <body-file>` and
+    // the parent wired this process's fd 0 to the carrier file; the
+    // body runs as this process's one command string and both
+    // scratch files are removed afterwards. Handled before the GNU
+    // option parser, like the --internal-* utilities above.
+    if args.get(1).map(String::as_str) == Some("--internal-procsub-body") {
+        return run_internal_procsub_body(&args);
+    }
     if args.get(1).map(String::as_str) == Some("--identity") {
         print_identity_report();
         return 0;
@@ -2683,6 +2700,43 @@ fn run_stdin_script(executor: &mut Executor) -> i32 {
     // hosts' ShellInvocation -s route — runs the SAME on-demand reader
     // instead of a host-local slurp that pre-buffers the stream.
     rubash::script_driver::run_stdin_script(executor)
+}
+
+/// rubash#4296: run one deferred procsub body handed off by an
+/// exiting parent shell (`--internal-procsub-body <carrier>
+/// <body-file>`, dispatched in run_main). The parent wired this
+/// process's fd 0 to the carrier file, so the body reads its
+/// accumulated input from the real stdin exactly as a `-c` string
+/// does, and its stdout/stderr are the inherited real stdio. The
+/// body is GNU's forked reader, not a new session: the session-shape
+/// carriers an interactive parent exports are scrubbed so the run
+/// takes the plain command-string shape regardless of the
+/// handing-off shell's session. Both scratch files belong to this
+/// process — the parent deliberately never waits, so a body that
+/// never finishes leaves them behind rather than blocking an exit.
+fn run_internal_procsub_body(args: &[String]) -> i32 {
+    let (Some(carrier), Some(body_file)) = (args.get(2), args.get(3)) else {
+        return 2;
+    };
+    let source = fs::read_to_string(body_file).unwrap_or_default();
+    let mut executor = Executor::new_process_exit();
+    executor.set_env("__RUBASH_INTERACTIVE", "0");
+    executor.set_env("__RUBASH_LOGIN_SHELL", "0");
+    // The command-string machinery arms exec replacement for the
+    // string's final unit when this process owns its image: the
+    // body's last command would replace this process, and the
+    // scratch cleanup below — and the body's own finish pass (its
+    // EXIT trap, its own substitutions' sweep) — would never run.
+    // A trailing `:` builtin takes the final slot instead, so the
+    // body's last command runs as an ordinary command, exactly as
+    // in the synchronous in-process delivery; a body `exit` still
+    // ends this process itself. The string's exit status becomes
+    // the no-op's, which no one observes — the parent never waits.
+    let source = format!("{source}\n:");
+    let code = run_command_string_with_init(&mut executor, &source, None);
+    let _ = fs::remove_file(carrier);
+    let _ = fs::remove_file(body_file);
+    code
 }
 
 fn run_internal_pipeline_utility(name: &str, args: &[String]) -> ! {
