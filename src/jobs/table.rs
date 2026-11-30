@@ -804,6 +804,21 @@ impl JobTable {
     /// (the bgpids equivalent) so a later operand-addressed `wait $pid`
     /// still reports the exit status.
     pub fn cleanup_dead_jobs(&mut self) {
+        self.cleanup_dead_jobs_impl(true);
+    }
+
+    /// rubash#4288: the reader-boundary form — a job retired by the
+    /// pull-driven notify pass leaves NO retained link. GNU's
+    /// notify_and_cleanup at the reader pull (parse.y shell_getc)
+    /// deletes the row outright; a `wait %N` in the list being read
+    /// must find no record (127), even though the death was observed
+    /// earlier by an intervening foreground wait. The link form
+    /// above remains for mid-list retirements (rubash#2777).
+    pub fn cleanup_dead_jobs_no_link(&mut self) {
+        self.cleanup_dead_jobs_impl(false);
+    }
+
+    fn cleanup_dead_jobs_impl(&mut self, retain_link: bool) {
         // rubash#2777: links retired by an EARLIER cleanup round die
         // here. GNU's record only lives through the reap that noticed
         // the death — one intervening command line (another REAP() ->
@@ -830,7 +845,10 @@ impl JobTable {
                 // still reach it. Only a pid with a recorded status
                 // is retained — anything else still answers 127.
                 if let Some(last_pid) = job.pids.last().copied() {
-                    if !job.wait_consumed && self.completed_statuses.contains_key(&last_pid) {
+                    if retain_link
+                        && !job.wait_consumed
+                        && self.completed_statuses.contains_key(&last_pid)
+                    {
                         self.completed_job_pids.insert(job_id, last_pid);
                     }
                 }
