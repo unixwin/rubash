@@ -9461,7 +9461,7 @@ impl Executor {
             let filename = target.strip_prefix('&').unwrap_or(&target);
             return Some(format!(
                 "{}{}: restricted: cannot redirect output\n",
-                self.diagnostic_prefix(),
+                self.error_prefix(),
                 filename
             ));
         }

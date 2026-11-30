@@ -7842,7 +7842,7 @@ impl Executor {
                                 format!(
                                     "{}{}: Bad file descriptor
 ",
-                                    self.diagnostic_prefix(),
+                                    self.error_prefix(),
                                     source_fd
                                 )
                                 .as_bytes(),
@@ -7908,7 +7908,7 @@ impl Executor {
                     writeln!(
                         &mut stderr,
                         "{}{}",
-                        self.diagnostic_prefix(),
+                        self.error_prefix(),
                         crate::posix_errors::message(&error)
                     )?;
                     self.write_default_stderr(&stderr)?;
@@ -9842,7 +9842,7 @@ impl Executor {
                     writeln!(
                         &mut stderr,
                         "{}{}",
-                        self.diagnostic_prefix(),
+                        self.error_prefix(),
                         crate::posix_errors::message(&error)
                     )?;
                     self.write_default_stderr(&stderr)?;
@@ -9885,7 +9885,7 @@ impl Executor {
                         writeln!(
                             &mut stderr,
                             "{}{}",
-                            self.diagnostic_prefix(),
+                            self.error_prefix(),
                             crate::posix_errors::message(&error)
                         )?;
                         self.write_default_stderr(&stderr)?;
@@ -10032,7 +10032,7 @@ impl Executor {
             return Ok(false);
         };
         if self.dynamic_fd_assignment_readonly(name) {
-            let prefix = self.diagnostic_prefix();
+            let prefix = self.error_prefix();
             let payload =
                 format!("{name}: readonly variable\n{prefix}{name}: cannot assign fd to variable");
             return Err(ExecuteError::IoError(std::io::Error::new(
@@ -10641,7 +10641,7 @@ impl Executor {
                 }
                 _ => {}
             }
-            let prefix = self.diagnostic_prefix();
+            let prefix = self.error_prefix();
             let payload =
                 format!("{name}: readonly variable\n{prefix}{name}: cannot assign fd to variable");
             return Err(ExecuteError::IoError(std::io::Error::new(

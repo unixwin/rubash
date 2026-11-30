@@ -1903,7 +1903,7 @@ impl Executor {
                             Err(error) => {
                                 eprintln!(
                                     "{}{}",
-                                    self.diagnostic_prefix(),
+                                    self.error_prefix(),
                                     crate::posix_errors::message(&error)
                                 );
                                 return Ok(CoprocRedirectOutcome::Declined {
@@ -2019,7 +2019,7 @@ impl Executor {
                     let Some(file) = coproc_open_or_report(
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber),
                         &err_spec,
-                        &self.diagnostic_prefix(),
+                        &self.error_prefix(),
                     ) else {
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: out_spec.into_stdio(),
@@ -2082,7 +2082,7 @@ impl Executor {
                     let Some(file) = coproc_open_or_report(
                         open_redirect_append(&session_target),
                         &err_spec,
-                        &self.diagnostic_prefix(),
+                        &self.error_prefix(),
                     ) else {
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: out_spec.into_stdio(),
@@ -2130,7 +2130,7 @@ impl Executor {
                     let Some(file) = coproc_open_or_report(
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber),
                         &err_spec,
-                        &self.diagnostic_prefix(),
+                        &self.error_prefix(),
                     ) else {
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: out_spec.into_stdio(),
@@ -2161,7 +2161,7 @@ impl Executor {
                     let Some(file) = coproc_open_or_report(
                         open_redirect_append(&session_target),
                         &err_spec,
-                        &self.diagnostic_prefix(),
+                        &self.error_prefix(),
                     ) else {
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: out_spec.into_stdio(),
@@ -2229,7 +2229,7 @@ impl Executor {
                                 &err_spec,
                                 &format!(
                                     "{}{}: ambiguous redirect\n",
-                                    self.diagnostic_prefix(),
+                                    self.error_prefix(),
                                     raw_word
                                 ),
                             );
@@ -2368,7 +2368,7 @@ impl Executor {
                         let Some(file) = coproc_open_or_report(
                             self.create_redirect_output_for(Some(redirect), path, redirect.clobber),
                             &err_spec,
-                            &self.diagnostic_prefix(),
+                            &self.error_prefix(),
                         ) else {
                             return Ok(CoprocRedirectOutcome::Declined {
                                 child_stdout: out_spec.into_stdio(),
@@ -2406,11 +2406,7 @@ impl Executor {
                             .unwrap_or(&redirect.target_metadata.raw);
                         write_coproc_redirect_diagnostic(
                             &err_spec,
-                            &format!(
-                                "{}{}: ambiguous redirect\n",
-                                self.diagnostic_prefix(),
-                                raw_word
-                            ),
+                            &format!("{}{}: ambiguous redirect\n", self.error_prefix(), raw_word),
                         );
                         return Ok(CoprocRedirectOutcome::Declined {
                             child_stdout: out_spec.into_stdio(),
@@ -2444,7 +2440,7 @@ impl Executor {
                                 &err_spec,
                                 &format!(
                                     "{}{}: ambiguous redirect\n",
-                                    self.diagnostic_prefix(),
+                                    self.error_prefix(),
                                     raw_word
                                 ),
                             );
@@ -2508,7 +2504,7 @@ impl Executor {
                             let Some(file) = coproc_open_or_report(
                                 self.open_input_redirect(&target),
                                 &err_spec,
-                                &self.diagnostic_prefix(),
+                                &self.error_prefix(),
                             ) else {
                                 return Ok(CoprocRedirectOutcome::Declined {
                                     child_stdout: out_spec.into_stdio(),
@@ -2554,7 +2550,7 @@ impl Executor {
                                 .write(true)
                                 .open(&session_target),
                             &err_spec,
-                            &self.diagnostic_prefix(),
+                            &self.error_prefix(),
                         ) else {
                             return Ok(CoprocRedirectOutcome::Declined {
                                 child_stdout: out_spec.into_stdio(),

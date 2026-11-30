@@ -184,7 +184,7 @@ impl Executor {
             let _ = writeln!(
                 &mut line,
                 "{}{}",
-                self.diagnostic_prefix(),
+                self.error_prefix(),
                 crate::posix_errors::message(&error)
             );
             let _ = self.write_redirect_diagnostic_routed(cmd, &line);
@@ -239,7 +239,7 @@ impl Executor {
             let _ = writeln!(
                 &mut line,
                 "{}{}",
-                self.diagnostic_prefix(),
+                self.error_prefix(),
                 crate::posix_errors::message(&error)
             );
             let _ = self.write_redirect_diagnostic_routed(cmd, &line);

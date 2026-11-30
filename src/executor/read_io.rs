@@ -752,7 +752,7 @@ impl Executor {
                     let _ = writeln!(
                         &mut stderr,
                         "{}{}: No such file or directory",
-                        self.diagnostic_prefix(),
+                        self.error_prefix(),
                         redirect.target
                     );
                     let _ = self.write_redirected_command_stderr(cmd, &stderr);
@@ -1394,7 +1394,7 @@ impl Executor {
                         let _ = writeln!(
                             &mut stderr,
                             "{}{}",
-                            self.diagnostic_prefix(),
+                            self.error_prefix(),
                             crate::posix_errors::message(&error)
                         );
                         let _ = self.write_redirected_command_stderr(cmd, &stderr);

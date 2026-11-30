@@ -3579,14 +3579,11 @@ impl Executor {
                 self.script_name_prefix()
             )?;
         }
-        writeln!(
-            stderr,
-            "{}{name}: Bad file descriptor",
-            self.diagnostic_prefix()
-        )?;
+        let prefix = self.compound_redirect_error_prefix(cmd);
+        writeln!(stderr, "{}{name}: Bad file descriptor", prefix)?;
         let mut prefix_cmd = cmd.clone();
         prefix_cmd.redirects.truncate(index);
-        let _ = self.write_redirect_diagnostic_routed(&prefix_cmd, &stderr)?;
+        let _ = self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
         self.exit_code = 1;
         // The compound command is terminated without running: its result is
         // the default (the same shape as the stdin open failure path in
