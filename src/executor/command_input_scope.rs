@@ -544,9 +544,16 @@ impl Executor {
         // left-to-right walk reports the FIRST failing dup in list order
         // like GNU do_redirections (output side rubash#263/#266, input
         // side rubash#2030).
-        if let Some((index, name, cannot_duplicate)) = self.compound_dup_bad_fd(cmd) {
-            let abandoned =
-                self.abandon_compound_for_dup_bad_fd(cmd, index, &name, cannot_duplicate);
+        if let Some((index, name, cannot_duplicate, is_undo_save_emfile)) =
+            self.compound_dup_bad_fd(cmd)
+        {
+            let abandoned = self.abandon_compound_for_dup_bad_fd(
+                cmd,
+                index,
+                &name,
+                cannot_duplicate,
+                is_undo_save_emfile,
+            );
             self.unwind_dynamic_fd_pass(&bound_dynamic_fds, saved_dynamic_closes);
             return abandoned;
         }
@@ -3512,8 +3519,16 @@ impl Executor {
         // Same preflight-first discipline as with_command_input_redirects:
         // the walk is pure, and the abandonment it triggers must not race
         // half-applied binds.
-        if let Some((index, name, cannot_duplicate)) = self.compound_dup_bad_fd(cmd) {
-            return self.abandon_compound_for_dup_bad_fd(cmd, index, &name, cannot_duplicate);
+        if let Some((index, name, cannot_duplicate, is_undo_save_emfile)) =
+            self.compound_dup_bad_fd(cmd)
+        {
+            return self.abandon_compound_for_dup_bad_fd(
+                cmd,
+                index,
+                &name,
+                cannot_duplicate,
+                is_undo_save_emfile,
+            );
         }
         let saved_numbered = self.open_compound_numbered_input_redirects(cmd)?;
         let saved_output = self.open_compound_output_redirects(cmd)?;
@@ -3564,23 +3579,42 @@ impl Executor {
     /// redir.c:1171-1175's source-close save fails first and sys_errors
     /// `redirection error: cannot duplicate fd` ahead of the
     /// `N: Bad file descriptor` line.
+    ///
+    /// rubash#4043: `is_undo_save_emfile` is the saturation verdict the
+    /// gate's `try_fd_walk_register_saves` computed — GNU's
+    /// add_undo_redirect (redir.c:1303-1315) failed every candidate slot
+    /// (fdbase+1 / SHELL_FD_BASE / 0) so the save `fcntl(F_DUPFD)` ran
+    /// out of descriptors; the undo save's sys_error (redir.c:1310) then
+    /// prints `redirection error: cannot duplicate fd: Too many open
+    /// files` and the entry's own redirection_error (redir.c:149-158)
+    /// prints `<target>: Too many open files` (errno EMFILE, not EBADF).
     pub(in crate::executor) fn abandon_compound_for_dup_bad_fd<T: Default>(
         &mut self,
         cmd: &CommandNode,
         index: usize,
         name: &str,
         cannot_duplicate: bool,
+        is_undo_save_emfile: bool,
     ) -> Result<T, ExecuteError> {
         let mut stderr = Vec::new();
-        if cannot_duplicate {
+        let prefix = self.compound_redirect_error_prefix(cmd);
+        if is_undo_save_emfile {
             writeln!(
                 stderr,
-                "{}redirection error: cannot duplicate fd: Bad file descriptor",
+                "{}redirection error: cannot duplicate fd: Too many open files",
                 self.script_name_prefix()
             )?;
+            writeln!(stderr, "{}{name}: Too many open files", prefix)?;
+        } else {
+            if cannot_duplicate {
+                writeln!(
+                    stderr,
+                    "{}redirection error: cannot duplicate fd: Bad file descriptor",
+                    self.script_name_prefix()
+                )?;
+            }
+            writeln!(stderr, "{}{name}: Bad file descriptor", prefix)?;
         }
-        let prefix = self.compound_redirect_error_prefix(cmd);
-        writeln!(stderr, "{}{name}: Bad file descriptor", prefix)?;
         let mut prefix_cmd = cmd.clone();
         prefix_cmd.redirects.truncate(index);
         let _ = self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
@@ -3613,7 +3647,7 @@ impl Executor {
     pub(in crate::executor) fn compound_dup_bad_fd(
         &self,
         cmd: &CommandNode,
-    ) -> Option<(usize, String, bool)> {
+    ) -> Option<(usize, String, bool, bool)> {
         let mut opened: HashMap<u32, bool> = HashMap::new();
         // rubash#4028: whether this compound's redirect list is applied
         // with GNU's RX_UNDOABLE saves — the only walks where
@@ -3638,12 +3672,22 @@ impl Executor {
         // sees them all.
         let mut walk_space = super::trap_exec::FdWalkSpace::new();
         let mut walk_occupied: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        let mut prev_fixed: Option<&Redirect> = None;
+        let mut prev_fixed: Option<(usize, &Redirect)> = None;
         for (index, redirect) in cmd.redirects.iter().enumerate() {
-            if let Some(prev) = prev_fixed.take() {
-                for (slot, _source) in
+            if let Some((prev_index, prev)) = prev_fixed.take() {
+                let saves = if undoable_walk {
+                    let Some(saves) =
+                        self.try_fd_walk_register_saves(&mut walk_space, prev, &walk_occupied)
+                    else {
+                        let prev_target = self.expand_redirect_target(prev);
+                        let err_name = self.undo_save_error_target_name(prev, &prev_target);
+                        return Some((prev_index, err_name, false, true));
+                    };
+                    saves
+                } else {
                     self.fd_walk_register_saves(&mut walk_space, prev, &walk_occupied)
-                {
+                };
+                for (slot, _source) in saves {
                     walk_occupied.insert(slot);
                     opened.insert(slot, true);
                 }
@@ -3655,7 +3699,7 @@ impl Executor {
             if let Some(fd) = redirect.fd {
                 walk_occupied.insert(fd);
             }
-            prev_fixed = Some(redirect);
+            prev_fixed = Some((index, redirect));
             let fd = match redirect.kind {
                 crate::parser::RedirectKind::Output
                 | crate::parser::RedirectKind::Append
@@ -3713,6 +3757,7 @@ impl Executor {
                                 index,
                                 dup_bad_fd_name(raw_word, fd, source_fd),
                                 cannot_duplicate,
+                                false,
                             ));
                         }
                         let open = dup_source_fd_open(&self.fd_table, source_fd, &opened);
@@ -3745,6 +3790,18 @@ impl Executor {
                     } else {
                         opened.insert(fd, true);
                     }
+                }
+            }
+        }
+        if undoable_walk {
+            if let Some((prev_index, prev)) = prev_fixed.take() {
+                if self
+                    .try_fd_walk_register_saves(&mut walk_space, prev, &walk_occupied)
+                    .is_none()
+                {
+                    let prev_target = self.expand_redirect_target(prev);
+                    let err_name = self.undo_save_error_target_name(prev, &prev_target);
+                    return Some((prev_index, err_name, false, true));
                 }
             }
         }
