@@ -38,11 +38,17 @@ argv[1] = < >
 expect <-->
 argv[1] = <-->
 expect <>
+argv[1] = <>
 expect <>
+argv[1] = <>
 expect <>
+argv[1] = <>
 expect <>
+argv[1] = <>
 expect <>
+argv[1] = <>
 expect <>
+argv[1] = <>
 expect <abc>
 argv[1] = <abc>
 expect <abc>
