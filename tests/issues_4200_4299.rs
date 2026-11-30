@@ -20,3 +20,6 @@ mod issue4272_compgen_globpat_literal_and_noglob;
 mod issue4273_ifs_null_quoted_dollar_star;
 #[path = "issues_4200_4299/issue4274_concurrent_anchor_moves.rs"]
 mod issue4274_concurrent_anchor_moves;
+
+#[path = "issues_4200_4299/issue4279_wait_signal_notice_single_space.rs"]
+pub mod issue4279_wait_signal_notice_single_space;
