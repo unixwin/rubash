@@ -8372,6 +8372,13 @@ impl Executor {
     /// the sweep, `exec > >(tee log)` at the top of a script — the standard
     /// logging idiom — silently discarded the entire stream when the
     /// script simply ran off its end (rubash#1336).
+    ///
+    /// rubash#4296: this sweep runs on the exiting thread, so its
+    /// final closes must not run the bodies themselves — a body
+    /// that blocks (or never ends) would freeze the exit with no
+    /// bound (the niubash#1129 freeze). Final closes therefore use
+    /// the detached delivery (close_persistent_output_fd_at_exit);
+    /// mid-session closes keep the synchronous delivery.
     pub fn close_all_persistent_output_process_substitutions(&mut self) {
         let mut fds: Vec<u32> = self
             .fd_table
@@ -8388,12 +8395,13 @@ impl Executor {
             .collect();
         // Descending: within one substitution's dup group the final
         // close must be the lowest fd, so that when fds 1/2 belong to
-        // the group the deferred body runs from a close of that very fd
-        // and close_persistent_output_fd's stdio-marker fixup gives the
-        // body its stdout/stderr back (rubash#1336).
+        // the group the deferred body is delivered from a close of
+        // that very fd — synchronously its stdio-marker fixup gives
+        // the body its stdout/stderr back (rubash#1336); detached
+        // (rubash#4296) the child inherits the real stdio instead.
         fds.sort_unstable_by(|a, b| b.cmp(a));
         for fd in fds {
-            let _ = self.close_persistent_output_fd(fd);
+            let _ = self.close_persistent_output_fd_at_exit(fd);
         }
     }
 
@@ -8450,6 +8458,24 @@ impl Executor {
     pub(in crate::executor) fn close_persistent_output_fd(
         &mut self,
         fd: u32,
+    ) -> Result<(), ExecuteError> {
+        self.close_persistent_output_fd_delivering(fd, false)
+    }
+
+    /// rubash#4296: the shell-exit sweep's form of
+    /// close_persistent_output_fd — identical close, ledger, and
+    /// teardown, but at the final close the deferred body is handed
+    /// to a detached child process instead of running on this
+    /// thread, so the exit never waits for it (see
+    /// spawn_detached_procsub_body).
+    fn close_persistent_output_fd_at_exit(&mut self, fd: u32) -> Result<(), ExecuteError> {
+        self.close_persistent_output_fd_delivering(fd, true)
+    }
+
+    fn close_persistent_output_fd_delivering(
+        &mut self,
+        fd: u32,
+        detach_body: bool,
     ) -> Result<(), ExecuteError> {
         let coproc_pid = self
             .fd_table
@@ -8531,6 +8557,22 @@ impl Executor {
         }
         if let (Some(target), Some(source)) = (target, source) {
             let path = shell_path_to_windows(&target, &self.shell_state.env_vars);
+            // rubash#4296: the exit sweep's final close hands the
+            // deferred body to a detached child and returns at once —
+            // the exiting thread never waits for arbitrary user code.
+            // The placeholder reap stays here: it is bounded (the
+            // placeholder exited at open), and the body's own status
+            // is unobservable once detached, so no completed status
+            // is recorded for it. A failed hand-off falls through to
+            // the synchronous delivery below: losing the stream
+            // (#1336) is worse than a slow exit, and a spawn that
+            // cannot start is not a body that hangs.
+            if detach_body && self.spawn_detached_procsub_body(&path, &source) {
+                if let Some(pid) = pending_pid {
+                    self.reap_procsub_placeholder(pid, true);
+                }
+                return Ok(());
+            }
             let input = fs::read_to_string(&path).unwrap_or_default();
             // The deferred body runs as the substitution child GNU forked
             // at open time: its stdio is the shell's as of the fork. For
@@ -8573,6 +8615,61 @@ impl Executor {
             let _ = fs::remove_file(path);
         }
         Ok(())
+    }
+
+    /// rubash#4296: hand one deferred procsub body to a detached
+    /// re-exec of this binary (`--internal-procsub-body <carrier>
+    /// <body-file>`), returning whether the hand-off happened. The
+    /// child is wired with the carrier file as its stdin and the
+    /// inherited (real) stdout/stderr, runs the body as its one
+    /// command string, and removes the carrier and the body file
+    /// when done; this process drops the child handle without
+    /// waiting, so the body's lifetime is its own — GNU's reader
+    /// child is likewise independent of the shell's exit (subst.c
+    /// process_substitute). The body source travels in a sibling
+    /// scratch file rather than argv: command lines have tight
+    /// length limits (32K chars on Windows) and the source is
+    /// arbitrary user text. Only a hosting binary that opted in
+    /// (builtins::exec::enable_detached_procsub_finish — this
+    /// process IS the shell) may detach: a library host's re-exec
+    /// would land in the host application, not in an engine that
+    /// speaks the internal flag, so its sweep keeps the synchronous
+    /// delivery.
+    fn spawn_detached_procsub_body(&self, carrier: &std::path::Path, source: &str) -> bool {
+        if !crate::builtins::exec::detached_procsub_finish_enabled() {
+            return false;
+        }
+        let body_path = {
+            let mut text = carrier.as_os_str().to_os_string();
+            text.push(".finish-body");
+            std::path::PathBuf::from(text)
+        };
+        if fs::write(&body_path, source).is_err() {
+            return false;
+        }
+        let spawned = (|| -> Option<std::process::Child> {
+            let exe = std::env::current_exe().ok()?;
+            let carrier_file = fs::File::open(carrier).ok()?;
+            std::process::Command::new(exe)
+                .arg("--internal-procsub-body")
+                .arg(carrier)
+                .arg(&body_path)
+                .stdin(std::process::Stdio::from(carrier_file))
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .spawn()
+                .ok()
+        })();
+        match spawned {
+            Some(child) => {
+                drop(child);
+                true
+            }
+            None => {
+                let _ = fs::remove_file(&body_path);
+                false
+            }
+        }
     }
 
     fn close_persistent_input_fd(&mut self, fd: u32) {
