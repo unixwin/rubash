@@ -21,10 +21,12 @@
 //! snapshot restores them at the close), and the region's close
 //! records the emulated foreground wait GNU's parent performs.
 //!
-//! The two no-boundary faces are GNU-identical and must not move:
-//! an immediate direct write after read-EOF races ahead of GNU's
-//! death notice and dies 141 on both shells, and a write after an
-//! external-command boundary already met the retired fd (EBADF).
+//! For the two no-subshell post-read-EOF write faces: an immediate
+//! direct write after read-EOF is a race on GNU (13/25 SIGPIPE death
+//! vs 12/25 retired-branch EBADF survival on pristine 5.3.20) while
+//! rubash deterministically takes the retired-branch EBADF survival
+//! path post-#4119; a write after an external-command boundary
+//! deterministically meets the retired fd (EBADF) on both shells.
 //! Command substitution is not a coproc_closeall path in GNU — a
 //! comsub write to a live coproc succeeds on both shells.
 //!
@@ -173,15 +175,13 @@ fn issue4181_parent_endpoints_survive_subshell() {
     assert_eq!(code, Some(0));
 }
 
-/// Post-read-EOF direct write invariance guard (#4181 / #4088):
-/// On pristine GNU Bash 5.3.20, a direct write to `${COPROC[1]}` on the
-/// line immediately following a pipe-EOF `read` races child death and
-/// coproc retirement (25-run oracle sweep: 17x write succeeds with
-/// `write_rc=0`, 8x `COPROC` already unset yielding empty-word ENOENT
-/// `write_rc=1`, 0x SIGPIPE death); in rubash (#4119) reader-line
-/// retirement deterministically closes the dead coproc before line 4.
-/// Assert the GNU-invariant common core: the shell never dies to SIGPIPE,
-/// exits 0, and executes through `after-read` and `alive`.
+/// Post-read-EOF direct write face (#4181 / #4088 / #4119):
+/// rubash is deterministic post-#4119 (reader-line pipe-EOF retirement
+/// closes the dead coproc before line 4, taking the retired-branch EBADF
+/// survival path: rc 0, `write_rc=1`, `alive`); pristine GNU Bash 5.3.20
+/// races SIGPIPE death 13/25 (rc 141, stdout truncated at `after-read`)
+/// vs retired-branch EBADF survival 12/25 (rc 0, `write_rc=1`,
+/// `"${COPROC[1]}": Bad file descriptor`, `alive`) on this shape.
 #[test]
 fn issue4181_direct_write_after_read_eof_survives_without_sigpipe() {
     let script = format!(
