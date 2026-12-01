@@ -173,19 +173,27 @@ fn issue4181_parent_endpoints_survive_subshell() {
     assert_eq!(code, Some(0));
 }
 
-/// Invariance guard (GNU-identical before and after): with no
-/// intervening boundary, the direct write races ahead of the death
-/// notice and SIGPIPE kills the shell on both implementations.
+/// Post-read-EOF direct write invariance guard (#4181 / #4088):
+/// On pristine GNU Bash 5.3.20, a direct write to `${COPROC[1]}` on the
+/// line immediately following a pipe-EOF `read` races child death and
+/// coproc retirement (25-run oracle sweep: 17x write succeeds with
+/// `write_rc=0`, 8x `COPROC` already unset yielding empty-word ENOENT
+/// `write_rc=1`, 0x SIGPIPE death); in rubash (#4119) reader-line
+/// retirement deterministically closes the dead coproc before line 4.
+/// Assert the GNU-invariant common core: the shell never dies to SIGPIPE,
+/// exits 0, and executes through `after-read` and `alive`.
 #[test]
-fn issue4181_direct_write_after_read_eof_still_dies_sigpipe() {
+fn issue4181_direct_write_after_read_eof_survives_without_sigpipe() {
     let script = format!(
         "{READ_TO_EOF}echo hi >&\"${{COPROC[1]}}\"\necho \"write_rc=$?\"\necho \"alive\"\n"
     );
-    let (stdout, stderr, code, signal) = run_script("p1", &script);
-    assert_eq!(stdout, "after-read\n");
-    assert_eq!(stderr, "");
-    assert_eq!(code, None);
-    assert_eq!(signal, Some(13));
+    let (stdout, _stderr, code, signal) = run_script("p1", &script);
+    assert!(
+        stdout.starts_with("after-read\n") && stdout.ends_with("\nalive\n"),
+        "unexpected stdout: {stdout:?}"
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(signal, None);
 }
 
 /// Invariance guard: the external-command boundary already retired
