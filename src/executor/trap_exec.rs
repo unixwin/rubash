@@ -10206,6 +10206,30 @@ impl Executor {
                 binds,
             });
         }
+        // rubash#4310: a walk that failed on an open (the IoError arms
+        // above are the only setters of redirect_failed) leaves the
+        // command unexecuted — the applier's call site in
+        // execute_command returns Ok(()) without dispatch, so the
+        // dispatch-class undo (command_dispatch's rejected arm) never
+        // runs and the binds this walk already made leak into the
+        // parent (`cat {v}>ok.txt {w}>/missing` left v=10). GNU
+        // applies a disk command's redirects in the forked child
+        // (execute_cmd.c do_redirections after fork), so its binds
+        // die with the child; undo them here, in the walk, for disk
+        // commands only. In-process commands (builtins, functions,
+        // exec, and the `[[ ]]` prepare walk) apply in the shell's
+        // own process, where GNU's redir_varassign persists past a
+        // later redirect's failure (verified against GNU 5.3.20).
+        if redirect_failed {
+            let in_process = cmd.words.first().is_some_and(|word| {
+                is_shell_builtin_name(word)
+                    || word.as_str() == "[["
+                    || self.function_name_for_command_word(word).is_some()
+            });
+            if !in_process {
+                self.undo_child_fd_var_redirects();
+            }
+        }
         Ok(redirect_failed)
     }
 
