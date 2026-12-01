@@ -6,6 +6,96 @@
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-12-02
+
+### 修复
+
+- **GNU 差分修复波（2026-11-26 – 12-01）**：窗口内本仓共关闭 45 单，其中 5 单（#4169、#4188、#4189、#4190、#4193）关闭于 11-25、修复已含于 v1.5.2 出货树 `ec14a903`（补打 tag 点），不重复计入；本版新增 40 单，与 [1.5.2] 及更早各版清单逐号核对零重叠（同期本仓合并 PR 79 张），全部以 GNU Bash 5.3.20 为规范源、经真 oracle 逐形差分定谳后修复，每条均带以 issue 号命名的回归钉。按主题机械归类（每单只计一族）：fd/重定向 10、引号与词法 2、执行与子进程 2、declare/readonly/local 2、算术 2、参数展开 2、作业控制与 wait 2、case 1、补全 1、heredoc/herestring 2、数组/assoc 2、procsub 4、其他 8，合计 40（完整清单见下）。冻结头为 master `f8392aaf`（API 台账对 #4318 的合入点）。
+- **推进波要点**：#4296 退出路径同步执行 persistent 输出 procsub 体、可无界阻塞退出——修复以显式 opt-in 门把收尾体移交宿主二进制的游离重执行（#4298，niubash 侧 #1132 接线），与 GNU 退出仅约 10ms 对齐。夜间找茬收割的重定向行走差分波一次清完六单（#4300、#4301、#4303、#4304、#4310、#4315，经 #4302、#4306、#4309、#4314、#4316、#4317 合入）：算术错误在重定向目标里不再双重报错或误杀脚本、动态 fd 变量行走在失败后不再续绑或漏绑、模拟 `cat` 改走共享 fd-1 偏移。#4288 修边界死亡通知后 `wait` 仍收割到 137 的真分歧（应为 no such job / 127）。外部报告面：ShiomiHC 的 #4126（模式内引号字符保义）与 #4272（`compgen -G` 双面失配）均已修复关单。#4299 恢复 census 排除集，把主干 census 基线从 30 名收回 7 名；#4318 与 niubash #1142 成对补齐 API 台账（`rubash::api::HistoryProvider` 拼写），niu-canary 复绿。本波残差另立 #4305（追踪器，含 #4311、#4312、#4313）与 #4307 跟踪。
+
+### 完整清单
+
+窗口（2026-11-26 – 12-01）内关闭、本版新增的 40 单按主题机械归类如下（每单只计一族，标题逐字取自 issue 原文）：
+
+#### fd/重定向（10 单）
+
+- #4043 [gnu-baseline] exec-walk save slots are not kernel-materialized at fd-table saturation — GNU EMFILE dup diagnostic cannot arise
+- #4045 [gnu-baseline] async respawn leaks the env-stamp carrier handle into the child at fd 12
+- #4091 [longtail G7] fd save/restore aliasing: writes to a saved fd land in the file fd 1 was redirected to (exec 5>&1, 1>file, 1>&5)
+- #4225 [bug] issue1838: shell-level close of adopted fd aborts with IO Safety violation (SIGABRT)
+- #4300 [bug] arithmetic error in redirect target double-reports as ambiguous redirect and aborts script
+- #4301 [bug] emulated cat writes stdout at EOF instead of the shared fd-1 offset, so its output is overwritten when the parent redirects the child shell's stdout to a file
+- #4303 [bug] compound redirect with arithmetic error in target double-reports and loses rc=1
+- #4304 [bug] dynamic fd-var redirect walk keeps binding later entries after an arithmetic error in an earlier target
+- #4310 Dynamic fd-var walk leaks earlier binds for disk commands on open failures
+- #4315 case redirect: failglob verdict raised but the literal target is still opened
+
+#### 引号与词法（2 单）
+
+- #4195 Brace expansion: after a single-quoted span ending in a backslash, quoted braces expand (`'\'"x"'{a,b}'` gives two words), so `eval` can run a whole command twice
+- #4285 Parser leniency: 'echo )' inside an if body is silently accepted (GNU: syntax error rc 2)
+
+#### 执行与子进程（2 单）
+
+- #4229 x=$(</dev/stdin) at the top level of -c / a script blocks forever, whatever fd 0 is (residual of #3964)
+- #4271 program_execs_directly MZ arm is unconditional, asymmetric with is_enoexec_candidate
+
+#### declare/readonly/local（2 单）
+
+- #4160 declare-family readonly compound: -g and same-scope forms over-report and fail to abort (DISCARD discipline)
+- #4161 declare against a rejected local copy reports the wrong prolog category for the bare bind layer
+
+#### 算术（2 单）
+
+- #4253 [bug] declare -i statement-level += does not wrap on overflow
+- #4254 [bug] arithmetic evaluation error diagnostic bypasses function stderr redirect
+
+#### 参数展开（2 单）
+
+- #4126 `${x//pat/…}`, `${x#pat}`: a quoted or escaped `]`, `-`, `!`, `^`, `#`, `%` keeps its pattern meaning
+- #4273 [bug] IFS="" (null): "$*" embedded in a quoted command argument joins with a space instead of no separator
+
+#### 作业控制与 wait（2 单）
+
+- #4279 [bug] wait death notice for SIGKILLed background job has an extra space after `line N:`
+- #4288 [gnu-baseline] 边界死亡通知后 wait %1 仍收割到 137，应为 no such job / 127
+
+#### case（1 单）
+
+- #4227 [bug] case x in ;; esac reports wrong token: unexpected token 'esac' instead of ';;'
+
+#### 补全（1 单）
+
+- #4272 `compgen -G` returns nothing for a pattern without glob characters, and nothing at all under `set -f` (GNU returns matches in both cases)
+
+#### heredoc/herestring（2 单）
+
+- #4166 Heredoc EOF-warning face: three gaps in the quoted-comsub/piped neighbourhood (outputs correct)
+- #4197 [bug] heredoc EOF warning line attribution for compound-command redirect words uses the legacy seed
+
+#### 数组/assoc（2 单）
+
+- #4200 [bug] Compound array element mixing quote families is a syntax error: f=('a'"b"'c)
+- #4248 [gnu-baseline] compound assignment element: ${x:-$'…'} inside array element is stored literally, not expanded
+
+#### procsub（4 单）
+
+- #4046 respawn 孩子中 procsub plumbing 占用 fd 致 move 误判成功（生产者 fd 布局）
+- #4088 [longtail G3] coproc lifecycle residuals: dead coproc stays bound after pipe read; child group stalls after dead write; coproc simple command rejects procsub word
+- #4255 [bug] spurious write error on unread /dev/fd write end in process substitution
+- #4296 [bug] 退出路径同步执行 persistent output procsub body，退出可被无界阻塞（GNU 退出仅 ~10ms）
+
+#### 其他（8 单）
+
+- #4036 set -x: xtrace line and diagnostic interleave in opposite order to GNU
+- #4089 [longtail G4] cwd ghost: cd by path into a recreated directory does not adopt it (reads stay on the dead inode)
+- #4120 [gnu-baseline] chdir: error retrieving current directory 诊断只印 1 行，GNU 印 2 行（毒化 cd . 面）
+- #4228 [bug] Executor::drop restores synced thread locale during TLS teardown and aborts (0xc0000409)
+- #4247 [gnu-baseline] fc: first-command fc -l 0 reports Erange where GNU lists (index model lands last_hist=-1 on sole current entry)
+- #4266 this_command_name lifecycle: for/select loop heads do not clear it (GNU sets NULL)
+- #4270 parameter_transform_tests parallel race: tests share a fixed path under target/
+- #4274 [observation] 并行 in-process ${PS@P} 探针高频 abort：IO Safety violation: owned file descriptor already closed（macOS）
+
 ## [1.5.2] - 2026-11-24
 
 ### 修复
