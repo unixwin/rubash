@@ -40,3 +40,6 @@ pub mod issue4301_emulated_cat_compound_redirect;
 pub mod issue4303_compound_redirect_arith_error;
 #[path = "issues_4200_4299/issue4304_fdvar_walk_stops_at_arith_error.rs"]
 pub mod issue4304_fdvar_walk_stops_at_arith_error;
+
+#[path = "issues_4200_4299/issue4315_case_redirect_failglob_literal.rs"]
+pub mod issue4315_case_redirect_failglob_literal;
