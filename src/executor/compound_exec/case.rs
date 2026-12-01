@@ -1464,6 +1464,10 @@ impl Executor {
             .filter(|r| is_stdout_splice_redirect(cmd, r))
         {
             let target = self.expand_redirect_target(redirect);
+            // subst.c:12663-12668 failglob: abort before creating.
+            if self.redirect_failglob_aborted() {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
             // rubash#4303: an arithmetic error inside this redirect
             // word was already reported at expansion time (see
             // redirect_target_arithmetic_error); GNU redir.c stops
@@ -1481,6 +1485,10 @@ impl Executor {
             .filter(|r| is_stdout_write_redirect(r))
         {
             let _target = self.expand_redirect_target(redirect);
+            // subst.c:12663-12668 failglob: abort before binding.
+            if self.redirect_failglob_aborted() {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
             // rubash#4303: an arithmetic error inside this redirect
             // word was already reported at expansion time (see
             // redirect_target_arithmetic_error); GNU redir.c stops
@@ -1497,6 +1505,10 @@ impl Executor {
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
             let target = self.expand_redirect_target(redirect);
+            // subst.c:12663-12668 failglob: abort before creating.
+            if self.redirect_failglob_aborted() {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
             // rubash#4303: an arithmetic error inside this redirect
             // word was already reported at expansion time (see
             // redirect_target_arithmetic_error); GNU redir.c stops
@@ -1514,6 +1526,10 @@ impl Executor {
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
             let _target = self.expand_redirect_target(redirect);
+            // subst.c:12663-12668 failglob: abort before binding.
+            if self.redirect_failglob_aborted() {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
             // rubash#4303: an arithmetic error inside this redirect
             // word was already reported at expansion time (see
             // redirect_target_arithmetic_error); GNU redir.c stops

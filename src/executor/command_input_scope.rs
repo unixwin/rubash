@@ -1258,6 +1258,14 @@ impl Executor {
                 }
             }
         }
+        // rubash#4315: a failglob failure inside the fd-0 input
+        // target was already reported at expansion time (the
+        // `no match' diagnostic); the open-failure channel above
+        // declined it, so raise the recorded verdict here instead
+        // of opening the literal target.
+        if cmd.redirect_in.is_some() && self.redirect_failglob_aborted() {
+            return Err(ExecuteError::ExpansionFailure(1));
+        }
         // rubash#4303: an arithmetic error inside the fd-0 input
         // target was already reported at expansion time (see
         // redirect_target_arithmetic_error); the open-failure channel
@@ -3387,6 +3395,15 @@ impl Executor {
             return None;
         }
         let target = self.expand_redirect_target(redirect);
+        // rubash#4315: a failglob failure inside this input target
+        // was already reported at expansion time (the `no match'
+        // diagnostic); the probe open below would report the same
+        // word a second time (`zzz*: No such file or directory'), so
+        // decline it here — the fd-0 bind raises the recorded
+        // verdict instead (see bind_command_fd0_input).
+        if self.shell_state.redirect_failglob_error.get() {
+            return None;
+        }
         // rubash#4303: an arithmetic error inside this input target
         // was already reported at expansion time (see
         // redirect_target_arithmetic_error); the failure string
