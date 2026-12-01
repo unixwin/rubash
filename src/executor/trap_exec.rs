@@ -10102,7 +10102,29 @@ impl Executor {
                     redirect_failed = true;
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // rubash#4304: an arithmetic verdict stops the walk
+                    // like the gate's rejection — but the gate never runs
+                    // now, so the disk-command undo it would have done
+                    // (command_dispatch.rs:252) must happen here, or
+                    // earlier binds leak into the parent
+                    // (`cat {v}>ok.txt {w}>$((8#8))` left v bound).
+                    // Builtins and functions keep their binds, as GNU does.
+                    if self
+                        .redirect_target_arith_error
+                        .borrow()
+                        .contains_key(&Self::redirect_target_memo_key(redirect))
+                    {
+                        let in_process = cmd.words.first().is_some_and(|word| {
+                            super::builtin_names::is_shell_builtin_name(word)
+                                || self.function_name_for_command_word(word).is_some()
+                        });
+                        if !in_process {
+                            self.undo_child_fd_var_redirects();
+                        }
+                    }
+                    return Err(error);
+                }
             }
         }
         // Any unpaired heredoc entry (a store with no `redirects` twin)
@@ -10861,10 +10883,19 @@ impl Executor {
         // rubash#4300: an arithmetic error inside this word was already
         // reported at expansion time; GNU redir.c stops the walk at
         // the first error — never open the failed (empty) target and
-        // never report it a second time. Skip the entry; the gate
-        // rejects the command on the recorded verdict.
-        if self.redirect_target_arithmetic_error(redirect).is_some() {
-            return Ok(true);
+        // never report it a second time.
+        // rubash#4304: the walk stops here, raising the gate's verdict
+        // for the same error (ArithDiscard -> DISCARD, ArithFatal ->
+        // FORCE_EOF) — the old `Ok(true)` skip let the walk continue
+        // and bind later entries (`{w}>$((8#8)) {v}>ok.txt` bound v
+        // and created ok.txt where GNU binds nothing).
+        if let Some(verdict) = self.redirect_target_arithmetic_error(redirect) {
+            return match verdict {
+                super::redirection::RedirectRejection::ArithFatal => {
+                    Err(ExecuteError::ExitCode(self.expansion_fatal_status()))
+                }
+                _ => Err(ExecuteError::ExpansionFailure(1)),
+            };
         }
         let is_close = matches!(
             redirect.kind,
