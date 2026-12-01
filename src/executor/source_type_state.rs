@@ -188,6 +188,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             if redirect_target_fd(&target).is_none() {
                 // rubash#3828: retain the prepare open — the bind walk
                 // adopts it as this entry's one open (GNU
@@ -223,6 +231,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -242,6 +258,14 @@ impl Executor {
             // the redirect_out arm above).
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             if redirect_target_fd(&target).is_none() && !is_null_device(&target) {
                 // rubash#3828: retain the prepare open — the bind walk
@@ -287,6 +311,14 @@ impl Executor {
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             // rubash#826: the `2>>` arm never opened the target at group
             // level, so `{ :; } 2>>err.log > /nonexistent/f` lost the

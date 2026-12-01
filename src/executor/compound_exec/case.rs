@@ -1464,6 +1464,14 @@ impl Executor {
             .filter(|r| is_stdout_splice_redirect(cmd, r))
         {
             let target = self.expand_redirect_target(redirect);
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the create below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             if redirect_target_fd(&target).is_none() {
                 self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
             }
@@ -1473,6 +1481,14 @@ impl Executor {
             .filter(|r| is_stdout_write_redirect(r))
         {
             let _target = self.expand_redirect_target(redirect);
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the create below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
         }
 
         if let Some(redirect) = cmd
@@ -1481,6 +1497,14 @@ impl Executor {
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
             let target = self.expand_redirect_target(redirect);
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the create below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             if redirect_target_fd(&target).is_none() && !is_null_device(&target) {
                 self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
             }
@@ -1490,6 +1514,14 @@ impl Executor {
             .filter(|r| is_stderr_splice_redirect(cmd, r))
         {
             let _target = self.expand_redirect_target(redirect);
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the create below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
         }
 
         Ok(())
