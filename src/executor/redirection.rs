@@ -556,6 +556,27 @@ impl Executor {
         self.redirect_target_arith_error.borrow().get(&key).copied()
     }
 
+    /// rubash#4303: the [`ExecuteError`] form of the verdict above —
+    /// the compound prepare arms and the compound binder raise it
+    /// directly (the simple-command gate converts through its own
+    /// rejection channel; same values, same classes: a plain
+    /// evalerror DISCARDs the command's list at status 1, the fatal
+    /// class ends the non-interactive shell with the mode's fatal
+    /// status).
+    pub(in crate::executor) fn redirect_target_arithmetic_error_as_execute_error(
+        &mut self,
+        redirect: &Redirect,
+    ) -> Option<ExecuteError> {
+        self.redirect_target_arithmetic_error(redirect)
+            .map(|verdict| {
+                if verdict == RedirectRejection::ArithFatal {
+                    ExecuteError::ExitCode(self.expansion_fatal_status())
+                } else {
+                    ExecuteError::ExpansionFailure(1)
+                }
+            })
+    }
+
     /// GNU redir.c:911-919 for ONE restricted-write entry: ambiguity
     /// resolves BEFORE the restricted refusal — redirection_expand yields
     /// zero fields without an anchored quoted span, or more than one

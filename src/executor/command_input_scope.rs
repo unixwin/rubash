@@ -1258,6 +1258,16 @@ impl Executor {
                 }
             }
         }
+        // rubash#4303: an arithmetic error inside the fd-0 input
+        // target was already reported at expansion time (see
+        // redirect_target_arithmetic_error); the open-failure channel
+        // above declined it, so raise the recorded verdict here
+        // instead of binding the empty target's text mirror.
+        if let Some(redirect) = cmd.redirect_in.as_deref() {
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
+        }
         if let Some(file) = self.compound_fd0_stream_file(cmd) {
             // Snapshot the FUNCTION_STDIN pair too: restore_command_fd0_input
             // is unconditional, and this branch never rewrites the text
@@ -1581,6 +1591,14 @@ impl Executor {
             // at the expansion; abort the compound before any fd binding.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             // rubash#2635: an explicit redirector at/above the
             // RLIMIT_NOFILE soft limit fails at this list position —
@@ -2174,6 +2192,14 @@ impl Executor {
             // at the expansion; abort the compound before any fd binding.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             // rubash#2635: an explicit redirector at/above the
             // RLIMIT_NOFILE soft limit fails at this list position —
@@ -3361,6 +3387,15 @@ impl Executor {
             return None;
         }
         let target = self.expand_redirect_target(redirect);
+        // rubash#4303: an arithmetic error inside this input target
+        // was already reported at expansion time (see
+        // redirect_target_arithmetic_error); the failure string
+        // below would be a second diagnostic for the same word, so
+        // decline it here — the fd-0 bind raises the recorded
+        // verdict instead (see bind_command_fd0_input).
+        if self.redirect_target_arithmetic_error(redirect).is_some() {
+            return None;
+        }
         if super::execution_misc::is_closed_redirect_target(&target) {
             return None;
         }

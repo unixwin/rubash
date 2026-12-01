@@ -4586,6 +4586,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             // Mirror of the apply arm's prepare step: `>&1`-style dup
             // targets are entry-bound already (never created), and
             // closed targets (`>&-`) create nothing.
@@ -4607,6 +4615,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             // The apply arm creates nothing for appends (the binder's
             // own open creates on demand); the expansion above is the
             // arm's only entry side effect.
@@ -4624,6 +4640,14 @@ impl Executor {
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             // Mirror of the apply arm's prepare step, including the
             // /dev/null and closed-target carve-outs.
@@ -4651,6 +4675,14 @@ impl Executor {
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
         }
         Ok(())
