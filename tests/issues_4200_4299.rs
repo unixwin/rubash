@@ -43,3 +43,6 @@ pub mod issue4304_fdvar_walk_stops_at_arith_error;
 
 #[path = "issues_4200_4299/issue4315_case_redirect_failglob_literal.rs"]
 pub mod issue4315_case_redirect_failglob_literal;
+
+#[path = "issues_4200_4299/issue4310_fdvar_walk_openfail_undo.rs"]
+pub mod issue4310_fdvar_walk_openfail_undo;
