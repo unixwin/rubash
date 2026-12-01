@@ -32,3 +32,6 @@ mod issue4296_procsub_finish_detached;
 
 #[path = "issues_4200_4299/issue4300_redirect_target_arith_error.rs"]
 pub mod issue4300_redirect_target_arith_error;
+
+#[path = "issues_4200_4299/issue4301_emulated_cat_compound_redirect.rs"]
+pub mod issue4301_emulated_cat_compound_redirect;
