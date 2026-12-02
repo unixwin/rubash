@@ -1322,6 +1322,62 @@ pub fn wait_child_slice(
     child.wait().map(Some)
 }
 
+/// One multi-member wait-poll slice sleep that returns as soon as
+/// a handled signal is delivered instead of sleeping out the full
+/// quantum (rubash#4332). `std::thread::sleep` guarantees AT LEAST
+/// the requested duration — its nanosleep loop resumes the
+/// remainder after EINTR — so a delivery landing ~1 ms into a
+/// slice still cost the whole quantum before the poll re-ran. The
+/// shell's handlers are installed without SA_RESTART
+/// (signals/dispositions.rs clears it — GNU sig.c:835 shape), so a
+/// single raw nanosleep returns EINTR on the first delivery and
+/// the caller re-polls at once; with no delivery it sleeps the
+/// full slice, so the poll cadence for a live job is unchanged.
+/// Single-child foreground waits do not slice at all: they block
+/// in `waitpid_blocking` below (a sleep is never woken by the
+/// child's exit — SIGCHLD is deliberately unregistered, see
+/// signals/dispositions.rs — while waitpid is woken by the kernel
+/// at the state change itself).
+pub fn sleep_wait_slice(slice: std::time::Duration) {
+    let ts = libc::timespec {
+        tv_sec: slice.as_secs() as _,
+        tv_nsec: slice.subsec_nanos() as _,
+    };
+    unsafe {
+        libc::nanosleep(&ts, std::ptr::null_mut());
+    }
+}
+
+/// Blocking waitpid for ONE child that surfaces EINTR instead of
+/// hiding it (rubash#4332). std's `Child::wait` retries EINTR
+/// internally, which is what forced the foreground waits into
+/// 10 ms try_wait slices in the first place (rubash#3284: a
+/// recorded terminating delivery was never observed until the
+/// child ended) — and the slices charged up to a full quantum of
+/// dead time after every child exit, because no SIGCHLD handler
+/// exists to cut a sleep short (SIGCHLD is deliberately
+/// unregistered, see signals/dispositions.rs). A raw blocking
+/// waitpid is GNU's waitchld shape (jobs.c:3064): the kernel
+/// wakes it the instant the child exits, and a managed signal's
+/// delivery — handlers are installed without SA_RESTART
+/// (signals/dispositions.rs) — interrupts it with EINTR, so the
+/// caller observes the mailbox and re-blocks, at delivery time
+/// rather than slice time. The status is reaped through the raw
+/// call, so the caller must not expect the `Child` handle to
+/// reap it again (the existing raw-waitpid wait,
+/// wait_fg_child_job_control, follows the same contract). EINTR
+/// is returned as an `Interrupted` error; any other error
+/// (ECHILD included) propagates exactly as try_wait's does.
+pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut raw: libc::c_int = 0;
+    let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut raw, 0) };
+    if waited == pid as libc::pid_t {
+        return Ok(std::process::ExitStatus::from_raw(raw));
+    }
+    Err(std::io::Error::last_os_error())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

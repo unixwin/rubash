@@ -432,6 +432,9 @@ fn wait_for_windows_pipeline_member(
     // reaps that genuine 141. The arming and kill below are therefore
     // runtime-gated with cfg!(not(unix)) — compiled everywhere (the
     // Windows path stays byte-identical), never armed on Unix.
+    // rubash#4332: on unix the member wait blocks in waitpid; the
+    // interval now serves only the non-unix poll.
+    #[cfg_attr(unix, allow(dead_code))]
     const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(5);
     const NATURAL_EXIT_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
     let mut downstream = downstream;
@@ -502,7 +505,24 @@ fn wait_for_windows_pipeline_member(
             }
             return Err(error);
         }
-        std::thread::sleep(POLL_INTERVAL);
+        // rubash#4332: on unix, block in a raw waitpid for this
+        // member instead of sleeping out the poll interval (the
+        // hard-kill deadline above never arms on unix,
+        // rubash#2250, and the downstream handle's formal wait
+        // happens elsewhere); a handled delivery interrupts the
+        // block and the loop's observe drain runs on the next
+        // iteration.
+        #[cfg(unix)]
+        match crate::fd::waitpid_blocking(process.id()) {
+            Ok(status) => {
+                super::read_helpers::note_reaped_child_cpu(process);
+                return Ok(status);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ExecuteError::IoError(error)),
+        }
+        #[cfg(not(unix))]
+        crate::fd::sleep_wait_slice(POLL_INTERVAL);
     }
 }
 
@@ -5914,7 +5934,7 @@ impl Executor {
                 );
                 forwarded = true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::fd::sleep_wait_slice(std::time::Duration::from_millis(10));
         };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait — exit, signal death, stop, or error.

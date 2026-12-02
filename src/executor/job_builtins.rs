@@ -3061,7 +3061,7 @@ impl Executor {
             if (0..pids.len()).all(|i| statuses[i].is_some() || stopped[i].is_some()) {
                 break None;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::fd::sleep_wait_slice(std::time::Duration::from_millis(10));
         };
         if let Some(error) = poll_error {
             for (member, child) in handles {
