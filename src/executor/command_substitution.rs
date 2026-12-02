@@ -3999,11 +3999,31 @@ fn read_time_body_error_in_command(
             return Some(hit);
         }
     }
+    // rubash#4322: walk each distinct substitution body once per
+    // command. command_word_texts collects the raw and value
+    // spellings of every word because either can expose a
+    // substitution the other hides — but when both spellings expose
+    // the SAME substitution (the quoted nesting shape: raw
+    // `"$(...)"` next to its dequoted twin `$(...)`), the second
+    // walk re-walks an identical parsed body, doubling the walk at
+    // every nesting level (2^depth walks for a depth-nested quoted
+    // comsub, so depth 20 never returned). The first spelling's
+    // walk already decides the body — same source, same parse, same
+    // marker verdict — and it runs first, so the first hit and its
+    // line frame are unchanged.
+    let mut walked_body_sources: Vec<String> = Vec::new();
     for text in command_word_texts(command) {
         for node in crate::parser::command_substitutions_in_word_live_public(text) {
             if node.backtick {
                 continue;
             }
+            if walked_body_sources
+                .iter()
+                .any(|source| source == &node.source)
+            {
+                continue;
+            }
+            walked_body_sources.push(node.source.clone());
             let node_offset = command_offset + substitution_line_offset(text, &node);
             if let Some(marker) = comsub_body_error_marker(&node.commands) {
                 let mut marker = marker.clone();
