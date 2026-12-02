@@ -6007,6 +6007,14 @@ fn raw_has_unquoted_extglob_operator(raw: &str) -> bool {
             index += 1;
             continue;
         }
+        if !single {
+            if let Some(next) =
+                crate::parser::pathname_pattern::skip_nested_expansion(&chars, index)
+            {
+                index = next;
+                continue;
+            }
+        }
         if ch == '\\' && !single {
             escaped = true;
             index += 1;

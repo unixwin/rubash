@@ -99,6 +99,12 @@ fn quoted_segment(
 ) -> Option<(WordQuote, usize)> {
     let mut index = start + opener_len;
     while index < chars.len() {
+        if terminator == '"' {
+            if let Some(next_index) = super::pathname_pattern::skip_nested_expansion(chars, index) {
+                index = next_index;
+                continue;
+            }
+        }
         if chars[index] == '\\' && terminator != '\'' {
             index += 2;
             continue;

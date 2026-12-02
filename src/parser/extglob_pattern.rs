@@ -296,6 +296,17 @@ fn skip_quoted(chars: &[char], start: usize, delimiter: char) -> Option<usize> {
             index += 1;
             continue;
         }
+        // rubash#4346 / GNU parse.y xparse_dolparen: inside double quotes a
+        // `$(...)`, `$[...]`, `${...}`, or `` `...` `` body owns its own
+        // quote state — a `"` inside `'...'` (e.g. `"$(echo 'a"?(b')"`) does
+        // NOT close the outer double quote or expose `?(` as an unquoted
+        // extglob group in the enclosing word.
+        if delimiter == '"' {
+            if let Some(next_index) = super::pathname_pattern::skip_nested_expansion(chars, index) {
+                index = next_index;
+                continue;
+            }
+        }
         if ch == delimiter {
             return Some(index + 1);
         }
@@ -419,4 +430,28 @@ fn skip_backtick(chars: &[char], start: usize) -> Option<usize> {
         index += 1;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extglob_patterns_in_word_with_raw;
+
+    #[test]
+    fn issue4346_double_quoted_comsub_with_single_quoted_quote_and_extglob_is_inert() {
+        for raw in [
+            r#""$(echo 'a"?(b')""#,
+            r#""$(echo 'a"*(b')""#,
+            r#""$(echo 'a"+(b')""#,
+            r#""$(echo 'a"@(b')""#,
+            r#""$(echo 'a"!(b')""#,
+            r#""$(echo 'a"b?(c')""#,
+            r#""$(sed -nE 's/^base_ref:[[:space:]]*"?([^"#[:space:]]+)"?.*$/\1/p' "$CONFIG_FILE" | head -n 1)""#,
+        ] {
+            let patterns = extglob_patterns_in_word_with_raw(raw, raw);
+            assert!(
+                patterns.is_empty(),
+                "expected no top-level extglob pattern for {raw}, got {patterns:?}"
+            );
+        }
+    }
 }
