@@ -3157,6 +3157,50 @@ impl Executor {
     pub(in crate::executor) fn session_cwd_path_resolves(&self, cwd: &std::path::Path) -> bool {
         #[cfg(unix)]
         {
+            // rubash#4325: per-command memo (see the field doc on
+            // Executor::cwd_anchor_verdict_memo). The key is the cwd
+            // path plus the anchor's Arc identity plus the preopened
+            // generation: a `cd` moves the path, an anchor
+            // replacement moves the identity, and the next command
+            // moves the generation, so a stale verdict can never be
+            // served to a command it does not belong to.
+            let generation = self.preopened_generation.get();
+            let anchor_identity = {
+                let anchor = self.shell_state.cwd_anchor.borrow();
+                anchor
+                    .as_ref()
+                    .map_or(0, |anchor| std::sync::Arc::as_ptr(&anchor.dir) as usize)
+            };
+            if let Some((memo_cwd, memo_anchor, memo_generation, verdict)) =
+                &*self.cwd_anchor_verdict_memo.borrow()
+            {
+                if *memo_generation == generation
+                    && *memo_anchor == anchor_identity
+                    && memo_cwd == cwd
+                {
+                    return *verdict;
+                }
+            }
+            let verdict = self.session_cwd_path_resolves_uncached(cwd);
+            let anchor_identity = {
+                let anchor = self.shell_state.cwd_anchor.borrow();
+                anchor
+                    .as_ref()
+                    .map_or(0, |anchor| std::sync::Arc::as_ptr(&anchor.dir) as usize)
+            };
+            *self.cwd_anchor_verdict_memo.borrow_mut() =
+                Some((cwd.to_path_buf(), anchor_identity, generation, verdict));
+            verdict
+        }
+        #[cfg(not(unix))]
+        {
+            self.session_cwd_path_resolves_uncached(cwd)
+        }
+    }
+
+    fn session_cwd_path_resolves_uncached(&self, cwd: &std::path::Path) -> bool {
+        #[cfg(unix)]
+        {
             use std::os::unix::fs::MetadataExt;
             let held = {
                 let anchor = self.shell_state.cwd_anchor.borrow();
