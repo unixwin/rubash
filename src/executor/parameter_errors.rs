@@ -1347,6 +1347,20 @@ impl Executor {
         // empty — otherwise a `:?` earlier in the list would see a
         // later fragment's bind.
         crate::executor::expand_braced_indices::scan_sim_clear();
+        // rubash#4323: the fragment walk's per-body arithmetic
+        // verdict exists only to record simulated binds for later
+        // judgments of this same scan — `${...}` fragment verdicts,
+        // or (under `set -u`) later words' nounset adjudication.
+        // When neither can occur, the verdict's clone + evaluate +
+        // diff is discarded work on every command that merely
+        // contains a `$((...))`; skip it for the whole command.
+        let walk_records_arith_writes =
+            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+                || cmd
+                    .words
+                    .iter()
+                    .chain(cmd.assignment_values())
+                    .any(|text| text.contains("${"));
         let mut seen_comsub = false;
         for (index, word) in cmd.words.iter().enumerate() {
             let raw = cmd
@@ -1421,6 +1435,7 @@ impl Executor {
                     raw_ctx,
                     seen_comsub || has_comsub || has_braces,
                     true,
+                    walk_records_arith_writes,
                 );
             if deferred {
                 return None;
@@ -1463,6 +1478,7 @@ impl Executor {
                     raw_ctx,
                     seen_comsub || has_comsub,
                     true,
+                    walk_records_arith_writes,
                 );
             if deferred {
                 return None;
@@ -1666,6 +1682,7 @@ impl Executor {
             raw_ctx,
             defer_bad_subst,
             true,
+            true,
         )
     }
 
@@ -1718,7 +1735,7 @@ impl Executor {
         });
         let verdict = self
             .parameter_expansion_error_in_word_context_with_raw_and_defer(
-                word, true, raw_ctx, false, false,
+                word, true, raw_ctx, false, false, true,
             )
             .0;
         if verdict.is_none() {
@@ -2754,6 +2771,7 @@ impl Executor {
             raw_ctx,
             false,
             true,
+            true,
         )
         .0
     }
@@ -2772,6 +2790,20 @@ impl Executor {
     /// passes `false` and the unmasked nounset arm below is skipped
     /// while `:?`, bad substitution, and bad array subscript verdicts
     /// keep the scan's immediate return.
+    ///
+    /// rubash#4323: `record_arith_writes` gates the arithmetic-unit
+    /// verdict in the fragment walk below. That verdict fully
+    /// evaluates each `$((...))` body against a cloned evolved table
+    /// (clone + evaluate + whole-table diff) purely to record the
+    /// body's binds in the simulated table, where the only readers
+    /// are later judgments of the SAME scan call: `${...}` fragment
+    /// verdicts and — under `set -u` — the nounset arm's `$name`
+    /// adjudication of later words. The simple-command pre-scan
+    /// passes `false` when neither reader can occur for the command
+    /// (nounset off and no `${` in any word or assignment value), so
+    /// the common `$((...))`-only command skips the duplicate
+    /// evaluation entirely; every other entry passes `true` and keeps
+    /// the historical behavior byte for byte.
     fn parameter_expansion_error_in_word_context_with_raw_and_defer(
         &self,
         word: &str,
@@ -2779,6 +2811,7 @@ impl Executor {
         raw_ctx: Option<ScanRawContext<'_>>,
         defer_bad_subst: bool,
         check_nounset: bool,
+        record_arith_writes: bool,
     ) -> (Option<(String, String, i32)>, bool) {
         // perf6 admission: same necessary condition as
         // parameter_assignment_error_in_word — every arm (nounset `$ref`,
@@ -2882,7 +2915,7 @@ impl Executor {
                 // that READS an earlier unit's bind (`$(( j+=1 ))`
                 // after `$(( j=2 ))`) still yields its write set
                 // instead of a phantom trap skipping the re-record.
-                if rest.starts_with("$((") {
+                if record_arith_writes && rest.starts_with("$((") {
                     let chars: Vec<char> = rest.chars().collect();
                     if let Some((body, _end)) = arith_expansion_body_at(&chars, 1) {
                         let overlaid = self.scan_evolved_env_vars();
