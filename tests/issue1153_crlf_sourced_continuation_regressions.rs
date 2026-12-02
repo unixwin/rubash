@@ -71,7 +71,10 @@ fn run_source(path: &PathBuf) -> (String, String, Option<i32>) {
 }
 
 fn run_direct(path: &PathBuf) -> (String, String, Option<i32>) {
-    let output = Command::new(RUBASH).arg(path).output().expect("run rubash script");
+    let output = Command::new(RUBASH)
+        .arg(path)
+        .output()
+        .expect("run rubash script");
     (
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
@@ -95,7 +98,11 @@ fn assert_sourced_crlf_contract(tag: &str, path: &PathBuf, joined_stdout: &str) 
         // #731 GNU parity: backslash-CR is an escaped CR, not a
         // continuation -- the group still splits and line 2 is its own
         // (unknown) command.
-        assert_eq!(code, Some(127), "{tag}: rc, stdout={stdout:?} stderr={stderr}");
+        assert_eq!(
+            code,
+            Some(127),
+            "{tag}: rc, stdout={stdout:?} stderr={stderr}"
+        );
         assert!(
             stderr.contains("command not found"),
             "{tag}: expected the split-group error, stderr={stderr}"
@@ -231,7 +238,11 @@ fn issue1153_direct_crlf_execution_unchanged() {
         assert_eq!(code, Some(0), "direct: rc, stderr={stderr}");
         assert_eq!(stdout, "first second\n", "direct: stdout");
     } else {
-        assert_eq!(code, Some(127), "direct: rc, stdout={stdout:?} stderr={stderr}");
+        assert_eq!(
+            code,
+            Some(127),
+            "direct: rc, stdout={stdout:?} stderr={stderr}"
+        );
         assert!(
             stderr.contains("command not found"),
             "direct: expected the split-group error, stderr={stderr}"
