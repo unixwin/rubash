@@ -2258,6 +2258,14 @@ pub struct Executor {
     /// external rename mid-setup is the same exposure GNU's single
     /// pass has), so the walks share the first answer of the command.
     /// Per-command only — never a per-lifetime cache.
+    /// The memo is consulted only inside the `#[cfg(unix)]` arm of
+    /// `session_cwd_path_resolves` (the verdict is a statx identity
+    /// comparison); the non-unix arm calls the uncached function
+    /// directly, so on non-unix targets the field is initialized at
+    /// both construction sites but never read. The targeted allow
+    /// below records that cfg asymmetry instead of cfg-gating the
+    /// field and its constructors.
+    #[allow(dead_code)]
     pub(crate) cwd_anchor_verdict_memo:
         std::cell::RefCell<Option<(std::path::PathBuf, usize, u64, bool)>>,
     /// rubash#4325: redirect entries an earlier walk of THIS command
