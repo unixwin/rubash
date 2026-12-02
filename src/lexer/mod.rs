@@ -2757,9 +2757,26 @@ pub fn unclosed_dollar_bracket_eof(input: &str) -> Option<skip::DollarBracketEof
 /// not submit the line with the backslash dropped. Drivers accumulate with
 /// the newline attached, so probe the text before it; a retained CR (CRLF
 /// line) then correctly reads as an ESCAPED carriage return, which GNU also
-/// does not treat as a continuation.
+/// does not treat as a continuation. On Windows the lexer's own line split
+/// has already removed that CR by the time the text is lexed
+/// (push_main_line), so the probe mirrors the strip there -- see the
+/// niubash#1153 note in the body.
 pub fn stdin_line_ends_with_continuation(input: &str) -> bool {
     let text = input.strip_suffix('\n').unwrap_or(input);
+    // niubash#1153: on Windows the lexer strips a CR immediately before
+    // the newline when it splits lines (push_main_line, rubash#140), so
+    // a backslash-CRLF line IS a continuation once lexed. This verdict
+    // runs over the raw accumulated text, so it must mirror that rule or
+    // the grouped/source gather closes the group one line early and the
+    // continuation line runs as its own command. Gate it exactly like
+    // the lexer: on Unix the CR stays an escaped carriage return (GNU
+    // parity, #731), so the strip is cfg!(windows)-only. Only the
+    // verdict changes -- the accumulated text keeps its original bytes.
+    let text = if cfg!(windows) {
+        text.strip_suffix('\r').unwrap_or(text)
+    } else {
+        text
+    };
     // Same admission as the feeder's per-line gate: the scan's only `true`
     // exit is the trailing-backslash parity epilogue, so a final byte other
     // than `\` provably answers false without the whole-buffer walk.
