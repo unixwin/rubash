@@ -21,11 +21,20 @@
 //! varies by platform (macOS adds ~10 ms per child by itself),
 //! but the pre-fix tax is a further ~9-11 ms per child on top of
 //! whatever the control pays. At 300 x sleep 0.01 the measured
-//! pre-fix wall is ~1.8x the control's on both Linux and macOS,
-//! and a healthy build tracks the control at ~1.0 — the 1.35
-//! budget sits between the two with room for load noise (the
-//! per-iteration CPU of a debug build inflates under load, but
-//! it inflates the pre-fix wall by the same absolute amount).
+//! pre-fix wall is ~1.8-2.1x the control's on Linux and macOS.
+//! A healthy build's ratio is NOT ~1.0, though: what remains
+//! after the quantum is the shell's per-iteration CPU (spawn,
+//! dispatch, bookkeeping — several ms in a debug build), which
+//! the C control barely pays, and on a loaded shared runner
+//! that CPU demand is exactly what contention taxes (a blocked
+//! waiter does not compete; a runnable one does). Measured
+//! healthy ratios: ~1.30 on an idle Linux host, ~1.47 on the
+//! loaded CI census runner; measured pre-fix ratios: ~2.1 idle,
+//! ~1.9+ loaded. The 1.6 budget sits between the two envelopes
+//! with margin on both sides (round 2 recalibration: the
+//! original 1.35 was calibrated on an idle fast host and failed
+//! a healthy build in CI at 1.47, while the quantum it guards
+//! against is a ~+0.75-1.0 ratio effect on every host).
 #![cfg(unix)]
 
 use std::io::Write;
@@ -94,7 +103,10 @@ fn sequential_short_sleeps_pay_no_wait_quantum() {
     // shell — a blocking-wait control — and rubash must track
     // it. 300 iterations at 0.01 s: the pre-fix tax (~9-11 ms
     // per child) roughly doubles the loop's wall versus the
-    // control on both Linux and macOS; post-fix it tracks ~1.0.
+    // control on both Linux and macOS; post-fix the wall is the
+    // control's plus this shell's own per-iteration CPU, which
+    // the 1.6 budget (see the module doc) absorbs on both idle
+    // and loaded hosts while the quantum stays far outside it.
     let script = "i=0\n\
                   while [ $i -lt 300 ]; do /bin/sleep 0.01; i=$((i+1)); done\n\
                   echo done\n";
@@ -107,7 +119,7 @@ fn sequential_short_sleeps_pay_no_wait_quantum() {
         .expect("sequential short sleeps exceeded the 60 s hard bound");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "done\n");
-    let budget = c_elapsed.mul_f64(1.35) + Duration::from_millis(250);
+    let budget = c_elapsed.mul_f64(1.6) + Duration::from_millis(250);
     assert!(
         elapsed <= budget,
         "300 x sleep 0.01 took {elapsed:?} vs the blocking-wait \
