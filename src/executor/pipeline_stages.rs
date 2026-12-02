@@ -1499,6 +1499,7 @@ impl Executor {
                     &glob_pattern,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => args.extend(matches),
                     glob::PathnameExpansion::NoMatch => args.push(value),

@@ -236,6 +236,39 @@ pub fn proc_dir_entries(_path: &str) -> Option<Vec<String>> {
     None
 }
 
+/// [`proc_dir_entries`] plus the one directory whose entries are
+/// session state rather than registry state: the fd directory of the
+/// shell's own process. Its names are the caller-fed live fd numbers
+/// (the fd table lives in the executor; this generator cannot hold
+/// it — the same caller-fed discipline as [`proc_link_target`]'s cwd
+/// and root forms). The self spellings enumerate; a foreign pid's fd
+/// directory stays None, the limit `proc_unary_facts` documents for
+/// the existence face. niubash#1147.
+#[cfg(windows)]
+pub(crate) fn proc_dir_entries_with_fds(path: &str, open_fds: &[u32]) -> Option<Vec<String>> {
+    if let Some(entries) = proc_dir_entries(path) {
+        return Some(entries);
+    }
+    let trimmed = path.strip_suffix('/').unwrap_or(path);
+    let (pid_ref, tail) = parse_pid_spelling(trimmed)?;
+    if tail != "fd" || !pid_ref_alive(pid_ref) {
+        return None;
+    }
+    let own = match pid_ref {
+        PidRef::SelfPid => true,
+        PidRef::Pid(pid) => pid == std::process::id(),
+    };
+    if !own {
+        return None;
+    }
+    Some(open_fds.iter().map(|fd| fd.to_string()).collect())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn proc_dir_entries_with_fds(path: &str, _open_fds: &[u32]) -> Option<Vec<String>> {
+    proc_dir_entries(path)
+}
+
 /// Synthetic content for a /proc pseudo-file, or None when `path` is not one
 /// of the emulated files. Each call generates a fresh snapshot.
 ///
@@ -2020,6 +2053,24 @@ mod tests {
             // 4294967294 cannot be a live pid (outside the pid space the
             // allocator hands out), so its directory must not enumerate,
             // its files must not generate, and its links must not classify.
+            // niubash#1147: the fd-fed face enumerates the shell's own
+            // fd directory from the caller-fed numbers — the plain
+            // face cannot (it holds no fd table) — and a dead pid's
+            // fd directory does not enumerate either.
+            assert!(proc_dir_entries("/proc/self/fd").is_none());
+            let fds = [0, 1, 2, 5];
+            let names = proc_dir_entries_with_fds("/proc/self/fd", &fds)
+                .expect("own fd dir enumerates with fds fed");
+            assert_eq!(names, vec!["0", "1", "2", "5"]);
+            let own = std::process::id();
+            let by_pid = proc_dir_entries_with_fds(&format!("/proc/{own}/fd"), &fds)
+                .expect("own-pid fd dir enumerates");
+            assert_eq!(by_pid, names);
+            let trailed = proc_dir_entries_with_fds("/proc/self/fd/", &fds)
+                .expect("trailing slash enumerates");
+            assert_eq!(trailed, names);
+            assert!(proc_dir_entries_with_fds("/proc/4294967294/fd", &fds).is_none());
+            assert!(proc_dir_entries_with_fds("/proc/self/fd/0", &fds).is_none());
             assert!(proc_dir_entries("/proc/4294967294").is_none());
             assert!(proc_file_content("/proc/4294967294/status").is_none());
             assert!(!proc_is_link_path("/proc/4294967294/exe"));

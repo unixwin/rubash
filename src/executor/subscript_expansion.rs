@@ -1394,6 +1394,7 @@ impl Executor {
                     &glob_word,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     super::glob::PathnameExpansion::Matches(matches) => {
                         for value in matches {
@@ -1453,6 +1454,7 @@ impl Executor {
                     &field,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     super::glob::PathnameExpansion::Matches(matches) => matches,
                     super::glob::PathnameExpansion::NoMatch => vec![field],

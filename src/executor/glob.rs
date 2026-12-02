@@ -306,8 +306,9 @@ pub(crate) fn pathname_expand_word(
     word: &str,
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
+    open_fds: &[u32],
 ) -> PathnameExpansion {
-    pathname_expand_word_gated(word, env_vars, cwd, false)
+    pathname_expand_word_gated(word, env_vars, cwd, false, open_fds)
 }
 
 /// The `compgen -G` / compspec globpat entry (pcomplete.c
@@ -328,8 +329,9 @@ pub(crate) fn compgen_globpat_expand_word(
     word: &str,
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
+    open_fds: &[u32],
 ) -> PathnameExpansion {
-    pathname_expand_word_gated(word, env_vars, cwd, true)
+    pathname_expand_word_gated(word, env_vars, cwd, true, open_fds)
 }
 
 fn pathname_expand_word_gated(
@@ -337,6 +339,7 @@ fn pathname_expand_word_gated(
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
     for_compgen: bool,
+    open_fds: &[u32],
 ) -> PathnameExpansion {
     if word.is_empty() && !for_compgen {
         return PathnameExpansion::NoMatch;
@@ -422,6 +425,7 @@ fn pathname_expand_word_gated(
             extglob,
             env_vars,
             cwd,
+            open_fds,
         );
     }
 
@@ -443,6 +447,7 @@ fn pathname_expand_word_gated(
         globskipdots,
         env_vars,
         cwd,
+        open_fds,
     );
     let matches = apply_globignore(matches, env_vars);
     if matches.is_empty() {
@@ -461,6 +466,7 @@ fn pathname_expand_segments(
     extglob: bool,
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
+    open_fds: &[u32],
 ) -> PathnameExpansion {
     // Assigning GLOBIGNORE also makes dotfiles matchable (bash variables.c
     // setup_glob_ignore clears noglob_dot_filenames).
@@ -477,6 +483,7 @@ fn pathname_expand_segments(
         globskipdots,
         env_vars,
         cwd,
+        open_fds,
     );
     let matches = apply_globignore(matches, env_vars);
     if matches.is_empty() {
@@ -497,6 +504,7 @@ fn glob_filename_expand(
     globskipdots: bool,
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
+    open_fds: &[u32],
 ) -> Vec<String> {
     let (directory, filename) = split_last_unquoted_slash(pattern);
 
@@ -516,6 +524,7 @@ fn glob_filename_expand(
             globskipdots,
             env_vars,
             cwd,
+            open_fds,
         );
         let mut out = Vec::new();
         for dname in dirs {
@@ -526,7 +535,8 @@ fn glob_filename_expand(
                 // directory (a live pid dir) is a directory for this
                 // check even though nothing physical backs it.
                 if anchored_physical(&dname, env_vars, cwd).is_dir()
-                    || crate::special_paths::synthetic_proc_dir_entries(&dname).is_some()
+                    || crate::special_paths::synthetic_proc_dir_entries_with_fds(&dname, open_fds)
+                        .is_some()
                 {
                     out.push(format!("{dname}/"));
                 }
@@ -540,6 +550,7 @@ fn glob_filename_expand(
                     globskipdots,
                     env_vars,
                     cwd,
+                    open_fds,
                 ) {
                     out.push(join_dir_to_name(&dname, &name));
                 }
@@ -572,6 +583,7 @@ fn glob_filename_expand(
         globskipdots,
         env_vars,
         cwd,
+        open_fds,
     );
     if directory.is_empty() {
         return names;
@@ -594,6 +606,7 @@ fn glob_vector_expand(
     globskipdots: bool,
     env_vars: &std::collections::HashMap<String, String>,
     cwd: &Path,
+    open_fds: &[u32],
 ) -> Vec<String> {
     // G-02: every physical access anchors at the session cwd; `dir` keeps
     // its logical form for result construction only.
@@ -601,8 +614,10 @@ fn glob_vector_expand(
     // rubash#1917 A3: a synthetic /proc directory has no physical
     // backing; its entries come from the registry's one enumeration
     // source. Asked once here, the answer serves all three branches
-    // below (directory probe, stat fast path, scan).
-    let proc_entries = crate::special_paths::synthetic_proc_dir_entries(dir);
+    // below (directory probe, stat fast path, scan). niubash#1147: the
+    // fd-fed face — the shell's own fd directory enumerates the
+    // caller-fed live fd numbers through the same source.
+    let proc_entries = crate::special_paths::synthetic_proc_dir_entries_with_fds(dir, open_fds);
     // glob.c:669-691: an empty pattern just requires DIR to be a directory
     // and yields one empty name (glob_dir_to_array re-attaches the slash).
     if pattern.is_empty() {
@@ -627,7 +642,16 @@ fn glob_vector_expand(
         // or a live pid directory) with nothing physical to stat.
         if proc_entries.is_some() {
             let joined = join_dir_to_name(dir, &npat);
-            if crate::special_paths::synthetic_proc_content(&joined).is_some()
+            // niubash#1147: membership in the enumerated names is the
+            // direct truth for a child of an enumerated directory —
+            // the fd directory's leaves are none of the three classes
+            // below (no content, no link entry, no sub-directory), so
+            // without this arm a literal `/proc/self/fd/0` tail missed
+            // even while the scan branch enumerated it.
+            if proc_entries
+                .as_ref()
+                .is_some_and(|names| names.iter().any(|name| name == &npat))
+                || crate::special_paths::synthetic_proc_content(&joined).is_some()
                 || crate::special_paths::is_synthetic_link_path(&joined)
                 || crate::special_paths::synthetic_proc_dir_entries(&joined).is_some()
             {
@@ -2655,6 +2679,49 @@ fn numeric_value(s: &str) -> u128 {
 mod tests {
     use super::*;
 
+    /// niubash#1147: the fd directory enumerates through the glob
+    /// machinery when the caller feeds the session's open fds — the
+    /// compgen -G face ble.sh's load path depends on — and stays
+    /// empty when no fds are fed (the pre-fix behavior every
+    /// fd-less caller keeps).
+    #[test]
+    fn issue1147_compgen_fd_dir_enumerates_fed_fds() {
+        if cfg!(windows) {
+            let env = std::collections::HashMap::new();
+            let fds = [0, 1, 2, 3];
+            let got =
+                compgen_globpat_expand_word("/proc/self/fd/[0-9]*", &env, Path::new("/"), &fds);
+            match got {
+                PathnameExpansion::Matches(matches) => {
+                    for fd in fds {
+                        let want = format!("/proc/self/fd/{fd}");
+                        assert!(matches.contains(&want), "missing {want}: {matches:?}");
+                    }
+                }
+                _ => panic!("fd pattern must match"),
+            }
+            // The literal leaf resolves through the same feed.
+            let leaf = compgen_globpat_expand_word("/proc/self/fd/0", &env, Path::new("/"), &fds);
+            assert!(
+                matches!(leaf, PathnameExpansion::Matches(ref m) if m == &vec!["/proc/self/fd/0".to_string()]),
+                "literal fd leaf must hit"
+            );
+            // No feed, no enumeration.
+            let starved =
+                compgen_globpat_expand_word("/proc/self/fd/[0-9]*", &env, Path::new("/"), &[]);
+            assert!(
+                matches!(starved, PathnameExpansion::NoMatch),
+                "unfed fd pattern must not match"
+            );
+            // The ordinary pathname face enumerates identically.
+            let plain = pathname_expand_word("/proc/self/fd/[0-9]*", &env, Path::new("/"), &fds);
+            assert!(
+                matches!(plain, PathnameExpansion::Matches(_)),
+                "pathname face must enumerate the fd dir"
+            );
+        }
+    }
+
     /// Contract for the #681 per-file staging removal: scratch-buffer reuse
     /// plus the zero-copy extglob alt subslice must preserve dotfile,
     /// casefold and extglob matching (whitelist rubash#117).
@@ -2678,6 +2745,7 @@ mod tests {
             true,
             &env,
             Path::new("/"),
+            &[],
         );
         got.sort();
         assert_eq!(got, vec!["a.txt".to_string(), "b.txt".to_string()]);
@@ -2691,6 +2759,7 @@ mod tests {
             true,
             &env,
             Path::new("/"),
+            &[],
         );
         got.sort();
         assert_eq!(
@@ -2711,6 +2780,7 @@ mod tests {
             true,
             &env,
             Path::new("/"),
+            &[],
         );
         got.sort();
         assert_eq!(got, vec!["a.txt".to_string(), "b.txt".to_string()]);
@@ -2793,7 +2863,7 @@ mod tests {
         );
 
         let PathnameExpansion::Matches(matches) =
-            pathname_expand_word("/etc/*", &env_vars, Path::new("/"))
+            pathname_expand_word("/etc/*", &env_vars, Path::new("/"), &[])
         else {
             panic!("logical root glob did not produce matches");
         };

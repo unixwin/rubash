@@ -2946,7 +2946,12 @@ impl Executor {
             return target.to_string();
         }
 
-        match pathname_expand_word(target, &self.shell_state.env_vars, &self.shell_state.cwd) {
+        match pathname_expand_word(
+            target,
+            &self.shell_state.env_vars,
+            &self.shell_state.cwd,
+            &self.open_fds(),
+        ) {
             PathnameExpansion::Matches(matches) if matches.len() == 1 => matches[0].clone(),
             _ => target.to_string(),
         }

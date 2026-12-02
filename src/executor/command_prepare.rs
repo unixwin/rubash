@@ -2148,6 +2148,7 @@ impl Executor {
                         glob_pattern,
                         &self.shell_state.env_vars,
                         &self.shell_state.cwd,
+                        &self.open_fds(),
                     ) {
                         PathnameExpansion::Matches(matches) => {
                             words.extend(matches.into_iter().map(|value| {

@@ -343,6 +343,43 @@ pub fn synthetic_proc_dir_entries(target: &str) -> Option<Vec<String>> {
     crate::proc_vfs::proc_dir_entries(target)
 }
 
+/// The fd-fed sibling of [`synthetic_proc_dir_entries`]: identical,
+/// except that the fd directory of the shell's OWN process
+/// (`/proc/self/fd`, `/proc/<own-pid>/fd`) enumerates the caller-fed
+/// live fd numbers. The generator holds no fd table — the numbers are
+/// session state, fed by the consumer exactly like the caller-fed cwd
+/// and root forms of [`crate::proc_vfs::proc_link_target`]
+/// (niubash#1147: without this face `compgen -G '/proc/$BASHPID/fd/*'`
+/// enumerated nothing, which steered ble.sh into a fatal fallback).
+/// Foreign pids' fd directories stay unenumerable here, matching the
+/// existence face's stated limit in `proc_unary_facts`.
+pub(crate) fn synthetic_proc_dir_entries_with_fds(
+    target: &str,
+    open_fds: &[u32],
+) -> Option<Vec<String>> {
+    crate::proc_vfs::proc_dir_entries_with_fds(target, open_fds)
+}
+
+/// Whether `target` names an fd DIRECTORY itself (not a leaf):
+/// `/dev/fd`, `/proc/self/fd`, or the shell's own-pid spelling
+/// `/proc/<pid>/fd`, each with an optional trailing slash. The leaf
+/// judgment is [`fd_alias_target`]'s; this is its directory twin, for
+/// consumers that materialize or enumerate the directory as a whole
+/// (niubash#1147).
+pub(crate) fn is_fd_directory_spelling(target: &str) -> bool {
+    let trimmed = target.strip_suffix('/').unwrap_or(target);
+    if trimmed == "/dev/fd" || trimmed == "/proc/self/fd" {
+        return true;
+    }
+    let Some(rest) = trimmed.strip_prefix("/proc/") else {
+        return false;
+    };
+    let Some(pid) = rest.strip_suffix("/fd") else {
+        return false;
+    };
+    canonical_fd_number(pid) == Some(std::process::id())
+}
+
 /// The listable children of the shell-namespace `/dev` directory:
 /// `(name, is_prefix_dir)`. Interactive completion lists exactly
 /// these names under a `/dev/` prefix (niubash#627, vfs audit §6.4),
@@ -751,6 +788,40 @@ mod tests {
         assert_eq!(fd_alias_target(&format!("/proc/{pid}/fd/03")), None);
         assert_eq!(fd_alias_target(&format!("/proc/0{pid}/fd/3")), None);
         assert_eq!(fd_alias_target("/proc/self/fd/3"), Some(3));
+    }
+
+    /// niubash#1147: the directory twin of the alias judgment — the
+    /// fd directory itself, in its three spellings, with an optional
+    /// trailing slash; leaves and foreign directories are not it.
+    #[test]
+    fn issue1147_fd_directory_spelling_verdicts() {
+        let pid = std::process::id();
+        for spelling in [
+            "/dev/fd",
+            "/dev/fd/",
+            "/proc/self/fd",
+            "/proc/self/fd/",
+            &format!("/proc/{pid}/fd"),
+            &format!("/proc/{pid}/fd/"),
+        ] {
+            assert!(
+                is_fd_directory_spelling(spelling),
+                "fd directory spelling missed: {spelling:?}"
+            );
+        }
+        for spelling in [
+            "/dev/fd/0",
+            "/proc/self/fd/0",
+            "/proc/self",
+            "/proc/1/fd",
+            "/dev/stdin",
+            "/etc",
+        ] {
+            assert!(
+                !is_fd_directory_spelling(spelling),
+                "not an fd directory: {spelling:?}"
+            );
+        }
     }
 
     /// rubash#1900: resolution answers exactly for the link class —

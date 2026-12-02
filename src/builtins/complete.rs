@@ -672,6 +672,11 @@ pub(crate) struct CompgenDynamic {
     pub(crate) command_candidates: Vec<String>,
     /// The expanded -W wordlist, when -W was given.
     pub(crate) expanded_wordlist: Option<Vec<String>>,
+    /// The session's live fd numbers, for the globpat face: the
+    /// shell's own `/proc/<pid>/fd` directory enumerates exactly these
+    /// (niubash#1147 — the generator holds no fd table, so the
+    /// executor feeds the numbers like the other dynamic inputs).
+    pub(crate) open_fds: Vec<u32>,
     /// The PIPESTATUS cell facts the variable listings need
     /// (rubash#1799): GNU registers no PIPESTATUS cell at startup —
     /// set_pipestatus_array (variables.c:6291) materializes it when
@@ -1829,6 +1834,10 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
                     globpat,
                     env_vars,
                     &crate::executor::glob::env_cwd_path(env_vars),
+                    dynamic
+                        .as_ref()
+                        .map(|dynamic| dynamic.open_fds.as_slice())
+                        .unwrap_or(&[]),
                 )
             {
                 // Glob matches are filesystem entries, but the
@@ -2187,6 +2196,10 @@ where
                 glob_pattern,
                 env_vars,
                 &crate::executor::glob::env_cwd_path(env_vars),
+                dynamic
+                    .as_ref()
+                    .map(|dynamic| dynamic.open_fds.as_slice())
+                    .unwrap_or(&[]),
             )
         {
             // compgen prints bare words (GNU): kind never leaks
@@ -3787,6 +3800,7 @@ mod completion_hook_tests {
             function_candidates: vec!["zzz".to_string(), "alps".to_string()],
             command_candidates: Vec::new(),
             expanded_wordlist: None,
+            open_fds: Vec::new(),
             pipestatus: PipestatusListing::default(),
         };
         let out = complete_line_candidates_with_dynamic(
