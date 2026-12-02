@@ -154,11 +154,20 @@ where
     let last_pattern = patterns[patterns.len() - 1];
     for &pattern in &patterns {
         let mut this_found = false;
+        // A literal pattern (no glob metacharacters, no backslash) can
+        // only match the identical topic name under shell pattern
+        // semantics, so pass 1 skips the full matcher for it — the
+        // common `help echo' case otherwise runs the matcher against
+        // every topic in the table.
+        let literal = pattern_is_literal(pattern);
         for pass in 1..=2u8 {
             for topic in HELP_TOPICS_TABLE.iter() {
                 let matched = if pass == 1 {
                     topic.name == pattern
-                        || crate::executor::conditional::shell_pattern_matches(pattern, topic.name)
+                        || (!literal
+                            && crate::executor::conditional::shell_pattern_matches(
+                                pattern, topic.name,
+                            ))
                 } else {
                     topic.name.starts_with(pattern)
                 };
@@ -317,6 +326,26 @@ where
         "    License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>"
     )?;
     writeln!(stdout)
+}
+
+/// True when `pattern` carries nothing a shell pattern matcher could
+/// interpret: no `*`, `?` or `[`, no backslash, and no extglob
+/// introducer (`+(`, `@(`, `!(`). Such a pattern matches only the
+/// identical string, so an equality test is the whole match.
+fn pattern_is_literal(pattern: &str) -> bool {
+    let chars: Vec<char> = pattern.chars().collect();
+    for (index, ch) in chars.iter().enumerate() {
+        match ch {
+            '*' | '?' | '[' | '\\' => return false,
+            '+' | '@' | '!' => {
+                if chars.get(index + 1) == Some(&'(') {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 // lib/glob/glob_loop.c internal_glob_pattern_p (24-77), reached through
