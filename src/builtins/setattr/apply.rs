@@ -1,7 +1,7 @@
 use std::io;
 
 use super::marks::{
-    mark_array, mark_assoc, mark_exported, mark_readonly, marked_vars, nameref_resolved_cell,
+    mark_array, mark_assoc, mark_exported, mark_readonly, nameref_resolved_cell,
     unmark_exported,
 };
 use super::value::{
@@ -250,8 +250,11 @@ pub(super) fn apply_readonly_arg(
         return Ok(EXECUTION_SUCCESS);
     }
 
-    let readonly = marked_vars(env_vars, READONLY_VARS);
-    if readonly.contains(name) && value.is_some() {
+    // Membership only: `is_marked` reads the same structured flag in
+    // O(1). Rendering the full readonly list per operand (the old
+    // `marked_vars` call) cost O(n) per mark and dominated the
+    // shellbench readonly cluster.
+    if env_vars.is_marked(READONLY_VARS, name) && value.is_some() {
         if let Some(subject) =
             readonly_error_subject(value.unwrap_or_default(), array || assoc, context_name)
         {
