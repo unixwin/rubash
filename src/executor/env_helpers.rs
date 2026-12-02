@@ -123,6 +123,27 @@ pub(in crate::executor) fn entry_encode_imported_env_respawn(
 /// match the stored key exactly; a case-variant miss is simply unbound
 /// (rubash#273: `M2=x rubash -u -c 'echo $m2'` must fail like GNU).
 pub(in crate::executor) fn exact_case_env_var(name: &str) -> Option<String> {
+    // rubash#4333: this fallback runs on EVERY shell-table lookup miss —
+    // i.e. once per unset operand in command-word position — and the
+    // collect below materializes the whole process environment (two
+    // String allocations per entry) just to answer one name. That made
+    // a quoted unset operand cost +15–23 µs over a set one. Gate on a
+    // direct environment probe first: `std::env::var_os` performs one
+    // environment-block lookup (on Unix the key comparison is already
+    // byte-exact; on Windows `GetEnvironmentVariableW` compares
+    // case-INSENSITIVELY — a superset of the exact-case contract, so a
+    // probe MISS proves no exact-case entry exists in any spelling,
+    // while a probe HIT only means an exact entry MAY exist). The
+    // original enumeration therefore still runs on the rare possible
+    // hit and decides with the unchanged semantics (first exact-case
+    // key whose name and value are both valid UTF-8); the common miss
+    // costs one probe instead of a full materialization. The #273
+    // guarantee is untouched: a case-variant-only hit (`$username` vs
+    // an ambient `USERNAME`) still enumerates, finds no exact key, and
+    // reports unbound.
+    if std::env::var_os(name).is_none() {
+        return None;
+    }
     process_env_pairs()
         .into_iter()
         .find(|(key, _)| key == name)
