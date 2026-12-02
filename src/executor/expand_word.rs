@@ -911,6 +911,7 @@ impl Executor {
             &glob_pattern,
             &self.shell_state.env_vars,
             &self.shell_state.cwd,
+            &self.open_fds(),
         ) {
             // Multiple matches are multiple fields (`> $multi` where the
             // value globs to two files, or a literal `> amb*` with two

@@ -870,7 +870,7 @@ pub(super) fn pathname_expand_array_token(
     env_vars: &HashMap<String, String>,
     cwd: &std::path::Path,
 ) -> crate::executor::glob::PathnameExpansion {
-    crate::executor::glob::pathname_expand_word(token, env_vars, cwd)
+    crate::executor::glob::pathname_expand_word(token, env_vars, cwd, &[])
 }
 
 /// GNU arrayfunc.c quote_array_assignment_chars (arrayfunc.c:1107+) marks
@@ -1246,7 +1246,7 @@ pub(super) fn append_array_value(
             } else {
                 crate::executor::glob::compound_element_glob_pattern(&token)
             };
-            match crate::executor::glob::pathname_expand_word(&glob_word, env_vars, cwd) {
+            match crate::executor::glob::pathname_expand_word(&glob_word, env_vars, cwd, &[]) {
                 crate::executor::glob::PathnameExpansion::Matches(matches) => {
                     for value in matches {
                         entries.insert(next_index, value);

@@ -66,7 +66,12 @@ impl Executor {
         &self,
         word: &str,
     ) -> Vec<String> {
-        match glob::pathname_expand_word(word, &self.shell_state.env_vars, &self.shell_state.cwd) {
+        match glob::pathname_expand_word(
+            word,
+            &self.shell_state.env_vars,
+            &self.shell_state.cwd,
+            &self.open_fds(),
+        ) {
             glob::PathnameExpansion::Matches(matches) => matches,
             glob::PathnameExpansion::NoMatch => vec![word.to_string()],
             glob::PathnameExpansion::Fail(_) => vec![word.to_string()],

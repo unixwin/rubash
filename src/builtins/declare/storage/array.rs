@@ -112,6 +112,7 @@ pub(in crate::builtins) fn append_array_value(
                 &glob_word,
                 env_vars,
                 &crate::executor::glob::env_cwd_path(env_vars),
+                &[],
             ) {
                 PathnameExpansion::Matches(matches) => {
                     for value in matches {

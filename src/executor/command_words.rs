@@ -609,6 +609,7 @@ impl Executor {
                 &field,
                 &self.shell_state.env_vars,
                 &self.shell_state.cwd,
+                &self.open_fds(),
             ) {
                 glob::PathnameExpansion::Matches(matches) => globbed.extend(matches),
                 glob::PathnameExpansion::NoMatch => globbed.push(finalize_for_list_value(field)),
@@ -711,6 +712,7 @@ impl Executor {
                     &field,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => values.extend(matches),
                     glob::PathnameExpansion::NoMatch => values.push(finalize_for_list_value(field)),
@@ -746,6 +748,7 @@ impl Executor {
             &glob_pattern,
             &self.shell_state.env_vars,
             &self.shell_state.cwd,
+            &self.open_fds(),
         ) {
             glob::PathnameExpansion::Matches(matches) => Ok(matches),
             glob::PathnameExpansion::NoMatch => Ok(vec![finalize_for_list_value(expanded)]),

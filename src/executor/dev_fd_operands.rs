@@ -8,10 +8,16 @@
 //! emulation understands the inherited handle — MSYS2 tools cannot reopen
 //! a foreign anonymous pipe through /proc/self/fd, which is why
 //! `printf | cat /dev/stdin` hung. The equivalent of dup(N) here is a
-//! concrete path: a bound file endpoint yields its real path, buffered or
-//! inherited input is drained into a temp file, and a write-only std
+//! concrete path: a bound file endpoint yields its real path, buffered
+//! input is drained into a temp file, and a write-only std
 //! endpoint becomes a temp file whose bytes flush into the endpoint after
-//! the child exits.
+//! the child exits. The inherited process stdin is the one input that is
+//! never drained (niubash#1147): a file stdin hands over its reopen path,
+//! and a pipe/console stdin declines, because draining the live handle
+//! reads to an EOF a held-open writer never delivers — the spawn wedged
+//! before the child existed. The fd DIRECTORY as an operand
+//! (`/proc/self/fd` and its twins) materializes as a snapshot directory
+//! holding one entry per open fd.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -95,6 +101,9 @@ enum DevOperandFlush {
 #[derive(Default)]
 pub(in crate::executor) struct DevOperandMaterialization {
     temps: Vec<PathBuf>,
+    /// Snapshot directories (the fd-directory operand, niubash#1147):
+    /// removed recursively when the record drops, like the temps.
+    dirs: Vec<PathBuf>,
     consume_fds: Vec<u32>,
     /// rubash#2602: clones of the read endpoints `consume_fds` names,
     /// recorded at the same sites. The explicit finish resolves the
@@ -128,6 +137,9 @@ impl Drop for DevOperandMaterialization {
         }
         for temp in &self.temps {
             let _ = std::fs::remove_file(temp);
+        }
+        for dir in &self.dirs {
+            let _ = std::fs::remove_dir_all(dir);
         }
         for (_, target) in &self.flushes {
             if let DevOperandFlush::OwnedHandle(handle) = target {
@@ -344,6 +356,40 @@ pub(in crate::executor) fn split_keyed_operand<'a>(
 
 fn split_dev_operand(arg: &str) -> Option<(&str, &str)> {
     split_keyed_operand(arg, |value| dev_operand_fd(value).is_some())
+}
+
+/// The fd-DIRECTORY operand split (niubash#1147): same word-shape
+/// discipline as the leaf split, judged by the registry's directory
+/// spelling (`/dev/fd`, `/proc/self/fd`, the own-pid twin).
+fn split_fd_dir_operand(arg: &str) -> Option<(&str, &str)> {
+    split_keyed_operand(arg, |value| {
+        crate::special_paths::is_fd_directory_spelling(value)
+    })
+}
+
+/// Link `entry` at `target` for a snapshot directory entry, where the
+/// platform lets an unprivileged caller create the link.
+fn link_snapshot_entry(target: &Path, entry: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, entry).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, entry).is_ok()
+    }
+}
+
+fn dev_operand_dir(m: &mut DevOperandMaterialization) -> Option<PathBuf> {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "rubash-fddir-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&path).ok()?;
+    m.dirs.push(path.clone());
+    Some(path)
 }
 
 /// The descriptor a `/dev/std*` / `/dev/fd/N` / `/proc/self/fd/N` operand
@@ -815,6 +861,17 @@ impl Executor {
         let rewritten = args
             .iter()
             .map(|arg| {
+                // niubash#1147: the fd directory itself as an operand
+                // materializes as a snapshot directory (see
+                // fd_dir_operand); the leaf split below cannot see it
+                // — the registry's alias judgment names leaves, not
+                // the directory.
+                if let Some((prefix, _)) = split_fd_dir_operand(arg) {
+                    return match self.fd_dir_operand(&mut m, consumer_program) {
+                        Some(path) => format!("{prefix}{path}"),
+                        None => arg.clone(),
+                    };
+                }
                 let Some((prefix, value)) = split_dev_operand(arg) else {
                     return arg.clone();
                 };
@@ -861,6 +918,39 @@ impl Executor {
             })
             .collect();
         (rewritten, m)
+    }
+
+    /// Materialize the fd DIRECTORY as an operand (niubash#1147): a
+    /// snapshot directory holding one entry per open fd, so a child
+    /// with no /proc layer of its own can list it (`ls /proc/$$/fd/`
+    /// answered ENOENT while the builtin faces served the same
+    /// directory). A file-backed fd's entry links to its target where
+    /// the platform lets it; every other entry is an empty file — the
+    /// listing is the contract at this face; leaf contents stay with
+    /// the leaf serves. A child class that resolves the spelling
+    /// through a layer of its own keeps the literal word, the
+    /// proc-operand pass's class rule (`child_resolves_synthetic_proc`).
+    fn fd_dir_operand(
+        &self,
+        m: &mut DevOperandMaterialization,
+        consumer_program: Option<&Path>,
+    ) -> Option<String> {
+        if let Some(program) = consumer_program {
+            if super::path::child_resolves_synthetic_proc(program) {
+                return None;
+            }
+        }
+        let dir = dev_operand_dir(m)?;
+        for fd in self.open_fds() {
+            let entry = dir.join(fd.to_string());
+            let linked = self
+                .fd_alias_reopen_path(fd)
+                .is_some_and(|target| link_snapshot_entry(&target, &entry));
+            if !linked {
+                let _ = std::fs::write(&entry, b"");
+            }
+        }
+        Some(dir.to_string_lossy().into_owned())
     }
 
     /// Resolve a `/dev/fd/N` operand through the fd table: read endpoints
@@ -962,7 +1052,26 @@ impl Executor {
                     }
                 }
                 FdReadEndpoint::InheritedProcessStdin => {
-                    drain_handle_to_temp(crate::fd::process_std_handle(0), m)
+                    // niubash#1147: never drain the process's live
+                    // stdin for an operand. The drain reads the handle
+                    // to EOF; a pipe whose writer stays open (an
+                    // interactive harness, a parent shell) or a console
+                    // never delivers EOF on demand, so the operand
+                    // pass wedged before the child was created —
+                    // `readlink /proc/$$/fd/0` froze the shell with no
+                    // child in existence, and ble.sh's load died on
+                    // the same face inside its fd setup. A regular-
+                    // file stdin takes the fresh-open serve the
+                    // resolver already models (rubash#2359: the alias
+                    // open re-opens the file; the child opens the path
+                    // itself, like a File endpoint). A pipe or console
+                    // stdin has no reopen path: decline and keep the
+                    // literal spelling — a child with a layer of its
+                    // own answers it (MSYS2 prints `pipe:[0]`), and
+                    // every other child fails loudly at open instead
+                    // of hanging the shell.
+                    self.fd_alias_reopen_path(fd)
+                        .map(|path| path.to_string_lossy().into_owned())
                 }
                 FdReadEndpoint::CoprocStdout { fd: file, .. } => {
                     drain_handle_to_temp(file.handle, m)
@@ -1483,11 +1592,11 @@ impl Executor {
 #[cfg(test)]
 mod tests {
     use super::{
-        dev_operand_fd, procsub_operand_delivery, ProcsubOperandDelivery,
-        PROCSUB_FIFO_MARKER_PROOF_ENV,
+        dev_operand_fd, procsub_operand_delivery, split_fd_dir_operand, DevOperandStdin,
+        DevOperandStdout, Executor, ProcsubOperandDelivery, PROCSUB_FIFO_MARKER_PROOF_ENV,
     };
     use std::collections::HashMap;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     /// Redundancy audit R3/D1: the spelling judgment is the registry's;
     /// this face's own `str::parse` tail-parse used to accept the `+N`
@@ -1517,6 +1626,82 @@ mod tests {
         let own_plus = format!("/proc/{}/fd/+3", std::process::id());
         assert_eq!(dev_operand_fd(&own_plus), None);
         assert_eq!(dev_operand_fd("/proc/4294967294/fd/3"), None);
+    }
+
+    /// niubash#1147: the fd-directory split follows the same word
+    /// shapes as the leaf split — whole word, or after `=` under an
+    /// option-looking key; assignment-shaped words stay literal.
+    #[test]
+    fn issue1147_split_fd_dir_operand_shapes() {
+        assert_eq!(
+            split_fd_dir_operand("/proc/self/fd"),
+            Some(("", "/proc/self/fd"))
+        );
+        assert_eq!(
+            split_fd_dir_operand("--dir=/dev/fd"),
+            Some(("--dir=", "/dev/fd"))
+        );
+        assert_eq!(split_fd_dir_operand("/proc/self/fd/0"), None);
+        assert_eq!(split_fd_dir_operand("FOO=/proc/self/fd"), None);
+        assert_eq!(split_fd_dir_operand("/proc/self"), None);
+    }
+
+    /// niubash#1147: the inherited-stdin leaf operand is never
+    /// drained. A regular-file stdin hands over its reopen path (the
+    /// #2256 file-endpoint model); a pipe/console stdin declines, so
+    /// the child is spawned with the literal word instead of the
+    /// shell wedging on a drain the writer never ends. The verdict
+    /// tracks the live process stdin, whichever shape the harness
+    /// runs under.
+    #[test]
+    fn issue1147_inherited_stdin_operand_never_drains() {
+        if cfg!(windows) {
+            let executor = Executor::new();
+            let args = vec!["/proc/self/fd/0".to_string()];
+            let (rewritten, _record) = executor.materialize_dev_fd_operands(
+                &args,
+                DevOperandStdin::FdTable,
+                DevOperandStdout::FdTable,
+                None,
+            );
+            let file_backing = crate::fd::disk_file_path(crate::fd::process_std_handle(0));
+            match file_backing {
+                Some(path) => assert_eq!(
+                    rewritten[0],
+                    path.to_string_lossy().into_owned(),
+                    "file-backed stdin must hand over the reopen path"
+                ),
+                None => assert_eq!(
+                    rewritten[0], "/proc/self/fd/0",
+                    "pipe/console stdin must decline, not drain"
+                ),
+            }
+        }
+    }
+
+    /// niubash#1147: an fd-directory operand materializes as a real
+    /// snapshot directory with one entry per live fd, so a consumer
+    /// with no /proc layer of its own can list it; the record's Drop
+    /// removes the snapshot.
+    #[test]
+    fn issue1147_fd_dir_operand_materializes_snapshot() {
+        if cfg!(windows) {
+            let executor = Executor::new();
+            let args = vec!["/proc/self/fd".to_string()];
+            let (rewritten, record) = executor.materialize_dev_fd_operands(
+                &args,
+                DevOperandStdin::FdTable,
+                DevOperandStdout::FdTable,
+                None,
+            );
+            let dir = PathBuf::from(&rewritten[0]);
+            assert!(dir.is_dir(), "snapshot dir must exist: {dir:?}");
+            for fd in ["0", "1", "2"] {
+                assert!(dir.join(fd).exists(), "snapshot missing fd {fd}");
+            }
+            drop(record);
+            assert!(!dir.exists(), "record drop must remove the snapshot");
+        }
     }
 
     /// rubash#2225: the delivery gate's safe direction holds on every

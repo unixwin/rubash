@@ -7023,6 +7023,7 @@ impl Executor {
                     &glob_pattern,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => out.extend(matches),
                     glob::PathnameExpansion::NoMatch => {
@@ -8260,9 +8261,12 @@ impl Executor {
             {
                 continue;
             }
-            if let glob::PathnameExpansion::Fail(pattern) =
-                glob::pathname_expand_word(word, &self.shell_state.env_vars, &self.shell_state.cwd)
-            {
+            if let glob::PathnameExpansion::Fail(pattern) = glob::pathname_expand_word(
+                word,
+                &self.shell_state.env_vars,
+                &self.shell_state.cwd,
+                &self.open_fds(),
+            ) {
                 if !self.evalerror_failglob_pending.replace(true) {
                     self.report_failglob(&pattern);
                 }
@@ -8853,6 +8857,7 @@ impl Executor {
                         &glob_pattern,
                         &self.shell_state.env_vars,
                         &self.shell_state.cwd,
+                        &self.open_fds(),
                     ) {
                         glob::PathnameExpansion::Matches(matches) => file_operands.extend(matches),
                         glob::PathnameExpansion::NoMatch | glob::PathnameExpansion::Fail(_) => {

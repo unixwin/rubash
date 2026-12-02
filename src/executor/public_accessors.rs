@@ -2688,6 +2688,7 @@ impl Executor {
             pattern,
             &self.shell_state.env_vars,
             &self.shell_state.cwd,
+            &self.open_fds(),
         ) {
             crate::executor::glob::PathnameExpansion::Matches(matches) => matches,
             crate::executor::glob::PathnameExpansion::NoMatch
