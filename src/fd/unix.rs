@@ -1322,6 +1322,154 @@ pub fn wait_child_slice(
     child.wait().map(Some)
 }
 
+/// One multi-member wait-poll slice sleep that returns as soon as
+/// a handled signal is delivered instead of sleeping out the full
+/// quantum (rubash#4332). `std::thread::sleep` guarantees AT LEAST
+/// the requested duration — its nanosleep loop resumes the
+/// remainder after EINTR — so a delivery landing ~1 ms into a
+/// slice still cost the whole quantum before the poll re-ran. The
+/// shell's handlers are installed without SA_RESTART
+/// (signals/dispositions.rs clears it — GNU sig.c:835 shape), so a
+/// single raw nanosleep returns EINTR on the first delivery and
+/// the caller re-polls at once; with no delivery it sleeps the
+/// full slice, so the poll cadence for a live job is unchanged.
+/// Single-child foreground waits do not slice around a sleep:
+/// they block in `waitpid_blocking` below, whose wake is the
+/// child's state change itself (a sleep is never woken by the
+/// child's exit — SIGCHLD is deliberately unregistered, see
+/// signals/dispositions.rs). The Linux form's internal poll
+/// slice bounds only the observation latency for a delivery
+/// that lands on a different thread; it never delays a reap.
+pub fn sleep_wait_slice(slice: std::time::Duration) {
+    let ts = libc::timespec {
+        tv_sec: slice.as_secs() as _,
+        tv_nsec: slice.subsec_nanos() as _,
+    };
+    unsafe {
+        libc::nanosleep(&ts, std::ptr::null_mut());
+    }
+}
+
+/// Blocking waitpid for ONE child that surfaces EINTR instead of
+/// hiding it (rubash#4332). std's `Child::wait` retries EINTR
+/// internally, which is what forced the foreground waits into
+/// 10 ms try_wait slices in the first place (rubash#3284: a
+/// recorded terminating delivery was never observed until the
+/// child ended) — and the slices charged up to a full quantum of
+/// dead time after every child exit, because no SIGCHLD handler
+/// exists to cut a sleep short (SIGCHLD is deliberately
+/// unregistered, see signals/dispositions.rs). A raw blocking
+/// waitpid is GNU's waitchld shape (jobs.c:3064): the kernel
+/// wakes it the instant the child exits, and a managed signal's
+/// delivery — handlers are installed without SA_RESTART
+/// (signals/dispositions.rs) — interrupts it with EINTR, so the
+/// caller observes the mailbox and re-blocks, at delivery time
+/// rather than slice time. The status is reaped through the raw
+/// call, so the caller must not expect the `Child` handle to
+/// reap it again (the existing raw-waitpid wait,
+/// wait_fg_child_job_control, follows the same contract). EINTR
+/// is returned as an `Interrupted` error; any other error
+/// (ECHILD included) propagates exactly as try_wait's does.
+///
+/// rubash#4332 round 2 (Linux): the EINTR wake above has a hole
+/// the raw-waitpid form cannot see. EINTR is per-thread: a
+/// process-directed delivery interrupts only the thread the
+/// kernel picks for it, and the executor does not run on the
+/// process's initial thread — it runs on a spawned thread
+/// ("rubash-main") while the initial thread parks. Linux
+/// delivers process-directed signals to the parked initial
+/// thread (strace-verified: the SIGTERM lands on the initial
+/// tid, the executor tid's wait4 runs on to the child's natural
+/// exit), so a recorded terminating delivery sat in the mailbox
+/// until the child ended — the #3284 disease through the other
+/// door (issue2352's EXIT trap then saw the completed child's
+/// status instead of the last completed command's, and
+/// issue2730's prompt-death shape waited out the sleep). GNU is
+/// single-threaded, so its waitchld never faces this. The Linux
+/// form below therefore waits on the child's pidfd with poll:
+/// the kernel makes the pidfd readable the instant the child
+/// exits (the reap is immediate — no quantum returns), poll is
+/// never restarted after a handler runs, so a delivery that
+/// lands on THIS thread still interrupts at once, and a bounded
+/// slice caps the observation latency for a delivery that
+/// landed on the parked thread at the pre-#4332 observe cadence
+/// (the slice bounds signal latency only, never exit latency).
+/// A pidfd failure (pre-5.3 kernel) falls back to the raw
+/// blocking waitpid; an already-reaped pid fails pidfd_open and
+/// the raw call surfaces ECHILD, preserving the error contract.
+#[cfg(not(target_os = "linux"))]
+pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut raw: libc::c_int = 0;
+    let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut raw, 0) };
+    if waited == pid as libc::pid_t {
+        return Ok(std::process::ExitStatus::from_raw(raw));
+    }
+    Err(std::io::Error::last_os_error())
+}
+
+/// Linux form of `waitpid_blocking` (see its doc comment):
+/// pidfd + poll, reaping through a raw WNOHANG waitpid.
+#[cfg(target_os = "linux")]
+pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::unix::process::ExitStatusExt;
+    // The observation slice: the pre-#4332 sliced waits observed
+    // the mailbox every 10 ms, and every promptness pin in the
+    // wait/signal families was calibrated against that cadence.
+    const SLICE_MS: libc::c_int = 10;
+    let pidfd =
+        unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0 as libc::c_uint) };
+    if pidfd < 0 {
+        // No pidfd (ancient kernel, or the pid is already gone):
+        // the raw blocking waitpid keeps round 1's behavior for a
+        // live child and surfaces ECHILD for a reaped one.
+        let mut raw: libc::c_int = 0;
+        let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut raw, 0) };
+        if waited == pid as libc::pid_t {
+            return Ok(std::process::ExitStatus::from_raw(raw));
+        }
+        return Err(std::io::Error::last_os_error());
+    }
+    let pidfd = pidfd as libc::c_int;
+    let result = loop {
+        let mut pfd = libc::pollfd {
+            fd: pidfd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let rc = unsafe { libc::poll(&mut pfd, 1, SLICE_MS) };
+        if rc < 0 {
+            // poll is never restarted after a handler runs, so a
+            // delivery on this thread surfaces here as EINTR —
+            // last_os_error already carries the Interrupted kind
+            // the callers match on.
+            break Err(std::io::Error::last_os_error());
+        }
+        // Readable, timed out, or spurious: the reap check is the
+        // verdict either way. A timeout with the child still
+        // running returns Interrupted so the caller observes the
+        // mailbox (a delivery may have landed on the parked
+        // initial thread) and re-blocks.
+        let mut raw: libc::c_int = 0;
+        let waited = unsafe { libc::waitpid(pid as libc::pid_t, &mut raw, libc::WNOHANG) };
+        if waited == pid as libc::pid_t {
+            break Ok(std::process::ExitStatus::from_raw(raw));
+        }
+        if waited < 0 {
+            break Err(std::io::Error::last_os_error());
+        }
+        if rc == 0 {
+            break Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+        }
+        // POLLIN without a reapable state change (cannot happen
+        // for a plain child, but never spin): keep waiting.
+    };
+    unsafe {
+        libc::close(pidfd);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

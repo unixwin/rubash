@@ -1185,7 +1185,14 @@ impl Executor {
                             self.last_command_substitution_status.set(Some(128 + sig));
                             return Some(String::new());
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        // rubash#4332: block in a raw waitpid for
+                        // the substitution child (see
+                        // wait_fg_child_draining); an interrupted
+                        // block re-runs the verdict check above.
+                        match crate::fd::waitpid_blocking(spawned.id()) {
+                            Ok(status) => break status,
+                            Err(_) => {}
+                        }
                     }
                     Err(_) => return None,
                 }

@@ -1191,6 +1191,15 @@ pub fn wait_child_slice(
     }
 }
 
+/// Non-unix twin of unix.rs `sleep_wait_slice` (rubash#4332): the
+/// Windows waits slice around handle waits whose timeouts already
+/// return on the child's exit, so a plain sleep keeps today's
+/// cadence; the symbol exists so the shared poll loops resolve on
+/// every platform.
+pub fn sleep_wait_slice(slice: std::time::Duration) {
+    std::thread::sleep(slice);
+}
+
 /// Bounded wait until `h` has readable input — the Windows port of GNU
 /// builtins/read.def's select()-backed read_timeout (`shtimer_select`).
 /// Regular files are always readable (select reports them ready). Pipes
