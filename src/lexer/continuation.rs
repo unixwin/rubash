@@ -2366,6 +2366,34 @@ pub(crate) struct CompoundResidualPark {
 ///   the park re-derives the skip on the next line);
 /// - a unit that closed through an off-the-end `esac)` lookahead;
 /// - an unclosed backtick unit (early `return false`, same treatment).
+/// niubash#1152: a word made only of quoted/escaped spans (`"$X"`,
+/// `'x'`, `\x`, `$'x'`) never reaches `state.word` — the quote and
+/// backslash arms only flip flags — but it is still one completed word
+/// token (GNU read_token returns one word per token), and the case
+/// tracker must hear about it exactly as it hears about a buffered
+/// word: the tracker's impure branch fills the case subject slot and
+/// ends the directly-after-`in` window. Without this, a purely-quoted
+/// case subject never registers, `in` fills the subject slot itself,
+/// the pattern region never arms, and the first arm body's multi-line
+/// `name=(` misses `opens_compound` — the feeder then cuts the group
+/// mid-array and the parser meets an orphaned `)`. Because the buffer
+/// is empty, no bare keyword can be read out of the word, so quoted
+/// `esac`/`case`/`in` text stays data, never a keyword. Returns the
+/// tracker's esac verdict, always false for an unbuffered word.
+fn case_region_after_unbuffered_word(
+    state: &mut CompoundResidualState,
+    end_ch: char,
+    chars: &[char],
+    end_index: usize,
+) -> bool {
+    if state.case_pattern_region {
+        // A word segment inside the pattern list is pattern content,
+        // mirroring the non-empty branch of case_region_after_word.
+        state.case_pattern_has_content = true;
+    }
+    case_region_after_word(state, end_ch, chars, end_index)
+}
+
 pub(crate) fn compound_residuals_advance(
     chars: &[char],
     from: usize,
@@ -2413,6 +2441,11 @@ pub(crate) fn compound_residuals_advance(
                     state.seen_command_word = seen_command_word;
                     state.declaration_context = declaration_context;
                     state.word.clear();
+                } else if !state.word_pure {
+                    // niubash#1152: the completed word was made only of
+                    // quoted/escaped spans — register it with the case
+                    // tracker like a buffered word.
+                    case_region_after_unbuffered_word(state, ch, chars, index);
                 }
                 // rubash#2309: a separator completes the current word
                 // even when nothing reached the buffer — a word made
@@ -2454,6 +2487,9 @@ pub(crate) fn compound_residuals_advance(
                     state.seen_command_word = seen_command_word;
                     state.declaration_context = declaration_context;
                     state.word.clear();
+                } else if !state.word_pure {
+                    // niubash#1152: see the '\n' arm.
+                    case_region_after_unbuffered_word(state, ch, chars, index);
                 }
                 // See the '\n' arm: a quoted/expansion-only word leaves
                 // the buffer empty; its impurity must not leak into
@@ -2643,6 +2679,11 @@ pub(crate) fn compound_residuals_advance(
                     state.declaration_context = declaration_context;
                     state.word.clear();
                     state.word_pure = true;
+                } else if !state.word_pure {
+                    // niubash#1152: a quoted pattern segment before an
+                    // extglob `(` is pattern content too.
+                    case_region_after_unbuffered_word(state, ch, chars, index);
+                    state.word_pure = true;
                 }
                 // Only a `(` before any pattern content is the pattern
                 // list's own leading paren (parse.y:1227-1234); its `)`
@@ -2700,6 +2741,10 @@ pub(crate) fn compound_residuals_advance(
                 state.seen_command_word = seen_command_word;
                 state.declaration_context = declaration_context;
                 state.word.clear();
+                state.word_pure = true;
+            } else if !state.word_pure {
+                // niubash#1152: see the pattern-region branch above.
+                case_region_after_unbuffered_word(state, ch, chars, index);
                 state.word_pure = true;
             }
             if state.case_pattern_region {
@@ -2760,6 +2805,14 @@ pub(crate) fn compound_residuals_advance(
                     state.word.clear();
                     state.word_pure = true;
                     esac_closed
+                } else if !state.word_pure {
+                    // niubash#1152: a quoted pattern segment (`"esac"`)
+                    // is pattern data, never the keyword — the tracker
+                    // call only advances the stage bookkeeping and
+                    // always returns false for an unbuffered word.
+                    let esac_closed = case_region_after_unbuffered_word(state, ch, chars, index);
+                    state.word_pure = true;
+                    esac_closed
                 } else {
                     false
                 };
@@ -2797,6 +2850,10 @@ pub(crate) fn compound_residuals_advance(
                     state.declaration_context = declaration_context;
                     state.word.clear();
                     state.word_pure = true;
+                } else if !state.word_pure {
+                    // niubash#1152: see the pattern-region branch above.
+                    case_region_after_unbuffered_word(state, ch, chars, index);
+                    state.word_pure = true;
                 }
                 state.seen_command_word = true;
                 state.case_word_boundary = true;
@@ -2821,6 +2878,11 @@ pub(crate) fn compound_residuals_advance(
                     state.seen_command_word = seen_command_word;
                     state.declaration_context = declaration_context;
                     state.word.clear();
+                } else if !state.word_pure {
+                    // niubash#1152: the separator completes a
+                    // quoted/escaped-only word (`case "$X";` shapes and
+                    // pattern alternation `"a"|...` alike).
+                    case_region_after_unbuffered_word(state, ch, chars, index);
                 }
                 // A separator ends the simple command whether or not a
                 // word was pending at it: when whitespace already flushed
