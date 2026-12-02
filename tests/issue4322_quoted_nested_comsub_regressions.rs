@@ -41,7 +41,8 @@ fn run_bounded(script: &str, bound: Duration) -> Option<(String, Option<i32>)> {
     let out_path = std::env::temp_dir().join(format!("{stem}.out"));
     {
         let mut file = std::fs::File::create(&path).expect("create probe script");
-        file.write_all(script.as_bytes()).expect("write probe script");
+        file.write_all(script.as_bytes())
+            .expect("write probe script");
     }
     let stdout_file = std::fs::File::create(&out_path).expect("create probe stdout");
     let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
@@ -75,20 +76,16 @@ fn run_bounded(script: &str, bound: Duration) -> Option<(String, Option<i32>)> {
 
 #[test]
 fn quoted_nested_comsub_depth_20_completes() {
-    let (stdout, code) =
-        run_bounded(&quoted_nested_script(20), Duration::from_secs(30)).expect(
-            "depth-20 quoted nesting exceeded the 30 s bound (exponential walk is back)",
-        );
+    let (stdout, code) = run_bounded(&quoted_nested_script(20), Duration::from_secs(30))
+        .expect("depth-20 quoted nesting exceeded the 30 s bound (exponential walk is back)");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "x=core\n");
 }
 
 #[test]
 fn quoted_nested_comsub_depth_50_completes() {
-    let (stdout, code) =
-        run_bounded(&quoted_nested_script(50), Duration::from_secs(30)).expect(
-            "depth-50 quoted nesting exceeded the 30 s bound (exponential walk is back)",
-        );
+    let (stdout, code) = run_bounded(&quoted_nested_script(50), Duration::from_secs(30))
+        .expect("depth-50 quoted nesting exceeded the 30 s bound (exponential walk is back)");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "x=core\n");
 }
