@@ -472,6 +472,10 @@ impl Executor {
     }
 
     fn new_inner(process_exit: bool) -> Self {
+        // rubash#4331: drop the inherit flag on the process's own std
+        // handles before anything in this constructor (or later) can
+        // spawn a child that would receive stray copies of them.
+        crate::fd::disable_std_handle_inheritance();
         let saved_thread_locale = crate::locale::snapshot_synced_thread_locale();
         // rubash#1557: snapshot the process-inherited descriptor set
         // (fd >= 3) before anything in this constructor can open or
