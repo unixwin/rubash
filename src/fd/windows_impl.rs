@@ -1635,6 +1635,29 @@ pub fn process_std_handle(fd: u32) -> HANDLE {
     unsafe { GetStdHandle(n) }
 }
 
+/// rubash#4331: clear HANDLE_FLAG_INHERIT on the process's own std
+/// handles. They arrive inheritable from the parent, and every external
+/// child spawned through std::process::Command (bInheritHandles=TRUE)
+/// also receives stray copies of them at their raw handle values; the
+/// child does not know it holds those copies, so a long-lived grandchild
+/// it spawns keeps the caller's stdout/stderr pipe open long after this
+/// shell exits and the caller never sees EOF. Children still get their
+/// stdio: std duplicates the std handles for each spawn, and
+/// spawn_whitelisted duplicates its own. This is the same hygiene as
+/// libuv's uv_disable_stdio_inheritance. A std handle installed later
+/// (SetStdHandle) is the installer's own responsibility — niubash's
+/// piped_stdout is that case (niubash#1151).
+pub fn disable_std_handle_inheritance() {
+    for fd in 0..=2 {
+        let h = process_std_handle(fd);
+        if h != INVALID_HANDLE_VALUE && h != 0 {
+            unsafe {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
 /// Inherited-descriptor surface (rubash#1557) — Windows annotation only.
 /// HANDLEs have no enumerable small-integer namespace (they are opaque
 /// kernel-object values, and inheritance is opt-in per handle through

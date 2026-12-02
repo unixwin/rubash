@@ -852,6 +852,12 @@ pub fn fd_directions(fd: u32) -> Option<(bool, bool)> {
 /// every candidate is validated through `fd_directions` after the
 /// stream is dropped — the stream descriptor is closed by then and
 /// drops out. Without /proc, probe 3..=1023 directly.
+/// rubash#4331: no-op on POSIX — there is no process-wide inheritable
+/// flag on the std descriptors to clear; per-descriptor close-on-exec
+/// discipline is the fd layer's own business. The Windows
+/// implementation lives in windows_impl.rs.
+pub fn disable_std_handle_inheritance() {}
+
 pub fn inherited_open_fds() -> Vec<(u32, bool, bool)> {
     let mut candidates: Vec<u32> = Vec::new();
     let mut listed = false;
