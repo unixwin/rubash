@@ -445,7 +445,7 @@ mod tests {
             r#""$(echo 'a"@(b')""#,
             r#""$(echo 'a"!(b')""#,
             r#""$(echo 'a"b?(c')""#,
-            r#""$(sed -nE 's/^base_ref:[[:space:]]*"?([^"#[:space:]]+)"?.*$/\1/p' "$CONFIG_FILE" | head -n 1)""#,
+            r##""$(sed -nE 's/^base_ref:[[:space:]]*"?([^"#[:space:]]+)"?.*$/\1/p' "$CONFIG_FILE" | head -n 1)""##,
         ] {
             let patterns = extglob_patterns_in_word_with_raw(raw, raw);
             assert!(

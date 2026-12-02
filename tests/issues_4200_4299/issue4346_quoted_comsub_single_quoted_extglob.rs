@@ -51,23 +51,13 @@ echo "$(echo 'cmd"?(word')"
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "<a"?(b>
-<a"*(b>
-<a"+(b>
-<a"@(b>
-<a"!(b>
-<a"b?(c>
-<a"b(c>
-<a"?(b>
-cmd"?(word
-"
+        "<a\"?(b>\n<a\"*(b>\n<a\"+(b>\n<a\"@(b>\n<a\"!(b>\n<a\"b?(c>\n<a\"b(c>\n<a\"?(b>\ncmd\"?(word\n"
     );
 }
 
 #[test]
 fn real_unquoted_extglob_with_gate_off_still_fails_with_syntax_error() {
-    let (status, stdout, stderr) = run_script("echo a?(b
-");
+    let (status, stdout, stderr) = run_script("echo a?(b\n");
     assert_eq!(status, 2, "stdout={stdout:?} stderr={stderr:?}");
     assert!(
         stderr.contains("syntax error near unexpected token `('"),
