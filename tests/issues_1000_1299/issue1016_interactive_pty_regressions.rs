@@ -33,8 +33,29 @@ fn interactive_session_consumes_all_paced_lines_under_script_pty() {
         .spawn()
         .expect("spawn script(1)");
 
+    let mut stdout = child.stdout.take().expect("child stdout");
+    let (chunk_tx, chunk_rx) = mpsc::channel::<()>();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while let Ok(n) = stdout.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            let _ = chunk_tx.send(());
+        }
+        let _ = tx.send(buf);
+    });
+
     let mut stdin = child.stdin.take().expect("child stdin");
     let writer = std::thread::spawn(move || {
+        // rubash#4351: wait for the first prompt output to arrive and settle
+        // before sending line 1 so a slow ~/.bashrc startup does not drop it.
+        if chunk_rx.recv_timeout(Duration::from_secs(15)).is_ok() {
+            while chunk_rx.recv_timeout(Duration::from_millis(200)).is_ok() {}
+        }
         for line in ["echo A$((6*7))Z\n", "echo B$((100+23))Z\n", "exit\n"] {
             if stdin.write_all(line.as_bytes()).is_err() {
                 break;
@@ -42,14 +63,6 @@ fn interactive_session_consumes_all_paced_lines_under_script_pty() {
             let _ = stdin.flush();
             std::thread::sleep(Duration::from_secs(1));
         }
-    });
-
-    let mut stdout = child.stdout.take().expect("child stdout");
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        let _ = tx.send(buf);
     });
 
     let buf = match rx.recv_timeout(Duration::from_secs(25)) {
