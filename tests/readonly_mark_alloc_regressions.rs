@@ -51,8 +51,7 @@ mod alloc_counter_enabled {
 
     #[test]
     fn readonly_remark_allocations_do_not_scale_with_readonly_population() {
-        let create =
-            "for ((k=0;k<2000;k++)); do readonly rv$k=1; done";
+        let create = "for ((k=0;k<2000;k++)); do readonly rv$k=1; done";
         let remark = "for ((k=0;k<2000;k++)); do readonly rv$k=1; done; \
                       y=1; readonly y; \
                       for ((k=0;k<2000;k++)); do readonly y; done";

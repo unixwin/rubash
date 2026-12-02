@@ -1,8 +1,7 @@
 use std::io;
 
 use super::marks::{
-    mark_array, mark_assoc, mark_exported, mark_readonly, nameref_resolved_cell,
-    unmark_exported,
+    mark_array, mark_assoc, mark_exported, mark_readonly, nameref_resolved_cell, unmark_exported,
 };
 use super::value::{
     array_attribute_assignment_value, readonly_error_subject, split_assignment, valid_identifier,
