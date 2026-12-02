@@ -73,8 +73,7 @@ fn declare_integer_assoc_element_read() {
 /// An indexed element read with an arithmetic subscript expression.
 #[test]
 fn declare_integer_indexed_element_read() {
-    let (stdout, stderr, _) =
-        rubash("a=(10 20 30); i=1; declare -i b='a[i+1]'; echo \"b=$b\"");
+    let (stdout, stderr, _) = rubash("a=(10 20 30); i=1; declare -i b='a[i+1]'; echo \"b=$b\"");
     assert_eq!(stderr, "", "{stderr:?}");
     assert_eq!(stdout, "b=30\n");
 }
@@ -104,7 +103,10 @@ fn declare_integer_unset_reads_zero() {
 fn conditional_eval_nounset_integer_rhs_traps() {
     let (stdout, stderr, _) = rubash("set -u; declare -i di; di=undef+1; echo AFTER");
     assert!(!stdout.contains("AFTER"), "stdout: {stdout}");
-    assert!(stderr.contains("undef: unbound variable"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("undef: unbound variable"),
+        "stderr: {stderr}"
+    );
 }
 
 /// A declared-but-unset nameref has an attribute word but no value
@@ -113,9 +115,11 @@ fn conditional_eval_nounset_integer_rhs_traps() {
 /// of the "not a valid identifier" face (the value still binds).
 #[test]
 fn conditional_eval_unset_nameref_subscript_bind() {
-    let (stdout, stderr, _) =
-        rubash("declare -n ref; a=(x y z); echo \"v=${a[ref=1]} rc=$?\"");
+    let (stdout, stderr, _) = rubash("declare -n ref; a=(x y z); echo \"v=${a[ref=1]} rc=$?\"");
     assert_eq!(stdout, "v=y rc=0\n");
-    assert!(stderr.contains("`1': not a valid identifier"), "stderr: {stderr}");
+    assert!(
+        stderr.contains("`1': not a valid identifier"),
+        "stderr: {stderr}"
+    );
     assert!(!stderr.contains("echo:"), "stderr: {stderr}");
 }
