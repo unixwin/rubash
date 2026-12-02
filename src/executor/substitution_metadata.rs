@@ -641,6 +641,16 @@ pub(crate) fn transport_name_spelling_bytes(text: &str) -> Vec<u8> {
 /// bytes for -e octal and hexadecimal escapes. Decode the reserved UTF-8
 /// encoding in-place so those already-raw bytes remain untouched.
 pub(crate) fn decode_raw_byte_markers(bytes: &[u8]) -> Vec<u8> {
+    // Fast path (rubash#4350): every transformation below triggers
+    // only on the U+E000 raw-byte escape or the U+E400 literal-char
+    // escape, whose UTF-8 encodings both begin with byte 0xEE -- and
+    // 0xEE occurs in UTF-8 only as a lead byte, so a value with no
+    // 0xEE byte anywhere contains neither escape and decodes to
+    // itself. (A stray non-UTF-8 0xEE still takes the slow path and
+    // is copied verbatim there, exactly as before.)
+    if !bytes.contains(&0xEE) {
+        return bytes.to_vec();
+    }
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0usize;
     while index < bytes.len() {
