@@ -1056,7 +1056,26 @@ impl Executor {
         // loop around this call, not in the ticket, so it still fires;
         // nounset, the EXP_EXPANDED consumers, readonly and subscript
         // diagnostics keep their exact slow-path handling (see each gate).
-        let ticket_shape = if expand && preexpansion_is_identity {
+        // rubash#4338: the ticket is also sound for the no-expand (`let`)
+        // entry. The pre-evaluation pipeline is the identity for this
+        // alphabet on both entries (the #156 admission above is stated
+        // entry-agnostically, and the borrowed-expression branch below
+        // already relies on it for `let`). Of the skipped items, only the
+        // EXP_EXPANDED pair is entry-specific: on the fast path the
+        // marker is neither inserted (exp_expanded follows the forced
+        // assoc_noexpand=false) nor removed. That is unobservable here —
+        // the identity alphabet spells no `[`, so the operand text holds
+        // no subscript, and the state gate admits only unset or
+        // plain-decimal identifier reads, so the evaluator never recurses
+        // into a stored value and no subscript is resolved at all; the
+        // marker's only reader is subscript resolution (value.rs). The
+        // shape gate also rejects `__RUBASH_` spellings, so the operand
+        // cannot write the marker name itself. Every other skipped item
+        // (write-log clear, PIPESTATUS reconcile, dynamic-context
+        // snapshot, read-only sync skip, identifier-free nounset skip)
+        // is justified by the shape/state gates without reference to the
+        // entry, exactly as for `(( ))`.
+        let ticket_shape = if preexpansion_is_identity {
             fast_arith_ticket_shape(expression)
         } else {
             None
@@ -1201,8 +1220,9 @@ impl Executor {
         // flipped the option, so the lookup re-runs there; the
         // identity-admitted path ran nothing between the two points, so
         // the assoc_noexpand value is provably still current. The fast
-        // ticket forces assoc_noexpand false with expand set, so
-        // exp_expanded is false and the marker insert below is skipped.
+        // ticket forces assoc_noexpand false, so exp_expanded is false
+        // and the marker insert below is skipped (for the no-expand
+        // entry that skip is the #4338 admission argued at the gate).
         let exp_expanded = if preexpansion_is_identity {
             assoc_noexpand
         } else {
