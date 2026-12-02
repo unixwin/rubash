@@ -11563,6 +11563,26 @@ impl Executor {
     }
 
     fn open_files_limit_raw(&self) -> Option<u32> {
+        // rubash#4325: within one preopened generation (one command
+        // dispatch) the raw limit cannot move — its only writer is
+        // the `ulimit` builtin, which is itself a command whose
+        // dispatch advances the generation — so the first read of a
+        // command serves every consultation of that command. The
+        // fault-injection clamp in open_files_limit still runs per
+        // consultation, on the snapshot, exactly as on a fresh read.
+        let generation = self.preopened_generation.get();
+        if let Some((stamped, limit)) = self.open_files_limit_snapshot.get() {
+            if stamped == generation {
+                return limit;
+            }
+        }
+        let limit = self.open_files_limit_uncached();
+        self.open_files_limit_snapshot
+            .set(Some((generation, limit)));
+        limit
+    }
+
+    fn open_files_limit_uncached(&self) -> Option<u32> {
         const UNLIMITED: u64 = u64::MAX;
         #[cfg(unix)]
         {
