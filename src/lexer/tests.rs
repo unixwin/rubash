@@ -368,8 +368,15 @@ fn trailing_unquoted_backslash_keeps_stdin_line_open() {
     // Single quotes make the backslash literal: 'xx\' closes and runs.
     assert!(!stdin_source_needs_more("echo 'xx\\\\'\n"));
     // A retained CR (CRLF physical line) is an escaped carriage return,
-    // not a continuation.
-    assert!(!stdin_source_needs_more("echo a\\\r\n"));
+    // not a continuation -- on Unix (GNU parity, #731). On Windows the
+    // lexer's line split strips that CR before lexing (push_main_line,
+    // rubash#140), so a backslash-CRLF line IS a continuation there and
+    // the driver must keep reading (niubash#1153).
+    assert_eq!(
+        stdin_source_needs_more("echo a\\\r\n"),
+        cfg!(windows),
+        "backslash-CRLF keeps the stdin line open exactly on Windows"
+    );
 }
 
 /// rubash#144: a `\'` escaped quote consumes two characters without opening
