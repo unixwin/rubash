@@ -46,3 +46,6 @@ pub mod issue4315_case_redirect_failglob_literal;
 
 #[path = "issues_4200_4299/issue4310_fdvar_walk_openfail_undo.rs"]
 pub mod issue4310_fdvar_walk_openfail_undo;
+
+#[path = "issues_4200_4299/issue4346_quoted_comsub_single_quoted_extglob.rs"]
+pub mod issue4346_quoted_comsub_single_quoted_extglob;
