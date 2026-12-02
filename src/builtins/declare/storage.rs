@@ -142,15 +142,17 @@ pub(super) fn eval_arith_value(value: &str) -> i128 {
 /// integer-attributed variable is evaluated with the FULL evalexp
 /// (expr.c) — variables, `*`/`-`/`**`, parentheses and all. The
 /// subscript-shaped subset in `eval_arith_value` above is NOT that
-/// evaluator (rubash#1617: `declare -ia a=('2*3')` stored 0). The
-/// table is rebuilt from the plain value map because the declare
-/// storage layer works on the serialized mirror, not the typed one.
+/// evaluator (rubash#1617: `declare -ia a=('2*3')` stored 0).
+/// rubash#4323: this used to rebuild a VarTable from the plain value
+/// map on every call (`VarTable::from_values(env_vars.clone())`) —
+/// an O(#variables) rebuild per element evaluation. Every caller in
+/// the declare flow already holds the typed table, so it is passed
+/// directly and the conditional entry's seeded scratch does the rest.
 pub(super) fn eval_integer_value(
     value: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &crate::shell::var_table::VarTable,
 ) -> i128 {
-    let table = crate::shell::var_table::VarTable::from_values(env_vars.clone());
-    crate::executor::arithmetic::eval_conditional_arith_value(value, &table).unwrap_or(0)
+    crate::executor::arithmetic::eval_conditional_arith_value(value, env_vars).unwrap_or(0)
 }
 
 trait Parenthesized {
