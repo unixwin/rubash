@@ -22,8 +22,8 @@ Rubash itself is not a shell product. It ships a reference CLI used by the compa
 | | |
 | --- | --- |
 | **Bash language level** | GNU Bash 5.3 semantics — including 5.3-only syntax such as no-fork command substitution `${ cmd; }` ([#195](https://github.com/unixwin/rubash/issues/195)) |
-| **Compatibility** | 244/246 on our differential suite vs GNU Bash 5.3.20 · 83/83 GNU upstream suites on the true-baseline ledger ([Compatibility at a Glance](#compatibility-at-a-glance)) · 2,355 issues filed / 2,299 closed (2026-11-20) |
-| **Platforms** | Windows (full stack, primary target) · Linux x86_64 (native, CI lanes, upstream corpus replayed every push) · macOS (library tests in CI) |
+| **Compatibility** | 244/246 on our differential suite vs GNU Bash 5.3.20 · 83/83 GNU upstream suites on the true-baseline ledger ([Compatibility at a Glance](#compatibility-at-a-glance)) |
+| **Platforms** | Windows (full stack, primary target) · Linux x86_64 (native, release binaries, CI lanes, upstream corpus replayed every push) · macOS aarch64 (release binaries, library tests in CI) |
 | **Embedding** | Rust library + reference CLI; stable, versioned engine API since 1.5.0 ([#595](https://github.com/unixwin/rubash/issues/595)); niubash is the reference host |
 | **License** | MIT |
 
@@ -33,11 +33,11 @@ Rubash itself is not a shell product. It ships a reference CLI used by the compa
 
 ### Get it
 
-Prebuilt tarballs for Linux (x86_64) and macOS (aarch64) are attached to each [release](https://github.com/unixwin/rubash/releases) (latest: v1.5.0, 2026-11-03). On Windows, the engine ships inside [niubash](https://github.com/unixwin/niubash) — that is the binary to install; this repo ships no Windows binary of its own.
+Prebuilt tarballs for Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`), with SHA256 sums, are attached to each [release](https://github.com/unixwin/rubash/releases) — the release badge at the top of this README tracks the latest one. On Windows, the engine ships inside [niubash](https://github.com/unixwin/niubash) — that is the binary to install; this repo ships no Windows binary of its own.
 
 ### Build from source
 
-> Cross-platform: Windows is the full-stack primary target; Linux builds and runs natively with CI test lanes; macOS runs the library test suite in CI (see "Platform status" under [Why Rubash](#why-rubash)).
+> Cross-platform: Windows is the full-stack primary target; Linux (`x86_64`) and macOS (`aarch64`) ship prebuilt release binaries and run CI test lanes (see "Platform status" under [Why Rubash](#why-rubash)).
 
 ```bash
 git clone https://github.com/unixwin/rubash.git
@@ -73,13 +73,28 @@ MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh          # 
 MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh array    # single suite
 ```
 
+### Embed the engine
+
+Rubash is a library first — the CLI is a reference host. The crate is on [crates.io](https://crates.io/crates/rubash) (`cargo add rubash`), and the stable, semver'd Session API ([#595](https://github.com/unixwin/rubash/issues/595), design: [`docs/design/1.5.0-session-api.md`](docs/design/1.5.0-session-api.md)) is the supported embedding contract — the same one niubash consumes:
+
+```rust
+use rubash::api::{RunOptions, Session};
+
+let mut session = Session::builder().build()?;
+let outcome = session.run("echo hello from the embedded engine", &RunOptions::new())?;
+assert_eq!(outcome.status, 0);
+let exit_code = session.close(); // runs the EXIT trap and logout rules
+```
+
+`run` reports its outcome as a value — status, `Flow` (completed / exit-requested / errexit-break / cancelled), and value-form diagnostics — instead of process exits and global state, so a host decides what an `exit` means for its own UI.
+
 ## Why Rubash
 
 **Measured, not claimed.** Compatibility here is three mechanical rulers, not an adjective:
 
 - **Our own differential suite** — 246 original cases byte-compared against a locally built GNU Bash 5.3.20 (stdout, stderr, exit status): **244/246 identical**, up from 222/246 at the first audit (2026-10-22). The 2 residuals are documented platform differences.
 - **GNU's own corpus** — the 83-suite upstream test corpus as the consistency yardstick; the full ledger is below.
-- **The real ecosystem** — nvm, bats-core, bash-it, oh-my-bash, bash-completion, modernish, run for real. Every divergence becomes a public issue and a pinned regression test: as of 2026-11-03, rubash has 1,680 issues filed and 1,654 closed.
+- **The real ecosystem** — nvm, bats-core, bash-it, oh-my-bash, bash-completion, modernish, run for real. Every divergence becomes a public issue and a pinned regression test.
 
 **Why native matters.** Git for Windows describes its own shell, verbatim, as "a BASH emulation used to run Git from the command line" — an emulation built to run Git. Its bash is a port riding on a POSIX emulation layer (`msys-2.0.dll`), and the emulation leaks: fork emulation, argument rewriting, device quirks in every script. Rubash has no such layer — one self-contained binary speaking Win32 directly.
 
@@ -101,8 +116,8 @@ The contract of record is niubash's `docs/src/windows-path-contract.md`.
 **Platform status — cross-platform, Windows-first.** The engine's semantic model (in-process subshells, fd-table semantics, process boundaries) is deliberately platform-neutral, so the same ledger travels:
 
 - **Windows** — the primary target and the platform with the full stack: one self-contained binary solving the classic Windows bash pain points (no POSIX emulation layer, no path-conversion heuristics, no `MSYS_NO_PATHCONV`, native Win32 paths as the currency, MSYS2-compatible identity for the bash ecosystem).
-- **Linux** (`x86_64-unknown-linux-gnu`) — builds and runs natively with real getrlimit/chmod/faccessat/uname(2) semantics and signal delivery. CI runs the engine's test lanes on Ubuntu (library tests, compatibility `cli_tests`, marker goldens) and replays the GNU upstream corpus on every push (the `Bash upstream test progress` job, `scripts/run-bash-upstream-tests.sh`); an earlier manual pass of the same corpus on the Linux binary scored 17/24 suites byte-identical (2026-09-27, ledger archived in #477/#581), and the remaining gap is tracked in the issue tracker.
-- **macOS** — runs the library test suite in CI (`macos-latest`) alongside the cross-target check.
+- **Linux** (`x86_64-unknown-linux-gnu`) — prebuilt tarballs ship with each release; builds and runs natively with real getrlimit/chmod/faccessat/uname(2) semantics and signal delivery. CI runs the engine's test lanes on Ubuntu (library tests, compatibility `cli_tests`, marker goldens) and replays the GNU upstream corpus on every push (the `Bash upstream test progress` job, `scripts/run-bash-upstream-tests.sh`); an earlier manual pass of the same corpus on the Linux binary scored 17/24 suites byte-identical (2026-09-27, ledger archived in #477/#581), and the remaining gap is tracked in the issue tracker.
+- **macOS** (`aarch64-apple-darwin`) — prebuilt binaries ship with each release alongside the Linux tarballs; CI runs the library test suite natively on `macos-latest` alongside the cross-target check.
 
 ## Rubash vs Git Bash / MSYS2
 
@@ -122,6 +137,9 @@ The contract of record is niubash's `docs/src/windows-path-contract.md`.
 
 The shells that call themselves bash replacements deserve the same measurement. Of the Rust-era peers, hush is a Lua-based *language* that never claimed to be a bash replacement, and Oils/OSH bills itself as an "upgrade path from bash", not a drop-in — neither claims the thing we measure. **brush** does: "Run it as your everyday shell", and its compatibility page rates itself "Production-ready for most use cases" while conceding ~125 known failures as "mostly edge cases". Measured on our 306-case differential corpus (byte-compared against GNU Bash 5.3.20), brush's shipped v0.4.0 scores **181/306**; a source build of its latest master commit re-measures at **183/306** — the same failure profile. Rubash on the same corpus: **304/306**. The *shape* of the gap matters more than the number — each item below is a concrete, reproducible failure:
 
+<details>
+<summary>Seven concrete, reproducible brush failures (click to expand)</summary>
+
 - Its alias timing model is the reverse of GNU's: aliases expand in non-interactive shells without `expand_aliases`, take effect on the line that defines them, and expand at call time inside function bodies — 6 substantive divergences across 20 dedicated probes. Alias expansion is one of the simplest mechanisms in GNU semantics; a reversed timing model silently rewrites real `.bashrc` shapes.
 - `printf x y` (a conversion-free format string) loops forever and hangs the script in the release (fixed on master).
 - Job control in script mode is a façade: `wait $!` reports "not yet implemented"; 27 of 29 job cases diverge.
@@ -130,7 +148,9 @@ The shells that call themselves bash replacements deserve the same measurement. 
 - Exit codes and diagnostics are home-grown end to end (rc 99, ANSI color codes inside pipes) — programs and agents that decide from exit status and stderr get silently misled.
 - Its headline platform is missing: Windows support is self-described "Preview", and the v0.4.0 release ships no Windows binary at all.
 
-Lightweight is no excuse for missing limbs. Rubash's 380,217 net lines (tests excluded — the docs/code-size.md caliber; GNU Bash's tree nets 162,815) — 445,221 together with niubash's 65,004 — are the finished price of two giant jobs: complete bash semantics re-implemented path by path without fork, and cross-platform itself. An implementation claiming the same thing at roughly a fifth of the engine mass, which then fails these foundation mechanisms, can be neither a bash replacement nor a reliable login shell.
+</details>
+
+Lightweight is no excuse for missing limbs. Rubash's 391,758 net lines (tests excluded — the [`docs/code-size.md`](docs/code-size.md) caliber, 2.41× GNU Bash's 162,815) — 456,762 together with niubash's 65,004 (2026-11-20, same caliber) — are the finished price of two giant jobs: complete bash semantics re-implemented path by path without fork, and cross-platform itself. An implementation claiming the same thing at roughly a fifth of the engine mass, which then fails these foundation mechanisms, can be neither a bash replacement nor a reliable login shell.
 
 ## Compatibility at a Glance
 
@@ -166,9 +186,14 @@ The 2026-10-12 full re-run predates the v1.4.2 tag.
 
 The clean set is derived from the ledger's per-suite classification, not hand-maintained: a suite lands here when every differing line is environment-attributed (per AGENTS.md, split rubash-caused vs environment-caused with the covering issue). The raw count above (62) plus the environment-classified set (20) plus nameref's proven-GNU race account for all 83.
 
+<details>
+<summary>All 82 clean suites by name (click to expand)</summary>
+
 `alias` `appendop` `arith` `arith-for` `array` `assoc` `attr` `braces` `builtins` `case` `casemod` `complete` `comsub-eof` `comsub-posix` `comsub` `comsub2` `cond` `coproc` `cprint` `dbg-support` `dbg-support2` `dstack` `dstack2` `dynvar` `errors` `exp` `exportfunc` `extglob` `extglob2` `extglob3` `func` `getopts` `glob-bracket` `glob` `globstar` `heredoc` `herestr` `histexp` `history` `ifs-posix` `ifs` `intl` `invert` `invocation` `iquote` `jobs` `lastpipe` `mapfile` `more-exp` `new-exp` `nquote` `nquote1` `nquote2` `nquote3` `nquote4` `nquote5` `parser` `posix2` `posixexp` `posixexp2` `posixpat` `posixpipe` `precedence` `printf` `procsub` `quote` `quotearray` `read` `redir` `rhs-exp` `rsh` `set-e` `set-x` `shopt` `strip` `test` `tilde` `tilde2` `trap` `type` `varenv` `vredir`
 
-(nameref — the 83rd suite — is accounted one block above: its single residual line is GNU Bash's own coproc reap race, proven byte-for-byte in `docs/nameref-suite-residual-gnu-race-20261012.md`.)
+</details>
+
+(nameref — the 83rd suite — is accounted one block above: its single residual line is GNU Bash's own coproc reap race, proven byte-for-byte in [`docs/nameref-suite-residual-gnu-race-20261012.md`](docs/nameref-suite-residual-gnu-race-20261012.md).)
 
 ### Beyond the GNU suite — mixed evaluation suites and the real-world ecosystem
 
@@ -187,7 +212,7 @@ The same true-baseline method (script files, byte-level diff vs GNU 5.3.x) appli
 | **git's own test framework** (t/test-lib.sh) | runs end-to-end under the engine |
 | **GNU 83-suite on Linux native binary** | 17/24 byte-identical (2026-09-27 wt4/linuxrun lane, ledger archived in #477/#581); the corpus is now replayed in CI on every push (`Bash upstream test progress`, Ubuntu) |
 
-Everything above is pinned as regression fixtures under `tests/` (1,162 integration test files as of 2026-11-04, incl. `tests/regression.rs` — GNU-golden matrices, suite-slice snapshots, and perf canaries) running in CI on every push — plus a C-source line-level audit (`docs/SOURCE-AUDIT.md`, 336 behaviors inventoried) that keeps finding and closing gaps before suites hit them.
+Everything above is pinned as regression fixtures under [`tests/`](tests/) running in CI on every push: since [#4219](https://github.com/unixwin/rubash/pull/4219) the per-issue regression tests are consolidated into grouped integration crates, alongside `tests/regression.rs`'s GNU-golden matrices, suite-slice snapshots, and perf canaries — plus a C-source line-level audit ([`docs/SOURCE-AUDIT.md`](docs/SOURCE-AUDIT.md), 336 behaviors inventoried) that keeps finding and closing gaps before suites hit them.
 
 ## Performance
 
@@ -201,7 +226,7 @@ Measured, not claimed — under one protocol, published whether it flatters us o
 
 ## Roadmap
 
-Both items below were designed in the open — scoped, anchored to the code, and finalized in design docs — and shipped in **1.5.0** (2026-11-03).
+Both items below were designed in the open — scoped, anchored to the code, and finalized in design docs — and shipped with the **1.5** line. The 1.5.x patch releases continue the GNU-differential fix cadence on top of them: v1.5.3 alone closes another 40 oracle-verified divergences (see [`CHANGELOG.md`](CHANGELOG.md)), including the exit-path handoff of persistent process-substitution bodies to a detached child ([#4296](https://github.com/unixwin/rubash/issues/4296)) noted under [Architecture](#architecture).
 
 - **Embeddable engine API** ([#595](https://github.com/unixwin/rubash/issues/595)): a stable, semver'd Session-level public contract — input injection, output streams, lifecycle, event callbacks, rc policy — with niubash migrating onto it as the reference host (tracked as niubash#863; the state-face migration landed first, the remaining seams follow the contract gaps it specified). Finalized design: [`docs/design/1.5.0-session-api.md`](docs/design/1.5.0-session-api.md); RFC draft v1: [`docs/design/1.5.0-workspace-and-engine-api.md`](docs/design/1.5.0-workspace-and-engine-api.md).
 - **Native script debugger** ([#497](https://github.com/unixwin/rubash/issues/497)): `rubash --debug` (an interactive, gdb-grammar front end intended to replace the bashdb workflow) and `rubash --dap` (the same debug session over the Debug Adapter Protocol, for editors) as two views over one engine-owned event stream — the API's second real consumer. Finalized design: [`docs/design/debugger-full-design.md`](docs/design/debugger-full-design.md); M0 design: [`docs/design/debugger-m0.md`](docs/design/debugger-m0.md).
@@ -232,7 +257,7 @@ src/
 
 - **Lexer**: Bash-style quoting, escaping, comments, variables, command substitution, arithmetic expansion, here-doc/here-string tokens, common redirects.
 - **Parser**: Simple commands, pipelines, AND/OR lists, functions, brace/subshell groups, `if`, `for`, arithmetic `for`, `while`, `until`, `case`, `select`, `[[ ... ]]`, `coproc`, `time` prefixes.
-- **Executor**: External commands, pipelines, redirects, temporary assignments, function calls, `source`/`.`, `eval`, shebangless script fallback, and the per-child argv dialect contract (shell spellings for POSIX-layer children, classified Win32 translation for native ones — `docs/windows-path-contract.md`).
+- **Executor**: External commands, pipelines, redirects, temporary assignments, function calls, `source`/`.`, `eval`, shebangless script fallback, and the per-child argv dialect contract (shell spellings for POSIX-layer children, classified Win32 translation for native ones — [`docs/windows-path-contract.md`](docs/windows-path-contract.md)).
 - **Expansion**: Variables, positional parameters, indexed and associative arrays, command substitution, arithmetic expansion, brace expansion, tilde expansion, pathname globbing, `${parameter...}` operators, case/replacement transforms.
 - **Builtins**: 62 engine builtins — the machine-checked list lives in [`docs/builtins.md`](docs/builtins.md) (kept in sync by a test over `src/executor/builtin_names.rs`), plus intentionally-hidden fast-path builtins (`sleep`, `dirname`, `basename`, `uname`, `arch`) that keep `type`/`compgen -b` reporting them as external, exactly like GNU.
 
@@ -244,7 +269,7 @@ POSIX `fork()` has no Win32 equivalent. Emulation layers (MSYS2, Cygwin) fake it
 2. **A real-handle fd table with POSIX `dup` semantics.** Slots hold raw Windows `HANDLE`s, and `DuplicateHandle` duplicates share the same kernel file object — therefore the same file offset. That is exactly POSIX "dup shares the open file description", verified empirically in a POC before landing. `fork_table()` duplicates the whole table handle-by-handle, the way `fork` copies the fd table but not the file objects.
 3. **Real processes only at true process boundaries.** External commands and pipeline members run via `CreateProcess` + `os_pipe` (native `fork`/`exec` on Unix); background jobs and coprocs get their own processes, with job control on Job Objects and SIGCONT via `ResumeThread` on Windows.
 
-The result: subshells and command substitutions pay zero process-creation cost, while everything a script can observe — exit codes, fd inheritance, shared offsets, signal dispositions — behaves like GNU Bash.
+The result: subshells and command substitutions pay zero process-creation cost, while everything a script can observe — exit codes, fd inheritance, shared offsets, signal dispositions — behaves like GNU Bash. One boundary is deliberate: at exit, a persistent process-substitution body is handed to a detached child ([#4296](https://github.com/unixwin/rubash/issues/4296), since 1.5.3) so a still-running substitution can never block the shell's exit path — GNU exits in about 10 ms on the same shape, and so does rubash.
 
 ## Identity and Compatibility (rubash#154)
 
@@ -282,7 +307,7 @@ The engine presents a **selectable platform identity** instead of outsourcing it
 ## Testing
 
 ```bash
-# Unit + integration tests (1,764 integration test files under tests/, as of 2026-11-20)
+# Unit + integration tests (see tests/ — grouped integration crates plus fixtures)
 cargo test --lib
 cargo test --test cli_tests
 
@@ -442,4 +467,4 @@ Commit counts for everyone who has landed code (bots excluded), refreshed weekly
 
 Rubash is the engine inside [niubash](https://github.com/unixwin/niubash). If you build on it, [star the repo](https://github.com/unixwin/rubash/stargazers); the most valuable contributions are compatibility reproductions — see [Contributing](#contributing).
 
-*Last updated: 2026-11-20*
+*Last updated: 2026-12-02*
