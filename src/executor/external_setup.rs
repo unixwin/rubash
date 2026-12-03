@@ -2879,7 +2879,7 @@ impl Executor {
             return None;
         }
         let stream = crate::executor::shell_options::active_capture_stream()?;
-        let handle = crate::fd::duplicate_handle_inheritable(stream).ok()?;
+        let handle = crate::fd::duplicate_handle_cloexec(stream).ok()?;
         Some(Rc::new(crate::executor::fd_table::FileFd {
             handle,
             closed: std::cell::Cell::new(false),

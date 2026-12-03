@@ -6041,11 +6041,19 @@ fn issue4252_output_procsub_body_output_not_lost_on_exit() {
         "echo hi > >({ true; } 8>/dev/null 8>&10-)\n",
     )
     .expect("write probe.sh");
-    let output = std::process::Command::new(&rubash)
-        .arg("probe.sh")
-        .current_dir(&dir)
-        .output()
-        .expect("run rubash probe.sh");
+    let mut probe_cmd = std::process::Command::new(&rubash);
+    probe_cmd.arg("probe.sh").current_dir(&dir);
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt as _;
+        probe_cmd.pre_exec(|| {
+            for fd in 3..256 {
+                let _ = libc::close(fd);
+            }
+            Ok(())
+        });
+    }
+    let output = probe_cmd.output().expect("run rubash probe.sh");
     let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
     let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
     assert_eq!(output.status.code(), Some(0));
