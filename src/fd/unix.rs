@@ -356,7 +356,7 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
 }
 
 pub fn duplicate_handle(h: HANDLE) -> std::io::Result<HANDLE> {
-    let n = unsafe { libc::dup(h) };
+    let n = unsafe { libc::fcntl(h, libc::F_DUPFD_CLOEXEC, 0) };
     if n < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -384,6 +384,28 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
     }
     set_inheritable(n, true)?;
     Ok(n)
+}
+
+/// rubash#4252: parent-side duplicate at or above SHELL_FD_BASE (10)
+/// with `FD_CLOEXEC` preserved, for staging descriptors (such as
+/// `ambient_procsub_spawn_fd`) that are re-duplicated per child at
+/// spawn time and must never leak across `exec` into unrelated
+/// children.
+pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
+    let n = unsafe { libc::fcntl(h, libc::F_DUPFD_CLOEXEC, 10) };
+    if n < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(n)
+}
+
+/// rubash#4252: duplicate a descriptor for `std::process::Command`
+/// `stdin`/`stdout`/`stderr` (`Stdio::from`). On Unix, `dup2` onto
+/// fd 0/1/2 in the child clears `FD_CLOEXEC` on the target stdio
+/// slot, so keeping `FD_CLOEXEC` set on the source staging fd prevents
+/// an extra alias from leaking at `>= 10` across `exec`.
+pub fn duplicate_handle_for_stdio(h: HANDLE) -> std::io::Result<HANDLE> {
+    duplicate_handle_cloexec(h)
 }
 
 /// rubash#1838: duplicate an inherited descriptor for adoption into an
@@ -891,20 +913,6 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     };
     buf.truncate(got as usize);
     Ok(buf)
-}
-
-/// Write all bytes to an opened redirect-target `File` through the
-/// raw-handle primitive (rubash#2102). A netopen target's File wraps a
-/// SOCKET handle: std's `File::write_all` reaches WriteFile on Windows,
-/// which rejects a socket with ERROR_INVALID_PARAMETER — every write
-/// failed `Invalid argument`, live peer or dead, and a dead peer never
-/// surfaced its real error. The primitive routes sockets through send
-/// (see windows_impl::is_socket_handle / rubash#1976), so a closed peer
-/// reports its genuine failure (the EPIPE/ECONNRESET family) through
-/// sh_chkwrite. On Unix the primitive is the same write(2) std issues.
-pub fn write_file_all(file: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    write_all(file.as_raw_fd(), bytes)
 }
 
 pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
@@ -1440,12 +1448,11 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
 }
 
 fn dup_for_child(fd: HANDLE) -> std::io::Result<HANDLE> {
-    // Dup off the caller's fd (so the child's stdio is independent of
-    // lifetime management in the parent) and mark the child-side fd to
-    // survive exec.
-    let n = duplicate_handle(fd)?;
-    set_inheritable(n, true)?;
-    Ok(n)
+    // Dup off the caller's fd for Stdio::from_raw_fd. On Unix, Command
+    // dup2()s the descriptor onto 0/1/2 in the child (clearing FD_CLOEXEC
+    // on 0/1/2), so keeping FD_CLOEXEC set on the staging descriptor
+    // prevents an extra fd >= 10 from leaking into sibling threads' spawns.
+    duplicate_handle_for_stdio(fd)
 }
 
 /// Unix counterpart of the Windows sliced child wait (windows_impl.rs

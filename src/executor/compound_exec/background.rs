@@ -935,15 +935,29 @@ impl Executor {
             let h = match resolved {
                 BackgroundStdio::Inherit => {
                     let src = crate::fd::process_std_handle(fd as u32);
-                    if src == 0 || src == -1 {
-                        crate::fd::open_null_device_inheritable()?
-                    } else {
-                        crate::fd::duplicate_handle_inheritable(src)?
+                    #[cfg(windows)]
+                    {
+                        if src == 0 || src == -1 {
+                            crate::fd::open_null_device_inheritable()?
+                        } else {
+                            crate::fd::duplicate_handle_inheritable(src)?
+                        }
+                    }
+                    #[cfg(unix)]
+                    {
+                        if src < 0 {
+                            crate::fd::open_null_device()?
+                        } else {
+                            crate::fd::duplicate_handle_for_stdio(src)?
+                        }
                     }
                 }
+                #[cfg(windows)]
                 BackgroundStdio::Null => crate::fd::open_null_device_inheritable()?,
+                #[cfg(unix)]
+                BackgroundStdio::Null => crate::fd::open_null_device()?,
                 BackgroundStdio::File(file) => {
-                    crate::fd::duplicate_handle_inheritable(file.as_raw())?
+                    crate::fd::duplicate_handle_for_stdio(file.as_raw())?
                 }
             };
             owned_handles.push(h);

@@ -2,19 +2,72 @@ use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
 
-/// GNU cat.c: `cat 1>&-` runs with fd 1 closed in the child
-/// (redir.c r_close_this), so the first write fails EBADF and cat
-/// reports it against standard output. The parser mirrors the close
-/// into `redirect_out` with the literal `&-` target; opening that as a
-/// filename would create a bogus file named `&-` (rubash#1594).
-pub(in crate::executor) fn cat_closed_stdout_error() -> ExecuteError {
-    ExecuteError::IoError(std::io::Error::new(
-        std::io::ErrorKind::Other,
-        "cat: standard output: Bad file descriptor",
-    ))
-}
-
 impl Executor {
+    /// Emits an emulated external command's bare stdout write-error
+    /// diagnostic through `cmd`'s routed fd 2, sets `exit_code = 1`, marks
+    /// `external_write_diagnosed` so `execute_external_file_builtin` keeps
+    /// status 1 without passing the error to `command_execute`'s
+    /// shell-prefix `redirection_error` handler, and returns an `Err` to
+    /// unwind any streaming loop or post-write `self.exit_code = 0`
+    /// assignment (GNU coreutils `cat.c` / `close_stdout` vs `redir.c:135`).
+    pub(in crate::executor) fn fail_external_stdout_write(
+        &mut self,
+        cmd: &CommandNode,
+        message: &str,
+    ) -> ExecuteError {
+        let stderr = format!("{message}\n");
+        let _ = self.finish_external_error(cmd, stderr.as_bytes(), 1);
+        self.external_write_diagnosed.set(true);
+        ExecuteError::IoError(std::io::Error::other(message.to_string()))
+    }
+
+    pub(in crate::executor) fn fail_cat_closed_stdout(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> ExecuteError {
+        let prog = cmd.words.first().map(String::as_str).unwrap_or("cat");
+        self.fail_external_stdout_write(
+            cmd,
+            &format!("{prog}: standard output: Bad file descriptor"),
+        )
+    }
+
+    /// Writes `output` to the shell's live fd 1 on behalf of an emulated
+    /// external command (`cat`, `sed`, `tty`, `tput`). When fd 1 is closed
+    /// (`exec 1>&-`, `redir.c:1239 r_close_this`), open-but-write-less
+    /// (`exec 1<ro`), or rejects the write (`/dev/full` ENOSPC), emits the
+    /// bare external diagnostic on routed fd 2 and fails with status 1
+    /// instead of silently dropping bytes (rubash#4307).
+    pub(in crate::executor) fn write_cat_default_stdout(
+        &mut self,
+        cmd: &CommandNode,
+        output: &[u8],
+    ) -> Result<(), ExecuteError> {
+        if self.fd_table.is_closed(1) {
+            return Err(self.fail_cat_closed_stdout(cmd));
+        }
+        let prog = cmd.words.first().map(String::as_str).unwrap_or("cat");
+        if self.fd_table.output_endpoint(1).is_none() {
+            return Err(self.fail_external_stdout_write(
+                cmd,
+                &format!("{prog}: write error: Bad file descriptor"),
+            ));
+        }
+        match self.write_default_stdout(output) {
+            Ok(()) => Ok(()),
+            Err(ExecuteError::IoError(error))
+                if !super::shell_options::is_broken_pipe_error(&error) =>
+            {
+                let message = format!(
+                    "{prog}: write error: {}",
+                    crate::posix_errors::message(&error)
+                );
+                Err(self.fail_external_stdout_write(cmd, &message))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// GNU redir.c r_duplicating_output (redir.c:1193): `>&N` / `>&N-`
     /// dup2s fd N's open file description onto the command's fd 1, so
     /// the write shares N's description — its offset and append mode —
@@ -46,13 +99,31 @@ impl Executor {
                 "{source_fd}: Bad file descriptor"
             )))));
         }
+        let command = cmd
+            .words
+            .first()
+            .map(String::as_str)
+            .unwrap_or("cat")
+            .to_string();
         if self.fd_table.output_endpoint(source_fd).is_some() {
-            return Some(self.write_fd_endpoint(source_fd, output));
+            return Some(match self.write_fd_endpoint(source_fd, output) {
+                Ok(()) => Ok(()),
+                Err(ExecuteError::IoError(error))
+                    if !super::shell_options::is_broken_pipe_error(&error) =>
+                {
+                    let msg = format!(
+                        "{command}: write error: {}",
+                        crate::posix_errors::message(&error)
+                    );
+                    Err(self.fail_external_stdout_write(cmd, &msg))
+                }
+                Err(other) => Err(other),
+            });
         }
-        let command = cmd.words.first().map(String::as_str).unwrap_or("cat");
-        Some(Err(ExecuteError::IoError(std::io::Error::other(format!(
-            "{command}: write error: Bad file descriptor"
-        )))))
+        Some(Err(self.fail_external_stdout_write(
+            cmd,
+            &format!("{command}: write error: Bad file descriptor"),
+        )))
     }
 
     /// rubash#3875: the retained preflight walk (the rubash#3828
@@ -103,15 +174,15 @@ impl Executor {
         }
         if let Some(redirect) = &cmd.redirect_out {
             let target = self.expand_redirect_target(redirect);
-            // rubash#4301: same injected-redirect discipline as the
-            // append arm below — an injected group redirect already
-            // realized by the live fd-1 File binding writes through
-            // the shared description, never a fresh open.
+            // rubash#4301 / rubash#4307: same injected-redirect discipline as
+            // the append arm below — an injected group redirect is already
+            // realized (or closed/rebound by a body `exec`) in `fd_table`,
+            // so write through the live fd-1 binding instead of re-opening.
             if self.injected_redirect_fd_is_bound(redirect, 1) {
-                return self.write_default_stdout(output);
+                return self.write_cat_default_stdout(cmd, output);
             }
             if crate::executor::execution_misc::is_closed_redirect_target(&target) {
-                return Err(cat_closed_stdout_error());
+                return Err(self.fail_cat_closed_stdout(cmd));
             }
             // rubash#3980: `>&N` is a dup2 of fd N's description, not
             // an fd-alias open — serve it before the alias face below
@@ -171,7 +242,7 @@ impl Executor {
             // the live fd 1 instead; an `exec > f` rebind inside the
             // body is honored the same way (the bound description is f).
             if self.injected_redirect_fd_is_bound(redirect, 1) {
-                return self.write_default_stdout(output);
+                return self.write_cat_default_stdout(cmd, output);
             }
             // rubash#2329: append twin of the positional arm above.
             if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
@@ -202,7 +273,7 @@ impl Executor {
             };
             crate::fd::write_redirect_file_all(&file, output)?;
         } else {
-            self.write_default_stdout(output)?;
+            self.write_cat_default_stdout(cmd, output)?;
         }
         Ok(())
     }
@@ -249,7 +320,7 @@ impl Executor {
             }
         }
         if crate::executor::execution_misc::is_closed_redirect_target(&target) {
-            return Err(cat_closed_stdout_error());
+            return Err(self.fail_cat_closed_stdout(cmd));
         }
         // fd aliases (`/dev/stdout`, `/dev/fd/N`) resolve through the fd table,
         // not a reopened path — leave those to the per-chunk path.

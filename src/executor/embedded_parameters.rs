@@ -279,18 +279,24 @@ impl Executor {
         self.expand_embedded_parameters_with_context_inner(word, false, true, true)
     }
 
-    /// Non-mut data-protecting walk without IFS marking (rubash#3088):
-    /// the same expansion-result / single-quoted-span backslash
-    /// protection as `expand_embedded_parameters_protect_ifs_and_data`,
-    /// for callers whose final unescape pass is the double-quote one
-    /// (`unescape_parameter_operator_result`) rather than the unquoted
-    /// one — the `&self` quoted chain's operator arms. The caller
-    /// restores the carrier after its pass.
-    pub(in crate::executor) fn expand_embedded_parameters_protect_data(
+    /// Non-mut double-quoted data-protecting walk without IFS marking
+    /// (rubash#3088, rubash#4276): keeps expansion-result and single-quoted
+    /// backslashes as U+E30D across `unescape_parameter_operator_result`, while
+    /// preserving `double_quoted = true` so `$*`/`$@` inside quoted `${var op word}`
+    /// operator bodies keep their `DoubleQuoted` dispatch (subst.c:3040-3056).
+    pub(in crate::executor) fn expand_embedded_parameters_protect_data_double_quoted(
         &self,
         word: &str,
     ) -> String {
-        self.expand_embedded_parameters_with_context_inner(word, false, false, true)
+        let depth = EXPAND_DEPTH.with(|d| d.get());
+        if depth >= MAX_EXPAND_DEPTH {
+            return word.to_string();
+        }
+        EXPAND_DEPTH.with(|d| d.set(depth + 1));
+        let result =
+            self.expand_embedded_parameters_inner(word, false, false, false, true, false, true);
+        EXPAND_DEPTH.with(|d| d.set(depth));
+        result
     }
 
     pub(in crate::executor) fn expand_embedded_parameters_for_heredoc(&self, word: &str) -> String {
@@ -955,9 +961,10 @@ impl Executor {
                         || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
                     let no_split =
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
+                    let quoted_at = in_double || double_quoted || heredoc || fragment_site_quoted;
                     let ifs_value = self.shell_state.env_vars.get("IFS");
                     let ifs_is_null = ifs_value.is_some_and(|ifs| ifs.is_empty());
-                    let ifs_first = if assign_rhs {
+                    let ifs_first = if assign_rhs || no_split {
                         ' '.to_string()
                     } else {
                         ifs_value
@@ -992,7 +999,7 @@ impl Executor {
                                     element,
                                     protect_results || protect_data,
                                 );
-                                if in_double || (ifs_is_null && !no_split) {
+                                if quoted_at || (ifs_is_null && !no_split) {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -1007,9 +1014,9 @@ impl Executor {
                         // independent of any later mid-word IFS bind. `$@`
                         // reaches the same fields through the W_DOLLARAT
                         // word list, so the sentinel is emitted for both
-                        // producers — but never on the assignment-RHS path,
-                        // which does not split at all.
-                        if ifs_is_null && !assign_rhs && !no_split && !in_double {
+                        // producers — but never on the assignment-RHS or
+                        // quoted paths — those never split.
+                        if ifs_is_null && !assign_rhs && !no_split && !quoted_at {
                             output.push(crate::executor::markers::SPLIT_ON_SPACES_SENTINEL);
                         }
                         output.push_str(&value);
@@ -1039,7 +1046,7 @@ impl Executor {
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
                     // The quoted signal is the same one the rest of this
                     // walk uses (cf. the fragment site's site_quoted).
-                    let quoted_star = in_double || double_quoted || heredoc;
+                    let quoted_star = in_double || double_quoted || heredoc || fragment_site_quoted;
                     let dollar_star = assign_rhs || no_split || quoted_star;
                     let ifs_value = self.shell_state.env_vars.get("IFS");
                     let ifs_is_null = ifs_value.is_some_and(|ifs| ifs.is_empty());

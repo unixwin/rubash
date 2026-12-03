@@ -2871,7 +2871,7 @@ impl Executor {
             return None;
         }
         let stream = crate::executor::shell_options::active_capture_stream()?;
-        let handle = crate::fd::duplicate_handle_inheritable(stream).ok()?;
+        let handle = crate::fd::duplicate_handle_cloexec(stream).ok()?;
         Some(Rc::new(crate::executor::fd_table::FileFd {
             handle,
             closed: std::cell::Cell::new(false),
@@ -2902,18 +2902,19 @@ impl Executor {
                 // The synthesized FileFd owns its handle (FileFd's
                 // Drop closes it) — wrap a DUPLICATE, never the raw
                 // standard handle itself: dropping the verdict must
-                // not close the shell's own stdin.
-                crate::fd::duplicate_handle_inheritable(handle)
-                    .ok()
-                    .map(|dup| {
-                        Rc::new(crate::executor::fd_table::FileFd {
-                            handle: dup,
-                            closed: std::cell::Cell::new(false),
-                            adopted: false,
-                            path: PathBuf::from(label),
-                            is_socket: crate::fd::is_socket_handle(dup),
-                        })
+                // not close the shell's own stdin. Keep FD_CLOEXEC
+                // set (duplicate_handle_cloexec, rubash#4252) so the
+                // staging copy never leaks across exec; child wiring
+                // re-duplicates it explicitly as inheritable/stdio.
+                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                    Rc::new(crate::executor::fd_table::FileFd {
+                        handle: dup,
+                        closed: std::cell::Cell::new(false),
+                        adopted: false,
+                        path: PathBuf::from(label),
+                        is_socket: crate::fd::is_socket_handle(dup),
                     })
+                })
             }),
             _ => None,
         };
@@ -2945,17 +2946,15 @@ impl Executor {
                 FdWriteEndpoint::Stdout
                     .standard_backing()
                     .and_then(|(handle, label)| {
-                        crate::fd::duplicate_handle_inheritable(handle)
-                            .ok()
-                            .map(|dup| {
-                                Rc::new(crate::executor::fd_table::FileFd {
-                                    handle: dup,
-                                    closed: std::cell::Cell::new(false),
-                                    adopted: false,
-                                    path: PathBuf::from(label),
-                                    is_socket: crate::fd::is_socket_handle(dup),
-                                })
+                        crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                            Rc::new(crate::executor::fd_table::FileFd {
+                                handle: dup,
+                                closed: std::cell::Cell::new(false),
+                                adopted: false,
+                                path: PathBuf::from(label),
+                                is_socket: crate::fd::is_socket_handle(dup),
                             })
+                        })
                     })
             }
             // rubash#2212: same standard backing on the write side —
@@ -2966,17 +2965,17 @@ impl Executor {
                 // Duplicate before wrapping (see the read arm):
                 // FileFd's Drop closes its handle, and the raw
                 // standard handle is the shell's own stdout/stderr.
-                crate::fd::duplicate_handle_inheritable(handle)
-                    .ok()
-                    .map(|dup| {
-                        Rc::new(crate::executor::fd_table::FileFd {
-                            handle: dup,
-                            closed: std::cell::Cell::new(false),
-                            adopted: false,
-                            path: PathBuf::from(label),
-                            is_socket: crate::fd::is_socket_handle(dup),
-                        })
+                // Keep FD_CLOEXEC set (rubash#4252) so staging
+                // duplicates never leak onto fd >= 10 in children.
+                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                    Rc::new(crate::executor::fd_table::FileFd {
+                        handle: dup,
+                        closed: std::cell::Cell::new(false),
+                        adopted: false,
+                        path: PathBuf::from(label),
+                        is_socket: crate::fd::is_socket_handle(dup),
                     })
+                })
             }),
             _ => None,
         };
@@ -3003,15 +3002,14 @@ impl Executor {
             None | Some(ProcsubSpawnFd::Inherit) => Stdio::inherit(),
             Some(ProcsubSpawnFd::File { read, write }) => {
                 let file = write.as_ref().or(read.as_ref());
-                match file
-                    .and_then(|file| crate::fd::duplicate_handle_inheritable(file.handle).ok())
+                match file.and_then(|file| crate::fd::duplicate_handle_for_stdio(file.handle).ok())
                 {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
             }
             Some(ProcsubSpawnFd::TruncatedFile(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => {
                         let mut file = crate::fd::handle_to_file(handle);
                         // See the variant: continue where the
@@ -3037,7 +3035,7 @@ impl Executor {
             // live capture scope rides the scope's pipe write end
             // directly as its stdio.
             Some(ProcsubSpawnFd::CaptureWrite(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
@@ -3045,7 +3043,7 @@ impl Executor {
             // rubash#3149: same delivery as CaptureWrite — the
             // disposition already names the stage pipe's write end.
             Some(ProcsubSpawnFd::StreamWrite(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
@@ -4796,7 +4794,7 @@ impl Executor {
     /// and the image-replacement paths (the nofork tail exec and the
     /// `exec` builtin), where the process image is about to be
     /// replaced and a still-pending feed would die with it.
-    pub(in crate::executor) fn drain_procsub_feeds(&mut self) {
+    pub(crate) fn drain_procsub_feeds(&mut self) {
         for handle in std::mem::take(&mut self.procsub_feed_handles) {
             let _ = handle.join();
         }

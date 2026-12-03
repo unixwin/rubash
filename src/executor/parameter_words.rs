@@ -393,9 +393,25 @@ impl Executor {
         // expand_embedded_parameters_protect_ifs_and_data); the final
         // unescape below must not fold them as source escapes, so the
         // carrier is restored after it.
+        let assign_rhs = self.inside_assignment_rhs.get()
+            || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
+        let ifs_is_null = self
+            .shell_state
+            .env_vars
+            .get("IFS")
+            .is_some_and(|ifs| ifs.is_empty());
+        let clear_nosplit = !assign_rhs
+            && ifs_is_null
+            && !crate::executor::expand_word::extquote_name_quoted_context();
         let expanded =
             crate::executor::expand_word::with_pending_diagnostic_raw(word, false, || {
-                self.expand_embedded_parameters_protect_ifs_and_data(word)
+                if clear_nosplit {
+                    super::expand_braced_replacement::without_no_split_dollar_star(|| {
+                        self.expand_embedded_parameters_protect_ifs_and_data(word)
+                    })
+                } else {
+                    self.expand_embedded_parameters_protect_ifs_and_data(word)
+                }
             });
         // GNU subst.c:4807 dequote_string: quote removal ran inside the
         // expansion pass, so `'`/`"` left in its output are
@@ -447,6 +463,27 @@ impl Executor {
         }
     }
 
+    /// GNU expand_string_for_rhs (subst.c:4489): when unquoted, not `op == '='`,
+    /// and IFS is set-but-null, `expand_no_split_dollar_star` is cleared so
+    /// `${x:-$*}` takes the interp-888 `' '`-join instead of inheriting an
+    /// enclosing conditional/pattern no-split flag.
+    fn expand_unquoted_operator_rhs_mut(&mut self, word: &str) -> String {
+        let assign_rhs = self.inside_assignment_rhs.get()
+            || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
+        let ifs_is_null = self
+            .shell_state
+            .env_vars
+            .get("IFS")
+            .is_some_and(|ifs| ifs.is_empty());
+        if !assign_rhs && ifs_is_null {
+            super::expand_braced_replacement::without_no_split_dollar_star(|| {
+                self.expand_embedded_parameters_alternate_mut(word)
+            })
+        } else {
+            self.expand_embedded_parameters_alternate_mut(word)
+        }
+    }
+
     // Alternate word of the `-`/`+`/`:-`/`:+` operators. GNU expands the
     // rhs like an unquoted word (subst.c parameter_brace_expand_rhs with
     // quoted == 0) while keeping quoted/escaped whitespace out of field
@@ -458,7 +495,7 @@ impl Executor {
     pub(in crate::executor) fn expand_alternate_parameter_word(&mut self, word: &str) -> String {
         let expanded =
             crate::executor::expand_word::with_pending_diagnostic_raw(word, false, || {
-                self.expand_embedded_parameters_alternate_mut(word)
+                self.expand_unquoted_operator_rhs_mut(word)
             });
         let expanded = tilde_expand::expand_assignment_tilde_value(
             &expanded,
@@ -490,7 +527,7 @@ impl Executor {
         // `${z=a\@b}` stores `a@b`).
         let expanded =
             crate::executor::expand_word::with_pending_diagnostic_raw(word, false, || {
-                self.expand_embedded_parameters_alternate_mut(word)
+                self.expand_unquoted_operator_rhs_mut(word)
             });
         tilde_expand::expand_assignment_tilde_value(&expanded, &self.shell_state.env_vars, false)
     }
@@ -560,7 +597,7 @@ impl Executor {
     /// unprotected, so source `\}` still folds to `}`.
     fn expand_quoted_operator_word_protected(&self, word: &str) -> String {
         restore_deferred_operator_backslashes(&unescape_parameter_operator_result(
-            &self.expand_embedded_parameters_protect_data(
+            &self.expand_embedded_parameters_protect_data_double_quoted(
                 &decode_double_quotes_in_quoted_parameter_word(
                     word,
                     self.posix_mode_enabled(),
@@ -827,7 +864,11 @@ impl Executor {
             }
         }
 
-        if let Some(value) = self.expand_braced_pattern_or_transform_parameter(name, true) {
+        if let Some(value) =
+            crate::executor::expand_word::with_extquote_name_quoted_context(true, || {
+                self.expand_braced_pattern_or_transform_parameter(name, true)
+            })
+        {
             return value;
         }
 
@@ -916,7 +957,7 @@ impl Executor {
                 );
                 return restore_deferred_operator_backslashes(&unescaped);
             }
-            self.expand_embedded_parameters_alternate_mut(word)
+            self.expand_unquoted_operator_rhs_mut(word)
         })
     }
 
