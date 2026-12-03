@@ -5449,8 +5449,8 @@ fn run_source_impl_inner_body(
         // quote opened INSIDE a `${`-class construct must not split the group
         // into a phantom second diagnostic (#551 C5 — GNU prints one
         // diagnostic, the innermost construct's, at the quote's line).
-        let unclosed = crate::lexer::unclosed_input_close_char_posix(input, parse_posix).or_else(
-            || {
+        let unclosed =
+            crate::lexer::unclosed_input_close_char_posix(input, parse_posix).or_else(|| {
                 compassign_unclosed_prefix.and_then(|(open_line, end_idx)| {
                     crate::lexer::unclosed_input_close_char_posix(&input[..end_idx], parse_posix)
                         .or(Some(crate::lexer::UnclosedInput {
@@ -5463,8 +5463,7 @@ fn run_source_impl_inner_body(
                             outermost_line: open_line,
                         }))
                 })
-            },
-        );
+            });
         let cut_line = unclosed.map(|unclosed| unclosed.outermost_line);
         let source = input.trim_end_matches('\n');
         let prefix = match cut_line {

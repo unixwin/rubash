@@ -4486,9 +4486,10 @@ pub fn unclosed_comsub_eof_shape(
             _ => {}
         }
         prev_escaped = false;
-        compassign_element_start = matches!(stack.last().map(|e| e.2), Some(OpenerKind::Compassign))
-            && (ch.is_whitespace()
-                || (ch == '(' && stack.last().is_some_and(|&(idx, _, _)| idx == index)));
+        compassign_element_start =
+            matches!(stack.last().map(|e| e.2), Some(OpenerKind::Compassign))
+                && (ch.is_whitespace()
+                    || (ch == '(' && stack.last().is_some_and(|&(idx, _, _)| idx == index)));
         token_boundary =
             ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>');
         index += 1;

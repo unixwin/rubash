@@ -404,8 +404,7 @@ pub(super) fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
         let mut w = p;
         while w > 0 {
             let c = chars[w - 1];
-            if c.is_whitespace()
-                || matches!(c, '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}')
+            if c.is_whitespace() || matches!(c, '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}')
             {
                 break;
             }

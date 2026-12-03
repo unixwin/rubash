@@ -1341,7 +1341,7 @@ impl Executor {
                             self.exit_code = 2;
                             return Err(self.errexit_exit(2));
                         }
-                        if *in_comsub || (posix_mode && !interactive) {
+                        if in_comsub || (posix_mode && !interactive) {
                             self.exit_code = 1;
                             return Err(ExecuteError::ExitCode(1));
                         }
@@ -1351,7 +1351,7 @@ impl Executor {
                         for (idx, ch) in source.char_indices() {
                             if ch == '\n' {
                                 seen_nl += 1;
-                                if seen_nl == *line {
+                                if seen_nl == line {
                                     tail_start = Some(idx + 1);
                                     break;
                                 }
@@ -1360,7 +1360,7 @@ impl Executor {
                         if let Some(off) = tail_start {
                             let tail = &source[off..];
                             if !tail.trim().is_empty() {
-                                return self.execute_eval_source(tail, caller_line + *line, cmd);
+                                return self.execute_eval_source(tail, caller_line + line, cmd);
                             }
                         }
                         return Ok(());
