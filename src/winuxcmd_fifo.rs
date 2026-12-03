@@ -242,34 +242,25 @@ pub(crate) fn slurp_marker_bytes(
 
 #[cfg(windows)]
 mod imp {
-    #![allow(non_snake_case)]
-
     use super::{winuxcmd_fifo_pipe_name, FIFO_MARKER};
-    use crate::fd::{DWORD, HANDLE};
+    use crate::fd::HANDLE;
     use crate::win32_ffi::{local_handle, sys_handle};
-    use std::ffi::c_void;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, SetFileAttributesW};
-    use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, WaitNamedPipeW};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+        GENERIC_WRITE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, SetFileAttributesW, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_NORMAL,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, OPEN_EXISTING, PIPE_ACCESS_INBOUND,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, CreateNamedPipeW, WaitNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
+        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    };
     use windows_sys::Win32::System::Threading::Sleep;
-
-    const INVALID_HANDLE_VALUE: HANDLE = -1;
-    const GENERIC_WRITE: DWORD = 0x4000_0000;
-    const OPEN_EXISTING: DWORD = 3;
-    const FILE_ATTRIBUTE_NORMAL: DWORD = 0x0000_0080;
-    const FILE_ATTRIBUTE_SYSTEM: DWORD = 0x0000_0004;
-    const FILE_ATTRIBUTE_ARCHIVE: DWORD = 0x0000_0020;
-    const FILE_ATTRIBUTE_READONLY: DWORD = 0x0000_0001;
-    const PIPE_ACCESS_INBOUND: DWORD = 0x0000_0001;
-    const PIPE_TYPE_BYTE: DWORD = 0x0000_0000;
-    const PIPE_READMODE_BYTE: DWORD = 0x0000_0000;
-    const PIPE_WAIT: DWORD = 0x0000_0000;
-    const PIPE_UNLIMITED_INSTANCES: DWORD = 255;
-    const ERROR_FILE_NOT_FOUND: DWORD = 2;
-    const ERROR_PIPE_BUSY: DWORD = 231;
 
     fn wide_z(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
@@ -362,8 +353,8 @@ mod imp {
         }
         let (sender, receiver) = std::sync::mpsc::channel::<ConnectMsg>();
         std::thread::spawn(move || {
-            let handle = unsafe {
-                local_handle(CreateNamedPipeW(
+            let pipe = unsafe {
+                CreateNamedPipeW(
                     wide.as_ptr(),
                     PIPE_ACCESS_INBOUND,
                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
@@ -372,24 +363,27 @@ mod imp {
                     64 * 1024,
                     0,
                     std::ptr::null(),
-                ))
+                )
             };
-            if handle == INVALID_HANDLE_VALUE {
+            if pipe == INVALID_HANDLE_VALUE {
                 let _ = sender.send(ConnectMsg::CreateFailed(io::Error::last_os_error()));
                 return;
             }
-            if sender.send(ConnectMsg::Created(handle)).is_err() {
-                unsafe { CloseHandle(sys_handle(handle)) };
+            if sender
+                .send(ConnectMsg::Created(local_handle(pipe)))
+                .is_err()
+            {
+                unsafe { CloseHandle(pipe) };
                 return;
             }
-            let ok = unsafe { ConnectNamedPipe(sys_handle(handle), std::ptr::null_mut()) };
+            let ok = unsafe { ConnectNamedPipe(pipe, std::ptr::null_mut()) };
             let result = if ok != 0 {
                 Ok(())
             } else {
                 let error = io::Error::last_os_error();
                 // ERROR_PIPE_CONNECTED: a writer connected between
                 // create and connect — a completed rendezvous.
-                if error.raw_os_error() == Some(535) {
+                if error.raw_os_error() == Some(ERROR_PIPE_CONNECTED as i32) {
                     Ok(())
                 } else {
                     Err(error)
@@ -413,7 +407,7 @@ mod imp {
             match receiver.recv_timeout(std::time::Duration::from_millis(10)) {
                 Ok(ConnectMsg::Connected(Ok(()))) => {
                     use std::os::windows::io::FromRawHandle;
-                    return Ok(unsafe { std::fs::File::from_raw_handle(handle as *mut c_void) });
+                    return Ok(unsafe { std::fs::File::from_raw_handle(sys_handle(handle)) });
                 }
                 Ok(ConnectMsg::Connected(Err(error))) => {
                     unsafe { CloseHandle(sys_handle(handle)) };
@@ -457,7 +451,7 @@ mod imp {
                 return Err(interrupted_error());
             }
             let handle = unsafe {
-                local_handle(CreateFileW(
+                CreateFileW(
                     wide.as_ptr(),
                     GENERIC_WRITE,
                     0,
@@ -465,11 +459,11 @@ mod imp {
                     OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL,
                     std::ptr::null_mut(),
-                ))
+                )
             };
             if handle != INVALID_HANDLE_VALUE {
                 use std::os::windows::io::FromRawHandle;
-                return Ok(unsafe { std::fs::File::from_raw_handle(handle as *mut c_void) });
+                return Ok(unsafe { std::fs::File::from_raw_handle(handle) });
             }
             let code = unsafe { GetLastError() };
             match code {

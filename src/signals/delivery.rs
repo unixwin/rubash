@@ -119,7 +119,7 @@ pub(crate) fn note_console_ctrl_z() {
 #[cfg(windows)]
 pub(in crate::signals) mod signal_hint {
     use std::sync::OnceLock;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
     const EVENT_NAME_PREFIX: &str = "Local
@@ -173,7 +173,6 @@ ubash-signal-hint-";
         let Some(handle) = hint_handle() else {
             return false;
         };
-        const WAIT_OBJECT_0: u32 = 0;
         unsafe { WaitForSingleObject(handle, 0) == WAIT_OBJECT_0 }
     }
 
@@ -190,9 +189,8 @@ ubash-signal-hint-";
     /// open the target's event and pulse it. Failures are ignored — the
     /// mailbox entry itself is the source of truth.
     pub fn signal_target(pid: u32) {
-        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent};
+        use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 
-        const EVENT_MODIFY_STATE: u32 = 0x0002;
         let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, event_name(pid).as_ptr()) };
         if handle.is_null() {
             return;
@@ -279,7 +277,8 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
 #[cfg(windows)]
 pub(crate) fn signal_process(pid: u32, signal: i32) -> Result<(), &'static str> {
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER, STILL_ACTIVE,
+        CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_INVALID_PARAMETER,
+        INVALID_HANDLE_VALUE, STILL_ACTIVE,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
@@ -298,7 +297,7 @@ pub(crate) fn signal_process(pid: u32, signal: i32) -> Result<(), &'static str> 
     }
     if signal == 18 || signal == 19 || signal == 20 {
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
-        if snapshot == -1isize as _ {
+        if snapshot == INVALID_HANDLE_VALUE {
             return Err("Cannot enumerate process threads");
         }
         let mut entry = THREADENTRY32 {

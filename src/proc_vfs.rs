@@ -938,37 +938,26 @@ const PARAMS_ENV_OFFSET: usize = 0x48;
 #[cfg(windows)]
 fn peb_strings(pid: u32) -> Option<PebStrings> {
     use std::ffi::c_void;
-    use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+        OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
-
-    // Same PROCESS_BASIC_INFORMATION layout as nt_own_parent_pid.
-    #[repr(C)]
-    #[allow(non_snake_case)]
-    struct ProcessBasicInformation {
-        ExitStatus: *mut c_void,
-        PebBaseAddress: *mut c_void,
-        AffinityMask: [*mut c_void; 2],
-        UniqueProcessId: usize,
-        InheritedFromUniqueProcessId: usize,
-    }
 
     let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
     if handle.is_null() {
         return None;
     }
     let result = (|| {
-        let mut info = unsafe { std::mem::zeroed::<ProcessBasicInformation>() };
+        let mut info = PROCESS_BASIC_INFORMATION::default();
         let mut returned = 0u32;
         let status = unsafe {
             NtQueryInformationProcess(
                 handle,
-                0,
+                ProcessBasicInformation,
                 &mut info as *mut _ as *mut c_void,
-                std::mem::size_of::<ProcessBasicInformation>() as u32,
+                std::mem::size_of::<PROCESS_BASIC_INFORMATION>() as u32,
                 &mut returned,
             )
         };
@@ -1237,32 +1226,17 @@ fn system_start_100ns() -> u64 {
 /// Ask the OS for one process's facts. `handle` is an already-open
 /// process handle (query rights); the VM counters go through
 /// NtQueryInformationProcess class 3 (PROCESS_VM_COUNTERS, the
-/// documented-in-practice layout psapi's GetProcessMemoryInfo wraps),
-/// following this module's existing NtQueryInformationProcess extern
-/// precedent. None only when the TIMES query fails outright; the VM
-/// counters degrade independently to zeros.
+/// documented-in-practice layout psapi's GetProcessMemoryInfo wraps), the
+/// same NtQueryInformationProcess binding the PEB reader uses. None only
+/// when the TIMES query fails outright; the VM counters degrade
+/// independently to zeros.
 #[cfg(windows)]
 fn facts_for_handle(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<ProcessFacts> {
     use std::ffi::c_void;
+    use windows_sys::Wdk::System::SystemServices::VM_COUNTERS;
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessVmCounters};
     use windows_sys::Win32::Foundation::FILETIME;
     use windows_sys::Win32::System::Threading::GetProcessTimes;
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct VmCounters {
-        peak_virtual_size: usize,
-        virtual_size: usize,
-        page_fault_count: u32,
-        peak_working_set_size: usize,
-        working_set_size: usize,
-        quota_peak_paged_pool_usage: usize,
-        quota_paged_pool_usage: usize,
-        quota_peak_non_paged_pool_usage: usize,
-        quota_non_paged_pool_usage: usize,
-        pagefile_usage: usize,
-        peak_pagefile_usage: usize,
-    }
 
     let zero_ft = FILETIME {
         dwLowDateTime: 0,
@@ -1281,21 +1255,21 @@ fn facts_for_handle(handle: windows_sys::Win32::Foundation::HANDLE) -> Option<Pr
         start_ticks: ft(creation).saturating_sub(system_start_100ns()) / 100_000,
         ..ProcessFacts::zeros()
     };
-    let mut vm = VmCounters::default();
+    let mut vm = VM_COUNTERS::default();
     let mut returned = 0u32;
     let status = unsafe {
         NtQueryInformationProcess(
             handle,
             ProcessVmCounters,
             &mut vm as *mut _ as *mut c_void,
-            std::mem::size_of::<VmCounters>() as u32,
+            std::mem::size_of::<VM_COUNTERS>() as u32,
             &mut returned,
         )
     };
     if status == 0 {
-        facts.vsize_bytes = vm.virtual_size as u64;
-        facts.rss_bytes = vm.working_set_size as u64;
-        facts.pagefile_bytes = vm.pagefile_usage as u64;
+        facts.vsize_bytes = vm.VirtualSize as u64;
+        facts.rss_bytes = vm.WorkingSetSize as u64;
+        facts.pagefile_bytes = vm.PagefileUsage as u64;
     }
     Some(facts)
 }
@@ -1634,8 +1608,7 @@ fn version() -> String {
 #[cfg(windows)]
 fn mounts() -> String {
     use windows_sys::Win32::Storage::FileSystem::{GetLogicalDriveStringsW, GetVolumeInformationW};
-    // FILE_READ_ONLY_VOLUME (Win32 file-system flag).
-    const FILE_READ_ONLY_VOLUME: u32 = 0x0008_0000;
+    use windows_sys::Win32::System::SystemServices::FILE_READ_ONLY_VOLUME;
     let mut buffer = vec![0u16; 1024];
     let written = unsafe { GetLogicalDriveStringsW(buffer.len() as u32, buffer.as_mut_ptr()) };
     if written == 0 {

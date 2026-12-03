@@ -21,7 +21,7 @@ fn os_account_user_name() -> String {
         // token. The name buffer starts generous (UNLEN + 1 = 257); a
         // ERROR_INSUFFICIENT_BUFFER retry is the documented contract but
         // cannot fire with UNLEN-sized input.
-        const UNLEN: u32 = 256;
+        use windows_sys::Win32::NetworkManagement::NetManagement::UNLEN;
         let mut buffer = [0u16; UNLEN as usize + 1];
         let mut size = buffer.len() as u32;
         let ok = unsafe {

@@ -2539,10 +2539,10 @@ pub(crate) fn suppress_orphan_console(command: &mut Command) {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Console::GetConsoleCP;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-        // CREATE_NO_WINDOW = 0x08000000 (WinBase.h)
         if unsafe { GetConsoleCP() } == 0 && !try_alloc_hidden_console() {
-            command.creation_flags(0x0800_0000);
+            command.creation_flags(CREATE_NO_WINDOW);
         }
     }
     #[cfg(not(windows))]
@@ -2552,9 +2552,10 @@ pub(crate) fn suppress_orphan_console(command: &mut Command) {
 #[cfg(windows)]
 pub(crate) fn orphan_console_creation_flags() -> u32 {
     use windows_sys::Win32::System::Console::GetConsoleCP;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
     if unsafe { GetConsoleCP() } == 0 && !try_alloc_hidden_console() {
-        0x0800_0000
+        CREATE_NO_WINDOW
     } else {
         0
     }
@@ -2562,17 +2563,16 @@ pub(crate) fn orphan_console_creation_flags() -> u32 {
 
 #[cfg(windows)]
 unsafe fn preserve_std_handles<F: FnOnce() -> bool>(f: F) -> bool {
-    type Handle = *mut core::ffi::c_void;
-    const STD_INPUT_HANDLE: u32 = (-10i32) as u32;
-    const STD_OUTPUT_HANDLE: u32 = (-11i32) as u32;
-    const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
-    const INVALID_HANDLE_VALUE: Handle = (-1isize) as Handle;
-
-    use windows_sys::Win32::Foundation::{GetLastError, SetLastError};
+    use windows_sys::Win32::Foundation::{
+        GetLastError, SetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Storage::FileSystem::GetFileType;
-    use windows_sys::Win32::System::Console::{GetStdHandle, SetStdHandle};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, SetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
 
-    unsafe fn live_std_handle(id: u32) -> Option<Handle> {
+    unsafe fn live_std_handle(id: STD_HANDLE) -> Option<HANDLE> {
         let h = GetStdHandle(id);
         if h.is_null() || h == INVALID_HANDLE_VALUE {
             return None;
@@ -2605,20 +2605,31 @@ unsafe fn preserve_std_handles<F: FnOnce() -> bool>(f: F) -> bool {
 /// Fast path on Windows 11 24H2+ / Server 2025: allocate a windowless console
 /// in-process via `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)` so
 /// the shell owns the hidden console before the first child even spawns.
+///
+/// The only Win32 API this crate declares by hand (rubash#4206): it
+/// postdates the windows-sys 0.61 metadata (consoleapi.h, SDK 10.0.26100),
+/// and it must stay a runtime `GetProcAddress` lookup regardless — a static
+/// import of a kernelbase export that older Windows builds lack would stop
+/// the binary from loading there at all. The declarations below transcribe
+/// consoleapi.h; the BOOL/HRESULT carriers are the windows-sys ones.
 #[cfg(windows)]
 fn try_alloc_hidden_console() -> bool {
-    #[repr(C)]
-    struct AllocConsoleOptions {
-        mode: i32,
-        use_show_window: i32,
-        show_window: u16,
-    }
-    type AllocConsoleWithOptionsFn =
-        unsafe extern "system" fn(*const AllocConsoleOptions, *mut i32) -> i32;
-
+    use windows_sys::core::{BOOL, HRESULT};
     use windows_sys::Win32::System::Console::GetConsoleCP;
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 
+    /// consoleapi.h `ALLOC_CONSOLE_OPTIONS`.
+    #[repr(C)]
+    struct AllocConsoleOptions {
+        mode: i32,
+        use_show_window: BOOL,
+        show_window: u16,
+    }
+    /// consoleapi.h `AllocConsoleWithOptions(PALLOC_CONSOLE_OPTIONS,
+    /// PALLOC_CONSOLE_RESULT)`.
+    type AllocConsoleWithOptionsFn =
+        unsafe extern "system" fn(*const AllocConsoleOptions, *mut i32) -> HRESULT;
+    /// consoleapi.h `ALLOC_CONSOLE_MODE_NO_WINDOW`.
     const ALLOC_CONSOLE_MODE_NO_WINDOW: i32 = 2;
 
     unsafe {
@@ -2649,7 +2660,9 @@ fn try_alloc_hidden_console() -> bool {
 pub(crate) fn adopt_orphan_console(child_pid: u32) {
     #[cfg(windows)]
     unsafe {
-        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::Foundation::{
+            GetLastError, ERROR_GEN_FAILURE, ERROR_INVALID_HANDLE,
+        };
         use windows_sys::Win32::System::Console::{AttachConsole, GetConsoleCP};
         use windows_sys::Win32::System::Threading::SwitchToThread;
 
@@ -2664,8 +2677,6 @@ pub(crate) fn adopt_orphan_console(child_pid: u32) {
         // ERROR_INVALID_PARAMETER (87). Yield without hitting the 15.6 ms OS
         // timer tick so even a fast-exiting child (`hostname.exe`) is caught
         // the instant its console commits.
-        const ERROR_INVALID_HANDLE: u32 = 6;
-        const ERROR_GEN_FAILURE: u32 = 31;
         preserve_std_handles(|| {
             let start = std::time::Instant::now();
             let spin_limit = std::time::Duration::from_millis(30);

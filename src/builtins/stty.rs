@@ -88,27 +88,28 @@
 
 use crate::builtins::uname::IdentityToolOutput;
 #[cfg(windows)]
-use crate::win32_ffi::sys_handle;
+use crate::win32_ffi::{is_live_handle, sys_handle};
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+};
 #[cfg(windows)]
-use windows_sys::Win32::Storage::FileSystem::CreateFileW;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+};
 #[cfg(windows)]
 use windows_sys::Win32::System::Console::{
     GetConsoleMode, GetConsoleScreenBufferInfo, SetConsoleMode, SetConsoleScreenBufferSize,
-    SetConsoleWindowInfo, CONSOLE_SCREEN_BUFFER_INFO, COORD, SMALL_RECT,
+    SetConsoleWindowInfo, CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, COORD, ENABLE_ECHO_INPUT,
+    ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, SMALL_RECT,
 };
 
 #[cfg(windows)]
-const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+const CONSOLE_RAW_MASK: CONSOLE_MODE =
+    ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT;
 #[cfg(windows)]
-const ENABLE_LINE_INPUT: u32 = 0x0002;
-#[cfg(windows)]
-const ENABLE_ECHO_INPUT: u32 = 0x0004;
-#[cfg(windows)]
-const CONSOLE_RAW_MASK: u32 = ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT;
-#[cfg(windows)]
-const CONSOLE_CANONICAL_MASK: u32 = ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT;
+const CONSOLE_CANONICAL_MASK: CONSOLE_MODE =
+    ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT;
 
 /// GNU diagnostics, byte-for-byte as coreutils 9.11 emits them under
 /// LC_ALL=C on a non-terminal stdin (probed on WSL):
@@ -368,7 +369,7 @@ fn stty_windows(invocation: &Invocation) -> IdentityToolOutput {
         stderr: Vec::new(),
     };
     let handle = crate::fd::process_std_handle(0);
-    if handle == -1 || handle == 0 || !crate::fd::is_console_handle(handle) {
+    if !is_live_handle(handle) || !crate::fd::is_console_handle(handle) {
         return enotty_output();
     }
 
@@ -437,9 +438,9 @@ fn stty_windows(invocation: &Invocation) -> IdentityToolOutput {
 }
 
 #[cfg(windows)]
-fn set_console_mode_bits(handle: isize, mask: u32, set: bool) -> Result<(), ()> {
+fn set_console_mode_bits(handle: isize, mask: CONSOLE_MODE, set: bool) -> Result<(), ()> {
     let handle = sys_handle(handle);
-    let mut mode: u32 = 0;
+    let mut mode: CONSOLE_MODE = 0;
     if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
         return Err(());
     }
@@ -451,8 +452,8 @@ fn set_console_mode_bits(handle: isize, mask: u32, set: bool) -> Result<(), ()> 
 }
 
 #[cfg(windows)]
-fn get_console_mode(handle: isize) -> Result<u32, ()> {
-    let mut mode: u32 = 0;
+fn get_console_mode(handle: isize) -> Result<CONSOLE_MODE, ()> {
+    let mut mode: CONSOLE_MODE = 0;
     if unsafe { GetConsoleMode(sys_handle(handle), &mut mode) } == 0 {
         return Err(());
     }
@@ -521,19 +522,15 @@ werase = ^W; lnext = ^V; discard = ^O;\n",
     Ok(())
 }
 
-/// Open CONOUT$ and return the screen-buffer info, shared by the geometry
-/// query and the window-size setting.
+/// A fresh read/write `CONOUT$` handle — the reserved console-output device
+/// name and the documented screen-buffer handle (niubash#535, see
+/// `console_window_rows_cols`). The caller closes it.
 #[cfg(windows)]
-fn console_screen_buffer_info() -> Result<CONSOLE_SCREEN_BUFFER_INFO, ()> {
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const FILE_SHARE_READ: u32 = 0x1;
-    const FILE_SHARE_WRITE: u32 = 0x2;
-    const OPEN_EXISTING: u32 = 3;
-    let mut wide: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
+fn open_console_output() -> Result<HANDLE, ()> {
+    let wide: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
     let console_out = unsafe {
         CreateFileW(
-            wide.as_mut_ptr(),
+            wide.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             std::ptr::null(),
@@ -545,6 +542,14 @@ fn console_screen_buffer_info() -> Result<CONSOLE_SCREEN_BUFFER_INFO, ()> {
     if console_out.is_null() || console_out == INVALID_HANDLE_VALUE {
         return Err(());
     }
+    Ok(console_out)
+}
+
+/// Open CONOUT$ and return the screen-buffer info, shared by the geometry
+/// query and the window-size setting.
+#[cfg(windows)]
+fn console_screen_buffer_info() -> Result<CONSOLE_SCREEN_BUFFER_INFO, ()> {
+    let console_out = open_console_output()?;
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     let ok = unsafe { GetConsoleScreenBufferInfo(console_out, &mut info) };
     unsafe {
@@ -577,26 +582,7 @@ fn console_window_rows_cols() -> Result<(u32, u32), ()> {
 /// a later `stty size` reads the window and reflects the setting.
 #[cfg(windows)]
 fn console_resize(rows: Option<u32>, cols: Option<u32>) -> Result<(), ()> {
-    const GENERIC_READ: u32 = 0x8000_0000;
-    const GENERIC_WRITE: u32 = 0x4000_0000;
-    const FILE_SHARE_READ: u32 = 0x1;
-    const FILE_SHARE_WRITE: u32 = 0x2;
-    const OPEN_EXISTING: u32 = 3;
-    let mut wide: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
-    let console_out = unsafe {
-        CreateFileW(
-            wide.as_mut_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            0,
-            std::ptr::null_mut(),
-        )
-    };
-    if console_out.is_null() || console_out == INVALID_HANDLE_VALUE {
-        return Err(());
-    }
+    let console_out = open_console_output()?;
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     if unsafe { GetConsoleScreenBufferInfo(console_out, &mut info) } == 0 {
         unsafe {

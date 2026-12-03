@@ -5567,7 +5567,7 @@ fn is_broken_pipe_output_error(error: &ExecuteError) -> bool {
 
 fn bad_file_descriptor_io_error() -> std::io::Error {
     #[cfg(windows)]
-    const BAD_FD: i32 = 6; // ERROR_INVALID_HANDLE
+    const BAD_FD: i32 = windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32;
     #[cfg(not(windows))]
     const BAD_FD: i32 = libc::EBADF;
     std::io::Error::from_raw_os_error(BAD_FD)
@@ -5582,7 +5582,7 @@ fn is_closed_output_error(error: &ExecuteError) -> bool {
     };
     #[cfg(windows)]
     {
-        error.raw_os_error() == Some(6) // ERROR_INVALID_HANDLE
+        error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
     }
     #[cfg(unix)]
     {

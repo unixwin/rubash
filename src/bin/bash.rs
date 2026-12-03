@@ -88,8 +88,8 @@ fn suppress_child_console_window(command: &mut Command) {
     {
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::System::Console::GetConsoleCP;
-        // DETACHED_PROCESS = 0x00000008, CREATE_NO_WINDOW = 0x08000000
-        // (WinBase.h). Gated on `GetConsoleCP() == 0` (run after
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        // Gated on `GetConsoleCP() == 0` (run after
         // `release_orphan_console`): when the shim inherited a real terminal,
         // ConPTY, or a caller-supplied hidden console (`AllocConsoleWithOptions`
         // / `CREATE_NO_WINDOW`), `GetConsoleCP()` is non-zero and `niu.exe`
@@ -108,7 +108,7 @@ fn suppress_child_console_window(command: &mut Command) {
         // release_orphan_console's IsWindowVisible rail, which keeps this
         // hidden console alive.
         if unsafe { GetConsoleCP() } == 0 {
-            command.creation_flags(0x0800_0000);
+            command.creation_flags(CREATE_NO_WINDOW);
         }
     }
     #[cfg(not(windows))]

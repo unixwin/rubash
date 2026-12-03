@@ -1083,8 +1083,9 @@ fn is_andor(s: &str) -> bool {
 }
 
 /// rubash#3432: the (dev, inode, mtime) of an fd-alias operand,
-/// from the `__RUBASH_FD_STAT_<fd>` mark the executor mints by
-/// fstat(2) on the fd-table entry's kernel handle (unix only). GNU
+/// from the `__RUBASH_FD_STAT_<fd>` mark the executor mints from the
+/// fd-table entry's kernel handle (fd::fd_stat_parts: fstat(2) on
+/// unix, the handle's file information on Windows — rubash#3094). GNU
 /// never special-cases these names in test.c — sh_stat
 /// (lib/sh/eaccess.c:80) stats the descriptor the process holds,
 /// and in GNU the shell's OS fd N IS user fd N, so a plain stat()
@@ -1127,7 +1128,7 @@ fn stat_mark_time(sec: i64, nsec: i64) -> std::time::SystemTime {
 /// rubash#3432: the bound target path of an fd-alias operand, from
 /// the `__RUBASH_FD_TARGET_<fd>` mark — the re-stat-able face of a
 /// file-backed fd, and the rung the binary operators fall back to
-/// where no STAT mark is minted (Windows).
+/// where no STAT mark is minted.
 fn fd_alias_target_path(
     operand: &str,
     env_vars: &crate::shell::var_table::VarTable,
@@ -1155,8 +1156,7 @@ fn identity_u64(identity: (u32, u64)) -> (u64, u64) {
 /// fd alias. Resolution ladder, most exact first: (1) the STAT
 /// mark — fstat of the bound descriptor, exact for pipes, sockets,
 /// devices and deleted files too; (2) the TARGET mark's path,
-/// re-statted (the Windows rung, where no STAT mark is minted);
-/// (3) the literal path — the pre-#3432 behaviour, kept for plain
+/// re-statted (where no STAT mark is minted); (3) the literal path — the pre-#3432 behaviour, kept for plain
 /// paths and for unsynced embedders.
 fn operand_identity(
     operand: &str,
@@ -1177,8 +1177,8 @@ fn modified(
 ) -> Option<std::time::SystemTime> {
     // rubash#3432: the same ladder as operand_identity — the STAT
     // mark names the bound descriptor's mtime; the TARGET mark's
-    // path is the Windows rung; the literal path is the pre-#3432
-    // behaviour.
+    // path is the no-STAT-mark rung; the literal path is the
+    // pre-#3432 behaviour.
     if let Some((_, _, mtime)) = fd_alias_stat(path, env_vars) {
         return Some(mtime);
     }

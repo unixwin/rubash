@@ -22,8 +22,11 @@
 //! save_tty_state/unix:tty restoration (bind.c prepare_terminal).
 
 #[cfg(windows)]
+use windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE;
+#[cfg(windows)]
 use windows_sys::Win32::System::Console::{
-    GetConsoleMode, ReadConsoleInputW, SetConsoleMode, INPUT_RECORD as WIN_INPUT_RECORD,
+    GetConsoleMode, ReadConsoleInputW, SetConsoleMode, CONSOLE_MODE, ENABLE_ECHO_INPUT,
+    ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_WINDOW_INPUT, INPUT_RECORD, KEY_EVENT,
 };
 
 /// Turn one console key event into the character stream the edit
@@ -182,7 +185,7 @@ pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
 #[cfg(windows)]
 pub struct RawConsole {
     handle: std::os::windows::io::RawHandle,
-    cooked_mode: u32,
+    cooked_mode: CONSOLE_MODE,
     raw: bool,
     /// High half of a UTF-16 surrogate pair awaiting its low half.
     pending_high_surrogate: Option<u16>,
@@ -196,14 +199,14 @@ impl RawConsole {
         use std::os::windows::io::AsRawHandle;
         let stdin = std::io::stdin();
         let handle = stdin.as_raw_handle();
-        let mut mode = 0u32;
+        let mut mode: CONSOLE_MODE = 0;
         // GetConsoleMode succeeds only on console handles — the same probe
         // fd/windows_impl.rs uses to recognize a console.
-        if unsafe { GetConsoleMode(handle as _, &mut mode) } == 0 {
+        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
             return None;
         }
         Some(RawConsole {
-            handle: handle as _,
+            handle,
             cooked_mode: mode,
             raw: false,
             pending_high_surrogate: None,
@@ -256,65 +259,51 @@ impl RawConsole {
     /// records (focus, resize, menu) are drained.
     pub fn next_key(&mut self) -> std::io::Result<Option<Vec<char>>> {
         loop {
-            let mut record = INPUT_RECORD {
-                event_type: 0,
-                key: KEY_EVENT_RECORD {
-                    key_down: 0,
-                    repeat: 0,
-                    vk: 0,
-                    scan: 0,
-                    ch: 0,
-                    state: 0,
-                },
-            };
+            let mut record = INPUT_RECORD::default();
             let mut read = 0u32;
-            let ok = unsafe {
-                ReadConsoleInputW(
-                    self.handle,
-                    &mut record as *mut INPUT_RECORD as *mut WIN_INPUT_RECORD,
-                    1,
-                    &mut read,
-                )
-            };
+            let ok = unsafe { ReadConsoleInputW(self.handle, &mut record, 1, &mut read) };
             if ok == 0 {
                 let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(6 /* ERROR_INVALID_HANDLE */) {
+                if err.raw_os_error() == Some(ERROR_INVALID_HANDLE as i32) {
                     return Ok(None);
                 }
                 return Err(err);
             }
-            if read == 0 || record.event_type != KEY_EVENT {
+            if read == 0 || u32::from(record.EventType) != KEY_EVENT {
                 continue;
             }
-            let key = &record.key;
-            if key.key_down == 0 || key.repeat == 0 {
+            // EventType == KEY_EVENT selects the KeyEvent arm of the
+            // event union (wincon INPUT_RECORD).
+            let key = unsafe { record.Event.KeyEvent };
+            if key.bKeyDown == 0 || key.wRepeatCount == 0 {
                 continue;
             }
+            let unit = unsafe { key.uChar.UnicodeChar };
             // UTF-16 assembly: a high surrogate parks until its low half.
-            let ch = if (0xD800..0xDC00).contains(&key.ch) {
-                self.pending_high_surrogate = Some(key.ch);
+            let ch = if (0xD800..0xDC00).contains(&unit) {
+                self.pending_high_surrogate = Some(unit);
                 None
-            } else if (0xDC00..0xE000).contains(&key.ch) {
+            } else if (0xDC00..0xE000).contains(&unit) {
                 match self.pending_high_surrogate.take() {
                     Some(high) => {
                         let c =
-                            0x10000 + (((high as u32) - 0xD800) << 10) + ((key.ch as u32) - 0xDC00);
+                            0x10000 + (((high as u32) - 0xD800) << 10) + ((unit as u32) - 0xDC00);
                         char::from_u32(c)
                     }
                     None => None,
                 }
             } else {
                 self.pending_high_surrogate = None;
-                char::from_u32(key.ch as u32).filter(|c| *c != '\0')
+                char::from_u32(unit as u32).filter(|c| *c != '\0')
             };
-            let translated = translate_console_key(key.vk, ch);
+            let translated = translate_console_key(key.wVirtualKeyCode, ch);
             if translated.is_empty() {
                 continue;
             }
             // A held key repeats: honor the count like a terminal's
             // autorepeat would (ReadConsoleInputW reports it per record).
-            let mut out = Vec::with_capacity(translated.len() * key.repeat as usize);
-            for _ in 0..key.repeat {
+            let mut out = Vec::with_capacity(translated.len() * key.wRepeatCount as usize);
+            for _ in 0..key.wRepeatCount {
                 out.extend_from_slice(&translated);
             }
             return Ok(Some(out));
@@ -345,39 +334,6 @@ impl RawConsole {
     pub fn next_key(&mut self) -> std::io::Result<Option<Vec<char>>> {
         Ok(None)
     }
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
-#[cfg_attr(not(windows), allow(dead_code))]
-const ENABLE_LINE_INPUT: u32 = 0x0002;
-#[cfg_attr(not(windows), allow(dead_code))]
-const ENABLE_ECHO_INPUT: u32 = 0x0004;
-#[cfg_attr(not(windows), allow(dead_code))]
-const ENABLE_WINDOW_INPUT: u32 = 0x0008;
-#[cfg_attr(not(windows), allow(dead_code))]
-const KEY_EVENT: u16 = 0x0001;
-
-#[cfg(windows)]
-#[repr(C)]
-struct KEY_EVENT_RECORD {
-    key_down: i32,
-    repeat: u16,
-    vk: u16,
-    scan: u16,
-    ch: u16,
-    state: u32,
-}
-
-#[cfg(windows)]
-/// wincon.h INPUT_RECORD: the 4-byte-aligned event union follows the 2-byte
-/// event type (repr(C) inserts the pad; the record is 20 bytes on x86 and
-/// x64 alike). Only the key-event arm is materialized — this shell never
-/// reads the other console event kinds, it drains them.
-#[repr(C)]
-struct INPUT_RECORD {
-    event_type: u16,
-    key: KEY_EVENT_RECORD,
 }
 
 #[cfg(test)]

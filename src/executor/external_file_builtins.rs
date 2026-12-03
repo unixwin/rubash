@@ -4319,13 +4319,10 @@ fn cp_set_modified_now(target: &CpNode) {
     let target_buf = target.eff_path();
     let target = target_buf.as_path();
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, SetFileTime};
-
-    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-    const FILE_SHARE_READ: u32 = 1;
-    const FILE_SHARE_WRITE: u32 = 2;
-    const OPEN_EXISTING: u32 = 3;
-    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, SetFileTime, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_WRITE_ATTRIBUTES, OPEN_EXISTING,
+    };
 
     // FILETIME counts 100-nanosecond intervals since 1601-01-01 in UTC,
     // while SystemTime is anchored at 1970-01-01. The 11644473600-second

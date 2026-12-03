@@ -469,10 +469,6 @@ impl Executor {
             })
     }
 
-    pub(crate) fn coproc_has_endpoints(&self, pid: u32) -> bool {
-        self.coproc_read_file(pid).is_some() || self.coproc_write_file(pid).is_some()
-    }
-
     /// Close every fd slot carrying this coprocess's pipe ends. Dropping the
     /// last Rc<FileFd> closes the underlying HANDLE.
     pub(crate) fn close_coproc_endpoints(&mut self, pid: u32) {
@@ -1799,9 +1795,9 @@ impl Executor {
     ) {
         use std::os::windows::io::AsRawHandle as _;
         fn wait_process_exit(h: crate::fd::HANDLE) {
-            use windows_sys::Win32::System::Threading::WaitForSingleObject;
+            use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 
-            unsafe { WaitForSingleObject(crate::win32_ffi::sys_handle(h), u32::MAX) };
+            unsafe { WaitForSingleObject(crate::win32_ffi::sys_handle(h), INFINITE) };
         }
         let raw = child.as_raw_handle() as crate::fd::HANDLE;
         let Ok(watch) = crate::fd::duplicate_handle(raw) else {

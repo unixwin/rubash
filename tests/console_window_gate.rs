@@ -12,19 +12,17 @@ use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE};
+use windows_sys::core::BOOL;
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible,
 };
-
-const DETACHED_PROCESS: u32 = 0x0000_0008;
-const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
-
-type Hwnd = HWND;
 
 fn process_entry() -> PROCESSENTRY32W {
     PROCESSENTRY32W {
@@ -36,7 +34,7 @@ fn process_entry() -> PROCESSENTRY32W {
 fn visible_console_window_owners() -> Vec<u32> {
     use std::sync::Mutex;
     static OWNERS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-    unsafe extern "system" fn collect(hwnd: Hwnd, _lparam: isize) -> i32 {
+    unsafe extern "system" fn collect(hwnd: HWND, _lparam: LPARAM) -> BOOL {
         let mut cls = [0u16; 64];
         unsafe {
             if GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32) == 0 {
@@ -234,8 +232,6 @@ fn detached_multi_command_session_allocates_at_most_one_hidden_console() {
         conhost_pids.len()
     );
 }
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn run_and_observe_rubash(
     args: &[&str],

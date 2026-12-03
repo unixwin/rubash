@@ -46,7 +46,6 @@ mod command_substitution;
 mod command_substitution_pipelines;
 mod command_substitution_values;
 mod command_words;
-#[allow(dead_code)] // Refs #4206: clean after #4224 merges
 mod compound_exec;
 pub(crate) use compound_exec::test_rubash_binary_from_current_exe;
 pub(crate) use compound_exec::test_rubash_binary_from_env;

@@ -443,7 +443,7 @@ fn stamped_spawner_gone(pid: u32, stamp_start: Option<u64>) -> bool {
     #[cfg(windows)]
     {
         let _ = stamp_start;
-        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
         use windows_sys::Win32::System::Threading::{
             GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
@@ -453,7 +453,8 @@ fn stamped_spawner_gone(pid: u32, stamp_start: Option<u64>) -> bool {
         }
         let mut exit_code = 0u32;
         // STILL_ACTIVE: the spawner has not exited yet.
-        let live = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0 && exit_code == 259;
+        let live = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0
+            && exit_code == STILL_ACTIVE as u32;
         unsafe { CloseHandle(handle) };
         return !live;
     }

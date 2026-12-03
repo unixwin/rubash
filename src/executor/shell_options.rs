@@ -1893,19 +1893,23 @@ impl Executor {
                 }
                 None => {}
             }
-            // rubash#3432 (unix): the kernel handle behind this entry,
-            // when it has one — the identity/mtime source for the STAT
-            // mark, minted beside the TARGET/ACCESS fact so both arms
-            // carry it. The read endpoint wins: a `<>` pair shares one
-            // inode. A File endpoint's handle is the bound file/pipe
+            // rubash#3432 / rubash#3094: the kernel handle behind this
+            // entry, when it has one — the identity/mtime source for the
+            // STAT mark (fd::fd_stat_parts: fstat(2) on unix, the
+            // handle's file information or NT file index on Windows;
+            // GNU lib/sh/eaccess.c:80 sh_stat fstats a /dev/fd/N
+            // operand), minted beside the TARGET/ACCESS fact so both
+            // arms carry it. The read endpoint wins: a `<>` pair shares
+            // one inode. A File endpoint's handle is the bound file/pipe
             // itself (a procsub pipe included); CoprocStdout's is the
             // coproc pipe; the inherited-stdin handle is the process's
             // fd 0, and Stdout/Stderr are the process's fds 1/2. Text/
-            // ProcessSubstitution snapshots, the synthetic Directory
-            // bind, and symbolic write endpoints (FullDevice,
-            // ProcContentWrite, PipeChannel) carry no kernel handle of
-            // the referent — those keep the literal-stat fallback.
-            #[cfg_attr(not(unix), allow(unused_variables))]
+            // ProcessSubstitution snapshots carry no kernel handle: their
+            // mark is the snapshot's own identity (one Rc per
+            // substitution, shared by a dup). The synthetic Directory
+            // bind and symbolic write endpoints (FullDevice,
+            // ProcContentWrite, PipeChannel) keep the literal-stat
+            // fallback.
             let stat_handle: Option<crate::fd::HANDLE> = match &entry.read {
                 Some(FdReadEndpoint::File(file)) => Some(file.handle),
                 Some(FdReadEndpoint::CoprocStdout { fd, .. }) => Some(fd.handle),
@@ -1920,7 +1924,6 @@ impl Executor {
                     _ => None,
                 },
             };
-            #[cfg_attr(not(unix), allow(unused_variables))]
             let is_procsub_pipe = matches!(
                 &entry.read,
                 Some(FdReadEndpoint::File(file)) if procsub_pipe(&file.path, file.handle)
@@ -1928,7 +1931,6 @@ impl Executor {
                 &entry.write,
                 Some(FdWriteEndpoint::File(file)) if procsub_pipe(&file.path, file.handle)
             );
-            #[cfg(unix)]
             if let Some(handle) = stat_handle {
                 if let Some((dev, ino, sec, nsec)) = crate::fd::fd_stat_parts(handle) {
                     // rubash#4103: GNU's fork-based process_substitute
@@ -5640,10 +5642,9 @@ pub(in crate::executor) fn is_broken_pipe_error(error: &std::io::Error) -> bool 
     }
     #[cfg(windows)]
     {
-        const ERROR_BROKEN_PIPE: i32 = 109;
-        const ERROR_NO_DATA: i32 = 232;
+        use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_NO_DATA};
         if let Some(code) = error.raw_os_error() {
-            return code == ERROR_BROKEN_PIPE || code == ERROR_NO_DATA;
+            return code == ERROR_BROKEN_PIPE as i32 || code == ERROR_NO_DATA as i32;
         }
     }
     #[cfg(unix)]
@@ -5818,12 +5819,12 @@ mod windows_raw_stdio {
     use std::io;
     use std::ptr;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Globalization::CP_UTF8;
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
-    use windows_sys::Win32::System::Console::{GetStdHandle, SetConsoleOutputCP};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, SetConsoleOutputCP, STD_ERROR_HANDLE, STD_HANDLE, STD_OUTPUT_HANDLE,
+    };
 
-    const CP_UTF8: u32 = 65001;
-    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
-    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
     const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
 
     pub(super) fn write_stdout(output: &[u8]) -> io::Result<()> {
@@ -5834,7 +5835,7 @@ mod windows_raw_stdio {
         write_handle(STD_ERROR_HANDLE, output)
     }
 
-    fn write_handle(std_handle: u32, mut output: &[u8]) -> io::Result<()> {
+    fn write_handle(std_handle: STD_HANDLE, mut output: &[u8]) -> io::Result<()> {
         if output.is_empty() {
             return Ok(());
         }

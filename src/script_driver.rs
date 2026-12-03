@@ -6092,10 +6092,11 @@ pub(crate) fn process_console_size() -> Option<(i32, i32)> {
             return Some(size);
         }
     }
-    use windows_sys::Win32::System::Console::GetStdHandle;
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
 
-    // STD_INPUT_HANDLE / STD_OUTPUT_HANDLE / STD_ERROR_HANDLE
-    for std_handle in [-10i32 as u32, -11i32 as u32, -12i32 as u32] {
+    for std_handle in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
         let handle = unsafe { GetStdHandle(std_handle) };
         if !handle.is_null() {
             if let Some(size) = windows_console_size_of(handle) {
