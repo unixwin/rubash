@@ -9106,6 +9106,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[allow(dead_code)]
     fn windows_shell_path(path: &Path) -> String {
         let value = path.to_string_lossy().replace('\\', "/");
         let bytes = value.as_bytes();
