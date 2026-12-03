@@ -2358,7 +2358,7 @@ impl Executor {
         // with NO output, even when operands exist (`cat f -Z', WSL 9.4
         // probe perm.sh). --help/--version print the real binary's own
         // text, so they fall through to the PATH subprocess.
-        let parsed = match parse_cat_argv(cmd) {
+        let parsed = match parse_cat_argv(&cmd.words) {
             CatParsed::HelpOrVersion => return Ok(false),
             CatParsed::Usage(message) => {
                 let mut stderr = Vec::new();
@@ -6051,7 +6051,7 @@ pub(in crate::executor) enum CatParsed<'a> {
 /// GNU getopt_long over cat's argv: short clusters (-benstuvAET), long
 /// options with unambiguous-prefix matching, `--' terminator, `-'
 /// operand, and argv permutation (options after operands still parse).
-/// `cmd.words` is pure argv: the parser has already separated every
+/// `words` is the dequoted argv, program name first, and pure: the parser has already separated every
 /// redirection into the node's redirect fields (execute_cmd.c builds
 /// the child's argv from the word list alone; redirections travel in
 /// their own list), so no word here is redirect syntax — a word that
@@ -6067,12 +6067,12 @@ pub(in crate::executor) enum CatParsed<'a> {
 /// inline pipeline stage arm parse through this one function
 /// (niubash#165 — a second, option-dropping parser there lost -n/-s/-E
 /// on pipe input).
-pub(in crate::executor) fn parse_cat_argv(cmd: &CommandNode) -> CatParsed<'_> {
-    let program = cmd.words.first().map(String::as_str).unwrap_or("cat");
+pub(in crate::executor) fn parse_cat_argv(words: &[String]) -> CatParsed<'_> {
+    let program = words.first().map(String::as_str).unwrap_or("cat");
     let mut options = CatOptions::default();
     let mut operands: Vec<&String> = Vec::new();
     let mut options_done = false;
-    for word in cmd.words.iter().skip(1) {
+    for word in words.iter().skip(1) {
         if !options_done && word.starts_with("--") && word.len() > 2 {
             let name = &word[2..];
             // Exact match wins even when the name is also a prefix of a

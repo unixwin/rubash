@@ -7104,6 +7104,32 @@ impl Executor {
         out
     }
 
+    /// Operands (`words[1..]`) for an inline stage arm that reads them as
+    /// argv itself (cat, grep, head, sed, tr, trap, wc).
+    ///
+    /// GNU never hands a command a word that still carries quoting marks:
+    /// expand_word_list_internal (subst.c:13219) ends in dequote_list
+    /// (subst.c:13267 / 4881 -> dequote_word 4866 -> dequote_string 4807).
+    /// `expand_word` keeps the CTLESC port for its glob-aware callers, so
+    /// without this boundary `tr "a-z" "A-Z"` translated the marker byte
+    /// too (rubash#4366).
+    ///
+    /// One output per input word: no field splitting or pathname expansion
+    /// here, and no assignment side effects — an arm that declines to the
+    /// external stage has the words expanded again.
+    fn expand_inline_stage_operands(&self, command: &CommandNode) -> Vec<String> {
+        command
+            .words
+            .iter()
+            .skip(1)
+            .map(|word| {
+                crate::executor::command_prepare::materialize_expanded_command_word(
+                    &self.expand_word(word),
+                )
+            })
+            .collect()
+    }
+
     pub(in crate::executor) fn execute_pipeline_stage(
         &mut self,
         command: &CommandNode,
@@ -8700,10 +8726,7 @@ impl Executor {
                 if let Some(status) = self.pipeline_prefix_arith_status(command) {
                     return Ok(Some((String::new(), String::new(), status)));
                 }
-                let args = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect::<Vec<_>>();
+                let args = self.expand_inline_stage_operands(command);
                 // rubash#2753: CASE_HELPOPT (builtins/common.h:38-41)
                 // for the inline stage — this arm calls the trap
                 // handler directly, so the shared gate decision is
@@ -8765,10 +8788,7 @@ impl Executor {
                 )))
             }
             Some(PipelineSlot::Head) => {
-                let args = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect::<Vec<_>>();
+                let args = self.expand_inline_stage_operands(command);
                 // GNU head with file operands ignores stdin and reads the
                 // files (`printf x | head -1 f*` prints the file header, not
                 // the pipe input), and byte mode has no line representation.
@@ -8835,7 +8855,25 @@ impl Executor {
                 // Route the stage through the same parse_cat_argv +
                 // cat_format pair the simple-command path (external_cat,
                 // rubash#415) uses: one parser, one formatter.
-                let (options, operands) = match parse_cat_argv(command) {
+                // rubash#4366: parse the dequoted argv, not the source
+                // words — `cat "-n"` and `v=-n; cat $v` are options.
+                // `expanded` keeps the marked form for the glob step.
+                let expanded: Vec<String> = command
+                    .words
+                    .iter()
+                    .skip(1)
+                    .map(|word| self.expand_word(word))
+                    .collect();
+                let argv: Vec<String> = command
+                    .words
+                    .iter()
+                    .take(1)
+                    .cloned()
+                    .chain(expanded.iter().map(|value| {
+                        crate::executor::command_prepare::materialize_expanded_command_word(value)
+                    }))
+                    .collect();
+                let (options, operands) = match parse_cat_argv(&argv) {
                     CatParsed::HelpOrVersion => {
                         // The real binary prints its own --help/--version.
                         return self.execute_external_pipeline_stage(
@@ -8859,37 +8897,37 @@ impl Executor {
                 // literal name "f*" and reports it as missing (probe
                 // 2026-09-09: `printf x | cat f*` printed nothing).
                 // parse_cat_argv lends references straight out of
-                // command.words, so pointer identity recovers each
-                // operand's word index for its quoting metadata.
+                // `argv` (index-aligned with command.words), so pointer
+                // identity recovers each operand's word index for its
+                // quoting metadata.
                 let mut file_operands: Vec<String> = Vec::new();
-                for word in operands {
+                for operand in operands {
                     // GNU cat: a bare `-` operand is stdin at that
                     // position, never a flag.
-                    if word.as_str() == "-" {
-                        file_operands.push(word.clone());
+                    if operand.as_str() == "-" {
+                        file_operands.push(operand.clone());
                         continue;
                     }
-                    let value = self.expand_word(word);
+                    let word_index = argv
+                        .iter()
+                        .position(|candidate| std::ptr::eq(candidate, operand))
+                        .unwrap_or(0);
+                    let value = &expanded[word_index - 1];
                     // \x1d marks a fully quoted word and \x1b a quoted
                     // tilde; both stay literal.
                     if value.starts_with(STORAGE_WORD_PREFIX)
                         || value.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
                     {
-                        file_operands.push(unguard_pipeline_operand(&value));
+                        file_operands.push(unguard_pipeline_operand(value));
                         continue;
                     }
                     // Quoted words (e.g. "*.txt") must not be glob-expanded.
-                    let word_index = command
-                        .words
-                        .iter()
-                        .position(|candidate| std::ptr::eq(candidate, word))
-                        .unwrap_or(0);
                     let metadata = command.word_metadata.get(word_index);
                     let raw = metadata.map(|metadata| metadata.raw.as_str());
                     if crate::executor::command_prepare::raw_word_suppresses_pathname_expansion(
                         raw, metadata,
                     ) {
-                        file_operands.push(unguard_pipeline_operand(&value));
+                        file_operands.push(operand.clone());
                         continue;
                     }
                     let glob_pattern = raw
@@ -8903,7 +8941,7 @@ impl Executor {
                     ) {
                         glob::PathnameExpansion::Matches(matches) => file_operands.extend(matches),
                         glob::PathnameExpansion::NoMatch | glob::PathnameExpansion::Fail(_) => {
-                            file_operands.push(unguard_pipeline_operand(&value))
+                            file_operands.push(operand.clone())
                         }
                     }
                 }
@@ -9061,10 +9099,7 @@ impl Executor {
                         Some(&mut stage_preopened),
                     );
                 }
-                let args = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect::<Vec<_>>();
+                let args = self.expand_inline_stage_operands(command);
                 // GNU has no sed builtin: a bare `sed` resolves through
                 // PATH (findcmd.c), so when a sed IS resolvable the
                 // internal bridge must not shadow it — a user or test
@@ -9108,10 +9143,7 @@ impl Executor {
                 // "set | grep -c VTILDE" grepped for the literal "-c" (it
                 // matched SHELLOPTS' "interactive-comments") and printed the
                 // matching lines instead of a count.
-                let args: Vec<String> = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect();
+                let args = self.expand_inline_stage_operands(command);
                 let Some(spec) = inline_grep_args(&args) else {
                     return self.execute_external_pipeline_stage(
                         command,
@@ -9167,10 +9199,7 @@ impl Executor {
                 Ok(Some((output, String::new(), i32::from(selected == 0))))
             }
             Some(PipelineSlot::Wc) => {
-                let args: Vec<String> = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect();
+                let args = self.expand_inline_stage_operands(command);
                 // niubash#383: the stage input is transport text, so carrier
                 // bytes such as 0x1B/0x0C travel as U+E000+U+E0xx marker
                 // pairs (locale.rs:352). A bare `input.as_bytes().len()` or
@@ -9248,10 +9277,7 @@ impl Executor {
                 )
             }
             Some(PipelineSlot::Tr) => {
-                let args = command.words[1..]
-                    .iter()
-                    .map(|word| self.expand_word(word))
-                    .collect::<Vec<_>>();
+                let args = self.expand_inline_stage_operands(command);
                 // Options (-d/-s/-c/-t/--) are NOT sets: `tr -d b` would be read as
                 // SET1="-d" by the translate fast path — input without '-'
                 // or 'd' then passes through unchanged, rc=0, silent

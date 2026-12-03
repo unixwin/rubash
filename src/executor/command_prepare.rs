@@ -5,7 +5,7 @@ use crate::executor::command_substitution_values::{
 };
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
-fn materialize_expanded_command_word(word: &str) -> String {
+pub(in crate::executor) fn materialize_expanded_command_word(word: &str) -> String {
     // rubash#237 perf: when no carrier-family byte is present, every marker
     // replace below (CTLESC, carriers, protected/data backslash, ANSI-C
     // markers) is an identity copy, restore_pathname_escape_markers'
