@@ -1,14 +1,35 @@
-use rubash::api::{ExecRequest, ShellSession};
+//! rubash#4346: inside `"$( ... )"`, a single-quoted string containing `"`
+//! followed by `?(` / `*(` / `+(` / `@(` / `!(` must not break the outer
+//! double-quote scan or be rejected as an unquoted extglob pattern when
+//! `shopt extglob` is off.
 
-fn run_script(script: &str) -> (Option<i32>, String, String) {
-    let mut session = ShellSession::new();
-    let response = session
-        .eval(ExecRequest {
-            script: script.to_string(),
-            ..ExecRequest::default()
-        })
-        .expect("eval should succeed");
-    (response.status, response.stdout, response.stderr)
+use std::process::{Command, Stdio};
+
+fn run_script(script: &str) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!(
+        "rubash-4346-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let file = dir.join("repro.sh");
+    std::fs::write(&file, script).expect("write script");
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg(&file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run rubash");
+    let _ = std::fs::remove_dir_all(&dir);
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).replace('\r', ""),
+        String::from_utf8_lossy(&out.stderr).replace('\r', ""),
+    )
 }
 
 #[test]
