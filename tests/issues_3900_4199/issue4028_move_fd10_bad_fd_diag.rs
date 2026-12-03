@@ -209,35 +209,15 @@ fn procsub_body_walks_stay_undoable() {
 
     // Compound body of an output process substitution: echo's bytes
     // feed the substitution, so stdout stays empty and the body's
-    // undoable walk reports both lines.
-    // rubash#4252: on macOS the async output-procsub child can finish
-    // writing after the outer shell exits, racing pipe stderr capture.
-    // Redirect the procsub body's stderr to a temp file and emit a
-    // sentinel file after the failing compound so we deterministically
-    // collect both lines without altering the `{ true; } 8>/dev/null 8>&10-`
-    // redirect walk or its 2-line diagnostic assertion.
+    // undoable walk reports both lines directly to stderr capture.
+    // (rubash#4252: fixed macOS zombie spawner provenance + leaked
+    // non-CLOEXEC fd-10 staging dup that previously caused `8>&10-`
+    // to succeed silently under Command::output() pipe capture.)
     let dir = test_dir("respawn_procsub_out_group");
-    let err_file = dir.join("out_procsub.err");
-    let done_file = dir.join("out_procsub.done");
-    let (out, err, code) = run_script(
-        &dir,
-        "echo hi > >(exec 2>out_procsub.err; { true; } 8>/dev/null 8>&10-; printf done >out_procsub.done)\n",
-    );
+    let (out, err, code) = run_script(&dir, "echo hi > >({ true; } 8>/dev/null 8>&10-)\n");
     assert_eq!(out, "");
-    assert_eq!(err, "");
+    assert_eq!(err, expected(1));
     assert_eq!(code, Some(0));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !done_file.exists() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(
-        done_file.exists(),
-        "output process substitution body did not finish within 5s"
-    );
-    let procsub_err = std::fs::read_to_string(&err_file)
-        .expect("read out_procsub.err")
-        .replace("\r\n", "\n");
-    assert_eq!(procsub_err, expected(1));
 }
 
 #[test]

@@ -1182,6 +1182,12 @@ impl FdTable {
         if unsafe { libc::dup2(raw, target) } < 0 {
             return None;
         }
+        let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
         Some(target)
     }
 

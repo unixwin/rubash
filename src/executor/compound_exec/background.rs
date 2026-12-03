@@ -937,13 +937,27 @@ impl Executor {
             let h = match resolved {
                 BackgroundStdio::Inherit => {
                     let src = crate::fd::process_std_handle(fd as u32);
-                    if src == 0 || src == -1 {
-                        crate::fd::open_null_device_inheritable()?
-                    } else {
-                        crate::fd::duplicate_handle_inheritable(src)?
+                    #[cfg(windows)]
+                    {
+                        if src == 0 || src == -1 {
+                            crate::fd::open_null_device_inheritable()?
+                        } else {
+                            crate::fd::duplicate_handle_inheritable(src)?
+                        }
+                    }
+                    #[cfg(unix)]
+                    {
+                        if src < 0 {
+                            crate::fd::open_null_device()?
+                        } else {
+                            crate::fd::duplicate_handle_for_stdio(src)?
+                        }
                     }
                 }
+                #[cfg(windows)]
                 BackgroundStdio::Null => crate::fd::open_null_device_inheritable()?,
+                #[cfg(unix)]
+                BackgroundStdio::Null => crate::fd::open_null_device()?,
                 BackgroundStdio::File(file) => {
                     #[cfg(windows)]
                     {
@@ -953,7 +967,7 @@ impl Executor {
                     }
                     #[cfg(unix)]
                     {
-                        crate::fd::duplicate_handle_inheritable(
+                        crate::fd::duplicate_handle_for_stdio(
                             std::os::unix::io::AsRawFd::as_raw_fd(file),
                         )?
                     }

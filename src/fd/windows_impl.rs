@@ -1621,6 +1621,34 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
     Ok(target)
 }
 
+/// Non-inheritable duplicate for parent-side staging holders (the
+/// Windows twin of `unix::duplicate_handle_cloexec`).
+pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
+    let mut target: HANDLE = 0;
+    let ok = unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            h,
+            GetCurrentProcess(),
+            &mut target,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(target)
+}
+
+/// Duplicate a handle for `std::process::Command` stdio (`Stdio::from`).
+/// On Windows `CreateProcess` `STARTF_USESTDHANDLES` requires
+/// `bInheritHandle = 1`.
+pub fn duplicate_handle_for_stdio(h: HANDLE) -> std::io::Result<HANDLE> {
+    duplicate_handle_inheritable(h)
+}
+
 /// Our own std handle for `fd` (0/1/2). Returns INVALID_HANDLE_VALUE/0 when
 /// the process has no console std handle (GUI subsystem).
 pub fn process_std_handle(fd: u32) -> HANDLE {
