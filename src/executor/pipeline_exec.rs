@@ -3217,13 +3217,11 @@ impl Executor {
         let spec_saved_arith = self.snapshot_arithmetic_error_flags();
         let spec_saved_discard = self.snapshot_discard_latches();
         let spec_saved_no_closing_brace = self.no_closing_brace_failure.get();
-        let needs_var_snapshot =
-            word.contains(":=") || word.contains("=(") || word.contains("))");
+        let needs_var_snapshot = word.contains(":=") || word.contains("=(") || word.contains("))");
         let saved_vars = needs_var_snapshot.then(|| {
             (
+                self.shell_state.variables.clone(),
                 self.shell_state.env_vars.clone(),
-                self.shell_state.indexed_arrays.clone(),
-                self.shell_state.assoc_arrays.clone(),
             )
         });
         let raw = command
@@ -3234,13 +3232,13 @@ impl Executor {
             let _speculative_guard = SpeculativeExpansionGuard::new();
             self.expand_command_word(command, 0, word, raw)
         };
-        if let Some((env_vars, indexed_arrays, assoc_arrays)) = saved_vars {
+        if let Some((variables, env_vars)) = saved_vars {
+            self.shell_state.variables = variables;
             self.shell_state.env_vars = env_vars;
-            self.shell_state.indexed_arrays = indexed_arrays;
-            self.shell_state.assoc_arrays = assoc_arrays;
         }
         self.restore_discard_latches(&spec_saved_discard);
-        self.no_closing_brace_failure.set(spec_saved_no_closing_brace);
+        self.no_closing_brace_failure
+            .set(spec_saved_no_closing_brace);
         let printed = self.shell_state.arithmetic_expansion_error.get();
         self.restore_arithmetic_error_flags(&spec_saved_arith);
         self.shell_state.arithmetic_expansion_error.set(printed);
