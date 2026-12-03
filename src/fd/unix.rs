@@ -386,6 +386,28 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
     Ok(n)
 }
 
+/// rubash#4252: parent-side duplicate at or above SHELL_FD_BASE (10)
+/// with `FD_CLOEXEC` preserved, for staging descriptors (such as
+/// `ambient_procsub_spawn_fd`) that are re-duplicated per child at
+/// spawn time and must never leak across `exec` into unrelated
+/// children.
+pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
+    let n = unsafe { libc::fcntl(h, libc::F_DUPFD_CLOEXEC, 10) };
+    if n < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(n)
+}
+
+/// rubash#4252: duplicate a descriptor for `std::process::Command`
+/// `stdin`/`stdout`/`stderr` (`Stdio::from`). On Unix, `dup2` onto
+/// fd 0/1/2 in the child clears `FD_CLOEXEC` on the target stdio
+/// slot, so keeping `FD_CLOEXEC` set on the source staging fd prevents
+/// an extra alias from leaking at `>= 10` across `exec`.
+pub fn duplicate_handle_for_stdio(h: HANDLE) -> std::io::Result<HANDLE> {
+    duplicate_handle_cloexec(h)
+}
+
 /// rubash#1838: duplicate an inherited descriptor for adoption into an
 /// executor's fd table. The table's FileFd drop closes the handle it
 /// holds, so the adopted handle must be the executor's own duplicate —
