@@ -92,7 +92,7 @@ impl Executor {
                 // assigned (`printf 'a\\\n' | read x` -> x=a, rc=1). The
                 // recursive call above reset read_eof_no_delimiter before
                 // its transports answered EOF as "no record" — restore it.
-                self.read_eof_no_delimiter = true;
+                self.read_runtime.read_eof_no_delimiter = true;
                 break;
             };
             line.push_str(&next);
@@ -104,7 +104,7 @@ impl Executor {
     /// out the remaining deadline for the handle to become readable
     /// (shtimer_select → select). Returns true when the read must stop.
     fn read_wait_timed_out(&mut self, handle: crate::fd::HANDLE) -> bool {
-        let Some(deadline) = self.read_deadline else {
+        let Some(deadline) = self.read_runtime.read_deadline else {
             return false;
         };
         // rubash#1250: wait in slices and poll for an untrapped SIGINT
@@ -114,7 +114,7 @@ impl Executor {
         loop {
             let now = std::time::Instant::now();
             if now >= deadline {
-                self.read_timed_out = true;
+                self.read_runtime.read_timed_out = true;
                 return true;
             }
             if self.take_read_sigint_abort() {
@@ -139,7 +139,7 @@ impl Executor {
             let slice = remaining.min(std::time::Duration::from_millis(50));
             if crate::fd::wait_readable(handle, slice) == crate::fd::ReadWait::Timeout {
                 if slice >= remaining {
-                    self.read_timed_out = true;
+                    self.read_runtime.read_timed_out = true;
                     return true;
                 }
                 continue;
@@ -157,8 +157,10 @@ impl Executor {
     /// read.def: an interrupted read returns 128+SIGINT and the
     /// variables keep their previous values).
     fn take_read_sigint_abort(&mut self) -> bool {
-        if !self.read_sigint_guard_armed || self.read_interrupted_signal.is_some() {
-            return self.read_interrupted_signal.is_some();
+        if !self.read_runtime.read_sigint_guard_armed
+            || self.read_runtime.read_interrupted_signal.is_some()
+        {
+            return self.read_runtime.read_interrupted_signal.is_some();
         }
         #[cfg(unix)]
         {
@@ -179,7 +181,7 @@ impl Executor {
             }
             crate::builtins::kill::requeue_pending_signals(rest);
             if interrupted {
-                self.read_interrupted_signal = Some(libc::SIGINT);
+                self.read_runtime.read_interrupted_signal = Some(libc::SIGINT);
                 return true;
             }
         }
@@ -214,10 +216,10 @@ impl Executor {
                         let _ = self.take_termsig_death_pending();
                         self.termsig_death_trap_status.take();
                     }
-                    self.read_interrupted_signal = Some(sig);
+                    self.read_runtime.read_interrupted_signal = Some(sig);
                     return true;
                 }
-                self.read_interrupted_signal = Some(sig);
+                self.read_runtime.read_interrupted_signal = Some(sig);
                 crate::builtins::kill::requeue_pending_signals(vec![sig]);
                 true
             }
@@ -320,7 +322,7 @@ impl Executor {
         // onto the fd table for the record scanners, and retire it with
         // this acquisition — a serve outside a `read` (`select`) must
         // never key on a stale delimiter byte.
-        self.fd_table.read_delim_word_byte = self.read_delim_word_byte;
+        self.fd_table.read_delim_word_byte = self.read_runtime.read_delim_word_byte;
         // GNU builtins/read.def: NUL bytes in the input are skipped as
         // the record is read — they never reach the assigned value,
         // the IFS field splitting, or a -a array (rubash#1419:
@@ -408,7 +410,11 @@ impl Executor {
             .get_session_history()
             .map(|history| history.borrow().entries.clone())
             .unwrap_or_default();
-        let initial = self.read_edit_initial_text.as_deref().unwrap_or("");
+        let initial = self
+            .read_runtime
+            .read_edit_initial_text
+            .as_deref()
+            .unwrap_or("");
         let mut editor = crate::readline_editor::LineEditor::new(
             initial,
             history,
@@ -431,7 +437,7 @@ impl Executor {
     /// not leak (the rs15/rs16 pins).
     fn repaint_read_editor(&self, editor: &crate::readline_editor::LineEditor, clear: bool) {
         use std::io::Write;
-        let prompt = self.read_edit_prompt.as_deref().unwrap_or("");
+        let prompt = self.read_runtime.read_edit_prompt.as_deref().unwrap_or("");
         let mut stderr = std::io::stderr().lock();
         if clear {
             let _ = stderr.write_all(b"\x1b[H\x1b[2J");
@@ -475,14 +481,14 @@ impl Executor {
             if self.host_cancel_requested() {
                 return Some(None);
             }
-            if let Some(deadline) = self.read_deadline {
+            if let Some(deadline) = self.read_runtime.read_deadline {
                 if std::time::Instant::now() >= deadline {
-                    self.read_timed_out = true;
+                    self.read_runtime.read_timed_out = true;
                     let partial = editor.buffer().to_string();
                     if partial.is_empty() {
                         return Some(None);
                     }
-                    self.read_eof_no_delimiter = true;
+                    self.read_runtime.read_eof_no_delimiter = true;
                     return Some(Some(partial));
                 }
             }
@@ -533,12 +539,12 @@ impl Executor {
                         break;
                     }
                     Feed::End(EditEnd::Eof) => {
-                        self.read_eof_no_delimiter = true;
+                        self.read_runtime.read_eof_no_delimiter = true;
                         ended = Some(None);
                         break;
                     }
                     Feed::End(EditEnd::EofPartial(partial)) => {
-                        self.read_eof_no_delimiter = true;
+                        self.read_runtime.read_eof_no_delimiter = true;
                         ended = Some(Some(partial));
                         break;
                     }
@@ -576,14 +582,14 @@ impl Executor {
             self.repaint_read_editor(editor, false);
         }
         loop {
-            if let Some(deadline) = self.read_deadline {
+            if let Some(deadline) = self.read_runtime.read_deadline {
                 if std::time::Instant::now() >= deadline {
-                    self.read_timed_out = true;
+                    self.read_runtime.read_timed_out = true;
                     let partial = editor.buffer().to_string();
                     if partial.is_empty() {
                         return Some(None);
                     }
-                    self.read_eof_no_delimiter = true;
+                    self.read_runtime.read_eof_no_delimiter = true;
                     return Some(Some(partial));
                 }
             }
@@ -593,7 +599,7 @@ impl Executor {
                 Err(_) => return Some(self.read_editor_stream_eof(editor)),
             };
             if batch.contains(&'\x03') {
-                self.read_interrupted_signal = Some(2);
+                self.read_runtime.read_interrupted_signal = Some(2);
                 return Some(None);
             }
             let mut clear = false;
@@ -611,12 +617,12 @@ impl Executor {
                         break;
                     }
                     Feed::End(EditEnd::Eof) => {
-                        self.read_eof_no_delimiter = true;
+                        self.read_runtime.read_eof_no_delimiter = true;
                         ended = Some(None);
                         break;
                     }
                     Feed::End(EditEnd::EofPartial(partial)) => {
-                        self.read_eof_no_delimiter = true;
+                        self.read_runtime.read_eof_no_delimiter = true;
                         ended = Some(Some(partial));
                         break;
                     }
@@ -649,7 +655,7 @@ impl Executor {
         &mut self,
         editor: &crate::readline_editor::LineEditor,
     ) -> Option<String> {
-        self.read_eof_no_delimiter = true;
+        self.read_runtime.read_eof_no_delimiter = true;
         let partial = editor.buffer();
         if partial.is_empty() {
             None
@@ -683,29 +689,29 @@ impl Executor {
             );
         #[cfg(unix)]
         {
-            self.read_sigint_guard_armed = _sigint_guard.is_armed();
+            self.read_runtime.read_sigint_guard_armed = _sigint_guard.is_armed();
         }
         // An interrupt consumed by an earlier transport in this same
         // acquisition ends it: no second transport may block again.
-        if self.read_interrupted_signal.is_some() {
+        if self.read_runtime.read_interrupted_signal.is_some() {
             return None;
         }
         // read.def:949 eof bookkeeping: each fresh record read starts with
         // the delimiter unsatisfied; the leaf readers below set the flag
         // when they exhaust their input before finding it.
-        self.read_eof_no_delimiter = false;
+        self.read_runtime.read_eof_no_delimiter = false;
         self.fd_table.read_eof_no_delimiter = false;
         // niubash#684: same reset discipline for the process-stdin EOF
         // verdict — it describes THIS acquisition only.
-        self.read_process_stdin_eof = false;
+        self.read_runtime.read_process_stdin_eof = false;
         // read.def check_read_timeout runs at the top of every read-loop
         // iteration — including before the first byte — so a deadline that
         // already expired during setup reports timeout even on buffered
         // input (e.g. `read -t .001 a <<<abcde`, whose GNU pipe herestring
         // is not S_ISREG and keeps the timeout armed).
-        if let Some(deadline) = self.read_deadline {
+        if let Some(deadline) = self.read_runtime.read_deadline {
             if std::time::Instant::now() >= deadline {
-                self.read_timed_out = true;
+                self.read_runtime.read_timed_out = true;
                 return None;
             }
         }
@@ -784,7 +790,7 @@ impl Executor {
         // decides; on any non-terminal shape it declines and the
         // transports below run untouched (read.def:489-497 clears
         // edit/prompt/initial-text for non-tty input).
-        if self.read_edit_armed {
+        if self.read_runtime.read_edit_armed {
             if let Some(result) =
                 self.try_read_with_line_editor(cmd, read_fd, silent, delimiter, char_limit)
             {
@@ -799,13 +805,13 @@ impl Executor {
                 let (record, eof_no_delimiter) = slurped_record(
                     input,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
                     raw,
                 );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
+                self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                 return Some(record);
             }
             if let Some(heredoc) = &cmd.heredoc {
@@ -813,13 +819,13 @@ impl Executor {
                 let (record, eof_no_delimiter) = slurped_record(
                     input,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
                     raw,
                 );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
+                self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                 return Some(record);
             }
         }
@@ -901,7 +907,7 @@ impl Executor {
                 return Some(trim_read_input(
                     output,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
@@ -1053,7 +1059,7 @@ impl Executor {
                             Some(line) => trim_read_input(
                                 line,
                                 delimiter,
-                                self.read_delim_word_byte,
+                                self.read_runtime.read_delim_word_byte,
                                 char_limit,
                                 exact_char_limit,
                                 escape_aware,
@@ -1061,7 +1067,7 @@ impl Executor {
                             ),
                             None => {
                                 if !self.fd_table.read_timed_out {
-                                    self.read_eof_no_delimiter = true;
+                                    self.read_runtime.read_eof_no_delimiter = true;
                                 }
                                 String::new()
                             }
@@ -1097,7 +1103,7 @@ impl Executor {
                             Some(line) => trim_read_input(
                                 line,
                                 delimiter,
-                                self.read_delim_word_byte,
+                                self.read_runtime.read_delim_word_byte,
                                 char_limit,
                                 exact_char_limit,
                                 escape_aware,
@@ -1105,7 +1111,7 @@ impl Executor {
                             ),
                             None => {
                                 if !self.fd_table.read_timed_out {
-                                    self.read_eof_no_delimiter = true;
+                                    self.read_runtime.read_eof_no_delimiter = true;
                                 }
                                 String::new()
                             }
@@ -1119,13 +1125,13 @@ impl Executor {
                     let (record, eof_no_delimiter) = slurped_record(
                         output,
                         delimiter,
-                        self.read_delim_word_byte,
+                        self.read_runtime.read_delim_word_byte,
                         char_limit,
                         exact_char_limit,
                         escape_aware,
                         raw,
                     );
-                    self.read_eof_no_delimiter |= eof_no_delimiter;
+                    self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                     return Some(record);
                 }
             }
@@ -1211,7 +1217,7 @@ impl Executor {
                                     Some(line) => trim_read_input(
                                         line,
                                         delimiter,
-                                        self.read_delim_word_byte,
+                                        self.read_runtime.read_delim_word_byte,
                                         char_limit,
                                         exact_char_limit,
                                         escape_aware,
@@ -1219,7 +1225,7 @@ impl Executor {
                                     ),
                                     None => {
                                         if !self.fd_table.read_timed_out {
-                                            self.read_eof_no_delimiter = true;
+                                            self.read_runtime.read_eof_no_delimiter = true;
                                         }
                                         String::new()
                                     }
@@ -1316,13 +1322,13 @@ impl Executor {
                 let (record, eof_no_delimiter) = slurped_record(
                     input,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
                     raw,
                 );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
+                self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                 return Some(record);
             }
             // rubash#2091: a /dev/tcp|udp target is judged by the
@@ -1592,7 +1598,7 @@ impl Executor {
                                 Some(line) => trim_read_input(
                                     line,
                                     delimiter,
-                                    self.read_delim_word_byte,
+                                    self.read_runtime.read_delim_word_byte,
                                     char_limit,
                                     exact_char_limit,
                                     escape_aware,
@@ -1600,7 +1606,7 @@ impl Executor {
                                 ),
                                 None => {
                                     if !self.fd_table.read_timed_out {
-                                        self.read_eof_no_delimiter = true;
+                                        self.read_runtime.read_eof_no_delimiter = true;
                                     }
                                     String::new()
                                 }
@@ -1671,13 +1677,13 @@ impl Executor {
             let (record, eof_no_delimiter) = slurped_record(
                 input,
                 delimiter,
-                self.read_delim_word_byte,
+                self.read_runtime.read_delim_word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
                 raw,
             );
-            self.read_eof_no_delimiter |= eof_no_delimiter;
+            self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
             return Some(record);
         }
 
@@ -1703,13 +1709,13 @@ impl Executor {
                 let (record, eof_no_delimiter) = slurped_record(
                     line,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
                     raw,
                 );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
+                self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                 return Some(record);
             }
         }
@@ -1823,7 +1829,7 @@ impl Executor {
         // next input line as a record — where GNU reads one descriptor
         // once (read.def:294) and ends the builtin at its EOF
         // (read.def:767, :949).
-        if self.read_process_stdin_eof {
+        if self.read_runtime.read_process_stdin_eof {
             return None;
         }
 
@@ -1876,17 +1882,17 @@ impl Executor {
         // the same descriptor and swallow the next input line as a
         // record GNU never assigns (read.def:767/:949 end the builtin
         // at the first EOF).
-        if self.read_process_stdin_eof {
+        if self.read_runtime.read_process_stdin_eof {
             return None;
         }
         match read_stdin_until(
-            self.read_deadline,
+            self.read_runtime.read_deadline,
             silent,
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
-            self.read_sigint_guard_armed,
+            self.read_runtime.read_sigint_guard_armed,
             escape_aware,
             raw,
         ) {
@@ -1895,11 +1901,11 @@ impl Executor {
             Ok((_, _, _, _, true)) => {
                 #[cfg(unix)]
                 {
-                    self.read_interrupted_signal = Some(libc::SIGINT);
+                    self.read_runtime.read_interrupted_signal = Some(libc::SIGINT);
                 }
                 #[cfg(not(unix))]
                 {
-                    self.read_interrupted_signal = Some(2);
+                    self.read_runtime.read_interrupted_signal = Some(2);
                 }
                 None
             }
@@ -1907,8 +1913,8 @@ impl Executor {
             // EOF handling (read.def:762-768) decides the status.
             Ok((0, _, false, false, false)) => None,
             Ok((_, line, stdin_eof, timed_out, _)) => {
-                self.read_eof_no_delimiter |= stdin_eof;
-                self.read_timed_out |= timed_out;
+                self.read_runtime.read_eof_no_delimiter |= stdin_eof;
+                self.read_runtime.read_timed_out |= timed_out;
                 Some(line)
             }
             Err(_) => None,
@@ -2009,8 +2015,8 @@ impl Executor {
         // read.def:949 eof: the pipe drained (or errored) before the
         // delimiter arrived; a timeout break is not EOF. A delimiter or
         // budget stop never reaches `ended`.
-        if ended && !self.read_timed_out && consumed {
-            self.read_eof_no_delimiter = true;
+        if ended && !self.read_runtime.read_timed_out && consumed {
+            self.read_runtime.read_eof_no_delimiter = true;
         }
         // rubash#2892: EOF on a coproc read end does NOT close the
         // descriptor — GNU's read builtin (builtins/read.def) never
@@ -2031,7 +2037,7 @@ impl Executor {
         Some(trim_read_input(
             bytes_to_shell_text(&bytes),
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
             escape_aware,
@@ -2227,7 +2233,7 @@ impl Executor {
                 return Some(trim_read_input(
                     line,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
@@ -2319,16 +2325,16 @@ impl Executor {
             // an EOF (GNU: the alarm fires while zread blocks).
             if let (Some(input), Some(timing)) = (
                 self.shell_state.env_vars.get(FUNCTION_STDIN),
-                self.timed_stdin.clone(),
+                self.read_runtime.timed_stdin.clone(),
             ) {
                 let mut timing = timing.borrow_mut();
                 if timing.matches_len(input.len())
                     && matches!(
-                        timing.judge(None, offset, self.read_deadline),
+                        timing.judge(None, offset, self.read_runtime.read_deadline),
                         super::timed_input::TimedVerdict::Timeout { .. }
                     )
                 {
-                    self.read_timed_out = true;
+                    self.read_runtime.read_timed_out = true;
                 }
             }
             return None;
@@ -2360,8 +2366,11 @@ impl Executor {
             .get(FUNCTION_STDIN)
             .map(|input| input[offset..].to_string())
         {
-            if joined_delimiter_scan_applies(&slice, delimiter, self.read_delim_word_byte)
-                || byte_unit_scan_applies(&slice, char_limit)
+            if joined_delimiter_scan_applies(
+                &slice,
+                delimiter,
+                self.read_runtime.read_delim_word_byte,
+            ) || byte_unit_scan_applies(&slice, char_limit)
             {
                 let input = self
                     .shell_state
@@ -2373,7 +2382,7 @@ impl Executor {
                 let scan = scan_text_record_bytes(
                     &slice,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
@@ -2384,7 +2393,7 @@ impl Executor {
                 let mut consumed_bytes = scan.consumed_bytes;
                 let mut timed_out = false;
                 let mut schedule_matched = false;
-                if let Some(timing) = self.timed_stdin.clone() {
+                if let Some(timing) = self.read_runtime.timed_stdin.clone() {
                     let mut timing = timing.borrow_mut();
                     if timing.matches_len(input_len) {
                         schedule_matched = true;
@@ -2394,10 +2403,10 @@ impl Executor {
                             None
                         };
                         if let super::timed_input::TimedVerdict::Timeout { available_end } =
-                            timing.judge(record_end, offset, self.read_deadline)
+                            timing.judge(record_end, offset, self.read_runtime.read_deadline)
                         {
                             timed_out = true;
-                            self.read_timed_out = true;
+                            self.read_runtime.read_timed_out = true;
                             // Serve only the in-time prefix (read.def's
                             // timeout assigns the input that had arrived
                             // by the deadline); the rest of the stream
@@ -2405,7 +2414,7 @@ impl Executor {
                             let partial = scan_text_record_bytes(
                                 &input[offset..available_end],
                                 delimiter,
-                                self.read_delim_word_byte,
+                                self.read_runtime.read_delim_word_byte,
                                 char_limit,
                                 exact_char_limit,
                                 escape_aware,
@@ -2421,7 +2430,7 @@ impl Executor {
                         }
                     }
                 }
-                self.read_eof_no_delimiter =
+                self.read_runtime.read_eof_no_delimiter =
                     !timed_out && !scan.delimiter_found && !scan.limit_reached;
                 // When the consumption ends on a transport boundary of
                 // the original mirror, the remainder is already spelled
@@ -2435,7 +2444,7 @@ impl Executor {
                     return Some(trim_read_input(
                         record,
                         delimiter,
-                        self.read_delim_word_byte,
+                        self.read_runtime.read_delim_word_byte,
                         char_limit,
                         exact_char_limit,
                         escape_aware,
@@ -2453,7 +2462,7 @@ impl Executor {
                     .env_vars
                     .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
                 if schedule_matched {
-                    if let Some(timing) = self.timed_stdin.clone() {
+                    if let Some(timing) = self.read_runtime.timed_stdin.clone() {
                         let mut timing = timing.borrow_mut();
                         let mapped = remap_arrivals(&timing, &input, offset, consumed_bytes, &tail);
                         *timing = timing.rebased(mapped, new_len);
@@ -2462,7 +2471,7 @@ impl Executor {
                 return Some(trim_read_input(
                     record,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
@@ -2486,7 +2495,8 @@ impl Executor {
             // of the raw byte itself (rubash#2662) — match every form
             // and advance by the form that matched.
             let delimiter_needle = read_delimiter_needle(delimiter);
-            let delimiter_single = read_delimiter_single_form(delimiter, self.read_delim_word_byte);
+            let delimiter_single =
+                read_delimiter_single_form(delimiter, self.read_runtime.read_delim_word_byte);
             // Count *decoded* units, not transport chars: a raw-byte marker
             // pair (E000 + E001..=E100) is ONE input byte and consumes ONE
             // unit of the -n/-N budget, and the pair is emitted whole so a
@@ -2578,7 +2588,7 @@ impl Executor {
         // read_timed_out (the caller still assigns the partial value,
         // matching read.def's timeout path to assign_vars).
         let mut timed_out = false;
-        if let Some(timing) = self.timed_stdin.clone() {
+        if let Some(timing) = self.read_runtime.timed_stdin.clone() {
             let mut timing = timing.borrow_mut();
             if timing.matches_len(input_len) {
                 let record_end = if delimiter_found || limit_reached {
@@ -2587,10 +2597,10 @@ impl Executor {
                     None
                 };
                 if let super::timed_input::TimedVerdict::Timeout { available_end } =
-                    timing.judge(record_end, offset, self.read_deadline)
+                    timing.judge(record_end, offset, self.read_runtime.read_deadline)
                 {
                     timed_out = true;
-                    self.read_timed_out = true;
+                    self.read_runtime.read_timed_out = true;
                     let (p_output, p_consumed, _, _) = {
                         let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
                         let mut end = available_end;
@@ -2607,9 +2617,9 @@ impl Executor {
 
         // read.def:949 eof: the buffered stdin ran out before the
         // delimiter (a -n/-N limit break is not EOF).
-        self.read_eof_no_delimiter = !delimiter_found && !limit_reached;
+        self.read_runtime.read_eof_no_delimiter = !delimiter_found && !limit_reached;
         if timed_out {
-            self.read_eof_no_delimiter = false;
+            self.read_runtime.read_eof_no_delimiter = false;
         }
         self.shell_state.env_vars.insert(
             FUNCTION_STDIN_OFFSET.to_string(),
@@ -2618,7 +2628,7 @@ impl Executor {
         Some(trim_read_input(
             output,
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
             escape_aware,
@@ -2646,7 +2656,7 @@ impl Executor {
         }
         // rubash#1250: an interrupt already consumed for this `read`
         // ends every transport instantly (no re-blocking).
-        if self.read_interrupted_signal.is_some() {
+        if self.read_runtime.read_interrupted_signal.is_some() {
             return None;
         }
         if char_limit == Some(0) {
@@ -2673,7 +2683,8 @@ impl Executor {
         // next reader).
         let onechar = if char_limit.is_some()
             || delimiter != '\n'
-            || (self.read_deadline.is_some() && crate::fd::is_console_handle(stdin_handle))
+            || (self.read_runtime.read_deadline.is_some()
+                && crate::fd::is_console_handle(stdin_handle))
         {
             crate::fd::enter_console_onechar_mode(stdin_handle)
         } else if silent {
@@ -2701,7 +2712,7 @@ impl Executor {
                     // rubash#1250: timeout breaks with the partial
                     // record; an interrupt abandons the read outright
                     // (no assignment, status 128+SIGINT upstream).
-                    if self.read_interrupted_signal.is_some() {
+                    if self.read_runtime.read_interrupted_signal.is_some() {
                         return None;
                     }
                     break;
@@ -2721,7 +2732,7 @@ impl Executor {
                 // unchanged — poll() on a canonical tty reports readable
                 // only when a complete line is buffered, and a regular
                 // file / data-ready pipe is readable immediately.
-                if self.read_deadline.is_none() {
+                if self.read_runtime.read_deadline.is_none() {
                     loop {
                         if self.take_read_sigint_abort() {
                             return None;
@@ -2792,7 +2803,7 @@ impl Executor {
             if !exact_char_limit
                 && !escaped
                 && !(escape_aware && matches!(unit, StdinUnit::Char('\\')))
-                && stdin_unit_is_delimiter(&unit, delimiter, self.read_delim_word_byte)
+                && stdin_unit_is_delimiter(&unit, delimiter, self.read_runtime.read_delim_word_byte)
             {
                 delimiter_found = true;
                 break;
@@ -2841,7 +2852,7 @@ impl Executor {
             // interrupt breaks reach here with `eof` clear and leave
             // the flag untouched; those verdicts have their own arms.
             if eof {
-                self.read_process_stdin_eof = true;
+                self.read_runtime.read_process_stdin_eof = true;
             }
             return None;
         }
@@ -2849,12 +2860,12 @@ impl Executor {
         // Served-record invariant: only a returned record may set the eof
         // flag — a None-returning probe must leave it untouched so a later
         // fallback path's record is not poisoned with a bogus EOF status.
-        self.read_eof_no_delimiter = eof;
+        self.read_runtime.read_eof_no_delimiter = eof;
 
         Some(trim_read_input(
             output,
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
             escape_aware,

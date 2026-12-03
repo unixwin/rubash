@@ -95,7 +95,9 @@ impl Executor {
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.pipeline_runtime
+            .pipeline_stdin_consumed
+            .set(Some(consumed));
         // Restore the ambient fd-0 binding the element replaced (GNU's
         // in-shell dup2 is undone after the element — the shell keeps its
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
@@ -244,7 +246,7 @@ impl Executor {
         // child performs (command_substitution.rs, subst.c:7320). The
         // rightmost element gets NO_PIPE: its fd 1 stays the context
         // binding, which is the pipeline's own stdout (rubash#1807).
-        if !self.pipeline_final_stage.get() {
+        if !self.pipeline_runtime.pipeline_final_stage.get() {
             subshell.fd_table.entries.insert(
                 1,
                 crate::executor::fd_table::FdEntry {
@@ -386,8 +388,8 @@ impl Executor {
         // layers and let the body write straight to the live endpoint;
         // the stage's returned stdout stays empty. The stderr capture is
         // unaffected.
-        let stream_final_stdout = self.pipeline_final_stage.get()
-            && self.pipeline_stdout_stream.is_none()
+        let stream_final_stdout = self.pipeline_runtime.pipeline_final_stage.get()
+            && self.pipeline_runtime.pipeline_stdout_stream.is_none()
             && self.final_member_stdout_streams_to_host(command);
         if !stream_final_stdout {
             subshell.stdout_capture = Some(Vec::new());
@@ -395,7 +397,7 @@ impl Executor {
         // rubash#2483: a concurrent driver running this stage against
         // live streams leaves its stderr uncaptured (see the field doc
         // on Executor::pipeline_stage_stderr_live).
-        if !self.pipeline_stage_stderr_live {
+        if !self.pipeline_runtime.pipeline_stage_stderr_live {
             subshell.stderr_capture = Some(Vec::new());
         }
 
@@ -418,7 +420,9 @@ impl Executor {
             // niubash#345: this element is the shell-side producer when the
             // driver armed `pipeline_stdout_stream`; give its capture frame the
             // pipe target so the body streams (nested frames still capture).
-            crate::executor::shell_options::set_capture_stream(self.pipeline_stdout_stream);
+            crate::executor::shell_options::set_capture_stream(
+                self.pipeline_runtime.pipeline_stdout_stream,
+            );
             Some(saved)
         };
 
@@ -535,7 +539,9 @@ impl Executor {
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.pipeline_runtime
+            .pipeline_stdin_consumed
+            .set(Some(consumed));
 
         Ok((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
@@ -694,7 +700,7 @@ impl Executor {
         // child performs (command_substitution.rs, subst.c:7320). The
         // rightmost element gets NO_PIPE: its fd 1 stays the context
         // binding, which is the pipeline's own stdout (rubash#1807).
-        if !self.pipeline_final_stage.get() {
+        if !self.pipeline_runtime.pipeline_final_stage.get() {
             subshell.fd_table.entries.insert(
                 1,
                 crate::executor::fd_table::FdEntry {
@@ -745,7 +751,7 @@ impl Executor {
         // the same fact as its `streaming_stdin` parameter; this
         // funnel's signature predates it, so the arming field itself
         // is consulted.
-        let streaming_stdin = self.pipeline_stdin_stream.is_some();
+        let streaming_stdin = self.pipeline_runtime.pipeline_stdin_stream.is_some();
         if live_stdin || alias_bound || streaming_stdin {
             subshell.shell_state.env_vars.remove(FUNCTION_STDIN);
             subshell.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
@@ -769,15 +775,15 @@ impl Executor {
         // above — a final function element whose fd 1 IS the shell's own
         // stdout runs uncaptured, so external children in the body
         // inherit the real fd 1 instead of a fresh capture pipe.
-        let stream_final_stdout = self.pipeline_final_stage.get()
-            && self.pipeline_stdout_stream.is_none()
+        let stream_final_stdout = self.pipeline_runtime.pipeline_final_stage.get()
+            && self.pipeline_runtime.pipeline_stdout_stream.is_none()
             && self.final_member_stdout_streams_to_host(command);
         if !stream_final_stdout {
             subshell.stdout_capture = Some(Vec::new());
         }
         // rubash#2483: same live-stderr arming as the compound stage
         // (Executor::pipeline_stage_stderr_live).
-        if !self.pipeline_stage_stderr_live {
+        if !self.pipeline_runtime.pipeline_stage_stderr_live {
             subshell.stderr_capture = Some(Vec::new());
         }
         // GNU: a pipeline element's forked child runs the element's simple
@@ -853,7 +859,7 @@ impl Executor {
             )
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
-                self.pipeline_stdout_stream,
+                self.pipeline_runtime.pipeline_stdout_stream,
                 || subshell.execute_function(&function_name, &args, &call),
             )
         };
@@ -885,7 +891,7 @@ impl Executor {
             (Vec::new(), subshell.run_exit_trap_for_status(body_status))
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
-                self.pipeline_stdout_stream,
+                self.pipeline_runtime.pipeline_stdout_stream,
                 || subshell.run_exit_trap_for_status(body_status),
             )
         };
@@ -908,7 +914,7 @@ impl Executor {
         // command_is_compound_pipeline_stage; external stages that wire
         // both fds onto one open file set this flag themselves.
         if command_has_output_redirects(command) {
-            self.pipeline_stage_fds_pre_wired.set(true);
+            self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
         }
         let stderr = subshell.stderr_capture.take().unwrap_or_default();
 
@@ -949,7 +955,9 @@ impl Executor {
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.pipeline_runtime
+            .pipeline_stdin_consumed
+            .set(Some(consumed));
         // Drain output substitutions (none expected for <( ) arguments) and
         // delete the materialized input temp files after the call.
         self.finish_process_substitutions(procsub_files)?;
@@ -998,7 +1006,9 @@ impl Executor {
         // niubash#345: this builtin element is the shell-side producer when
         // the driver armed `pipeline_stdout_stream`; bind its capture frame
         // to the pipe so an unbounded writer streams.
-        crate::executor::shell_options::set_capture_stream(self.pipeline_stdout_stream);
+        crate::executor::shell_options::set_capture_stream(
+            self.pipeline_runtime.pipeline_stdout_stream,
+        );
 
         // Bash applies a pipeline element's redirections before running the
         // command (redir.c do_redirection_internal runs for every command). A
@@ -1031,7 +1041,7 @@ impl Executor {
             // rubash#1844: same pre-wired contract as the stage
             // preflight in pipeline_exec.rs — the element died at
             // do_redirections; the driver must not re-apply its list.
-            self.pipeline_stage_fds_pre_wired.set(true);
+            self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
             let captured = crate::executor::shell_options::take_stdout_capture();
             crate::executor::shell_options::restore_stdout_capture(saved_capture);
             return Ok(Some((
@@ -1253,12 +1263,15 @@ impl Executor {
         if command_has_output_redirects(command)
             && subshell.open_compound_output_redirects(command).is_ok()
         {
-            self.pipeline_stage_fds_pre_wired.set(true);
+            self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
         }
         // rubash#1342: the pipeline driver already emitted this stage's
         // xtrace line; mark the clone so its dispatch re-trace is
         // suppressed once (nested commands still trace normally).
-        subshell.pipeline_stage_pre_traced.set(true);
+        subshell
+            .pipeline_runtime
+            .pipeline_stage_pre_traced
+            .set(true);
         // rubash#815 profiler: this stage re-dispatches through
         // execute_command, whose own prepared-command seam confirms the
         // element — cancel the stage-level tentative frame so the element is
@@ -1326,7 +1339,9 @@ impl Executor {
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.pipeline_runtime
+            .pipeline_stdin_consumed
+            .set(Some(consumed));
         Ok(Some((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
             crate::executor::substitution_metadata::bytes_to_shell_text(&stderr),
@@ -1544,7 +1559,7 @@ impl Executor {
         stderr: String,
         status: i32,
     ) -> Option<(String, String, i32)> {
-        self.pipeline_stage_spawn_dead.set(true);
+        self.pipeline_runtime.pipeline_stage_spawn_dead.set(true);
         Some((stdout, stderr, status))
     }
 
@@ -1670,7 +1685,7 @@ impl Executor {
                     // placement exactly like the shared-file wiring
                     // below and the function stage's rubash#412 case:
                     // mark it pre-wired so the driver skips routing.
-                    self.pipeline_stage_fds_pre_wired.set(true);
+                    self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
                     return Ok(self.dead_member_stage_result(String::new(), String::new(), 127));
                 }
             } else if let Some(redirect) = &command.redirect_err_append {
@@ -1685,7 +1700,7 @@ impl Executor {
                         let _ = file.write_all(diagnostic.as_bytes());
                     }
                     // rubash#1571: same direct delivery as above.
-                    self.pipeline_stage_fds_pre_wired.set(true);
+                    self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
                     return Ok(self.dead_member_stage_result(String::new(), String::new(), 127));
                 }
             }
@@ -1959,7 +1974,7 @@ impl Executor {
                 OutputTarget::SharedFile(file) => MergedSharedFile::Handle(file.handle),
                 _ => unreachable!("guarded above"),
             });
-            self.pipeline_stage_fds_pre_wired.set(true);
+            self.pipeline_runtime.pipeline_stage_fds_pre_wired.set(true);
         } else {
             // niubash#345: a shell-writer pipeline producer wires the child's
             // fd 1 onto the inter-member pipe (the caller's `os_pipe` write
@@ -1970,7 +1985,7 @@ impl Executor {
             // returns, then closes it so a finite producer's EOF reaches the
             // consumer.
             let streamed_stdout = if matches!(&fd1_target, OutputTarget::Stdout) {
-                self.pipeline_stdout_stream
+                self.pipeline_runtime.pipeline_stdout_stream
             } else {
                 None
             };
@@ -1991,7 +2006,7 @@ impl Executor {
                     // wait_with_output yields an empty stdout for the
                     // inherited end, so the returned payload stays empty.
                     if matches!(&fd1_target, OutputTarget::Stdout)
-                        && self.pipeline_final_stage.get()
+                        && self.pipeline_runtime.pipeline_final_stage.get()
                         && self.final_member_stdout_streams_to_host(command)
                     {
                         process.stdout(Stdio::inherit());
@@ -2315,7 +2330,9 @@ impl Executor {
                     self.member_spawn_failure(&program, &expanded_name, &error);
                 let _ = collect_dup_payloads();
                 if merged_shared_file.is_some() {
-                    self.pipeline_stage_fds_pre_wired.set(false);
+                    self.pipeline_runtime
+                        .pipeline_stage_fds_pre_wired
+                        .set(false);
                 }
                 if matches!(fd2_target, OutputTarget::Closed) {
                     return Ok(self.dead_member_stage_result(String::new(), String::new(), status));
@@ -2360,7 +2377,9 @@ impl Executor {
             // raw payload length: a raw delta under-advances by the carrier
             // overhead (x6 per control byte, x2 per high byte) and replays
             // bytes the child already consumed (niubash#383 follow-up).
-            self.pipeline_stdin_consumed.set(Some(input.len()));
+            self.pipeline_runtime
+                .pipeline_stdin_consumed
+                .set(Some(input.len()));
             std::thread::spawn(move || {
                 // The payload write must survive a broken pipe as a plain
                 // EPIPE (see the spawn comment): SIGPIPE is SIG_DFL for
@@ -2399,7 +2418,7 @@ impl Executor {
                 .map(|writer| writer.join().unwrap_or_default())
                 .unwrap_or_default()
             {
-                self.pipeline_stage_feed_sigpipe.set(true);
+                self.pipeline_runtime.pipeline_stage_feed_sigpipe.set(true);
             }
             merged.extend(self.finish_dev_fd_operands(dev_ops));
             if let Some(target) = merged_shared_file {
@@ -2452,11 +2471,14 @@ impl Executor {
             // rubash#2293: both channels merged into the pipe, but
             // the driver still routes this stage — stash the dup
             // carriers' payloads for route_pipeline_stage_streams.
-            self.stage_dup_channel_payloads.borrow_mut().extend(
-                collect_dup_payloads()
-                    .into_iter()
-                    .map(|(target_fd, _, text)| (target_fd, text)),
-            );
+            self.pipeline_runtime
+                .stage_dup_channel_payloads
+                .borrow_mut()
+                .extend(
+                    collect_dup_payloads()
+                        .into_iter()
+                        .map(|(target_fd, _, text)| (target_fd, text)),
+                );
             return Ok(Some((
                 crate::executor::substitution_metadata::bytes_to_shell_text(&merged),
                 String::new(),
@@ -2479,7 +2501,7 @@ impl Executor {
             .map(|writer| writer.join().unwrap_or_default())
             .unwrap_or_default()
         {
-            self.pipeline_stage_feed_sigpipe.set(true);
+            self.pipeline_runtime.pipeline_stage_feed_sigpipe.set(true);
         }
 
         // rubash#2293: stash the dup carriers' payloads for the
@@ -2487,11 +2509,14 @@ impl Executor {
         // resolves each dup's fd at its own list position and
         // places the payload there (fd 1's own capture, routed to
         // the file `1>f.txt` installed, must not swallow it).
-        self.stage_dup_channel_payloads.borrow_mut().extend(
-            collect_dup_payloads()
-                .into_iter()
-                .map(|(target_fd, _, text)| (target_fd, text)),
-        );
+        self.pipeline_runtime
+            .stage_dup_channel_payloads
+            .borrow_mut()
+            .extend(
+                collect_dup_payloads()
+                    .into_iter()
+                    .map(|(target_fd, _, text)| (target_fd, text)),
+            );
 
         let mut stdout_bytes = output.stdout;
         stdout_bytes.extend(self.finish_dev_fd_operands(dev_ops));

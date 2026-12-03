@@ -599,7 +599,7 @@ impl Executor {
         // deadline is discarded, as GNU's read timeout discards it
         // before select_query ever sees a value.
         if *stdin_offset >= stdin_content.len() {
-            if let Some(timing) = self.timed_stdin.clone() {
+            if let Some(timing) = self.read_runtime.timed_stdin.clone() {
                 let mut timing = timing.borrow_mut();
                 if timing.matches_len(stdin_content.len()) {
                     let _ = timing.judge(None, *stdin_offset, tmout_deadline(self));
@@ -617,7 +617,7 @@ impl Executor {
         } else {
             (remaining.to_string(), true, stdin_content.len())
         };
-        if let Some(timing) = self.timed_stdin.clone() {
+        if let Some(timing) = self.read_runtime.timed_stdin.clone() {
             let mut timing = timing.borrow_mut();
             if timing.matches_len(stdin_content.len()) {
                 let record_end = if at_eof { None } else { Some(new_offset) };
