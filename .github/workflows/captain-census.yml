@@ -1,0 +1,72 @@
+name: captain-census
+# Formal self-hosted census on captain-build-1 (GCP Spot, label captain-gcp).
+# Manual dispatch only: the VM is normally stopped (记得开/记得关), so nothing
+# may auto-trigger this workflow. It replicates the `pin-stem-census` job of
+# ci.yml step-for-step, with two self-hosted adaptations:
+#   - checkout clean:false + persistent workspace => target/ (incl. the
+#     bashdb fixture) survives between runs, which is the whole point of a
+#     warm self-hosted cache;
+#   - toolchain and cargo-nextest are preinstalled on the VM, so the
+#     dtolnay/rust-toolchain and taiki-e install steps are omitted.
+# The census is known-red on master (baseline in scripts/ci-pin-exclusions.txt
+# and the captain's rotation table); a red result here means "census
+# executed", to be diffed against the hosted baseline, not a runner fault.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to census"
+        required: true
+        default: "master"
+permissions:
+  contents: read
+jobs:
+  pin-stem-census:
+    name: Regression pin stem census (captain-gcp)
+    runs-on: [self-hosted, captain-gcp]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+          clean: false
+
+      - name: Environment
+        run: |
+          echo "host: $(hostname)  cores: $(nproc)"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo --version
+          cargo nextest --version | head -1
+          df -h / | tail -1
+
+      # Same fixture as ci.yml; skipped when a previous run already built it
+      # (persistent workspace), rebuilt from scratch when absent.
+      - name: Prepare external bashdb fixture
+        run: |
+          if [ ! -d target/bashdb-install ]; then
+            git clone --depth 1 --branch bash-5.3 https://github.com/Trepan-Debuggers/bashdb.git target/bashdb-source
+            cd target/bashdb-source
+            bash ./autogen.sh
+            ./configure --prefix="$GITHUB_WORKSPACE/target/bashdb-install"
+            make -j"$(nproc)"
+            make install
+            cd "$GITHUB_WORKSPACE"
+            bash scripts/setup-bashdb-fixture.sh target/bashdb-install
+          else
+            echo "bashdb fixture already present, reusing"
+          fi
+
+      - name: Build the rubash binary for lib tests
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --locked
+
+      - name: Run all integration test stems
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          bash scripts/ci-run-pin-stems.sh
+
+      - name: Disk guard
+        if: always()
+        run: df -h / | tail -1
