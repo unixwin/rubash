@@ -400,15 +400,40 @@ pub(in crate::executor) fn command_needs_process_substitution_materialization(
         return false;
     }
 
-    if cmd.redirects.is_empty()
-        && cmd.redirect_in.is_none()
-        && cmd.redirect_out.is_none()
-        && cmd.append.is_none()
-        && cmd.redirect_err.is_none()
-        && cmd.redirect_err_append.is_none()
+    // rubash#4325 whitelist: command_with_process_substitution_files
+    // rewrites a redirect only when its target text is a `<(...)` /
+    // `>(...)` span (the field arms, the shared combined arms and both
+    // list passes match on the target text; sync_ordered_redirect_targets
+    // touches only `>(` targets) or when it is the fd-0 input mirror
+    // (`redirect_in`'s dup/alias snapshot into a temp file). A command
+    // with neither — and with no heredoc or here-string, kept on the
+    // full path — comes back as an identical clone, so the clone
+    // (the whole CommandNode, every redirect and word record) is
+    // skipped. A command with no redirect of any kind satisfies the
+    // same predicate trivially; the word checks below are the
+    // pre-#4325 no-redirect arm's, unchanged.
+    let redirects_need_no_rewrite = cmd.redirect_in.is_none()
         && cmd.heredoc.is_none()
         && cmd.heredoc_redirects.is_empty()
         && cmd.here_string.is_none()
+        && cmd
+            .redirects
+            .iter()
+            .chain(
+                [
+                    cmd.redirect_out.as_deref(),
+                    cmd.append.as_deref(),
+                    cmd.redirect_err.as_deref(),
+                    cmd.redirect_err_append.as_deref(),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .all(|redirect| {
+                !redirect_text_spells_process_substitution(&redirect.target)
+                    && !redirect_text_spells_process_substitution(&redirect.target_metadata.raw)
+            });
+    if redirects_need_no_rewrite
         && cmd.process_substitutions.is_empty()
         && !cmd
             .word_metadata
@@ -435,6 +460,14 @@ pub(in crate::executor) fn command_needs_process_substitution_materialization(
     }
 
     true
+}
+
+/// Whether a redirect word's text contains a process-substitution
+/// opener anywhere — the conservative superset of every shape the
+/// materializer's redirect arms rewrite (they all match a target that
+/// starts with `<(` / `>(`).
+fn redirect_text_spells_process_substitution(text: &str) -> bool {
+    text.contains("<(") || text.contains(">(")
 }
 
 fn word_metadata_needs_process_substitution_materialization(metadata: &WordMetadata) -> bool {

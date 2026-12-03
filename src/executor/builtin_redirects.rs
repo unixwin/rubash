@@ -218,7 +218,7 @@ impl Executor {
     /// rubash#4325: the verdict an earlier walk of this command
     /// recorded for `position`, when it names the same target and
     /// belongs to the current preopened generation.
-    fn redirect_probe_verdict(
+    pub(in crate::executor) fn redirect_probe_verdict(
         &self,
         position: usize,
         target: &str,
@@ -633,6 +633,22 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Vec<(u32, Option<crate::executor::fd_table::FdEntry>)>, ()> {
+        // rubash#4325: only an input-opening entry (`<` / `<>`, or the
+        // fd-0 input mirror) can bind a net endpoint here — every
+        // connect below is reached through one. A list without one
+        // (the common `>file` / `2>&1` / `>/dev/null` shapes) binds
+        // nothing, so it skips the classification and the keyed
+        // candidate set this walk otherwise builds per command.
+        if cmd.redirect_in.is_none()
+            && !cmd.redirects.iter().any(|redirect| {
+                matches!(
+                    redirect.kind,
+                    crate::parser::RedirectKind::Input | crate::parser::RedirectKind::ReadWrite
+                )
+            })
+        {
+            return Ok(Vec::new());
+        }
         if !self.simple_command_net_bind_applies(cmd) {
             return Ok(Vec::new());
         }
@@ -699,18 +715,13 @@ impl Executor {
             }
         }
         // fd-0 winner, over the gate's candidate order (the ordered
-        // list, then the mirror fields not already present in it).
-        let semantic_key = |redirect: &crate::parser::Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
+        // list, then the mirror fields not already present in it —
+        // the gate's own semantic identity, rubash#4325).
         let mut candidates: Vec<&crate::parser::Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> =
-            candidates.iter().map(|r| semantic_key(r)).collect();
         for redirect in [cmd.redirect_in.as_deref()].into_iter().flatten() {
-            if seen_keys.insert(semantic_key(redirect)) {
+            if !candidates.iter().any(|seen| {
+                crate::executor::redirection::redirect_semantic_identity_eq(seen, redirect)
+            }) {
                 candidates.push(redirect);
             }
         }

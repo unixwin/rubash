@@ -3104,6 +3104,14 @@ impl Executor {
             // the full renderer would clone each raw and re-scan it for
             // `$(` spans. Anything doubtful keeps the slow path below.
             joined
+        } else if let Some(redirected) =
+            crate::executor::command_text::try_render_literal_redirected_command(cmd)
+        {
+            // rubash#4325: the redirect-bearing twin of the literal
+            // render (`: >/dev/null`, `echo x 2>&1`) — words joined plus
+            // each own redirect's print_redirection text, the same
+            // parts the full renderer assembles.
+            redirected
         } else {
             bash_command_source_text(cmd)
         };

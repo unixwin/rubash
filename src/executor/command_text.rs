@@ -764,6 +764,90 @@ pub(in crate::executor) fn try_render_literal_command(cmd: &CommandNode) -> Opti
     Some(cmd.words.join(" "))
 }
 
+/// rubash#4325: whitelist fast render for a literal command carrying
+/// plain redirects — the redirect-bearing twin of
+/// `try_render_literal_command` (same word admission: every word
+/// fast-literal with `raw == word`, no compound shape). With no
+/// assignment, compound-assignment, process-substitution, heredoc or
+/// here-string structure and a non-empty ordered redirect list,
+/// `bash_command_text` provably returns the words joined with single
+/// spaces followed by one `print_redirection_text` part per own list
+/// entry: `collect_redirects` hands back the list itself when it is
+/// non-empty, injected group redirects are skipped exactly as
+/// `own_redirect_parts` skips them, and with no heredoc entry there is
+/// no header correlation or deferred body to attach. The redirect
+/// parts come from the shared print_redirection owner, so the text is
+/// byte-identical; anything else falls through to the full renderer
+/// (pinned by `literal_redirected_render_matches_full_renderer`).
+pub(in crate::executor) fn try_render_literal_redirected_command(
+    cmd: &CommandNode,
+) -> Option<String> {
+    if cmd.for_command.is_some()
+        || cmd.pipeline_command.is_some()
+        || cmd.and_or_list.is_some()
+        || cmd.time_command.is_some()
+        || cmd.background_command.is_some()
+        || cmd.inverted_command.is_some()
+        || cmd.arithmetic_command.is_some()
+        || cmd.if_command.is_some()
+        || cmd.loop_command.is_some()
+        || cmd.conditional_command.is_some()
+        || cmd.subshell_command.is_some()
+        || cmd.select_command.is_some()
+        || cmd.case_command.is_some()
+        || cmd.coproc_command.is_some()
+        || cmd.function_command.is_some()
+        || cmd.brace_group.is_some()
+    {
+        return None;
+    }
+    if cmd.redirects.is_empty()
+        || cmd.words.is_empty()
+        || !cmd.assignments.is_empty()
+        || !cmd.assignment_raws.is_empty()
+        || !cmd.compound_assignments.is_empty()
+        || !cmd.array_element_assignments.is_empty()
+        || !cmd.process_substitutions.is_empty()
+        || cmd.heredoc.is_some()
+        || cmd.heredoc_body.is_some()
+        || cmd.heredoc_delimiter.is_some()
+        || !cmd.heredoc_redirects.is_empty()
+        || cmd.here_string.is_some()
+        || cmd.here_string_carrier.is_some()
+    {
+        return None;
+    }
+    if cmd.redirects.iter().any(|redirect| {
+        matches!(
+            redirect.kind,
+            crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString
+        )
+    }) {
+        return None;
+    }
+    for (index, word) in cmd.words.iter().enumerate() {
+        if !super::assignment_helpers::is_expand_fast_literal_word(word) {
+            return None;
+        }
+        let raw_matches = cmd
+            .word_metadata
+            .get(index)
+            .is_some_and(|metadata| metadata.raw == *word);
+        if !raw_matches {
+            return None;
+        }
+    }
+    let mut text = cmd.words.join(" ");
+    for redirect in &cmd.redirects {
+        if crate::executor::support_names::is_injected_group_redirect(redirect) {
+            continue;
+        }
+        text.push(' ');
+        text.push_str(&crate::parser::ast_print::print_redirection_text(redirect));
+    }
+    Some(text)
+}
+
 pub(in crate::executor) fn bash_command_source_text(cmd: &CommandNode) -> String {
     // rubash#2388: the outermost render of a command flushes the
     // heredoc bodies the connector arms deferred (print_cmd.c prints
@@ -1470,6 +1554,63 @@ mod literal_render_tests {
         // Admission requires raw == word for every word.
         for word in ["[", "1", "-eq", "2", "]", "true", "="] {
             assert!(is_expand_fast_literal_word(word), "{word:?} should admit");
+        }
+    }
+
+    /// rubash#4325: the redirect-bearing literal render must agree
+    /// byte-for-byte with the full renderer on every admitted shape —
+    /// every redirect spelling print_redirection owns (files, appends,
+    /// clobber, `<>`, dups/moves/closes with both fds, `&>`/`&>>`,
+    /// numbered and `{var}` fds, an unexpanded `$word` target, which the
+    /// printer shows raw) — and must decline every shape the full
+    /// renderer assembles differently (assignments, heredocs,
+    /// here-strings, non-literal words, compound forms, no redirect).
+    #[test]
+    fn literal_redirected_render_matches_full_renderer() {
+        let admitted = [
+            ": >/dev/null",
+            ": 2>/dev/null",
+            "echo x >/dev/null 2>&1",
+            "echo a >&2 2>/dev/null",
+            "echo k 2>&1",
+            "echo x >> app.txt",
+            "cat < in.txt",
+            "echo x 3>f3",
+            "true >| clob.txt",
+            "echo x &>both.txt",
+            "echo x &>>both.txt",
+            ": {v}>vf",
+            "echo i 0<&0",
+            "echo m 3>&2-",
+            "echo hi <> rw.txt",
+            "exec 3>&-",
+            "echo x > $target",
+            "printf %s x >out 2>err",
+        ];
+        for src in admitted {
+            let cmd = parse_one(src);
+            let fast = try_render_literal_redirected_command(&cmd)
+                .unwrap_or_else(|| panic!("{src:?} should admit"));
+            assert_eq!(fast, bash_command_source_text(&cmd), "{src:?} fast != slow");
+        }
+        let declined = [
+            "echo hi",
+            ":",
+            "A=1 echo x > f",
+            "echo $x > f",
+            "echo 'a b' > f",
+            "cat <<< here > f",
+            "cat <<EOF > f\nbody\nEOF",
+            "echo a > f | cat",
+            "for i in 1; do echo; done > f",
+            "{ echo; } > f",
+        ];
+        for src in declined {
+            let cmd = parse_one(src);
+            assert!(
+                try_render_literal_redirected_command(&cmd).is_none(),
+                "{src:?} should fall through"
+            );
         }
     }
 

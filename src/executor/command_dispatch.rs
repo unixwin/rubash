@@ -197,7 +197,14 @@ impl Executor {
         // `redirection error: cannot duplicate fd: Too many open files`
         // (redir.c:1310 sys_error on a failed save dup) ahead of the
         // per-entry line.
-        let undoable_walk = self.fd_var_walk_undoable(cmd);
+        // rubash#4325: the verdict (which re-expands the command word)
+        // is read only while the gate registers undo saves, and only
+        // matters when a save can fail to find a slot — a command
+        // without redirects, or one whose saves cannot exhaust the
+        // limit (gate_undo_saves_cannot_exhaust), skips computing it.
+        let undoable_walk = super::redirection::command_has_gate_redirects(cmd)
+            && !self.gate_undo_saves_cannot_exhaust(cmd)
+            && self.fd_var_walk_undoable(cmd);
         let redirect_rejection =
             self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?;
         let mut skip_command = redirect_rejection.is_some();

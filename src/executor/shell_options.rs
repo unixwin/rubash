@@ -2485,12 +2485,20 @@ impl Executor {
         redirect: &crate::parser::Redirect,
         target: &str,
     ) -> std::path::PathBuf {
-        let key = Self::redirect_target_memo_key(redirect);
-        let spelling = self
-            .redirect_target_node_spellings
-            .borrow()
-            .get(&key)
-            .cloned();
+        // rubash#4325: a spelling is recorded only for a target whose
+        // expansion carried raw-byte transport — skip the per-entry key
+        // when this command recorded none, and look it up without an
+        // owned key when it did.
+        let spelling = {
+            let spellings = self.redirect_target_node_spellings.borrow();
+            if spellings.is_empty() {
+                None
+            } else {
+                Self::with_redirect_target_memo_key(redirect, None, |key| {
+                    spellings.get(key).cloned()
+                })
+            }
+        };
         let normalized = shell_path_to_windows(target, &self.shell_state.env_vars);
         match spelling {
             Some(spelling) => Self::transport_spelling_path(&spelling, &normalized),
@@ -2943,6 +2951,21 @@ impl Executor {
 
     pub(in crate::executor) fn redirect_output_path_target(&self, target: &str) -> String {
         if self.posix_mode_enabled() {
+            return target.to_string();
+        }
+        // rubash#4325 whitelist: pathname_expand_word answers NoMatch
+        // (keep the target) for a word holding none of its pattern
+        // bytes — glob.rs pathname_expand_word_gated's own admission —
+        // and the transport fold it applies first rewrites only the
+        // non-ASCII marker chars. A pure-ASCII target without those
+        // bytes therefore keeps its text, so it skips the open-fd
+        // snapshot and the fold copy every probe and create used to
+        // pay (`/dev/null`, plain filenames).
+        if target.is_ascii()
+            && !target
+                .bytes()
+                .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'(' | b'+' | b'@' | b'!'))
+        {
             return target.to_string();
         }
 
@@ -5447,6 +5470,20 @@ pub(in crate::executor) fn output_fifo_validation_via_anchor(
     }
 }
 
+/// rubash#4325: whether `target` spells one of the registry's device
+/// sinks (null, zero, full, entropy) — the classes the output probes
+/// open through their device faces, never as filesystem names. These
+/// are exactly the NullDevice / ZeroDevice / FullDevice / RandomDevice
+/// arms of `classify_special_path` (the classes are disjoint by
+/// spelling, so the ladder's order cannot move a device spelling into
+/// another class), judged without walking the rest of the ladder.
+fn registry_device_class(target: &str) -> bool {
+    crate::special_paths::is_shell_null_device(target)
+        || crate::special_paths::is_zero_device(target)
+        || crate::special_paths::is_full_device(target)
+        || crate::special_paths::is_random_device(target)
+}
+
 /// The setup walk's output probe (create/truncate side effect plus
 /// error surfacing) with the rubash#1820 FIFO carve-out: on a FIFO the
 /// create is a no-op whose blocking open consumes the bind open's
@@ -5496,6 +5533,19 @@ pub(in crate::executor) fn probe_output_redirect_file(
             .validate_net_redirect_target(target)
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
+    }
+    // rubash#4325: a registry device (null / zero / full / entropy)
+    // is classified by its exact device spelling (the POSIX path, or
+    // `NUL` on Windows) and opened through the device faces of
+    // create_redirect_output_for, never as a filesystem name — so the
+    // FIFO stat and the cwd-anchor validation below, which only ever
+    // answer for filesystem names, are skipped. Its probe is the
+    // create alone (GNU redir_open's single open, redir.c:949),
+    // keeping no File exactly like the special-class arm at the end.
+    if registry_device_class(target) {
+        return executor
+            .create_redirect_output_for(redirect, target, clobber)
+            .map(|_| None);
     }
     #[cfg(any(unix, windows))]
     {
@@ -5563,6 +5613,15 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
             .validate_net_redirect_target(target)
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
+    }
+    // rubash#4325: the registry-device arm of probe_output_redirect_file
+    // — no FIFO stat or anchor validation for a device spelling; the
+    // classified append open is the probe and keeps no File.
+    if registry_device_class(target) {
+        return executor
+            .open_append_target_for(redirect, target)
+            .map(|_| None)
+            .map_err(|e| crate::posix_errors::path_error(target, e));
     }
     #[cfg(any(unix, windows))]
     {

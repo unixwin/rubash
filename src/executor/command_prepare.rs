@@ -1088,7 +1088,10 @@ impl Executor {
         // probes open the targets the post-binding expansion names.
         let settle_superseded_net_outputs =
             self.superseded_net_output_settlement_applies(cmd, false);
-        let undoable_walk = self.fd_var_walk_undoable(cmd);
+        // rubash#4325: see gate_undo_saves_cannot_exhaust — the verdict
+        // only matters when an undo save can fail to find a slot.
+        let undoable_walk =
+            !self.gate_undo_saves_cannot_exhaust(cmd) && self.fd_var_walk_undoable(cmd);
         if let Some(rejection) =
             self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?
         {
@@ -5157,7 +5160,10 @@ impl Executor {
         // gate so a saturated undo-save slot reports GNU's
         // `redirection error: cannot duplicate fd: Too many open files`
         // (redir.c:1310 sys_error on the failed save dup).
-        let undoable_walk = self.fd_var_walk_undoable(&materialized_cmd);
+        // rubash#4325: see gate_undo_saves_cannot_exhaust — the verdict
+        // only matters when an undo save can fail to find a slot.
+        let undoable_walk = !self.gate_undo_saves_cannot_exhaust(&materialized_cmd)
+            && self.fd_var_walk_undoable(&materialized_cmd);
         let redirect_rejection = match self.reject_invalid_redirects(
             &materialized_cmd,
             settle_superseded_net_outputs,

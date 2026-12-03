@@ -25,6 +25,92 @@ thread_local! {
         const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// rubash#4325: the reusable key buffer behind
+    /// `Executor::with_redirect_target_memo_key` — memo LOOKUPS write
+    /// the key text here instead of allocating it per consultation.
+    static REDIRECT_MEMO_KEY_SCRATCH: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Capacity headroom for a redirect-target memo key beyond its
+/// operator and target text: the kind name, the fd spelling and the
+/// three separators.
+const REDIRECT_MEMO_KEY_SLACK: usize = 32;
+
+/// The derived `Debug` spelling of a `RedirectKind` (a fieldless
+/// enum, so the derive prints the bare variant name) — written
+/// without the formatting machinery for the memo key.
+fn redirect_kind_debug_name(kind: &crate::parser::RedirectKind) -> &'static str {
+    use crate::parser::RedirectKind;
+    match kind {
+        RedirectKind::Input => "Input",
+        RedirectKind::Output => "Output",
+        RedirectKind::Append => "Append",
+        RedirectKind::ReadWrite => "ReadWrite",
+        RedirectKind::DuplicateInput => "DuplicateInput",
+        RedirectKind::DuplicateOutput => "DuplicateOutput",
+        RedirectKind::CloseInput => "CloseInput",
+        RedirectKind::CloseOutput => "CloseOutput",
+        RedirectKind::ClobberOutput => "ClobberOutput",
+        RedirectKind::CombinedOutput => "CombinedOutput",
+        RedirectKind::CombinedAppend => "CombinedAppend",
+        RedirectKind::HereString => "HereString",
+        RedirectKind::HereDoc => "HereDoc",
+        RedirectKind::Unknown => "Unknown",
+    }
+}
+
+/// Append the redirect-target memo key text for `redirect` to `key`:
+/// `"{kind:?}\x1f{operator}\x1f{fd:?}\x1f{target}"`, the spelling
+/// `Executor::redirect_target_memo_key` has always used, written
+/// without `format!`.
+fn push_redirect_target_memo_key(key: &mut String, redirect: &crate::parser::Redirect) {
+    key.push_str(redirect_kind_debug_name(&redirect.kind));
+    key.push('\x1f');
+    key.push_str(&redirect.operator);
+    key.push('\x1f');
+    match redirect.fd {
+        Some(fd) => {
+            key.push_str("Some(");
+            push_decimal_u32(key, fd);
+            key.push(')');
+        }
+        None => key.push_str("None"),
+    }
+    key.push('\x1f');
+    key.push_str(&redirect.target);
+}
+
+/// Append the decimal digits of `value` to `out` (no allocation).
+fn push_decimal_u32(out: &mut String, value: u32) {
+    let mut digits = [0u8; 10];
+    let mut index = digits.len();
+    let mut rest = value;
+    loop {
+        index -= 1;
+        digits[index] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    for &digit in &digits[index..] {
+        out.push(char::from(digit));
+    }
+}
+
+/// The rubash#3089 field-verdict key prefix. A plain target-memo key
+/// always begins with a `RedirectKind` name, so neither prefix can
+/// collide with one.
+fn redirect_target_field_memo_prefix(single: bool) -> &'static str {
+    if single {
+        "field-single"
+    } else {
+        "field-multi"
+    }
+}
+
 /// Run `f` with the extquote-name quoted-context record set to
 /// `quoted` (see [`EXTQUOTE_NAME_QUOTED_CONTEXT`]); the previous value
 /// is restored on return.
@@ -494,9 +580,49 @@ impl Executor {
             }
             return redirect.target.clone();
         }
+        // rubash#4325: every walk of the command consults this memo
+        // (the gate, the probes, the mirror arms), so the hit path is
+        // the hot one — look it up through the scratch key and build
+        // the owned key only for the one insert a miss performs.
+        if let Some(hit) = Self::with_redirect_target_memo_key(redirect, None, |key| {
+            self.redirect_target_memo.borrow().get(key).cloned()
+        }) {
+            return hit;
+        }
         let key = Self::redirect_target_memo_key(redirect);
-        if let Some(hit) = self.redirect_target_memo.borrow().get(&key) {
-            return hit.clone();
+        // rubash#4325 whitelist: a target that is one fast-literal word
+        // (assignment_helpers::is_expand_fast_literal_word — no
+        // expansion, quote, escape, brace, tilde, glob, procsub or
+        // carrier byte) spelled the same in its raw source expands to
+        // itself through every stage below: no IFS marking (no `$` or
+        // backquote), no quoted `$@` segment, expand_word is the
+        // identity, brace expansion finds no `{`, pathname expansion
+        // finds no pattern byte (NoMatch keeps the operand literal,
+        // which has nothing to dequote and no transport to record), and
+        // with no field count no field verdict is derived. Record the
+        // memo entry the full pipeline records and skip the pipeline —
+        // `>/dev/null`, `2>err.log` and the like no longer pay it on
+        // every redirected command. A dup spelling (`&1`, `&3-`, `&-`)
+        // takes the same path: `&` is plain word text to every stage
+        // above, and the final carrier strip below re-prefixes the `&`
+        // onto the unchanged tail, so `&` + a fast-literal tail is the
+        // identity too (`2>&1` in `cmd >/dev/null 2>&1`).
+        let literal_tail = redirect
+            .target
+            .strip_prefix('&')
+            .unwrap_or(&redirect.target);
+        if !matches!(
+            redirect.kind,
+            crate::parser::RedirectKind::HereDoc | crate::parser::RedirectKind::HereString
+        ) && (redirect.target_metadata.raw.is_empty()
+            || redirect.target_metadata.raw == redirect.target)
+            && super::assignment_helpers::is_expand_fast_literal_word(literal_tail)
+        {
+            let expanded = redirect.target.clone();
+            self.redirect_target_memo
+                .borrow_mut()
+                .insert(key, expanded.clone());
+            return expanded;
         }
         // rubash#3089: expand through the SAME IFS marking the argument
         // pipeline applies (command_prepare.rs expand_command_word):
@@ -685,14 +811,59 @@ impl Executor {
 
     /// The memo key shared by `redirect_target_memo` and
     /// `redirect_target_single_glob_match`: one entry per redirect node
-    /// per command execution span.
+    /// per command execution span. The text is the
+    /// `"{kind:?}\x1f{operator}\x1f{fd:?}\x1f{target}"` tuple; every
+    /// producer and consumer of the key goes through this function
+    /// (or [`Self::with_redirect_target_memo_key`], which writes the
+    /// same text), so the spelling only has to be injective — the
+    /// derived-Debug kind name, an operator token, `Some(N)`/`None`,
+    /// then the target, never a `field-` prefix (see
+    /// `redirect_target_field_memo_key`).
     pub(in crate::executor) fn redirect_target_memo_key(
         redirect: &crate::parser::Redirect,
     ) -> String {
-        format!(
-            "{:?}\x1f{}\x1f{:?}\x1f{}",
-            redirect.kind, redirect.operator, redirect.fd, redirect.target
-        )
+        let mut key = String::with_capacity(
+            redirect.operator.len() + redirect.target.len() + REDIRECT_MEMO_KEY_SLACK,
+        );
+        push_redirect_target_memo_key(&mut key, redirect);
+        key
+    }
+
+    /// rubash#4325: run `lookup` against `redirect`'s memo key (with
+    /// the rubash#3089 field-verdict prefix when `field` is
+    /// `Some(single)`) without allocating the key. The redirect walks
+    /// consult the memo maps many times per entry — the gate, the
+    /// probes, the ambiguity verdicts, the transport-spelling lookup —
+    /// and each consultation used to `format!` a fresh key with the
+    /// Debug machinery only to drop it after one hash probe. The key
+    /// text is written into a thread-local scratch buffer instead; a
+    /// re-entrant use (a lookup closure that itself needs a key)
+    /// falls back to an owned key, so the result never depends on
+    /// which buffer served it. Inserts keep taking the owned key from
+    /// `redirect_target_memo_key` / `redirect_target_field_memo_key`.
+    pub(in crate::executor) fn with_redirect_target_memo_key<T>(
+        redirect: &crate::parser::Redirect,
+        field: Option<bool>,
+        lookup: impl FnOnce(&str) -> T,
+    ) -> T {
+        REDIRECT_MEMO_KEY_SCRATCH.with(|scratch| match scratch.try_borrow_mut() {
+            Ok(mut key) => {
+                key.clear();
+                if let Some(single) = field {
+                    key.push_str(redirect_target_field_memo_prefix(single));
+                    key.push('\x1f');
+                }
+                push_redirect_target_memo_key(&mut key, redirect);
+                lookup(key.as_str())
+            }
+            Err(_) => {
+                let key = match field {
+                    Some(single) => Self::redirect_target_field_memo_key(redirect, single),
+                    None => Self::redirect_target_memo_key(redirect),
+                };
+                lookup(key.as_str())
+            }
+        })
     }
 
     /// True when this redirect's expansion resolved through pathname
@@ -706,9 +877,9 @@ impl Executor {
         &self,
         redirect: &crate::parser::Redirect,
     ) -> bool {
-        self.redirect_target_single_glob_match
-            .borrow()
-            .contains(&Self::redirect_target_memo_key(redirect))
+        let set = self.redirect_target_single_glob_match.borrow();
+        !set.is_empty()
+            && Self::with_redirect_target_memo_key(redirect, None, |key| set.contains(key))
     }
 
     /// The derived memo key for a redirect target's field verdict
@@ -716,15 +887,18 @@ impl Executor {
     /// target-memo key, which always begins with the Debug form of the
     /// redirect kind.
     fn redirect_target_field_memo_key(redirect: &crate::parser::Redirect, single: bool) -> String {
-        format!(
-            "{}\x1f{}",
-            if single {
-                "field-single"
-            } else {
-                "field-multi"
-            },
-            Self::redirect_target_memo_key(redirect)
-        )
+        let prefix = redirect_target_field_memo_prefix(single);
+        let mut key = String::with_capacity(
+            prefix.len()
+                + 1
+                + redirect.operator.len()
+                + redirect.target.len()
+                + REDIRECT_MEMO_KEY_SLACK,
+        );
+        key.push_str(prefix);
+        key.push('\x1f');
+        push_redirect_target_memo_key(&mut key, redirect);
+        key
     }
 
     /// True when this redirect's IFS-marked expansion field-split into
@@ -737,9 +911,11 @@ impl Executor {
         &self,
         redirect: &crate::parser::Redirect,
     ) -> bool {
-        self.redirect_target_memo
-            .borrow()
-            .contains_key(&Self::redirect_target_field_memo_key(redirect, true))
+        let memo = self.redirect_target_memo.borrow();
+        !memo.is_empty()
+            && Self::with_redirect_target_memo_key(redirect, Some(true), |key| {
+                memo.contains_key(key)
+            })
     }
 
     /// True when this redirect's IFS-marked expansion field-split into
@@ -751,9 +927,11 @@ impl Executor {
         &self,
         redirect: &crate::parser::Redirect,
     ) -> bool {
-        self.redirect_target_memo
-            .borrow()
-            .contains_key(&Self::redirect_target_field_memo_key(redirect, false))
+        let memo = self.redirect_target_memo.borrow();
+        !memo.is_empty()
+            && Self::with_redirect_target_memo_key(redirect, Some(false), |key| {
+                memo.contains_key(key)
+            })
     }
 
     /// Record the byte spelling of a redirect target's literal

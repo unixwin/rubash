@@ -174,12 +174,34 @@ pub fn is_net_redirect_target(target: &str) -> bool {
     }
 }
 
+/// `path == spelling` after normalizing every `\` in `path` to `/` —
+/// the judgment the device predicates below make. rubash#4325: the
+/// predicates run several times per redirect entry on every walk
+/// (the registry ladder, the probe and create faces), and the former
+/// `path.replace('\\', "/")` allocated a normalized copy on each
+/// call. The byte-wise comparison is the same relation: the
+/// replacement maps one ASCII byte to one ASCII byte, so the
+/// normalized string has the same length and differs exactly at the
+/// backslash positions.
+fn slash_normalized_eq(path: &str, spelling: &str) -> bool {
+    path.len() == spelling.len()
+        && path.bytes().zip(spelling.bytes()).all(|(byte, want)| {
+            if byte == b'\\' {
+                want == b'/'
+            } else {
+                byte == want
+            }
+        })
+}
+
 /// Whether `path` spells the null device: the POSIX spelling (with
 /// backslashes normalized, as Windows spellings arrive in both
 /// forms) plus, on Windows, the DOS device name in any case.
 pub fn is_shell_null_device(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    normalized == "/dev/null" || (cfg!(windows) && normalized.eq_ignore_ascii_case("NUL"))
+    // `NUL` holds no slash, so the normalization never changes the
+    // case-insensitive comparison — the raw spelling is judged
+    // directly (a `\` in `path` mismatches either way).
+    slash_normalized_eq(path, "/dev/null") || (cfg!(windows) && path.eq_ignore_ascii_case("NUL"))
 }
 
 /// Whether `path` spells the zero device (rubash#1898): the POSIX
@@ -188,21 +210,20 @@ pub fn is_shell_null_device(path: &str) -> bool {
 /// the registry judges the spelling on every platform so no face
 /// re-derives it.
 pub(crate) fn is_zero_device(path: &str) -> bool {
-    path.replace('\\', "/") == "/dev/zero"
+    slash_normalized_eq(path, "/dev/zero")
 }
 
 /// Whether `path` spells the full device (rubash#1898): reads yield
 /// zeros, writes fail ENOSPC. Same judgment shape as the zero device.
 pub(crate) fn is_full_device(path: &str) -> bool {
-    path.replace('\\', "/") == "/dev/full"
+    slash_normalized_eq(path, "/dev/full")
 }
 
 /// Whether `path` spells an entropy device (niubash#758):
 /// `/dev/random` or `/dev/urandom`, backslashes normalized — the
 /// same judgment shape as the zero/full devices.
 pub(crate) fn is_random_device(path: &str) -> bool {
-    let normalized = path.replace('\\', "/");
-    normalized == "/dev/random" || normalized == "/dev/urandom"
+    slash_normalized_eq(path, "/dev/random") || slash_normalized_eq(path, "/dev/urandom")
 }
 
 /// GNU redir.c opens `/dev/stdin`/`/dev/stdout`/`/dev/stderr`,

@@ -770,6 +770,18 @@ impl Executor {
             if (target.starts_with(">(") || target.starts_with("<(")) && target.ends_with(')') {
                 continue;
             }
+            // rubash#4325 whitelist: a product carries an unclosed
+            // backquote only when its text holds a backquote, and a
+            // product's text is the raw or cooked word itself unless a
+            // `{` brace group rewrote it (a sequence such as `{Z..a}`
+            // can GENERATE the backquote, rubash#3969). A word with
+            // neither byte in either spelling provably yields no
+            // verdict, so it skips the brace pass instead of paying
+            // it on every redirected command.
+            let raw = redirect.target_metadata.raw.as_str();
+            if !target.contains(['`', '{']) && !raw.contains(['`', '{']) {
+                continue;
+            }
             for product in super::command_prepare::expand_braces_with_optional_raw_tagged(
                 target,
                 Some(&redirect.target_metadata.raw),
@@ -826,7 +838,12 @@ impl Executor {
         // owns its fd_var redirects itself (execute_stdio_only_exec_redirect
         // applies them in list order with persistent semantics), so it is
         // excluded here.
-        let fd_var_walk_undoable = self.fd_var_walk_undoable(&cmd);
+        // rubash#4325: the undoable classification (which re-expands
+        // the command word) only steers the `{var}` allocations; the
+        // applier returns before reading it when the list carries no
+        // `{var}` entry.
+        let fd_var_walk_undoable = super::redirection::command_has_dynamic_fd_var_redirects(&cmd)
+            && self.fd_var_walk_undoable(&cmd);
         if cmd.words.first().map(String::as_str) != Some("exec")
             && !self.command_is_assignment_only_statement(&cmd)
             && self.apply_dynamic_fd_var_redirects(&cmd, true, fd_var_walk_undoable)?

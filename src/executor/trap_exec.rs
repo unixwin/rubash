@@ -395,7 +395,12 @@ pub(in crate::executor) enum FdWalkBinding {
     /// form). A copy materializes it by applying the stored entry
     /// as a `{var}` entry, through the same arms that bind `{var}`
     /// file entries, so endpoint construction has one owner.
-    File(Box<crate::parser::Redirect>),
+    /// rubash#4325: shared (`Rc`), not boxed — every walk resolves
+    /// and re-records bindings (a dup copies its source's binding, a
+    /// save slot copies the saved descriptor's), and each of those
+    /// copies used to deep-clone the stored entry; the replay arm
+    /// still clones the entry out when it materializes a copy.
+    File(std::rc::Rc<crate::parser::Redirect>),
     /// Bound by an earlier entry to the binding the persistent fd
     /// table holds at this slot: an ambient slot the list never
     /// rebound, or a `{var}` slot bound earlier in this same walk
@@ -9223,7 +9228,7 @@ impl Executor {
                 } else {
                     walk.insert(
                         effective_fd,
-                        FdWalkBinding::File(Box::new(redirect.clone())),
+                        FdWalkBinding::File(std::rc::Rc::new(redirect.clone())),
                     );
                 }
             }
@@ -9233,7 +9238,7 @@ impl Executor {
             | crate::parser::RedirectKind::ReadWrite => {
                 walk.insert(
                     effective_fd,
-                    FdWalkBinding::File(Box::new(redirect.clone())),
+                    FdWalkBinding::File(std::rc::Rc::new(redirect.clone())),
                 );
             }
             crate::parser::RedirectKind::CombinedOutput
@@ -9262,7 +9267,7 @@ impl Executor {
                 } else {
                     crate::parser::RedirectKind::Append
                 };
-                walk.insert(effective_fd, FdWalkBinding::File(Box::new(replay)));
+                walk.insert(effective_fd, FdWalkBinding::File(std::rc::Rc::new(replay)));
             }
             crate::parser::RedirectKind::HereDoc
             | crate::parser::RedirectKind::HereString
@@ -9886,6 +9891,35 @@ impl Executor {
         // applied (a failed apply's partial binds are not a replay
         // candidate — the command they belonged to never ran).
         self.fd_var_apply_snapshot = None;
+        // rubash#4325: a list with no `{var}` entry has nothing for
+        // this walk to bind. GNU reaches redir_varassign
+        // (redir.c:1470) only for REDIR_VARASSIGN entries
+        // (do_redirection_internal, redir.c:963/:1008); every other
+        // entry is one redir_open (redir.c:949) that rubash performs
+        // in the command class's own walk — the builtin pregate, the
+        // function-call apply, the spawn walk, and on a failure the
+        // gate's prefix replay (write_redirect_diagnostic_at). The
+        // per-entry probe below exists only to stop the walk before
+        // a failing entry so LATER `{var}` entries are never bound
+        // (its creations are even undone again), so without a
+        // `{var}` entry it bound nothing while repeating, per
+        // redirected command, the target expansion, the ambiguity
+        // gates, a create/truncate open plus FIFO and existence
+        // stats, and the walk-space bookkeeping. The resets above
+        // stand as a full walk leaves them (no undo record, no close
+        // record), except that no empty replay snapshot is recorded:
+        // the routing walk's replay of an absent snapshot runs this
+        // applier instead, which returns here with the same empty
+        // result. The pipeline-stage gate already skips the applier
+        // on the same predicate
+        // (pipeline_stage_output_redirect_fails_with_preopened). The
+        // list's words now first expand in the reject gate, after the
+        // xtrace line, which is GNU's order: xtrace_print_word_list
+        // (execute_cmd.c:4649) runs before do_redirections
+        // (execute_builtin_or_function, execute_cmd.c:5606).
+        if !super::redirection::command_has_dynamic_fd_var_redirects(cmd) {
+            return Ok(false);
+        }
         // rubash#2282: GNU's do_redirections is one ordered walk over
         // one descriptor space (redir.c:237): when a REDIR_VARASSIGN
         // allocation (redir.c:940 F_DUPFD) runs, the numbered entries

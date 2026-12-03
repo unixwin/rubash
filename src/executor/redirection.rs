@@ -528,7 +528,6 @@ impl Executor {
         &mut self,
         redirect: &Redirect,
     ) -> Option<RedirectRejection> {
-        let key = Self::redirect_target_memo_key(redirect);
         if self.shell_state.arithmetic_expansion_error.get() {
             let fatal = !self.invocation_interactive()
                 && (self.shell_state.arithmetic_nounset_error.get() || self.posix_mode_enabled());
@@ -539,7 +538,7 @@ impl Executor {
             };
             self.redirect_target_arith_error
                 .borrow_mut()
-                .insert(key, verdict);
+                .insert(Self::redirect_target_memo_key(redirect), verdict);
             // rubash#439: an expansion error, not a failed command.
             self.command_expansion_failed.set(true);
             // rubash#1518: the arithmetic evalerror class — the
@@ -550,7 +549,13 @@ impl Executor {
             self.shell_state.arithmetic_nonfatal_error.set(false);
             return Some(verdict);
         }
-        self.redirect_target_arith_error.borrow().get(&key).copied()
+        // rubash#4325: the recorded-verdict lookup runs for every
+        // entry of every gate walk; nearly always nothing is recorded.
+        let recorded = self.redirect_target_arith_error.borrow();
+        if recorded.is_empty() {
+            return None;
+        }
+        Self::with_redirect_target_memo_key(redirect, None, |key| recorded.get(key).copied())
     }
 
     /// rubash#4303: the [`ExecuteError`] form of the verdict above —
@@ -869,17 +874,7 @@ impl Executor {
     /// source fd closed) and misreport a dup that already succeeded.
     /// GNU has exactly one do_redirections list (redir.c:246).
     fn redirect_gate_candidates<'a>(cmd: &'a CommandNode) -> Vec<&'a Redirect> {
-        let semantic_key = |redirect: &Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
         let mut candidates: Vec<&Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> = candidates
-            .iter()
-            .map(|redirect| semantic_key(redirect))
-            .collect();
         for redirect in [
             cmd.redirect_in.as_deref(),
             cmd.redirect_out.as_deref(),
@@ -890,7 +885,10 @@ impl Executor {
         .into_iter()
         .flatten()
         {
-            if seen_keys.insert(semantic_key(redirect)) {
+            if !candidates
+                .iter()
+                .any(|seen| redirect_semantic_identity_eq(seen, redirect))
+            {
                 candidates.push(redirect);
             }
         }
@@ -967,6 +965,33 @@ impl Executor {
             }
             let _ = self.expand_redirect_target(redirect);
         }
+    }
+
+    /// rubash#4325: whether every undo-save claim the reject gate's
+    /// walk over `cmd` can make is guaranteed to find a slot. The gate
+    /// reads its RX_UNDOABLE verdict (`undoable_walk`) only to choose
+    /// between failing a save that found no slot (GNU's
+    /// `redirection error: cannot duplicate fd`, add_undo_redirect
+    /// redir.c:1303-1315) and dropping it; when no claim can fail the
+    /// two choices are the same walk, so callers may pass `false`
+    /// without computing the verdict (which re-expands the command
+    /// word). A claim searches below the soft limit for a slot outside
+    /// the walk's occupied set — the fd table plus the gate's own
+    /// slots: at most three per real entry (its redirector and up to
+    /// two saves) — and takes at most three slots per entry, so the
+    /// claim cannot fail while that total stays under the limit.
+    pub(in crate::executor) fn gate_undo_saves_cannot_exhaust(&self, cmd: &CommandNode) -> bool {
+        // The real entries are the ordered list, or the (at most
+        // five) mirror fields when the list is empty.
+        let real_entries = cmd.redirects.len().max(5);
+        self.open_files_limit().is_none_or(|limit| {
+            self.fd_table
+                .entries
+                .len()
+                .saturating_add(real_entries.saturating_mul(3))
+                .saturating_add(3)
+                < limit as usize
+        })
     }
 
     pub(in crate::executor) fn reject_invalid_redirects(
@@ -1082,17 +1107,21 @@ impl Executor {
                 _ => Vec::new(),
             }
         };
-        let mut later_binds: Vec<std::collections::HashSet<u32>> =
-            vec![std::collections::HashSet::new(); candidates.len()];
-        let mut seen_binds: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        for (index, redirect) in candidates.iter().enumerate().rev() {
-            later_binds[index] = seen_binds.clone();
-            if index < real_redirect_count || real_redirect_count == 0 {
-                seen_binds.extend(bound_fds(redirect));
-            }
-        }
-        let later_fd0_supplier: Vec<bool> =
-            later_binds.iter().map(|binds| binds.contains(&0)).collect();
+        // Whether a LATER real candidate (see above) binds `fd`.
+        // rubash#4325: judged on demand — only a net target's
+        // settlement below consults it — instead of precomputing a
+        // cloned set per candidate for every redirected command. The
+        // relation is the precomputed one: candidate `index` is
+        // superseded on `fd` when some candidate after it that counts
+        // as a list member binds `fd`.
+        let later_binds_fd = |index: usize, fd: u32| -> bool {
+            candidates
+                .iter()
+                .enumerate()
+                .skip(index + 1)
+                .filter(|(later, _)| *later < real_redirect_count || real_redirect_count == 0)
+                .any(|(_, redirect)| bound_fds(redirect).contains(&fd))
+        };
 
         // rubash#3991: a shadow of the descriptor space the ordered
         // walk evolves (see FdWalkSpace in trap_exec.rs), advanced
@@ -1754,7 +1783,7 @@ impl Executor {
                     crate::parser::RedirectKind::Input | crate::parser::RedirectKind::ReadWrite
                 )
                 && crate::special_paths::is_net_redirect_target(&target)
-                && later_fd0_supplier[index]
+                && later_binds_fd(index, 0)
                 // rubash#2121: an injected group redirect is the
                 // compound apply's already-performed binding, not an
                 // entry of this command's list — never settle it.
@@ -1804,9 +1833,7 @@ impl Executor {
                     // read as "fully superseded".
                     let entry_binds = bound_fds(redirect);
                     !entry_binds.is_empty()
-                        && entry_binds
-                            .iter()
-                            .all(|fd| later_binds[index].contains(fd))
+                        && entry_binds.iter().all(|fd| later_binds_fd(index, *fd))
                 }
                 // rubash#2121: same injected-binding exclusion as the
                 // fd-0 block above — a group's materialized stdio
@@ -2017,9 +2044,29 @@ impl Executor {
 
         if undoable_walk {
             if let Some((prev_index, prev)) = prev_fixed.take() {
-                if self
-                    .try_fd_walk_register_saves(&mut gate_walk, prev, &gate_occupied)
-                    .is_none()
+                // rubash#4325: this last registration only asks whether
+                // the final entry's undo saves find a slot (the walk
+                // ends here, the registered saves are discarded). A
+                // save claims the lowest free slot below the soft limit
+                // (add_undo_redirect, redir.c:1303-1315: fdbase+1 /
+                // SHELL_FD_BASE, then 10, then 0), and one entry claims
+                // at most three slots (the open plus a dup and a move
+                // save) against an occupied set no larger than the fd
+                // table plus the walk's own slots — so when those
+                // cannot reach the limit the claim cannot fail, and
+                // the occupied-set rebuild is skipped.
+                let saves_cannot_exhaust = self.open_files_limit().is_none_or(|limit| {
+                    self.fd_table
+                        .entries
+                        .len()
+                        .saturating_add(gate_occupied.len())
+                        .saturating_add(3)
+                        < limit as usize
+                });
+                if !saves_cannot_exhaust
+                    && self
+                        .try_fd_walk_register_saves(&mut gate_walk, prev, &gate_occupied)
+                        .is_none()
                 {
                     let prev_target = self.expand_redirect_target(prev);
                     let err_name = self.undo_save_error_target_name(prev, &prev_target);
@@ -4087,6 +4134,17 @@ impl Executor {
         state.list_binds.remove(&fd);
         if is_closed_redirect_target(target) {
             state.fds.insert(fd, OutputTarget::Closed);
+        } else if is_null_device(target)
+            && self.redirect_probe_verdict(index, target)
+                == Some(super::RedirectProbeVerdict::ProbedInert)
+        {
+            // rubash#4325: the setup walk of THIS command already
+            // performed this entry's open at this list position (the
+            // probe verdict is keyed by position, target and the
+            // command's generation) — GNU opens each entry once
+            // (redir.c:949 redir_open), so the routing walk binds the
+            // sink without a second open of the device.
+            state.fds.insert(fd, OutputTarget::Null);
         } else if is_null_device(target) {
             let open_result = if redirect.append {
                 self.open_append_target_for(Some(redirect), target)
@@ -5220,6 +5278,36 @@ fn builtin_output_write_is_unchecked(cmd: &CommandNode) -> bool {
 /// redir_varassign). Stage auxiliary walks bracket themselves with
 /// that applier when this holds (rubash#2613); lists without `{var}`
 /// entries take the exact pre-#2613 path.
+/// The semantic identity the reject gate dedupes its candidate list
+/// by (the ordered list plus the mirror fields may carry the same
+/// source redirect twice): kind, operator, redirector and target.
+/// rubash#4325: compared field by field instead of through the
+/// `{kind:?}\x1f{operator}\x1f{fd:?}\x1f{target}` String the gate
+/// used to build per entry — the same relation, since that spelling
+/// is injective (a Debug kind name, an operator token and an
+/// `Some(N)`/`None` fd never contain the separator, and the target
+/// is the tail).
+pub(in crate::executor) fn redirect_semantic_identity_eq(
+    left: &Redirect,
+    right: &Redirect,
+) -> bool {
+    left.kind == right.kind
+        && left.fd == right.fd
+        && left.operator == right.operator
+        && left.target == right.target
+}
+
+/// Whether the command carries any redirect the reject gate walks:
+/// an ordered-list entry or a mirror field.
+pub(in crate::executor) fn command_has_gate_redirects(cmd: &CommandNode) -> bool {
+    !cmd.redirects.is_empty()
+        || cmd.redirect_in.is_some()
+        || cmd.redirect_out.is_some()
+        || cmd.append.is_some()
+        || cmd.redirect_err.is_some()
+        || cmd.redirect_err_append.is_some()
+}
+
 pub(in crate::executor) fn command_has_dynamic_fd_var_redirects(cmd: &CommandNode) -> bool {
     cmd.redirects
         .iter()
