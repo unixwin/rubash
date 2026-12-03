@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::{
     eval_arith_value, eval_integer_value, parse_array_tokens, parse_array_words,
@@ -48,7 +48,7 @@ pub(in crate::builtins) fn append_array_value(
     current: &str,
     value: &str,
     integer: bool,
-    env_vars: &HashMap<String, String>,
+    env_vars: &crate::shell::var_table::VarTable,
     bad_subscript: &mut Option<String>,
 ) -> Result<String, String> {
     let mut entries = indexed_array_entries(current);
@@ -112,6 +112,7 @@ pub(in crate::builtins) fn append_array_value(
                 &glob_word,
                 env_vars,
                 &crate::executor::glob::env_cwd_path(env_vars),
+                &[],
             ) {
                 PathnameExpansion::Matches(matches) => {
                     for value in matches {

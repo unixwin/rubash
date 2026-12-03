@@ -432,6 +432,9 @@ fn wait_for_windows_pipeline_member(
     // reaps that genuine 141. The arming and kill below are therefore
     // runtime-gated with cfg!(not(unix)) — compiled everywhere (the
     // Windows path stays byte-identical), never armed on Unix.
+    // rubash#4332: on unix the member wait blocks in waitpid; the
+    // interval now serves only the non-unix poll.
+    #[cfg_attr(unix, allow(dead_code))]
     const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(5);
     const NATURAL_EXIT_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
     let mut downstream = downstream;
@@ -502,7 +505,24 @@ fn wait_for_windows_pipeline_member(
             }
             return Err(error);
         }
-        std::thread::sleep(POLL_INTERVAL);
+        // rubash#4332: on unix, block in a raw waitpid for this
+        // member instead of sleeping out the poll interval (the
+        // hard-kill deadline above never arms on unix,
+        // rubash#2250, and the downstream handle's formal wait
+        // happens elsewhere); a handled delivery interrupts the
+        // block and the loop's observe drain runs on the next
+        // iteration.
+        #[cfg(unix)]
+        match crate::fd::waitpid_blocking(process.id()) {
+            Ok(status) => {
+                super::read_helpers::note_reaped_child_cpu(process);
+                return Ok(status);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ExecuteError::IoError(error)),
+        }
+        #[cfg(not(unix))]
+        crate::fd::sleep_wait_slice(POLL_INTERVAL);
     }
 }
 
@@ -2592,11 +2612,16 @@ impl Executor {
         // stage's output on the shared stream (GNU starts the elements
         // concurrently, so a non-final element's diagnostic is written
         // while the final element is still producing).
-        if ambient_stderr.is_empty() {
-            self.write_pipeline_output(final_command, &input, true)?;
+        let write_status = if ambient_stderr.is_empty() {
+            self.write_pipeline_output(final_command, &input, true)?
         } else {
             let combined = format!("{ambient_stderr}{input}");
-            self.write_pipeline_output(final_command, &combined, true)?;
+            self.write_pipeline_output(final_command, &combined, true)?
+        };
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
         }
         if !time_report_routed {
             if let Some(prefix) = &time_prefix {
@@ -2683,11 +2708,14 @@ impl Executor {
         let Some(input) = self.timed_pipeline_input(commands[0]) else {
             return Ok(None);
         };
-        let Some((output, status)) = self.timed_read_consumer_output(commands[1], &input) else {
+        let Some((output, mut status)) = self.timed_read_consumer_output(commands[1], &input)
+        else {
             return Ok(None);
         };
 
-        self.write_pipeline_output(commands[1], &output, false)?;
+        if let Some(failed) = self.write_pipeline_output(commands[1], &output, false)? {
+            status = failed;
+        }
         self.exit_code = status;
         self.set_pipestatus(vec![0, status]);
         Ok(Some(()))
@@ -4147,7 +4175,10 @@ impl Executor {
             self.exit_code = routed_status;
         }
         result.2 = routed_status;
-        self.write_pipeline_output(command, &routed_stdout, true)?;
+        if let Some(failed) = self.write_pipeline_output(command, &routed_stdout, true)? {
+            self.exit_code = failed;
+            result.2 = failed;
+        }
         if !routed_stderr.is_empty() {
             let _ = self.write_default_stderr(
                 &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&routed_stderr),
@@ -5562,9 +5593,9 @@ impl Executor {
         };
         statuses[shell_index] = shell_status;
 
-        if last_is_process {
+        let write_status = if last_is_process {
             let stdout_bytes = join_pipe_drain(last_stdout_drain)?;
-            self.write_pipeline_output(
+            let status = self.write_pipeline_output(
                 commands[last_index],
                 &crate::executor::substitution_metadata::bytes_to_shell_text(&stdout_bytes),
                 false,
@@ -5578,8 +5609,14 @@ impl Executor {
                 // has no relay).
                 let _ = self.write_default_stderr(&stderr_bytes);
             }
+            status
         } else {
-            self.write_pipeline_output(shell_command, &shell_out, false)?;
+            self.write_pipeline_output(shell_command, &shell_out, false)?
+        };
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
         }
         if !shell_err.is_empty() {
             // rubash#3308: the in-shell tail's stderr is the shell's
@@ -5914,7 +5951,7 @@ impl Executor {
                 );
                 forwarded = true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::fd::sleep_wait_slice(std::time::Duration::from_millis(10));
         };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait — exit, signal death, stop, or error.
@@ -6868,7 +6905,7 @@ impl Executor {
                 let _ = self.write_default_stderr(&output);
             }
         }
-        self.write_pipeline_output(
+        let write_status = self.write_pipeline_output(
             commands[commands.len() - 1],
             &results.last().unwrap().0,
             false,
@@ -6891,10 +6928,15 @@ impl Executor {
                 }
             }
         }
-        let statuses = results
+        let mut statuses = results
             .iter()
             .map(|(_, _, status)| *status)
             .collect::<Vec<_>>();
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
+        }
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);
         Ok(Some(results))
@@ -7023,6 +7065,7 @@ impl Executor {
                     &glob_pattern,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => out.extend(matches),
                     glob::PathnameExpansion::NoMatch => {
@@ -8073,7 +8116,7 @@ impl Executor {
             }
         }
         let stage_redirect_rejected =
-            match self.reject_invalid_redirects(command, settle_superseded_net_outputs) {
+            match self.reject_invalid_redirects(command, settle_superseded_net_outputs, false) {
                 Ok(rejected) => rejected,
                 Err(error) => {
                     if stage_has_varfd {
@@ -8260,9 +8303,12 @@ impl Executor {
             {
                 continue;
             }
-            if let glob::PathnameExpansion::Fail(pattern) =
-                glob::pathname_expand_word(word, &self.shell_state.env_vars, &self.shell_state.cwd)
-            {
+            if let glob::PathnameExpansion::Fail(pattern) = glob::pathname_expand_word(
+                word,
+                &self.shell_state.env_vars,
+                &self.shell_state.cwd,
+                &self.open_fds(),
+            ) {
                 if !self.evalerror_failglob_pending.replace(true) {
                     self.report_failglob(&pattern);
                 }
@@ -8853,6 +8899,7 @@ impl Executor {
                         &glob_pattern,
                         &self.shell_state.env_vars,
                         &self.shell_state.cwd,
+                        &self.open_fds(),
                     ) {
                         glob::PathnameExpansion::Matches(matches) => file_operands.extend(matches),
                         glob::PathnameExpansion::NoMatch | glob::PathnameExpansion::Fail(_) => {

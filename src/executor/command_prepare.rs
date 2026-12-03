@@ -1088,11 +1088,20 @@ impl Executor {
         // probes open the targets the post-binding expansion names.
         let settle_superseded_net_outputs =
             self.superseded_net_output_settlement_applies(cmd, false);
+        let undoable_walk = self.fd_var_walk_undoable(cmd);
         if let Some(rejection) =
-            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs)?
+            self.reject_invalid_redirects(cmd, settle_superseded_net_outputs, undoable_walk)?
         {
             if rejection == super::redirection::RedirectRejection::FatalNounset {
                 self.finish_heredoc_expansion_error(cmd, Self::FATAL_PARAMETER_EXPANSION_STATUS)?;
+            }
+            // rubash#4300: the arithmetic-error verdicts convert like
+            // the simple command's own gate conversion above.
+            if rejection == super::redirection::RedirectRejection::ArithDiscard {
+                return Err(ExecuteError::ExpansionFailure(1));
+            }
+            if rejection == super::redirection::RedirectRejection::ArithFatal {
+                return Err(ExecuteError::ExitCode(self.expansion_fatal_status()));
             }
             return Ok(());
         }
@@ -2139,6 +2148,7 @@ impl Executor {
                         glob_pattern,
                         &self.shell_state.env_vars,
                         &self.shell_state.cwd,
+                        &self.open_fds(),
                     ) {
                         PathnameExpansion::Matches(matches) => {
                             words.extend(matches.into_iter().map(|value| {
@@ -5143,11 +5153,19 @@ impl Executor {
                 self.xtrace_write(&xtrace_output);
             }
         }
-        let redirect_rejection =
-            match self.reject_invalid_redirects(&materialized_cmd, settle_superseded_net_outputs) {
-                Ok(rejection) => rejection,
-                Err(error) => return Some(Err(error)),
-            };
+        // rubash#4043: share the command's RX_UNDOABLE verdict with the
+        // gate so a saturated undo-save slot reports GNU's
+        // `redirection error: cannot duplicate fd: Too many open files`
+        // (redir.c:1310 sys_error on the failed save dup).
+        let undoable_walk = self.fd_var_walk_undoable(&materialized_cmd);
+        let redirect_rejection = match self.reject_invalid_redirects(
+            &materialized_cmd,
+            settle_superseded_net_outputs,
+            undoable_walk,
+        ) {
+            Ok(rejection) => rejection,
+            Err(error) => return Some(Err(error)),
+        };
         if let Some(rejection) = redirect_rejection {
             // Only the FatalNounset class routes through the expansion-error
             // classifier (rubash#535): an unbound variable in a function
@@ -5157,6 +5175,29 @@ impl Executor {
             // dup fd, ambiguous redirect) keep the plain skip path —
             // running the classifier for them would kill the script where
             // GNU continues (issue518 dup_empty_quoted_word regression).
+            // rubash#4300: the arithmetic-error verdicts convert here
+            // with the same cleanup the FatalNounset arm runs below —
+            // the redirect error is the CALLER's expansion error, so a
+            // DISCARD abandons the caller's list and a fatal verdict
+            // ends the non-interactive shell, exactly like the simple
+            // command's own gate conversion.
+            if matches!(
+                rejection,
+                super::redirection::RedirectRejection::ArithDiscard
+                    | super::redirection::RedirectRejection::ArithFatal
+            ) {
+                let arith_error = if rejection == super::redirection::RedirectRejection::ArithFatal
+                {
+                    ExecuteError::ExitCode(self.expansion_fatal_status())
+                } else {
+                    ExecuteError::ExpansionFailure(1)
+                };
+                self.restore_temporary_assignments(temporary_assignments);
+                let _ = self.finish_process_substitutions(process_substitution_files);
+                let _ = self
+                    .finish_assignment_output_process_substitutions_for_command(&materialized_cmd);
+                return Some(Err(arith_error));
+            }
             let heredoc_result = if rejection == super::redirection::RedirectRejection::FatalNounset
             {
                 Some(self.finish_heredoc_expansion_error(
@@ -5965,6 +6006,14 @@ fn raw_has_unquoted_extglob_operator(raw: &str) -> bool {
             escaped = false;
             index += 1;
             continue;
+        }
+        if !single {
+            if let Some(next) =
+                crate::parser::pathname_pattern::skip_nested_expansion(&chars, index)
+            {
+                index = next;
+                continue;
+            }
         }
         if ch == '\\' && !single {
             escaped = true;

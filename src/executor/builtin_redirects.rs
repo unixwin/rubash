@@ -198,6 +198,42 @@ impl Executor {
         self.store_pending_preopened(position, target, file_fd);
     }
 
+    /// rubash#4325: record that a setup walk of this command probed
+    /// the entry at `position` successfully (probe AND limit gate —
+    /// the caller records only after both pass), so the command's
+    /// later walks skip the probe battery for it (see
+    /// Executor::redirect_probe_verdicts).
+    fn record_redirect_probe_verdict(
+        &self,
+        position: usize,
+        target: &str,
+        verdict: RedirectProbeVerdict,
+    ) {
+        self.redirect_probe_verdicts.borrow_mut().insert(
+            position,
+            (target.to_string(), self.preopened_generation.get(), verdict),
+        );
+    }
+
+    /// rubash#4325: the verdict an earlier walk of this command
+    /// recorded for `position`, when it names the same target and
+    /// belongs to the current preopened generation.
+    fn redirect_probe_verdict(
+        &self,
+        position: usize,
+        target: &str,
+    ) -> Option<RedirectProbeVerdict> {
+        let verdicts = self.redirect_probe_verdicts.borrow();
+        match verdicts.get(&position) {
+            Some((recorded, generation, verdict))
+                if recorded == target && *generation == self.preopened_generation.get() =>
+            {
+                Some(*verdict)
+            }
+            _ => None,
+        }
+    }
+
     /// The open walk behind apply_redirect_setup_side_effects, minus the
     /// diagnostic: returns the first failed open's error (already in the
     /// `<target>: <strerror>` path_error shape the printing caller
@@ -273,6 +309,12 @@ impl Executor {
             // tracker and keep the side effect, which for them IS
             // the application). Net targets never create (their probe
             // is resolution-only, rubash#1967).
+            // rubash#4325: an entry this walk's tracking just created
+            // gets no probe verdict below — the pregate form undoes
+            // its creations on success, so a later walk must re-run
+            // the creating probe for it (the file has to exist when
+            // the command ends).
+            let mut created_here = false;
             if let Some(tracked) = created.as_deref_mut() {
                 if plain_file_target
                     && !is_null_device(&target)
@@ -291,6 +333,7 @@ impl Executor {
                         self.redirect_target_filesystem_path_for(redirect, &output_target),
                     );
                     if !path.exists() {
+                        created_here = true;
                         tracked.push(path);
                     }
                 }
@@ -310,132 +353,167 @@ impl Executor {
                 RedirectKind::Input | RedirectKind::ReadWrite => redirect.fd.unwrap_or(0),
                 _ => redirect.fd.unwrap_or(1),
             };
-            let opened: Result<(), io::Error> = match redirect.kind {
-                RedirectKind::Output
-                | RedirectKind::ClobberOutput
-                | RedirectKind::CombinedOutput => {
-                    if !plain_file_target {
-                        continue;
-                    }
-                    // On a FIFO the create probe is a no-op whose
-                    // open consumes the bind's rendezvous pairing
-                    // (rubash#1820) — probe_output_redirect_file
-                    // carves that out. The File-returning twin runs
-                    // the same probe; Some(File) marks a plain
-                    // filesystem target the probe really opened, so
-                    // the mirror below skips its own re-open of this
-                    // position (rubash#3828).
-                    match crate::executor::shell_options::probe_output_redirect_file(
-                        self,
-                        Some(redirect),
-                        &target,
-                        redirect.clobber,
-                    ) {
-                        Ok(Some(file)) => {
-                            if let Some(positions) = opened_positions.as_deref_mut() {
-                                positions.insert(position);
-                            }
-                            if retain_opened {
-                                self.retain_preopened_file(position, Some(redirect), &target, file);
-                            }
-                            Ok(())
-                        }
-                        Ok(None) => Ok(()),
-                        Err(error) => Err(error),
-                    }
+            // rubash#4325: an earlier walk of this command already
+            // probed this entry successfully — skip the probe battery
+            // and go straight to the limit gate below. The recording
+            // walk ran probe-then-gate in list order and a failed
+            // walk aborts the dispatch before any later walk runs, so
+            // the entry's verdict at its position is already settled;
+            // re-running the gate keeps this walk's own ordering
+            // honest at no syscall cost (the limit is the per-command
+            // snapshot). An Opened verdict also counts as this walk's
+            // own open for the mirror's opened_positions bookkeeping.
+            let prior_verdict = self.redirect_probe_verdict(position, &target);
+            if prior_verdict == Some(RedirectProbeVerdict::Opened) {
+                if let Some(positions) = opened_positions.as_deref_mut() {
+                    positions.insert(position);
                 }
-                RedirectKind::Append | RedirectKind::CombinedAppend => {
-                    if !plain_file_target {
-                        continue;
-                    }
-                    // Same File-returning twin as the truncating arm
-                    // above: Some(File) marks a plain filesystem
-                    // target the probe really opened (rubash#3828).
-                    match crate::executor::shell_options::probe_output_redirect_append_file(
-                        self,
-                        Some(redirect),
-                        &target,
-                    ) {
-                        Ok(Some(file)) => {
-                            if let Some(positions) = opened_positions.as_deref_mut() {
-                                positions.insert(position);
-                            }
-                            if retain_opened {
-                                self.retain_preopened_file(position, Some(redirect), &target, file);
-                            }
-                            Ok(())
+            }
+            let mut probe_opened_file = false;
+            let opened: Result<(), io::Error> = match prior_verdict {
+                Some(_) => Ok(()),
+                None => match redirect.kind {
+                    RedirectKind::Output
+                    | RedirectKind::ClobberOutput
+                    | RedirectKind::CombinedOutput => {
+                        if !plain_file_target {
+                            continue;
                         }
-                        Ok(None) => Ok(()),
-                        Err(error) => Err(error),
-                    }
-                }
-                RedirectKind::Input => {
-                    if !plain_file_target {
-                        continue;
-                    }
-                    // probe_input_redirect's errors already carry the
-                    // `<target>: <strerror>` path_error shape.
-                    self.probe_input_redirect(&target).map(|_| ())
-                }
-                RedirectKind::ReadWrite => {
-                    if crate::special_paths::is_net_redirect_target(&target) {
-                        // rubash#1967: the generic probe below opens
-                        // the target as a filesystem path (with the
-                        // create side effect on the mapped
-                        // pseudo-path); a net target's setup question
-                        // is resolution only — the funnel's bind
-                        // (open_net_redirect) performs the one connect
-                        // GNU's do_redirections performs.
-                        self.validate_net_redirect_target(&target)
-                            .map_err(|e| crate::posix_errors::path_error(&target, e))
-                            .map(|_| ())
-                    } else if !plain_file_target {
-                        continue;
-                    } else if self
-                        .pending_preopened_redirects
-                        .borrow()
-                        .contains_key(&position)
-                    {
-                        // rubash#3828: the reject gate's `<>` open
-                        // (open_readwrite_pair) already created the
-                        // target and parked its handle — this probe
-                        // would be the entry's SECOND open, which fails
-                        // EACCES on a file created without owner-write
-                        // (umask masking 0200). The open already
-                        // happened; record the position so the mirror
-                        // below skips its own re-probe too.
-                        if let Some(positions) = opened_positions.as_deref_mut() {
-                            positions.insert(position);
-                        }
-                        Ok(())
-                    } else {
-                        // rubash#3828: a plain filesystem target the
-                        // probe really opened is recorded so the
-                        // mirror below skips its own re-probe of this
-                        // position; every other class (devices,
-                        // synthetic /proc, fd aliases) keeps its own
-                        // probe — the mirror's re-probe of those
-                        // cannot fail EACCES on a created file.
-                        match self.probe_input_redirect_readwrite(&target) {
-                            Ok(file) => {
-                                if matches!(
-                                    crate::special_paths::classify_special_path(&target),
-                                    crate::special_paths::SpecialPathClass::Filesystem
-                                ) {
-                                    if let Some(positions) = opened_positions.as_deref_mut() {
-                                        positions.insert(position);
-                                    }
-                                    if retain_opened {
-                                        self.retain_preopened_file(position, None, &target, file);
-                                    }
+                        // On a FIFO the create probe is a no-op whose
+                        // open consumes the bind's rendezvous pairing
+                        // (rubash#1820) — probe_output_redirect_file
+                        // carves that out. The File-returning twin runs
+                        // the same probe; Some(File) marks a plain
+                        // filesystem target the probe really opened, so
+                        // the mirror below skips its own re-open of this
+                        // position (rubash#3828).
+                        match crate::executor::shell_options::probe_output_redirect_file(
+                            self,
+                            Some(redirect),
+                            &target,
+                            redirect.clobber,
+                        ) {
+                            Ok(Some(file)) => {
+                                probe_opened_file = true;
+                                if let Some(positions) = opened_positions.as_deref_mut() {
+                                    positions.insert(position);
+                                }
+                                if retain_opened {
+                                    self.retain_preopened_file(
+                                        position,
+                                        Some(redirect),
+                                        &target,
+                                        file,
+                                    );
                                 }
                                 Ok(())
                             }
-                            Err(error) => Err(crate::posix_errors::path_error(&target, error)),
+                            Ok(None) => Ok(()),
+                            Err(error) => Err(error),
                         }
                     }
-                }
-                _ => continue,
+                    RedirectKind::Append | RedirectKind::CombinedAppend => {
+                        if !plain_file_target {
+                            continue;
+                        }
+                        // Same File-returning twin as the truncating arm
+                        // above: Some(File) marks a plain filesystem
+                        // target the probe really opened (rubash#3828).
+                        match crate::executor::shell_options::probe_output_redirect_append_file(
+                            self,
+                            Some(redirect),
+                            &target,
+                        ) {
+                            Ok(Some(file)) => {
+                                probe_opened_file = true;
+                                if let Some(positions) = opened_positions.as_deref_mut() {
+                                    positions.insert(position);
+                                }
+                                if retain_opened {
+                                    self.retain_preopened_file(
+                                        position,
+                                        Some(redirect),
+                                        &target,
+                                        file,
+                                    );
+                                }
+                                Ok(())
+                            }
+                            Ok(None) => Ok(()),
+                            Err(error) => Err(error),
+                        }
+                    }
+                    RedirectKind::Input => {
+                        if !plain_file_target {
+                            continue;
+                        }
+                        // probe_input_redirect's errors already carry the
+                        // `<target>: <strerror>` path_error shape.
+                        self.probe_input_redirect(&target).map(|_| ())
+                    }
+                    RedirectKind::ReadWrite => {
+                        if crate::special_paths::is_net_redirect_target(&target) {
+                            // rubash#1967: the generic probe below opens
+                            // the target as a filesystem path (with the
+                            // create side effect on the mapped
+                            // pseudo-path); a net target's setup question
+                            // is resolution only — the funnel's bind
+                            // (open_net_redirect) performs the one connect
+                            // GNU's do_redirections performs.
+                            self.validate_net_redirect_target(&target)
+                                .map_err(|e| crate::posix_errors::path_error(&target, e))
+                                .map(|_| ())
+                        } else if !plain_file_target {
+                            continue;
+                        } else if self
+                            .pending_preopened_redirects
+                            .borrow()
+                            .contains_key(&position)
+                        {
+                            // rubash#3828: the reject gate's `<>` open
+                            // (open_readwrite_pair) already created the
+                            // target and parked its handle — this probe
+                            // would be the entry's SECOND open, which fails
+                            // EACCES on a file created without owner-write
+                            // (umask masking 0200). The open already
+                            // happened; record the position so the mirror
+                            // below skips its own re-probe too.
+                            if let Some(positions) = opened_positions.as_deref_mut() {
+                                positions.insert(position);
+                            }
+                            Ok(())
+                        } else {
+                            // rubash#3828: a plain filesystem target the
+                            // probe really opened is recorded so the
+                            // mirror below skips its own re-probe of this
+                            // position; every other class (devices,
+                            // synthetic /proc, fd aliases) keeps its own
+                            // probe — the mirror's re-probe of those
+                            // cannot fail EACCES on a created file.
+                            match self.probe_input_redirect_readwrite(&target) {
+                                Ok(file) => {
+                                    if matches!(
+                                        crate::special_paths::classify_special_path(&target),
+                                        crate::special_paths::SpecialPathClass::Filesystem
+                                    ) {
+                                        probe_opened_file = true;
+                                        if let Some(positions) = opened_positions.as_deref_mut() {
+                                            positions.insert(position);
+                                        }
+                                        if retain_opened {
+                                            self.retain_preopened_file(
+                                                position, None, &target, file,
+                                            );
+                                        }
+                                    }
+                                    Ok(())
+                                }
+                                Err(error) => Err(crate::posix_errors::path_error(&target, error)),
+                            }
+                        }
+                    }
+                    _ => continue,
+                },
             };
             if let Err(error) = opened {
                 return Ok(Some(error));
@@ -448,6 +526,43 @@ impl Executor {
                     io::ErrorKind::InvalidInput,
                     format!("{gate_fd}: Bad file descriptor"),
                 )));
+            }
+            // rubash#4325: probe and gate both passed at this entry's
+            // list position — record the verdict so this command's
+            // later walks skip the probe battery. Entries this walk
+            // created keep no verdict (see created_here above).
+            // ReadWrite entries are never recorded: their probe
+            // carries positional bookkeeping the bind relies on —
+            // the parked-handle path records the position in the
+            // mirror walk's opened_positions (rubash#3828) — so a
+            // verdict skip strands the bind without the handle the
+            // probe parks: `umask 777; : <>f` failed EACCES when the
+            // mirror walk skipped that probe and the bind's fresh
+            // pair-open met the mode-000 file the first open created.
+            // ReadWrite saves through the limit snapshot and the
+            // anchor memo instead.
+            if prior_verdict.is_none() && !created_here && redirect.kind != RedirectKind::ReadWrite
+            {
+                let verdict = if probe_opened_file {
+                    RedirectProbeVerdict::Opened
+                } else {
+                    match redirect.kind {
+                        // The mirror's input probes are positional
+                        // (in-list bindings) — never verdict-skipped.
+                        RedirectKind::Input => RedirectProbeVerdict::ProbedOther,
+                        _ => match crate::special_paths::classify_special_path(&target) {
+                            crate::special_paths::SpecialPathClass::NullDevice
+                            | crate::special_paths::SpecialPathClass::ZeroDevice
+                            | crate::special_paths::SpecialPathClass::RandomDevice
+                            | crate::special_paths::SpecialPathClass::FullDevice
+                            | crate::special_paths::SpecialPathClass::SyntheticProc => {
+                                RedirectProbeVerdict::ProbedInert
+                            }
+                            _ => RedirectProbeVerdict::ProbedOther,
+                        },
+                    }
+                };
+                self.record_redirect_probe_verdict(position, &target, verdict);
             }
         }
         Ok(None)
@@ -780,7 +895,7 @@ impl Executor {
         // created without owner-write fails EACCES although the single
         // open succeeds — so the mirror skips its own open at every
         // recorded position and only re-opens the entries the walk
-        // did not open (FIFO/net/special classes, whose mirror open
+        // did not open (FIFO/net classes, whose mirror open
         // is the single pairing open; input entries, whose mirror
         // probe may resolve a different in-list binding). Redirect
         // targets are memoized per command, so no expansion runs
@@ -890,8 +1005,15 @@ impl Executor {
                 self.create_redirect_output_for(Some(redirect), path, redirect.clobber)?;
             } else {
                 // Skipped when the walk above already opened this
-                // plain-file position (rubash#3828).
-                if !opened_positions.contains(&self.redirect_list_position(cmd, redirect)) {
+                // plain-file position (rubash#3828), or when an
+                // earlier walk of this command probed an inert class
+                // whose mirror create is a discarded stand-in
+                // (rubash#4325).
+                let position = self.redirect_list_position(cmd, redirect);
+                if !opened_positions.contains(&position)
+                    && self.redirect_probe_verdict(position, &target)
+                        != Some(RedirectProbeVerdict::ProbedInert)
+                {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 }
             }
@@ -915,8 +1037,13 @@ impl Executor {
                 // (issue #518 background/append repro). The open itself
                 // classifies through the registry (rubash#1964). Skipped
                 // when the walk above already opened this plain-file
-                // position (rubash#3828).
-                if !opened_positions.contains(&self.redirect_list_position(cmd, redirect)) {
+                // position (rubash#3828), or when an earlier walk of
+                // this command probed an inert class (rubash#4325).
+                let position = self.redirect_list_position(cmd, redirect);
+                if !opened_positions.contains(&position)
+                    && self.redirect_probe_verdict(position, &target)
+                        != Some(RedirectProbeVerdict::ProbedInert)
+                {
                     self.open_append_target_for(Some(redirect), &target)
                         .map_err(|e| crate::posix_errors::path_error(&target, e))?;
                 }
@@ -937,8 +1064,14 @@ impl Executor {
                 && redirect_target_fd(&target).is_none()
             {
                 // Skipped when the walk above already opened this
-                // plain-file position (rubash#3828).
-                if !opened_positions.contains(&self.redirect_list_position(cmd, redirect)) {
+                // plain-file position (rubash#3828), or when an
+                // earlier walk of this command probed an inert class
+                // (rubash#4325).
+                let position = self.redirect_list_position(cmd, redirect);
+                if !opened_positions.contains(&position)
+                    && self.redirect_probe_verdict(position, &target)
+                        != Some(RedirectProbeVerdict::ProbedInert)
+                {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 }
             }
@@ -957,8 +1090,13 @@ impl Executor {
                 // Classified append open (rubash#1964), same
                 // path_error shaping as the fd-1 arm above. Skipped
                 // when the walk above already opened this plain-file
-                // position (rubash#3828).
-                if !opened_positions.contains(&self.redirect_list_position(cmd, redirect)) {
+                // position (rubash#3828), or when an earlier walk of
+                // this command probed an inert class (rubash#4325).
+                let position = self.redirect_list_position(cmd, redirect);
+                if !opened_positions.contains(&position)
+                    && self.redirect_probe_verdict(position, &target)
+                        != Some(RedirectProbeVerdict::ProbedInert)
+                {
                     self.open_append_target_for(Some(redirect), &target)
                         .map_err(|e| crate::posix_errors::path_error(&target, e))?;
                 }
@@ -1001,8 +1139,13 @@ impl Executor {
                         self.validate_builtin_dup_source(cmd, index, source_fd)?;
                     } else if !target.starts_with("<(") && !target.starts_with(">(") {
                         // Skipped when the walk above already opened
-                        // this plain-file position (rubash#3828).
-                        if !opened_positions.contains(&index) {
+                        // this plain-file position (rubash#3828), or
+                        // when an earlier walk of this command probed
+                        // an inert class (rubash#4325).
+                        if !opened_positions.contains(&index)
+                            && self.redirect_probe_verdict(index, &target)
+                                != Some(RedirectProbeVerdict::ProbedInert)
+                        {
                             self.create_redirect_output_for(
                                 Some(redirect),
                                 &target,
@@ -1022,8 +1165,13 @@ impl Executor {
                         // had applies here too — the previous raw
                         // fallback opened against the process cwd.
                         // Skipped when the walk above already opened
-                        // this plain-file position (rubash#3828).
-                        if !opened_positions.contains(&index) {
+                        // this plain-file position (rubash#3828), or
+                        // when an earlier walk of this command probed
+                        // an inert class (rubash#4325).
+                        if !opened_positions.contains(&index)
+                            && self.redirect_probe_verdict(index, &target)
+                                != Some(RedirectProbeVerdict::ProbedInert)
+                        {
                             self.open_append_target_for(Some(redirect), &target)
                                 .map_err(|e| crate::posix_errors::path_error(&target, e))?;
                         }

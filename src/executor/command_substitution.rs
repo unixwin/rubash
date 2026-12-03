@@ -2482,6 +2482,9 @@ impl Executor {
             pending_preopened_redirects: std::cell::RefCell::new(std::collections::HashMap::new()),
             preopened_pending_preserved_once: std::cell::Cell::new(false),
             preopened_generation: std::cell::Cell::new(0),
+            open_files_limit_snapshot: std::cell::Cell::new(None),
+            cwd_anchor_verdict_memo: std::cell::RefCell::new(None),
+            redirect_probe_verdicts: std::cell::RefCell::new(std::collections::HashMap::new()),
             exit_jump_pending: Cell::new(false),
             run_diagnostics: std::cell::RefCell::new(None),
             errexit_status_converted: Cell::new(false),
@@ -2492,9 +2495,11 @@ impl Executor {
             timed_err_owned_by_body: Cell::new(None),
             special_builtin_failed: Cell::new(false),
             last_builtin_write_failed: Cell::new(false),
+            external_write_diagnosed: Cell::new(false),
             alias_introduced_words: Cell::new(0),
             redirect_target_memo: RefCell::new(HashMap::new()),
             redirect_target_single_glob_match: RefCell::new(std::collections::HashSet::new()),
+            redirect_target_arith_error: RefCell::new(std::collections::HashMap::new()),
             redirect_target_transport_spellings: RefCell::new(HashMap::new()),
             redirect_target_node_spellings: RefCell::new(HashMap::new()),
             assignment_expansion_memo: RefCell::new(HashMap::new()),
@@ -3998,11 +4003,31 @@ fn read_time_body_error_in_command(
             return Some(hit);
         }
     }
+    // rubash#4322: walk each distinct substitution body once per
+    // command. command_word_texts collects the raw and value
+    // spellings of every word because either can expose a
+    // substitution the other hides — but when both spellings expose
+    // the SAME substitution (the quoted nesting shape: raw
+    // `"$(...)"` next to its dequoted twin `$(...)`), the second
+    // walk re-walks an identical parsed body, doubling the walk at
+    // every nesting level (2^depth walks for a depth-nested quoted
+    // comsub, so depth 20 never returned). The first spelling's
+    // walk already decides the body — same source, same parse, same
+    // marker verdict — and it runs first, so the first hit and its
+    // line frame are unchanged.
+    let mut walked_body_sources: Vec<String> = Vec::new();
     for text in command_word_texts(command) {
         for node in crate::parser::command_substitutions_in_word_live_public(text) {
             if node.backtick {
                 continue;
             }
+            if walked_body_sources
+                .iter()
+                .any(|source| source == &node.source)
+            {
+                continue;
+            }
+            walked_body_sources.push(node.source.clone());
             let node_offset = command_offset + substitution_line_offset(text, &node);
             if let Some(marker) = comsub_body_error_marker(&node.commands) {
                 let mut marker = marker.clone();

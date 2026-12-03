@@ -4586,6 +4586,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             // Mirror of the apply arm's prepare step: `>&1`-style dup
             // targets are entry-bound already (never created), and
             // closed targets (`>&-`) create nothing.
@@ -4607,6 +4615,14 @@ impl Executor {
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
             }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
+            }
             // The apply arm creates nothing for appends (the binder's
             // own open creates on demand); the expansion above is the
             // arm's only entry side effect.
@@ -4624,6 +4640,14 @@ impl Executor {
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
             // Mirror of the apply arm's prepare step, including the
             // /dev/null and closed-target carve-outs.
@@ -4651,6 +4675,14 @@ impl Executor {
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4303: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the open below,
+            // and the failure is the current command's only.
+            if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
+                return Err(error);
             }
         }
         Ok(())
@@ -5017,8 +5049,16 @@ impl Executor {
         // redirection_error), the command is not exec'd, and the shell
         // continues at status 1 (GNU exec.def exec_builtin: a failed
         // do_redirections returns before the execve).
-        if let Some((index, name, cannot_duplicate)) = self.compound_dup_bad_fd(cmd) {
-            self.abandon_compound_for_dup_bad_fd::<()>(cmd, index, &name, cannot_duplicate)?;
+        if let Some((index, name, cannot_duplicate, is_undo_save_emfile)) =
+            self.compound_dup_bad_fd(cmd)
+        {
+            self.abandon_compound_for_dup_bad_fd::<()>(
+                cmd,
+                index,
+                &name,
+                cannot_duplicate,
+                is_undo_save_emfile,
+            )?;
             return Ok(1);
         }
         // `<&N` dups and numbered input redirects are real descriptor
@@ -6955,9 +6995,29 @@ impl Executor {
             // kernel-placed, so the placement commit and the
             // scoped table restore are unaffected.
             if redirect.fd_var.is_none() {
-                for (slot, source) in
-                    self.fd_walk_register_saves(&mut walk_space, redirect, &occupied_slots)
-                {
+                let Some(saves) =
+                    self.try_fd_walk_register_saves(&mut walk_space, redirect, &occupied_slots)
+                else {
+                    let err_name = self.undo_save_error_target_name(redirect, &target);
+                    let mut stderr = Vec::new();
+                    writeln!(
+                        &mut stderr,
+                        "{}redirection error: cannot duplicate fd: Too many open files",
+                        self.script_name_prefix()
+                    )?;
+                    writeln!(
+                        &mut stderr,
+                        "{}{err_name}: Too many open files",
+                        self.error_prefix()
+                    )?;
+                    self.write_default_stderr(&stderr)?;
+                    self.exit_code = 1;
+                    if self.posix_special_redirect_failure_exits(cmd) {
+                        return Err(ExecuteError::ExitCode(1));
+                    }
+                    return Ok(Some(1));
+                };
+                for (slot, source) in saves {
                     occupied_slots.insert(slot);
                     let occupied_now = self.fd_table.entries.get(&slot).is_some_and(|current| {
                         !current.closed && (current.read.is_some() || current.write.is_some())
@@ -6968,17 +7028,41 @@ impl Executor {
                         // marker cloned as the symbolic alias would die
                         // with the redirector's own close, and the
                         // dup-back would bind a dead endpoint.
-                        if let Some(entry) = self.fd_table.exec_walk_saved_entry(
+                        match self.fd_table.exec_walk_saved_entry(
                             source,
                             self.stdout_marker_names_process(source),
                             self.stderr_capture.is_none(),
-                        )? {
-                            if !entry.closed && (entry.read.is_some() || entry.write.is_some()) {
-                                self.fd_table.entries.insert(slot, entry.clone());
-                                inserted_saves.push((slot, entry));
-                                if !self.exec_walk_save_slots.contains(&slot) {
-                                    self.exec_walk_save_slots.push(slot);
+                        ) {
+                            Ok(Some(entry)) => {
+                                if !entry.closed && (entry.read.is_some() || entry.write.is_some())
+                                {
+                                    self.fd_table.entries.insert(slot, entry.clone());
+                                    inserted_saves.push((slot, entry));
+                                    if !self.exec_walk_save_slots.contains(&slot) {
+                                        self.exec_walk_save_slots.push(slot);
+                                    }
                                 }
+                            }
+                            Ok(None) => {}
+                            Err(_) => {
+                                let err_name = self.undo_save_error_target_name(redirect, &target);
+                                let mut stderr = Vec::new();
+                                writeln!(
+                                    &mut stderr,
+                                    "{}redirection error: cannot duplicate fd: Too many open files",
+                                    self.script_name_prefix()
+                                )?;
+                                writeln!(
+                                    &mut stderr,
+                                    "{}{err_name}: Too many open files",
+                                    self.error_prefix()
+                                )?;
+                                self.write_default_stderr(&stderr)?;
+                                self.exit_code = 1;
+                                if self.posix_special_redirect_failure_exits(cmd) {
+                                    return Err(ExecuteError::ExitCode(1));
+                                }
+                                return Ok(Some(1));
                             }
                         }
                     }
@@ -8320,6 +8404,13 @@ impl Executor {
     /// the sweep, `exec > >(tee log)` at the top of a script — the standard
     /// logging idiom — silently discarded the entire stream when the
     /// script simply ran off its end (rubash#1336).
+    ///
+    /// rubash#4296: this sweep runs on the exiting thread, so its
+    /// final closes must not run the bodies themselves — a body
+    /// that blocks (or never ends) would freeze the exit with no
+    /// bound (the niubash#1129 freeze). Final closes therefore use
+    /// the detached delivery (close_persistent_output_fd_at_exit);
+    /// mid-session closes keep the synchronous delivery.
     pub fn close_all_persistent_output_process_substitutions(&mut self) {
         let mut fds: Vec<u32> = self
             .fd_table
@@ -8336,12 +8427,13 @@ impl Executor {
             .collect();
         // Descending: within one substitution's dup group the final
         // close must be the lowest fd, so that when fds 1/2 belong to
-        // the group the deferred body runs from a close of that very fd
-        // and close_persistent_output_fd's stdio-marker fixup gives the
-        // body its stdout/stderr back (rubash#1336).
+        // the group the deferred body is delivered from a close of
+        // that very fd — synchronously its stdio-marker fixup gives
+        // the body its stdout/stderr back (rubash#1336); detached
+        // (rubash#4296) the child inherits the real stdio instead.
         fds.sort_unstable_by(|a, b| b.cmp(a));
         for fd in fds {
-            let _ = self.close_persistent_output_fd(fd);
+            let _ = self.close_persistent_output_fd_at_exit(fd);
         }
     }
 
@@ -8398,6 +8490,24 @@ impl Executor {
     pub(in crate::executor) fn close_persistent_output_fd(
         &mut self,
         fd: u32,
+    ) -> Result<(), ExecuteError> {
+        self.close_persistent_output_fd_delivering(fd, false)
+    }
+
+    /// rubash#4296: the shell-exit sweep's form of
+    /// close_persistent_output_fd — identical close, ledger, and
+    /// teardown, but at the final close the deferred body is handed
+    /// to a detached child process instead of running on this
+    /// thread, so the exit never waits for it (see
+    /// spawn_detached_procsub_body).
+    fn close_persistent_output_fd_at_exit(&mut self, fd: u32) -> Result<(), ExecuteError> {
+        self.close_persistent_output_fd_delivering(fd, true)
+    }
+
+    fn close_persistent_output_fd_delivering(
+        &mut self,
+        fd: u32,
+        detach_body: bool,
     ) -> Result<(), ExecuteError> {
         let coproc_pid = self
             .fd_table
@@ -8479,6 +8589,22 @@ impl Executor {
         }
         if let (Some(target), Some(source)) = (target, source) {
             let path = shell_path_to_windows(&target, &self.shell_state.env_vars);
+            // rubash#4296: the exit sweep's final close hands the
+            // deferred body to a detached child and returns at once —
+            // the exiting thread never waits for arbitrary user code.
+            // The placeholder reap stays here: it is bounded (the
+            // placeholder exited at open), and the body's own status
+            // is unobservable once detached, so no completed status
+            // is recorded for it. A failed hand-off falls through to
+            // the synchronous delivery below: losing the stream
+            // (#1336) is worse than a slow exit, and a spawn that
+            // cannot start is not a body that hangs.
+            if detach_body && self.spawn_detached_procsub_body(&path, &source) {
+                if let Some(pid) = pending_pid {
+                    self.reap_procsub_placeholder(pid, true);
+                }
+                return Ok(());
+            }
             let input = fs::read_to_string(&path).unwrap_or_default();
             // The deferred body runs as the substitution child GNU forked
             // at open time: its stdio is the shell's as of the fork. For
@@ -8521,6 +8647,61 @@ impl Executor {
             let _ = fs::remove_file(path);
         }
         Ok(())
+    }
+
+    /// rubash#4296: hand one deferred procsub body to a detached
+    /// re-exec of this binary (`--internal-procsub-body <carrier>
+    /// <body-file>`), returning whether the hand-off happened. The
+    /// child is wired with the carrier file as its stdin and the
+    /// inherited (real) stdout/stderr, runs the body as its one
+    /// command string, and removes the carrier and the body file
+    /// when done; this process drops the child handle without
+    /// waiting, so the body's lifetime is its own — GNU's reader
+    /// child is likewise independent of the shell's exit (subst.c
+    /// process_substitute). The body source travels in a sibling
+    /// scratch file rather than argv: command lines have tight
+    /// length limits (32K chars on Windows) and the source is
+    /// arbitrary user text. Only a hosting binary that opted in
+    /// (builtins::exec::enable_detached_procsub_finish — this
+    /// process IS the shell) may detach: a library host's re-exec
+    /// would land in the host application, not in an engine that
+    /// speaks the internal flag, so its sweep keeps the synchronous
+    /// delivery.
+    fn spawn_detached_procsub_body(&self, carrier: &std::path::Path, source: &str) -> bool {
+        if !crate::builtins::exec::detached_procsub_finish_enabled() {
+            return false;
+        }
+        let body_path = {
+            let mut text = carrier.as_os_str().to_os_string();
+            text.push(".finish-body");
+            std::path::PathBuf::from(text)
+        };
+        if fs::write(&body_path, source).is_err() {
+            return false;
+        }
+        let spawned = (|| -> Option<std::process::Child> {
+            let exe = std::env::current_exe().ok()?;
+            let carrier_file = fs::File::open(carrier).ok()?;
+            std::process::Command::new(exe)
+                .arg("--internal-procsub-body")
+                .arg(carrier)
+                .arg(&body_path)
+                .stdin(std::process::Stdio::from(carrier_file))
+                .stdout(std::process::Stdio::inherit())
+                .stderr(std::process::Stdio::inherit())
+                .spawn()
+                .ok()
+        })();
+        match spawned {
+            Some(child) => {
+                drop(child);
+                true
+            }
+            None => {
+                let _ = fs::remove_file(&body_path);
+                false
+            }
+        }
     }
 
     fn close_persistent_input_fd(&mut self, fd: u32) {
@@ -9159,6 +9340,31 @@ impl Executor {
         self.fd_walk_lowest_free(10, &occupied)
     }
 
+    /// The diagnostic name GNU's redirection_error (redir.c:149-158)
+    /// reports for the entry whose undo save failed: a dup names its
+    /// SOURCE fd (`3: Too many open files`), a close names fd 0, any
+    /// other entry names its expanded target. rubash#4043.
+    pub(in crate::executor) fn undo_save_error_target_name(
+        &self,
+        redirect: &Redirect,
+        target: &str,
+    ) -> String {
+        match redirect.kind {
+            crate::parser::RedirectKind::DuplicateInput
+            | crate::parser::RedirectKind::DuplicateOutput => {
+                if let Some((source_fd, _)) = redirect_target_fd_and_move(target) {
+                    source_fd.to_string()
+                } else {
+                    target.strip_prefix('&').unwrap_or(target).to_string()
+                }
+            }
+            crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput => {
+                "0".to_string()
+            }
+            _ => target.to_string(),
+        }
+    }
+
     /// rubash#2615: the undo-save slots GNU's do_redirections walk
     /// registers for ONE fixed (non-`{var}`) entry at its walk
     /// position, in registration order, each paired with the
@@ -9183,12 +9389,17 @@ impl Executor {
     /// only a close-undo (add_undo_close_redirect) and occupies
     /// nothing. `{var}` entries never reach here — a varassign's own
     /// undo is the varredir_close close record, never a save.
-    pub(in crate::executor) fn fd_walk_undo_save_slots(
+    ///
+    /// rubash#4043: returns `None` when GNU's add_undo_redirect
+    /// (redir.c:1303-1315) exhausts every candidate slot — the walk
+    /// then fails EMFILE (`redirection error: cannot duplicate fd: Too
+    /// many open files`) instead of silently dropping the save.
+    pub(in crate::executor) fn try_fd_walk_undo_save_slots(
         &self,
         walk: &FdWalkSpace,
         redirect: &Redirect,
         occupied_slots: &std::collections::HashSet<u32>,
-    ) -> Vec<(u32, u32)> {
+    ) -> Option<Vec<(u32, u32)>> {
         let effective_fd = redirect
             .fd
             .unwrap_or(if redirect.is_input_side() { 0 } else { 1 });
@@ -9196,19 +9407,39 @@ impl Executor {
             self.fd_walk_resolve(walk, effective_fd),
             FdWalkBinding::TableSlot(_) | FdWalkBinding::File(_)
         ) {
-            return Vec::new();
+            return Some(Vec::new());
         }
         let mut occupied = self.fd_walk_occupied_set(occupied_slots, walk);
         let mut saves: Vec<(u32, u32)> = Vec::new();
-        let mut claim = |base: u32, source: u32, occupied: &mut std::collections::HashSet<u32>| {
-            if let Some(slot) = self.fd_walk_lowest_free(base, occupied) {
-                occupied.insert(slot);
-                saves.push((slot, source));
-            }
-        };
+        let mut claim =
+            |base: u32, source: u32, occupied: &mut std::collections::HashSet<u32>| -> bool {
+                // GNU redir.c:1303-1315 add_undo_redirect:
+                // try fdbase+1 / SHELL_FD_BASE, then SHELL_FD_BASE (10), then 0.
+                let slot = self
+                    .fd_walk_lowest_free(base, occupied)
+                    .or_else(|| {
+                        (base > 10)
+                            .then(|| self.fd_walk_lowest_free(10, occupied))
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        (base > 0)
+                            .then(|| self.fd_walk_lowest_free(0, occupied))
+                            .flatten()
+                    });
+                if let Some(slot) = slot {
+                    occupied.insert(slot);
+                    saves.push((slot, source));
+                    true
+                } else {
+                    false
+                }
+            };
         match redirect.kind {
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput => {
-                claim(10, effective_fd, &mut occupied);
+                if !claim(10, effective_fd, &mut occupied) {
+                    return None;
+                }
             }
             crate::parser::RedirectKind::DuplicateInput
             | crate::parser::RedirectKind::DuplicateOutput => {
@@ -9216,10 +9447,12 @@ impl Executor {
                 if let Some((source_fd, move_source)) = redirect_target_fd_and_move(&target) {
                     if source_fd != effective_fd {
                         let base = if source_fd >= 10 { source_fd + 1 } else { 10 };
-                        claim(base, effective_fd, &mut occupied);
+                        if !claim(base, effective_fd, &mut occupied) {
+                            return None;
+                        }
                     }
-                    if move_source {
-                        claim(10, source_fd, &mut occupied);
+                    if move_source && !claim(10, source_fd, &mut occupied) {
+                        return None;
                     }
                 }
             }
@@ -9232,11 +9465,20 @@ impl Executor {
             | crate::parser::RedirectKind::HereString
             | crate::parser::RedirectKind::CombinedOutput
             | crate::parser::RedirectKind::CombinedAppend => {
-                claim(10, effective_fd, &mut occupied);
+                // GNU redir.c:950/1072 opens the target fd BEFORE
+                // add_undo_redirect (redir.c:983/1101), so if a slot is
+                // available for the open it is occupied when the save
+                // dup runs.
+                if let Some(open_slot) = self.fd_walk_lowest_free(0, &occupied) {
+                    occupied.insert(open_slot);
+                }
+                if !claim(10, effective_fd, &mut occupied) {
+                    return None;
+                }
             }
             crate::parser::RedirectKind::Unknown => {}
         }
-        saves
+        Some(saves)
     }
 
     /// rubash#3991: register one fixed entry's undo saves into the
@@ -9256,18 +9498,28 @@ impl Executor {
     /// (fd_walk_record_fixed_entry). Returns the claimed
     /// (slot, source) pairs so callers keeping an occupancy ledger
     /// can fold the slots in.
+    pub(in crate::executor) fn try_fd_walk_register_saves(
+        &self,
+        walk: &mut FdWalkSpace,
+        redirect: &Redirect,
+        occupied_slots: &std::collections::HashSet<u32>,
+    ) -> Option<Vec<(u32, u32)>> {
+        let saves = self.try_fd_walk_undo_save_slots(walk, redirect, occupied_slots)?;
+        for (slot, source) in &saves {
+            let binding = self.fd_walk_resolve(walk, *source);
+            walk.insert(*slot, binding);
+        }
+        Some(saves)
+    }
+
     pub(in crate::executor) fn fd_walk_register_saves(
         &self,
         walk: &mut FdWalkSpace,
         redirect: &Redirect,
         occupied_slots: &std::collections::HashSet<u32>,
     ) -> Vec<(u32, u32)> {
-        let saves = self.fd_walk_undo_save_slots(walk, redirect, occupied_slots);
-        for (slot, source) in &saves {
-            let binding = self.fd_walk_resolve(walk, *source);
-            walk.insert(*slot, binding);
-        }
-        saves
+        self.try_fd_walk_register_saves(walk, redirect, occupied_slots)
+            .unwrap_or_default()
     }
 
     /// rubash#3999: the descriptor space `cmd`'s own list evolves
@@ -9854,7 +10106,29 @@ impl Executor {
                     redirect_failed = true;
                     break;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // rubash#4304: an arithmetic verdict stops the walk
+                    // like the gate's rejection — but the gate never runs
+                    // now, so the disk-command undo it would have done
+                    // (command_dispatch.rs:252) must happen here, or
+                    // earlier binds leak into the parent
+                    // (`cat {v}>ok.txt {w}>$((8#8))` left v bound).
+                    // Builtins and functions keep their binds, as GNU does.
+                    if self
+                        .redirect_target_arith_error
+                        .borrow()
+                        .contains_key(&Self::redirect_target_memo_key(redirect))
+                    {
+                        let in_process = cmd.words.first().is_some_and(|word| {
+                            super::builtin_names::is_shell_builtin_name(word)
+                                || self.function_name_for_command_word(word).is_some()
+                        });
+                        if !in_process {
+                            self.undo_child_fd_var_redirects();
+                        }
+                    }
+                    return Err(error);
+                }
             }
         }
         // Any unpaired heredoc entry (a store with no `redirects` twin)
@@ -9935,6 +10209,30 @@ impl Executor {
                 fingerprint: FdVarApplySnapshot::fingerprint_of(cmd),
                 binds,
             });
+        }
+        // rubash#4310: a walk that failed on an open (the IoError arms
+        // above are the only setters of redirect_failed) leaves the
+        // command unexecuted — the applier's call site in
+        // execute_command returns Ok(()) without dispatch, so the
+        // dispatch-class undo (command_dispatch's rejected arm) never
+        // runs and the binds this walk already made leak into the
+        // parent (`cat {v}>ok.txt {w}>/missing` left v=10). GNU
+        // applies a disk command's redirects in the forked child
+        // (execute_cmd.c do_redirections after fork), so its binds
+        // die with the child; undo them here, in the walk, for disk
+        // commands only. In-process commands (builtins, functions,
+        // exec, and the `[[ ]]` prepare walk) apply in the shell's
+        // own process, where GNU's redir_varassign persists past a
+        // later redirect's failure (verified against GNU 5.3.20).
+        if redirect_failed {
+            let in_process = cmd.words.first().is_some_and(|word| {
+                is_shell_builtin_name(word)
+                    || word.as_str() == "[["
+                    || self.function_name_for_command_word(word).is_some()
+            });
+            if !in_process {
+                self.undo_child_fd_var_redirects();
+            }
         }
         Ok(redirect_failed)
     }
@@ -10610,6 +10908,23 @@ impl Executor {
             return Ok(false);
         };
         let target = self.expand_redirect_target(redirect);
+        // rubash#4300: an arithmetic error inside this word was already
+        // reported at expansion time; GNU redir.c stops the walk at
+        // the first error — never open the failed (empty) target and
+        // never report it a second time.
+        // rubash#4304: the walk stops here, raising the gate's verdict
+        // for the same error (ArithDiscard -> DISCARD, ArithFatal ->
+        // FORCE_EOF) — the old `Ok(true)` skip let the walk continue
+        // and bind later entries (`{w}>$((8#8)) {v}>ok.txt` bound v
+        // and created ok.txt where GNU binds nothing).
+        if let Some(verdict) = self.redirect_target_arithmetic_error(redirect) {
+            return match verdict {
+                super::redirection::RedirectRejection::ArithFatal => {
+                    Err(ExecuteError::ExitCode(self.expansion_fatal_status()))
+                }
+                _ => Err(ExecuteError::ExpansionFailure(1)),
+            };
+        }
         let is_close = matches!(
             redirect.kind,
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput
@@ -11252,6 +11567,26 @@ impl Executor {
     }
 
     fn open_files_limit_raw(&self) -> Option<u32> {
+        // rubash#4325: within one preopened generation (one command
+        // dispatch) the raw limit cannot move — its only writer is
+        // the `ulimit` builtin, which is itself a command whose
+        // dispatch advances the generation — so the first read of a
+        // command serves every consultation of that command. The
+        // fault-injection clamp in open_files_limit still runs per
+        // consultation, on the snapshot, exactly as on a fresh read.
+        let generation = self.preopened_generation.get();
+        if let Some((stamped, limit)) = self.open_files_limit_snapshot.get() {
+            if stamped == generation {
+                return limit;
+            }
+        }
+        let limit = self.open_files_limit_uncached();
+        self.open_files_limit_snapshot
+            .set(Some((generation, limit)));
+        limit
+    }
+
+    fn open_files_limit_uncached(&self) -> Option<u32> {
         const UNLIMITED: u64 = u64::MAX;
         #[cfg(unix)]
         {

@@ -496,6 +496,187 @@ pub(in crate::executor) fn redirect_target_span_is_recorded(redirect: &Redirect)
         .any(|substitution| substitution.target == redirect.target)
 }
 
+/// Whether an all-zero option argument names the unlimited / fd-0
+/// form (GNU mapfile.def: `-n 0` reads every line; `-u 0` names
+/// fd 0 itself — see mapfile_input_for_command).
+fn mapfile_zero_argument(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte == b'0')
+}
+
+fn assignment_shaped_word(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && !name.as_bytes()[0].is_ascii_digit()
+        && name
+            .bytes()
+            .all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+}
+
+/// Whether `words` invoke the mapfile/readarray builtin in a form
+/// that drains fd 0 to EOF: no `-n` bound (other than the unlimited
+/// `-n 0`), no `-C` callback (whose early return can stop the read
+/// before EOF), no `-u` naming a descriptor other than fd 0, and no
+/// function shadowing the builtin name. GNU mapfile.def's zgetline
+/// loop reads until EOF for exactly these forms, so their fd-0 serve
+/// through the text channel (stdin_string_for_command) consumes the
+/// whole stream by construction — the property the redirect_in
+/// materialization arm relies on when it prefers the collected
+/// substitution form for them. The option walk mirrors bash's
+/// internal_getopt: option parsing stops at the first non-option
+/// word (the array operand), and an option argument is the rest of
+/// its cluster or the next word. Anything unrecognized declines, so
+/// the preference can only ever fire on a plainly draining form.
+fn mapfile_drain_redirect_form(
+    words: &[String],
+    functions: &std::collections::HashMap<String, FunctionBody>,
+) -> bool {
+    let mut index = 0;
+    while index < words.len() && assignment_shaped_word(&words[index]) {
+        index += 1;
+    }
+    let Some(command_word) = words.get(index) else {
+        return false;
+    };
+    let args_start = match command_word.as_str() {
+        "mapfile" | "readarray" => {
+            if functions.contains_key(command_word) {
+                return false;
+            }
+            index + 1
+        }
+        // `builtin` / `command` suppress function lookup, so the
+        // builtin runs under its own name.
+        "builtin" | "command" => match words.get(index + 1).map(String::as_str) {
+            Some("mapfile" | "readarray") => index + 2,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let args = &words[args_start..];
+    let mut i = 0;
+    while i < args.len() {
+        let word = &args[i];
+        if word == "--" {
+            return true;
+        }
+        let Some(cluster) = word.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
+            // The array operand: option parsing stops here.
+            return true;
+        };
+        let chars: Vec<char> = cluster.chars().collect();
+        let mut j = 0;
+        let mut advance = 1;
+        let mut cluster_done = false;
+        while j < chars.len() && !cluster_done {
+            match chars[j] {
+                't' => j += 1,
+                'd' | 'O' | 's' => {
+                    if j + 1 == chars.len() {
+                        advance = 2;
+                    }
+                    cluster_done = true;
+                }
+                'n' | 'u' => {
+                    let value = if j + 1 < chars.len() {
+                        Some(chars[j + 1..].iter().collect::<String>())
+                    } else {
+                        args.get(i + 1).cloned()
+                    };
+                    match value {
+                        Some(value) if mapfile_zero_argument(&value) => {
+                            if j + 1 == chars.len() {
+                                advance = 2;
+                            }
+                            cluster_done = true;
+                        }
+                        _ => return false,
+                    }
+                }
+                // -C: the callback may stop the read before EOF.
+                // -c only tunes that callback; decline with it.
+                'C' | 'c' => return false,
+                _ => return false,
+            }
+        }
+        i += advance;
+    }
+    true
+}
+
+#[cfg(test)]
+mod mapfile_drain_redirect_form_tests {
+    use super::mapfile_drain_redirect_form;
+    use std::collections::HashMap;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn drain(list: &[&str]) -> bool {
+        mapfile_drain_redirect_form(&words(list), &HashMap::new())
+    }
+
+    #[test]
+    fn plain_and_option_forms_drain() {
+        assert!(drain(&["mapfile"]));
+        assert!(drain(&["mapfile", "arr"]));
+        assert!(drain(&["mapfile", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-t"]));
+        assert!(drain(&["readarray", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-d", "x", "arr"]));
+        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
+        assert!(drain(&["mapfile", "--", "arr"]));
+        // The `-n` here is -d's delimiter argument, not a bound.
+        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
+        assert!(drain(&["x=1", "mapfile", "arr"]));
+        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
+        assert!(drain(&["command", "mapfile", "arr"]));
+    }
+
+    #[test]
+    fn zero_bound_and_fd0_forms_drain() {
+        assert!(drain(&["mapfile", "-n", "0", "arr"]));
+        assert!(drain(&["mapfile", "-n0", "arr"]));
+        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u0", "arr"]));
+    }
+
+    #[test]
+    fn bounded_and_foreign_forms_decline() {
+        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-n1", "arr"]));
+        assert!(!drain(&["mapfile", "-n"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
+        assert!(!drain(&["mapfile", "-x", "arr"]));
+        assert!(!drain(&["cat"]));
+        assert!(!drain(&["read", "x"]));
+        assert!(!drain(&["builtin", "cat"]));
+        assert!(!drain(&["x=1"]));
+        assert!(!drain(&[]));
+    }
+
+    #[test]
+    fn function_shadow_declines() {
+        let mut functions = HashMap::new();
+        functions.insert(
+            "mapfile".to_string(),
+            std::rc::Rc::new(crate::parser::Ast {
+                commands: Vec::new(),
+            }),
+        );
+        assert!(!mapfile_drain_redirect_form(
+            &words(&["mapfile", "arr"]),
+            &functions
+        ));
+    }
+}
+
 fn dynamic_fd_word(word: &str) -> Option<&str> {
     let name = word.strip_prefix('{')?.strip_suffix('}')?;
     (!name.is_empty()
@@ -1613,6 +1794,8 @@ impl Executor {
                     && kinds.contains(&entry.kind)
             })
         };
+        let redirect_in_words_drain =
+            mapfile_drain_redirect_form(&rewritten.words, &self.shell_state.functions);
         if let Some(redirect) = &mut rewritten.redirect_in {
             if let Some(source) = redirect
                 .target
@@ -1662,11 +1845,31 @@ impl Executor {
                         true,
                     )
                 });
-                if let Some(streamed) = self.process_substitution_child_fd_word_with_plan(
-                    source,
-                    cmd_line,
-                    spawn_plan.as_ref(),
-                ) {
+                // A mapfile/readarray invocation in a form that
+                // drains fd 0 to EOF (mapfile_drain_redirect_form)
+                // is served through the text channel, which slurps
+                // the whole stream by construction — streaming buys
+                // it nothing, and the spawned producer's startup is
+                // a fixed per-invocation toll every such read paid
+                // (the shellbench mapfile family's flat ~4.3 ms/op
+                // sat in that startup, not in the serve).
+                // Materialize those bodies collected, in-process,
+                // exactly as the spawn-failure fallback below
+                // already does; bounded readers (external commands,
+                // `read`, `-n`/`-C` forms) keep the streamed
+                // producer, whose early-exit consumers a collected
+                // body would starve.
+                let prefer_collected = redirect.fd.unwrap_or(0) == 0 && redirect_in_words_drain;
+                let streamed = if prefer_collected {
+                    None
+                } else {
+                    self.process_substitution_child_fd_word_with_plan(
+                        source,
+                        cmd_line,
+                        spawn_plan.as_ref(),
+                    )
+                };
+                if let Some(streamed) = streamed {
                     let old_target = redirect.target.clone();
                     redirect.target = streamed;
                     // rubash#2235: record the served position and the
@@ -2679,7 +2882,7 @@ impl Executor {
             return None;
         }
         let stream = crate::executor::shell_options::active_capture_stream()?;
-        let handle = crate::fd::duplicate_handle_inheritable(stream).ok()?;
+        let handle = crate::fd::duplicate_handle_cloexec(stream).ok()?;
         Some(Rc::new(crate::executor::fd_table::FileFd {
             handle,
             closed: std::cell::Cell::new(false),
@@ -2711,17 +2914,18 @@ impl Executor {
                 // The synthesized FileFd owns its handle (FileFd's
                 // Drop closes it) — wrap a DUPLICATE, never the raw
                 // standard handle itself: dropping the verdict must
-                // not close the shell's own stdin.
-                crate::fd::duplicate_handle_inheritable(handle)
-                    .ok()
-                    .map(|dup| {
-                        Rc::new(crate::executor::fd_table::FileFd {
-                            handle: dup,
-                            closed: std::cell::Cell::new(false),
-                            adopted: false,
-                            path: PathBuf::from(label),
-                        })
+                // not close the shell's own stdin. Keep FD_CLOEXEC
+                // set (duplicate_handle_cloexec, rubash#4252) so the
+                // staging copy never leaks across exec; child wiring
+                // re-duplicates it explicitly as inheritable/stdio.
+                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                    Rc::new(crate::executor::fd_table::FileFd {
+                        handle: dup,
+                        closed: std::cell::Cell::new(false),
+                        adopted: false,
+                        path: PathBuf::from(label),
                     })
+                })
             }),
             _ => None,
         };
@@ -2753,16 +2957,14 @@ impl Executor {
                 FdWriteEndpoint::Stdout
                     .standard_backing()
                     .and_then(|(handle, label)| {
-                        crate::fd::duplicate_handle_inheritable(handle)
-                            .ok()
-                            .map(|dup| {
-                                Rc::new(crate::executor::fd_table::FileFd {
-                                    handle: dup,
-                                    closed: std::cell::Cell::new(false),
-                                    adopted: false,
-                                    path: PathBuf::from(label),
-                                })
+                        crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                            Rc::new(crate::executor::fd_table::FileFd {
+                                handle: dup,
+                                closed: std::cell::Cell::new(false),
+                                adopted: false,
+                                path: PathBuf::from(label),
                             })
+                        })
                     })
             }
             // rubash#2212: same standard backing on the write side —
@@ -2773,16 +2975,16 @@ impl Executor {
                 // Duplicate before wrapping (see the read arm):
                 // FileFd's Drop closes its handle, and the raw
                 // standard handle is the shell's own stdout/stderr.
-                crate::fd::duplicate_handle_inheritable(handle)
-                    .ok()
-                    .map(|dup| {
-                        Rc::new(crate::executor::fd_table::FileFd {
-                            handle: dup,
-                            closed: std::cell::Cell::new(false),
-                            adopted: false,
-                            path: PathBuf::from(label),
-                        })
+                // Keep FD_CLOEXEC set (rubash#4252) so staging
+                // duplicates never leak onto fd >= 10 in children.
+                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
+                    Rc::new(crate::executor::fd_table::FileFd {
+                        handle: dup,
+                        closed: std::cell::Cell::new(false),
+                        adopted: false,
+                        path: PathBuf::from(label),
                     })
+                })
             }),
             _ => None,
         };
@@ -2809,15 +3011,14 @@ impl Executor {
             None | Some(ProcsubSpawnFd::Inherit) => Stdio::inherit(),
             Some(ProcsubSpawnFd::File { read, write }) => {
                 let file = write.as_ref().or(read.as_ref());
-                match file
-                    .and_then(|file| crate::fd::duplicate_handle_inheritable(file.handle).ok())
+                match file.and_then(|file| crate::fd::duplicate_handle_for_stdio(file.handle).ok())
                 {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
             }
             Some(ProcsubSpawnFd::TruncatedFile(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => {
                         let mut file = crate::fd::handle_to_file(handle);
                         // See the variant: continue where the
@@ -2843,7 +3044,7 @@ impl Executor {
             // live capture scope rides the scope's pipe write end
             // directly as its stdio.
             Some(ProcsubSpawnFd::CaptureWrite(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
@@ -2851,7 +3052,7 @@ impl Executor {
             // rubash#3149: same delivery as CaptureWrite — the
             // disposition already names the stage pipe's write end.
             Some(ProcsubSpawnFd::StreamWrite(file)) => {
-                match crate::fd::duplicate_handle_inheritable(file.handle).ok() {
+                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
                     Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
                     None => Stdio::inherit(),
                 }
@@ -4600,7 +4801,7 @@ impl Executor {
     /// and the image-replacement paths (the nofork tail exec and the
     /// `exec` builtin), where the process image is about to be
     /// replaced and a still-pending feed would die with it.
-    pub(in crate::executor) fn drain_procsub_feeds(&mut self) {
+    pub(crate) fn drain_procsub_feeds(&mut self) {
         for handle in std::mem::take(&mut self.procsub_feed_handles) {
             let _ = handle.join();
         }

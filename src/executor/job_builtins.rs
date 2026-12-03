@@ -1937,7 +1937,7 @@ impl Executor {
                 // (print_fg_signal_notice_now / the at_line reports);
                 // this formatter only renders the swapped-in line.
                 out.push_str(&self.diagnostic_prefix());
-                out.push_str(&format!("{pid:>5} {description}"));
+                out.push_str(&format!("{pid} {description}"));
                 out.push_str(&" ".repeat(padding));
                 out.push_str(&command);
                 out.push('\n');
@@ -3061,7 +3061,7 @@ impl Executor {
             if (0..pids.len()).all(|i| statuses[i].is_some() || stopped[i].is_some()) {
                 break None;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            crate::fd::sleep_wait_slice(std::time::Duration::from_millis(10));
         };
         if let Some(error) = poll_error {
             for (member, child) in handles {
@@ -5627,6 +5627,9 @@ impl Executor {
                     }
                     let word = parsed.word().to_string();
                     let mut resolved = crate::builtins::complete::CompgenDynamic::default();
+                    // niubash#1147: the globpat face enumerates the
+                    // shell's own fd directory from the live table.
+                    resolved.open_fds = self.open_fds();
                     // rubash#1799: -A variable lists PIPESTATUS only
                     // while its cell exists as a visible variable —
                     // materialized by a completed pipeline (LiveArray)
@@ -5971,6 +5974,8 @@ impl Executor {
         *self.shell_state.pcomp_curcmd.borrow_mut() = Some(cmd_name.clone());
         // rubash#1799: same PIPESTATUS cell rule as the compgen arm.
         dynamic.pipestatus = self.pipestatus_listing();
+        // niubash#1147: same fd feed as the compgen arm.
+        dynamic.open_fds = self.open_fds();
         if let Some(funcname) = spec.funcname.as_deref() {
             dynamic.function_candidates = self.run_completion_function_live(
                 funcname,

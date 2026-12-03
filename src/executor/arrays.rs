@@ -290,27 +290,16 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
 /// respecting UTF-8 character boundaries, and re-encodes the result.
 fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
     use crate::executor::substitution_metadata::{
-        decode_raw_byte_markers, decode_raw_byte_markers_with_glue, RAW_BYTE_MARKER_ESCAPE,
+        decode_raw_byte_markers, decode_split_value_with_protocol,
+        encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
     let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
 
-    // Decode both sides to raw bytes. The value decode keeps glue
-    // provenance (decode_raw_byte_markers_with_glue): a 0x1C byte that
-    // arrived as a marker pair's payload is user DATA, and only a bare
-    // transport '\u{1c}' char is the IFS_GLUE protocol marker — decoding
-    // first and treating every decoded 0x1C as glue dropped the data
-    // byte out of git-completion candidates (rubash#3004). With no pair
-    // in the value there is nothing to conflate: every raw 0x1C byte is
-    // a bare marker char by construction.
-    let (value_bytes, value_glue) = if value.contains(sentinel) {
-        decode_raw_byte_markers_with_glue(value.as_bytes())
-    } else {
-        (
-            value.as_bytes().to_vec(),
-            value.as_bytes().iter().map(|byte| *byte == 0x1c).collect(),
-        )
-    };
+    // Decode both sides to raw bytes while keeping bare-protocol provenance
+    // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
+    // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
+    let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
     let ifs_bytes = if ifs.contains(sentinel) {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
@@ -323,22 +312,32 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
     let ifs_is_whitespace =
         |bytes: &[u8]| bytes.len() == 1 && matches!(bytes[0], b' ' | b'\t' | b'\n');
 
-    let mut fields: Vec<Vec<u8>> = Vec::new();
+    let mut fields: Vec<(Vec<u8>, Vec<SplitByteOrigin>)> = Vec::new();
     let mut current_bytes: Vec<u8> = Vec::new();
+    let mut current_origins: Vec<SplitByteOrigin> = Vec::new();
     let mut index = 0;
 
     while index < value_bytes.len() {
         // IFS_GLUE protection marker: next byte is literal data, not a
         // separator. Only a byte the transport carried as a BARE marker
-        // char is protocol (value_glue); a pair-payload 0x1C is user
-        // data and falls through to the ordinary IFS/data handling
-        // below (rubash#3004).
-        if value_bytes[index] == 0x1c && value_glue[index] {
+        // char is protocol (`Glue`); a pair-payload 0x1C is `Data` and
+        // falls through to the ordinary IFS/data handling below (rubash#3004).
+        if value_origins[index] == SplitByteOrigin::Glue {
             index += 1;
             if index < value_bytes.len() {
                 current_bytes.push(value_bytes[index]);
+                current_origins.push(SplitByteOrigin::Data);
                 index += 1;
             }
+            continue;
+        }
+        // Live protocol carrier (e.g. bare CTLESC \x11 from quoted glob
+        // protection): never an IFS separator, and keeps BareCarrier origin
+        // so re-encoding emits it bare for downstream glob/dequote (rubash#4276).
+        if value_origins[index] == SplitByteOrigin::BareCarrier {
+            current_bytes.push(value_bytes[index]);
+            current_origins.push(SplitByteOrigin::BareCarrier);
+            index += 1;
             continue;
         }
 
@@ -354,7 +353,10 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         if let Some(matched) = matched_ifs {
             if ifs_is_whitespace(matched) {
                 // Whitespace IFS: skip consecutive whitespace IFS chars.
-                fields.push(std::mem::take(&mut current_bytes));
+                fields.push((
+                    std::mem::take(&mut current_bytes),
+                    std::mem::take(&mut current_origins),
+                ));
                 index += char_len;
                 while index < value_bytes.len() {
                     let cl = utf8_char_len(&value_bytes[index..]);
@@ -371,7 +373,10 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
                 continue;
             } else {
                 // Non-whitespace IFS: every separator produces a field.
-                fields.push(std::mem::take(&mut current_bytes));
+                fields.push((
+                    std::mem::take(&mut current_bytes),
+                    std::mem::take(&mut current_origins),
+                ));
                 index += char_len;
                 continue;
             }
@@ -379,33 +384,20 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
 
         // Not a separator: add this character to the current field.
         current_bytes.extend_from_slice(char_bytes);
+        current_origins.extend_from_slice(&value_origins[index..index + char_len]);
         index += char_len;
     }
 
-    fields.push(std::mem::take(&mut current_bytes));
+    fields.push((current_bytes, current_origins));
 
     // Drop trailing empty field from a trailing non-whitespace separator.
-    if fields.last().is_some_and(|f| f.is_empty()) && fields.len() > 1 {
+    if fields.last().is_some_and(|(f, _)| f.is_empty()) && fields.len() > 1 {
         fields.pop();
     }
 
-    // Re-encode byte fields back to transport text with the canonical
-    // storage encoder (substitution_metadata::bytes_to_shell_text): every
-    // carrier byte (0x0c/0x11/0x13 and the 0x14..=0x1f block) is pair-tagged
-    // again and marker-zone chars are E400-escaped, exactly as at storage
-    // entry. The provenance the decode above preserved is the field's
-    // only claim that a 0x1C byte is data rather than the IFS_GLUE
-    // protocol char (and a 0x1F byte data rather than DATA_DOLLAR): a
-    // re-encode that emits those bytes as bare chars hands every
-    // char-domain consumer downstream — word materialization, the
-    // for/set binding finalizers — a field whose data bytes read as
-    // protocol, so the byte was eaten as glue or folded to '$' in
-    // command-word position (rubash#3103; the array-assignment consumers
-    // #3004 verified never re-enter those char-domain passes, so the
-    // loss stayed invisible there).
     fields
         .into_iter()
-        .map(|bytes| crate::executor::substitution_metadata::bytes_to_shell_text(&bytes))
+        .map(|(bytes, origins)| encode_split_field_with_protocol(&bytes, &origins))
         .collect()
 }
 
@@ -426,19 +418,13 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
 /// by char-domain consumers downstream.
 fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
     use crate::executor::substitution_metadata::{
-        decode_raw_byte_markers, decode_raw_byte_markers_with_glue, RAW_BYTE_MARKER_ESCAPE,
+        decode_raw_byte_markers, decode_split_value_with_protocol,
+        encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
     let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
 
-    let (value_bytes, value_glue) = if value.contains(sentinel) {
-        decode_raw_byte_markers_with_glue(value.as_bytes())
-    } else {
-        (
-            value.as_bytes().to_vec(),
-            value.as_bytes().iter().map(|byte| *byte == 0x1c).collect(),
-        )
-    };
+    let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
     let ifs_bytes = if ifs.contains(sentinel) {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
@@ -453,19 +439,26 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
     let ifs_has_ws = ifs_bytes.iter().any(|byte| is_ws_byte(*byte));
     let ifs_all_ws = !ifs_bytes.is_empty() && ifs_bytes.iter().all(|byte| is_ws_byte(*byte));
 
-    let mut fields: Vec<Vec<u8>> = Vec::new();
+    let mut fields: Vec<(Vec<u8>, Vec<SplitByteOrigin>)> = Vec::new();
     let mut current: Vec<u8> = Vec::new();
+    let mut current_origins: Vec<SplitByteOrigin> = Vec::new();
     let mut index = 0;
-    // Consume a glue marker at `index`: the following byte is data.
-    // Returns true when a marker was consumed.
-    macro_rules! take_glue {
+    // Consume a glue marker (`Glue`) or live protocol carrier (`BareCarrier`)
+    // at `index`: neither is ever an IFS separator.
+    macro_rules! take_protocol {
         () => {
-            if value_bytes[index] == 0x1c && value_glue[index] {
+            if value_origins[index] == SplitByteOrigin::Glue {
                 index += 1;
                 if index < value_bytes.len() {
                     current.push(value_bytes[index]);
+                    current_origins.push(SplitByteOrigin::Data);
                     index += 1;
                 }
+                true
+            } else if value_origins[index] == SplitByteOrigin::BareCarrier {
+                current.push(value_bytes[index]);
+                current_origins.push(SplitByteOrigin::BareCarrier);
+                index += 1;
                 true
             } else {
                 false
@@ -475,54 +468,68 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
 
     if ifs_all_ws {
         while index < value_bytes.len() {
-            if take_glue!() {
+            if take_protocol!() {
                 continue;
             }
             let byte = value_bytes[index];
             if ifs_set[byte as usize] {
                 if !current.is_empty() {
-                    fields.push(std::mem::take(&mut current));
+                    fields.push((
+                        std::mem::take(&mut current),
+                        std::mem::take(&mut current_origins),
+                    ));
                 }
             } else {
                 current.push(byte);
+                current_origins.push(SplitByteOrigin::Data);
             }
             index += 1;
         }
         if !current.is_empty() {
-            fields.push(current);
+            fields.push((current, current_origins));
         }
     } else if ifs_has_ws {
         while index < value_bytes.len() {
-            if take_glue!() {
+            if take_protocol!() {
                 continue;
             }
             let byte = value_bytes[index];
             if !ifs_set[byte as usize] {
                 current.push(byte);
+                current_origins.push(SplitByteOrigin::Data);
                 index += 1;
                 continue;
             }
             if is_ws_byte(byte) {
                 while index < value_bytes.len()
+                    && value_origins[index] == SplitByteOrigin::Data
                     && ifs_set[value_bytes[index] as usize]
                     && is_ws_byte(value_bytes[index])
                 {
                     index += 1;
                 }
                 if index < value_bytes.len()
+                    && value_origins[index] == SplitByteOrigin::Data
                     && !is_ws_byte(value_bytes[index])
                     && ifs_set[value_bytes[index] as usize]
                 {
                     continue;
                 }
                 if !current.is_empty() {
-                    fields.push(std::mem::take(&mut current));
+                    fields.push((
+                        std::mem::take(&mut current),
+                        std::mem::take(&mut current_origins),
+                    ));
                 }
                 continue;
             }
-            fields.push(std::mem::take(&mut current));
+            fields.push((
+                std::mem::take(&mut current),
+                std::mem::take(&mut current_origins),
+            ));
             index += 1;
             while index < value_bytes.len()
+                && value_origins[index] == SplitByteOrigin::Data
                 && ifs_set[value_bytes[index] as usize]
                 && is_ws_byte(value_bytes[index])
             {
@@ -530,31 +537,35 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
             }
         }
         if !current.is_empty() {
-            fields.push(current);
+            fields.push((current, current_origins));
         }
     } else {
         while index < value_bytes.len() {
-            if take_glue!() {
+            if take_protocol!() {
                 continue;
             }
             let byte = value_bytes[index];
             if ifs_set[byte as usize] {
-                fields.push(std::mem::take(&mut current));
+                fields.push((
+                    std::mem::take(&mut current),
+                    std::mem::take(&mut current_origins),
+                ));
                 index += 1;
                 continue;
             }
             current.push(byte);
+            current_origins.push(SplitByteOrigin::Data);
             index += 1;
         }
-        fields.push(current);
-        if fields.last().is_some_and(|field| field.is_empty()) && fields.len() > 1 {
+        fields.push((current, current_origins));
+        if fields.last().is_some_and(|(field, _)| field.is_empty()) && fields.len() > 1 {
             fields.pop();
         }
     }
 
     fields
         .into_iter()
-        .map(|bytes| crate::executor::substitution_metadata::bytes_to_shell_text(&bytes))
+        .map(|(bytes, origins)| encode_split_field_with_protocol(&bytes, &origins))
         .collect()
 }
 
@@ -870,7 +881,7 @@ pub(super) fn pathname_expand_array_token(
     env_vars: &HashMap<String, String>,
     cwd: &std::path::Path,
 ) -> crate::executor::glob::PathnameExpansion {
-    crate::executor::glob::pathname_expand_word(token, env_vars, cwd)
+    crate::executor::glob::pathname_expand_word(token, env_vars, cwd, &[])
 }
 
 /// GNU arrayfunc.c quote_array_assignment_chars (arrayfunc.c:1107+) marks
@@ -1246,7 +1257,7 @@ pub(super) fn append_array_value(
             } else {
                 crate::executor::glob::compound_element_glob_pattern(&token)
             };
-            match crate::executor::glob::pathname_expand_word(&glob_word, env_vars, cwd) {
+            match crate::executor::glob::pathname_expand_word(&glob_word, env_vars, cwd, &[]) {
                 crate::executor::glob::PathnameExpansion::Matches(matches) => {
                     for value in matches {
                         entries.insert(next_index, value);

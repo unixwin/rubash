@@ -2612,9 +2612,18 @@ impl Executor {
                 }
                 break Err(err);
             }
+            // rubash#4332: block in waitpid (WUNTRACED) instead of
+            // polling it — the kernel wakes the wait at the child's
+            // exit or stop, and a handled delivery interrupts it.
+            // The forward drain runs before each block, so a SIGINT
+            // recorded during the spawn is forwarded first, and one
+            // recorded mid-wait is forwarded on the EINTR wake.
+            if sigint_guard.is_armed() && !forwarded && fg_forward_drain(&sigint_guard) {
+                forward_sigint_to_fg_child(pid as i32);
+                forwarded = true;
+            }
             let mut raw: libc::c_int = 0;
-            let waited =
-                unsafe { libc::waitpid(pid as i32, &mut raw, libc::WUNTRACED | libc::WNOHANG) };
+            let waited = unsafe { libc::waitpid(pid as i32, &mut raw, libc::WUNTRACED) };
             if waited == pid as i32 {
                 if libc::WIFSTOPPED(raw) {
                     break Ok(FgWaitOutcome::Stopped(libc::WSTOPSIG(raw)));
@@ -2639,11 +2648,6 @@ impl Executor {
                     _ => break Err(error),
                 }
             }
-            if sigint_guard.is_armed() && !forwarded && fg_forward_drain(&sigint_guard) {
-                forward_sigint_to_fg_child(pid as i32);
-                forwarded = true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait — exit, signal death, stop, or error.
@@ -3155,6 +3159,50 @@ impl Executor {
     /// so the verdict falls back to the plain refresh — resolvability
     /// with adoption, the pre-#3275 behaviour for that case.
     pub(in crate::executor) fn session_cwd_path_resolves(&self, cwd: &std::path::Path) -> bool {
+        #[cfg(unix)]
+        {
+            // rubash#4325: per-command memo (see the field doc on
+            // Executor::cwd_anchor_verdict_memo). The key is the cwd
+            // path plus the anchor's Arc identity plus the preopened
+            // generation: a `cd` moves the path, an anchor
+            // replacement moves the identity, and the next command
+            // moves the generation, so a stale verdict can never be
+            // served to a command it does not belong to.
+            let generation = self.preopened_generation.get();
+            let anchor_identity = {
+                let anchor = self.shell_state.cwd_anchor.borrow();
+                anchor
+                    .as_ref()
+                    .map_or(0, |anchor| std::sync::Arc::as_ptr(&anchor.dir) as usize)
+            };
+            if let Some((memo_cwd, memo_anchor, memo_generation, verdict)) =
+                &*self.cwd_anchor_verdict_memo.borrow()
+            {
+                if *memo_generation == generation
+                    && *memo_anchor == anchor_identity
+                    && memo_cwd == cwd
+                {
+                    return *verdict;
+                }
+            }
+            let verdict = self.session_cwd_path_resolves_uncached(cwd);
+            let anchor_identity = {
+                let anchor = self.shell_state.cwd_anchor.borrow();
+                anchor
+                    .as_ref()
+                    .map_or(0, |anchor| std::sync::Arc::as_ptr(&anchor.dir) as usize)
+            };
+            *self.cwd_anchor_verdict_memo.borrow_mut() =
+                Some((cwd.to_path_buf(), anchor_identity, generation, verdict));
+            verdict
+        }
+        #[cfg(not(unix))]
+        {
+            self.session_cwd_path_resolves_uncached(cwd)
+        }
+    }
+
+    fn session_cwd_path_resolves_uncached(&self, cwd: &std::path::Path) -> bool {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -6488,9 +6536,13 @@ pub(in crate::executor) fn fg_forward_drain(sigint_guard: &ForegroundWaitSigintG
 /// instead of dying (the handler cannot run the EXIT trap from signal
 /// context), so the engine must drain the mailbox between slices
 /// (observe_signals_while_blocked); a plain blocking waitpid never
-/// observes it, which is the 2.4s-vs-0.05s gap in the issue. Unix has
-/// no slice primitive (fd::wait_child_slice blocks), so this loop
-/// polls try_wait — the same shape wait_fg_child_sliced below uses.
+/// observes it, which is the 2.4s-vs-0.05s gap in the issue.
+/// rubash#4332: the blocking wait that hid the record was std's
+/// `Child::wait`, which retries EINTR internally; this loop blocks
+/// in fd::waitpid_blocking, a RAW waitpid — the kernel wakes it at
+/// the child's exit (no 10 ms slice tax after the exit) and a
+/// handled delivery interrupts it, so the observe below still runs
+/// mid-wait, at delivery time rather than slice time.
 /// On an untrapped terminating delivery observe records the
 /// termsig-death mark and unwinds ExitCode(128+sig); the child is
 /// killed and reaped first so the shell's prompt death is observable
@@ -6510,7 +6562,6 @@ pub(crate) fn wait_fg_child_draining(
     executor: &mut Executor,
     child: &mut std::process::Child,
 ) -> Result<std::process::ExitStatus, ExecuteError> {
-    const SLICE: std::time::Duration = std::time::Duration::from_millis(10);
     loop {
         if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
             if err.kind() == std::io::ErrorKind::Interrupted {
@@ -6527,7 +6578,11 @@ pub(crate) fn wait_fg_child_draining(
             super::read_helpers::note_reaped_child_cpu(child);
             return Err(error);
         }
-        std::thread::sleep(SLICE);
+        match crate::fd::waitpid_blocking(child.id()) {
+            Ok(status) => return Ok(status),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ExecuteError::IoError(error)),
+        }
     }
 }
 
@@ -6576,8 +6631,7 @@ fn wait_fg_child_recording(
     child: &mut std::process::Child,
     sigint_received: &mut bool,
 ) -> Result<std::process::ExitStatus, ExecuteError> {
-    const SLICE: std::time::Duration = std::time::Duration::from_millis(10);
-    loop {
+    let status = loop {
         if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
             if err.kind() == std::io::ErrorKind::Interrupted {
                 continue;
@@ -6585,23 +6639,7 @@ fn wait_fg_child_recording(
             return Err(ExecuteError::IoError(err));
         }
         if let Some(status) = child.try_wait().map_err(ExecuteError::IoError)? {
-            // The handler is still installed for one more instant —
-            // give a just-landed SIGINT its recorded verdict before
-            // the guard's Drop restores the steady disposition.
-            let pending = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
-            if !pending.is_empty() {
-                let mut rest = Vec::with_capacity(pending.len());
-                for signal in pending {
-                    if signal == libc::SIGINT {
-                        *sigint_received = true;
-                    } else {
-                        rest.push(signal);
-                    }
-                }
-                crate::builtins::kill::requeue_pending_signals(rest);
-            }
-            return Ok(status);
+            break status;
         }
         if let Err(error) = executor.observe_signals_while_blocked_recording_sigint(sigint_received)
         {
@@ -6610,8 +6648,33 @@ fn wait_fg_child_recording(
             super::read_helpers::note_reaped_child_cpu(child);
             return Err(error);
         }
-        std::thread::sleep(SLICE);
+        // rubash#4332: block in a raw waitpid (see
+        // wait_fg_child_draining); a handled delivery interrupts
+        // the block and the loop's observe records it, as the
+        // slice cadence did.
+        match crate::fd::waitpid_blocking(child.id()) {
+            Ok(status) => break status,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ExecuteError::IoError(error)),
+        }
+    };
+    // The handler is still installed for one more instant —
+    // give a just-landed SIGINT its recorded verdict before
+    // the guard's Drop restores the steady disposition.
+    let pending =
+        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    if !pending.is_empty() {
+        let mut rest = Vec::with_capacity(pending.len());
+        for signal in pending {
+            if signal == libc::SIGINT {
+                *sigint_received = true;
+            } else {
+                rest.push(signal);
+            }
+        }
+        crate::builtins::kill::requeue_pending_signals(rest);
     }
+    Ok(status)
 }
 
 /// rubash#1990: sliced form of the armed foreground wait. GNU never
@@ -6638,7 +6701,6 @@ fn wait_fg_child_sliced(
     child: &mut std::process::Child,
     sigint_guard: &ForegroundWaitSigintGuard,
 ) -> Result<std::process::ExitStatus, ExecuteError> {
-    const SLICE: std::time::Duration = std::time::Duration::from_millis(10);
     let child_pid = child.id() as i32;
     let mut forwarded = false;
     loop {
@@ -6655,7 +6717,15 @@ fn wait_fg_child_sliced(
             forward_sigint_to_fg_child(child_pid);
             forwarded = true;
         }
-        std::thread::sleep(SLICE);
+        // rubash#4332: block in a raw waitpid (see
+        // wait_fg_child_draining); the delivery that records a
+        // SIGINT interrupts the block, and the drain above runs
+        // before the next block.
+        match crate::fd::waitpid_blocking(child.id()) {
+            Ok(status) => return Ok(status),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(ExecuteError::IoError(error)),
+        }
     }
 }
 

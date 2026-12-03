@@ -703,6 +703,33 @@ pub(in crate::executor) struct ComsubSite {
     pub(in crate::executor) header_line: usize,
 }
 
+/// rubash#4325: what an earlier redirect walk of the current command
+/// established about one `cmd.redirects` entry, recorded in
+/// `Executor::redirect_probe_verdicts` so the command's later walks
+/// do not re-run the probe battery for an entry whose verdict is
+/// already known (GNU runs ONE do_redirections pass per command —
+/// redir.c:237).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RedirectProbeVerdict {
+    /// The probe really opened a plain filesystem target (the #3828
+    /// File verdict): a later walk treats the position exactly like
+    /// its own opened_positions record — the entry's one open stands
+    /// and the mirror skips its re-open.
+    Opened,
+    /// The probe validated a special class whose mirror re-open is a
+    /// discarded stand-in with no side effect to repeat (the null /
+    /// zero / random / full devices and the synthetic /proc write
+    /// classes): the mirror applier may skip its create for the
+    /// entry too.
+    ProbedInert,
+    /// The probe validated the entry, but a later mirror/probe open
+    /// may still carry the entry's real effect (a FIFO's rendezvous
+    /// open, a net target's connect, an fd-alias re-open, an input
+    /// entry's positional probe): only the setup walks skip; the
+    /// mirror keeps its own open.
+    ProbedOther,
+}
+
 /// Command executor
 #[derive(Debug)]
 pub struct Executor {
@@ -2206,6 +2233,55 @@ pub struct Executor {
     /// position and target text (the cross-command stale-handle
     /// binds: a shared offset and no fresh truncate).
     pub(crate) preopened_generation: std::cell::Cell<u64>,
+    /// rubash#4325: the per-command snapshot of the RAW (pre-clamp)
+    /// RLIMIT_NOFILE soft limit behind `Executor::open_files_limit`,
+    /// stamped with the preopened generation that read it. The limit
+    /// can only change when the `ulimit` builtin runs, and that
+    /// builtin is itself a command whose own dispatch advances the
+    /// generation — so within one generation the value cannot move,
+    /// and the walks that consult the limit predicate per redirect
+    /// entry (the #2635/#3195 list-position gates, the {var}
+    /// allocator, the dup-alloc reporter) share ONE getrlimit instead
+    /// of one per consultation. The fault-injection clamp still runs
+    /// on every consultation (its trace counts queries), applied to
+    /// the snapshot exactly as it was applied to a fresh read. A
+    /// stamp mismatch (a later command, a pipeline routing) re-reads.
+    pub(crate) open_files_limit_snapshot: std::cell::Cell<Option<(u64, Option<u32>)>>,
+    /// rubash#4325: the per-command memo of
+    /// `Executor::session_cwd_path_resolves` — (cwd path, cwd-anchor
+    /// Arc identity, preopened generation, verdict). The anchor
+    /// identity verdict costs two statx per call (the cwd path plus
+    /// the anchor fd) and every anchored probe/create round of a
+    /// relative redirect target re-asks it; within one command the
+    /// answer cannot change (a `cd` is a separate command and moves
+    /// the cwd key; an anchor replacement moves the Arc identity; an
+    /// external rename mid-setup is the same exposure GNU's single
+    /// pass has), so the walks share the first answer of the command.
+    /// Per-command only — never a per-lifetime cache.
+    /// The memo is consulted only inside the `#[cfg(unix)]` arm of
+    /// `session_cwd_path_resolves` (the verdict is a statx identity
+    /// comparison); the non-unix arm calls the uncached function
+    /// directly, so on non-unix targets the field is initialized at
+    /// both construction sites but never read. The targeted allow
+    /// below records that cfg asymmetry instead of cfg-gating the
+    /// field and its constructors.
+    #[allow(dead_code)]
+    pub(crate) cwd_anchor_verdict_memo:
+        std::cell::RefCell<Option<(std::path::PathBuf, usize, u64, bool)>>,
+    /// rubash#4325: redirect entries an earlier walk of THIS command
+    /// already probed successfully, keyed by `cmd.redirects` position
+    /// and stamped with the preopened generation (see
+    /// RedirectProbeVerdict). The setup walk used to re-run the full
+    /// probe battery — FIFO stat, anchor validation, a create-open
+    /// whose File is discarded — in the pregate walk, again in the
+    /// apply walk, and again in the mirror applier; a recorded verdict
+    /// lets the later walks skip straight to the entry's limit gate,
+    /// whose ordering against the probe (#3818: the probe's error
+    /// surfaces first) is preserved because the recording walk ran
+    /// probe-then-gate in list order and a failed walk aborts the
+    /// dispatch before any later walk runs.
+    pub(crate) redirect_probe_verdicts:
+        std::cell::RefCell<std::collections::HashMap<usize, (String, u64, RedirectProbeVerdict)>>,
     /// The group's execute_ast ended by unwinding (`exit`, errexit, POSIX
     /// special-builtin failure, fatal expansion — GNU's
     /// jump_to_top_level(EXITPROG/ERREXIT/FORCE_EOF)). run_source converts
@@ -2310,6 +2386,12 @@ pub struct Executor {
     /// `self.exit_code = self.execute_x(cmd)?` does not overwrite the
     /// write-failure status with the builtin's nominal zero.
     last_builtin_write_failed: Cell<bool>,
+    /// Set by `fail_external_stdout_write` after an emulated external
+    /// command (`cat`, `sed`, `tty`, `tput`) already wrote its bare
+    /// stderr diagnostic and set `exit_code = 1`, so
+    /// `execute_external_file_builtin` absorbs the unwinding `IoError`
+    /// without letting `command_execute` prepend `self.error_prefix()`.
+    external_write_diagnosed: Cell<bool>,
     /// How many LEADING words of the last alias expansion came from alias
     /// VALUES (parse.y push_string): only that prefix is alias-introduced
     /// syntax; every word after it is original input whose post-expansion
@@ -2344,6 +2426,19 @@ pub struct Executor {
     /// branches, failglob pattern) leaves the gate's existing behavior
     /// untouched, so an unquoted `$var` that word-splits stays ambiguous.
     redirect_target_single_glob_match: RefCell<HashSet<String>>,
+    /// rubash#4300: the redirect nodes (same key as
+    /// redirect_target_memo) whose target expansion failed with an
+    /// arithmetic error — the diagnostic is already printed through
+    /// the fd-2 dispatch at expansion time, so the ambiguity gates
+    /// and the fd-var applier must not classify the failed word a
+    /// second time (GNU redir.c stops after the expansion error).
+    /// Recorded when the error is first observed and consulted by
+    /// a later site for the SAME entry (the restricted diagnostic,
+    /// the exec fd-var re-apply) after the first site consumed the
+    /// latch. Cleared at each execute_command entry like
+    /// redirect_target_memo.
+    redirect_target_arith_error:
+        RefCell<std::collections::HashMap<String, crate::executor::redirection::RedirectRejection>>,
     /// The transport fact the folded target string cannot carry: keys
     /// are folded redirect-target strings whose literal expansion
     /// carried raw-byte transport (a stored E000 pair or E400 escape).

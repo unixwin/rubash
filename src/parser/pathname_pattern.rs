@@ -205,6 +205,7 @@ pub(crate) fn skip_dollar_paren(chars: &[char], start: usize) -> Option<usize> {
     let mut depth = 1usize;
     let mut single = false;
     let mut double = false;
+    let mut in_backtick = false;
     let mut escaped = false;
     while index < chars.len() {
         let ch = chars[index];
@@ -218,11 +219,18 @@ pub(crate) fn skip_dollar_paren(chars: &[char], start: usize) -> Option<usize> {
             index += 1;
             continue;
         }
+        if !single && !double && !in_backtick && ch == '$' && chars.get(index + 1) == Some(&'\'') {
+            if let Some(next_index) = skip_ansi_c_single_quoted(chars, index + 2) {
+                index = next_index;
+                continue;
+            }
+        }
         match ch {
-            '\'' if !double => single = !single,
-            '"' if !single => double = !double,
-            '(' if !single && !double => depth += 1,
-            ')' if !single && !double => {
+            '\'' if !double && !in_backtick => single = !single,
+            '"' if !single && !in_backtick => double = !double,
+            '`' if !single => in_backtick = !in_backtick,
+            '(' if !single && !double && !in_backtick => depth += 1,
+            ')' if !single && !double && !in_backtick => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return Some(index + 1);
@@ -235,7 +243,22 @@ pub(crate) fn skip_dollar_paren(chars: &[char], start: usize) -> Option<usize> {
     None
 }
 
-fn skip_dollar_bracket(chars: &[char], start: usize) -> Option<usize> {
+fn skip_ansi_c_single_quoted(chars: &[char], start: usize) -> Option<usize> {
+    let mut index = start;
+    while index < chars.len() {
+        if chars[index] == '\\' {
+            index += 2;
+            continue;
+        }
+        if chars[index] == '\'' {
+            return Some(index + 1);
+        }
+        index += 1;
+    }
+    None
+}
+
+pub(crate) fn skip_dollar_bracket(chars: &[char], start: usize) -> Option<usize> {
     let mut index = start + 2;
     let mut depth = 0usize;
     let mut single = false;
@@ -318,6 +341,7 @@ pub(crate) fn skip_backtick(chars: &[char], start: usize) -> Option<usize> {
 pub(crate) fn skip_nested_expansion(chars: &[char], index: usize) -> Option<usize> {
     match (chars.get(index), chars.get(index + 1)) {
         (Some('$'), Some('(')) => skip_dollar_paren(chars, index),
+        (Some('$'), Some('[')) => skip_dollar_bracket(chars, index),
         (Some('$'), Some('{')) => skip_braced_parameter(chars, index),
         (Some('`'), _) => skip_backtick(chars, index),
         _ => None,

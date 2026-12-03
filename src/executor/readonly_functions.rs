@@ -18,6 +18,50 @@ pub(in crate::executor) fn env_pair_supercede(
     pairs.push((name, value));
 }
 
+/// add_or_supercede accumulator with a name-to-slot index, so
+/// composing a child environment stays one pass in the number of
+/// pairs (rubash#4350: the linear-scan form of repeated
+/// `env_pair_supercede` calls made child-env construction O(K^2) in
+/// the exported-variable count -- ~37 ms per spawn at K=5000).
+/// Semantics are exactly `env_pair_supercede`'s: a name already
+/// present (compared case-insensitively on Windows, like its
+/// environment block) has its value replaced in place, keeping the
+/// first-seen name and position; a new name appends. The index key
+/// is the name itself on Unix and its ASCII uppercase on Windows,
+/// which partitions names into exactly the classes
+/// `eq_ignore_ascii_case` compares equal.
+struct EnvPairAccumulator {
+    pairs: Vec<(String, String)>,
+    slots: std::collections::HashMap<String, usize>,
+}
+
+impl EnvPairAccumulator {
+    fn new() -> Self {
+        Self {
+            pairs: Vec::new(),
+            slots: std::collections::HashMap::new(),
+        }
+    }
+
+    fn supercede(&mut self, name: String, value: String) {
+        let key = if cfg!(windows) {
+            name.to_ascii_uppercase()
+        } else {
+            name.clone()
+        };
+        if let Some(&slot) = self.slots.get(&key) {
+            self.pairs[slot].1 = value;
+            return;
+        }
+        self.slots.insert(key, self.pairs.len());
+        self.pairs.push((name, value));
+    }
+
+    fn into_pairs(self) -> Vec<(String, String)> {
+        self.pairs
+    }
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_readonly(
         &mut self,
@@ -341,6 +385,9 @@ impl Executor {
 
     pub(in crate::executor) fn exported_function_env_pairs(&self) -> Vec<(String, String)> {
         let mut pairs = Vec::new();
+        if self.shell_state.functions.is_empty() {
+            return pairs;
+        }
         for name in marked_env_names(&self.shell_state.env_vars, EXPORTED_FUNCTIONS) {
             let Some(body) = self.shell_state.functions.get(&name) else {
                 continue;
@@ -368,7 +415,7 @@ impl Executor {
     /// returns carries exactly the names and values the `Command`
     /// form sets, in the same order.
     pub(in crate::executor) fn compose_child_environment(&self) -> Vec<(String, String)> {
-        let mut pairs: Vec<(String, String)> = Vec::new();
+        let mut pairs = EnvPairAccumulator::new();
         // G-03: project the process-env mirror into the child env FIRST,
         // so the session overlays below override it name-by-name. The
         // mirror set (local_helpers::shell_assignment_needs_process_env:
@@ -444,7 +491,7 @@ impl Executor {
                 continue;
             }
             let value = self.child_env_value(&name, &value);
-            env_pair_supercede(&mut pairs, name, value);
+            pairs.supercede(name, value);
         }
         for name in marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS) {
             // GNU variables.c make_env_array_from_var_list: array and
@@ -456,7 +503,7 @@ impl Executor {
             if let Some(value) = self.shell_state.env_vars.get(&name) {
                 if is_valid_process_env(&name, value) {
                     let value = self.child_env_value(&name, value);
-                    env_pair_supercede(&mut pairs, name, value);
+                    pairs.supercede(name, value);
                 }
             }
         }
@@ -469,7 +516,7 @@ impl Executor {
             }
             if is_valid_process_env(&name, &value) {
                 let value = self.child_env_value(&name, &value);
-                env_pair_supercede(&mut pairs, name, value);
+                pairs.supercede(name, value);
             }
         }
         // SIG_IGN dispositions cross the process boundary in GNU (fork);
@@ -479,8 +526,7 @@ impl Executor {
         let inherited_ignores =
             crate::builtins::trap::transport_inherited_ignores(&self.shell_state.env_vars);
         if !inherited_ignores.is_empty() {
-            env_pair_supercede(
-                &mut pairs,
+            pairs.supercede(
                 crate::builtins::trap::TRAP_ORIG_IGNORES.to_string(),
                 inherited_ignores,
             );
@@ -488,12 +534,12 @@ impl Executor {
         for (name, value) in crate::executor::path::required_windows_child_environment_pairs(
             &self.shell_state.env_vars,
         ) {
-            env_pair_supercede(&mut pairs, name, value);
+            pairs.supercede(name, value);
         }
         for (name, value) in self.exported_function_env_pairs() {
-            env_pair_supercede(&mut pairs, name, value);
+            pairs.supercede(name, value);
         }
-        pairs
+        pairs.into_pairs()
     }
 
     pub(in crate::executor) fn apply_child_environment(&self, process: &mut Command) {

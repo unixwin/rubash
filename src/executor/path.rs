@@ -1973,7 +1973,12 @@ pub fn program_execs_directly(path: &Path) -> bool {
         // on the ENOEXEC classification path rather than reaching glibc's
         // silent /bin/sh fallback (rubash#3605).
         || (cfg!(not(target_vendor = "apple")) && is_elf_binary_magic(prefix))
-        || prefix.starts_with(b"MZ")
+        // PE (`MZ`) is native only on Windows; on Unix the kernel refuses
+        // it with ENOEXEC (and a shebangless script starting with `MZ` must
+        // route through the in-process ENOEXEC fallback rather than glibc's
+        // silent `/bin/sh` fallback, symmetric with `is_enoexec_candidate`,
+        // rubash#4271).
+        || (cfg!(windows) && prefix.starts_with(b"MZ"))
         // Mach-O is native only where the Darwin kernel execs it; on
         // Linux the kernel refuses it with ENOEXEC, so it is not
         // directly exec-able there (rubash#3510 rework).
@@ -5816,6 +5821,35 @@ mod tests {
             &short_text,
             &tiny_text,
         ] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// rubash#4271: on Unix, PE (`MZ`) binaries and `MZ`-prefixed shebangless
+    /// scripts are not directly exec-able by the kernel and must stay on the
+    /// ENOEXEC classification path in both `program_execs_directly` and
+    /// `is_enoexec_candidate`.
+    #[cfg(unix)]
+    #[test]
+    fn native_binary_classifiers_gate_mz_by_platform() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join("rubash-mz-classifiers");
+        std::fs::create_dir_all(&base).unwrap();
+        let write_exec = |name: &str, bytes: &[u8]| {
+            let path = base.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let pe_stub = write_exec("pe-stub", b"MZ\x90\x00\x03\x00\x00\x00");
+        let mz_script = write_exec("mz-script", b"MZ=1\necho \"$MZ\"\n");
+        for path in [&pe_stub, &mz_script] {
+            assert!(!program_execs_directly(path), "{}", path.display());
+            assert!(
+                crate::executor::external_inner::is_enoexec_candidate(path),
+                "{}",
+                path.display()
+            );
             let _ = std::fs::remove_file(path);
         }
     }

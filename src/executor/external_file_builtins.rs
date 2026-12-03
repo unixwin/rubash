@@ -154,6 +154,7 @@ impl Executor {
         // block SIGPIPE across its execution to turn pipe-write death
         // into EPIPE -> exit_code 141 instead of killing the enclosing
         // shell/coproc group (rubash#3475 / rubash#4088).
+        self.external_write_diagnosed.set(false);
         let handled = {
             #[cfg(unix)]
             let _sigpipe_guard = crate::builtins::kill::sigpipe_block_guard();
@@ -226,16 +227,25 @@ impl Executor {
         // diagnostic, the list continues (rubash#3475 platform debt).
         let handled = match handled {
             Err(ExecuteError::BrokenPipe) => {
+                self.external_write_diagnosed.set(false);
                 self.exit_code = 141;
                 true
             }
             Err(ExecuteError::IoError(error))
                 if super::shell_options::is_broken_pipe_error(&error) =>
             {
+                self.external_write_diagnosed.set(false);
                 self.exit_code = 141;
                 true
             }
-            other => other?,
+            Err(ExecuteError::IoError(_)) if self.external_write_diagnosed.replace(false) => {
+                self.exit_code = 1;
+                true
+            }
+            other => {
+                self.external_write_diagnosed.set(false);
+                other?
+            }
         };
         // rubash#2518: only an ANSWERED invocation may record — the
         // emulation stood in for the PATH binary the way GNU's single
@@ -2397,6 +2407,11 @@ impl Executor {
             let output =
                 filter(&crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input));
             if let Some(redirect) = &cmd.append {
+                if self.injected_redirect_fd_is_bound(redirect, 1) {
+                    self.write_cat_output(cmd, &output)?;
+                    self.exit_code = 0;
+                    return Ok(true);
+                }
                 let target = self.expand_redirect_target(redirect);
                 // /dev/std*, /dev/fd/N aliases resolve as a dup of the
                 // aliased fd (write_dev_stdio_redirect_output) — reopening
@@ -2445,8 +2460,13 @@ impl Executor {
                     }
                 }
                 let target = self.expand_redirect_target(redirect);
+                if self.injected_redirect_fd_is_bound(redirect, 1) {
+                    self.write_cat_output(cmd, &output)?;
+                    self.exit_code = 0;
+                    return Ok(true);
+                }
                 if crate::executor::execution_misc::is_closed_redirect_target(&target) {
-                    return Err(super::external_finish::cat_closed_stdout_error());
+                    return Err(self.fail_cat_closed_stdout(cmd));
                 }
                 // rubash#3980: `>&N` dup2 face before the alias face —
                 // see write_cat_dup_fd_output.
@@ -3119,15 +3139,20 @@ impl Executor {
         }
         let mut stdin = std::io::stdin().lock();
         let mut buffer = [0_u8; 8192];
+        let mut wrote_any = false;
         loop {
             let count = stdin.read(&mut buffer)?;
             if count == 0 {
                 break;
             }
+            wrote_any = true;
             match sink.as_mut() {
                 Some(file) => crate::fd::write_file_all(file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
+        }
+        if !wrote_any && sink.is_none() {
+            self.write_cat_output(cmd, &[])?;
         }
         Ok(())
     }
@@ -3266,15 +3291,20 @@ impl Executor {
         }
         let mut stdin = std::io::stdin().lock();
         let mut buffer = [0_u8; 8192];
+        let mut wrote_any = false;
         loop {
             let count = stdin.read(&mut buffer)?;
             if count == 0 {
                 break;
             }
+            wrote_any = true;
             match sink.as_mut() {
                 Some(file) => crate::fd::write_file_all(file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
+        }
+        if !wrote_any && sink.is_none() {
+            self.write_cat_output(cmd, &[])?;
         }
         self.exit_code = 0;
         Ok(true)

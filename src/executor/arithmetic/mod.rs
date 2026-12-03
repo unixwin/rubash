@@ -1071,7 +1071,26 @@ impl Executor {
         // loop around this call, not in the ticket, so it still fires;
         // nounset, the EXP_EXPANDED consumers, readonly and subscript
         // diagnostics keep their exact slow-path handling (see each gate).
-        let ticket_shape = if expand && preexpansion_is_identity {
+        // rubash#4338: the ticket is also sound for the no-expand (`let`)
+        // entry. The pre-evaluation pipeline is the identity for this
+        // alphabet on both entries (the #156 admission above is stated
+        // entry-agnostically, and the borrowed-expression branch below
+        // already relies on it for `let`). Of the skipped items, only the
+        // EXP_EXPANDED pair is entry-specific: on the fast path the
+        // marker is neither inserted (exp_expanded follows the forced
+        // assoc_noexpand=false) nor removed. That is unobservable here —
+        // the identity alphabet spells no `[`, so the operand text holds
+        // no subscript, and the state gate admits only unset or
+        // plain-decimal identifier reads, so the evaluator never recurses
+        // into a stored value and no subscript is resolved at all; the
+        // marker's only reader is subscript resolution (value.rs). The
+        // shape gate also rejects `__RUBASH_` spellings, so the operand
+        // cannot write the marker name itself. Every other skipped item
+        // (write-log clear, PIPESTATUS reconcile, dynamic-context
+        // snapshot, read-only sync skip, identifier-free nounset skip)
+        // is justified by the shape/state gates without reference to the
+        // entry, exactly as for `(( ))`.
+        let ticket_shape = if preexpansion_is_identity {
             fast_arith_ticket_shape(expression)
         } else {
             None
@@ -1216,8 +1235,9 @@ impl Executor {
         // flipped the option, so the lookup re-runs there; the
         // identity-admitted path ran nothing between the two points, so
         // the assoc_noexpand value is provably still current. The fast
-        // ticket forces assoc_noexpand false with expand set, so
-        // exp_expanded is false and the marker insert below is skipped.
+        // ticket forces assoc_noexpand false, so exp_expanded is false
+        // and the marker insert below is skipped (for the no-expand
+        // entry that skip is the #4338 admission argued at the gate).
         let exp_expanded = if preexpansion_is_identity {
             assoc_noexpand
         } else {
@@ -2744,11 +2764,111 @@ fn token_starts_with_non_arith_char(token: &str) -> bool {
         .is_some_and(|ch| !token_can_start(ch))
 }
 
+/// Collect the variable names an arithmetic text can read: every
+/// identifier-shaped token, wherever it appears (subscripts, nested
+/// bodies, `$name` spellings included — over-collection is harmless,
+/// a missed name would read as unset).
+fn collect_arith_seed_names(text: &str, out: &mut Vec<String>) {
+    let bytes = text.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'_' || byte.is_ascii_alphabetic() {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index] == b'_' || bytes[index].is_ascii_alphanumeric())
+            {
+                index += 1;
+            }
+            out.push(text[start..index].to_string());
+        } else {
+            index += 1;
+        }
+    }
+}
+
+/// rubash#4323: build the scratch table for a conditional arithmetic
+/// evaluation by seeding only the entries the evaluation can reach,
+/// instead of cloning the whole variable table (an O(#variables)
+/// charge on every call — `declare -i x=1` at a 5000-variable table
+/// paid ~0.45µs per variable for a literal). Reachability is the
+/// transitive closure of the expression's identifiers through stored
+/// values: bash arithmetic re-evaluates a variable's value as an
+/// expression (so a read of `x` can read whatever `x`'s value names),
+/// resolves namerefs through their stored target name, and reads
+/// array storage wholesale — the closure follows value text the same
+/// way. Each seeded entry carries its full attribute word, and the
+/// one evaluator-consulted list entry that lives outside the
+/// attribute map (`__RUBASH_UNSET_DYNAMIC_VARS`, the nounset
+/// predicate's unset-dynamic record) is copied verbatim. A name the
+/// closure cannot reach is a name the evaluation cannot read, so the
+/// seeded table answers every read, mark query, and existence check
+/// identically to the full table; writes land in the scratch exactly
+/// as they landed in the clone.
+fn seed_arith_scratch_env(
+    value: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> crate::shell::var_table::VarTable {
+    let mut scratch =
+        crate::shell::var_table::VarTable::from_values(std::collections::HashMap::new());
+    // Implicit state the evaluation consults through the table rather
+    // than through the expression text, copied verbatim (a constant
+    // number of entries, independent of table size): the nounset
+    // predicate's unset-dynamic record, every `set -o` state key (the
+    // evaluator probes `nounset` off the table at the unbound check),
+    // and the locale / line / exp-expanded channels the value reader
+    // resolves through the table.
+    let mut implicit_keys: Vec<String> = vec![
+        crate::executor::types::UNSET_DYNAMIC_VARS.to_string(),
+        "LC_ALL".to_string(),
+        "__RUBASH_CURRENT_LINE".to_string(),
+        "__RUBASH_ARITH_EXP_EXPANDED".to_string(),
+    ];
+    for name in crate::builtins::set::shell_option_names() {
+        implicit_keys.push(format!("__RUBASH_SETOPT_{}", name.replace('-', "_")));
+    }
+    implicit_keys.push("__RUBASH_SETOPT_restricted".to_string());
+    for key in implicit_keys {
+        if let Some(stored) = env_vars.get(&key) {
+            scratch.insert(key, stored.clone());
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut frontier: Vec<String> = Vec::new();
+    collect_arith_seed_names(value, &mut frontier);
+    while let Some(name) = frontier.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        // A name can be evaluation-visible through its attribute word
+        // alone — a declared-but-unset nameref has no value entry, yet
+        // the evaluator must still see the nameref mark (an assignment
+        // to it is the "not a valid identifier" face, not a plain
+        // bind). Seed on value OR attributes.
+        let stored = env_vars.get(&name).cloned();
+        let attrs = env_vars.attr_of(&name);
+        if stored.is_none() && attrs.is_empty() {
+            continue;
+        }
+        if let Some(stored) = &stored {
+            scratch.insert(name.clone(), stored.clone());
+        }
+        if !attrs.is_empty() {
+            scratch.set_attrs(&name, attrs);
+        }
+        if let Some(stored) = &stored {
+            collect_arith_seed_names(stored, &mut frontier);
+        }
+    }
+    scratch
+}
+
 pub(crate) fn eval_conditional_arith_value(
     value: &str,
     env_vars: &crate::shell::var_table::VarTable,
 ) -> Option<i128> {
-    let mut env_vars = env_vars.clone();
+    let mut env_vars = seed_arith_scratch_env(value, env_vars);
     eval_mutable_arith_value(value, &mut env_vars)
 }
 
@@ -2791,7 +2911,7 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes_and_state(
     Vec<(String, String)>,
     Option<ArithmeticErrorCategory>,
 ) {
-    let mut cloned = env_vars.clone();
+    let mut cloned = seed_arith_scratch_env(value, env_vars);
     let (result, category) = eval_mutable_arith_value_with_random(
         value,
         &mut cloned,
@@ -2821,7 +2941,7 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes(
     Vec<(String, String)>,
     Option<ArithmeticErrorCategory>,
 ) {
-    let mut cloned = env_vars.clone();
+    let mut cloned = seed_arith_scratch_env(value, env_vars);
     let (result, category) =
         eval_mutable_arith_result(value, &mut cloned, None, None, false, false, None);
     let writes = cloned

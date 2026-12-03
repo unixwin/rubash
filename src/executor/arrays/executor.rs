@@ -587,6 +587,57 @@ impl Executor {
                     }
                 }
             }
+            // Non-negative twin of the lane above (rubash#4334): a clean
+            // decimal literal subscript (literal_decimal_subscript's
+            // whitelist — no leading zero, no whitespace beyond the trim
+            // the evaluator itself applies) evaluates to itself, and its
+            // expansion is the identity (digits carry no expansion site),
+            // so the element comes straight from the structured cell
+            // without the expand + scan-carry + evalexp pipeline below.
+            // Admission mirrors the negative lane exactly: dynamic views,
+            // the dynamic DIRSTACK and dirty cells fall through, and
+            // every non-literal shape keeps the full pipeline with its
+            // diagnostics byte-for-byte.
+            if let Some(index) = crate::executor::arithmetic::literal_decimal_subscript(key) {
+                if let Ok(typed_index) = i64::try_from(index) {
+                    if let Some(cell_value) = self
+                        .shell_state
+                        .variables
+                        .indexed_element(&storage_name, typed_index)
+                    {
+                        let typed = crate::executor::arrays::normalize_array_expanded_value(
+                            cell_value.to_string(),
+                        );
+                        // Same safety net as the negative lane above.
+                        #[cfg(debug_assertions)]
+                        if !self.shell_state.env_vars.cell_is_fresh(storage_name) {
+                            debug_assert_eq!(
+                                Some(typed.clone()),
+                                {
+                                    let mirror = self
+                                        .parameter_array_storage(array_name)
+                                        .unwrap_or_default();
+                                    resolve_indexed_array_subscript(&mirror, index)
+                                        .and_then(|resolved| array_value_at(&mirror, resolved))
+                                },
+                                "typed cell disagrees with mirror for {storage_name}[{index}]"
+                            );
+                        }
+                        return Some(typed);
+                    }
+                    // Same completeness invariant as the post-eval
+                    // shortcut below: under this gate an existing indexed
+                    // cell that lacks the index proves the element unset.
+                    if self
+                        .shell_state
+                        .variables
+                        .indexed_array_cell(storage_name)
+                        .is_some()
+                    {
+                        return None;
+                    }
+                }
+            }
         }
         // Use expand_arithmetic_special_parameters for array subscripts so that
         // $- expands to 0 (not shell flags) in arithmetic contexts. See array.tests line 60.
@@ -704,6 +755,22 @@ impl Executor {
                     }
                 }
             }
+        } else if !key
+            .bytes()
+            .any(|b| matches!(b, b'$' | b'`' | b'\'' | b'"' | b'\\'))
+        {
+            // rubash#4334: no expansion site, quote or escape in the raw
+            // subscript — expand_arithmetic_special_parameters is the
+            // identity on such text (its `$#`/`$-` replaces need `$`, its
+            // protection walk rewrites only quote/backslash bytes, and
+            // the embedded walker expands only `$`/backquote spans and
+            // strips quotes), the quote-strip below is a no-op without
+            // quote bytes, and the scan carry can only hold this same
+            // identity resolution (an expansion-free text queues no
+            // subscript writes, and its pre-scan resolution is the text
+            // itself in every environment). Hand the text to the
+            // evaluator unchanged.
+            key.to_string()
         } else {
             // GNU subst.c array_variable_part expands the subscript in a
             // double-quoted context: `"x"` loses its quotes before evalexp,

@@ -109,6 +109,7 @@ impl Executor {
         // re-executed node (loop body, function body) expands fresh.
         self.redirect_target_memo.borrow_mut().clear();
         self.redirect_target_single_glob_match.borrow_mut().clear();
+        self.redirect_target_arith_error.borrow_mut().clear();
         self.redirect_target_transport_spellings
             .borrow_mut()
             .clear();
@@ -2587,9 +2588,17 @@ fn unterminated_extglob(raw: &str) -> bool {
     while index < chars.len() {
         let ch = chars[index];
         if let Some(active) = quote {
-            if ch == '\\' && active == '"' {
-                index += 2;
-                continue;
+            if active == '"' {
+                if let Some(next) =
+                    crate::parser::pathname_pattern::skip_nested_expansion(&chars, index)
+                {
+                    index = next;
+                    continue;
+                }
+                if ch == '\\' {
+                    index += 2;
+                    continue;
+                }
             }
             if ch == active {
                 quote = None;
@@ -2597,28 +2606,32 @@ fn unterminated_extglob(raw: &str) -> bool {
             index += 1;
             continue;
         }
+        if let Some(next) = crate::parser::pathname_pattern::skip_nested_expansion(&chars, index) {
+            index = next;
+            continue;
+        }
         if ch == '\\' {
             index += 2;
             continue;
         }
-        if ch == '\'' || ch == '"' {
-            quote = Some(ch);
-            index += 1;
-            continue;
-        }
-        if ch == '`' {
-            index += 1;
+        if ch == '$' && chars.get(index + 1) == Some(&'\'') {
+            index += 2;
             while index < chars.len() {
                 if chars[index] == '\\' {
                     index += 2;
                     continue;
                 }
-                if chars[index] == '`' {
+                if chars[index] == '\'' {
                     index += 1;
                     break;
                 }
                 index += 1;
             }
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            quote = Some(ch);
+            index += 1;
             continue;
         }
         if matches!(ch, '@' | '*' | '+' | '?' | '!') && chars.get(index + 1) == Some(&'(') {

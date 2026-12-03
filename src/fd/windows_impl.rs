@@ -1191,6 +1191,15 @@ pub fn wait_child_slice(
     }
 }
 
+/// Non-unix twin of unix.rs `sleep_wait_slice` (rubash#4332): the
+/// Windows waits slice around handle waits whose timeouts already
+/// return on the child's exit, so a plain sleep keeps today's
+/// cadence; the symbol exists so the shared poll loops resolve on
+/// every platform.
+pub fn sleep_wait_slice(slice: std::time::Duration) {
+    std::thread::sleep(slice);
+}
+
 /// Bounded wait until `h` has readable input — the Windows port of GNU
 /// builtins/read.def's select()-backed read_timeout (`shtimer_select`).
 /// Regular files are always readable (select reports them ready). Pipes
@@ -1612,6 +1621,34 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
     Ok(target)
 }
 
+/// Non-inheritable duplicate for parent-side staging holders (the
+/// Windows twin of `unix::duplicate_handle_cloexec`).
+pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
+    let mut target: HANDLE = 0;
+    let ok = unsafe {
+        DuplicateHandle(
+            GetCurrentProcess(),
+            h,
+            GetCurrentProcess(),
+            &mut target,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(target)
+}
+
+/// Duplicate a handle for `std::process::Command` stdio (`Stdio::from`).
+/// On Windows `CreateProcess` `STARTF_USESTDHANDLES` requires
+/// `bInheritHandle = 1`.
+pub fn duplicate_handle_for_stdio(h: HANDLE) -> std::io::Result<HANDLE> {
+    duplicate_handle_inheritable(h)
+}
+
 /// Our own std handle for `fd` (0/1/2). Returns INVALID_HANDLE_VALUE/0 when
 /// the process has no console std handle (GUI subsystem).
 pub fn process_std_handle(fd: u32) -> HANDLE {
@@ -1624,6 +1661,29 @@ pub fn process_std_handle(fd: u32) -> HANDLE {
         _ => STD_ERROR_HANDLE,
     };
     unsafe { GetStdHandle(n) }
+}
+
+/// rubash#4331: clear HANDLE_FLAG_INHERIT on the process's own std
+/// handles. They arrive inheritable from the parent, and every external
+/// child spawned through std::process::Command (bInheritHandles=TRUE)
+/// also receives stray copies of them at their raw handle values; the
+/// child does not know it holds those copies, so a long-lived grandchild
+/// it spawns keeps the caller's stdout/stderr pipe open long after this
+/// shell exits and the caller never sees EOF. Children still get their
+/// stdio: std duplicates the std handles for each spawn, and
+/// spawn_whitelisted duplicates its own. This is the same hygiene as
+/// libuv's uv_disable_stdio_inheritance. A std handle installed later
+/// (SetStdHandle) is the installer's own responsibility — niubash's
+/// piped_stdout is that case (niubash#1151).
+pub fn disable_std_handle_inheritance() {
+    for fd in 0..=2 {
+        let h = process_std_handle(fd);
+        if h != INVALID_HANDLE_VALUE && h != 0 {
+            unsafe {
+                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
 }
 
 /// Inherited-descriptor surface (rubash#1557) — Windows annotation only.

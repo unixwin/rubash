@@ -1499,6 +1499,7 @@ impl Executor {
                     &glob_pattern,
                     &self.shell_state.env_vars,
                     &self.shell_state.cwd,
+                    &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => args.extend(matches),
                     glob::PathnameExpansion::NoMatch => args.push(value),
@@ -2513,7 +2514,7 @@ impl Executor {
         command: &CommandNode,
         output: &str,
         already_routed: bool,
-    ) -> Result<(), ExecuteError> {
+    ) -> Result<Option<i32>, ExecuteError> {
         // Final pipeline output is a byte boundary: decode owner-tagged
         // raw-byte markers exactly once before reaching files, captures,
         // or stdout.
@@ -2537,31 +2538,117 @@ impl Executor {
                 if status != 0 {
                     self.exit_code = status;
                 }
+                let mut write_status = (status != 0).then_some(status);
                 if !stdout.is_empty() {
                     let payload =
                         crate::executor::substitution_metadata::shell_text_to_raw_bytes(&stdout);
                     // One fd-1 stream: the thread-local capture is the
                     // innermost live fd 1 while a stage body runs, so route
-                    // through write_default_stdout — writing the field
-                    // capture first would reorder against thread-local
-                    // writes from spawned children in the same body
-                    // (procsub.tests: `x <(date) | cat` emitted the inner
-                    // pipeline's wc output before the earlier spawned wc).
-                    self.write_default_stdout(&payload)?;
+                    // through write_pipeline_default_stdout — writing the
+                    // field capture first would reorder against
+                    // thread-local writes from spawned children in the same
+                    // body (procsub.tests: `x <(date) | cat` emitted the
+                    // inner pipeline's wc output before the earlier spawned
+                    // wc).
+                    if let Some(failed) = self.write_pipeline_default_stdout(command, &payload)? {
+                        write_status = Some(failed);
+                    }
                 }
                 if !stderr.is_empty() {
                     let payload =
                         crate::executor::substitution_metadata::shell_text_to_raw_bytes(&stderr);
                     self.write_default_stderr(&payload)?;
                 }
-                return Ok(());
+                return Ok(write_status);
             }
         }
         let payload = crate::executor::substitution_metadata::shell_text_to_raw_bytes(output);
         // Same single-fd-1 ordering: the live thread-local capture (if any)
         // is the stage's fd 1, ahead of self.stdout_capture.
-        self.write_default_stdout(&payload)?;
-        Ok(())
+        self.write_pipeline_default_stdout(command, &payload)
+    }
+
+    fn command_has_own_fd1_redirect(command: &CommandNode) -> bool {
+        let is_own_fd1 = |redirect: &crate::parser::Redirect| {
+            !crate::executor::support_names::is_injected_group_redirect(redirect)
+                && redirect.fd.unwrap_or(1) == 1
+                && matches!(
+                    redirect.kind,
+                    crate::parser::RedirectKind::Output
+                        | crate::parser::RedirectKind::Append
+                        | crate::parser::RedirectKind::ClobberOutput
+                        | crate::parser::RedirectKind::DuplicateOutput
+                        | crate::parser::RedirectKind::CloseOutput
+                        | crate::parser::RedirectKind::CombinedOutput
+                        | crate::parser::RedirectKind::CombinedAppend
+                )
+        };
+        command.redirects.iter().any(is_own_fd1)
+            || command.redirect_out.as_deref().is_some_and(is_own_fd1)
+            || command.append.as_deref().is_some_and(is_own_fd1)
+    }
+
+    /// Writes a final pipeline stage's fd-1 payload to the shell's live
+    /// fd 1. When fd 1 is closed (`exec 1>&-`), write-less (`exec 1<ro`),
+    /// or fails on write (`/dev/full`), emits the GNU diagnostic (`cat:
+    /// standard output: ...` for emulated `cat`, `<builtin>: write error:
+    /// ...` for shell builtins) and sets status 1 (rubash#4307).
+    fn write_pipeline_default_stdout(
+        &mut self,
+        command: &CommandNode,
+        payload: &[u8],
+    ) -> Result<Option<i32>, ExecuteError> {
+        let word = command.words.first().map(String::as_str).unwrap_or("");
+        let is_cat = matches!(word, "cat" | "/bin/cat" | "/usr/bin/cat");
+        let fd1_closed = self.fd_table.is_closed(1);
+        let fd1_unwritable = self.fd_table.output_endpoint(1).is_none();
+        if fd1_closed || fd1_unwritable {
+            if is_cat && !Self::command_has_own_fd1_redirect(command) {
+                let line = if fd1_closed {
+                    format!("{word}: standard output: Bad file descriptor\n")
+                } else {
+                    format!("{word}: write error: Bad file descriptor\n")
+                };
+                let _ = self.write_default_stderr(line.as_bytes());
+                self.exit_code = 1;
+                return Ok(Some(1));
+            }
+            if !payload.is_empty() && !command_is_compound_pipeline_stage(command) {
+                let cmd_name = if word.is_empty() { "command" } else { word };
+                let line = format!(
+                    "{}{cmd_name}: write error: Bad file descriptor\n",
+                    self.diagnostic_prefix()
+                );
+                let _ = self.write_default_stderr(line.as_bytes());
+                self.exit_code = 1;
+                return Ok(Some(1));
+            }
+            if !payload.is_empty() {
+                return Ok(None);
+            }
+        }
+        match self.write_default_stdout(payload) {
+            Ok(()) => Ok(None),
+            Err(ExecuteError::IoError(error))
+                if !super::shell_options::is_broken_pipe_error(&error) =>
+            {
+                let reason = crate::posix_errors::message(&error);
+                if is_cat && !Self::command_has_own_fd1_redirect(command) {
+                    let line = format!("{word}: write error: {reason}\n");
+                    let _ = self.write_default_stderr(line.as_bytes());
+                } else if !payload.is_empty() {
+                    let cmd_name = if word.is_empty() { "command" } else { word };
+                    let line = format!(
+                        "{}{cmd_name}: write error: {reason}\n",
+                        self.diagnostic_prefix()
+                    );
+                    let _ = self.write_default_stderr(line.as_bytes());
+                }
+                self.exit_code = 1;
+                Ok(Some(1))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub(in crate::executor) fn skip_and_or_rhs(

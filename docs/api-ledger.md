@@ -842,6 +842,57 @@
 > raised on the pairing job is what surfaced the gap. §6
 > grows 298 → 299 (one item).
 >
+> Addendum (detached procsub finish runner, 2026-12-01,
+> niubash#1132): niubash#1132's `--internal-procsub-body`
+> runner (`src/main.rs`, `run_internal_procsub_body` /
+> `run_procsub_body_command_string`) mirrors rubash's own
+> command-string driver through the library, and the
+> `run_main` opt-in enables the engine-side gate — eight
+> faces no census ever registered: the associated
+> constructor `Executor::new_process_exit` (1) and the
+> opt-in gate `builtins::exec::enable_detached_procsub_finish`
+> (1), the respawn flag `executor::RESPAWNED_CHILD` (1),
+> and five `script_driver` faces — `command_string_entry_text`
+> (1), `echo_verbose_input_lines` (1), `finish_shell` (1),
+> `run_script_with_history` (1), `script_may_toggle_verbose`
+> (1) — each a single production call in the runner. Two of
+> the five re-enter the consumed surface: `run_script_with_history`
+> left it in the v3 re-census and `finish_shell` in v4, and both
+> are live again only through this runner (the synchronous
+> in-process delivery never calls them — the §2.1 row's exit
+> note is corrected for these two faces below). The canary red
+> this raised on the pairing job is what surfaced the gap. §6
+> grows 298 → 306 (seven items, one method).
+>
+> Addendum (HistoryProvider `rubash::api` spelling, 2026-12-01,
+> niubash#1134): niubash#1134's history work moved the host's
+> `HistoryProvider` consumption onto the trait's `rubash::api`
+> re-export spelling — the impl and the imports in
+> niubash-runtime's history module now read
+> `rubash::api::HistoryProvider` — but no census ever registered
+> the re-export spelling. The trait itself is unchanged (the
+> design's instruction for it is "keep") and stays recorded
+> under its defining module in the §2.1 `history` row. The
+> canary red this raised on the pairing job is what surfaced
+> the gap. §6 grows 306 → 307 (one item).
+>
+> Addendum (Session::views census backfill, 2026-12-02,
+> niubash#1131): the `Session::views` umbrella — all of the
+> §5.3 state views over the session behind one `&mut self`
+> accessor returning `StateViews` — is recorded (§2.3 row, §6
+> entry) after §5.5's Session-method census flagged it as
+> consumed-but-unrecorded: niubash#1131's stopped-jobs
+> deferral on interactive exit (niu #1133, merge `5652189c`)
+> reads `StateViews::has_function` through it (`shell.rs:1648`,
+> `submission_deferred_engine_exit`), but no census ever
+> registered the accessor itself — the view's own faces
+> (`VariablesView` / `OptionsView` methods) are recorded, and
+> the `&self` sibling probe `Session::has_function` is
+> recorded (GAP-4b), so the blind spot is the `&mut` umbrella
+> alone. The canary red this raised on the pairing job (and on
+> master itself, once niu #1133 merged) is what surfaced the
+> gap. §6 grows 307 → 308 (one method).
+>
 > Ledger v3 (1.5.0 Session contract publication, 2026-10-28): the
 > RFC's Tier A contract is now **published in-tree** as `rubash::api`
 > (full contract in 1.5.0; niubash migrates onto it inside the same
@@ -1025,14 +1076,15 @@ the 1.5.0 tiers exist to fix.
 | Family | Items (occurrences) |
 | --- | --- |
 | `api` | `Session` (+ §2.3 methods), `SessionBuilder` (+ §2.3 methods), `RunOptions`, `RunOutcome`, `Flow` (+ variant `ExitRequested`), `PreparedLine` (+ variants `Execute`, `Discard`) — the Tier A contract surface niubash's host drives since the Ledger v4 migration; plus the invocation-shape family `InvocationShape` (+ constructors `new` / `interactive` / `login_interactive`) / `RespawnSource` (+ variants `Fresh`, `EngineChild`), with the builder face `SessionBuilder::invocation_shape` and the readback `Session::invocation_shape` — the rubash#2130 construction-time shape declaration (recorded staged ahead of host adoption; see the header addendum); GAP-12 (niubash#863) pairs the declaration with the post-build apply/read faces (`Session::apply_invocation_before_startup` / `finish_invocation_startup` / `applied_invocation_shape`, with `Session::remove_env` / `mark_login_shell` beside them — §2.3 rows, staged 0; see the header addendum); plus the bind view family `BindView` / `BindEntryView` / `BindKindView` (+ variants `Execute` / `Function` / `Macro` / `Keymap`) / `BindRemovalView`, with the read face `Session::bind_view` — the niubash#863 GAP-3 registry snapshot (recorded staged ahead of host adoption; see the header addendum); plus the completion view family `CompletionView`, with the read faces `Session::completion_view` / `Session::has_function` — the niubash#863 GAP-4 completer-state snapshot and `&self` function probe (recorded staged ahead of host adoption; see the header addendum); plus the path-resolution faces `Session::resolve_shell_path` / `Session::resolve_shell_path_from_env` / `Session::resolve_shell_path_process_entries_from_env` / `Session::shell_pwd_display_path` — the niubash#863 GAP-5 same-source tier-A forms of the `executor::path` resolver (recorded staged ahead of host adoption; see the header addendum); plus the `&self` variable read faces `Session::environment_full` / `Session::variable_value` — the niubash#863 GAP-6 full-table snapshot and single-value stored-value probe (recorded staged ahead of host adoption; see the header addendum); plus the completion-attempt guard family `CompletionAttempt` (+ methods `complete` / `complete_detailed` / `call_function_with_env` / `session`), with the opener `Session::begin_completion_attempt` — the niubash#863 GAP-7 reentrancy-aware attempt object replacing the host's thread-local shell lend (recorded staged ahead of host adoption; see the header addendum); plus the finish guard family `Finish` (+ methods `run_exit_trap` / `final_cwd` / `run_stream_end_duties` / `finish_all`) / `FinishOutcome` / `FinishDuties` / `SessionHistoryWrite`, with the opener `Session::begin_finish` and the report face `Session::close_with_report` — the niubash#863 GAP-8 step-decomposed finish object replacing the host's hand-composed finish funnels (recorded staged ahead of host adoption; see the header addendum); plus the token view family `TokenView` (+ methods `word_at` / `segment_words_before` / `last_separator_before`) / `TokenSpan` / `TokenKindView` / `TokenRole`, with the read face `Session::token_view` and the completeness face `Session::needs_more_input` — the niubash#863 GAP-9 lexer projection onto caller-fed text and the session completeness query (recorded staged ahead of host adoption; see the header addendum); plus the cooperative-cancellation family `CancelToken` (+ methods `cancel` / `reset` / `is_cancelled`) / `Flow` (+ variant `Cancelled`) / `RunClassification::cancelled`, with the read face `Session::cancellation_token` and the builder face `SessionBuilder::cancel_token` — the rubash#2810 host escape hatch (recorded staged ahead of host adoption; see the header addendum) |
-| `executor` | `Executor` (type; +§2.2 methods), `ExecuteError` (2) + variants `ExitCode` (6), `Return` (4), `CommandNotFound` (3), `ExpansionFailure` (3), `FatalFunctionError` (3), `IoError` (1); `shell_pwd_display_path` (0) |
+| `executor` | `Executor` (type; +§2.2 methods), `ExecuteError` (2) + variants `ExitCode` (6), `Return` (4), `CommandNotFound` (3), `ExpansionFailure` (3), `FatalFunctionError` (3), `IoError` (1); `shell_pwd_display_path` (0), `RESPAWNED_CHILD` (1) |
 | root re-exports | `Executor` (1) + constructor path `Executor::new` (1; recorded in the 2026-10-29 backfill, see §0), `Token` (1), `TokenKind` (1) + variants `Word`, `Assignment`, `BraceExpand`, `CommandSubst` (1 each), `Ast` (use-list), `decode_to_visible_text` (1) |
 | debugger front doors | `run_dap_stdio`, `run_debug_cli`, `DapLaunchPreset`, `DebugCliPreset` — root re-exports consumed by niubash's `--dap` / `--debug` entry points (missed by the v2 census; recorded in v3) |
 | `builtins::bind` | `BindingSpec` + variants `Function`, `Keymap`, `Macro`, `BindSpecError`, `format_invalid_keymap`, `format_macro_plain`, `format_variable_plain`, `parse_positional_binding`, `parse_unix_command_spec`, `strip_set_keyword`, `DEFAULT_FUNCTION_BINDINGS`, `READLINE_FUNCTIONS`, `InputrcEnv`, `parse_inputrc_with_env` — the bind builtin's spec-parsing helpers plus the default binding table niubash's bind surface mirrors, consumed inside niubash's gated bind surface (helpers missed by the v2 census, recorded in v3; `DEFAULT_FUNCTION_BINDINGS` recorded in the 2026-10-30 backfill, see header addendum). The `InputrcEnv` / `parse_inputrc_with_env` pair (recorded in the 2026-10-30 inputrc backfill, see header addendum) is the exception to the consumption site: niubash's startup inputrc reader (niubash-runtime's config module) calls it directly, not through the gated bind surface. The `READLINE_FUNCTIONS` table and the `format_macro_plain` / `format_variable_plain` plain-form formatters (recorded in the 2026-11-01 backfill, see header addendum) are a further exception: niubash's host readline layer calls them directly — the funmap in niubash-runtime's readline_commands module reads the table, and the repl's dump-macros / dump-variables faces format through the pair, over data the gated bind surface loads. The `Keymap` variant (recorded in the 2026-11-11 backfill, see header addendum) is a further exception: niubash-runtime's repl `parse_keymap_bind_rule` matches it explicitly and renders it as the `prefix-meta` function name, until rubash#3013 adds a keymap-valued view kind |
-| `history` | `HistoryProvider` (7) — trait impl + `SharedHistoryProvider` injection; the one true capability trait today; plus the `SessionHistory::size_limit` associated helper (recorded in v3) |
+| `builtins::exec` | `enable_detached_procsub_finish` (1) — the opt-in gate for the detached procsub finish (rubash#4296): niubash `run_main` calls it before the engine-handshake consumption point, so the exit sweep may hand a persistent output procsub's deferred body to a detached re-exec of the host binary instead of running it synchronously on the exiting thread (niubash#1129, wired by #1132) |
+| `history` | `HistoryProvider` (7) — trait impl + `SharedHistoryProvider` injection; the one true capability trait today; plus the `SessionHistory::size_limit` associated helper (recorded in v3). The trait is also consumed under its `rubash::api` re-export spelling (niubash-runtime's history module spells the impl and its imports that way since niubash#1134; both spellings recorded in §6 — see the header addendum) |
 | `history_expand` | `HistChars::default` (1), `HistCtx` (1), `HistEngineState::default` (1), `HistLookup` (1), `history_expand` (1) — the history-expansion engine niubash's host readline layer drives directly for its `history-expand-line` face and the first stage of `shell_expand_line`: niubash-runtime's readline_commands module implements `HistLookup` over the session entries, builds the `HistChars` / `HistCtx` context from the session's `histchars` value and posix mode, and calls `history_expand` over a fresh `HistEngineState` (recorded in the 2026-11-01 backfill; see §0 — the `::default` tokens are recorded under their types in §6) |
 | `expand::tilde` | `tilde::expand_word_prefix` (1) — the tilde-prefix expander niubash's host `tilde-expand` readline command applies to the word at point over the session environment; consumed in niubash-runtime's repl module under the defining-module spelling `expand::tilde::tilde::expand_word_prefix`, which is the spelling §6 records (recorded in the 2026-11-01 backfill; see §0) |
-| `script_driver` | `run_source_with_line_offset` (0; the unclosed-arm call left the consumed surface with GAP-2, niubash#898 — and the stray-close arm's call, the last host production call, left with the GAP-queue remainder, rubash#2860 / niubash#949; the symbol stays `pub` for the engine's own binary), `run_script_with_history_at_line_offset_classified`, `script_uses_history`, `script_uses_aliases`, `check_binary_file`, `heredoc_delimiter_unclosed_quote`, `READ_STDIN_MARKER` (1 each unless noted); `run_script_with_history_at_line_offset_tracked` (0) and `bytes_to_script_text` (3) — the GAP-13 recount wave (rubash#2833, niubash master `413847b7`): the tracked arm left the consumed surface with the GAP-2 retirement, and the text conversion is called at three `main.rs` sites, not one. (Ledger v4: `run_stdin_script`, `run_interactive_stdin`, `prepare_interactive_history`, `pre_process_interactive_line` + `InteractiveExpansion`, and `finish_shell` have exited the consumed surface — `Session::run_stdin` / `run_interactive_stdin` / `prepare_line` / `close` carry that traffic now; the symbols stay `pub` in the engine.) |
+| `script_driver` | `run_source_with_line_offset` (0; the unclosed-arm call left the consumed surface with GAP-2, niubash#898 — and the stray-close arm's call, the last host production call, left with the GAP-queue remainder, rubash#2860 / niubash#949; the symbol stays `pub` for the engine's own binary), `run_script_with_history_at_line_offset_classified`, `script_uses_history`, `script_uses_aliases`, `check_binary_file`, `heredoc_delimiter_unclosed_quote`, `READ_STDIN_MARKER`, `run_script_with_history`, `finish_shell`, `command_string_entry_text`, `echo_verbose_input_lines`, `script_may_toggle_verbose` (1 each unless noted); `run_script_with_history_at_line_offset_tracked` (0) and `bytes_to_script_text` (3) — the GAP-13 recount wave (rubash#2833, niubash master `413847b7`): the tracked arm left the consumed surface with the GAP-2 retirement, and the text conversion is called at three `main.rs` sites, not one. (Ledger v4: `run_stdin_script`, `run_interactive_stdin`, `prepare_interactive_history`, `pre_process_interactive_line` + `InteractiveExpansion`, and `finish_shell` have exited the consumed surface — `Session::run_stdin` / `run_interactive_stdin` / `prepare_line` / `close` carry that traffic now; the symbols stay `pub` in the engine.) (2026-12-01, niubash#1132: `run_script_with_history` and `finish_shell` re-enter — the detached procsub finish runner drives the command-string machinery through them; the v3/v4 exit notes are superseded for these two faces.) |
 | `parser` | `CommandNode` (11), `parse` (1), `parse_with_options` (1), `ParseLoopOptions` (1), `WordMetadata` (+ `literal`, §2.2), `ast_print::pretty_print_command` (0), `ast_print::pretty_print_input` (1); `Ast` is also consumed under this defining-module spelling (the root re-export above is the other spelling; both recorded in §6). (GAP-13 recount wave, rubash#2833: `CommandNode` 14 → 11 and `pretty_print_command` 1 → 0 — no niubash reference to the pretty-printer remains; the 11 `CommandNode` tokens are all `rubash::parser::CommandNode` type mentions in `shell.rs`.) |
 | `lexer` | `tokenize` (1), `tokenize_with_initial_posix` (0), `has_unclosed_input_syntax` (0), `has_unclosed_input_syntax_posix` (1) — the two zeros are a correction carried with the GAP-9 ledger mirror (captain adjudication): a repo-wide grep of niubash master (f54af426, target/ excluded) finds no reference to `tokenize_with_initial_posix` or to the non-posix `has_unclosed_input_syntax` outside this ledger, so both stale (1)s are corrected to the measured figure; the posix variant's (1) stands — it is a live call in niubash-runtime's shell module |
 | `locale` | `collect_locale_strings` (1), `render_locale_string_dump` (1) — the -D dump face (rubash#1977); `decode_to_visible_text` is recorded under root re-exports above |
@@ -1049,7 +1101,7 @@ Executor methods niubash still calls directly after the Session
 migration, reached through the `Session::executor` /
 `executor_mut` door (§4) or through `&mut Executor` helper
 parameters the host passes it to. Everything else the host used
-to call on the Executor moved to the Session faces (§2.3). 32
+to call on the Executor moved to the Session faces (§2.3). 33
 distinct methods, occurrence counts by the §0 rule at the v4
 census basis (the pre-migration table listed 41 entries; the
 RFC §3.2 top set it cites is pre-migration history).
@@ -1072,6 +1124,9 @@ RFC §3.2 top set it cites is pre-migration history).
 | `builtin_command_names` (assoc) | 1 | `find_script_on_path` | 2 |
 | `mark_login_shell` | 0 | `script_fd0_line` | 1 |
 | `last_command_inverted` | 0 | `bind_readline_variable` | 1 |
+| `new_process_exit` (assoc) | 1 |  |  |
+
+Added 2026-12-01 (niubash#1132): `new_process_exit` (assoc), 1 — the detached procsub finish runner's fresh executor (`src/main.rs`, `run_internal_procsub_body`); the count is measured at niubash master `6c7e6fa`, not the v4 basis.
 
 Two further non-`Executor` methods are consumed:
 `ShellInvocation::parse` (2) and `WordMetadata::literal` (1).
@@ -1362,6 +1417,7 @@ its test-module reads named separately in the row):
 | `Session::has_special_compspec` | 0 | B5-11 residual (niubash#863, rubash#2738): ENTERS the ledger with this record — the selective special-compspec query: whether the one special slot named by `SpecialCompspecKind` (`Default` = `-D`, `Empty` = `-E`, `Initial` = `-I`) is registered. The name form `has_compspec` ORs the command's own registration and all three slots together, so a host gate cannot open for exactly the governing class — and the `-E`/`-I` positions are the ones with no command name to ask about. A pure registration query like the name form; position governance stays `has_compspec_at`'s answer. Recorded staged ahead of the host adoption (the host gate rewire is the niubash side of B5-11), so the count is 0; consumed in-repo by the rubash#2738 consumer pins |
 | `Session::background_job_count` | 1 | GAP queue (niubash#863, rubash#2859): ENTERS the ledger with this record — the background-jobs count as a contract face: the number of table entries with `background == true` and state in {Running, Stopped} after the `cleanup_dead_jobs` liveness pass, exactly the set bare `jobs` lists (GNU builtins/jobs.def:83 `list_all_jobs`, jobs.c:2254-2257). A ^Z-stopped foreground job counts (the stop path flips it to `background = true`); process-substitution children are not table entries and never count; a completed job never counts. Adopted by the host adoption (niu #946, merge `28720f2f`): the host prompt segment (`BackgroundJobs`) reads through this face — one production call, in `prompt_for_display` — instead of its `NIU_BACKGROUND_JOBS` environment variable, which had no honest producer (niu #846 residual), so the count is 1. Consumed in-repo by the #2859 consumer pins (one/two Running, reaped, disowned, Stopped, procsub) |
 | `Session::cwd` | 1 | Session-method census backfill (niubash#1020, merge `2dd426c5`): ENTERS the ledger with this record — the session cwd as a contract face: the session's working directory as a `&self` read (`Executor::session_cwd` under a `Session` name). The host's `spell-correct-word` readline command (`run_spell_correct_word`, GNU bashline.c `bash_spell_correct_word` → spell.c `dirspell`) reads it to spell-correct the word at point (`repl.rs:1953`, `spell_correct_path(&word, session().cwd())`), so the count is 1 — the face's single production call. Recorded nowhere before — caught by the Session-method census (§5.5) itself, the same blind-spot class as the GAP-13 `environment` face. |
+| `Session::views` | 1 | Session-method census backfill (niubash#1131, niu #1133 merge `5652189c`): ENTERS the ledger with this record — the §5.3 state views as a contract face: all of the session's state views behind one `&mut self` accessor (`StateViews` — the variables and options views plus the plain faces they carry, `has_function` among them). The host's deferred-engine-exit probe (`submission_deferred_engine_exit`) reads `StateViews::has_function` through it (`shell.rs:1648`), so the count is 1 — the face's single production call. Recorded nowhere before — caught by the Session-method census (§5.5) itself, the same blind-spot class as the `Session::cwd` backfill above. |
 | `Session::cancellation_token` | 0 | rubash#2810: ENTERS the ledger with this record — the session's cancellation token as a contract face: the `CancelToken` the host clones for its write end, read back from the built session (the builder face `SessionBuilder::cancel_token` installs a host-supplied token at construction; otherwise the session carries its own). Recorded staged ahead of host adoption, so the count is 0; consumed in-repo by the rubash#2810 consumer pins (each pin clones the token onto a helper thread that cancels it mid-run) |
 | `Session::executor` / `executor_mut` | seam door | every §2.2 call goes through these |
 
@@ -1597,6 +1653,7 @@ item rubash::api::Finish
 item rubash::api::FinishDuties
 item rubash::api::FinishOutcome
 item rubash::api::Flow
+item rubash::api::HistoryProvider
 item rubash::api::InvocationShape
 item rubash::api::PreparedLine
 item rubash::api::RespawnSource
@@ -1623,8 +1680,10 @@ item rubash::builtins::bind::parse_positional_binding
 item rubash::builtins::bind::parse_unix_command_spec
 item rubash::builtins::bind::strip_set_keyword
 item rubash::builtins::complete::JobCandidate
+item rubash::builtins::exec::enable_detached_procsub_finish
 item rubash::decode_to_visible_text
 item rubash::executor::ExecuteError
+item rubash::executor::RESPAWNED_CHILD
 item rubash::executor::bytes_to_shell_text
 item rubash::executor::read_process_stdin_bytes
 item rubash::executor::respawn_provenance_validated_from_process_env
@@ -1662,10 +1721,15 @@ item rubash::script_driver::stdin_script_errexit_enabled
 item rubash::script_driver::READ_STDIN_MARKER
 item rubash::script_driver::bytes_to_script_text
 item rubash::script_driver::check_binary_file
+item rubash::script_driver::command_string_entry_text
+item rubash::script_driver::echo_verbose_input_lines
+item rubash::script_driver::finish_shell
 item rubash::script_driver::heredoc_delimiter_unclosed_quote
+item rubash::script_driver::run_script_with_history
 item rubash::script_driver::run_script_with_history_at_line_offset_classified
 item rubash::script_driver::run_script_with_history_at_line_offset_tracked
 item rubash::script_driver::run_source_with_line_offset
+item rubash::script_driver::script_may_toggle_verbose
 item rubash::script_driver::script_uses_aliases
 item rubash::script_driver::script_uses_history
 item rubash::special_paths::SpecialPathClass
@@ -1740,6 +1804,7 @@ variant rubash::executor::ExecuteError::Return
 variant rubash::executor::ExecuteError::SigintUnwind
 variant rubash::special_paths::SpecialPathClass::Filesystem
 method rubash::Executor::new
+method rubash::Executor::new_process_exit
 method rubash::api::CancelToken::cancel
 method rubash::api::CancelToken::is_cancelled
 method rubash::api::CancelToken::reset
@@ -1815,6 +1880,7 @@ method rubash::api::Session::take_classification
 method rubash::api::Session::token_view
 method rubash::api::Session::variables
 method rubash::api::Session::variable_value
+method rubash::api::Session::views
 method rubash::api::SessionBuilder::argv0
 method rubash::api::SessionBuilder::build
 method rubash::api::SessionBuilder::cancel_token

@@ -641,6 +641,16 @@ pub(crate) fn transport_name_spelling_bytes(text: &str) -> Vec<u8> {
 /// bytes for -e octal and hexadecimal escapes. Decode the reserved UTF-8
 /// encoding in-place so those already-raw bytes remain untouched.
 pub(crate) fn decode_raw_byte_markers(bytes: &[u8]) -> Vec<u8> {
+    // Fast path (rubash#4350): every transformation below triggers
+    // only on the U+E000 raw-byte escape or the U+E400 literal-char
+    // escape, whose UTF-8 encodings both begin with byte 0xEE -- and
+    // 0xEE occurs in UTF-8 only as a lead byte, so a value with no
+    // 0xEE byte anywhere contains neither escape and decodes to
+    // itself. (A stray non-UTF-8 0xEE still takes the slow path and
+    // is copied verbatim there, exactly as before.)
+    if !bytes.contains(&0xEE) {
+        return bytes.to_vec();
+    }
     let mut output = Vec::with_capacity(bytes.len());
     let mut index = 0usize;
     while index < bytes.len() {
@@ -728,25 +738,83 @@ pub(crate) fn env_entry_c_bytes(name: &str, value: &str) -> Vec<u8> {
     bytes
 }
 
-/// [`decode_raw_byte_markers`] with provenance for the one payload byte
-/// that stays ambiguous after a plain decode: 0x1C. In transport text a
-/// data 0x1C rides the raw-byte marker pair (bytes_to_shell_text tags
-/// every carrier byte at storage entry), while a BARE '\u{1c}' char is
-/// the IFS_GLUE protocol marker itself (markers.rs). Decoding first and
-/// distinguishing later conflates the two — the byte-domain field
-/// splitter dropped pair-payload 0x1C bytes as glue, so git-completion
-/// candidates lost the byte (rubash#3004). The returned mask is true
-/// exactly at output positions produced by a bare IFS_GLUE char, so a
-/// byte-domain consumer applies glue semantics to protocol bytes only
-/// and treats pair payloads as the data they are.
-pub(crate) fn decode_raw_byte_markers_with_glue(bytes: &[u8]) -> (Vec<u8>, Vec<bool>) {
+/// Provenance of a decoded byte in field-splitting transport text.
+///
+/// A bare C0 carrier in transport (`0x1c` IFS_GLUE or another carrier byte such
+/// as `0x11` CTLESC) is live protocol and must stay distinct from user payload
+/// bytes of the same numeric value (which arrive pair-encoded via `E000+E0xx` or
+/// `E400+c`):
+/// - `Data`: user payload byte; re-encoded through [`bytes_to_shell_text`] so
+///   data bytes in the carrier range are pair-tagged again.
+/// - `Glue`: bare `IFS_GLUE` (`0x1c`); consumed by the field splitter to protect
+///   the following byte.
+/// - `BareCarrier`: any other bare carrier byte (e.g. `CTLESC` `0x11` from
+///   quoted glob protection); never treated as an IFS delimiter and emitted bare
+///   on re-encoding so downstream glob/dequote passes still see live protocol
+///   (rubash#3004, rubash#4276).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitByteOrigin {
+    Data,
+    Glue,
+    BareCarrier,
+}
+
+/// Decode transport text for byte-domain field splitting with per-byte protocol
+/// provenance ([`SplitByteOrigin`]), handling both raw-byte-marker / `E400`
+/// strings and plain transport strings.
+pub(crate) fn decode_split_value_with_protocol(value: &str) -> (Vec<u8>, Vec<SplitByteOrigin>) {
+    if crate::executor::markers::contains_decodable_transport(value) {
+        return decode_raw_byte_markers_with_protocol(value.as_bytes());
+    }
+    let bytes = value.as_bytes();
+    let origins = bytes
+        .iter()
+        .map(|&byte| {
+            if byte == crate::executor::markers::IFS_GLUE as u8 {
+                SplitByteOrigin::Glue
+            } else if byte < 0x80 && is_carrier_byte(u32::from(byte)) {
+                SplitByteOrigin::BareCarrier
+            } else {
+                SplitByteOrigin::Data
+            }
+        })
+        .collect();
+    (bytes.to_vec(), origins)
+}
+
+/// Re-encode a split byte field back to transport text preserving protocol
+/// provenance: `Data` runs pass through [`bytes_to_shell_text`] (pair-tagging
+/// payload carrier bytes), while `BareCarrier` bytes (such as live `CTLESC`)
+/// are emitted bare so downstream glob/dequote consumers recognize them.
+pub(crate) fn encode_split_field_with_protocol(
+    bytes: &[u8],
+    origins: &[SplitByteOrigin],
+) -> String {
+    let mut output = String::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if origins[index] == SplitByteOrigin::BareCarrier {
+            output.push(char::from(bytes[index]));
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && origins[index] != SplitByteOrigin::BareCarrier {
+            index += 1;
+        }
+        output.push_str(&bytes_to_shell_text(&bytes[start..index]));
+    }
+    output
+}
+
+fn decode_raw_byte_markers_with_protocol(bytes: &[u8]) -> (Vec<u8>, Vec<SplitByteOrigin>) {
     let mut output = Vec::with_capacity(bytes.len());
-    let mut glue = Vec::with_capacity(bytes.len());
+    let mut origins = Vec::with_capacity(bytes.len());
     let mut index = 0usize;
     while index < bytes.len() {
         let Some((ch, char_len)) = next_char(bytes, index) else {
             output.push(bytes[index]);
-            glue.push(false);
+            origins.push(SplitByteOrigin::Data);
             index += 1;
             continue;
         };
@@ -756,34 +824,41 @@ pub(crate) fn decode_raw_byte_markers_with_glue(bytes: &[u8]) -> (Vec<u8>, Vec<b
             match next_char(bytes, index + char_len) {
                 Some((_, next_len)) => {
                     output.extend_from_slice(&bytes[index + char_len..index + char_len + next_len]);
-                    glue.resize(output.len(), false);
+                    origins.resize(output.len(), SplitByteOrigin::Data);
                     index += char_len + next_len;
                 }
                 None => {
                     output.extend_from_slice(&bytes[index..index + char_len]);
-                    glue.resize(output.len(), false);
+                    origins.resize(output.len(), SplitByteOrigin::Data);
                     index += char_len;
                 }
             }
             continue;
         }
         if ch as u32 != RAW_BYTE_MARKER_ESCAPE {
+            let origin = if ch == crate::executor::markers::IFS_GLUE {
+                SplitByteOrigin::Glue
+            } else if (ch as u32) < 0x80 && is_carrier_byte(ch as u32) {
+                SplitByteOrigin::BareCarrier
+            } else {
+                SplitByteOrigin::Data
+            };
             output.extend_from_slice(&bytes[index..index + char_len]);
-            glue.resize(output.len(), ch == crate::executor::markers::IFS_GLUE);
+            origins.resize(output.len(), origin);
             index += char_len;
             continue;
         }
         match next_char(bytes, index + char_len) {
             Some((next_ch, next_len)) if next_ch as u32 == RAW_BYTE_MARKER_ESCAPE => {
                 output.extend_from_slice(&bytes[index..index + char_len]);
-                glue.resize(output.len(), false);
+                origins.resize(output.len(), SplitByteOrigin::Data);
                 index += char_len + next_len;
             }
             Some((next_ch, next_len))
                 if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next_ch as u32)) =>
             {
                 output.push((next_ch as u32 - RAW_BYTE_MARKER_FIRST) as u8);
-                glue.push(false);
+                origins.push(SplitByteOrigin::Data);
                 index += char_len + next_len;
             }
             // E000 + <non-payload char> is user data, not a marker: a
@@ -792,17 +867,17 @@ pub(crate) fn decode_raw_byte_markers_with_glue(bytes: &[u8]) -> (Vec<u8>, Vec<b
             // on its own.
             Some(_) => {
                 output.extend_from_slice(&bytes[index..index + char_len]);
-                glue.resize(output.len(), false);
+                origins.resize(output.len(), SplitByteOrigin::Data);
                 index += char_len;
             }
             _ => {
                 output.extend_from_slice(&bytes[index..index + char_len]);
-                glue.resize(output.len(), false);
+                origins.resize(output.len(), SplitByteOrigin::Data);
                 index += char_len;
             }
         }
     }
-    (output, glue)
+    (output, origins)
 }
 
 fn next_char(bytes: &[u8], index: usize) -> Option<(char, usize)> {

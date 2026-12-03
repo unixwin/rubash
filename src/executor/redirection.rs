@@ -189,6 +189,19 @@ pub(in crate::executor) enum RedirectRejection {
     /// script keeps running). The diagnostic is already reported and the
     /// status already set when the walker returns this.
     FatalNounset,
+    /// An arithmetic error inside a redirect target word, non-fatal class
+    /// (plain evalerror): GNU evalerror jumps DISCARD — the current
+    /// command's list is abandoned with status 1 and the script
+    /// continues at the next line (the -c string ends instead, per the
+    /// run_one_command DISCARD catch). The diagnostic is already
+    /// printed at expansion time.
+    ArithDiscard,
+    /// The fatal class of the same error (nounset, or POSIX-mode
+    /// non-interactive): GNU subst.c:4296 exp_jump_to_top_level
+    /// (FORCE_EOF) — the non-interactive shell ends with the mode's
+    /// fatal status. In interactive mode the same error is a DISCARD,
+    /// never this variant.
+    ArithFatal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -408,23 +421,20 @@ impl Executor {
     /// A redirect injected from an enclosing compound
     /// (GROUP_REDIRECT_INJECTED_MARK) mirrors a redirection GNU applies once
     /// to the compound's real descriptors (redir.c:767-955
-    /// do_redirection_internal). When the fd table already carries a File
-    /// endpoint for that fd — the group scope's binding — the leaf must
-    /// write through that shared open file description, not a fresh
-    /// append-mode reopen whose offset starts at the file's end while the
-    /// bound description's offset stays behind (or vice versa: a dup of the
-    /// bound fd clobbers what append-channel leaves wrote). Returns true
-    /// when the injected redirect is already realized by the live binding.
+    /// do_redirection_internal). When the fd table already carries an entry
+    /// for that fd — the group scope's binding, or a body `exec` mutation
+    /// such as `exec 1>&-` (`redir.c:1239 r_close_this`,
+    /// `builtins/exec.def:132-136`) — the live `fd_table` entry is
+    /// authoritative, and the leaf must never re-open the outer compound's
+    /// target on top of it. Returns true when `redirect` is an injected
+    /// group redirect whose descriptor already has an entry in `fd_table`.
     pub(in crate::executor) fn injected_redirect_fd_is_bound(
         &self,
         redirect: &Redirect,
         fd: u32,
     ) -> bool {
         crate::executor::support_names::is_injected_group_redirect(redirect)
-            && matches!(
-                self.fd_table.write_endpoint(fd),
-                Some(FdWriteEndpoint::File(_))
-            )
+            && self.fd_table.entries.contains_key(&fd)
     }
 
     /// RESTRICTED_SHELL scan for a COMPOUND command's own redirects (#804).
@@ -488,6 +498,82 @@ impl Executor {
         Ok(None)
     }
 
+    /// rubash#4300: the verdict of an arithmetic error latched while
+    /// expanding `redirect`'s target word — the arithmetic diagnostic
+    /// is already printed through the fd-2 dispatch at expansion time
+    /// (write_diagnostic_fd2), so the caller must not classify the
+    /// failed word a second time: GNU redir.c stops after the
+    /// expansion error. The verdict is the same one the argument
+    /// position raises through abort_on_expansion_errors — a DISCARD
+    /// for the plain evalerror class, a FORCE_EOF for the fatal
+    /// class (nounset, or POSIX-mode non-interactive; in interactive
+    /// mode the same error is a DISCARD, never fatal). The entry's
+    /// verdict is recorded in the per-command memo so a later site
+    /// for the SAME entry (the restricted diagnostic, the exec fd-var
+    /// re-apply, the gate itself) still sees it after the first site
+    /// consumed the latch; a command substitution's own arithmetic
+    /// failure never reaches this latch (the comsub boundary
+    /// snapshots and restores ShellState), so its empty result still
+    /// reports `ambiguous redirect` exactly like GNU. The latch is
+    /// consumed here in every class (the #3287 discipline — the site
+    /// that owns the error clears it, so the latch cannot leak into
+    /// the next command and discard it); the gate raises the recorded
+    /// verdict, so nothing downstream needs the latch standing. The
+    /// evalerror exemptions are armed either way (rubash#439 no ERR
+    /// trap, rubash#1518 no errexit promotion), so the failed
+    /// command reads as an arithmetic evalerror rather than a plain
+    /// redirect failure. Returns the verdict when an arithmetic error
+    /// is pending for this entry, None otherwise.
+    pub(in crate::executor) fn redirect_target_arithmetic_error(
+        &mut self,
+        redirect: &Redirect,
+    ) -> Option<RedirectRejection> {
+        let key = Self::redirect_target_memo_key(redirect);
+        if self.shell_state.arithmetic_expansion_error.get() {
+            let fatal = !self.invocation_interactive()
+                && (self.shell_state.arithmetic_nounset_error.get() || self.posix_mode_enabled());
+            let verdict = if fatal {
+                RedirectRejection::ArithFatal
+            } else {
+                RedirectRejection::ArithDiscard
+            };
+            self.redirect_target_arith_error
+                .borrow_mut()
+                .insert(key, verdict);
+            // rubash#439: an expansion error, not a failed command.
+            self.command_expansion_failed.set(true);
+            // rubash#1518: the arithmetic evalerror class — the
+            // reader's errexit promotion skips it.
+            self.evalerror_arith_pending.set(true);
+            self.shell_state.arithmetic_expansion_error.set(false);
+            self.shell_state.arithmetic_fatal_error.set(false);
+            self.shell_state.arithmetic_nonfatal_error.set(false);
+            return Some(verdict);
+        }
+        self.redirect_target_arith_error.borrow().get(&key).copied()
+    }
+
+    /// rubash#4303: the [`ExecuteError`] form of the verdict above —
+    /// the compound prepare arms and the compound binder raise it
+    /// directly (the simple-command gate converts through its own
+    /// rejection channel; same values, same classes: a plain
+    /// evalerror DISCARDs the command's list at status 1, the fatal
+    /// class ends the non-interactive shell with the mode's fatal
+    /// status).
+    pub(in crate::executor) fn redirect_target_arithmetic_error_as_execute_error(
+        &mut self,
+        redirect: &Redirect,
+    ) -> Option<ExecuteError> {
+        self.redirect_target_arithmetic_error(redirect)
+            .map(|verdict| {
+                if verdict == RedirectRejection::ArithFatal {
+                    ExecuteError::ExitCode(self.expansion_fatal_status())
+                } else {
+                    ExecuteError::ExpansionFailure(1)
+                }
+            })
+    }
+
     /// GNU redir.c:911-919 for ONE restricted-write entry: ambiguity
     /// resolves BEFORE the restricted refusal — redirection_expand yields
     /// zero fields without an anchored quoted span, or more than one
@@ -502,6 +588,13 @@ impl Executor {
     ) -> Result<Vec<u8>, ExecuteError> {
         let var_name = redirect.fd_var.as_deref().unwrap_or_default();
         let target = self.expand_redirect_target(redirect);
+        // rubash#4300: an arithmetic error inside this word was already
+        // reported at expansion time; GNU redir.c:911-919 never runs the
+        // ambiguity classification on it. No diagnostic to return (the
+        // caller still refuses the entry with status 1).
+        if self.redirect_target_arithmetic_error(redirect).is_some() {
+            return Ok(Vec::new());
+        }
         let raw_word = redirect
             .target_metadata
             .raw
@@ -880,6 +973,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         settle_superseded_net_outputs: bool,
+        undoable_walk: bool,
     ) -> Result<Option<RedirectRejection>, ExecuteError> {
         // rubash#3828: this gate is an early redirect walk of the
         // command — retire pending preopened handles an earlier
@@ -1023,7 +1117,7 @@ impl Executor {
         // mirrors ARE the list and do advance it).
         let mut gate_walk = super::trap_exec::FdWalkSpace::new();
         let mut gate_occupied: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        let mut prev_fixed: Option<&Redirect> = None;
+        let mut prev_fixed: Option<(usize, &Redirect)> = None;
 
         for (index, redirect) in candidates.iter().enumerate() {
             // rubash#2281: fold this command's recorded {var} closes
@@ -1055,10 +1149,33 @@ impl Executor {
             // saves into the scan (see the shadow's declaration
             // above): each save slot joins the open set, carrying
             // the endpoint class of the descriptor the save copies.
-            if let Some(prev) = prev_fixed.take() {
-                for (slot, source) in
+            if let Some((prev_index, prev)) = prev_fixed.take() {
+                let saves = if undoable_walk {
+                    let Some(saves) =
+                        self.try_fd_walk_register_saves(&mut gate_walk, prev, &gate_occupied)
+                    else {
+                        let prev_target = self.expand_redirect_target(prev);
+                        let err_name = self.undo_save_error_target_name(prev, &prev_target);
+                        let mut stderr = Vec::new();
+                        writeln!(
+                            &mut stderr,
+                            "{}redirection error: cannot duplicate fd: Too many open files",
+                            self.script_name_prefix()
+                        )?;
+                        writeln!(
+                            &mut stderr,
+                            "{}{err_name}: Too many open files",
+                            self.compound_redirect_error_prefix(cmd)
+                        )?;
+                        self.write_redirect_diagnostic_at(cmd, prev_index, &stderr)?;
+                        self.exit_code = 1;
+                        return Ok(Some(RedirectRejection::Command));
+                    };
+                    saves
+                } else {
                     self.fd_walk_register_saves(&mut gate_walk, prev, &gate_occupied)
-                {
+                };
+                for (slot, source) in saves {
                     gate_occupied.insert(slot);
                     opened.insert(slot, true);
                     let socket = scan_endpoint_is_socket(self, source, &opened_socket);
@@ -1072,7 +1189,7 @@ impl Executor {
                 if let Some(fd) = redirect.fd {
                     gate_occupied.insert(fd);
                 }
-                prev_fixed = Some(redirect);
+                prev_fixed = Some((index, redirect));
             }
             if matches!(redirect.kind, crate::parser::RedirectKind::HereString) {
                 // rubash#2292: a here-string DOES bind its redirector
@@ -1207,6 +1324,16 @@ impl Executor {
             // simple command's redirect list, so it owns the abort.
             if self.redirect_failglob_aborted() {
                 return Err(ExecuteError::ExpansionFailure(1));
+            }
+            // rubash#4300: an arithmetic error inside this redirect
+            // word was already reported at expansion time (see
+            // redirect_target_arithmetic_error); GNU redir.c stops
+            // there — the failed word never reaches the ambiguity
+            // classification below, and the failure is the current
+            // command's only (rc=1, the script continues).
+            if let Some(verdict) = self.redirect_target_arithmetic_error(redirect) {
+                self.exit_code = 1;
+                return Ok(Some(verdict));
             }
             let raw_word = redirect
                 .target_metadata
@@ -1936,6 +2063,32 @@ impl Executor {
                     redirector,
                     crate::special_paths::is_net_redirect_target(&target),
                 );
+            }
+        }
+
+        if undoable_walk {
+            if let Some((prev_index, prev)) = prev_fixed.take() {
+                if self
+                    .try_fd_walk_register_saves(&mut gate_walk, prev, &gate_occupied)
+                    .is_none()
+                {
+                    let prev_target = self.expand_redirect_target(prev);
+                    let err_name = self.undo_save_error_target_name(prev, &prev_target);
+                    let mut stderr = Vec::new();
+                    writeln!(
+                        &mut stderr,
+                        "{}redirection error: cannot duplicate fd: Too many open files",
+                        self.script_name_prefix()
+                    )?;
+                    writeln!(
+                        &mut stderr,
+                        "{}{err_name}: Too many open files",
+                        self.compound_redirect_error_prefix(cmd)
+                    )?;
+                    self.write_redirect_diagnostic_at(cmd, prev_index, &stderr)?;
+                    self.exit_code = 1;
+                    return Ok(Some(RedirectRejection::Command));
+                }
             }
         }
 
@@ -3577,25 +3730,14 @@ impl Executor {
                         return Ok(true);
                     }
                     // See injected_redirect_fd_is_bound: an injected group
-                    // redirect is already realized when the seeded fd holds
-                    // the group's shared File binding (the seeded state maps
-                    // fd-table File endpoints to SharedFile one-to-one).
-                    // The pipeline routing walks (route_pipeline_stage_streams,
-                    // pipeline_stage_stdio_targets) re-seed fd 1 as the stage
-                    // pipe (OutputTarget::Stdout, defer_stdout_writes) BEFORE
-                    // the ordered walk — the binding is still the group's
-                    // File in the fd table, so the skip must hold there too:
-                    // falling through to open_command_output_target replaced
-                    // the shared description with a Path target whose writes
-                    // reopen in append mode on a second offset, and the
-                    // body's later writes through the bound handle overwrote
-                    // the pipeline's contribution (niubash#532:
-                    // `( echo A; printf B | cat; echo C ) > f` lost B).
-                    if self.injected_redirect_fd_is_bound(redirect, fd)
-                        && (matches!(state.fds.get(&fd), Some(OutputTarget::SharedFile(_)))
-                            || (state.defer_stdout_writes
-                                && matches!(state.fds.get(&fd), Some(OutputTarget::Stdout))))
-                    {
+                    // redirect is already realized by the enclosing compound's
+                    // fd-table entry (or superseded by a body `exec` close /
+                    // rebinding such as `exec 1>&-`), and pipeline routing
+                    // walks re-seed fd 1 as OutputTarget::Stdout with
+                    // defer_stdout_writes. In all cases, skip re-opening the
+                    // outer target so the live fd-table binding (or stage
+                    // pipe) stays authoritative (niubash#532, rubash#4307).
+                    if self.injected_redirect_fd_is_bound(redirect, fd) {
                         state.saw_output_redirect = true;
                         continue;
                     }
