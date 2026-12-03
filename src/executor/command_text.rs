@@ -308,6 +308,30 @@ pub(in crate::executor) fn simple_command_first_word_end_line(cmd: &CommandNode)
     }
 }
 
+/// execute_cmd.c:1799-1806: inside a user `( )` child, a body that is a
+/// single simple command is marked CMD_NO_FORK — a disk command then
+/// execs in that child (execute_cmd.c:5782-5784 nofork) instead of
+/// forking a member. The exec is abandoned when the command leaves FIFOs
+/// pending (execute_cmd.c:4927-4929 fifos_pending, i.e. a process
+/// substitution), and an async (`cmd &`) body forks by construction.
+/// In the no-fork shapes anything the body kills IS the subshell
+/// process, so the parent's job table names the whole `( ... )`
+/// (rubash#2236); a multi-command body forks each member, whose notice
+/// names the bare member text (rubash#2697). `body` is the region's
+/// command list.
+pub(in crate::executor) fn subshell_body_runs_in_parens_process(body: &[CommandNode]) -> bool {
+    let [node] = body else {
+        return false;
+    };
+    command_is_plain_simple(node)
+        && !node.background
+        && node.process_substitutions.is_empty()
+        && !node
+            .redirects
+            .iter()
+            .any(|redirect| redirect.target.starts_with("<(") || redirect.target.starts_with(">("))
+}
+
 /// Whether `cmd` is a plain simple command — no compound payload and
 /// no wrapper payload (the exact predicate
 /// `simple_command_first_word_end_line` used inline before rubash#3299;

@@ -1589,8 +1589,20 @@ impl Executor {
     /// raw-vs-value filter fails and every word falls into the single-quote
     /// fallback), so prefer the stored text and keep
     /// bash_command_source_text as the shape-preserving fallback.
+    ///
+    /// The fork-optimization split (execute_cmd.c:1799-1806): when the
+    /// enclosing user `( )` body is a single simple command, GNU runs it in
+    /// the subshell process itself, so the dying process is the PARENT's
+    /// job and its command text is the whole `( ... )`
+    /// (execute_cmd.c:701 make_child) — wrap the member text the flat
+    /// emulation carries (rubash#2236). A multi-command body forks its
+    /// members into the subshell's own table, whose jobs carry the bare
+    /// member text (execute_cmd.c:2777 append_process — rubash#2697), so
+    /// the flag stays clear and no wrap is added. A layer death passes the
+    /// `( ... )` node itself and its stored text is already the whole job
+    /// command, so it is never re-wrapped.
     pub(crate) fn signal_notice_command_text(&self, cmd: &CommandNode) -> String {
-        if let Some(text) = self
+        let text = if let Some(text) = self
             .shell_state
             .env_vars
             .get("__RUBASH_LAST_COMMAND")
@@ -1599,6 +1611,11 @@ impl Executor {
             text.clone()
         } else {
             bash_command_source_text(cmd)
+        };
+        if self.shell_state.subshell_body_no_fork.get() && cmd.subshell_command.is_none() {
+            format!("( {text} )")
+        } else {
+            text
         }
     }
 
