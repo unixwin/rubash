@@ -1,0 +1,25 @@
+name: captain-runner-pilot
+on:
+  push:
+    branches: [captain/runner-pilot]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: [self-hosted, captain-gcp]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          echo "host: $(hostname)  cores: $(nproc)"
+          ~/.cargo/bin/cargo --version
+          ~/.cargo/bin/cargo nextest --version || echo "no nextest"
+          df -h / | tail -1
+      - name: Timed debug build
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          time cargo build 2>&1 | tail -3
+          df -h / | tail -1
+          du -sh ~/.cargo/registry 2>/dev/null || true
