@@ -4080,17 +4080,24 @@ pub fn inject_console_ctrl_c() {
     crate::builtins::kill::note_console_ctrl_c();
 }
 
-/// Tier B host hook (PLAN row 11, M-3): note a console Ctrl+Z the
-/// host's own input watch received, so the engine's in-process waits
-/// see the stop request (rubash#3467, companion to niubash#877).
+/// Tier B host hook (PLAN row 11, M-3): deliver a console Ctrl+Z the
+/// host's own input watch received (rubash#3467, companion to
+/// niubash#877). The keypress is the terminal's SIGTSTP, addressed to
+/// the foreground JOB, never to the shell: when a stoppable foreground
+/// wait is in progress — an external command, the emulated `sleep`,
+/// or `fg`'s wait, in an interactive session with the monitor option
+/// on, at the top level — its job stops (`[N]+  Stopped …`, `$?` 148,
+/// resumable with `fg`/`bg`); with no such wait the shell itself is in
+/// the foreground and the request is dropped, as GNU's interactive
+/// shell ignores SIGTSTP for itself. A TSTP trap is never consulted.
 /// This is the driver-layer face hosts consume; it delegates to the
-/// kill builtin's mailbox plumbing
-/// (`builtins::kill::note_console_ctrl_z`), which is internal from
-/// this row on. On Unix it is a no-op by design: the kernel delivers
-/// SIGTSTP to the foreground process group and waitpid reports the
-/// stop — there is no console keypress to forward.
+/// kill builtin's internal plumbing
+/// (`builtins::kill::note_console_ctrl_z`). On Unix it is a no-op by
+/// design: the kernel delivers SIGTSTP to the foreground process group
+/// and waitpid reports the stop — there is no console keypress to
+/// forward.
 pub fn inject_console_ctrl_z() {
-    crate::builtins::kill::note_console_ctrl_z();
+    let _ = crate::builtins::kill::note_console_ctrl_z();
 }
 
 /// Tier B host hook (PLAN row 11, M-3): consume the background

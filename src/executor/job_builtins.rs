@@ -2727,6 +2727,27 @@ impl Executor {
         retain_for_explicit_wait: bool,
         force: bool,
     ) -> Result<WaitPidOutcome, ExecuteError> {
+        self.wait_for_background_pid_inner(pid, retain_for_explicit_wait, force, None)
+    }
+
+    /// The body of [`Self::wait_for_background_pid`]. `stop_window` is
+    /// set only by the Windows `fg` wait (rubash#3467): fg's wait_for
+    /// runs with the job holding the terminal (jobs.c:3917-3918
+    /// start_job, then jobs.c:3938 wait_for), so it is the one wait a
+    /// console ^Z addresses, and the WUNTRACED report of the re-stop
+    /// (jobs.c:4077) is a wait outcome. The `wait` builtin's job is in
+    /// the background — the ^Z goes to the shell itself there, which
+    /// ignores it — so its waits pass `None`, as unix always does (its
+    /// fg wait under job control is wait_for_fg_job_control).
+    fn wait_for_background_pid_inner(
+        &mut self,
+        pid: u32,
+        retain_for_explicit_wait: bool,
+        force: bool,
+        stop_window: Option<&crate::signals::console_stop::ForegroundStopWindow<'_>>,
+    ) -> Result<WaitPidOutcome, ExecuteError> {
+        #[cfg(unix)]
+        let _ = stop_window;
         // GNU trap.c:604-611: a trapped signal arriving while the wait
         // builtin blocks longjmps out of the wait FROM THE SIGNAL HANDLER --
         // the signal wins over the child's exit even when both are pending
@@ -2860,6 +2881,17 @@ impl Executor {
                 }
                 break crate::executor::wait_status::process_exit_status(&done);
             }
+            // rubash#3467 (Windows): the console ^Z reached fg's job —
+            // the re-stop. A stop that could not land (the member
+            // finished in the race) leaves the wait running; the next
+            // poll reaps it.
+            #[cfg(not(unix))]
+            if stop_window.is_some_and(|window| window.take_request()) {
+                if let Some(stopped) = self.windows_restop_fg_job(pid) {
+                    self.background_children.insert(pid, child);
+                    return Ok(stopped);
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         self.join_coproc_stderr_forwarder(pid)?;
@@ -2878,6 +2910,63 @@ impl Executor {
         self.shell_state.job_table.mark_job_waited_by_pid(pid);
         self.forget_background_runtime(pid);
         Ok(WaitPidOutcome::Status(status))
+    }
+
+    /// rubash#3467 (Windows only): fg's re-stop — the console ^Z
+    /// reached the job fg resumed and is waiting on, the stop GNU's
+    /// waitchld reports under WUNTRACED (jobs.c:4077) and
+    /// set_job_status_and_cleanup records (jobs.c:4336-4343). The
+    /// terminal's SIGTSTP stops the job's whole process group, so
+    /// every live member is suspended — the waited one (`pid`, whose
+    /// handle the caller holds and parks again) and each other member
+    /// still parked in `background_children` — through the kill
+    /// builtin's Windows STOP path, and each suspended member goes
+    /// Stopped. The job then settles exactly like a first stop
+    /// (`windows_settle_stopped_job`: current, background-listed,
+    /// SIGTSTP loop breaking), and the caller's Stopped arm prints the
+    /// notice into fg's output and ends fg at 128+20 (jobs.c:3220-3221,
+    /// the unix fg arm's shape). `None` when the waited member could
+    /// not be suspended — it finished in the race — so there is no
+    /// stop to report. Owed: grandchildren a member spawned are not
+    /// recorded pids and are not suspended (Windows has no process
+    /// group; the resume side, deliver_job_sigcont, is per-pid too).
+    #[cfg(not(unix))]
+    fn windows_restop_fg_job(&mut self, pid: u32) -> Option<WaitPidOutcome> {
+        let stop_signal = crate::builtins::kill::SIGTSTP_NUMBER;
+        if crate::builtins::kill::send_signal(pid, stop_signal).is_err() {
+            return None;
+        }
+        let job_id = self.shell_state.job_table.job_id_for_pid(pid);
+        let other_live_members: Vec<u32> = job_id
+            .and_then(|job_id| self.shell_state.job_table.jobs.get(&job_id))
+            .map(|entry| {
+                entry
+                    .pids
+                    .iter()
+                    .copied()
+                    .filter(|member| {
+                        *member != pid
+                            && entry.processes.get(member).is_some_and(|process| {
+                                process.state != crate::jobs::ProcessState::Completed
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for member in other_live_members {
+            if self.background_children.contains_key(&member)
+                && crate::builtins::kill::send_signal(member, stop_signal).is_ok()
+            {
+                self.shell_state
+                    .job_table
+                    .mark_stopped(member, Some(stop_signal));
+            }
+        }
+        self.windows_settle_stopped_job(pid, stop_signal);
+        Some(WaitPidOutcome::Stopped {
+            job_id: job_id.unwrap_or(0),
+            stop_signal,
+        })
     }
 
     /// rubash#2398: fg's wait while the job-control channel is live —
@@ -3168,6 +3257,11 @@ impl Executor {
                 // Explicitly ignored (trap '' USR1) or SIGCHLD under posix:
                 // not fatal, not interrupting.
                 Some(_) => continue,
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself — a SIGTSTP addressed to the
+                // shell neither stops nor interrupts its `wait`
+                // (rubash#3467, see interactive_shell_ignores_stop_signal).
+                None if self.interactive_shell_ignores_stop_signal(signal) => continue,
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, interrupting the wait, is the
@@ -4139,8 +4233,16 @@ impl Executor {
         } else {
             self.wait_for_background_pid(pid, false, false)
         };
+        // rubash#3467: on Windows fg's wait is the foreground job's —
+        // the wait a console ^Z addresses — so it holds the
+        // console-stop window, and a re-stop is a wait outcome
+        // (WaitPidOutcome::Stopped below), the unix WUNTRACED arm's
+        // twin.
         #[cfg(not(unix))]
-        let wait_result = self.wait_for_background_pid(pid, false, false);
+        let wait_result = {
+            let stop_window = self.foreground_stop_window();
+            self.wait_for_background_pid_inner(pid, false, false, stop_window.as_ref())
+        };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait.
         #[cfg(unix)]
@@ -4166,7 +4268,8 @@ impl Executor {
         match wait_outcome? {
             WaitPidOutcome::Status(status) | WaitPidOutcome::Interrupted(status) => Ok(status),
             // The job stopped again under fg's wait (reachable via
-            // wait_for_fg_job_control, rubash#2398): GNU reports the
+            // wait_for_fg_job_control, rubash#2398, and on Windows via
+            // the console-stop re-stop arm, rubash#3467): GNU reports the
             // stop as fg's own output — the notice rides fg's stderr
             // so it lands after the command text printed above, in
             // the order wait_for's notify produces it. Same

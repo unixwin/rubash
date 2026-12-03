@@ -1,5 +1,19 @@
 use super::*;
 
+/// rubash#3467 (Windows only): how a console ^Z against the emulated
+/// `sleep` settled — see `Executor::windows_stop_virtual_sleep`.
+#[cfg(not(unix))]
+enum VirtualSleepStop {
+    /// The sleeper carrier materialized and is parked as the stopped
+    /// job.
+    Stopped,
+    /// The remainder ran out before the stop could land: the sleep
+    /// completed.
+    Completed,
+    /// No carrier could be built: the ^Z is lost, the sleep goes on.
+    NotMaterialized,
+}
+
 /// rubash#1166: rebase a trap action's parsed line numbers onto the line
 /// the trap fired at. GNU parses the action string with line_number
 /// starting at the triggering command's line (trap.c _run_trap_internal
@@ -2924,6 +2938,34 @@ impl Executor {
         false
     }
 
+    /// rubash#3467: whether an UNTRAPPED mailbox `signal` is one this
+    /// shell ignores for itself as an interactive shell — the stop
+    /// class, which GNU's interactive shell sets to SIG_IGN
+    /// (jobs.c:4949-4957 initialize_job_signals), so a SIGTSTP,
+    /// SIGTTIN or SIGTTOU addressed to it (`kill -TSTP $$`,
+    /// `Session::inject_signal`) neither stops it nor interrupts what
+    /// it is running. The mailbox drains drop such a delivery like the
+    /// SIGQUIT ignore above them (sig.c:333), instead of the
+    /// interactive 128+N discard. On unix the kernel disposition
+    /// already is that ignore (rubash#2836(i), dispositions.rs) and
+    /// the drains' stale-handler checks discard queued copies, so the
+    /// rule is non-unix only. A non-interactive shell keeps the
+    /// untrapped classification (GNU's SIG_DFL stops the script shell
+    /// itself, which the mailbox cannot model). A console ^Z never
+    /// reaches this queue at all — it is addressed to the foreground
+    /// job, see signals::console_stop.
+    pub(crate) fn interactive_shell_ignores_stop_signal(&self, signal: i32) -> bool {
+        #[cfg(unix)]
+        {
+            let _ = signal;
+            false
+        }
+        #[cfg(not(unix))]
+        {
+            crate::builtins::kill::is_wire_stop_class(signal) && self.invocation_interactive()
+        }
+    }
+
     /// rubash#2233: poll the mailbox for an untrapped interactive
     /// SIGHUP WITHOUT running any trap actions. The interactive
     /// reader's tty-read-error path needs exactly this asymmetry:
@@ -3119,6 +3161,12 @@ impl Executor {
                 // overrides the ignore, and `trap - QUIT` returns to it
                 // (trap.c marks SIGQUIT SIG_SPECIAL for that reset).
                 if signal == crate::builtins::kill::SIGQUIT_NUMBER {
+                    continue;
+                }
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself (rubash#3467, see
+                // interactive_shell_ignores_stop_signal).
+                if self.interactive_shell_ignores_stop_signal(signal) {
                     continue;
                 }
                 // rubash#2233/#2346: an untrapped terminating signal
@@ -3511,6 +3559,9 @@ impl Executor {
                 // sig.c:333: every shell ignores SIGQUIT for itself; an
                 // untrapped delivery while blocked is dropped, not fatal.
                 None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself (rubash#3467).
+                None if self.interactive_shell_ignores_stop_signal(signal) => {}
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, delivered while blocked, is
@@ -3783,6 +3834,11 @@ impl Executor {
             super::external_inner::ForegroundBuiltinSigintGuard::hold_if_interactive_untrapped(
                 self,
             );
+        // rubash#3467: the emulation stands in for GNU's foreground
+        // `sleep` child — the job a console ^Z addresses (see
+        // foreground_stop_window for when the channel is live).
+        #[cfg(not(unix))]
+        let stop_window = self.foreground_stop_window();
         loop {
             // rubash#2810: the token poll inside the wait loop — one
             // relaxed load per 50ms slice, same cadence as the signal
@@ -3830,17 +3886,24 @@ impl Executor {
                 other => other?,
             }
             #[cfg(not(unix))]
-            if let Err(error) = self.observe_signals_while_blocked() {
-                // rubash#3467: an untrapped TSTP (128+20) stops the
-                // virtual sleep instead of ending it — the Windows
-                // Stopped arm. Any other untrapped delivery keeps the
-                // pre-existing unwind.
-                if let ExecuteError::ExitCode(code) = error {
-                    if code == 128 + crate::builtins::kill::SIGTSTP_NUMBER {
-                        return self.windows_stop_virtual_sleep(command_text, deadline);
+            self.observe_signals_while_blocked()?;
+            // rubash#3467: the console ^Z reached the emulated child —
+            // the stop waitchld's WUNTRACED report delivers
+            // (jobs.c:4077). A stop that could not materialize leaves
+            // the sleep running, the ^Z lost like a stop the terminal
+            // never delivered.
+            #[cfg(not(unix))]
+            if stop_window
+                .as_ref()
+                .is_some_and(|window| window.take_request())
+            {
+                match self.windows_stop_virtual_sleep(command_text, deadline) {
+                    VirtualSleepStop::Stopped => {
+                        return Ok(Some(crate::builtins::kill::SIGTSTP_NUMBER));
                     }
+                    VirtualSleepStop::Completed => return Ok(None),
+                    VirtualSleepStop::NotMaterialized => {}
                 }
-                return Err(error);
             }
             // observe_signals_while_blocked re-queued any trapped
             // deliveries; take them back for the virtual-child check
@@ -3907,23 +3970,22 @@ impl Executor {
     /// its own `sleep` takes the fast path too; its stdio is null
     /// (a sleeper prints nothing).
     ///
-    /// Returns `Ok(Some(20))` when the stop materialized (the caller
-    /// records 128+20, like the unix stopped wait), `Ok(None)` when
-    /// the sleeper already ran out the remainder before the suspend
-    /// landed (the sleep completed, not stopped), and
-    /// `Err(ExitCode(148))` when no carrier could be built — the
-    /// pre-existing unwind (sleep ends at 148 with no job), exactly
-    /// the status quo ante for that corner.
+    /// The caller turns [`VirtualSleepStop::Stopped`] into the 128+20
+    /// status of the unix stopped wait; `Completed` means the
+    /// remainder ran out before the suspend landed (the sleep
+    /// completed, not stopped); `NotMaterialized` means no carrier
+    /// could be built and the sleep goes on — never an unwind, which
+    /// would read as an exit jump in an interactive session.
     #[cfg(not(unix))]
     fn windows_stop_virtual_sleep(
         &mut self,
         command: &str,
         deadline: std::time::Instant,
-    ) -> Result<Option<i32>, ExecuteError> {
+    ) -> VirtualSleepStop {
         use crate::builtins::kill::SIGTSTP_NUMBER;
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER));
+            return VirtualSleepStop::Completed;
         }
         let exe = crate::executor::test_rubash_binary_from_env()
             .or_else(crate::executor::test_rubash_binary_from_current_exe)
@@ -3941,11 +4003,13 @@ impl Executor {
         }
         let mut child = match crate::fault_injection::spawn_command(&mut sleeper) {
             Ok(child) => child,
-            Err(_) => return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER)),
+            Err(_) => return VirtualSleepStop::NotMaterialized,
         };
         let pid = child.id();
         // Suspend promptly. A few retries: the thread snapshot can
-        // race process creation under wine.
+        // race process creation under wine. A failed attempt changed
+        // no thread (the Windows STOP path fails only then), so a
+        // retry can never suspend a thread twice.
         let mut suspended = false;
         for _ in 0..3 {
             if crate::builtins::kill::send_signal(pid, SIGTSTP_NUMBER).is_ok() {
@@ -3959,22 +4023,19 @@ impl Executor {
             // suspend landed: a finished sleeper means the sleep
             // completed, not stopped.
             if let Ok(Some(_)) = child.try_wait() {
-                return Ok(None);
+                return VirtualSleepStop::Completed;
             }
             let _ = child.kill();
             let _ = child.wait();
-            return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER));
+            return VirtualSleepStop::NotMaterialized;
         }
-        // observe() classified the delivery as a death + (interactive)
-        // discard before returning it; a stop is neither — drop both
-        // records so no death notice prints and the list continues
-        // (GNU jobs.c:3243; see windows_stop_fg_child).
-        let _ = crate::builtins::kill::take_adjudicated_signal_death();
-        self.take_signal_discard_pending();
+        // A stop is neither a death nor a list discard: the list
+        // continues after it (GNU jobs.c:3243; see
+        // windows_stop_fg_child).
         self.windows_mark_fg_stopped(pid, command, SIGTSTP_NUMBER);
         self.background_children
             .insert(pid, crate::fd::SpawnedChild::from(child));
-        Ok(Some(SIGTSTP_NUMBER))
+        VirtualSleepStop::Stopped
     }
 
     /// Run the ERR trap after a command (or pipeline) completes with a
