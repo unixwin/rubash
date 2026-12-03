@@ -3037,6 +3037,17 @@ impl Executor {
         let fd1_closed = state
             .fd_target(1)
             .is_some_and(|target| *target == OutputTarget::Closed);
+        // rubash#2811 (fault bench, write arm): GNU builtins write fd 1
+        // through ONE stdio stream and report its failure once —
+        // builtins/common.c:319 sh_chkwrite tests ferror(stdout) after
+        // the builtin's final fflush, prints `write error` a single
+        // time, and fpurge()s whatever the dead stream still held. A
+        // log-backed builtin hands this walk one chunk per write
+        // (`declare -p v` is five), and each failing chunk used to
+        // print its own `declare: write error` line. After the first
+        // failed fd-1 chunk the remaining fd-1 chunks are the purged
+        // buffer: neither written nor re-reported.
+        let mut fd1_write_failed = false;
         for (fd, bytes) in chunks {
             if *fd == u8::MAX {
                 pass += 1;
@@ -3132,6 +3143,21 @@ impl Executor {
                         return Err(error);
                     }
                 }
+                continue;
+            }
+            if *fd == 1 {
+                if fd1_write_failed {
+                    continue;
+                }
+                written_fds.insert(1);
+                // The write-failure flag doubles as this chunk's verdict:
+                // write_state_output_or_diagnostic sets it exactly when it
+                // reported (closed fd or sh_chkwrite arm).
+                let earlier = self.last_builtin_write_failed.replace(false);
+                self.write_state_output_or_diagnostic(cmd, &state, 1, bytes)?;
+                fd1_write_failed = self.last_builtin_write_failed.get();
+                self.last_builtin_write_failed
+                    .set(earlier || fd1_write_failed);
                 continue;
             }
             written_fds.insert(u32::from(*fd));
