@@ -68,7 +68,6 @@ const UPSTREAM_TESTS: &str = "third_party/bash/tests";
 /// own canaries below).
 fn run_golden_fixture(name: &str, timeout_secs: u64, corpus: &[&str]) {
     let root = manifest_dir();
-    std::env::set_current_dir(&root).expect("cwd to manifest dir");
     // The trap matrix is timing-sensitive (the parent must reach its
     // `kill' after the child installed the trap but before its sleep
     // ends); under parallel test load that window can close. Serialize
@@ -79,7 +78,7 @@ fn run_golden_fixture(name: &str, timeout_secs: u64, corpus: &[&str]) {
     } else {
         None
     };
-    let dir = prepare_scratch(name, corpus);
+    let dir = prepare_scratch(&root, name, corpus);
     let out = run_rubash_in(
         &dir,
         &[&format!("{name}.sh")],
@@ -256,7 +255,11 @@ fn nvm_load_timing_gate() {
         return;
     };
     let root = manifest_dir();
-    let dir = std::env::temp_dir().join(format!("rubash-nvm-timing-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "rubash-nvm-timing-{}-{}",
+        std::process::id(),
+        next_scratch_id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("nvmdir")).expect("create timing scratch");
     std::fs::copy(root.join(CORPUS_DIR).join("nvm/nvm.sh"), dir.join("nvm.sh"))
@@ -509,11 +512,11 @@ fn wait_bounded(child: &mut Child, limit: Duration) -> RunOutcome {
     }
 }
 
-fn prepare_scratch(name: &str, corpus: &[&str]) -> PathBuf {
+fn prepare_scratch(root: &Path, name: &str, corpus: &[&str]) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "rubash-regression-{}-{}-{}",
-        name,
+        "rubash-regression-{name}-{}-{}-{}",
         std::process::id(),
+        next_scratch_id(),
         std::thread::current()
             .name()
             .unwrap_or("t")
@@ -522,12 +525,12 @@ fn prepare_scratch(name: &str, corpus: &[&str]) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     std::fs::copy(
-        Path::new(FIXTURE_DIR).join(format!("{name}.sh")),
+        root.join(FIXTURE_DIR).join(format!("{name}.sh")),
         dir.join(format!("{name}.sh")),
     )
     .expect("copy fixture");
     for rel in corpus {
-        let src = Path::new(CORPUS_DIR).join(rel);
+        let src = root.join(CORPUS_DIR).join(rel);
         let dst = dir.join(Path::new(rel).file_name().unwrap());
         std::fs::copy(src, dst).expect("copy corpus file");
     }
@@ -746,6 +749,18 @@ fn issue2056_wait_bounded_drains_pipes_while_waiting() {
     );
 }
 
+/// Convert a forward-slashed Windows drive path (`C:/foo/bar`) to its
+/// POSIX/MSYS spelling (`/c/foo/bar`). Handles any ASCII drive letter so
+/// local (`C:\`) and CI (`D:\`) checkouts normalize symmetrically.
+fn posix_drive_path(slashed: &str) -> Option<String> {
+    let drive = slashed.chars().next().filter(|c| c.is_ascii_alphabetic())?;
+    if slashed.as_bytes().get(1) == Some(&b':') && slashed.as_bytes().get(2) == Some(&b'/') {
+        Some(format!("/{}/{}", drive.to_ascii_lowercase(), &slashed[3..]))
+    } else {
+        None
+    }
+}
+
 /// #2714: diagnostics carry the invocation name — the exe path exactly
 /// as spawned — while the golden fixtures were captured from GNU bash
 /// invoked as `bash`. Normalize the harness's own exe-path token (the
@@ -756,11 +771,8 @@ fn normalized_invocation_text(bytes: &[u8]) -> String {
     let exe = env!("CARGO_BIN_EXE_rubash");
     let slashed = exe.replace('\\', "/");
     let mut normalized = text.replace(exe, "bash").replace(&slashed, "bash");
-    if let Some(drive) = slashed.chars().next().filter(|c| c.is_ascii_alphabetic()) {
-        if slashed.as_bytes().get(1) == Some(&b':') {
-            let posix = format!("/{}/{}", drive.to_ascii_lowercase(), &slashed[3..]);
-            normalized = normalized.replace(&posix, "bash");
-        }
+    if let Some(posix) = posix_drive_path(&slashed) {
+        normalized = normalized.replace(&posix, "bash");
     }
     normalized
 }
@@ -816,33 +828,30 @@ fn golden_fixture_matrix_smoke() {
 /// Strip Windows CR from suite output and anonymize the scratch root and
 /// the shell-under-test path so snapshots do not embed absolute paths.
 fn normalize_snapshot(bytes: &[u8], scratch: &Path) -> Vec<u8> {
+    normalize_snapshot_with_paths(
+        bytes,
+        scratch,
+        Path::new(env!("CARGO_BIN_EXE_rubash")),
+        &manifest_dir(),
+    )
+}
+
+#[cfg(windows)]
+fn normalize_snapshot_with_paths(bytes: &[u8], scratch: &Path, exe: &Path, root: &Path) -> Vec<u8> {
     let text = String::from_utf8_lossy(bytes);
     let scratch_fwd = scratch.to_string_lossy().replace('\\', "/");
     let scratch_raw = scratch.to_string_lossy().to_string();
-    let exe_fwd = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
-    let exe_raw = env!("CARGO_BIN_EXE_rubash").to_string();
+    let scratch_posix = posix_drive_path(&scratch_fwd).unwrap_or_default();
+    let exe_fwd = exe.to_string_lossy().replace('\\', "/");
+    let exe_raw = exe.to_string_lossy().to_string();
     // `hash -p ${THIS_SH} ...` style output renders the exe in POSIX form
-    // (/d/...); anonymize that form too.
-    let exe_posix_prefix = {
-        let lowered = exe_fwd.to_lowercase();
-        if let Some(rest) = lowered.strip_prefix("d:/") {
-            format!("/d/{}", rest)
-        } else {
-            String::new()
-        }
-    };
+    // (/c/... or /d/...); anonymize that form too.
+    let exe_posix_prefix = posix_drive_path(&exe_fwd).unwrap_or_default();
     // The manifest root itself can surface (e.g. `cd -` printing OLDPWD);
     // scrub it in all three renderings.
-    let root_fwd = manifest_dir().to_string_lossy().replace('\\', "/");
-    let root_raw = manifest_dir().to_string_lossy().to_string();
-    let root_posix = {
-        let lowered = root_fwd.to_lowercase();
-        if let Some(rest) = lowered.strip_prefix("d:/") {
-            format!("/d/{}", rest)
-        } else {
-            String::new()
-        }
-    };
+    let root_fwd = root.to_string_lossy().replace('\\', "/");
+    let root_raw = root.to_string_lossy().to_string();
+    let root_posix = posix_drive_path(&root_fwd).unwrap_or_default();
     // #2714: diagnostics carry the invocation name; the snapshots were
     // recorded from GNU invoked as `bash`, so prolog-shaped occurrences
     // of the exe path (`<exe>: -c:`, `<exe>: line `) normalize to
@@ -872,6 +881,13 @@ fn normalize_snapshot(bytes: &[u8], scratch: &Path) -> Vec<u8> {
         .map(|line| line.replace('\r', ""))
         .map(|line| line.replace(&scratch_fwd, "<T>"))
         .map(|line| line.replace(&scratch_raw, "<T>"))
+        .map(|line| {
+            if scratch_posix.is_empty() {
+                line
+            } else {
+                line.replace(&scratch_posix, "<T>")
+            }
+        })
         .map(|line| line.replace(&exe_fwd, "<SH>"))
         .map(|line| line.replace(&exe_raw, "<SH>"))
         .map(|line| {
@@ -942,13 +958,14 @@ fn space_free_temp_root() -> PathBuf {
 /// conventional-name configuration (same comment). Bytes on a space-free
 /// host are unchanged — the same engine runs either way — so this is not
 /// a re-record; a spaced-host run converges onto the committed bytes.
-fn space_free_this_sh(scratch: &Path) -> (PathBuf, Option<PathBuf>) {
+fn space_free_this_sh(scratch: &Path, suite: &str, seq: u64) -> (PathBuf, Option<PathBuf>) {
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_rubash"));
     let mut candidates = vec![(scratch.join(".thissh"), None)];
     if let Ok(sysroot) = std::env::var("SystemRoot") {
-        let sys_temp = Path::new(&sysroot)
-            .join("Temp")
-            .join(format!("rubash-812-thissh-{}", std::process::id()));
+        let sys_temp = Path::new(&sysroot).join("Temp").join(format!(
+            "rubash-812-thissh-{suite}-{}-{seq}",
+            std::process::id()
+        ));
         // The fallback must be cleaned up by the caller (it lives outside
         // the per-suite scratch dir).
         candidates.push((sys_temp.clone(), Some(sys_temp)));
@@ -977,11 +994,12 @@ fn space_free_this_sh(scratch: &Path) -> (PathBuf, Option<PathBuf>) {
 
 #[cfg(windows)]
 fn run_suite_snapshot(suite: &str) {
-    let _heavy_guard = if suite == "comsub2" {
-        Some(heavy_lock())
-    } else {
-        None
-    };
+    // Serialize all 13 upstream suite slices against each other and
+    // against heavy_lock() perf/signal tests: comsub23.sub asserts live
+    // `jobs` state for `sleep 1 &` and all slices spawn sub-shells +
+    // coreutils, so running 13 multi-process slices simultaneously on a
+    // 2-core Windows CI runner invites CPU-starvation timing skew.
+    let _heavy_guard = heavy_lock();
     let root = manifest_dir();
     let src = root.join(UPSTREAM_TESTS);
     // rubash#812: anchor the scratch at a space-free root so the suite's
@@ -990,7 +1008,9 @@ fn run_suite_snapshot(suite: &str) {
     // normalize_snapshot, but what MATTERS is that assets expand the
     // machine-absolute variables built from it UNQUOTED (see the TMPDIR
     // pin below), so the space must never be there in the first place.
-    let dir = space_free_temp_root().join(format!("rubash-snap-{suite}-{}", std::process::id()));
+    let seq = next_scratch_id();
+    let dir =
+        space_free_temp_root().join(format!("rubash-snap-{suite}-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create snapshot scratch dir");
     // rubash#812: the shell-visible temp dir, pinned like true-baseline.sh
@@ -998,7 +1018,7 @@ fn run_suite_snapshot(suite: &str) {
     // Created eagerly: the assets redirect into $TMPDIR with no mkdir.
     let suite_tmp = dir.join("tmp");
     std::fs::create_dir_all(&suite_tmp).expect("create snapshot TMPDIR");
-    let (this_sh, this_sh_cleanup) = space_free_this_sh(&dir);
+    let (this_sh, this_sh_cleanup) = space_free_this_sh(&dir, suite, seq);
 
     // Copy the suite and everything it may reference relative to cwd:
     // <suite>.tests plus every <suite>*.{sub,right} neighbor.
@@ -1163,8 +1183,6 @@ macro_rules! snapshot_slice {
     ($fn_name:ident => $suite:literal) => {
         #[test]
         fn $fn_name() {
-            let root = manifest_dir();
-            std::env::set_current_dir(&root).expect("cwd to manifest dir");
             run_suite_snapshot($suite);
         }
     };
@@ -1204,6 +1222,12 @@ snapshot_slice!(upstream_suite_slice_snapshots_rhs_exp => "rhs-exp");
 // mutex so they never compete for CPU with each other (cargo runs tests
 // in parallel; a contended timing bound is a flaky bound).
 // ---------------------------------------------------------------------------
+
+static SCRATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_scratch_id() -> u64 {
+    SCRATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 static HEAVY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -1709,7 +1733,11 @@ fn canary_bash_completion_bash_n_when_corpus_present() {
 /// Per-case scratch directory. The case id keeps concurrent cases of the same
 /// issue from sharing one directory under the harness's default parallelism.
 fn case_scratch(case: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rubash-{case}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "rubash-{case}-{}-{}",
+        std::process::id(),
+        next_scratch_id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch");
     dir
@@ -6688,5 +6716,51 @@ mod issue_1905 {
         assert_eq!(code, Some(0), "stderr:\n{stderr}");
         assert!(stdout.contains("Name:"), "stdout:\n{stdout}");
         assert!(stdout.contains("cat"), "stdout:\n{stdout}");
+    }
+}
+
+mod harness_isolation_tests {
+    use super::*;
+
+    #[test]
+    fn posix_drive_path_normalizes_any_ascii_drive_letter() {
+        assert_eq!(
+            posix_drive_path("C:/Users/cmx/rubash.exe").as_deref(),
+            Some("/c/Users/cmx/rubash.exe")
+        );
+        assert_eq!(
+            posix_drive_path("d:/a/rubash/rubash").as_deref(),
+            Some("/d/a/rubash/rubash")
+        );
+        assert_eq!(posix_drive_path("/usr/bin/bash"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_snapshot_scrubs_non_d_drive_posix_paths() {
+        let scratch = Path::new(r"C:\Temp\rubash-snap-exp-1");
+        let exe = Path::new(r"C:\work\rubash\target\debug\rubash.exe");
+        let root = Path::new(r"C:\work\rubash");
+        let sample = b"/c/work/rubash/target/debug/rubash.exe: -c: err\r\n/c/work/rubash\r\n/c/Temp/rubash-snap-exp-1\r\n";
+        let normalized = normalize_snapshot_with_paths(sample, scratch, exe, root);
+        assert_eq!(
+            String::from_utf8_lossy(&normalized),
+            "bash: -c: err\n<R>\n<T>\n"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn space_free_this_sh_separates_per_invocation_fallback_dirs() {
+        let scratch = Path::new(r"C:\path with space\scratch");
+        let (p1, c1) = space_free_this_sh(scratch, "comsub2", 101);
+        let (p2, c2) = space_free_this_sh(scratch, "errors", 102);
+        assert_ne!(p1.parent(), p2.parent());
+        if let Some(dir) = c1 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        if let Some(dir) = c2 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }
