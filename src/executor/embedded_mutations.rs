@@ -280,9 +280,14 @@ impl Executor {
         }
         // rubash#2676: same word-expansion frame as the heredoc body
         // entry — the here-string word is one word, expanded once.
+        // GNU redir.c:373 heredoc_expand expands `r_reading_string` with
+        // `expand_assignment_string_to_string` (W_ASSIGNMENT / PF_ASSIGNRHS),
+        // so `$*` concatenates under null IFS and `$@` joins with ' '.
         let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
         let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
-        let expanded = self.expand_here_string_segments(word);
+        let expanded = crate::executor::expand_braced_replacement::with_assignment_rhs(|| {
+            self.expand_here_string_segments(word)
+        });
         // GNU redir.c:373-374 (heredoc_expand): the expanded here-string
         // word is final data — heredoc_write emits it verbatim, and a
         // substitution's output bytes are never re-interpreted
@@ -317,9 +322,10 @@ impl Executor {
         // not affected (rubash#3816).
         let carrier_decoded = crate::executor::markers::decode_word_position_carriers(&expanded);
         let dequoted = crate::executor::markers::dequote_ctlesc_pairs_cow(&carrier_decoded);
+        let sentinel_stripped = crate::executor::markers::strip_split_on_spaces_sentinel(&dequoted);
         let decoded = crate::executor::execution_misc::decode_command_substitution_payload(
             &crate::executor::markers::restore_bare_sentinels(
-                &dequoted,
+                &sentinel_stripped,
                 &[
                     (crate::executor::markers::DATA_BACKSLASH, "\\"),
                     (crate::executor::markers::PROTECTED_BACKSLASH, "\\"),
@@ -1444,7 +1450,14 @@ impl Executor {
                     // yields ' ' for `$@`.
                     let assign_rhs = self.inside_assignment_rhs.get()
                         || super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
-                    let ifs_first = if assign_rhs {
+                    // GNU quote_escapes_internal (subst.c:4620-4650):
+                    // element whitespace is protected only when IFS is
+                    // set-but-null (quote_spaces); unset/non-null IFS leaves
+                    // it split-eligible. preserve_quotes keeps its own
+                    // compound tag for the storage pass, independent of IFS.
+                    let no_split =
+                        super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
+                    let ifs_first = if assign_rhs || no_split {
                         ' '
                     } else {
                         self.shell_state
@@ -1454,14 +1467,8 @@ impl Executor {
                             .unwrap_or(' ')
                     }
                     .to_string();
-                    // GNU quote_escapes_internal (subst.c:4620-4650):
-                    // element whitespace is protected only when IFS is
-                    // set-but-null (quote_spaces); unset/non-null IFS leaves
-                    // it split-eligible. preserve_quotes keeps its own
-                    // compound tag for the storage pass, independent of IFS.
-                    let no_split =
-                        super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
                     let quoted_at = in_double
+                        || fragment_site_quoted
                         || matches!(
                             context,
                             SubstitutionQuoteContext::DoubleQuoted
@@ -1527,6 +1534,7 @@ impl Executor {
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
                     // Same quoted signal as the `@` arm's quoted_at.
                     let quoted_star = in_double
+                        || fragment_site_quoted
                         || matches!(
                             context,
                             SubstitutionQuoteContext::DoubleQuoted

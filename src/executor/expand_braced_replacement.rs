@@ -39,10 +39,28 @@ thread_local! {
     pub(in crate::executor) static NO_SPLIT_DOLLAR_STAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Run `f` with [`ASSIGNMENT_RHS`] set (save/restore for nesting).
+pub(in crate::executor) fn with_assignment_rhs<T>(f: impl FnOnce() -> T) -> T {
+    let old = ASSIGNMENT_RHS.with(|flag| flag.get());
+    ASSIGNMENT_RHS.with(|flag| flag.set(true));
+    let result = f();
+    ASSIGNMENT_RHS.with(|flag| flag.set(old));
+    result
+}
+
 /// Run `f` with [`NO_SPLIT_DOLLAR_STAR`] set (save/restore for nesting).
 pub(in crate::executor) fn with_no_split_dollar_star<T>(f: impl FnOnce() -> T) -> T {
     let old = NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
     NO_SPLIT_DOLLAR_STAR.with(|f| f.set(true));
+    let result = f();
+    NO_SPLIT_DOLLAR_STAR.with(|f| f.set(old));
+    result
+}
+
+/// Run `f` with [`NO_SPLIT_DOLLAR_STAR`] cleared (save/restore for nesting).
+pub(in crate::executor) fn without_no_split_dollar_star<T>(f: impl FnOnce() -> T) -> T {
+    let old = NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
+    NO_SPLIT_DOLLAR_STAR.with(|f| f.set(false));
     let result = f();
     NO_SPLIT_DOLLAR_STAR.with(|f| f.set(old));
     result

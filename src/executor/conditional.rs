@@ -485,6 +485,24 @@ impl Executor {
         result
     }
 
+    /// Expand one cooked double-quoted segment from `quote_aware_glob_rhs` or
+    /// `regex_rhs_marked_chars` with `STORAGE_WORD_PREFIX` provenance so
+    /// `${...}` and `$*`/`$@` inside mixed-quoted RHS patterns retain
+    /// `DoubleQuoted` semantics (subst.c:3040-3056, subst.c:4489).
+    fn expand_conditional_double_quoted_segment(&mut self, cooked: &str) -> String {
+        if cooked.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
+            || cooked.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
+        {
+            return self.expand_conditional_word(cooked);
+        }
+        let marked = format!(
+            "{}{cooked}",
+            crate::executor::markers::STORAGE_WORD_PREFIX_STR
+        );
+        let expanded = self.expand_conditional_word(&marked);
+        crate::executor::markers::strip_ifs_glue(&expanded)
+    }
+
     /// True when `raw` consists solely of adjacent double-quoted spans
     /// (`"..."`, `"..." "..."`), so every expansion site in the word is
     /// a quoted site. Quotes inside a `$(...)`/`${...}`/backtick unit
@@ -626,41 +644,71 @@ impl Executor {
         // ANSI_C_IFS_GUARD pairs (decoded `$'...'` blanks) so both
         // operands compare as their real text (rubash#379).
         // E400-aware: user U+E401 data (E400 E401) must survive.
-        // rubash#4273: the cooked word has lost its quote provenance,
-        // so a fully double-quoted operand's `$*` reached the walk as
-        // the unquoted interp-888 dispatch and joined with spaces under
-        // a null IFS. When the raw operand is solely double-quoted
-        // spans, restore the provenance with the lexer's own
-        // wholly-quoted spelling (STORAGE_WORD_PREFIX — the same
-        // restoration expand_case_dq_segment performs for case words,
-        // rubash#3084): the render then takes the DoubleQuoted
-        // parameter-word path, where subst.c:3040-3056
-        // string_list_pos_params dispatches the quoted `*` to
-        // string_list_dollar_star. Mixed operands keep the plain path:
-        // their unquoted segments must keep unquoted semantics, which a
-        // whole-word marker cannot express.
+        // rubash#4273 / rubash#4276: GNU cond_expand_word (subst.c:4077-4126)
+        // runs every `[[ ]]` operand with `expand_no_split_dollar_star = 1`
+        // and `W_NOSPLIT2`, and keeps per-span quoting across the word.
+        // - Fully double-quoted operands restore `STORAGE_WORD_PREFIX`
+        //   (rubash#3084 / #4273) so whole-word `${...}` takes `DoubleQuoted`.
+        // - Mixed-quoted operands mark quoted expansion sites with
+        //   `QUOTED_EXPANSION_SITE` (via `mark_quoted_ifs_from_raw_checked`
+        //   with `ifs = ""` so no spurious `IFS_GLUE` is injected), keeping
+        //   unquoted spans unquoted (e.g. `a"${x:-$*}"b` vs `a${x:-$*}b`).
+        // - Both paths run under `with_no_split_dollar_star` (subst.c:4087),
+        //   so bare `$*`/`$@` in mixed-quoted and unquoted operands follow GNU
+        //   `cond_expand_word` instead of splitting or emitting U+E31C.
         let marked_word;
-        let (word, marked) = if raw_for_arg
-            .as_deref()
-            .is_some_and(Self::raw_is_fully_double_quoted)
-            && !word.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
+        let (word, marked) = if !word.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
             && !word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
         {
-            marked_word = format!(
-                "{}{word}",
-                crate::executor::markers::STORAGE_WORD_PREFIX_STR
-            );
-            (marked_word.as_str(), true)
+            if raw_for_arg
+                .as_deref()
+                .is_some_and(Self::raw_is_fully_double_quoted)
+            {
+                marked_word = format!(
+                    "{}{word}",
+                    crate::executor::markers::STORAGE_WORD_PREFIX_STR
+                );
+                (marked_word.as_str(), true)
+            } else if let Some(raw) = raw_for_arg
+                .as_deref()
+                .filter(|raw| raw.contains('"') || raw.contains('\''))
+                .filter(|_| {
+                    !crate::executor::markers::contains_bare_sentinel(
+                        word,
+                        crate::executor::markers::IFS_GLUE,
+                    )
+                })
+            {
+                let (site_marked, ok) = super::command_prepare::mark_quoted_ifs_from_raw_checked(
+                    raw,
+                    word,
+                    "",
+                    self.posix_mode_enabled(),
+                );
+                if ok && site_marked != word {
+                    marked_word = site_marked;
+                    (marked_word.as_str(), false)
+                } else {
+                    (word, false)
+                }
+            } else {
+                (word, false)
+            }
         } else {
             (word, false)
         };
-        let expanded = if let Some(ref raw_text) = raw_for_arg {
-            crate::executor::expand_word::with_pending_diagnostic_raw(raw_text, false, || {
-                self.expand_word_mut(word)
-            })
-        } else {
-            self.expand_word_mut(word)
-        };
+        let expanded =
+            crate::executor::expand_braced_replacement::with_no_split_dollar_star(|| {
+                if let Some(ref raw_text) = raw_for_arg {
+                    crate::executor::expand_word::with_pending_diagnostic_raw(
+                        raw_text,
+                        false,
+                        || self.expand_word_mut(word),
+                    )
+                } else {
+                    self.expand_word_mut(word)
+                }
+            });
         // rubash#4277: the STORAGE route claims the word before
         // expand_assignment_word, so a fully-quoted assignment-shaped
         // operand ("k0=v0" -> cooked `k0=\x1cv0`, the lexer's
@@ -678,12 +726,15 @@ impl Executor {
             expanded
         };
         crate::executor::markers::strip_ansi_c_ifs_guard(
-            // E002 is registry-zone: a typed `$'\uE002'` arrives
-            // E400-escaped and is user data — strip only the BARE
-            // carrier (rubash#840).
+            // E002 / E31C are registry-zone: typed `$'\uE002'` / `$'\uE31C'`
+            // arrive E400-escaped and are user data — strip only BARE
+            // carriers (rubash#840, rubash#4276).
             &crate::executor::markers::restore_bare_sentinels(
                 &expanded,
-                &[(crate::executor::embedded_mutations::QUOTED_NULL_MARKER, "")],
+                &[
+                    (crate::executor::embedded_mutations::QUOTED_NULL_MARKER, ""),
+                    (crate::executor::markers::SPLIT_ON_SPACES_SENTINEL, ""),
+                ],
             ),
         )
     }
@@ -1107,8 +1158,7 @@ impl Executor {
                     // cannot corrupt them; a raw `"` cannot appear in the
                     // body (it would have ended the span).
                     let cooked = crate::lexer::quotes::cook_double_quoted_segment(&body);
-                    let value = self.expand_conditional_word(&cooked);
-                    value
+                    self.expand_conditional_double_quoted_segment(&cooked)
                 }
             };
             append_literal_glob_text(&mut output, &value);
@@ -1781,7 +1831,7 @@ impl Executor {
                     // raw fragment.
                     QuoteKind::Double | QuoteKind::Locale => {
                         let cooked = crate::lexer::quotes::cook_double_quoted_segment(&body);
-                        self.expand_conditional_word(&cooked)
+                        self.expand_conditional_double_quoted_segment(&cooked)
                     }
                 };
                 let quoted =
