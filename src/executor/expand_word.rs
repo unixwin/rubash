@@ -1087,6 +1087,19 @@ impl Executor {
     }
 
     pub(crate) fn expand_word(&self, word: &str) -> String {
+        // Literal fast path (GNU subst.c:11229 expand_word_internal pushes
+        // every character of a trigger-free word unchanged). Same shared
+        // whitelist and same identity argument as the mutable entry
+        // (parameter_core.rs expand_word_mut_with_context): that entry's
+        // arms are all inert on this class and it ends in exactly this
+        // function, so `expand_word(w) == w` is the claim that fast path
+        // already rests on. The memo frames below only scope `${}`
+        // fragment state, which a fragment-free word never creates
+        // (rubash#4324: the redirect-walk classification expands every
+        // command's head word, `:`/`echo`/`[`, through this entry).
+        if crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
+            return word.to_string();
+        }
         let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
         let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
         if let Some(value) = self.expand_marked_or_special_word(word) {
@@ -1260,8 +1273,10 @@ impl Executor {
         // fragment cannot inherit it (rubash#758). A word with no record —
         // a `${...}` fragment handed to expand_word directly — is parser
         // text by construction (runtime strings always arrive through a
-        // walker that records), so it cites canonical comsub spans.
-        let diagnostic_word = take_pending_diagnostic_word_for_display(word, false);
+        // walker that records), so it cites canonical comsub spans. The
+        // record is consumed here; the citation is rendered only on the
+        // diagnostic arms below (rubash#4324).
+        let diagnostic_word = take_pending_diagnostic_word_deferred(word, false);
 
         // GNU subst.c:10272-10288 (parameter_brace_expand): the parameter
         // name is terminated by the first character that cannot be part of
@@ -1281,7 +1296,7 @@ impl Executor {
                     format!(
                         "{}{}: bad substitution\n",
                         self.diagnostic_prefix(),
-                        diagnostic_word
+                        diagnostic_word.render()
                     )
                     .as_bytes(),
                 );
@@ -1304,7 +1319,7 @@ impl Executor {
                     format!(
                         "{}{}: bad substitution\n",
                         self.diagnostic_prefix(),
-                        diagnostic_word
+                        diagnostic_word.render()
                     )
                     .as_bytes(),
                 );
@@ -1954,8 +1969,51 @@ pub(in crate::executor) fn take_pending_diagnostic_word() -> Option<(String, boo
     })
 }
 
+/// The `bad substitution` citation of one `${}` fragment, captured but not
+/// yet rendered (rubash#4324). The whole-word `${}` entries take the
+/// one-shot record on EVERY expansion — the take must stay eager, it is
+/// what keeps a nested fragment from inheriting the enclosing word
+/// (rubash#758) — but they only print the citation on the two
+/// bad-substitution arms. Rendering it eagerly (comsub-span
+/// canonicalization, visible-text decode, the raw-word fragment walk)
+/// cost a fraction of every plain `${v}` / `${v#p}` expansion for a
+/// string that is almost never used. The captured inputs are exactly
+/// what the eager form read at take time, so `render` returns the same
+/// text whenever it is called.
+pub(in crate::executor) enum PendingDiagnosticDisplay<'a> {
+    /// The consumed enclosing-word record (word, runtime_text).
+    Taken(String, bool),
+    /// No record: fragment 0 of the active raw source word
+    /// (raw text, outer_double_quoted) — `diagnostic_word_for_fragment(0)`.
+    RawFragment(String, bool),
+    /// Neither: the caller's own word and runtime classification.
+    Fallback(&'a str, bool),
+}
+
+impl PendingDiagnosticDisplay<'_> {
+    pub(in crate::executor) fn render(&self) -> String {
+        match self {
+            PendingDiagnosticDisplay::Taken(word, runtime_text) => {
+                bad_substitution_display(word, *runtime_text)
+            }
+            PendingDiagnosticDisplay::RawFragment(raw, outer_dq) => {
+                let offset = nth_quoted_parameter_expansion_start(raw, 0, *outer_dq).unwrap_or(0);
+                bad_substitution_display(
+                    &bad_substitution_diagnostic_word_from_raw(raw, offset, *outer_dq),
+                    false,
+                )
+            }
+            PendingDiagnosticDisplay::Fallback(word, runtime_text) => {
+                bad_substitution_display(word, *runtime_text)
+            }
+        }
+    }
+}
+
 /// Consume the pending diagnostic word (or fall back to the active raw word /
-/// `fallback_word`) and return it ready for `bad substitution` display.
+/// `fallback_word`) for `bad substitution` display. The record is taken
+/// now (one-shot semantics) and the raw source word the fallback reads is
+/// snapshotted; [`PendingDiagnosticDisplay::render`] produces the text.
 ///
 /// Captain graft synthesis (rubash#4029 × rubash#3543): the raw channel
 /// names WHICH word is cited — a word rebuilt from the raw source keeps
@@ -1966,17 +2024,28 @@ pub(in crate::executor) fn take_pending_diagnostic_word() -> Option<(String, boo
 /// `fallback_runtime_text` is the caller's own runtime classification of
 /// `fallback_word` for the no-record case (a record, when present, carries
 /// its own flag; a rebuilt word is a parser word by construction).
-pub(in crate::executor) fn take_pending_diagnostic_word_for_display(
+pub(in crate::executor) fn take_pending_diagnostic_word_deferred(
     fallback_word: &str,
     fallback_runtime_text: bool,
-) -> String {
+) -> PendingDiagnosticDisplay<'_> {
     if let Some((word, runtime_text)) = take_pending_diagnostic_word() {
-        return bad_substitution_display(&word, runtime_text);
+        return PendingDiagnosticDisplay::Taken(word, runtime_text);
     }
-    if let Some(rendered) = diagnostic_word_for_fragment(0) {
-        return bad_substitution_display(&rendered, false);
+    // Same read as diagnostic_word_for_fragment(0): its word-slot check is
+    // vacuous here (the take above emptied the slot), so only the raw slot
+    // decides.
+    if let Some((raw, outer_dq)) = PENDING_DIAGNOSTIC_RAW.with(|slot| {
+        slot.get().map(|(ptr, len, outer_dq)| {
+            // SAFETY: `PendingDiagnosticRawGuard` borrows `raw` for its whole
+            // scope, and the guard's frame encloses this call.
+            let raw =
+                unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) };
+            (raw.to_string(), outer_dq)
+        })
+    }) {
+        return PendingDiagnosticDisplay::RawFragment(raw, outer_dq);
     }
-    bad_substitution_display(fallback_word, fallback_runtime_text)
+    PendingDiagnosticDisplay::Fallback(fallback_word, fallback_runtime_text)
 }
 
 /// Compute the GNU-accurate diagnostic word for fragment `frag_index` from the

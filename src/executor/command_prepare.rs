@@ -1815,14 +1815,7 @@ impl Executor {
                         // The expanded value carries CTLESC markers between the
                         // metacharacters (`<` CTLESC `(`), so compare against the
                         // dequoted form.
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains("<(")
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains(">(")
+                        || contains_procsub_opener_ignoring_ctlesc(&metadata.value)
                 })
             }
         }
@@ -3068,8 +3061,11 @@ impl Executor {
         // without one, expand_braces returns the single-word vec, so the
         // `.contains('{')` admission is equivalence-preserving and keeps the
         // Vec+String allocation off words that can never brace-expand.
-        let raw_has_braces = raw
-            .is_some_and(|r| r.contains('{') && crate::expand::braces::expand_braces(r).len() > 1);
+        let raw_has_braces = raw.is_some_and(|r| {
+            r.contains('{')
+                && crate::expand::braces::brace_expansion_possible(r)
+                && crate::expand::braces::expand_braces(r).len() > 1
+        });
         // GNU subst.c:12727-12732 brace_expand_word_list: a W_COMPASSIGN|W_ASSIGNARG
         // word (`declare e=({1..3})`) must NOT undergo outer brace expansion at
         // command-word time; its element list is brace-expanded inside
@@ -3078,6 +3074,10 @@ impl Executor {
             && (!quoted_whole_word || raw_has_braces)
             && raw.is_some()
             && self.is_brace_expand_enabled()
+            // rubash#4324: skip the product build when the pass provably
+            // hands the word back (brace_pass_is_identity) — the branch
+            // below only acts on a rewritten word.
+            && !brace_pass_is_identity(word, raw)
         // GNU runs brace expansion before parameter expansion, so a
         // dollar-brace in the word does not suppress it: the dollar-brace
         // body is skipped by the brace scanner (foo{bar,${var.} splits).
@@ -5816,6 +5816,26 @@ pub(in crate::executor) fn expand_braces_with_optional_raw(
         .collect()
 }
 
+/// Whether [`expand_braces_with_optional_raw_tagged`] provably returns
+/// `[word]` unchanged (one product, same text), so a caller that only acts
+/// on a rewritten word can skip building the products (rubash#4324). Each
+/// arm mirrors the function's own branch for the same `raw`:
+/// - `raw` differs from `word`: with no valid brace group in `raw` the
+///   expansion of `raw` is `[raw]`, which the function maps straight back
+///   to `[word]`.
+/// - otherwise: the expansion of `word` is `[word]`, and with no brace
+///   group in `word` the products are tagged without quote removal, so
+///   the text stays `word`.
+fn brace_pass_is_identity(word: &str, raw: Option<&str>) -> bool {
+    match raw {
+        Some(raw) if raw != word => !crate::expand::braces::brace_expansion_possible(raw),
+        _ => {
+            !crate::expand::braces::brace_expansion_possible(word)
+                && !word_contains_brace_group(word)
+        }
+    }
+}
+
 pub(in crate::executor) fn expand_braces_with_optional_raw_tagged(
     word: &str,
     raw: Option<&str>,
@@ -5874,6 +5894,41 @@ pub(in crate::executor) fn expand_braces_with_optional_raw_tagged(
     }
 }
 
+/// `value.replace(CTLESC, "")` contains `<(` or `>(` — answered in one
+/// scan without building the dequoted copy (rubash#4324: the metadata
+/// predicate ran this twice per non-literal word of every command). The
+/// dequoted text joins `<`/`>` to `(` exactly when the `(` follows the
+/// metachar with nothing but CTLESC bytes between them, so the scan
+/// remembers the last non-CTLESC char.
+/// Every `{` byte in `bytes` is immediately preceded by a `$` byte or the
+/// DATA_DOLLAR carrier byte (0x1f). Both are single ASCII bytes, so the
+/// byte view is exact for any UTF-8 input.
+fn every_open_brace_follows_dollar(bytes: &[u8]) -> bool {
+    bytes.iter().enumerate().all(|(index, &byte)| {
+        byte != b'{'
+            || index
+                .checked_sub(1)
+                .is_some_and(|prev| matches!(bytes[prev], b'$' | 0x1f))
+    })
+}
+
+fn contains_procsub_opener_ignoring_ctlesc(value: &str) -> bool {
+    if !value.as_bytes().contains(&b'(') {
+        return false;
+    }
+    let mut previous = None;
+    for ch in value.chars() {
+        if ch == crate::executor::markers::CTLESC {
+            continue;
+        }
+        if ch == '(' && matches!(previous, Some('<' | '>')) {
+            return true;
+        }
+        previous = Some(ch);
+    }
+    false
+}
+
 fn word_contains_brace_group(word: &str) -> bool {
     // GNU braces.c brace_expand: braces inside a `${...}`/`$(...)` body are
     // expansion syntax, not brace-expansion candidates -- `a${u-{x,y}}z`
@@ -5896,6 +5951,17 @@ fn word_contains_brace_group(word: &str) -> bool {
     // (DATA_DOLLAR is multi-byte UTF-8, its bytes >= 0x80, so the byte test
     // cannot produce a false negative for it either.)
     if !word.as_bytes().contains(&b'{') {
+        return false;
+    }
+    // rubash#4324: a word whose every `{` directly follows a `$` (or its
+    // DATA_DOLLAR carrier) and that holds no `\` cannot open a group: the
+    // walk below reaches each such `$` unescaped (no backslash exists),
+    // and its `$`-body arm — taken in and out of double quotes, while a
+    // single-quoted `$` takes its `{` along — consumes the `{` as a
+    // `${...}` body opener, exactly GNU braces.c:679-709's "treat ${...}
+    // like \{...}". The `open` flag the verdict needs is never set, so
+    // skip the Vec<char> walk for every plain `${v...}` word.
+    if !word.as_bytes().contains(&b'\\') && every_open_brace_follows_dollar(word.as_bytes()) {
         return false;
     }
     let chars: Vec<char> = word.chars().collect();
@@ -6523,14 +6589,15 @@ pub(in crate::executor) fn raw_word_is_quoted(raw: Option<&str>) -> bool {
     let Some(raw) = raw else {
         return false;
     };
-    // Fast reject (rubash#437): the answer can only be true when the word
-    // contains a quote byte or a `$`/backtick that could introduce a quoted
-    // span. Loop bodies are dominated by plain `$i`/`$((...))`/`[` words
-    // that hold none of those bytes, so a byte scan avoids collecting the
-    // whole word into a `Vec<char>` on every expansion. Multi-byte UTF-8
-    // bytes are all >= 0x80 and never equal an ASCII delimiter, so this is
-    // exact for any input.
-    if !raw.bytes().any(|b| matches!(b, b'\'' | b'"' | b'$' | b'`')) {
+    // Fast reject (rubash#437, tightened by rubash#4324): the walk below
+    // returns true only on a `'`/`"` it reaches or on `$"` — every other
+    // arm (`$'...'`, `${...}`, `$(...)`, backquotes, `\`) only skips
+    // ahead. So a word holding neither quote byte is false whatever its
+    // `$`/backtick content, and the `Vec<char>` collection is skipped for
+    // every plain `$v`/`${v#p}`/`$((...))` word. Multi-byte UTF-8 bytes are
+    // all >= 0x80 and never equal an ASCII delimiter, so this is exact for
+    // any input.
+    if !raw.bytes().any(|b| matches!(b, b'\'' | b'"')) {
         return false;
     }
     let chars = raw.chars().collect::<Vec<_>>();
@@ -6593,10 +6660,11 @@ fn raw_word_is_partially_quoted(raw: Option<&str>) -> bool {
     let Some(raw) = raw else {
         return false;
     };
-    if !raw
-        .bytes()
-        .any(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`'))
-    {
+    // The walk returns true only on a reached `'`/`"`/`\` (or `$'`/`$"`);
+    // `${`/`$(`/backquote spans only skip ahead. A word with none of the
+    // three bytes is therefore false without collecting it into a
+    // `Vec<char>` (rubash#4324; same byte argument as raw_word_is_quoted).
+    if !raw.bytes().any(|b| matches!(b, b'\'' | b'"' | b'\\')) {
         return false;
     }
     let chars: Vec<char> = raw.chars().collect();

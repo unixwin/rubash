@@ -39,6 +39,20 @@ pub(crate) fn expand_braces_tagged(word: &str) -> Vec<BraceProduct> {
     brace_expand_tagged(word)
 }
 
+/// Whether brace expansion can rewrite `word` at all. `false` exactly when
+/// `expand_braces(word)` / `expand_braces_tagged(word)` would hand the word
+/// back unchanged as its only product: `brace_expand_tagged` returns
+/// `[word]` as soon as `find_first_valid_brace` finds no candidate group
+/// (GNU braces.c:173-174 brace_expand: "If we never found an exciting
+/// character, then the preamble is all of the text"). Callers that only
+/// ask "does this word brace-expand?" (`expand_braces(w).len() > 1`) use
+/// it as an allocation-free reject — the same scanner, no product
+/// vectors (rubash#4324: a `${v#p}` word paid the full expansion two to
+/// four times per command, once per pre-scan and per word-path probe).
+pub(crate) fn brace_expansion_possible(word: &str) -> bool {
+    find_first_valid_brace(word).is_some()
+}
+
 fn brace_expand(text: &str) -> Vec<String> {
     brace_expand_tagged(text)
         .into_iter()

@@ -1291,6 +1291,17 @@ impl Executor {
 /// before counting (intl.tests: a=$'\303\251' is 1, not the 4 chars of two
 /// marker pairs).
 pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
+    // rubash#4324: an all-ASCII value has one character per byte in BOTH
+    // locale models (mbstrlen's walk, utf8_mblen, returns 1 for every byte
+    // below 0x80, and the single-byte model counts bytes), and it can carry
+    // neither marker introducer (U+E000 / U+E400 are non-ASCII). So the byte
+    // length is the answer without the decode copy or the locale resolution
+    // (four locale-variable reads; process-environment reads when no
+    // synchronized table exists). The `${v:o:l}` offset gates call this
+    // several times per expansion.
+    if value.is_ascii() {
+        return value.len();
+    }
     let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
         .expect("raw-byte sentinel is a valid char");
     // decode_raw_byte_markers also restores the E400 literal-char escape
@@ -1299,10 +1310,12 @@ pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
     // otherwise the escape introducer is miscounted as a character
     // (rubash#735: `${#x}` was 2, not 1).
     let literal_escape = crate::executor::markers::LITERAL_CHAR_ESCAPE;
-    let bytes = if value.contains(sentinel) || value.contains(literal_escape) {
-        crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes())
+    let decoded;
+    let bytes: &[u8] = if value.contains(sentinel) || value.contains(literal_escape) {
+        decoded = crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes());
+        &decoded
     } else {
-        value.as_bytes().to_vec()
+        value.as_bytes()
     };
 
     if !crate::locale::is_multi_byte() {
@@ -1313,5 +1326,5 @@ pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
     // mbrlen sequence — including glibc's extended 5/6-byte UTF-8 forms
     // — and one per byte of an invalid sequence (utf8_mblen,
     // locale.rs).
-    crate::locale::multibyte_char_count(&bytes)
+    crate::locale::multibyte_char_count(bytes)
 }

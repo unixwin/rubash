@@ -1380,7 +1380,13 @@ impl Executor {
                 || word_contains_current_shell_command_substitution(&masked);
             if cmd.process_substitutions.is_empty()
                 && !word.starts_with(STORAGE_WORD_PREFIX)
-                && raw.is_some_and(|raw_text| raw_text.contains('{'))
+                // rubash#4324: the arm below only acts on a multi-product
+                // expansion; a raw text with no valid brace group expands
+                // to itself (brace_expansion_possible), so skip the build.
+                && raw.is_some_and(|raw_text| {
+                    raw_text.contains('{')
+                        && crate::expand::braces::brace_expansion_possible(raw_text)
+                })
                 && self.is_brace_expand_enabled()
             {
                 if let Some(raw_text) = raw {
@@ -1425,8 +1431,9 @@ impl Executor {
                 }),
                 _ => None,
             };
-            let has_braces = self.is_brace_expand_enabled()
-                && masked.contains('{')
+            let has_braces = masked.contains('{')
+                && crate::expand::braces::brace_expansion_possible(&masked)
+                && self.is_brace_expand_enabled()
                 && crate::expand::braces::expand_braces(&masked).len() > 1;
             let (error, deferred) = self
                 .parameter_expansion_error_in_word_context_with_raw_and_defer(

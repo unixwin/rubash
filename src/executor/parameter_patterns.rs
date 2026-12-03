@@ -16,6 +16,15 @@ use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 /// silently does nothing -- the quote1.sub failure where `'weferfds'\''dsfsdf'`
 /// came out as `'weferfds'dsfsdf'`.
 fn dequote_storage_marks(value: &str) -> String {
+    // rubash#4324: every carrier restored below is a C0 byte in 0x14..=0x1f
+    // (DATA_BACKSLASH/DQUOTE/SQUOTE/BACKTICK/DOLLAR) or a U+E0xx registry
+    // char (ANSI_C_QUOTE/DQUOTE_MARKER, UTF-8 lead byte 0xEE): exactly
+    // the contains_word_marker_bytes class. A value with no such byte
+    // passes every link unchanged, so hand back the one copy instead of
+    // six intermediate Strings (each `.replace` allocates even on a miss).
+    if !crate::executor::markers::contains_word_marker_bytes(value) {
+        return value.to_string();
+    }
     // The ANSI-C markers are registry-zone sentinels: a typed
     // `$'\uE010'`/`$'\uE011'` arrives as the escaped member of an E400
     // pair and is user data — only BARE carriers restore (rubash#840).

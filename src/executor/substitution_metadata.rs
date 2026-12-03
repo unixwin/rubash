@@ -140,6 +140,19 @@ fn push_escaped_text_with_carriers(output: &mut String, text: &str) {
     }
 }
 
+/// rubash#4324: `bytes_to_shell_text(text.as_bytes()) == text` holds for
+/// every `text` this accepts — the provable-identity class of the decode,
+/// stated next to it so a caller can skip a byte-view round trip
+/// (decode copy + re-encode) on plain text. All-ASCII text is valid UTF-8,
+/// so the walk takes the single `push_escaped_text_with_carriers` arm;
+/// with no carrier byte every char goes through `push_literal_char`, which
+/// only escapes marker-zone chars (all non-ASCII). Anything else (a
+/// carrier byte, a non-ASCII char) keeps the full round trip.
+pub(in crate::executor) fn shell_text_round_trips_as_bytes(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte < 0x80 && !is_carrier_byte(u32::from(byte)))
+}
+
 fn is_carrier_byte(byte: u32) -> bool {
     // Same canonical tagged set as is_assignment_carrier_byte
     // (lexer/ansi.rs) and bytes_to_assignment_shell_text: {0x0c, 0x11, 0x13}

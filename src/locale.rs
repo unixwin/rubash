@@ -320,20 +320,18 @@ pub fn active_locale_name() -> String {
 /// Get the active locale name from this thread's effective locale variables.
 /// Priority: LC_ALL > LC_CTYPE > LC_MESSAGES > LANG
 pub fn locale_name() -> String {
-    let locale_all = read_effective_locale_var("LC_ALL");
-    let locale_ctype = read_effective_locale_var("LC_CTYPE");
-    let locale_messages = read_effective_locale_var("LC_MESSAGES");
-    let lang = read_effective_locale_var("LANG");
-
-    if !locale_all.is_empty() {
-        locale_all
-    } else if !locale_ctype.is_empty() {
-        locale_ctype
-    } else if !locale_messages.is_empty() {
-        locale_messages
-    } else {
-        lang
+    // Resolved in precedence order, stopping at the first non-empty value
+    // (rubash#4324): each read is a pure lookup — the thread tables or,
+    // without them, a process-environment read — so skipping the
+    // lower-precedence reads once a winner is known cannot change the
+    // result, and it saves up to three environment round trips per call.
+    for name in ["LC_ALL", "LC_CTYPE", "LC_MESSAGES"] {
+        let value = read_effective_locale_var(name);
+        if !value.is_empty() {
+            return value;
+        }
     }
+    read_effective_locale_var("LANG")
 }
 
 /// Whether multibyte (UTF-8) character semantics are in effect, i.e. whether

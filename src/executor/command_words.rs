@@ -800,30 +800,38 @@ pub(in crate::executor) fn raw_word_has_unquoted_parameter_expansion(raw: &str) 
     // without one the answer is false and the Vec<char> collection is pure
     // overhead. Loop-heavy scripts expand plain `$i` words that are often
     // already de-quoted to no `$` at all on this path.
-    if !raw.as_bytes().contains(&b'$') {
+    let bytes = raw.as_bytes();
+    if !bytes.contains(&b'$') {
         return false;
     }
-    let chars = raw.chars().collect::<Vec<_>>();
+    // Byte walk (rubash#4324): every byte this scan tests — `\`, `$`, `{`,
+    // the special-parameter chars and is_shell_name_start's ASCII class —
+    // is ASCII, and no UTF-8 lead or continuation byte (>= 0x80) equals
+    // one, so the verdict is the char walk's without collecting the word
+    // into a Vec<char> first. A `\` skips itself and the next byte; when
+    // the escaped char is multibyte its remaining bytes are inert and
+    // step past one at a time, landing where the char walk lands.
+    let starts_parameter = |byte: u8| {
+        is_shell_name_start(char::from(byte))
+            || matches!(byte, b'@' | b'*' | b'#' | b'?' | b'$' | b'!' | b'-' | b'0')
+    };
     let mut index = 0usize;
-    while index < chars.len() {
-        if chars[index] == '\\' {
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
             index += 2;
             continue;
         }
-        if chars[index] == '$' {
-            match chars.get(index + 1).copied() {
-                Some('{') => {
-                    if chars.get(index + 2).is_some_and(|ch| {
-                        is_shell_name_start(*ch)
-                            || matches!(*ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0')
-                    }) {
+        if bytes[index] == b'$' {
+            match bytes.get(index + 1).copied() {
+                Some(b'{') => {
+                    if bytes
+                        .get(index + 2)
+                        .is_some_and(|&byte| byte < 0x80 && starts_parameter(byte))
+                    {
                         return true;
                     }
                 }
-                Some(ch)
-                    if is_shell_name_start(ch)
-                        || matches!(ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0') =>
-                {
+                Some(byte) if byte < 0x80 && starts_parameter(byte) => {
                     return true;
                 }
                 _ => {}

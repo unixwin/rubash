@@ -686,6 +686,29 @@ pub(in crate::executor) fn parameter_substring(
     offset: isize,
     length: Option<isize>,
 ) -> String {
+    // rubash#4324: plain ASCII text (no carrier byte) takes the same
+    // offsets in both locale models — utf8_mblen advances one byte per
+    // ASCII char, so mb_substring's ADVANCE_CHAR walk and the byte walk
+    // agree — and it carries no marker pair, so locale_byte_span is the
+    // value's own bytes and bytes_to_shell_text hands the slice back
+    // verbatim (shell_text_round_trips_as_bytes). Slice it directly: no
+    // locale resolution, no byte-view copy, no boundary table.
+    if crate::executor::substitution_metadata::shell_text_round_trips_as_bytes(value) {
+        let len = value.len();
+        let Some(start) = parameter_substring_start(len, offset) else {
+            return String::new();
+        };
+        let take = match length {
+            Some(length) if length < 0 => {
+                let remaining = len.saturating_sub(start);
+                remaining.saturating_sub(length.unsigned_abs())
+            }
+            Some(length) => usize::try_from(length).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        };
+        let end = len.min(start.saturating_add(take));
+        return value[start..end].to_string();
+    }
     if !crate::locale::is_multi_byte() {
         return parameter_substring_bytes(value, offset, length);
     }

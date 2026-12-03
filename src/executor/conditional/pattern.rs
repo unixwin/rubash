@@ -324,18 +324,29 @@ pub(in crate::executor) fn char_is_text_non_ascii(ch: char) -> bool {
     (ch as u32) >= 0x80 && !matches!(ch as u32, 0xE000..=0xEFFF)
 }
 
+/// rubash#4324: the conjunction is evaluated data-first. Both operands are
+/// pure (is_utf8 only reads the locale variables; its setlocale probe
+/// restores the previous locale and memoizes), so the order cannot change
+/// the verdict — but `is_utf8` resolves four locale variables, each a
+/// process-environment read when no synchronized table is installed (a
+/// `GetEnvironmentVariableW` round trip on Windows), and it dominated
+/// every `${v#p}`/`${v%p}`/`${v/p/r}` on ASCII data (#1533's byte split
+/// only ever applies to non-ASCII TEXT chars). `str::is_ascii` rejects
+/// the common all-ASCII side without a per-char decode.
+fn str_has_text_non_ascii(text: &str) -> bool {
+    !text.is_ascii() && text.chars().any(char_is_text_non_ascii)
+}
+
 pub(in crate::executor) fn sides_need_byte_locale_units(pattern: &str, word: &str) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii) || word.chars().any(char_is_text_non_ascii))
+    (str_has_text_non_ascii(pattern) || str_has_text_non_ascii(word)) && !crate::locale::is_utf8()
 }
 
 pub(in crate::executor) fn sides_need_byte_locale_units_staged(
     pattern: &str,
     word_chars: &[char],
 ) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii)
-            || word_chars.iter().copied().any(char_is_text_non_ascii))
+    (str_has_text_non_ascii(pattern) || word_chars.iter().copied().any(char_is_text_non_ascii))
+        && !crate::locale::is_utf8()
 }
 
 /// Split every ordinary non-ASCII char in an already-staged unit buffer

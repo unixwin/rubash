@@ -1220,12 +1220,13 @@ impl Executor {
         // the one-shot record so a nested fragment keeps its own word
         // (rubash#758). A word with no record is this `${...}` fragment
         // itself; a here-document body is runtime text GNU never ran
-        // parse_comsub on, so its `$(` spans cite raw (rubash#3543).
-        let diagnostic_word =
-            crate::executor::expand_word::take_pending_diagnostic_word_for_display(
-                word,
-                matches!(context, SubstitutionQuoteContext::HereDocument),
-            );
+        // parse_comsub on, so its `$(` spans cite raw (rubash#3543). The
+        // record is consumed now; the citation is rendered only on the two
+        // diagnostic arms below (rubash#4324).
+        let diagnostic_word = crate::executor::expand_word::take_pending_diagnostic_word_deferred(
+            word,
+            matches!(context, SubstitutionQuoteContext::HereDocument),
+        );
         // GNU subst.c:10272-10288 (parameter_brace_expand): a quote
         // terminating the parameter name matches no operator arm and lands
         // on the `bad substitution` default. Mirror of the same check in
@@ -1238,7 +1239,7 @@ impl Executor {
                     format!(
                         "{}{}: bad substitution\n",
                         self.diagnostic_prefix(),
-                        diagnostic_word
+                        diagnostic_word.render()
                     )
                     .as_bytes(),
                 );
@@ -1259,7 +1260,7 @@ impl Executor {
                     format!(
                         "{}{}: bad substitution\n",
                         self.diagnostic_prefix(),
-                        diagnostic_word
+                        diagnostic_word.render()
                     )
                     .as_bytes(),
                 );
