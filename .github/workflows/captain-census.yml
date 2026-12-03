@@ -45,6 +45,7 @@ jobs:
       - name: Prepare external bashdb fixture
         run: |
           if [ ! -d target/bashdb-install ]; then
+            rm -rf target/bashdb-source
             git clone --depth 1 --branch bash-5.3 https://github.com/Trepan-Debuggers/bashdb.git target/bashdb-source
             cd target/bashdb-source
             bash ./autogen.sh
