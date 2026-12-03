@@ -2235,12 +2235,7 @@ impl Executor {
                 }
             }
             let preserve_compound_errexit = command_is_compound_pipeline_stage(stage)
-                || stage
-                    .words
-                    .first()
-                    .map(|word| self.expand_word(word))
-                    .and_then(|word| self.function_name_for_command_word(&word))
-                    .is_some();
+                || self.command_first_word_is_function(stage);
             // GNU execute_cmd.c:653-656 — CMD_INVERT_RETURN under
             // exit_immediately_on_error sets CMD_IGNORE_RETURN on the whole
             // command; execute_pipeline then propagates it to EVERY element
@@ -7362,9 +7357,7 @@ impl Executor {
         self.shell_state.parameter_bad_substitution.set(false);
         self.shell_state.bad_substitution_discard_only.set(false);
         self.pipeline_stage_bad_substitution_discarded.set(false);
-        let saved_stage_word_memo = self
-            .pipeline_stage_word_memo
-            .replace(Some(HashMap::new()));
+        let saved_stage_word_memo = self.pipeline_stage_word_memo.replace(Some(HashMap::new()));
         // rubash#3605: GNU's element child ORs the async-stdin flag
         // with its own pipe-fed fd 0 (execute_cmd.c:4570,
         // `stdin_redir |= (pipe_in != NO_PIPE)`, in the forked element

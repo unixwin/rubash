@@ -39,10 +39,7 @@ fn run_script(dir: &Path, script: &str) -> Run {
 #[test]
 fn issue4305_pipeline_stage_word_arith_error_does_not_create_redirect_target() {
     let dir = scratch("arith");
-    let run = run_script(
-        &dir,
-        "rm -f e\necho $((8#8)) 2>e | cat\necho rc=$?\n",
-    );
+    let run = run_script(&dir, "rm -f e\necho $((8#8)) 2>e | cat\necho rc=$?\n");
     assert_eq!(run.code, Some(0));
     assert_eq!(run.stdout, "rc=0\n");
     assert!(
