@@ -1,11 +1,14 @@
-//! Deterministic 4-arm fault-injection differential harness (rubash#2811).
+//! Deterministic 4-arm fault-injection harness (rubash#2811): the
+//! injector's own edge cases and seeded determinism corpora. The GNU
+//! differential over the in-repo case corpus lives next door in
+//! `issue2811_fault_differential.rs`.
 //!
 //! Harness scope:
 //! - Covers 4 failure arms under `#[cfg(any(test, debug_assertions))]`:
-//!   1. Nth spawn failure (`NotFound`, `PermissionDenied`, `WouldBlock`)
+//!   1. Nth spawn failure (`ENOENT`, `EACCES`, `EAGAIN`)
 //!   2. fd-table watermark / saturation (constrained `RLIMIT_NOFILE` soft limit)
 //!   3. `EINTR` storm on read / wait syscall boundaries
-//!   4. Write failure (`BrokenPipe`, `ENOSPC`, `EIO`)
+//!   4. Write failure (`EPIPE`, `ENOSPC`, `EIO`)
 //! - In production release builds (`not(any(test, debug_assertions))`), all
 //!   hooks compile to `#[inline(always)]` no-ops with zero runtime overhead
 //!   and unchanged OS `EINTR` handling.
@@ -13,13 +16,13 @@
 //!   deterministic reproducibility (same seed -> identical exit code, flow,
 //!   stdout, stderr, fault trace, and post-run `Session` state), and GNU
 //!   Bash 5.3.x oracle parity checks (`builtins/common.c:319 sh_chkwrite`,
-//!   `execute_cmd.c` `EX_NOEXEC = 126`, `jobs.c:3064 wait_for`).
+//!   `execute_cmd.c:6143` `ENOENT ? EX_NOTFOUND : EX_NOEXEC`,
+//!   `jobs.c:3064 wait_for`).
 
-use std::io;
 use std::path::{Path, PathBuf};
 
 use rubash::api::{Flow, RunOptions, Session};
-use rubash::fault_injection::{FaultArm, FaultPlan, FaultScope, FaultTrace, WriteFaultKind};
+use rubash::fault_injection::{FaultArm, FaultErrno, FaultPlan, FaultScope, FaultTrace};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RunSnapshot {
@@ -125,19 +128,25 @@ fn run_with_plan(
 fn arm1_spawn_failure_kinds_and_nth_targeting() {
     let cmd = external_noop_cmd();
 
-    for (kind, msg, expected_status) in [
-        (io::ErrorKind::NotFound, "No such file or directory", 126),
-        (io::ErrorKind::PermissionDenied, "Permission denied", 126),
-        (
-            io::ErrorKind::WouldBlock,
-            "Resource temporarily unavailable",
-            126,
-        ),
+    // GNU execute_cmd.c:6143: last_command_exit_value = (errno == ENOENT)
+    // ? EX_NOTFOUND : EX_NOEXEC — an executable the kernel refuses with
+    // ENOENT is 127 ("cannot execute: required file not found",
+    // execute_cmd.c:6193), EACCES is 126. The injected error carries the
+    // real errno, so the engine's classification sees what execve hands
+    // GNU (an errno-less synthesized error used to fold ENOENT into 126).
+    // EAGAIN pins the rubash continue-with-126 shape; GNU's fork-retry
+    // abort (jobs.c:2305-2341) is the tracked spawn-06 divergence of the
+    // differential corpus.
+    for (errno, expected_status) in [
+        (FaultErrno::Enoent, 127),
+        (FaultErrno::Eacces, 126),
+        (FaultErrno::Eagain, 126),
     ] {
-        let mut plan = FaultPlan::default();
-        plan.spawn_fail_on = Some(2);
-        plan.spawn_fail_kind = kind;
-        plan.spawn_fail_message = msg;
+        let plan = FaultPlan {
+            spawn_fail_on: Some(2),
+            spawn_fail_errno: errno,
+            ..FaultPlan::default()
+        };
 
         let snap = run_with_plan("arm1-kind", plan, |_| {
             format!("{cmd}; echo first=$?; {cmd}; echo second=$?; {cmd}; echo third=$?")
@@ -148,7 +157,15 @@ fn arm1_spawn_failure_kinds_and_nth_targeting() {
         assert_eq!(
             snap.stdout.replace("\r\n", "\n"),
             format!("first=0\nsecond={expected_status}\nthird=0\n"),
-            "unexpected stdout for kind={kind:?}, stderr={:?}",
+            "unexpected stdout for errno={errno:?}, stderr={:?}",
+            snap.stderr
+        );
+        assert!(
+            snap.stderr.contains(match errno {
+                FaultErrno::Enoent => "cannot execute: required file not found",
+                other => other.strerror(),
+            }),
+            "unexpected spawn diagnostic for errno={errno:?}: {:?}",
             snap.stderr
         );
         assert_eq!(snap.trace.spawn_faults, 1);
@@ -186,8 +203,10 @@ fn arm1_spawn_failure_seeded_corpus_is_deterministic() {
 #[test]
 fn arm2_fd_watermark_saturation_and_recovery() {
     // Soft limit below SHELL_FD_BASE (10) -> EINVAL, variable stays unset.
-    let mut plan_low = FaultPlan::default();
-    plan_low.fd_watermark = Some(6);
+    let plan_low = FaultPlan {
+        fd_watermark: Some(6),
+        ..FaultPlan::default()
+    };
     let snap_low = run_with_plan("arm2-low", plan_low, |_| {
         "exec {v}>/dev/null; echo rc=$? v=${v:-unset}".to_string()
     });
@@ -203,8 +222,10 @@ fn arm2_fd_watermark_saturation_and_recovery() {
     // Soft limit = 14 (outer `{ ... } > out 2> err` holds saved fds 10 and 11)
     // allows fds 12 and 13, saturates on 3rd allocation (EMFILE), and closing
     // `a` allows a subsequent allocation to reuse 12.
-    let mut plan_sat = FaultPlan::default();
-    plan_sat.fd_watermark = Some(14);
+    let plan_sat = FaultPlan {
+        fd_watermark: Some(14),
+        ..FaultPlan::default()
+    };
     let snap_sat = run_with_plan("arm2-sat", plan_sat, |_| {
         "exec {a}>/dev/null; r1=$?; \
          exec {b}>/dev/null; r2=$?; \
@@ -256,9 +277,11 @@ fn arm2_fd_watermark_seeded_corpus_is_deterministic() {
 
 #[test]
 fn arm3_eintr_storm_read_and_wait_survive_intact() {
-    let mut plan = FaultPlan::default();
-    plan.eintr_burst_per_op = 5;
-    plan.eintr_max_total = 40;
+    let plan = FaultPlan {
+        eintr_burst_per_op: 5,
+        eintr_max_total: 40,
+        ..FaultPlan::default()
+    };
 
     let cmd = external_noop_cmd();
     let snap = run_with_plan("arm3-storm", plan, |dir| {
@@ -348,14 +371,16 @@ fn arm3_eintr_storm_seeded_corpus_is_deterministic() {
 #[test]
 fn arm4_write_failure_variants_report_cleanly() {
     for (kind, expected_fragment) in [
-        (WriteFaultKind::BrokenPipe, "Broken pipe"),
-        (WriteFaultKind::Enospc, "No space left on device"),
-        (WriteFaultKind::Eio, "Input/output error"),
+        (FaultErrno::Epipe, "Broken pipe"),
+        (FaultErrno::Enospc, "No space left on device"),
+        (FaultErrno::Eio, "Input/output error"),
     ] {
-        let mut plan = FaultPlan::default();
-        plan.write_fail_on = Some(1);
-        plan.write_fail_kind = kind;
-        plan.write_only_fd = Some(1);
+        let plan = FaultPlan {
+            write_fail_on: Some(1),
+            write_fail_errno: kind,
+            write_only_fd: Some(1),
+            ..FaultPlan::default()
+        };
 
         let snap = run_with_plan("arm4-kind", plan, |_| {
             "echo payload > \"$OUT/sink.txt\"; rc=$?; echo \"after=$rc\"".to_string()
@@ -402,10 +427,12 @@ fn gnu_oracle_fault_parity_for_enospc_and_eintr_survival() {
     // 1. GNU Bash 5.3.x oracle for ENOSPC on `echo` (`builtins/common.c:319`
     //    sh_chkwrite): `echo payload > /dev/full` exits 1 and prints
     //    `echo: write error: No space left on device`.
-    let mut enospc_plan = FaultPlan::default();
-    enospc_plan.write_fail_on = Some(1);
-    enospc_plan.write_fail_kind = WriteFaultKind::Enospc;
-    enospc_plan.write_only_fd = Some(1);
+    let enospc_plan = FaultPlan {
+        write_fail_on: Some(1),
+        write_fail_errno: FaultErrno::Enospc,
+        write_only_fd: Some(1),
+        ..FaultPlan::default()
+    };
 
     let rubash_enospc = run_with_plan("oracle-enospc", enospc_plan, |_| {
         "echo payload > \"$OUT/sink.txt\"; rc=$?; echo \"after=$rc\"".to_string()
@@ -422,9 +449,11 @@ fn gnu_oracle_fault_parity_for_enospc_and_eintr_survival() {
 
     // 2. GNU Bash 5.3.x oracle for EINTR-storm survival: reading lines and
     //    waiting on an external command produces identical stdout/status.
-    let mut eintr_plan = FaultPlan::default();
-    eintr_plan.eintr_burst_per_op = 4;
-    eintr_plan.eintr_max_total = 32;
+    let eintr_plan = FaultPlan {
+        eintr_burst_per_op: 4,
+        eintr_max_total: 32,
+        ..FaultPlan::default()
+    };
     let cmd = external_noop_cmd();
     let rubash_eintr = run_with_plan("oracle-eintr", eintr_plan, |dir| {
         std::fs::write(dir.join("input.txt"), "alpha\nbeta\ngamma\n").expect("write input");
