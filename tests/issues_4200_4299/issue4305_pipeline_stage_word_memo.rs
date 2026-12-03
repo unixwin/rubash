@@ -135,39 +135,43 @@ fn issue4311_comsub_as_command_name_after_empty_word_runs_once() {
 
 #[test]
 fn issue4305_dynamic_function_name_in_pipeline_stage_preserves_errexit() {
-    let (_status, stdout, stderr) = run_script(
-        r#"
-set -e
+    let dir = scratch("dyn-func-errexit");
+    let run = run_script(
+        &dir,
+        "set -e
 f() { false; echo AFTER_VAR; }
 n=f
 $n | cat
 x=
 f$x | cat
-"#,
+",
     );
     assert_eq!(
-        stdout, "",
-        "dynamic function name ($n or f$x) in a pipeline stage must preserve set -e inside the function body; got stdout={stdout:?}, stderr={stderr:?}"
+        run.stdout, "",
+        "dynamic function name ($n or f$x) in a pipeline stage must preserve set -e inside the function body; got stdout={:?}, stderr={:?}",
+        run.stdout, run.stderr
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn issue4311_multifield_comsub_in_inline_stage_runs_once() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let cnt = dir.path().join("cnt");
-    let script = format!(
-        "printf 'a\nb\n' | head $(echo y >> '{}'; echo -n 1)\n",
-        cnt.display()
+    let dir = scratch("multifield-inline-comsub");
+    let run = run_script(
+        &dir,
+        "rm -f CNT
+printf 'a\nb\n' | head $(echo y >> CNT; echo -n 1)
+wc -l < CNT
+",
     );
-    let (status, stdout, stderr) = run_script(&script);
-    assert_eq!(status, Some(0), "stderr={stderr:?}");
-    assert_eq!(stdout, "a\n");
-    let count_lines = std::fs::read_to_string(&cnt)
-        .unwrap_or_default()
-        .lines()
-        .count();
+    assert_eq!(run.code, Some(0), "stderr: {:?}", run.stderr);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(lines.first().copied(), Some("a"));
     assert_eq!(
-        count_lines, 1,
-        "multi-field command substitution in an inline pipeline stage must expand once (count={count_lines})"
+        lines.get(1).map(|s| s.trim()),
+        Some("1"),
+        "multi-field command substitution in an inline pipeline stage must expand once, stdout: {:?}",
+        run.stdout
     );
+    let _ = std::fs::remove_dir_all(&dir);
 }
