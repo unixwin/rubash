@@ -147,7 +147,9 @@ mod sudo_builtin;
 #[cfg(windows)]
 mod tput_emulation;
 
-pub(crate) use shell_options::{write_stderr_bytes, write_stdout_bytes, GlobalStdout};
+pub(crate) use shell_options::{
+    recheck_console_output_codepage, write_stderr_bytes, write_stdout_bytes, GlobalStdout,
+};
 
 /// Writer that sends output through the Win32 `WriteFile` stdout path,
 /// matching the executor's `write_default_stdout` sink. Used by builtins

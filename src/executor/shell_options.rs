@@ -5813,15 +5813,28 @@ fn trace_stdio_write(
     result
 }
 
+/// Make the next builtin write re-read the console output code page. Called
+/// after every child launch: a child sharing the console can change it.
+/// No-op off Windows.
+pub(crate) fn recheck_console_output_codepage() {
+    #[cfg(windows)]
+    windows_raw_stdio::forget_output_codepage();
+}
+
 #[cfg(windows)]
 mod windows_raw_stdio {
     use std::io;
     use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::WriteFile;
-    use windows_sys::Win32::System::Console::{GetStdHandle, SetConsoleOutputCP};
+    use windows_sys::Win32::System::Console::{
+        GetConsoleOutputCP, GetStdHandle, SetConsoleOutputCP,
+    };
 
     const CP_UTF8: u32 = 65001;
+    /// A write has seen the console in UTF-8 output since the last child launch.
+    static UTF8_OUTPUT_CONFIRMED: AtomicBool = AtomicBool::new(false);
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
     const WRITE_CHUNK_SIZE: usize = 1024 * 1024;
@@ -5834,6 +5847,27 @@ mod windows_raw_stdio {
         write_handle(STD_ERROR_HANDLE, output)
     }
 
+    pub(super) fn forget_output_codepage() {
+        UTF8_OUTPUT_CONFIRMED.store(false, Ordering::Relaxed);
+    }
+
+    /// Every console call is a round trip to the console host (measured:
+    /// GetConsoleOutputCP ~40 us, SetConsoleOutputCP ~80 us even when the value
+    /// is unchanged), so none may run on every write. The code page only decides
+    /// how the host decodes bytes >= 0x80: pure ASCII needs no check once UTF-8
+    /// is confirmed. Other bytes always ask, because any process sharing the
+    /// console (background job, pipeline member, the parent) may have changed it.
+    fn ensure_utf8_output(output: &[u8]) {
+        if output.is_ascii() && UTF8_OUTPUT_CONFIRMED.load(Ordering::Relaxed) {
+            return;
+        }
+        let current = unsafe { GetConsoleOutputCP() };
+        // 0 means no console: stay unconfirmed in case one is attached later.
+        if current != 0 && (current == CP_UTF8 || unsafe { SetConsoleOutputCP(CP_UTF8) } != 0) {
+            UTF8_OUTPUT_CONFIRMED.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn write_handle(std_handle: u32, mut output: &[u8]) -> io::Result<()> {
         if output.is_empty() {
             return Ok(());
@@ -5844,9 +5878,7 @@ mod windows_raw_stdio {
             return Err(io::Error::last_os_error());
         }
 
-        unsafe {
-            SetConsoleOutputCP(CP_UTF8);
-        }
+        ensure_utf8_output(output);
 
         while !output.is_empty() {
             let chunk_len = output.len().min(WRITE_CHUNK_SIZE);

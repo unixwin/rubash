@@ -2072,6 +2072,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         return Err(std::io::Error::last_os_error());
     }
     crate::executor::path::adopt_orphan_console(pi.dwProcessId);
+    crate::executor::recheck_console_output_codepage();
     unsafe {
         CloseHandle(pi.hThread);
     }

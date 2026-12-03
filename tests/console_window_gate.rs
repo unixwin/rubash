@@ -592,3 +592,34 @@ fn shim_forwarding_multi_command_reuses_single_hidden_console() {
         assert_eq!(non_empty_lines(&out.stdout).len(), 3);
     }
 }
+
+#[test]
+fn builtin_writes_restore_utf8_output_codepage_after_a_child_changes_it() {
+    // Builtin writes only re-read the console output code page when it can
+    // matter; a launched child that switches it must still be corrected by
+    // the next write, ASCII or not. CREATE_NO_WINDOW gives this run a private
+    // console, so the developer's code page is untouched.
+    let script = concat!(
+        "cp_of() { C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe ",
+        "-NoProfile -Command '[Console]::OutputEncoding.CodePage'; }; ",
+        "echo first; ",
+        "C:/Windows/System32/chcp.com 437 >NUL; cp_of; ",
+        "echo ascii; cp_of; ",
+        "C:/Windows/System32/chcp.com 437 >NUL; echo é; cp_of"
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run rubash");
+    assert!(
+        output.status.success(),
+        "rubash -c exited {}",
+        output.status
+    );
+    assert_eq!(
+        non_empty_lines(&output.stdout),
+        vec!["first", "437", "ascii", "65001", "é", "65001"]
+    );
+}

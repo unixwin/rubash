@@ -251,7 +251,9 @@ mod active {
         cmd: &mut std::process::Command,
     ) -> io::Result<std::process::Child> {
         maybe_inject_spawn_error()?;
-        cmd.spawn()
+        let child = cmd.spawn();
+        crate::executor::recheck_console_output_codepage();
+        child
     }
 
     pub(crate) fn clamp_open_files_limit(limit: Option<u32>) -> Option<u32> {
@@ -369,7 +371,9 @@ mod disabled {
     pub(crate) fn spawn_command(
         cmd: &mut std::process::Command,
     ) -> io::Result<std::process::Child> {
-        cmd.spawn()
+        let child = cmd.spawn();
+        crate::executor::recheck_console_output_codepage();
+        child
     }
 
     #[inline(always)]
