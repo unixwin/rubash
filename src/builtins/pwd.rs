@@ -58,7 +58,7 @@ where
     W: Write,
     E: Write,
 {
-    let env_vars: HashMap<_, _> = crate::executor::env_helpers::process_env_pairs()
+    let env_vars: HashMap<_, _> = crate::executor::session_env::active_session_env_pairs()
         .into_iter()
         .collect();
     // Standalone entry (no session): the process cwd is the only cwd.

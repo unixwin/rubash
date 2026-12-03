@@ -660,9 +660,9 @@ fn set_option_inner(
             // G-03: route through the mirror funnel so the write is
             // journaled to the running executor's lineage.
             if enabled {
-                crate::executor::local_helpers::set_process_env("__RUBASH_SHOPT_CHECKHASH", "1");
+                crate::executor::local_helpers::set_session_env("__RUBASH_SHOPT_CHECKHASH", "1");
             } else {
-                crate::executor::local_helpers::unset_process_env("__RUBASH_SHOPT_CHECKHASH");
+                crate::executor::local_helpers::unset_session_env("__RUBASH_SHOPT_CHECKHASH");
             }
         }
         // GNU builtins/shopt.def:617-627 (shopt_set_debug_mode):

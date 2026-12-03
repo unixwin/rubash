@@ -8,7 +8,7 @@ use crate::executor::{
     indexed_array_entries, is_array_storage, is_live_noassign_bash_array, is_marked_var,
     is_shell_name, is_shell_name_char, mark_env_name, next_random_from_state,
     next_srandom_from_state, parse_array_subscript, resolve_indexed_array_subscript,
-    set_process_env, sync_shell_assignment_process_env, unmark_env_name, ARRAY_VARS,
+    set_session_env, sync_shell_assignment_session_env, unmark_env_name, ARRAY_VARS,
     ASSOC_128_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, NAMEREF_VARS, READONLY_VARS, SECONDS_OFFSET,
     SHELL_START_EPOCH, UNSET_DYNAMIC_VARS,
 };
@@ -173,7 +173,7 @@ impl ConditionalArithParser<'_> {
         let unbound = match self.env_vars.get(name) {
             None => {
                 super::super::arithmetic_name_is_unbound(name, self.env_vars)
-                    && std::env::var(name).is_err()
+                    && crate::executor::session_env::active_session_env_var(name).is_none()
             }
             Some(value) => {
                 value.is_empty() && is_marked_var(self.env_vars, DECLARED_UNSET_VARS, name)
@@ -652,7 +652,7 @@ impl ConditionalArithParser<'_> {
         // own; a name merely SET to an empty value is bound and
         // reads as 0 through the fallback below.
         if super::super::arithmetic_name_is_unbound(name, self.env_vars)
-            && std::env::var(name).is_err()
+            && crate::executor::session_env::active_session_env_var(name).is_none()
             && crate::builtins::set::shell_option_enabled(self.env_vars, "nounset")
         {
             self.error_category = Some(super::super::ArithmeticErrorCategory::UnboundVariable);
@@ -663,7 +663,7 @@ impl ConditionalArithParser<'_> {
             .env_vars
             .get(name)
             .cloned()
-            .or_else(|| std::env::var(name).ok())
+            .or_else(|| crate::executor::session_env::active_session_env_var(name))
             .unwrap_or_default();
         self.evaluate_variable_text(name, &value)
     }
@@ -1030,7 +1030,7 @@ impl ConditionalArithParser<'_> {
             let elapsed = current_epoch_seconds() - start;
             self.env_vars
                 .insert(SECONDS_OFFSET.to_string(), (assigned - elapsed).to_string());
-            set_process_env(name, value);
+            set_session_env(name, value);
             return;
         }
         if name == "RANDOM" && !shadowed {
@@ -1063,7 +1063,7 @@ impl ConditionalArithParser<'_> {
                         let old_value = self.env_vars.get(name).cloned();
                         self.env_vars.insert(name.to_string(), value.clone());
                         super::super::record_arith_write(name, old_value);
-                        sync_shell_assignment_process_env(self.env_vars, name, &value);
+                        sync_shell_assignment_session_env(self.env_vars, name, &value);
                         // rubash#1551 sv_path: initializing a nameref
                         // cell named PATH is still a PATH bind.
                         if name == "PATH" {
@@ -1179,9 +1179,9 @@ impl ConditionalArithParser<'_> {
         super::super::record_arith_write(name, old_value);
         // GNU expr.c's assignment lands on the shell variable; the process
         // env mirror only tracks exported (or host-special) names — same
-        // rule as sync_shell_assignment_process_env. `i++` in a for-update
+        // rule as sync_shell_assignment_session_env. `i++` in a for-update
         // paid a Win32 SetEnvironmentVariable per iteration.
-        sync_shell_assignment_process_env(self.env_vars, name, &value);
+        sync_shell_assignment_session_env(self.env_vars, name, &value);
         // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
         // an arithmetic bind of PATH is a bind.
         if name == "PATH" {

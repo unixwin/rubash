@@ -233,6 +233,9 @@ mod read_split;
 mod redirect_inherit;
 mod redirection;
 mod select_exec;
+// rubash#4205: the session-owned process-environment view (the former
+// process-env mirror); see the module docs.
+pub(crate) mod session_env;
 mod support_names;
 
 use crate::shell::state::ShellState;
@@ -285,6 +288,7 @@ use parse_helpers::*;
 use read_helpers::*;
 pub(crate) use read_split::*;
 use redirect_inherit::*;
+use session_env::{push_session_env, SessionEnv, SessionEnvOverlay};
 use substitution_metadata::*;
 use support_names::*;
 
@@ -359,6 +363,7 @@ impl std::fmt::Debug for ElevationHandler {
 }
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+#[cfg(unix)]
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -386,9 +391,12 @@ pub use self::support_names::machtype_value;
 
 // G-01: the process-state lock. Once held for whole execute_ast
 // runs; now taken only at process-global touch points through
-// local_helpers::acquire_process_state (env mirror writes, trap
-// disposition reconcile, birth snapshots, Drop restore, fresh-shell
-// env swap).
+// local_helpers::acquire_process_state — the kernel trap-disposition
+// reconcile and its session snapshot/restore. (rubash#4205 retired the
+// environment touch points: the env mirror writes, the birth snapshot,
+// the Drop restore and the fresh-shell env swap now live in each
+// executor's own session_env overlay, which needs no process lock.)
+#[cfg(unix)]
 static EXECUTION_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
@@ -1242,21 +1250,23 @@ pub struct Executor {
     pub(crate) debug_syntax_unit_file: Option<String>,
     return_trap_running: bool,
     signal_trap_running: bool,
-    /// The last value written to the OS environment's
-    /// __RUBASH_CURRENT_LINE mirror (None = never written this process).
-    /// The stamp path skips the Win32 set only when this equals the newly
-    /// stamped value; direct map writers (ambient-line restores) never
-    /// touch the OS env, so the comparison must be against what WE wrote,
-    /// not against the map value (rubash perf12: the map-value gate
-    /// produced stale alias/declare line numbers after an ambient restore).
-    line_env_os_value: std::cell::RefCell<Option<String>>,
-    /// The last value written to the OS environment's
-    /// __RUBASH_CURRENT_FILE mirror (None = never written this process).
-    /// Twin of `line_env_os_value` for the file half of the diagnostic
-    /// frame stamp (rubash#3035): `stamp_current_file` skips the OS
-    /// write when this equals the newly computed frame file, and skips
-    /// the removal when it is already None.
-    file_env_os_value: std::cell::RefCell<Option<String>>,
+    /// The last value written to the session environment's
+    /// __RUBASH_CURRENT_LINE carrier (None = never written by this
+    /// executor; rubash#4205 moved the carrier off the OS environment
+    /// into `session_env`). The stamp path skips the write only when this
+    /// equals the newly stamped value; direct map writers (ambient-line
+    /// restores) never touch the session view, so the comparison must be
+    /// against what WE wrote, not against the map value (rubash perf12:
+    /// the map-value gate produced stale alias/declare line numbers after
+    /// an ambient restore).
+    line_session_env_value: std::cell::RefCell<Option<String>>,
+    /// The last value written to the session environment's
+    /// __RUBASH_CURRENT_FILE carrier (None = never written). Twin of
+    /// `line_session_env_value` for the file half of the diagnostic frame
+    /// stamp (rubash#3035): `stamp_current_file` skips the write when
+    /// this equals the newly computed frame file, and skips the removal
+    /// when it is already None.
+    file_session_env_value: std::cell::RefCell<Option<String>>,
     /// #682 stamped-by-caller contract: the execute_ast command loop stamps
     /// `__RUBASH_CURRENT_LINE`/`__RUBASH_CMD_START_LINE` for the node it is
     /// about to dispatch (GNU stamps line_number once per command,
@@ -2765,15 +2775,23 @@ pub struct Executor {
     #[cfg(windows)]
     elevation_handler: Option<ElevationHandler>,
     external_command_backend: ExternalCommandBackend,
-    process_env_snapshot: HashMap<String, String>,
     /// The thread-locale table this executor found at construction. Drop
     /// restores exactly this state, so same-thread fork copies neither erase
     /// nor leak into the enclosing executor's synchronized locale variables.
     saved_thread_locale: Option<crate::locale::LocaleVarTable>,
-    /// G-03: this lineage's process-env mirror-write journal (see
-    /// local_helpers::EnvWriteJournal). Drop restores only journaled keys
-    /// whose current value still equals the journal's final state.
-    env_write_journal: EnvWriteJournal,
+    /// rubash#4205: this lineage's view of its process environment (see
+    /// `session_env`): the block it was born into plus its own writes,
+    /// replacing the G-03 process-env mirror + write journal. Fork copies
+    /// (`command_substitution_executor`) share the parent's handle, as
+    /// they used to share the one process block. Nothing is restored at
+    /// Drop: the process environment is never written.
+    session_env: SessionEnv,
+    /// Whether this executor's own children project the `__RUBASH_*`
+    /// carriers its lineage wrote (`compose_child_environment`). True for
+    /// a lineage root; false for a fork copy, whose spawns never projected
+    /// them while the writes were attributed to the parent's G-03 journal
+    /// (the fork copy's own journal stayed empty) — kept byte-identical.
+    session_env_owner: bool,
     history_provider: Option<crate::history::SharedHistoryProvider>,
     /// The engine's dispatch-time stamp ledger for the provider list,
     /// parallel to it (niubash#646). GNU stamps every add_history at the

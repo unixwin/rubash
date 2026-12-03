@@ -1300,12 +1300,12 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
             // spawning process's in-process wrapper role (never the ambient
             // env — rubash#866 — and the race is adjudicated against the
             // expected parent pid, never the constant 1 — rubash#867).
-            crate::builtins::kill::child_pre_exec_reset()?;
+            crate::signals::child_pre_exec_reset()?;
             // rubash#2241: job-control grouping, decided by the parent
             // and carried into the closure as a plain bool (never
             // re-read from ambient state in the child).
             if new_process_group {
-                crate::builtins::kill::child_pre_exec_setpgid()?;
+                crate::signals::child_pre_exec_setpgid()?;
             }
             // rubash#3219: apply the region's recorded ulimit pairs
             // carried in the spawn env (computed above, parent-side).
@@ -1316,7 +1316,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     let child = cmd.spawn()?;
     // rubash#2241: parent half of the grouping (GNU jobs.c:2455).
     if new_process_group {
-        crate::builtins::kill::group_spawned_child(child.id());
+        crate::signals::group_spawned_child(child.id());
     }
     // Parent side: the extras were dup2'd onto their own numbers in the
     // child by pre_exec; the parent's originals stay open (callers own them,

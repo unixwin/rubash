@@ -1004,9 +1004,9 @@ impl Executor {
                 let process_value = value.clone();
                 self.shell_state.env_vars.restore_attr_string(&name, value);
                 if let Some(value) = process_value {
-                    set_process_env(&name, value);
+                    set_session_env(&name, value);
                 } else {
-                    crate::executor::local_helpers::unset_process_env(&name);
+                    crate::executor::local_helpers::unset_session_env(&name);
                 }
                 continue;
             }
@@ -1014,10 +1014,10 @@ impl Executor {
                 self.shell_state
                     .env_vars
                     .insert(name.clone(), value.clone());
-                set_process_env(&name, value);
+                set_session_env(&name, value);
             } else {
                 self.shell_state.env_vars.remove(&name);
-                crate::executor::local_helpers::unset_process_env(&name);
+                crate::executor::local_helpers::unset_session_env(&name);
             }
             // GNU variables.c:5819/5919 sv_path -> phash_flush
             // (rubash#1551): reinstalling the saved PATH binding is a

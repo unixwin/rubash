@@ -150,8 +150,7 @@ pub(crate) fn pipe_name_from_canonical(canonical: &str) -> String {
 /// which is GNU's composition for a signal-interrupted open.
 #[cfg(windows)]
 pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool {
-    let signals =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let signals = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
     if signals.is_empty() {
         return false;
     }
@@ -161,19 +160,19 @@ pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool 
         // through the public kill path: that module is executor-private,
         // and its whole body is this one translate + SIG prefix.
         let Some(name) =
-            crate::builtins::kill::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
+            crate::signals::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
         else {
             continue;
         };
         match crate::builtins::trap::get_trap_action(env_vars, &name) {
             Some(action) if !action.is_empty() => interrupted = true,
             Some(_) => {}
-            None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
-            None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+            None if signal == crate::signals::SIGCHLD_NUMBER => {}
+            None if signal == crate::signals::SIGQUIT_NUMBER => {}
             None => interrupted = true,
         }
     }
-    crate::builtins::kill::requeue_pending_signals(signals);
+    crate::signals::requeue_pending_signals(signals);
     interrupted
 }
 
@@ -183,10 +182,9 @@ pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool 
 /// never consumes.
 #[cfg(windows)]
 pub(crate) fn fifo_sigint_pending() -> bool {
-    let signals =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
-    let pending = signals.contains(&crate::builtins::kill::SIGINT_NUMBER);
-    crate::builtins::kill::requeue_pending_signals(signals);
+    let signals = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let pending = signals.contains(&crate::signals::SIGINT_NUMBER);
+    crate::signals::requeue_pending_signals(signals);
     pending
 }
 

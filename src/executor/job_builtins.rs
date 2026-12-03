@@ -637,7 +637,7 @@ impl Executor {
             // name leaves the export environment unconditionally
             // (variables.c:3839). Dropping only the mirror entry leaves
             // the inherited process-env copy to resurrect through
-            // exact_case_env_var, nounset boundness, and the spawn env
+            // session_env_var_exact, nounset boundness, and the spawn env
             // base — the #943 residue class (#971). A local binding takes
             // makunbound's invisible-mark branch (variables.c:3984-4005)
             // instead of disappearing outright.
@@ -645,7 +645,7 @@ impl Executor {
             if !self.unset_outer_local_variable(&unbind_name) {
                 self.shell_state.env_vars.remove(&unbind_name);
                 self.shell_state.variables.remove(&unbind_name);
-                crate::executor::local_helpers::unset_process_env(&unbind_name);
+                crate::executor::local_helpers::unset_session_env(&unbind_name);
                 self.shell_state.env_vars.remove_unset_marks(&unbind_name);
                 // GNU: an unbound dynamic variable stays unbound for the
                 // shell's lifetime (the unset builtin's UNSET_DYNAMIC_VARS
@@ -1923,7 +1923,7 @@ impl Executor {
                 crate::builtins::trap::active_trap_action_ref(&self.shell_state.env_vars, &name)
                     .is_some()
             });
-            let description = crate::builtins::kill::signal_death_description(signal);
+            let description = crate::signals::signal_death_description(signal);
             let padding = 27usize.saturating_sub(description.chars().count());
             if !trapped && signal != SIGTERM {
                 // Branch 1 (jobs.c:4625-4641): the "name: line N: PID desc
@@ -2558,7 +2558,7 @@ impl Executor {
         let pid_name = format!("{name}_PID");
         self.shell_state.env_vars.remove(&pid_name);
         self.shell_state.variables.remove(&pid_name);
-        crate::executor::local_helpers::unset_process_env(&pid_name);
+        crate::executor::local_helpers::unset_session_env(&pid_name);
         self.shell_state.env_vars.remove_unset_marks(&pid_name);
         // The __RUBASH_COPROC_{STDIN,STDOUT}_<pid> bookkeeping keys written
         // at bind are this coproc's fd-channel state — same drop rule.
@@ -2567,7 +2567,7 @@ impl Executor {
             format!("__RUBASH_COPROC_STDOUT_{pid}"),
         ] {
             self.shell_state.env_vars.remove(&key);
-            crate::executor::local_helpers::unset_process_env(&key);
+            crate::executor::local_helpers::unset_session_env(&key);
         }
         let unbind_name = self
             .resolved_variable_name(&name)
@@ -2582,7 +2582,7 @@ impl Executor {
         }
         self.shell_state.env_vars.remove(&unbind_name);
         self.shell_state.variables.remove(&unbind_name);
-        crate::executor::local_helpers::unset_process_env(&unbind_name);
+        crate::executor::local_helpers::unset_session_env(&unbind_name);
         self.shell_state.env_vars.remove_unset_marks(&unbind_name);
     }
 
@@ -2648,7 +2648,7 @@ impl Executor {
                 fd_output_process_substitution_key(fd),
             ] {
                 self.shell_state.env_vars.remove(&key);
-                crate::executor::local_helpers::unset_process_env(&key);
+                crate::executor::local_helpers::unset_session_env(&key);
             }
             self.shell_state
                 .env_vars
@@ -2661,7 +2661,7 @@ impl Executor {
             let dropped = (key.starts_with(FD_STDIN_PREFIX) || key.starts_with(FD_OUTPUT_PREFIX))
                 && value == &coproc_prefix;
             if dropped {
-                crate::executor::local_helpers::unset_process_env(key);
+                crate::executor::local_helpers::unset_session_env(key);
             }
             !dropped
         });
@@ -3142,7 +3142,7 @@ impl Executor {
     /// associated with that signal shall be taken").
     fn wait_pending_signal_status(&mut self) -> Result<Option<i32>, ExecuteError> {
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return Ok(None);
         }
@@ -3154,7 +3154,7 @@ impl Executor {
             // SIGCHLD follows the target numbering (17 Linux / 20 Darwin)
             // via kill::SIGCHLD_NUMBER; the non-unix mailbox wire format
             // keeps Linux numbering by contract.
-            if signal == crate::builtins::kill::SIGCHLD_NUMBER && !posixly {
+            if signal == crate::signals::SIGCHLD_NUMBER && !posixly {
                 continue;
             }
             let Some(name) = super::trap_exec::signal_trap_name(signal) else {
@@ -3199,7 +3199,7 @@ impl Executor {
                   // gives None for out-of-range) are dropped with the rest.
             }
         }
-        crate::builtins::kill::requeue_pending_signals(signals);
+        crate::signals::requeue_pending_signals(signals);
         Ok(interrupt.map(|signal| 128 + signal))
     }
 
@@ -3348,7 +3348,7 @@ impl Executor {
                     // Killed, ...), not the flattened 128+signal status
                     // (rubash#1256).
                     crate::jobs::ProcessState::Completed => match job.term_signal {
-                        Some(signal) => crate::builtins::kill::signal_death_description(signal),
+                        Some(signal) => crate::signals::signal_death_description(signal),
                         None => match job.exit_status.unwrap_or(1) {
                             0 => "Done".to_string(),
                             status => format!("Exit {status}"),
@@ -6245,7 +6245,7 @@ impl Executor {
             self.shell_state.env_vars.remove(name);
             self.shell_state.variables.remove(name);
             // G-03: journal the completion-state cleanup removal.
-            crate::executor::local_helpers::mirror_env_remove(name);
+            crate::executor::local_helpers::remove_session_env(name);
         }
     }
 }
