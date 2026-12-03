@@ -52,3 +52,6 @@ pub mod issue4346_quoted_comsub_single_quoted_extglob;
 
 #[path = "issues_4200_4299/issue4307_compound_redir_exec_close.rs"]
 pub mod issue4307_compound_redir_exec_close;
+
+#[path = "issues_4200_4299/issue4305_pipeline_stage_word_memo.rs"]
+pub mod issue4305_pipeline_stage_word_memo;

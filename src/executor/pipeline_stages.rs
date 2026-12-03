@@ -553,7 +553,14 @@ impl Executor {
         let Some(name) = command.words.first() else {
             return Ok(Some((String::new(), String::new(), 0)));
         };
-        let expanded_name = self.expand_word(name);
+        let first_raw = command
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.as_str());
+        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
+        let Some(expanded_name) = expanded_first.first().cloned() else {
+            return Ok(None);
+        };
         // GNU execute_cmd.c:4657-4663 (execute_simple_command — reached
         // for every pipeline element through execute_pipeline): in posix
         // mode a special builtin is found BEFORE functions, so
@@ -1110,6 +1117,9 @@ impl Executor {
             .retain(|redirect| !stage_redirect_stripped(redirect));
 
         let mut subshell = self.command_substitution_executor();
+        subshell
+            .pipeline_stage_word_memo
+            .replace(self.pipeline_stage_word_memo.borrow().clone());
         // rubash#3875: hand the subshell the parked handles for the
         // entries that survive the strip, re-keyed to their stripped
         // positions: the parent's reject probe and stage gates
