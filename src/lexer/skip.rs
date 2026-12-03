@@ -3935,6 +3935,9 @@ fn comsub_body_dangling_redirect(
         let ch = chars[index];
         if escaped {
             escaped = false;
+            if ch == '\n' {
+                line += 1;
+            }
             token_boundary = false;
             index += 1;
             continue;
@@ -3942,6 +3945,8 @@ fn comsub_body_dangling_redirect(
         if single {
             if ch == '\'' {
                 single = false;
+            } else if ch == '\n' {
+                line += 1;
             }
             index += 1;
             continue;
@@ -4068,23 +4073,63 @@ pub fn unclosed_comsub_eof_shape(
     // therefore held and surfaced at EOF (or yielded to by a bare `(`
     // in the same frame), keyed by the frame's opener index so a
     // closed frame's record can never fire for a later list.
+    let mut ansi_single = false;
+    let mut compassign_element_start = false;
     let mut compassign_token_error: Option<(usize, usize, String, bool)> = None;
     while index < chars.len() {
         let ch = chars[index];
+        if ch == '\n' {
+            if let Some((frame_idx, token_line, token, in_comsub)) = &compassign_token_error {
+                if stack
+                    .iter()
+                    .any(|&(idx, _, kind)| idx == *frame_idx && kind == OpenerKind::Compassign)
+                {
+                    let open_line = stack.first().map_or(*token_line, |&(_, open, _)| open);
+                    return Some((
+                        UnclosedComsubShape::CompassignTokenError {
+                            line: *token_line,
+                            token: token.clone(),
+                            in_comsub: *in_comsub,
+                        },
+                        open_line,
+                    ));
+                }
+            }
+        }
         if escaped {
             escaped = false;
+            if ch == '\n' {
+                line += 1;
+            }
             // A backslash-quoted character is word text (read_token_word:
             // `\;#' keeps `#' mid-word), so it never ends a token.
             token_boundary = false;
             prev_escaped = true;
+            compassign_element_start = false;
+            index += 1;
+            continue;
+        }
+        if ansi_single {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '\'' {
+                ansi_single = false;
+            } else if ch == '\n' {
+                line += 1;
+            }
+            prev_escaped = false;
+            compassign_element_start = false;
             index += 1;
             continue;
         }
         if single {
             if ch == '\'' {
                 single = false;
+            } else if ch == '\n' {
+                line += 1;
             }
             prev_escaped = false;
+            compassign_element_start = false;
             index += 1;
             continue;
         }
@@ -4093,6 +4138,8 @@ pub fn unclosed_comsub_eof_shape(
                 escaped = true;
             } else if ch == '"' {
                 double = false;
+            } else if ch == '\n' {
+                line += 1;
             } else if ch == '`' {
                 // rubash#3664: a backquote inside double quotes opens a
                 // command substitution whose body is a unit — GNU
@@ -4121,14 +4168,87 @@ pub fn unclosed_comsub_eof_shape(
                 }
             }
             prev_escaped = false;
+            compassign_element_start = false;
             index += 1;
             continue;
         }
         match ch {
             '\\' => escaped = true,
-            '\'' => single = true,
+            '\'' => {
+                if !prev_escaped && index > 0 && chars[index - 1] == '$' {
+                    ansi_single = true;
+                } else {
+                    single = true;
+                }
+            }
             '"' => double = true,
             '\n' => line += 1,
+            '[' if compassign_element_start
+                && matches!(stack.last().map(|e| e.2), Some(OpenerKind::Compassign)) =>
+            {
+                let mut sub_idx = index + 1;
+                let mut sub_line = line;
+                let mut sub_depth = 1usize;
+                let mut sub_single = false;
+                let mut sub_double = false;
+                let mut sub_escaped = false;
+                let mut closed_at = None;
+                while sub_idx < chars.len() {
+                    let sc = chars[sub_idx];
+                    if sub_escaped {
+                        sub_escaped = false;
+                        if sc == '\n' {
+                            sub_line += 1;
+                        }
+                        sub_idx += 1;
+                        continue;
+                    }
+                    if sub_single {
+                        if sc == '\'' {
+                            sub_single = false;
+                        } else if sc == '\n' {
+                            sub_line += 1;
+                        }
+                        sub_idx += 1;
+                        continue;
+                    }
+                    if sub_double {
+                        if sc == '\\' {
+                            sub_escaped = true;
+                        } else if sc == '"' {
+                            sub_double = false;
+                        } else if sc == '\n' {
+                            sub_line += 1;
+                        }
+                        sub_idx += 1;
+                        continue;
+                    }
+                    match sc {
+                        '\\' => sub_escaped = true,
+                        '\'' => sub_single = true,
+                        '"' => sub_double = true,
+                        '\n' => sub_line += 1,
+                        '[' => sub_depth += 1,
+                        ']' => {
+                            sub_depth -= 1;
+                            if sub_depth == 0 {
+                                closed_at = Some((sub_idx, sub_line));
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    sub_idx += 1;
+                }
+                if let Some((close_idx, close_line)) = closed_at {
+                    index = close_idx + 1;
+                    line = close_line;
+                    prev_escaped = false;
+                    token_boundary = false;
+                    compassign_element_start = false;
+                    continue;
+                }
+            }
             '#' if token_boundary => {
                 // parse.y read_token -> parse_comment: a word-initial `#'
                 // comments out the rest of the physical line. Comment text —
@@ -4191,22 +4311,24 @@ pub fn unclosed_comsub_eof_shape(
                             stack.last().is_some_and(|&(idx, _, _)| idx == *frame_idx)
                         })
                     {
+                        let open_line = stack.first().map_or(*token_line, |&(_, open, _)| open);
                         return Some((
                             UnclosedComsubShape::CompassignTokenError {
                                 line: *token_line,
                                 token: token.clone(),
                                 in_comsub: *in_comsub,
                             },
-                            *token_line,
+                            open_line,
                         ));
                     }
+                    let open_line = stack.first().map_or(line, |&(_, open, _)| open);
                     return Some((
                         UnclosedComsubShape::CompassignTokenError {
                             line,
                             token: "(".to_string(),
                             in_comsub: compassign_matching_suffix(&chars, &stack),
                         },
-                        line,
+                        open_line,
                     ));
                 }
                 let kind = match top {
@@ -4229,7 +4351,11 @@ pub fn unclosed_comsub_eof_shape(
                     }
                     _ => match prev {
                         Some('$') => OpenerKind::Comsub,
-                        Some('=') => OpenerKind::Compassign,
+                        Some('=')
+                            if super::continuation::nested_compassign_opener(&chars, index) =>
+                        {
+                            OpenerKind::Compassign
+                        }
                         _ => OpenerKind::Plain,
                     },
                 };
@@ -4240,7 +4366,15 @@ pub fn unclosed_comsub_eof_shape(
                 // paren depth inside it) is literal word text, not a
                 // frame close: `${y:-a)b}` keeps its `)'.
                 if !matches!(stack.last().map(|e| e.2), Some(OpenerKind::Brace)) {
-                    stack.pop();
+                    if let Some((popped_idx, _, popped_kind)) = stack.pop() {
+                        if popped_kind == OpenerKind::Compassign
+                            && compassign_token_error
+                                .as_ref()
+                                .is_some_and(|(frame_idx, ..)| *frame_idx == popped_idx)
+                        {
+                            compassign_token_error = None;
+                        }
+                    }
                 }
             }
             ';' | '&' | '|' | '<' | '>' => {
@@ -4352,6 +4486,9 @@ pub fn unclosed_comsub_eof_shape(
             _ => {}
         }
         prev_escaped = false;
+        compassign_element_start = matches!(stack.last().map(|e| e.2), Some(OpenerKind::Compassign))
+            && (ch.is_whitespace()
+                || (ch == '(' && stack.last().is_some_and(|&(idx, _, _)| idx == index)));
         token_boundary =
             ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>');
         index += 1;
@@ -4367,13 +4504,14 @@ pub fn unclosed_comsub_eof_shape(
             .iter()
             .any(|&(idx, _, kind)| idx == *frame_idx && kind == OpenerKind::Compassign)
         {
+            let open_line = stack.first().map_or(*token_line, |&(_, open, _)| open);
             return Some((
                 UnclosedComsubShape::CompassignTokenError {
                     line: *token_line,
                     token: token.clone(),
                     in_comsub: *in_comsub,
                 },
-                *token_line,
+                open_line,
             ));
         }
     }

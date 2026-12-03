@@ -56,3 +56,6 @@ pub mod issue4346_quoted_comsub_single_quoted_extglob;
 
 #[path = "issues_4200_4299/issue4307_compound_redir_exec_close.rs"]
 pub mod issue4307_compound_redir_exec_close;
+
+#[path = "issues_4200_4299/issue4284_cross_line_compound_assign_recovery.rs"]
+mod issue4284_cross_line_compound_assign_recovery;

@@ -1322,7 +1322,11 @@ impl Executor {
                     // compound assignment — posix dies rc 1 with no
                     // `command' gate (GNU probe p24), otherwise the
                     // DISCARD arm contains it with status 1.
-                    crate::lexer::UnclosedComsubShape::CompassignTokenError { .. } => {
+                    crate::lexer::UnclosedComsubShape::CompassignTokenError {
+                        line,
+                        in_comsub,
+                        ..
+                    } => {
                         // error.c:324-327: a parser_error printed
                         // while errexit is live exits 2 before the
                         // FORCE_EOF/DISCARD decision.
@@ -1337,11 +1341,28 @@ impl Executor {
                             self.exit_code = 2;
                             return Err(self.errexit_exit(2));
                         }
-                        if posix_mode && !interactive {
+                        if *in_comsub || (posix_mode && !interactive) {
                             self.exit_code = 1;
                             return Err(ExecuteError::ExitCode(1));
                         }
                         self.exit_code = 1;
+                        let mut seen_nl = 0usize;
+                        let mut tail_start = None;
+                        for (idx, ch) in source.char_indices() {
+                            if ch == '\n' {
+                                seen_nl += 1;
+                                if seen_nl == *line {
+                                    tail_start = Some(idx + 1);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(off) = tail_start {
+                            let tail = &source[off..];
+                            if !tail.trim().is_empty() {
+                                return self.execute_eval_source(tail, caller_line + *line, cmd);
+                            }
+                        }
                         return Ok(());
                     }
                     // Main-grammar parse errors: contained to the

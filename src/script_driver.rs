@@ -5195,11 +5195,38 @@ fn run_source_impl_inner_body(
     } else {
         crate::lexer::unclosed_extglob_group_line(input, extglob_live)
     };
-    let unclosed_route = pre_lexed.is_none()
-        && !interactive
-        && crate::lexer::has_unclosed_input_syntax_posix(input, parse_posix)
-        && !input.contains("<<")
-        && !command_paren_verdict_disproved_by_parser(executor, input, parse_posix);
+    let compassign_unclosed_prefix: Option<(usize, usize)> =
+        if !interactive && !input.contains("<<") && input.contains("=(") {
+            match crate::lexer::unclosed_comsub_eof_shape(input, extglob_live) {
+                Some((
+                    crate::lexer::UnclosedComsubShape::CompassignTokenError { line, .. },
+                    open_line,
+                )) => {
+                    let mut seen_nl = 0usize;
+                    let mut end_idx = input.len();
+                    for (idx, ch) in input.char_indices() {
+                        if ch == '\n' {
+                            seen_nl += 1;
+                            if seen_nl == line {
+                                end_idx = idx;
+                                break;
+                            }
+                        }
+                    }
+                    crate::lexer::has_unclosed_input_syntax_posix(&input[..end_idx], parse_posix)
+                        .then_some((open_line, end_idx))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+    let unclosed_route = compassign_unclosed_prefix.is_some()
+        || (pre_lexed.is_none()
+            && !interactive
+            && crate::lexer::has_unclosed_input_syntax_posix(input, parse_posix)
+            && !input.contains("<<")
+            && !command_paren_verdict_disproved_by_parser(executor, input, parse_posix));
     if unclosed_route || (extglob_eof_line.is_some() && !input.contains("<<")) {
         // rubash#3899/#3900: whether a compound array assignment is open
         // anywhere in the delimiter stack at EOF. GNU's EOF inside
@@ -5422,7 +5449,22 @@ fn run_source_impl_inner_body(
         // quote opened INSIDE a `${`-class construct must not split the group
         // into a phantom second diagnostic (#551 C5 — GNU prints one
         // diagnostic, the innermost construct's, at the quote's line).
-        let unclosed = crate::lexer::unclosed_input_close_char_posix(input, parse_posix);
+        let unclosed = crate::lexer::unclosed_input_close_char_posix(input, parse_posix).or_else(
+            || {
+                compassign_unclosed_prefix.and_then(|(open_line, end_idx)| {
+                    crate::lexer::unclosed_input_close_char_posix(&input[..end_idx], parse_posix)
+                        .or(Some(crate::lexer::UnclosedInput {
+                            close: ')',
+                            open_line,
+                            eof_line: open_line,
+                            report_open: false,
+                            command: false,
+                            array_list: true,
+                            outermost_line: open_line,
+                        }))
+                })
+            },
+        );
         let cut_line = unclosed.map(|unclosed| unclosed.outermost_line);
         let source = input.trim_end_matches('\n');
         let prefix = match cut_line {
@@ -5720,6 +5762,38 @@ fn run_source_impl_inner_body(
                         unclosed_report!("{prefix}`{offending}'");
                     }
                     executor.set_last_exit_code(1);
+                    // rubash#4284 (parse.y:7173-7179): a top-level compound-assignment
+                    // token error outside POSIX mode discards the bad command through
+                    // the end of the offending physical line (reset_parser) and resumes
+                    // reading at the next line with $? = 1.
+                    if !in_comsub && !(parse_posix && !executor.invocation_interactive()) {
+                        let _ = executor.take_parse_error();
+                        let mut seen_nl = 0usize;
+                        let mut tail_start = None;
+                        for (idx, ch) in input.char_indices() {
+                            if ch == '\n' {
+                                seen_nl += 1;
+                                if seen_nl == line {
+                                    tail_start = Some(idx + 1);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(off) = tail_start {
+                            let tail = &input[off..];
+                            if !tail.trim().is_empty() {
+                                return run_source_with_line_offset_marked(
+                                    executor,
+                                    tail,
+                                    interactive,
+                                    line_offset + line,
+                                    redirect_cmd,
+                                    None,
+                                    &[],
+                                );
+                            }
+                        }
+                    }
                     return 1;
                 } else if close == '}'
                     && !report_open
