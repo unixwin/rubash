@@ -12,6 +12,18 @@
 //! field — so isolation stays automatic instead of depending on
 //! hand-maintained save/restore lists that drift (the alias/function leak
 //! that motivated this structure came from exactly such a list).
+//!
+//! rubash#2245: the clone is copy-on-write per store. GNU's fork copies
+//! the tables through the kernel's copy-on-write pages, so a child pays
+//! only for what it writes; the heavy stores here reproduce that profile
+//! — the typed variable store is layered (`VariableStore`: shared base +
+//! private write layer), the mirror table's sub-maps and the function,
+//! alias, completion, positional and local-scope stores are `CowStore`
+//! handles that the clone shares and the first write through a shared
+//! handle copies. Value semantics are unchanged: no write through one
+//! state is ever visible through a clone of it. Only stores whose every
+//! mutation needs `&mut` may become `CowStore` (see `cow.rs`); the
+//! `Cell`/`RefCell` latches keep their field-by-field clone below.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -25,6 +37,7 @@ use crate::history::SessionHistory;
 use crate::parser::CommandNode;
 use crate::shell::Variable;
 
+use super::cow::CowStore;
 use super::var_table::{VarAttrs, VarTable};
 use super::variables::VariableStore;
 
@@ -218,7 +231,7 @@ pub struct ShellState {
     /// the string never exceeds twice its canonical length, keeping read-side
     /// parses as cheap as before. A scheduling hint only: a stale budget moves
     /// the compaction, never the resulting value.
-    pub(crate) array_compact_budget: HashMap<String, u32>,
+    pub(crate) array_compact_budget: CowStore<HashMap<String, u32>>,
     /// rubash#2130: the session's invocation shape as typed state —
     /// GNU keeps exactly this in process-local globals
     /// (shell.c:497-503 `login_shell`, shell.c:540-549
@@ -260,8 +273,8 @@ pub struct ShellState {
     /// It rides the Clone fork boundary like the invocation fields:
     /// a forked child inherits the parent's comment char.
     pub(crate) history_comment_char_armed: bool,
-    /// alias.c aliases.
-    pub(crate) aliases: HashMap<String, Alias>,
+    /// alias.c aliases. Copy-on-write across the fork copy (rubash#2245).
+    pub(crate) aliases: CowStore<HashMap<String, Alias>>,
     /// Monotonic counter bumped whenever `aliases` is mutated, used to
     /// key/invalidate the runtime parse cache (`eval` / `trap` / `source`).
     pub(crate) alias_generation: u64,
@@ -269,17 +282,20 @@ pub struct ShellState {
     /// `${ ... }` comsub bodies (rubash#3838): the pre-pass expands
     /// comsub bodies at parse time, so runtime `tokenize_comsub_body`
     /// needs to know which `\n`s were introduced by alias expansion.
-    pub(crate) comsub_alias_newlines: HashMap<String, Vec<usize>>,
-    /// variables.c shell_functions.
-    pub(crate) functions: HashMap<String, FunctionBody>,
+    pub(crate) comsub_alias_newlines: CowStore<HashMap<String, Vec<usize>>>,
+    /// variables.c shell_functions. This and the three definition maps
+    /// below are copy-on-write across the fork copy (rubash#2245): a
+    /// child that defines or unsets no function shares the parent's.
+    pub(crate) functions: CowStore<HashMap<String, FunctionBody>>,
     /// Redirect words parsed at function definition time, applied at call.
-    pub(crate) function_definition_redirects: HashMap<String, CommandNode>,
+    pub(crate) function_definition_redirects: CowStore<HashMap<String, CommandNode>>,
     /// Definition-shape metadata (body kind, def redirects).
-    pub(crate) function_def_infos: HashMap<String, FunctionDefInfo>,
+    pub(crate) function_def_infos: CowStore<HashMap<String, FunctionDefInfo>>,
     /// Definition source locations for DEBUG trap reporting.
-    pub(crate) function_definition_locations: HashMap<String, FunctionDefinitionLocation>,
-    /// variables.c positional_params ($1..$#, $*, $@).
-    pub(crate) positional_params: Vec<String>,
+    pub(crate) function_definition_locations: CowStore<HashMap<String, FunctionDefinitionLocation>>,
+    /// variables.c positional_params ($1..$#, $*, $@). Copy-on-write
+    /// across the fork copy (rubash#2245).
+    pub(crate) positional_params: CowStore<Vec<String>>,
     /// Offset-window base for `shift` (variables.c `loptend` port): `$1`
     /// is `positional_params[positional_offset]`, `$#` is
     /// `len - offset`. `shift n` bumps the offset instead of
@@ -432,10 +448,12 @@ pub struct ShellState {
     /// rubash#2332: entries of respawn_root_line_spans consumed so
     /// far by the -c driver's reader units.
     pub(crate) respawn_root_span_cursor: usize,
-    /// variables.c variable_context — local scope stacks.
-    pub(crate) local_var_scopes: Vec<HashMap<String, Option<String>>>,
-    pub(crate) local_attr_scopes: Vec<HashMap<String, VarAttrs>>,
-    pub(crate) local_typed_scopes: Vec<HashMap<String, Option<Variable>>>,
+    /// variables.c variable_context — local scope stacks. Copy-on-write
+    /// across the fork copy (rubash#2245): a substitution inside a
+    /// function shares the frames until it pushes or edits one.
+    pub(crate) local_var_scopes: CowStore<Vec<HashMap<String, Option<String>>>>,
+    pub(crate) local_attr_scopes: CowStore<Vec<HashMap<String, VarAttrs>>>,
+    pub(crate) local_typed_scopes: CowStore<Vec<HashMap<String, Option<Variable>>>>,
     /// alias.c expansion recursion guard stack.
     pub(crate) expanding_aliases: Vec<String>,
     /// execute_cmd.c loop_level — break/continue scope boundary.
@@ -667,8 +685,10 @@ pub struct ShellState {
     /// coproc_setvars keeps c_name so coproc_unsetvars can unbind even on
     /// bind failure).
     pub(crate) coproc_names: HashMap<u32, String>,
-    /// pcomplete.c completion spec registry.
-    pub(crate) completion_specs: CompletionRegistry,
+    /// pcomplete.c completion spec registry. Copy-on-write across the
+    /// fork copy (rubash#2245): with bash-completion loaded it holds
+    /// hundreds of specs, and a prompt's `$( )` never writes them.
+    pub(crate) completion_specs: CowStore<CompletionRegistry>,
     /// pcomplete.c:180 `pcomp_curcs` port: the compspec COPY governing the
     /// live completion attempt, set for the duration of the governing
     /// spec's dynamic actions (pcomplete.c:1520-1531
@@ -1286,6 +1306,137 @@ impl Clone for ShellState {
             fork_saved_process_rlimits: self.fork_saved_process_rlimits.clone(),
             platform: self.platform,
         }
+    }
+}
+
+#[cfg(test)]
+mod issue2245_fork_copy_sharing_tests {
+    //! rubash#2245: `ShellState::clone` — the in-process fork copy behind
+    //! `$( )`, pipeline elements and `( )` — shares the heavy stores
+    //! instead of deep-copying them, and no write through the copy
+    //! reaches the original (GNU's fork-copy contract, subst.c:7143).
+    use crate::shell::cow::CowStore;
+
+    fn populated_executor() -> crate::executor::Executor {
+        let mut executor = crate::executor::Executor::new();
+        let source = "v1=x1 v2=x2 v3=x3\narr=(a b c)\ndeclare -A assoc=([k]=v)\n\
+                      declare -x exported=e\nf() { :; }\nalias ll='echo ll'\n\
+                      set -- p1 p2 p3\n";
+        let tokens = crate::lexer::tokenize(source);
+        let ast = crate::parser::parse(&tokens);
+        executor
+            .execute_ast(&ast)
+            .expect("populate the parent state");
+        executor
+    }
+
+    #[test]
+    fn issue2245_shell_state_clone_shares_every_heavy_store() {
+        let executor = populated_executor();
+        let parent = &executor.shell_state;
+        let child = parent.clone();
+        assert!(child.variables.shares_base_with(&parent.variables));
+        assert!(child.env_vars.shares_storage_with(&parent.env_vars));
+        assert!(CowStore::ptr_eq(&child.functions, &parent.functions));
+        assert!(CowStore::ptr_eq(
+            &child.function_def_infos,
+            &parent.function_def_infos
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.function_definition_redirects,
+            &parent.function_definition_redirects
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.function_definition_locations,
+            &parent.function_definition_locations
+        ));
+        assert!(CowStore::ptr_eq(&child.aliases, &parent.aliases));
+        assert!(CowStore::ptr_eq(
+            &child.completion_specs,
+            &parent.completion_specs
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.positional_params,
+            &parent.positional_params
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.local_var_scopes,
+            &parent.local_var_scopes
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.array_compact_budget,
+            &parent.array_compact_budget
+        ));
+    }
+
+    #[test]
+    fn issue2245_writes_through_the_fork_copy_stay_private() {
+        let executor = populated_executor();
+        let parent = &executor.shell_state;
+        let parent_vars: Vec<(String, crate::shell::Variable)> = parent
+            .variables
+            .iter()
+            .map(|(name, variable)| (name.clone(), variable.clone()))
+            .collect();
+        let parent_env = parent.env_vars.values_map().clone();
+        let parent_exported = parent.env_vars.attr_of("exported");
+
+        let mut child = parent.clone();
+        child.variables.set_scalar("v1", "child").unwrap();
+        child.variables.set_indexed_element("arr", 5, "z").unwrap();
+        child.variables.unset("v2").unwrap();
+        child.env_vars.insert("v1".to_string(), "child".to_string());
+        child.env_vars.remove("v3");
+        child
+            .env_vars
+            .unmark_name(crate::executor::EXPORTED_VARS, "exported");
+        crate::builtins::trap::reset_for_subshell_child(&mut child.env_vars);
+        child.functions.remove("f");
+        child.aliases.clear();
+        child.positional_params.push("p4".to_string());
+        child.local_var_scopes.push(Default::default());
+        child
+            .array_compact_budget
+            .insert("arr".to_string(), 999_999);
+
+        // The original state observes none of it.
+        let after: Vec<(String, crate::shell::Variable)> = parent
+            .variables
+            .iter()
+            .map(|(name, variable)| (name.clone(), variable.clone()))
+            .collect();
+        assert_eq!(after, parent_vars);
+        assert_eq!(parent.env_vars.values_map(), &parent_env);
+        assert_eq!(parent.env_vars.attr_of("exported"), parent_exported);
+        assert!(parent.functions.contains_key("f"));
+        assert!(parent.aliases.contains_key("ll"));
+        assert_eq!(
+            parent.positional_window_cloned(),
+            vec!["p1".to_string(), "p2".to_string(), "p3".to_string()]
+        );
+        assert!(parent.local_var_scopes.is_empty());
+        assert!(parent.array_compact_budget.get("arr") != Some(&999_999));
+
+        // The copy observes its own writes over everything it inherited.
+        assert!(child.variables.get("v2").is_none());
+        assert!(child.variables.get("v3").is_some());
+        assert_eq!(child.variables.indexed_element("arr", 5), Some("z"));
+        assert_eq!(child.variables.indexed_element("arr", 1), Some("b"));
+        assert_eq!(child.variables.associative_element("assoc", "k"), Some("v"));
+        assert_eq!(child.env_vars.get("v1").map(String::as_str), Some("child"));
+        assert!(child.env_vars.get("v3").is_none());
+        assert!(!child.functions.contains_key("f"));
+        assert!(child.aliases.is_empty());
+        assert_eq!(child.positional_window().len(), 4);
+        // Only the written stores detached; untouched ones still share.
+        assert!(CowStore::ptr_eq(
+            &child.function_def_infos,
+            &parent.function_def_infos
+        ));
+        assert!(CowStore::ptr_eq(
+            &child.completion_specs,
+            &parent.completion_specs
+        ));
     }
 }
 

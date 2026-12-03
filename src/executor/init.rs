@@ -1573,7 +1573,7 @@ impl Executor {
                 // fired for a shell born in a deleted cwd, though the
                 // mid-session resetpwd poison (also None) fired it.
                 logical_cwd: (!startup_logical_cwd.is_empty()).then_some(startup_logical_cwd),
-                array_compact_budget: HashMap::new(),
+                array_compact_budget: Default::default(),
                 // rubash#2130: born unshaped — the ambient carriers
                 // were stripped from the import above (#2259), and
                 // the owning host declares the shape through the
@@ -1590,17 +1590,17 @@ impl Executor {
                 // a respawned child re-derives it there too.
                 forced_interactive: false,
                 history_comment_char_armed: history_comment_char_armed_seed,
-                aliases: HashMap::new(),
+                aliases: Default::default(),
                 alias_generation: 0,
-                functions: imported_functions,
-                function_definition_redirects: HashMap::new(),
-                function_def_infos: imported_function_def_infos,
-                function_definition_locations: HashMap::new(),
+                functions: imported_functions.into(),
+                function_definition_redirects: Default::default(),
+                function_def_infos: imported_function_def_infos.into(),
+                function_definition_locations: Default::default(),
                 // rubash#2032: a fork-shaped respawn's transported
                 // positional window (consumed above); ordinary shells
                 // start empty and get their parameters from the
                 // invocation (ShellInvocation::apply_to_executor_before_startup).
-                positional_params: respawn_positional_params,
+                positional_params: respawn_positional_params.into(),
                 positional_offset: 0,
                 // GNU: PIPESTATUS starts unset (empty); it materializes on
                 // the first pipeline/simple-command execution (rubash#1364).
@@ -1665,11 +1665,11 @@ impl Executor {
                     .map(|(skip, _)| *skip)
                     .unwrap_or(0),
                 respawn_root_span_cursor: 0,
-                local_var_scopes: Vec::new(),
-                local_attr_scopes: Vec::new(),
-                local_typed_scopes: Vec::new(),
+                local_var_scopes: Default::default(),
+                local_attr_scopes: Default::default(),
+                local_typed_scopes: Default::default(),
                 expanding_aliases: Vec::new(),
-                comsub_alias_newlines: std::collections::HashMap::new(),
+                comsub_alias_newlines: Default::default(),
                 loop_depth: 0,
                 inherited_loop_depth: 0,
                 subshell_saved_loop_depth: 0,
@@ -1714,7 +1714,7 @@ impl Executor {
                 last_background_pid: None,
                 last_procsub_pid: None,
                 coproc_names: HashMap::new(),
-                completion_specs: crate::builtins::complete::CompletionRegistry::new(),
+                completion_specs: crate::builtins::complete::CompletionRegistry::new().into(),
                 pcomp_curcs: std::rc::Rc::new(std::cell::RefCell::new(None)),
                 pcomp_curcmd: std::rc::Rc::new(std::cell::RefCell::new(None)),
                 line_completion_depth: 0,

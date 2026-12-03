@@ -1687,15 +1687,20 @@ impl Executor {
         };
         let current = &self.shell_state.env_vars;
         let mut exported_delta = false;
-        for key in saved_table.keys().chain(current.keys()) {
-            let value_changed = saved_table.get(key) != current.get(key);
-            let saved_attrs = saved_table.attr_of(key);
-            let current_attrs = current.attr_of(key);
-            if (value_changed || saved_attrs != current_attrs)
-                && (saved_attrs.exported || current_attrs.exported)
-            {
-                exported_delta = true;
-                break;
+        // rubash#2245: the snapshot is a copy-on-write clone; while it
+        // still shares the live table's value and attribute storage no
+        // write happened, so there is no delta to look for.
+        if !saved_table.shares_storage_with(current) {
+            for key in saved_table.keys().chain(current.keys()) {
+                let value_changed = saved_table.get(key) != current.get(key);
+                let saved_attrs = saved_table.attr_of(key);
+                let current_attrs = current.attr_of(key);
+                if (value_changed || saved_attrs != current_attrs)
+                    && (saved_attrs.exported || current_attrs.exported)
+                {
+                    exported_delta = true;
+                    break;
+                }
             }
         }
         // Roll back BOTH variable stores: a bind writes the typed
@@ -1751,11 +1756,13 @@ impl Executor {
         };
         let current = &self.shell_state.env_vars;
         let mut changed: Vec<String> = Vec::new();
-        for key in saved_table.keys().chain(current.keys()) {
-            if saved_table.get(key) != current.get(key)
-                || saved_table.attr_of(key) != current.attr_of(key)
-            {
-                if !changed.contains(key) {
+        // rubash#2245: an unwritten copy-on-write snapshot has no delta.
+        if !saved_table.shares_storage_with(current) {
+            for key in saved_table.keys().chain(current.keys()) {
+                if (saved_table.get(key) != current.get(key)
+                    || saved_table.attr_of(key) != current.attr_of(key))
+                    && !changed.contains(key)
+                {
                     changed.push(key.clone());
                 }
             }

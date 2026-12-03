@@ -3874,7 +3874,7 @@ impl Executor {
                     let saved = std::mem::take(&mut self.shell_state.positional_params);
                     let saved_offset =
                         std::mem::replace(&mut self.shell_state.positional_offset, 0);
-                    self.shell_state.positional_params = vec![joined];
+                    self.shell_state.positional_params = vec![joined].into();
                     let values = self.quoted_positional_at_word_values(alternate, None);
                     self.shell_state.positional_params = saved;
                     self.shell_state.positional_offset = saved_offset;

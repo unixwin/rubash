@@ -71,18 +71,16 @@ impl Executor {
         // same outcome (readonly keeps the old value, everything else
         // swaps the value in place, no other field moves) is a guarded
         // get_mut with zero clones.
-        let old_readonly = self
-            .shell_state
-            .variables
-            .get("_")
-            .is_some_and(|old| old.readonly);
-        if !old_readonly {
+        // rubash#2245: the guard reads through `get` so an unchanged
+        // binding never reaches `get_mut` — inside a fork-copy child
+        // `get_mut` copies the cell into the child's private layer.
+        let needs_store_write = self.shell_state.variables.get("_").is_some_and(|old| {
+            !old.readonly
+                && !matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value)
+        });
+        if needs_store_write {
             if let Some(old) = self.shell_state.variables.get_mut("_") {
-                let unchanged =
-                    matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value);
-                if !unchanged {
-                    old.value = crate::shell::ShellValue::Scalar(value.to_string());
-                }
+                old.value = crate::shell::ShellValue::Scalar(value.to_string());
             }
         }
     }

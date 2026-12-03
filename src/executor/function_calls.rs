@@ -251,14 +251,17 @@ impl Executor {
             );
         }
         if let Some(line) = cmd.line {
-            self.shell_state.function_definition_locations.insert(
-                function.name.clone(),
-                FunctionDefinitionLocation {
-                    line,
-                    source: self.definition_source(),
-                    body_open_line: function.body_open_line,
-                },
-            );
+            // Built before the insert: the store is a copy-on-write
+            // handle (rubash#2245), whose `DerefMut` borrow begins before
+            // the arguments are evaluated.
+            let location = FunctionDefinitionLocation {
+                line,
+                source: self.definition_source(),
+                body_open_line: function.body_open_line,
+            };
+            self.shell_state
+                .function_definition_locations
+                .insert(function.name.clone(), location);
         } else {
             self.shell_state
                 .function_definition_locations

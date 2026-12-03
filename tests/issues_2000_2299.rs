@@ -192,6 +192,8 @@ mod issue2240_function_input_redirect_cwd_regressions;
 mod issue2241_job_group_signal_regressions;
 #[path = "issues_2000_2299/issue2244_compound_pipeline_deadlock_regressions.rs"]
 mod issue2244_compound_pipeline_deadlock_regressions;
+#[path = "issues_2000_2299/issue2245_comsub_cow_isolation_regressions.rs"]
+mod issue2245_comsub_cow_isolation_regressions;
 #[path = "issues_2000_2299/issue2249_function_readwrite_fd0_regressions.rs"]
 mod issue2249_function_readwrite_fd0_regressions;
 #[path = "issues_2000_2299/issue2255_pipeline_stage_redirects.rs"]

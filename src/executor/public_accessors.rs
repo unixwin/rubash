@@ -2767,7 +2767,7 @@ impl Executor {
     }
 
     pub fn set_positional_params(&mut self, positional_params: Vec<String>) {
-        self.shell_state.positional_params = positional_params;
+        self.shell_state.positional_params = positional_params.into();
         self.shell_state.positional_offset = 0;
     }
     /// `$#` over the live window.

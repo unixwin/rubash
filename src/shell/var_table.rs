@@ -44,6 +44,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 
+use super::cow::CowStore;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
     ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS, INTEGER_VARS, LOWERCASE_VARS,
@@ -143,10 +144,21 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
 /// choke-point methods below (`insert`/`remove`/`get_mut`/`entry`/`retain`),
 /// which call `note_mirror_write` so a write to a tracked name marks its
 /// typed cell stale. Attribute operations MUST use the methods below.
+///
+/// rubash#2245: each sub-map is a copy-on-write handle (`CowStore`), so
+/// cloning the table — the `ShellState::clone` fork copy, and every
+/// snapshot/restore bracket that clones the mirror — shares storage
+/// instead of deep-copying every variable, attribute and trap string.
+/// The choke-point methods are also the copy points: the first write
+/// through a shared handle detaches a private copy of THAT sub-map only
+/// (`DerefMut`), so the fork copy keeps the deep clone's value semantics
+/// while a clone that never writes a sub-map never copies it. Writes
+/// that would not change a sub-map (removing an absent key) must not
+/// reach its `DerefMut`, or they would copy it for nothing.
 #[derive(Debug, Default, Clone)]
 pub struct VarTable {
-    values: HashMap<String, String>,
-    attrs: HashMap<String, VarAttrs>,
+    values: CowStore<HashMap<String, String>>,
+    attrs: CowStore<HashMap<String, VarAttrs>>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
     /// builtins write through this table but cannot reach the executor's
     /// structured store). Readers consult it before trusting a typed cell;
@@ -156,18 +168,18 @@ pub struct VarTable {
     /// (`shell_state.variables`). Only tracked names participate in the
     /// per-name freshness protocol; untracked writes skip the stale set
     /// entirely so marker/housekeeping keys never pollute it.
-    tracked: HashSet<String>,
+    tracked: CowStore<HashSet<String>>,
     /// Tracked names with an unsynced mirror write pending. A name is
     /// fresh when it is tracked and absent here (plus epoch equality, see
     /// below). Cleared per name by `mark_cell_synced`.
-    stale: HashSet<String>,
+    stale: CowStore<HashSet<String>>,
     /// Per-name mirror-write epoch, bumped by every choked write to a
     /// tracked name. Lets read gates compare versions instead of only set
     /// membership (P1b/P1c).
-    mirror_epoch: HashMap<String, u64>,
+    mirror_epoch: CowStore<HashMap<String, u64>>,
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
-    synced_epoch: HashMap<String, u64>,
+    synced_epoch: CowStore<HashMap<String, u64>>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -191,13 +203,8 @@ impl Deref for VarTable {
 impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
-            values,
-            attrs: HashMap::new(),
-            array_cells_dirty: false,
-            tracked: HashSet::new(),
-            stale: HashSet::new(),
-            mirror_epoch: HashMap::new(),
-            synced_epoch: HashMap::new(),
+            values: CowStore::new(values),
+            ..VarTable::default()
         };
         table.import_attr_strings();
         table
@@ -241,6 +248,13 @@ impl VarTable {
     /// but the read gates must not trust a cell with no mirror behind it).
     pub(crate) fn remove(&mut self, key: &str) -> Option<String> {
         self.note_mirror_write(key);
+        // rubash#2245: removing an absent key changes nothing — answer
+        // it on a shared view instead of detaching a private copy of the
+        // whole map (the defensive `remove` calls are many). An
+        // exclusively owned map takes the plain path, no extra lookup.
+        if CowStore::is_shared(&self.values) && !self.values.contains_key(key) {
+            return None;
+        }
         self.values.remove(key)
     }
 
@@ -249,6 +263,11 @@ impl VarTable {
     /// the name is marked at call time (all current call sites mutate).
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut String> {
         self.note_mirror_write(key);
+        // rubash#2245: an absent key yields nothing to write through, so
+        // it must not detach a shared map either.
+        if CowStore::is_shared(&self.values) && !self.values.contains_key(key) {
+            return None;
+        }
         self.values.get_mut(key)
     }
 
@@ -376,6 +395,15 @@ impl VarTable {
         &self.values
     }
 
+    /// rubash#2245: whether `self` and `other` still share their value
+    /// AND attribute storage — no write has separated them since one was
+    /// cloned from the other, so every value and attribute is identical
+    /// without a key-by-key comparison. A `false` answer says nothing
+    /// (separately written tables may still be equal).
+    pub(crate) fn shares_storage_with(&self, other: &VarTable) -> bool {
+        CowStore::ptr_eq(&self.values, &other.values) && CowStore::ptr_eq(&self.attrs, &other.attrs)
+    }
+
     /// The full attribute set of one variable (GNU: the SHELL_VAR's flag
     /// word). Absent name = no attributes.
     pub(crate) fn attr_of(&self, name: &str) -> VarAttrs {
@@ -435,7 +463,11 @@ impl VarTable {
     /// dropped through its string path; TRACE goes with the rest (the
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
-        self.attrs.remove(name);
+        // rubash#2245: an attribute-less name leaves a shared attribute
+        // map shared.
+        if self.attrs.contains_key(name) {
+            self.attrs.remove(name);
+        }
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
     }
 
@@ -483,7 +515,9 @@ impl VarTable {
             .collect();
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            if self.values.contains_key(key) {
+                self.values.remove(key);
+            }
         } else {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
@@ -563,7 +597,14 @@ impl VarTable {
     pub(crate) fn restore_attr_string(&mut self, key: &str, value: Option<String>) {
         let Some(value) = value else {
             self.note_mirror_write(key);
-            self.values.remove(key);
+            // rubash#2245: an absent list / an unflagged family leaves
+            // the (possibly shared) maps untouched rather than detaching
+            // copies to change nothing. `attrs` never holds an empty
+            // entry (every writer drops them), so skipping the retain
+            // when no flag moved is behavior-identical.
+            if self.values.contains_key(key) {
+                self.values.remove(key);
+            }
             if VarAttrs::default().flag(key).is_some() {
                 let flagged: Vec<String> = self
                     .attrs
@@ -571,12 +612,15 @@ impl VarTable {
                     .filter(|(_, attrs)| attrs.flag(key) == Some(true))
                     .map(|(name, _)| name.clone())
                     .collect();
-                for name in flagged {
-                    if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
-                        *flag = false;
+                if !flagged.is_empty() {
+                    for name in flagged {
+                        if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key))
+                        {
+                            *flag = false;
+                        }
                     }
+                    self.attrs.retain(|_, attrs| !attrs.is_empty());
                 }
-                self.attrs.retain(|_, attrs| !attrs.is_empty());
             }
             return;
         };
@@ -646,7 +690,9 @@ impl VarTable {
         // removes the entry; no consumer distinguishes "" from absent).
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            if self.values.contains_key(key) {
+                self.values.remove(key);
+            }
         } else {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
@@ -825,6 +871,54 @@ mod tests {
         assert!(t.cell_is_fresh("a"));
         t.untrack_cell("a");
         assert!(!t.cell_is_fresh("a"));
+    }
+
+    // rubash#2245: the table is the fork copy's heaviest store; its clone
+    // shares every sub-map and a write detaches only the sub-map it
+    // changes, never leaking into the other handle.
+    #[test]
+    fn issue2245_clone_shares_until_a_sub_map_is_written() {
+        let mut parent = table();
+        for index in 0..100 {
+            parent.insert(format!("v{index}"), format!("value{index}"));
+        }
+        parent.mark_name(EXPORTED_VARS, "v1");
+        parent.insert("__RUBASH_TRAP_EXIT".to_string(), "echo bye".to_string());
+        let mut child = parent.clone();
+        assert!(child.shares_storage_with(&parent));
+
+        // Reads and no-op writes never detach.
+        assert_eq!(child.get("v5").map(String::as_str), Some("value5"));
+        assert!(child.remove("absent").is_none());
+        assert!(child.get_mut("absent").is_none());
+        child.remove_unset_marks("v2");
+        child.mark_name(EXPORTED_VARS, "v1");
+        child.unmark_name(READONLY_VARS, "v3");
+        child.restore_attr_string(INTEGER_VARS, None);
+        assert!(child.shares_storage_with(&parent));
+        assert!(CowStore::ptr_eq(&child.values, &parent.values));
+
+        // A value write detaches the value map only.
+        child.insert("_".to_string(), "child-last-arg".to_string());
+        child.remove("__RUBASH_TRAP_EXIT");
+        assert!(!CowStore::ptr_eq(&child.values, &parent.values));
+        assert!(CowStore::ptr_eq(&child.attrs, &parent.attrs));
+        // An attribute write detaches the attribute map.
+        child.mark_name(READONLY_VARS, "v7");
+        child.unmark_name(EXPORTED_VARS, "v1");
+        assert!(!CowStore::ptr_eq(&child.attrs, &parent.attrs));
+
+        // The parent observes none of the child's writes.
+        assert!(parent.get("_").is_none());
+        assert_eq!(
+            parent.get("__RUBASH_TRAP_EXIT").map(String::as_str),
+            Some("echo bye")
+        );
+        assert!(parent.is_marked(EXPORTED_VARS, "v1"));
+        assert!(!parent.is_marked(READONLY_VARS, "v7"));
+        assert!(child.is_marked(READONLY_VARS, "v7"));
+        assert!(!child.is_marked(EXPORTED_VARS, "v1"));
+        assert_eq!(child.get("v99").map(String::as_str), Some("value99"));
     }
 
     #[test]

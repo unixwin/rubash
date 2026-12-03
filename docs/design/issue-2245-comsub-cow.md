@@ -1,6 +1,12 @@
 # #2245 — comsub ShellState COW: design evaluation (2026-10-31)
 
-**Verdict: DESIGN-ONLY.** The design is evaluated to implementation-ready
+**Update 2026-12-03: IMPLEMENTED** (Tier 2 of §5, extended) — see §9 for
+what landed, the measured before/after, and the residual that remains
+(the mirror table's value map is still copied once per child that runs a
+command; removing that copy needs the dual-store unification). §1–§8 are
+kept as the original evaluation record.
+
+**Original verdict (2026-10-31): DESIGN-ONLY.** The design is evaluated to implementation-ready
 precision (Tier-2 blueprint in §5), but the change does not close as a
 small patch: the issue's own charter assigns it to the post-1.5.0 Session
 state line as a standalone project with a full mutation-point audit and
@@ -202,3 +208,155 @@ draws.
 4. session_history sharing design (host-ownership aware) — separate.
 5. Close-out measurement vs the §2 baseline; update the issue with the
    per-shape table (read-only vs writing comsub separated).
+
+## §9 Implementation record (2026-12-03, base acc2eab74)
+
+### What landed
+
+1. **`CowStore<T>`** (`src/shell/cow.rs`): an `Rc<T>` handle whose
+   `Clone` is a reference-count bump, whose `Deref` serves every read,
+   and whose `DerefMut` (`Rc::make_mut`) is the single copy point — a
+   shared store is detached into a private deep copy before the first
+   write lands. This makes the §5 funnel audit compiler-enforced instead
+   of grep-proven: a `CowStore` field has no write path that bypasses the
+   copy. Soundness contract: only stores with no interior mutability
+   reachable through `&T` may be wrapped (audited per store below); no
+   `Weak` is ever created, so strong count 1 is exclusivity.
+2. **`VariableStore` is layered, not just COW** (`src/shell/variables.rs`):
+   a shared `Rc<BTreeMap>` base plus a private `delta` layer (`Some` =
+   binding, `None` = tombstone) used only while the base is shared.
+   Plain whole-map COW would not have paid off: every simple command
+   rebinds `$_` in BOTH stores (execute_cmd.c:4188 `bind_lastarg` port,
+   `Executor::bind_underscore`), so a child's first command would have
+   copied the whole typed table anyway. With the layer a child copies
+   only the cells it writes (an array element write copies that one
+   array), reads consult `delta` then `base`, iteration is a name-ordered
+   merge, the first write after the base is exclusive again folds the
+   layer back, and a layer that outgrows `32 + n/8` bindings folds into a
+   private base copy (the deep copy the clone used to pay up front, now
+   paid only by a child that rewrites that much). Public API unchanged;
+   all writes funnel through four private primitives.
+3. **`VarTable`** (`src/shell/var_table.rs`): each of the six sub-maps
+   (values, attrs, tracked, stale, mirror/synced epochs) is a `CowStore`,
+   so the consistency unit is still copied per sub-map with value
+   semantics, and a write detaches only the sub-map it changes. Removing
+   an absent key / `get_mut` of an absent key on a shared table, and
+   no-op attribute-list restores, answer on the shared view instead of
+   detaching. `shares_storage_with` lets the rubash#1564 pipeline
+   snapshot/restore brackets skip their O(n) diff when no write happened.
+4. **`ShellState` fields → `CowStore`**: `functions` and the three
+   definition maps, `aliases`, `completion_specs`, `positional_params`,
+   the three local-scope stacks, `array_compact_budget`,
+   `comsub_alias_newlines`. Interior-mutability audit: `FunctionBody` is
+   `Rc<Ast>` over parser nodes with no `Cell`/`RefCell`
+   (src/parser/nodes.rs); `Alias`, `Compspec`, `FunctionDefInfo`,
+   `FunctionDefinitionLocation`, `Variable`, `VarAttrs` are plain data.
+   The `Cell`/`RefCell` latches, `bind_registry`/`pcomp_*` (deliberately
+   shared), `session_history` (deep copy, host-owned — still excluded),
+   `procsub_streams`/carriers and `job_table` keep their existing
+   field-by-field treatment in `impl Clone for ShellState`.
+5. `bind_underscore` reaches `VariableStore::get_mut` only when `$_`
+   actually changes (an unchanged rebind no longer copies the cell up).
+
+The §6 blockers, revisited: (1) the audit is now mechanical (above);
+(2) the typed-store half is the part that survives unification, and the
+`VarTable` half is a field-type change behind its unchanged choke-point
+methods, trivially re-targetable; (3) measured below.
+
+### Isolation net
+
+- `tests/issues_2000_2299/issue2245_comsub_cow_isolation_regressions.rs`:
+  an in-repo isolation battery (written fresh; it covers the §7 faces
+  except `jobs`): scalar, indexed/assoc array,
+  unset, fresh, functions, aliases, traps incl. EXIT, `set`/`shopt`
+  options, cd, umask, fds, positional + shift, readonly (the child dies
+  on the readonly assignment, as GNU's does), export/integer/nameref
+  attributes, locals, nested comsubs, `(( ))` arithmetic, `$_`, pipeline
+  element, `( )`, process substitution, `$(typeset -p)` shapes, and a
+  300-variable / 40-function / 500-element scale face — plus a 3-level
+  nested/loop/#2229-shape/recursive-function script. Both outputs were
+  taken from GNU bash 5.3.20 (`wsl /usr/local/bin/bash` on the script
+  files); the pre-change binary and the COW binary both match them
+  byte-for-byte.
+- Unit tests: `cow.rs` (share-until-write, in-place exclusive write,
+  iteration forms), `variables.rs` (layer semantics, fold, budget detach,
+  nested copies, and a 4000-step differential test of random writes over
+  a family of fork copies against never-shared deep copies, checking
+  every live store after every step), `var_table.rs` (per-sub-map
+  detach, no-op writes stay shared), `state.rs` (a real executor's
+  `ShellState::clone` shares every wrapped store; writes through the
+  copy leave the original byte-identical).
+
+### Measurement (before = acc2eab74, after = this change)
+
+Both binaries built `--release` with `CARGO_PROFILE_RELEASE_LTO=false`
+and `CODEGEN_UNITS=16` (identical settings; the fat-LTO profile was
+skipped for build time, so absolute numbers sit above the issue's
+quiet-machine LTO figure). The box was loaded (parallel builds), so the
+runs are ABBA-interleaved and the table reports medians of 6 runs per
+binary. Cost is the mean wall time of ONE fork-shaped child, timed inside
+the script with `$EPOCHREALTIME` around 150 iterations (startup and table
+setup excluded); every configuration produced identical output on both
+binaries.
+
+| body (`x=$(…)` unless noted) | N vars | F fns | before µs | after µs | change |
+|---|---:|---:|---:|---:|---:|
+| `typeset -p target` (#2229 shape) | 0 | 0 | 904.5 | 605 | −33% |
+| `typeset -p target` | 500 | 0 | 1485.5 | 975 | −34% |
+| `typeset -p target` | 2000 | 0 | 3217 | 1755.5 | −45% |
+| `typeset -p target` | 5000 | 0 | 7190.5 | 3776 | −47% |
+| `typeset -p target` | 500 | 300 | 2167.5 | 1129.5 | −48% |
+| `f` (function call) | 0 | 0 | 716 | 713.5 | −0% |
+| `f` (function call) | 2000 | 0 | 5362.5 | 2346 | −56% |
+| `target=changed; echo` (writing child) | 0 | 0 | 958.5 | 523.5 | −45% |
+| `target=changed; echo` (writing child) | 2000 | 0 | 4585.5 | 2260.5 | −51% |
+| `(target=sub)` (`( )` region) | 0 | 0 | 554.5 | 405 | −27% |
+| `(target=sub)` (`( )` region) | 2000 | 0 | 4246.5 | 1993.5 | −53% |
+| `y=$(typeset -p target)` nested | 0 | 0 | 1940.5 | 1716.5 | −12% |
+| `y=$(typeset -p target)` nested | 2000 | 0 | 6481.5 | 3609.5 | −44% |
+
+Per-variable slope of the `typeset` rows (least squares over N = 0, 500,
+2000, 5000): **1.26 → 0.63 µs/variable (−50%)**; with 300 functions
+defined the per-child cost halves (−48%) because the function maps are
+no longer copied.
+
+### Residual — why the slope is halved, not removed
+
+By construction (not separately profiled), the remaining per-variable
+term is the mirror table's VALUE map: `VarTable` derefs to a concrete
+`HashMap<String, String>` that ~1,100 `&self.shell_state.env_vars`
+coercion sites and dozens of `&HashMap<String, String>` parameters read
+directly, so it cannot be layered like the typed store — any write
+detaches a full copy of it. A comsub child always writes it: the body
+setup stores internal markers there (`__RUBASH_COMSUB_BODY`, the errexit
+reset, the trap reset) and every simple command rebinds `$_` in the
+mirror. Removing this term needs the single-store unification (§6.2) or
+moving the internal markers and `$_` mirror write off the shared map;
+that is the follow-up. `session_history` (interactive sessions: a
+deep copy of the history list per prompt `$( )`) and the job table also
+remain deep copies, as scoped in §5.
+
+The benchmark body, for reproduction (`rubash bench.sh N F M MODE`):
+
+```bash
+N=${1:-0}; F=${2:-0}; M=${3:-300}; MODE=${4:-typeset}
+i=0
+while (( i < N )); do printf -v "var$i" '%s' "value-$i"; i=$((i + 1)); done
+i=0
+while (( i < F )); do eval "fn$i() { echo fn$i; }"; i=$((i + 1)); done
+target=var0
+f() { echo "$target"; }
+x=$(typeset -p target)
+k=0
+t0=$EPOCHREALTIME
+case $MODE in
+  typeset) while (( k < M )); do x=$(typeset -p target); k=$((k + 1)); done ;;
+  func) while (( k < M )); do x=$(f); k=$((k + 1)); done ;;
+  write) while (( k < M )); do x=$(target=changed; echo "$target"); k=$((k + 1)); done ;;
+  subshell) while (( k < M )); do (target=sub); k=$((k + 1)); done ;;
+  nested) while (( k < M )); do x=$(y=$(typeset -p target); echo "$y"); k=$((k + 1)); done ;;
+esac
+t1=$EPOCHREALTIME
+t0=${t0//[.,]/}; t1=${t1//[.,]/}
+echo "mode=$MODE N=$N F=$F M=$M per_child_us=$(( (10#$t1 - 10#$t0) / M ))"
+```

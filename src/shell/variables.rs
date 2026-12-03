@@ -4,9 +4,16 @@
 //! `builtins/declare.def`. The executor's legacy environment map remains an
 //! adapter while callers migrate to this owner.
 
+use std::cmp::Ordering;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{btree_map, BTreeMap, HashMap};
+use std::fmt;
+use std::iter::Peekable;
+use std::rc::Rc;
+
+#[cfg(debug_assertions)]
+use super::cow::CowStore;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellValue {
@@ -40,9 +47,34 @@ impl Variable {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// The typed variable table (variables.c `shell_variables`).
+///
+/// rubash#2245: the table is LAYERED so the in-process fork copy
+/// (`ShellState::clone`, this port's emulation of the fork at
+/// subst.c:7143 `command_substitute` / execute_cmd.c:1576
+/// `execute_in_subshell`) is O(1) instead of a deep copy of every
+/// variable, and a child's writes cost O(log n) instead of copying the
+/// whole table. `base` is shared by reference count between a store and
+/// its clones and is never written while shared: a store whose base is
+/// shared writes its private `delta` layer instead, and reads consult
+/// `delta` before `base`. The first write after the base is exclusive
+/// again folds `delta` back into it, and a private layer that outgrows
+/// `delta_budget` is folded into a private copy of the base — the deep
+/// copy the boundary used to pay up front, now paid only by a child
+/// that writes that much. Observable behavior is the deep-copy model's
+/// exactly: no write through one store is ever visible through another,
+/// and iteration stays name-ordered.
+#[derive(Default, Clone)]
 pub struct VariableStore {
-    variables: BTreeMap<String, Variable>,
+    /// The shared base layer (see the type docs). No `Weak` handle to
+    /// it is ever created, so a strong count of one is exclusivity.
+    base: Rc<BTreeMap<String, Variable>>,
+    /// The private write layer of a store whose `base` is shared:
+    /// `Some` binds a name (shadowing or extending the base), `None` is
+    /// a tombstone hiding a base binding this store removed. Empty
+    /// whenever the store owns its base exclusively and has written
+    /// since.
+    delta: BTreeMap<String, Option<Variable>>,
     /// rubash#1956: registry of names that may currently hold a
     /// structured cell, feeding the debug-only command-boundary
     /// verifier's candidate set. Over-approximation is the safe side
@@ -54,23 +86,103 @@ pub struct VariableStore {
     /// may rewrite the value in place), wholesale `set` registers the
     /// exact outcome, and removal drops the name. Debug-only state:
     /// release builds compile the field and its upkeep out entirely,
-    /// like the verifier itself.
+    /// like the verifier itself. A copy-on-write handle (rubash#2245) so
+    /// debug fork copies share it like the table itself.
     #[cfg(debug_assertions)]
-    cell_candidates: HashSet<String>,
+    cell_candidates: CowStore<HashSet<String>>,
+}
+
+impl fmt::Debug for VariableStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        /// The merged view: what a reader of this store observes.
+        struct Bindings<'a>(&'a VariableStore);
+        impl fmt::Debug for Bindings<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_map().entries(self.0.iter()).finish()
+            }
+        }
+        f.debug_struct("VariableStore")
+            .field("variables", &Bindings(self))
+            .finish()
+    }
+}
+
+/// Stores are equal when a reader observes the same bindings, however
+/// they are split across the layers.
+impl PartialEq for VariableStore {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for VariableStore {}
+
+/// rubash#2245: the merged, name-ordered view of a layered store — a
+/// private-layer binding shadows the base binding of the same name and a
+/// tombstone hides it.
+struct LayeredIter<'a> {
+    base: Peekable<btree_map::Iter<'a, String, Variable>>,
+    delta: Peekable<btree_map::Iter<'a, String, Option<Variable>>>,
+}
+
+impl<'a> Iterator for LayeredIter<'a> {
+    type Item = (&'a String, &'a Variable);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            let order = match (self.base.peek(), self.delta.peek()) {
+                (None, None) => return None,
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (Some((base_name, _)), Some((delta_name, _))) => base_name.cmp(delta_name),
+            };
+            match order {
+                Ordering::Less => return self.base.next(),
+                // The private layer decides this name: skip the base cell.
+                Ordering::Equal => {
+                    self.base.next();
+                }
+                Ordering::Greater => {}
+            }
+            match self.delta.next() {
+                Some((name, Some(variable))) => return Some((name, variable)),
+                // A tombstone: the name is unbound in this store.
+                Some((_, None)) => continue,
+                None => return None,
+            }
+        }
+    }
+}
+
+fn empty_indexed_variable() -> Variable {
+    Variable {
+        value: ShellValue::IndexedArray(BTreeMap::new()),
+        ..Variable::scalar("")
+    }
+}
+
+fn empty_associative_variable() -> Variable {
+    Variable {
+        value: ShellValue::AssociativeArray(HashMap::new()),
+        ..Variable::scalar("")
+    }
 }
 
 impl VariableStore {
     pub fn get(&self, name: &str) -> Option<&Variable> {
-        self.variables.get(name)
+        match self.delta.get(name) {
+            Some(slot) => slot.as_ref(),
+            None => self.base.get(name),
+        }
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Variable> {
         self.note_cell_candidate(name);
-        self.variables.get_mut(name)
+        self.binding_mut(name)
     }
 
     pub(crate) fn remove(&mut self, name: &str) -> Option<Variable> {
         self.drop_cell_candidate(name);
-        self.variables.remove(name)
+        self.take_binding(name)
     }
 
     pub fn set(&mut self, name: impl Into<String>, variable: Variable) -> Result<(), &'static str> {
@@ -82,18 +194,142 @@ impl VariableStore {
             variable.value,
             ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
         );
-        self.variables.insert(name.clone(), variable);
         if is_cell {
             self.note_cell_candidate(&name);
         } else {
             self.drop_cell_candidate(&name);
         }
+        self.bind(name, variable);
         Ok(())
+    }
+
+    // ---- rubash#2245 layer machinery: every write funnels through the
+    // four primitives below (binding_mut, binding_or_insert_with, bind,
+    // take_binding); `base` is never mutated anywhere else. ----
+
+    /// How many bindings the private layer may hold before a write folds
+    /// it into a private copy of the shared base: a child that rebinds a
+    /// handful of names (`$_`, a few locals) stays O(1) per write, while
+    /// one that rewrites a sizable share of the table pays the one copy
+    /// the deep clone used to pay up front — keeping lookups two-level
+    /// shallow and later fork copies of this store cheap.
+    fn delta_budget(base_len: usize) -> usize {
+        32 + base_len / 8
+    }
+
+    /// Whether a write may go straight to `base`: no clone shares it, or
+    /// the private layer has outgrown its budget and this write detaches
+    /// a private copy of the base.
+    fn writes_to_base(&self) -> bool {
+        Rc::strong_count(&self.base) == 1 || self.delta.len() >= Self::delta_budget(self.base.len())
+    }
+
+    /// The writable base with the private layer folded in: in place when
+    /// the base is exclusive, after one copy otherwise (`Rc::make_mut` —
+    /// a shared base is never written).
+    fn writable_base(&mut self) -> &mut BTreeMap<String, Variable> {
+        let base = Rc::make_mut(&mut self.base);
+        if !self.delta.is_empty() {
+            for (name, slot) in std::mem::take(&mut self.delta) {
+                match slot {
+                    Some(variable) => {
+                        base.insert(name, variable);
+                    }
+                    None => {
+                        base.remove(&name);
+                    }
+                }
+            }
+        }
+        base
+    }
+
+    /// Mutable access to a live binding. While the base is shared the
+    /// binding is first copied up into the private layer (the caller may
+    /// rewrite the cell; the shared base must not move).
+    fn binding_mut(&mut self, name: &str) -> Option<&mut Variable> {
+        if self.writes_to_base() {
+            return self.writable_base().get_mut(name);
+        }
+        if !self.delta.contains_key(name) {
+            let copied = self.base.get(name)?.clone();
+            self.delta.insert(name.to_string(), Some(copied));
+        }
+        self.delta.get_mut(name).and_then(Option::as_mut)
+    }
+
+    /// Mutable access to the binding of `name`, created from `default`
+    /// when the name is unbound (the `entry().or_insert_with()` shape).
+    fn binding_or_insert_with(
+        &mut self,
+        name: &str,
+        default: impl FnOnce() -> Variable,
+    ) -> &mut Variable {
+        if self.writes_to_base() {
+            return self
+                .writable_base()
+                .entry(name.to_string())
+                .or_insert_with(default);
+        }
+        if !self.delta.contains_key(name) {
+            let copied = self.base.get(name).cloned();
+            self.delta.insert(name.to_string(), copied);
+        }
+        // A `None` slot here is a tombstone or a name the base lacks:
+        // either way the name is unbound in this store and binds fresh.
+        self.delta
+            .get_mut(name)
+            .map(|slot| slot.get_or_insert_with(default))
+            .expect("the private layer holds a slot for this name")
+    }
+
+    /// Bind `name` wholesale.
+    fn bind(&mut self, name: String, variable: Variable) {
+        if self.writes_to_base() {
+            self.writable_base().insert(name, variable);
+        } else {
+            self.delta.insert(name, Some(variable));
+        }
+    }
+
+    /// Unbind `name`, returning the binding it held.
+    fn take_binding(&mut self, name: &str) -> Option<Variable> {
+        if self.writes_to_base() {
+            return self.writable_base().remove(name);
+        }
+        let in_base = self.base.contains_key(name);
+        let previous = match self.delta.remove(name) {
+            Some(slot) => slot,
+            None if in_base => self.base.get(name).cloned(),
+            None => None,
+        };
+        if in_base {
+            // The shared base still binds the name: hide it.
+            self.delta.insert(name.to_string(), None);
+        }
+        previous
+    }
+
+    /// rubash#2245 test probe: whether two stores still share one base
+    /// layer (neither has detached a private copy since the clone).
+    #[cfg(test)]
+    pub(crate) fn shares_base_with(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.base, &other.base)
+    }
+
+    /// rubash#2245 test probe: bindings held in the private layer.
+    #[cfg(test)]
+    pub(crate) fn private_layer_len(&self) -> usize {
+        self.delta.len()
     }
 
     #[cfg(debug_assertions)]
     fn note_cell_candidate(&mut self, name: &str) {
-        self.cell_candidates.insert(name.to_string());
+        // Membership first: re-noting a registered name must not detach
+        // a shared registry (rubash#2245).
+        if !self.cell_candidates.contains(name) {
+            self.cell_candidates.insert(name.to_string());
+        }
     }
 
     #[cfg(not(debug_assertions))]
@@ -102,12 +338,18 @@ impl VariableStore {
     /// Drop `name` from the cell registry (it provably holds no cell:
     /// removed, replaced by a scalar, or observed cell-less by the
     /// verifier). No-op in release builds.
+    #[cfg(debug_assertions)]
     pub fn drop_cell_candidate(&mut self, name: &str) {
-        #[cfg(debug_assertions)]
-        self.cell_candidates.remove(name);
-        #[cfg(not(debug_assertions))]
-        let _ = name;
+        if self.cell_candidates.contains(name) {
+            self.cell_candidates.remove(name);
+        }
     }
+
+    /// Drop `name` from the cell registry (it provably holds no cell:
+    /// removed, replaced by a scalar, or observed cell-less by the
+    /// verifier). No-op in release builds.
+    #[cfg(not(debug_assertions))]
+    pub fn drop_cell_candidate(&mut self, _name: &str) {}
 
     /// The registered cell-candidate names (verifier input).
     #[cfg(debug_assertions)]
@@ -144,13 +386,7 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
-            .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
-            });
+        let variable = self.binding_or_insert_with(name, empty_indexed_variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -175,13 +411,7 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
-            .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
-            });
+        let variable = self.binding_or_insert_with(name, empty_indexed_variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -214,13 +444,7 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
-            .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
-            });
+        let variable = self.binding_or_insert_with(name, empty_indexed_variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -256,7 +480,7 @@ impl VariableStore {
         expected_len: usize,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        let Some(variable) = self.binding_mut(name) else {
             return false;
         };
         if variable.readonly {
@@ -285,7 +509,7 @@ impl VariableStore {
         expected_len: usize,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        let Some(variable) = self.binding_mut(name) else {
             return false;
         };
         if variable.readonly {
@@ -318,7 +542,7 @@ impl VariableStore {
         parsed: &BTreeMap<usize, String>,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        let Some(variable) = self.binding_mut(name) else {
             return false;
         };
         if variable.readonly {
@@ -387,13 +611,7 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
-            .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::AssociativeArray(HashMap::new()),
-                ..Variable::scalar("")
-            });
+        let variable = self.binding_or_insert_with(name, empty_associative_variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -417,13 +635,7 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
-            .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::AssociativeArray(HashMap::new()),
-                ..Variable::scalar("")
-            });
+        let variable = self.binding_or_insert_with(name, empty_associative_variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -481,11 +693,23 @@ impl VariableStore {
             return Err("readonly variable");
         }
         self.drop_cell_candidate(name);
-        Ok(self.variables.remove(name))
+        Ok(self.take_binding(name))
     }
 
+    /// Every binding, in name order (the merged view of both layers).
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Variable)> {
-        self.variables.iter()
+        LayeredIter {
+            base: self.base.iter().peekable(),
+            delta: self.delta.iter().peekable(),
+        }
+    }
+
+    /// A store whose base layer holds exactly `variables`.
+    fn from_bindings(variables: BTreeMap<String, Variable>) -> Self {
+        Self {
+            base: Rc::new(variables),
+            ..Self::default()
+        }
     }
 
     /// Import the process environment as exported scalar shell variables.
@@ -501,7 +725,7 @@ impl VariableStore {
     /// [`VariableStore::from_var_table`] so seeded names keep their
     /// unexported provenance (rubash#3108).
     pub fn from_environment(environment: &HashMap<String, String>) -> Self {
-        let mut store = Self::default();
+        let mut variables = BTreeMap::new();
         for (name, value) in environment {
             // GNU variables.c:511-526 (initialize_shell_variables): only
             // valid identifiers are bound as shell variables; entries with
@@ -516,9 +740,9 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = true;
-            store.variables.insert(name.clone(), variable);
+            variables.insert(name.clone(), variable);
         }
-        store
+        Self::from_bindings(variables)
     }
 
     /// Bind the typed store from a shell variable table whose entries
@@ -539,7 +763,7 @@ impl VariableStore {
     /// binding source (rubash#3108; binding the whole seeded table
     /// exported made every seed name snapshot as exported).
     pub fn from_var_table(table: &crate::shell::var_table::VarTable) -> Self {
-        let mut store = Self::default();
+        let mut variables = BTreeMap::new();
         for (name, value) in table.iter() {
             // Same identifier gate as from_environment
             // (variables.c:511-526): invalid names never become shell
@@ -549,15 +773,14 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = table.attr_of(name).exported;
-            store.variables.insert(name.clone(), variable);
+            variables.insert(name.clone(), variable);
         }
-        store
+        Self::from_bindings(variables)
     }
 
     /// Serialize only exported scalar values for a child process.
     pub fn export_environment(&self) -> HashMap<String, String> {
-        self.variables
-            .iter()
+        self.iter()
             .filter_map(|(name, variable)| {
                 if !variable.exported {
                     return None;
@@ -729,5 +952,240 @@ mod tests {
             store.remove_indexed_element("items", 9),
             Err("readonly variable")
         );
+    }
+
+    // ---- rubash#2245: the layered (copy-on-write) store. ----
+
+    fn populated(count: usize) -> VariableStore {
+        let mut store = VariableStore::default();
+        for index in 0..count {
+            store
+                .set_scalar(format!("v{index}"), format!("value{index}"))
+                .unwrap();
+        }
+        store.set_indexed_element("arr", 0, "a0").unwrap();
+        store.set_indexed_element("arr", 7, "a7").unwrap();
+        store.set_associative_element("map", "k", "kv").unwrap();
+        store
+    }
+
+    /// A never-shared copy: a fresh exclusive base, so every write on it
+    /// takes the plain-map path — the pre-#2245 deep-copy semantics.
+    fn deep_copy(store: &VariableStore) -> VariableStore {
+        VariableStore::from_bindings(
+            store
+                .iter()
+                .map(|(name, variable)| (name.clone(), variable.clone()))
+                .collect(),
+        )
+    }
+
+    fn snapshot(store: &VariableStore) -> Vec<(String, Variable)> {
+        store
+            .iter()
+            .map(|(name, variable)| (name.clone(), variable.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn issue2245_fork_copy_shares_and_child_writes_stay_private() {
+        let parent = populated(200);
+        let before = snapshot(&parent);
+        let mut child = parent.clone();
+        assert!(child.shares_base_with(&parent), "the fork copy is O(1)");
+
+        // The comsub child's typical writes: `$_`, a new local-ish name,
+        // an array element, an unset, an in-place rewrite.
+        child.set_scalar("_", "last-arg").unwrap();
+        child.set_scalar("fresh", "child-only").unwrap();
+        child.set_indexed_element("arr", 3, "child-a3").unwrap();
+        child.unset("v10").unwrap();
+        child.get_mut("v11").unwrap().value = ShellValue::Scalar("rewritten".into());
+        child
+            .set_associative_element("map", "k2", "child-k2")
+            .unwrap();
+
+        // Still sharing: the writes cost the private layer, not a copy.
+        assert!(child.shares_base_with(&parent));
+        assert!(child.private_layer_len() <= 6);
+
+        // The parent observes none of it (fork isolation).
+        assert_eq!(snapshot(&parent), before);
+        assert!(parent.get("_").is_none());
+        assert!(parent.get("fresh").is_none());
+        assert_eq!(parent.indexed_element("arr", 3), None);
+        assert!(parent.get("v10").is_some());
+
+        // The child observes all of it, through every read face.
+        assert_eq!(
+            child.get("_").map(|v| v.value.clone()),
+            Some(ShellValue::Scalar("last-arg".into()))
+        );
+        assert_eq!(child.indexed_element("arr", 3), Some("child-a3"));
+        assert_eq!(child.indexed_element("arr", 7), Some("a7"));
+        assert_eq!(child.associative_element("map", "k"), Some("kv"));
+        assert_eq!(child.associative_element("map", "k2"), Some("child-k2"));
+        assert!(child.get("v10").is_none());
+        let names: Vec<&String> = child.iter().map(|(name, _)| name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted, "iteration stays name-ordered");
+        assert!(!names.iter().any(|name| name.as_str() == "v10"));
+    }
+
+    #[test]
+    fn issue2245_exclusive_store_folds_its_private_layer() {
+        let parent = populated(50);
+        let mut child = parent.clone();
+        child.set_scalar("_", "x").unwrap();
+        child.unset("v1").unwrap();
+        assert!(child.private_layer_len() > 0);
+        let expected = snapshot(&child);
+        // The parent (the fork-copy's other owner) goes away: the next
+        // write folds the private layer into the now-exclusive base.
+        drop(parent);
+        child.set_scalar("after", "1").unwrap();
+        assert_eq!(child.private_layer_len(), 0);
+        let mut expected_after = expected;
+        expected_after.push(("after".to_string(), Variable::scalar("1")));
+        expected_after.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(snapshot(&child), expected_after);
+    }
+
+    #[test]
+    fn issue2245_private_layer_budget_detaches_one_copy() {
+        let parent = populated(80);
+        let before = snapshot(&parent);
+        let mut child = parent.clone();
+        let budget = VariableStore::delta_budget(80 + 2);
+        for index in 0..(budget + 5) {
+            child.set_scalar(format!("w{index}"), "x").unwrap();
+        }
+        assert!(
+            !child.shares_base_with(&parent),
+            "a child that rewrites a sizable share detaches its own copy"
+        );
+        assert!(child.private_layer_len() < budget);
+        assert_eq!(snapshot(&parent), before);
+        assert_eq!(
+            child.get("w0").map(|v| v.value.clone()),
+            Some(ShellValue::Scalar("x".into()))
+        );
+        assert!(child.get("v79").is_some());
+    }
+
+    #[test]
+    fn issue2245_nested_fork_copies_isolate_every_level() {
+        let top = populated(20);
+        let top_before = snapshot(&top);
+        let mut child = top.clone();
+        child.set_scalar("level", "child").unwrap();
+        child.unset("v0").unwrap();
+        let child_before = snapshot(&child);
+        let mut grandchild = child.clone();
+        grandchild.set_scalar("level", "grandchild").unwrap();
+        grandchild.set_scalar("v0", "resurrected").unwrap();
+        grandchild.unset("v1").unwrap();
+        assert_eq!(snapshot(&top), top_before);
+        assert_eq!(snapshot(&child), child_before);
+        assert_eq!(
+            grandchild.get("v0").map(|v| v.value.clone()),
+            Some(ShellValue::Scalar("resurrected".into()))
+        );
+        assert!(child.get("v0").is_none());
+        assert!(top.get("level").is_none());
+        drop(grandchild);
+        drop(child);
+        // Back to one owner: the top store writes in place again.
+        let mut top = top;
+        top.set_scalar("v2", "top-write").unwrap();
+        assert_eq!(top.private_layer_len(), 0);
+    }
+
+    /// Differential model test: random operation sequences over a family
+    /// of fork-copied stores must leave every store byte-identical to a
+    /// never-shared deep-copy model receiving the same operations — the
+    /// layering changes cost, never semantics, and a write through one
+    /// store never reaches another.
+    #[test]
+    fn issue2245_layered_store_matches_deep_copy_model() {
+        struct Lcg(u64);
+        impl Lcg {
+            fn next(&mut self) -> usize {
+                self.0 = self
+                    .0
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (self.0 >> 33) as usize
+            }
+        }
+        let mut names: Vec<String> = (0..60).map(|index| format!("v{index}")).collect();
+        names.extend(["_", "arr", "map", "a", "b", "fresh"].map(String::from));
+        let mut rng = Lcg(0x2245);
+        let seed = populated(60);
+        let mut stores = vec![seed.clone()];
+        let mut models = vec![deep_copy(&seed)];
+        for step in 0..4000 {
+            let which = rng.next() % stores.len();
+            let name = names[rng.next() % names.len()].clone();
+            let value = format!("s{step}");
+            match rng.next() % 9 {
+                0 | 1 => assert_eq!(
+                    stores[which].set_scalar(name.clone(), value.clone()),
+                    models[which].set_scalar(name, value)
+                ),
+                2 => assert_eq!(stores[which].unset(&name), models[which].unset(&name)),
+                3 => assert_eq!(stores[which].remove(&name), models[which].remove(&name)),
+                4 => {
+                    let index = (rng.next() % 5) as i64;
+                    assert_eq!(
+                        stores[which].set_indexed_element(&name, index, value.clone()),
+                        models[which].set_indexed_element(&name, index, value)
+                    );
+                }
+                5 => {
+                    let key = format!("k{}", rng.next() % 4);
+                    assert_eq!(
+                        stores[which].set_associative_element(&name, key.clone(), value.clone()),
+                        models[which].set_associative_element(&name, key, value)
+                    );
+                }
+                6 => {
+                    let touch = |variable: Option<&mut Variable>| {
+                        if let Some(variable) = variable {
+                            if let ShellValue::Scalar(text) = &mut variable.value {
+                                text.push('!');
+                            }
+                            variable.exported = !variable.exported;
+                        }
+                    };
+                    touch(stores[which].get_mut(&name));
+                    touch(models[which].get_mut(&name));
+                }
+                7 => {
+                    // Fork: the clone under test shares; the model's copy
+                    // is a fresh, never-shared deep copy.
+                    if stores.len() < 6 {
+                        let forked = stores[which].clone();
+                        let forked_model = deep_copy(&models[which]);
+                        stores.push(forked);
+                        models.push(forked_model);
+                    }
+                }
+                _ => {
+                    // A boundary closes: its store is discarded.
+                    if stores.len() > 1 {
+                        stores.remove(which);
+                        models.remove(which);
+                    }
+                }
+            }
+            for (store, model) in stores.iter().zip(models.iter()) {
+                assert_eq!(snapshot(store), snapshot(model), "step {step}");
+                for probe in &names {
+                    assert_eq!(store.get(probe), model.get(probe), "step {step} {probe}");
+                }
+            }
+        }
     }
 }
