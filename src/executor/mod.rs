@@ -2387,6 +2387,12 @@ pub struct Executor {
     /// `self.exit_code = self.execute_x(cmd)?` does not overwrite the
     /// write-failure status with the builtin's nominal zero.
     last_builtin_write_failed: Cell<bool>,
+    /// Set by `fail_external_stdout_write` after an emulated external
+    /// command (`cat`, `sed`, `tty`, `tput`) already wrote its bare
+    /// stderr diagnostic and set `exit_code = 1`, so
+    /// `execute_external_file_builtin` absorbs the unwinding `IoError`
+    /// without letting `command_execute` prepend `self.error_prefix()`.
+    external_write_diagnosed: Cell<bool>,
     /// How many LEADING words of the last alias expansion came from alias
     /// VALUES (parse.y push_string): only that prefix is alias-introduced
     /// syntax; every word after it is original input whose post-expansion

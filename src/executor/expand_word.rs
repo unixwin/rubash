@@ -252,8 +252,10 @@ pub(in crate::executor) fn redirect_operand_pre_fold_dequoted(expanded: &str) ->
     if !crate::executor::markers::contains_word_marker_bytes(expanded) {
         return expanded.to_string();
     }
-    crate::executor::markers::decode_word_position_carriers(
-        &expanded.replace(crate::executor::markers::CTLESC, ""),
+    crate::executor::markers::strip_split_on_spaces_sentinel(
+        &crate::executor::markers::decode_word_position_carriers(
+            &expanded.replace(crate::executor::markers::CTLESC, ""),
+        ),
     )
 }
 
@@ -545,7 +547,34 @@ impl Executor {
             && (super::command_words::raw_word_has_unquoted_parameter_expansion(raw)
                 || super::execution_misc::word_has_unquoted_command_substitution(raw));
         let mut field_count: Option<usize> = None;
-        let expanded = if needs_ifs_marking {
+        let mut zero_field_ambiguous = false;
+        let segment_fields = if !raw.is_empty()
+            && !redirect.target.starts_with(STORAGE_WORD_PREFIX)
+            && !redirect
+                .target
+                .starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
+        {
+            self.quoted_positional_at_word_values_readonly_with_raw(raw)
+        } else {
+            None
+        };
+        let expanded = if let Some(fields) = segment_fields {
+            // rubash#4276 (b): GNU redir.c:298 redirection_expand runs the
+            // same word-list pipeline as command arguments (`subst.c:12590
+            // expand_words_no_vars`), so quoted/mixed `$*`/`$@`/`${arr[@]}`
+            // segments must keep their quote provenance and field count here
+            // rather than falling back to cooked `expand_word` (which lost
+            // quotes, space-joined `"[$*]"`, and leaked U+E31C).
+            field_count = Some(fields.len());
+            if fields.is_empty() {
+                zero_field_ambiguous = true;
+                String::new()
+            } else if fields.len() == 1 {
+                fields.into_iter().next().unwrap_or_default()
+            } else {
+                fields.join(" ")
+            }
+        } else if needs_ifs_marking {
             let ifs = self
                 .shell_state
                 .env_vars
@@ -591,8 +620,10 @@ impl Executor {
                 // stripped, exactly as before (multi-field operands are
                 // never opened; untrusted and zero-field shapes keep
                 // the callers' existing rules).
-                None => crate::executor::markers::strip_ansi_c_ifs_guard(
-                    &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                None => crate::executor::markers::strip_split_on_spaces_sentinel(
+                    &crate::executor::markers::strip_ansi_c_ifs_guard(
+                        &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                    ),
                 ),
             }
         } else if !redirect.target_metadata.raw.is_empty() {
@@ -608,8 +639,12 @@ impl Executor {
         // the word expansion, then pathname expansion. Heredoc/herestring
         // operands do NOT (redir.c:396-397 heredoc_expand uses
         // expand_string_to_string — single string, no field list, no glob).
-        let (expanded, single_glob_match, field_verdict) =
-            self.expand_redirect_operand_fields(redirect, expanded, field_count);
+        let (expanded, single_glob_match, field_verdict) = self.expand_redirect_operand_fields(
+            redirect,
+            expanded,
+            field_count,
+            zero_field_ambiguous,
+        );
         // The lexer's fully-quoted-word role marker (lexer/word.rs, the
         // STORAGE_WORD_PREFIX sentinel for words that are wholly quoted and
         // contain ${..}) is word-LEVEL role information — GNU's
@@ -816,6 +851,7 @@ impl Executor {
         redirect: &crate::parser::Redirect,
         expanded: String,
         field_count: Option<usize>,
+        zero_field_ambiguous: bool,
     ) -> (String, bool, Option<bool>) {
         use crate::parser::RedirectKind;
         if matches!(
@@ -878,6 +914,7 @@ impl Executor {
             None
         } else {
             match field_count {
+                Some(0) if zero_field_ambiguous => Some(false),
                 Some(1) => Some(true),
                 Some(n) if n > 1 => Some(false),
                 _ => None,
@@ -895,9 +932,15 @@ impl Executor {
         // redirect operand that reaches this point is already a single
         // field — the pair decodes to the literal character
         // (`> "g${W:-h i}"` opens `gh i`, not a name carrying \x1c;
-        // rubash#4004).
-        let expanded = crate::executor::markers::strip_ansi_c_ifs_guard(
-            &crate::executor::command_substitution_values::decode_protected_ifs_chars(&expanded),
+        // rubash#4004). SPLIT_ON_SPACES_SENTINEL (U+E31C) is likewise a
+        // word-level split directive and must never reach filenames
+        // (rubash#4276).
+        let expanded = crate::executor::markers::strip_split_on_spaces_sentinel(
+            &crate::executor::markers::strip_ansi_c_ifs_guard(
+                &crate::executor::command_substitution_values::decode_protected_ifs_chars(
+                    &expanded,
+                ),
+            ),
         );
         if suppress_glob {
             // GNU subst.c:12683-12688 (expand_words_no_vars else-branch): a
@@ -1303,7 +1346,9 @@ impl Executor {
             }
         }
 
-        if let Some(value) = self.expand_braced_special_or_indirect_parameter(name, true) {
+        if let Some(value) =
+            self.expand_braced_special_or_indirect_parameter(name, !extquote_name_quoted_context())
+        {
             return value;
         }
 

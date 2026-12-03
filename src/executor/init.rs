@@ -299,6 +299,12 @@ pub(crate) fn spawner_stamp_value() -> String {
             return format!("{}:{start}", std::process::id());
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(info) = macos_proc_bsdinfo(std::process::id()) {
+            return format!("{}:{}", std::process::id(), macos_start_us(&info));
+        }
+    }
     std::process::id().to_string()
 }
 
@@ -307,6 +313,36 @@ fn parse_spawner_stamp(value: &str) -> Option<(u32, Option<u64>)> {
     match value.split_once(':') {
         Some((pid, start)) => Some((pid.parse().ok()?, start.parse().ok())),
         None => Some((value.parse().ok()?, None)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_start_us(info: &libc::proc_bsdinfo) -> u64 {
+    info.pbi_start_tvsec
+        .saturating_mul(1_000_000)
+        .saturating_add(info.pbi_start_tvusec)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_proc_bsdinfo(pid: u32) -> Option<libc::proc_bsdinfo> {
+    let Ok(pid) = libc::c_int::try_from(pid) else {
+        return None;
+    };
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let rc = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if rc == size {
+        Some(info)
+    } else {
+        None
     }
 }
 
@@ -358,7 +394,40 @@ fn stamped_spawner_gone(pid: u32, stamp_start: Option<u64>) -> bool {
             }
         }
     }
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    {
+        // rubash#4252: a pipe-capturing parent (`Command::output()` /
+        // `wait_with_output()`) drains stdout/stderr pipes to EOF
+        // BEFORE calling `waitpid(spawner)`, so an exited spawner whose
+        // detached `>(...)` child still holds the pipe open sits as an
+        // unreaped zombie while the child starts. `kill(pid, 0)` returns
+        // 0 for a zombie, rejecting the child's provenance and skipping
+        // respawn cleanup. Query `proc_bsdinfo` directly so `SZOMB` (or
+        // a reused pid's mismatched start time) counts as gone, matching
+        // `linux_proc_stat`'s `'Z'`/`'X'` check above.
+        match macos_proc_bsdinfo(pid) {
+            Some(info) => {
+                let got_start = macos_start_us(&info);
+                return info.pbi_status == libc::SZOMB
+                    || matches!(stamp_start, Some(want) if got_start != want);
+            }
+            None => {
+                let err = std::io::Error::last_os_error().raw_os_error();
+                if err == Some(libc::ESRCH) {
+                    return true;
+                }
+                if err == Some(libc::EPERM) {
+                    return false;
+                }
+            }
+        }
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return false;
+        }
+        return std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM);
+    }
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
     {
         let _ = stamp_start;
         // SAFETY: signal 0 performs the existence/permission check
@@ -1890,6 +1959,7 @@ impl Executor {
             timed_err_owned_by_body: Cell::new(None),
             special_builtin_failed: Cell::new(false),
             last_builtin_write_failed: Cell::new(false),
+            external_write_diagnosed: Cell::new(false),
             alias_introduced_words: Cell::new(0),
             redirect_target_memo: RefCell::new(HashMap::new()),
             redirect_target_single_glob_match: RefCell::new(std::collections::HashSet::new()),
@@ -2873,5 +2943,30 @@ impl Executor {
             mark_env_name(env_vars, EXPORTED_VARS, "BASH_ARGV0");
         }
         startup_logical_cwd
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod init_zombie_provenance_tests {
+    use super::*;
+
+    #[test]
+    fn stamped_spawner_gone_treats_unreaped_zombie_as_gone() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("exit 0")
+            .spawn()
+            .expect("spawn exiting child");
+        let pid = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !stamped_spawner_gone(pid, None) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let gone_while_unreaped = stamped_spawner_gone(pid, None);
+        let _ = child.wait();
+        assert!(
+            gone_while_unreaped,
+            "unreaped zombie spawner must count as gone"
+        );
     }
 }

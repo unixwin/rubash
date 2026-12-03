@@ -6022,3 +6022,59 @@ fn issue2794_conditional_arith_compare_nounset_reports_the_face() {
     assert_eq!(outcome.flow, Flow::Completed);
     assert!(outcome.classification.expansion_error_discard);
 }
+
+/// rubash#4252: run inside `--lib` so `Rust tests (macOS)` on CI
+/// exercises the exact `procsub_body_walks_stay_undoable` output-procsub
+/// pipe-capture shape (`Command::output()` after immediate parent exit)
+/// as well as non-blocking exit for slow readers (#4296).
+#[test]
+fn issue4252_output_procsub_body_output_not_lost_on_exit() {
+    issue2875_require_rubash_binary();
+    let rubash = crate::executor::test_rubash_binary_from_env()
+        .or_else(crate::executor::test_rubash_binary_from_current_exe)
+        .expect("rubash binary");
+    let dir = std::env::temp_dir().join(format!("rubash-issue4252-lib-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    std::fs::write(
+        dir.join("probe.sh"),
+        "echo hi > >({ true; } 8>/dev/null 8>&10-)\n",
+    )
+    .expect("write probe.sh");
+    let output = std::process::Command::new(&rubash)
+        .arg("probe.sh")
+        .current_dir(&dir)
+        .output()
+        .expect("run rubash probe.sh");
+    let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+    let stderr = String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout, "");
+    assert_eq!(
+        stderr,
+        "probe.sh: redirection error: cannot duplicate fd: Bad file descriptor\n\
+         probe.sh: line 1: 10: Bad file descriptor\n"
+    );
+
+    // Non-blocking exit (#4296 preservation): a slow `>(sleep 10)`
+    // body with stdio redirected away from the harness pipes must not
+    // stall the exiting shell.
+    std::fs::write(dir.join("slow.sh"), "echo hi > >(sleep 10)\n").expect("write slow.sh");
+    let start = std::time::Instant::now();
+    let mut child = std::process::Command::new(&rubash)
+        .arg("slow.sh")
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn slow.sh");
+    let status = child.wait().expect("wait slow.sh");
+    let elapsed = start.elapsed();
+    assert_eq!(status.code(), Some(0));
+    assert!(
+        elapsed < std::time::Duration::from_secs(5),
+        "shell exit blocked {elapsed:?} waiting for slow procsub body"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

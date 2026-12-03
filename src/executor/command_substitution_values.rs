@@ -676,6 +676,75 @@ impl Executor {
             .unwrap_or_default()
     }
 
+    fn resolve_quoted_positional_at_segment(
+        &self,
+        segment: &QuotedPositionalAtSegment,
+        alternate_fields: &[Vec<String>],
+        alternate_slot: &std::cell::Cell<usize>,
+    ) -> Vec<String> {
+        match segment {
+            QuotedPositionalAtSegment::PositionalAt(_) => {
+                self.shell_state.positional_window_cloned()
+            }
+            QuotedPositionalAtSegment::ArrayAt(name, _) => self
+                .array_subscript_range_values(name, 0, None)
+                .unwrap_or_default(),
+            QuotedPositionalAtSegment::ArrayAtSlice(inner, _)
+            | QuotedPositionalAtSegment::PositionalAtSlice(inner, _) => {
+                self.at_slice_segment_values(inner)
+            }
+            QuotedPositionalAtSegment::AtModified(inner, quoted) => {
+                self.at_modified_segment_values(inner, *quoted)
+            }
+            // GNU string_list_dollar_star: `[*]` joins the
+            // elements with IFS[0] into one word.
+            QuotedPositionalAtSegment::ArrayStar(name, _) => vec![self
+                .array_subscript_range_values(name, 0, None)
+                .unwrap_or_default()
+                .join(&self.ifs_first_char_separator())],
+            // GNU string_list_dollar_star (subst.c:2902):
+            // one word, joined with IFS[0].
+            QuotedPositionalAtSegment::PositionalStar => {
+                vec![self.positional_params_star_joined()]
+            }
+            QuotedPositionalAtSegment::BracedAlternate(..) => {
+                let slot = alternate_slot.get();
+                alternate_slot.set(slot + 1);
+                alternate_fields.get(slot).cloned().unwrap_or_default()
+            }
+            QuotedPositionalAtSegment::Literal { .. }
+            | QuotedPositionalAtSegment::LiteralInAtSpan { .. }
+            | QuotedPositionalAtSegment::VerbatimQuoted(_) => Vec::new(),
+        }
+    }
+
+    /// Read-only twin of [`Self::quoted_positional_at_word_values_with_raw`]
+    /// for `&self` redirect-target expansion (`redir.c:298 redirection_expand`).
+    /// Declines words carrying `BracedAlternate` (which require `&mut self`
+    /// alternate evaluation) so those keep their existing expansion path.
+    pub(in crate::executor) fn quoted_positional_at_word_values_readonly_with_raw(
+        &self,
+        raw: &str,
+    ) -> Option<Vec<String>> {
+        let segments = quoted_positional_at_segments(raw, &self.shell_state.env_vars, &|name| {
+            self.nameref_target_name(name)
+        })?;
+        if segments
+            .iter()
+            .any(|segment| matches!(segment, QuotedPositionalAtSegment::BracedAlternate(..)))
+        {
+            return None;
+        }
+        let alternate_slot = std::cell::Cell::new(0usize);
+        let values = expand_quoted_positional_at_segments(
+            &segments,
+            self.shell_state.env_vars.get("IFS").map(String::as_str),
+            |segment| self.resolve_quoted_positional_at_segment(segment, &[], &alternate_slot),
+            |literal| self.expand_embedded_parameters(literal),
+        );
+        Some(values)
+    }
+
     pub(in crate::executor) fn quoted_positional_at_word_values_with_raw(
         &mut self,
         word: &str,
@@ -712,48 +781,18 @@ impl Executor {
                 }
             }
             let alternate_slot = std::cell::Cell::new(0usize);
-            let values = {
-                let segments = &segments;
-                expand_quoted_positional_at_segments(
-                    segments,
-                    self.shell_state.env_vars.get("IFS").map(String::as_str),
-                    |segment| match segment {
-                        QuotedPositionalAtSegment::PositionalAt(_) => {
-                            self.shell_state.positional_window_cloned()
-                        }
-                        QuotedPositionalAtSegment::ArrayAt(name, _) => self
-                            .array_subscript_range_values(name, 0, None)
-                            .unwrap_or_default(),
-                        QuotedPositionalAtSegment::ArrayAtSlice(inner, _)
-                        | QuotedPositionalAtSegment::PositionalAtSlice(inner, _) => {
-                            self.at_slice_segment_values(inner)
-                        }
-                        QuotedPositionalAtSegment::AtModified(inner, quoted) => {
-                            self.at_modified_segment_values(inner, *quoted)
-                        }
-                        // GNU string_list_dollar_star: `[*]` joins the
-                        // elements with IFS[0] into one word.
-                        QuotedPositionalAtSegment::ArrayStar(name, _) => vec![self
-                            .array_subscript_range_values(name, 0, None)
-                            .unwrap_or_default()
-                            .join(&self.ifs_first_char_separator())],
-                        // GNU string_list_dollar_star (subst.c:2902):
-                        // one word, joined with IFS[0].
-                        QuotedPositionalAtSegment::PositionalStar => {
-                            vec![self.positional_params_star_joined()]
-                        }
-                        QuotedPositionalAtSegment::BracedAlternate(..) => {
-                            let slot = alternate_slot.get();
-                            alternate_slot.set(slot + 1);
-                            alternate_fields.get(slot).cloned().unwrap_or_default()
-                        }
-                        QuotedPositionalAtSegment::Literal { .. }
-                        | QuotedPositionalAtSegment::LiteralInAtSpan { .. }
-                        | QuotedPositionalAtSegment::VerbatimQuoted(_) => Vec::new(),
-                    },
-                    |literal| self.expand_embedded_parameters(literal),
-                )
-            };
+            let values = expand_quoted_positional_at_segments(
+                &segments,
+                self.shell_state.env_vars.get("IFS").map(String::as_str),
+                |segment| {
+                    self.resolve_quoted_positional_at_segment(
+                        segment,
+                        &alternate_fields,
+                        &alternate_slot,
+                    )
+                },
+                |literal| self.expand_embedded_parameters(literal),
+            );
             return Some(values);
         }
 

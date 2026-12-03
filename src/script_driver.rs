@@ -9436,6 +9436,12 @@ impl<'e> FinishPass<'e> {
         // `exec > >(tee log)` scripts lost the whole log at end-of-script).
         self.executor
             .close_all_persistent_output_process_substitutions();
+        // rubash#4252: flush any pending output-procsub stdin feed
+        // threads before a terminal signal path (`die_by_signal` below)
+        // terminates the process without dropping `Executor`. This only
+        // joins the parent's pipe-feed threads (`drain_procsub_feeds`),
+        // never waiting on the detached consumer child itself (#4296).
+        self.executor.drain_procsub_feeds();
         // rubash#2233: the huponexit funnel (shell.c:1017-1020
         // exit_shell) — an interactive LOGIN shell with the shopt set
         // hangs up its jobs on the normal exit path. GNU's order is trap

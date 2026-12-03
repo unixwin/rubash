@@ -2612,11 +2612,16 @@ impl Executor {
         // stage's output on the shared stream (GNU starts the elements
         // concurrently, so a non-final element's diagnostic is written
         // while the final element is still producing).
-        if ambient_stderr.is_empty() {
-            self.write_pipeline_output(final_command, &input, true)?;
+        let write_status = if ambient_stderr.is_empty() {
+            self.write_pipeline_output(final_command, &input, true)?
         } else {
             let combined = format!("{ambient_stderr}{input}");
-            self.write_pipeline_output(final_command, &combined, true)?;
+            self.write_pipeline_output(final_command, &combined, true)?
+        };
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
         }
         if !time_report_routed {
             if let Some(prefix) = &time_prefix {
@@ -2703,11 +2708,14 @@ impl Executor {
         let Some(input) = self.timed_pipeline_input(commands[0]) else {
             return Ok(None);
         };
-        let Some((output, status)) = self.timed_read_consumer_output(commands[1], &input) else {
+        let Some((output, mut status)) = self.timed_read_consumer_output(commands[1], &input)
+        else {
             return Ok(None);
         };
 
-        self.write_pipeline_output(commands[1], &output, false)?;
+        if let Some(failed) = self.write_pipeline_output(commands[1], &output, false)? {
+            status = failed;
+        }
         self.exit_code = status;
         self.set_pipestatus(vec![0, status]);
         Ok(Some(()))
@@ -4167,7 +4175,10 @@ impl Executor {
             self.exit_code = routed_status;
         }
         result.2 = routed_status;
-        self.write_pipeline_output(command, &routed_stdout, true)?;
+        if let Some(failed) = self.write_pipeline_output(command, &routed_stdout, true)? {
+            self.exit_code = failed;
+            result.2 = failed;
+        }
         if !routed_stderr.is_empty() {
             let _ = self.write_default_stderr(
                 &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&routed_stderr),
@@ -5582,9 +5593,9 @@ impl Executor {
         };
         statuses[shell_index] = shell_status;
 
-        if last_is_process {
+        let write_status = if last_is_process {
             let stdout_bytes = join_pipe_drain(last_stdout_drain)?;
-            self.write_pipeline_output(
+            let status = self.write_pipeline_output(
                 commands[last_index],
                 &crate::executor::substitution_metadata::bytes_to_shell_text(&stdout_bytes),
                 false,
@@ -5598,8 +5609,14 @@ impl Executor {
                 // has no relay).
                 let _ = self.write_default_stderr(&stderr_bytes);
             }
+            status
         } else {
-            self.write_pipeline_output(shell_command, &shell_out, false)?;
+            self.write_pipeline_output(shell_command, &shell_out, false)?
+        };
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
         }
         if !shell_err.is_empty() {
             // rubash#3308: the in-shell tail's stderr is the shell's
@@ -6888,7 +6905,7 @@ impl Executor {
                 let _ = self.write_default_stderr(&output);
             }
         }
-        self.write_pipeline_output(
+        let write_status = self.write_pipeline_output(
             commands[commands.len() - 1],
             &results.last().unwrap().0,
             false,
@@ -6911,10 +6928,15 @@ impl Executor {
                 }
             }
         }
-        let statuses = results
+        let mut statuses = results
             .iter()
             .map(|(_, _, status)| *status)
             .collect::<Vec<_>>();
+        if let Some(failed) = write_status {
+            if let Some(last) = statuses.last_mut() {
+                *last = failed;
+            }
+        }
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);
         Ok(Some(results))
