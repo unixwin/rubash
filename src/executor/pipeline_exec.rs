@@ -3217,15 +3217,15 @@ impl Executor {
         let spec_saved_arith = self.snapshot_arithmetic_error_flags();
         let spec_saved_discard = self.snapshot_discard_latches();
         let spec_saved_no_closing_brace = self.no_closing_brace_failure.get();
-        let saved_vars = (word.contains(":=") || word.contains("=(") || word.contains("))")).then(
-            || {
-                (
-                    self.shell_state.env_vars.clone(),
-                    self.shell_state.indexed_arrays.clone(),
-                    self.shell_state.assoc_arrays.clone(),
-                )
-            },
-        );
+        let needs_var_snapshot =
+            word.contains(":=") || word.contains("=(") || word.contains("))");
+        let saved_vars = needs_var_snapshot.then(|| {
+            (
+                self.shell_state.env_vars.clone(),
+                self.shell_state.indexed_arrays.clone(),
+                self.shell_state.assoc_arrays.clone(),
+            )
+        });
         let raw = command
             .word_metadata
             .first()
