@@ -84,6 +84,8 @@ mod issue2591_compound_stage_spelled_winner;
 mod issue2595_prescan_subscript_comsub_once;
 #[path = "issues_2500_2699/issue2596_nested_error_operator_in_word.rs"]
 mod issue2596_nested_error_operator_in_word;
+#[path = "issues_2500_2699/issue2599_procsub_producer_varfd_regressions.rs"]
+mod issue2599_procsub_producer_varfd_regressions;
 #[path = "issues_2500_2699/issue2602_materialization_finish_regressions.rs"]
 mod issue2602_materialization_finish_regressions;
 #[path = "issues_2500_2699/issue2605_subscript_assignment_word_regressions.rs"]

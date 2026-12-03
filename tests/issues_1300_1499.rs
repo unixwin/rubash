@@ -52,6 +52,8 @@ mod issue1365_readonly_bash_rematch;
 mod issue1366_declare_p_readonly;
 #[path = "issues_1300_1499/issue1368_hash_list_missing_regressions.rs"]
 mod issue1368_hash_list_missing_regressions;
+#[path = "issues_1300_1499/issue1369_command_builtin_time_regressions.rs"]
+mod issue1369_command_builtin_time_regressions;
 #[path = "issues_1300_1499/issue1370_command_coproc_regressions.rs"]
 mod issue1370_command_coproc_regressions;
 #[path = "issues_1300_1499/issue1371_cat_merged_stderr_regressions.rs"]

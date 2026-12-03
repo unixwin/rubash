@@ -40,6 +40,8 @@ mod issue1727_arith_for_underscore_name_regressions;
 mod issue1765_pipeline_function_stage_tempenv_regressions;
 #[path = "issues_1700_1999/issue1766_host_env_prefix_regressions.rs"]
 mod issue1766_host_env_prefix_regressions;
+#[path = "issues_1700_1999/issue1768_diagnostic_prefix_matrix_regressions.rs"]
+mod issue1768_diagnostic_prefix_matrix_regressions;
 #[path = "issues_1700_1999/issue1769_redirect_ambiguity_space_match_regressions.rs"]
 mod issue1769_redirect_ambiguity_space_match_regressions;
 #[path = "issues_1700_1999/issue1777_stands_down_bridge_regressions.rs"]
@@ -86,6 +88,8 @@ mod issue1838_executor_host_fd_ownership_regressions;
 mod issue1839_time_pipeline_compound_regressions;
 #[path = "issues_1700_1999/issue1840_bang_after_word_regressions.rs"]
 mod issue1840_bang_after_word_regressions;
+#[path = "issues_1700_1999/issue1842_comsub_herestring_carrier_regressions.rs"]
+mod issue1842_comsub_herestring_carrier_regressions;
 #[path = "issues_1700_1999/issue1843_pipeline_element_line.rs"]
 mod issue1843_pipeline_element_line;
 #[path = "issues_1700_1999/issue1844_redirect_failure_pipeline.rs"]

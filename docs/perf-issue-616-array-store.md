@@ -795,7 +795,7 @@ more hop (its failure maps through `apply_shell_assignment` to
 `unset` on a missing array stays silent — GNU evaluates subscripts only
 when the array exists (probed). No memo changes: subscript memo frames are
 per-word-expansion (both toggle directions probed). Battery 10/25 → 25/25;
-regression file `tests/issue639_nounset_subscript.rs`.
+regression file `tests/issues_0600_0999/issue639_nounset_subscript.rs`.
 
 ## #637 — eval contains the assignment DISCARD jump (split from #631)
 

@@ -8,6 +8,8 @@ mod issue607_arith_for_loop_machinery_regressions;
 mod issue609_scalar_fast_rhs_regressions;
 #[path = "issues_0600_0999/issue614_regressions.rs"]
 mod issue614_regressions;
+#[path = "issues_0600_0999/issue615_bashdb_fixture_gate.rs"]
+mod issue615_bashdb_fixture_gate;
 #[path = "issues_0600_0999/issue615_copy_contents.rs"]
 mod issue615_copy_contents;
 #[path = "issues_0600_0999/issue615_inherited_stdin.rs"]
@@ -24,6 +26,8 @@ mod issue631_neg_subscript_regressions;
 mod issue635_builtin_oob;
 #[path = "issues_0600_0999/issue638_nounset_array_boundness.rs"]
 mod issue638_nounset_array_boundness;
+#[path = "issues_0600_0999/issue639_nounset_subscript.rs"]
+mod issue639_nounset_subscript;
 #[path = "issues_0600_0999/issue645_unset_function_regressions.rs"]
 mod issue645_unset_function_regressions;
 #[path = "issues_0600_0999/issue646_histtimeformat_provider_display_regressions.rs"]

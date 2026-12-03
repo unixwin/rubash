@@ -14,6 +14,8 @@ mod issue3205_read_unit_extglob_snapshot;
 mod issue3207_entry_encoding_residual;
 #[path = "issues_3200_3399/issue3208_extglob_unclosed_bracket_parse.rs"]
 mod issue3208_extglob_unclosed_bracket_parse;
+#[path = "issues_3200_3399/issue3209_function_body_first_redirect_stamp.rs"]
+mod issue3209_function_body_first_redirect_stamp;
 #[path = "issues_3200_3399/issue3210_procsub_body_split_word_end_line.rs"]
 mod issue3210_procsub_body_split_word_end_line;
 #[path = "issues_3200_3399/issue3211_dynamic_whole_assignment.rs"]

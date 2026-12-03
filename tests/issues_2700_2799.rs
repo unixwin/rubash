@@ -94,6 +94,8 @@ mod issue2752_substring_length_lazy_evaluation;
 mod issue2753_builtin_helpopt_gate;
 #[path = "issues_2700_2799/issue2753_p4_phase1_help_regressions.rs"]
 mod issue2753_p4_phase1_help_regressions;
+#[path = "issues_2700_2799/issue2754_eof_line_attribution_regressions.rs"]
+mod issue2754_eof_line_attribution_regressions;
 #[path = "issues_2700_2799/issue2755_bad_interpreter_prolog.rs"]
 mod issue2755_bad_interpreter_prolog;
 #[path = "issues_2700_2799/issue2759_array_junction_ifs_protection.rs"]

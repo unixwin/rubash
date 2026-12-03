@@ -108,6 +108,8 @@ mod issue1603_arith_subscript_frame_regressions;
 mod issue1604_killed_notice_wait_leak_regressions;
 #[path = "issues_1500_1699/issue1605_final_compound_stage_stdout_inheritance.rs"]
 mod issue1605_final_compound_stage_stdout_inheritance;
+#[path = "issues_1500_1699/issue1606_ansic_unicode_above_max_regressions.rs"]
+mod issue1606_ansic_unicode_above_max_regressions;
 #[path = "issues_1500_1699/issue1607_stopped_observation_lag_regressions.rs"]
 mod issue1607_stopped_observation_lag_regressions;
 #[path = "issues_1500_1699/issue1609_eval_parse_diag_routing_regressions.rs"]

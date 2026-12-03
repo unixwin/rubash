@@ -204,6 +204,8 @@ mod issue2261_child_script_readwrite_fd0_regressions;
 mod issue2265_numbered_fd_dash_heredoc_regressions;
 #[path = "issues_2000_2299/issue2270_external_numbered_fd_heredoc_regressions.rs"]
 mod issue2270_external_numbered_fd_heredoc_regressions;
+#[path = "issues_2000_2299/issue2272_fdvar_spawn_delivery_regressions.rs"]
+mod issue2272_fdvar_spawn_delivery_regressions;
 #[path = "issues_2000_2299/issue2274_multiline_array_completeness_regressions.rs"]
 mod issue2274_multiline_array_completeness_regressions;
 #[path = "issues_2000_2299/issue2276_socket_spelling_enxio.rs"]
@@ -214,6 +216,8 @@ mod issue2278_numbered_stdio_dup_regressions;
 mod issue2279_enoexec_fd_scoping_regressions;
 #[path = "issues_2000_2299/issue2280_inprocess_pending_closes.rs"]
 mod issue2280_inprocess_pending_closes;
+#[path = "issues_2000_2299/issue2281_pending_close_positions.rs"]
+mod issue2281_pending_close_positions;
 #[path = "issues_2000_2299/issue2285_external_alias_output_regressions.rs"]
 mod issue2285_external_alias_output_regressions;
 #[path = "issues_2000_2299/issue2287_pipeline_pgrp_regressions.rs"]

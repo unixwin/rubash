@@ -2,6 +2,8 @@ mod common;
 #[path = "issues_4200_4299/issue4200_compound_mixed_quote_elements.rs"]
 mod issue4200_compound_mixed_quote_elements;
 
+#[path = "issues_4200_4299/issue4201_walker_escape_pair_regressions.rs"]
+mod issue4201_walker_escape_pair_regressions;
 #[path = "issues_4200_4299/issue4227_case_syntax_error_token.rs"]
 mod issue4227_case_syntax_error_token;
 #[path = "issues_4200_4299/issue4247_fc_sole_current_entry.rs"]

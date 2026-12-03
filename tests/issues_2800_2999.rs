@@ -4,6 +4,8 @@ mod common;
 mod issue2802_procsub_respawn_serialization;
 #[path = "issues_2800_2999/issue2810_session_cancel_token.rs"]
 mod issue2810_session_cancel_token;
+#[path = "issues_2800_2999/issue2811_fault_injection_harness.rs"]
+mod issue2811_fault_injection_harness;
 #[path = "issues_2800_2999/issue2812_alloc_counter.rs"]
 mod issue2812_alloc_counter;
 #[path = "issues_2800_2999/issue2819_c_locale_multibyte_ifs.rs"]
