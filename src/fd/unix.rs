@@ -738,19 +738,16 @@ impl RedirectFile {
 
 impl std::io::Read for RedirectFile {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        use std::io::Read as _;
         self.0.read(buf)
     }
 }
 
 impl std::io::Write for RedirectFile {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        use std::io::Write as _;
         self.0.write(buf)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        use std::io::Write as _;
         self.0.flush()
     }
 }

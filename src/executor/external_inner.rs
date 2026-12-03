@@ -5403,7 +5403,6 @@ impl Executor {
     ) -> std::io::Result<u32> {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::io::AsRawFd;
 
         // ---- Parent-side preparation (may allocate; runs BEFORE fork) ----
         let mut argv_c: Vec<CString> = Vec::with_capacity(argv.len());
