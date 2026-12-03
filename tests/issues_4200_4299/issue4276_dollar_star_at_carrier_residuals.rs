@@ -137,7 +137,7 @@ fn redirect_target_quoted_star_at_and_sentinel_decode() {
         .filter(|name| name != "case.sh")
         .collect();
     files.sort();
-    assert_eq!(files, vec!["[a]", "[abc]", "[]", "a[abc]b"]);
+    assert_eq!(files, vec!["[]", "[a]", "[abc]", "a[abc]b"]);
 
     // Non-null IFS quoted single-param "$@" redirect must not leak CTLESC (\x11).
     let scratch_colon = ScratchDir::new("redir-at-colon");
