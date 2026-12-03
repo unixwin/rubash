@@ -2452,17 +2452,27 @@ impl Executor {
                         if trapped.is_some() {
                             crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
                         } else {
+                            if self.comsub_drain_permit.get() {
+                                // GNU jobs.c:3337-3351: inside SUBSHELL_COMSUB
+                                // with SIGINT untrapped, the subshell dies by
+                                // SIGINT and hands the signal back to the
+                                // parent (subst.c:7449-7465).
+                                self.comsub_termsig_pending.set(Some(libc::SIGINT));
+                            }
                             self.termsig_death_trap_status = Some(self.exit_code);
                             self.exit_code = 128 + libc::SIGINT;
                             self.termsig_death_pending = Some(libc::SIGINT);
                             return Err(ExecuteError::ExitCode(128 + libc::SIGINT));
                         }
-                    } else if trapped.as_deref().is_some_and(|action| !action.is_empty()) {
+                    } else if trapped.as_deref().is_some_and(|action| !action.is_empty())
+                        || self.comsub_drain_permit.get()
+                    {
                         // jobs.c:4384-4396: non-interactive shell received SIGINT
                         // while waiting for a foreground job that caught/ignored it
                         // (child_caught_sigint != 0) and SIGINT is trapped — run
                         // the trap handler at the boundary without treating the job
-                        // as interrupted.
+                        // as interrupted. Inside a comsub conduit, forward SIGINT
+                        // so the parent's boundary poll adjudicates its trap.
                         crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
                     }
                 }

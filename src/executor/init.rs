@@ -1693,6 +1693,7 @@ impl Executor {
             comsub_drain_permit: Cell::new(false),
             comsub_parent_exit_armed: Cell::new(false),
             comsub_termsig_pending: Cell::new(None),
+            comsub_untrapped_termsig_pending: Cell::new(None),
             bash_logout_sourced: false,
             shell_pid,
             bashpid_origin_depth: bg_bashpid_base.unwrap_or(0),
