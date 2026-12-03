@@ -17,6 +17,7 @@ pub mod fault_injection;
 pub(crate) mod fault_injection;
 #[cfg(any(windows, unix))]
 pub(crate) mod fd;
+pub(crate) mod gettext;
 pub mod history;
 pub mod history_expand;
 pub mod invocation;

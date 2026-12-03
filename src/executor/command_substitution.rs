@@ -2317,6 +2317,7 @@ impl Executor {
             line_lex_locales: std::cell::RefCell::new(HashMap::new()),
             unit_lex_locale: std::cell::RefCell::new(None),
             line_lex_extquotes: std::cell::RefCell::new(HashMap::new()),
+            line_translation_contexts: std::cell::RefCell::new(HashMap::new()),
             ambient_line: Cell::new(None),
             err_trap_line: Cell::new(None),
             conditional_invert_pending: Cell::new(false),

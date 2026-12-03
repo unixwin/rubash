@@ -64,6 +64,14 @@ impl Executor {
                     .get(index)
                     .map(|metadata| metadata.raw.as_str());
                 let metadata = for_command.word_metadata.get(index);
+                // rubash#3261: a list word holding a translated `$"..."`
+                // expands from GNU's rewritten token (the reader translated
+                // it before execute_for_command expands the list).
+                let translated = raw.and_then(|raw| self.translated_list_word(raw));
+                let (word, raw) = match &translated {
+                    Some((value, rewritten)) => (value.as_str(), Some(rewritten.as_str())),
+                    None => (word.as_str(), raw),
+                };
                 let result = if let Some(raw_text) = raw.filter(|r| !r.is_empty()) {
                     crate::executor::expand_word::with_pending_diagnostic_raw(
                         raw_text,

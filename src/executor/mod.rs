@@ -119,6 +119,7 @@ pub use path::shell_pwd_display_path;
 mod job_builtins;
 mod job_control_wait;
 mod limit_builtins;
+mod locale_translation;
 mod lookup_paths;
 mod loop_select;
 mod mapfile_builtin;
@@ -466,6 +467,11 @@ pub(crate) struct FunctionDefinitionLocation {
     /// function (trap.tests `func2[43] debug`: `func2()` on 42, `{` on 43),
     /// so the plain-call path needs this in addition to the definition line.
     body_open_line: Option<usize>,
+    /// rubash#3261: the `$"..."` translation state the definition was read
+    /// under — GNU stores the body with its locale strings already
+    /// translated (parse.y:5582 runs while the definition is read), so a
+    /// call re-installs it (executor/locale_translation.rs).
+    read_translation: Option<std::sync::Arc<crate::gettext::TranslationContext>>,
 }
 
 impl LoopControlKind {
@@ -1920,6 +1926,16 @@ pub struct Executor {
     /// Same recording discipline as `line_lex_locales`; consumed by the
     /// word re-derivation in command_prepare.
     line_lex_extquotes: std::cell::RefCell<HashMap<usize, bool>>,
+    /// rubash#3261: the `$"..."` translation state in effect when each
+    /// SOURCE LINE was first reached at reader level (`None` inside the
+    /// map: that line was read under a state that translates nothing).
+    /// GNU translates locale strings while the reader pulls the list
+    /// (parse.y:5582), so the line's first command fixes the state for
+    /// every word of the line. Same recording discipline as
+    /// `line_lex_locales`; consumed by executor/locale_translation.rs.
+    line_translation_contexts: std::cell::RefCell<
+        HashMap<usize, Option<std::sync::Arc<crate::gettext::TranslationContext>>>,
+    >,
     /// GNU `line_number` ambient: at top level it advances to each
     /// command's parse-end line; inside a pre-parsed body it freezes at
     /// the enclosing command's established line (execute_cmd.c — only

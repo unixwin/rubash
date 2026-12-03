@@ -69,6 +69,9 @@ impl Executor {
             .replace(Some(crate::locale::locale_name()));
         self.line_lex_locales.borrow_mut().clear();
         self.line_lex_extquotes.borrow_mut().clear();
+        // rubash#3261: same per-unit lifetime for the read-time
+        // translation records (executor/locale_translation.rs).
+        self.line_translation_contexts.borrow_mut().clear();
 
         // G-01: EXECUTION_LOCK is no longer held for the whole run.
         // EXECUTION_LOCK_DEPTH is now only the run-nesting marker (it
@@ -2798,11 +2801,16 @@ impl Executor {
             // write site was skipped (a pipeline stage) must not
             // suppress this command's completion write.
             self.pipestatus_write_absorbed.set(false);
+            // rubash#3261: a reader-list command runs under the `$"..."`
+            // translation state its list was read with (GNU parse.y:5582
+            // translates while reading) — see locale_translation.rs.
+            let reader_translation = self.reader_translation_guard(command);
             let execution_result = if command.inverted || command.and_or().is_some() {
                 self.with_errexit_suppressed(|executor| executor.execute_command(command))
             } else {
                 self.execute_command(command)
             };
+            drop(reader_translation);
             match execution_result {
                 Ok(()) => {}
                 Err(ExecuteError::Break(_) | ExecuteError::Continue(_))

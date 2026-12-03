@@ -934,6 +934,9 @@ impl Executor {
                 )
                 .unwrap_or_else(|_| case_command.word_metadata.raw.clone())
             };
+            // rubash#3261: a `$"..."` subject the reader would have
+            // translated expands from GNU's rewritten token text.
+            let raw = self.translate_locale_raw(&raw).unwrap_or(raw);
             quote_aware_case_word(&raw, |segment| self.expand_case_word(segment))
         };
         let word = tilde_expand::strip_assignment_quote_marker(&word);
@@ -1133,11 +1136,21 @@ impl Executor {
         };
         let materialized_text;
         let materialized_raw;
+        let translated_raw;
         let pattern_text: &str;
         let pattern_raw: &str;
         if pattern_substitutions.is_empty() {
             pattern_text = &pattern.text;
-            pattern_raw = &pattern.raw_text;
+            // rubash#3261: a `$"..."` pattern the reader would have
+            // translated matches GNU's rewritten token text (a locale
+            // string is quoted, so the quoted arm below consumes it).
+            pattern_raw = match self.translate_locale_raw(&pattern.raw_text) {
+                Some(rewritten) => {
+                    translated_raw = rewritten;
+                    &translated_raw
+                }
+                None => &pattern.raw_text,
+            };
         } else if quoted {
             materialized_raw = self
                 .materialize_for_list_process_substitutions(

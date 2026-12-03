@@ -774,44 +774,57 @@ impl Executor {
                 .then(|| cmd.assignment_raws.get(index))
                 .flatten()
                 .map(String::as_str);
+            // rubash#3261: an RHS holding a `$"..."` the reader would have
+            // translated takes GNU's rewritten token text — for the value
+            // and for the raw-keyed RHS consumers below.
+            let translated = raw.and_then(|raw| self.translated_assignment(cmd, name, value, raw));
+            let raw = translated
+                .as_ref()
+                .map(|(_, rewritten)| rewritten.as_str())
+                .or(raw);
             // rubash#353: re-derive the RHS under the line's read-time
             // locale when its `$'...'` backslash-u escapes were decoded
             // under a different (upfront-lex) locale - the same rule the
             // command-words hook applies; pure-assignment commands reach
             // this loop without passing expand_command_words.
             let value_owned;
-            let value = match raw.filter(|raw| {
-                crate::lexer::raw_has_ansi_u_escape(raw)
-                    || crate::lexer::raw_has_dolbrace_ansi_c(raw)
-            }) {
-                Some(raw) => {
-                    let unit_locale = self.unit_lex_locale.borrow().clone();
-                    let line_locale = self.ansi_word_line_locale(unit_locale.as_deref(), cmd.line);
-                    // rubash#2772: same read-time extquote re-derivation
-                    // as the command-words hook.
-                    let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(raw)
-                        && self.line_extquote_was_off(cmd.line);
-                    if line_locale.is_some() || extquote_off {
-                        // Re-derive the FULL `name=raw` word so the
-                        // assignment dispatch (quoted-RHS markers and
-                        // all) reproduces the lexed value exactly.
-                        let full = format!("{name}={raw}");
-                        let rederived = self.rederive_word_for_line(
-                            &full,
-                            line_locale.as_deref(),
-                            extquote_off,
-                        );
-                        let rhs = rederived
-                            .split_once('=')
-                            .map(|(_, rhs)| rhs.to_string())
-                            .unwrap_or_else(|| value.clone());
-                        value_owned = rhs;
-                        value_owned.as_str()
-                    } else {
-                        value.as_str()
+            let value = if let Some((translated_value, _)) = &translated {
+                translated_value.as_str()
+            } else {
+                match raw.filter(|raw| {
+                    crate::lexer::raw_has_ansi_u_escape(raw)
+                        || crate::lexer::raw_has_dolbrace_ansi_c(raw)
+                }) {
+                    Some(raw) => {
+                        let unit_locale = self.unit_lex_locale.borrow().clone();
+                        let line_locale =
+                            self.ansi_word_line_locale(unit_locale.as_deref(), cmd.line);
+                        // rubash#2772: same read-time extquote re-derivation
+                        // as the command-words hook.
+                        let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(raw)
+                            && self.line_extquote_was_off(cmd.line);
+                        if line_locale.is_some() || extquote_off {
+                            // Re-derive the FULL `name=raw` word so the
+                            // assignment dispatch (quoted-RHS markers and
+                            // all) reproduces the lexed value exactly.
+                            let full = format!("{name}={raw}");
+                            let rederived = self.rederive_word_for_line(
+                                &full,
+                                line_locale.as_deref(),
+                                extquote_off,
+                            );
+                            let rhs = rederived
+                                .split_once('=')
+                                .map(|(_, rhs)| rhs.to_string())
+                                .unwrap_or_else(|| value.clone());
+                            value_owned = rhs;
+                            value_owned.as_str()
+                        } else {
+                            value.as_str()
+                        }
                     }
+                    None => value.as_str(),
                 }
-                None => value.as_str(),
             };
             // rubash#3605: GNU's expand_words bracket — a bare
             // `x=$(...)` command expands its RHS inside the same
@@ -1412,6 +1425,80 @@ impl Executor {
         }
     }
 
+    /// rubash#3261: a command word holding a `$"..."` string the reader
+    /// would have translated, re-derived from the rewritten token text
+    /// (GNU parse.y:5582-5600 replaces `$"msgid"` with `"msgstr"` in the
+    /// token itself) through the same lexer dispatch and read-time pins
+    /// as the rubash#353/#2772 re-derivation: `(value, rewritten raw)`.
+    fn translated_command_word(
+        &self,
+        cmd: &CommandNode,
+        index: usize,
+        word: &str,
+        raw: &str,
+    ) -> Option<(String, String)> {
+        let rewritten = self.translate_locale_raw(raw)?;
+        const COMPOUND: &str = crate::executor::types::COMPOUND_ASSIGNMENT_MARKER;
+        if let Some(marker_at) = word.find(COMPOUND) {
+            // A `name=(...)` operand (declare/local/...): the parser stores
+            // the lexed word with the compound marker after the `=`
+            // (parser/token_actions.rs) — a re-derivation from raw would
+            // drop it and send the list down the scalar path. Keep the
+            // stored shape when it is the verbatim raw plus the marker; the
+            // rewrite only touches the list text after the marker (a locale
+            // string cannot sit inside the assignment name).
+            let (head, marked_list) = word.split_at(marker_at);
+            let list = &marked_list[COMPOUND.len()..];
+            if raw.strip_prefix(head) != Some(list) {
+                return None;
+            }
+            let value = format!("{head}{COMPOUND}{}", rewritten.strip_prefix(head)?);
+            return Some((value, rewritten));
+        }
+        let lex_locale = cmd
+            .word_metadata
+            .get(index)
+            .and_then(|metadata| metadata.lex_locale.as_deref());
+        let line_locale = self.ansi_word_line_locale(lex_locale, cmd.line);
+        let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(&rewritten)
+            && self.line_extquote_was_off(cmd.line);
+        let value = self.rederive_word_for_line(&rewritten, line_locale.as_deref(), extquote_off);
+        Some((value, rewritten))
+    }
+
+    /// rubash#3261: an assignment RHS holding a `$"..."` the reader would
+    /// have translated, re-derived from the rewritten token text with the
+    /// same read-time pins as the rubash#353 RHS re-derivation:
+    /// `(value, rewritten raw)`.
+    fn translated_assignment(
+        &self,
+        cmd: &CommandNode,
+        name: &str,
+        value: &str,
+        raw: &str,
+    ) -> Option<(String, String)> {
+        let rewritten = self.translate_locale_raw(raw)?;
+        const COMPOUND: &str = crate::executor::types::COMPOUND_ASSIGNMENT_MARKER;
+        if let Some(list) = value.strip_prefix(COMPOUND) {
+            // A compound list's elements are words the reader translates
+            // one by one (parse.y:7104 parse_compound_assignment reads them
+            // with read_token_word). The parser stores the list text
+            // verbatim behind the compound marker; only that shape is
+            // rewritten — any other spelling keeps its lexed value.
+            return (list == raw).then(|| (format!("{COMPOUND}{rewritten}"), rewritten));
+        }
+        let unit_locale = self.unit_lex_locale.borrow().clone();
+        let line_locale = self.ansi_word_line_locale(unit_locale.as_deref(), cmd.line);
+        let extquote_off = crate::lexer::raw_has_dolbrace_ansi_c(&rewritten)
+            && self.line_extquote_was_off(cmd.line);
+        // Re-derive the FULL `name=raw` word so the assignment dispatch
+        // (quoted-RHS markers and all) reproduces the lexed value exactly.
+        let full = format!("{name}={rewritten}");
+        let rederived = self.rederive_word_for_line(&full, line_locale.as_deref(), extquote_off);
+        let (_, rhs) = rederived.split_once('=')?;
+        Some((rhs.to_string(), rewritten))
+    }
+
     /// rubash#353: re-derive a raw word's value under `line_locale` through
     /// the exact lexer dispatch — only the ANSI-C u-escape locale gate may
     /// answer differently (pinned via locale::with_ansi_lex_locale).
@@ -1875,11 +1962,28 @@ impl Executor {
         // index-aligned with the assignment values (nodes.rs
         // push_assignment), and an upfront-lexed raw's lex locale is this
         // unit's.
+        // rubash#3261: an assignment RHS holding a `$"..."` the reader
+        // would have translated takes GNU's rewritten token text (see the
+        // pure-assignment loop in execute_empty_words_command_inner).
+        let translated_assignments: Vec<Option<(String, String)>> =
+            if cmd.assignment_raws.len() == cmd.assignments.len() {
+                cmd.assignments
+                    .iter()
+                    .zip(cmd.assignment_raws.iter())
+                    .map(|((name, value), raw)| self.translated_assignment(cmd, name, value, raw))
+                    .collect()
+            } else {
+                Vec::new()
+            };
         let assignments = if cmd.assignment_raws.len() == cmd.assignments.len() {
             cmd.assignments
                 .iter()
                 .zip(cmd.assignment_raws.iter())
-                .map(|((name, value), raw)| {
+                .zip(translated_assignments.iter())
+                .map(|(((name, value), raw), translated)| {
+                    if let Some((translated_value, _)) = translated {
+                        return (name.clone(), translated_value.clone());
+                    }
                     if crate::lexer::raw_has_ansi_u_escape(raw)
                         || crate::lexer::raw_has_dolbrace_ansi_c(raw)
                     {
@@ -1928,7 +2032,19 @@ impl Executor {
             // assignment-procsub materialization (GNU subst.c:11349-11378
             // extract_process_subst) re-derives the substitution body from
             // this raw text after the lexer de-quoted the token value.
-            assignment_raws: cmd.assignment_raws.clone(),
+            // rubash#3261: a translated RHS keeps its rewritten token.
+            assignment_raws: if translated_assignments.iter().any(Option::is_some) {
+                cmd.assignment_raws
+                    .iter()
+                    .zip(translated_assignments.iter())
+                    .map(|(raw, translated)| match translated {
+                        Some((_, rewritten)) => rewritten.clone(),
+                        None => raw.clone(),
+                    })
+                    .collect()
+            } else {
+                cmd.assignment_raws.clone()
+            },
             compound_assignments: cmd.compound_assignments.clone(),
             array_element_assignments: cmd.array_element_assignments.clone(),
             process_substitutions: cmd.process_substitutions.clone(),
@@ -2432,6 +2548,15 @@ impl Executor {
         word: &str,
         raw: Option<&str>,
     ) -> Vec<String> {
+        // rubash#3261: every simple-command word path (plain dispatch,
+        // pipeline stages, coprocs) funnels here — a word holding a
+        // translated `$"..."` string expands from GNU's rewritten token,
+        // and the raw-keyed paths below see that token too.
+        let translated = raw.and_then(|raw| self.translated_command_word(cmd, index, word, raw));
+        let (word, raw) = match &translated {
+            Some((value, rewritten)) => (value.as_str(), Some(rewritten.as_str())),
+            None => (word, raw),
+        };
         // rubash#4190: stamp this word's comsub site frame for the
         // duration of its expansion — the element identity (dispatch
         // generation, word slot, the word's physical start line) the

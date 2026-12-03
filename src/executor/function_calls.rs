@@ -257,6 +257,9 @@ impl Executor {
                     line,
                     source: self.definition_source(),
                     body_open_line: function.body_open_line,
+                    // rubash#3261: the body's locale strings belong to
+                    // this read (see locale_translation.rs).
+                    read_translation: self.effective_translation_context(),
                 },
             );
         } else {
@@ -378,7 +381,11 @@ impl Executor {
         // restores to the CALL's value, so an enclosing compound's redirect
         // failure reports the call line (rubash#3553).
         let saved_err_trap_line = self.err_trap_line.get();
+        // rubash#3261: GNU stores the body with its `$"..."` strings
+        // translated when the definition was read; run it under that state.
+        let definition_translation = self.function_translation_guard(name);
         let result = self.execute_function_dispatch(name, args, call_cmd);
+        drop(definition_translation);
         self.err_trap_line.set(saved_err_trap_line);
         // rubash#846: a function call is a call boundary (GNU
         // execute_cmd.c:5200 execute_function runs the body as a fresh
