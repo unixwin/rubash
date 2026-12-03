@@ -1716,6 +1716,39 @@ impl Executor {
         // natively get the GNU first-bytes classification before the
         // shell-script fallback wraps them.
         if crate::executor::path::should_run_with_shell(&program) {
+            // rubash#2811 (fault bench, real arm): the first-bytes
+            // classification presupposes a file. GNU shell_execve
+            // (execute_cmd.c:6133-6153) calls execve(2) first; for a file
+            // that does not exist it fails ENOENT, executable_file() is
+            // false, and file_error() reports the execve filename with
+            // EX_NOTFOUND (execute_cmd.c:6143). The reachable shape is a
+            // dangling `hash -p` entry: the walk returns the recorded
+            // pathname unchecked (checkhash off, findcmd.c
+            // search_for_command), and the shell-script fallback below
+            // handed the missing file to a child shell — which reported
+            // its own script-open failure under ITS $0 (the binary path,
+            // no line segment), and in an embedding host spawned
+            // current_exe() itself.
+            let probe = if program.is_absolute() {
+                program.clone()
+            } else {
+                self.shell_state.cwd.join(&program)
+            };
+            if std::fs::metadata(&probe).is_err() {
+                let name = crate::executor::path::script_zero_word(
+                    &program,
+                    cmd.words.first().map(String::as_str),
+                );
+                let mut stderr = Vec::new();
+                writeln!(
+                    &mut stderr,
+                    "{}{}: No such file or directory",
+                    self.error_prefix(),
+                    crate::locale::decode_to_visible_text(&name)
+                )?;
+                self.finish_external_error(cmd, &stderr, 127)?;
+                return Ok(());
+            }
             if let Some((diagnostic, status)) = self.exec_format_refusal(cmd, &program) {
                 let mut stderr = Vec::new();
                 let _ = writeln!(&mut stderr, "{diagnostic}");
@@ -7520,10 +7553,23 @@ pub(crate) fn slash_command_execve_error_message(
     if !has_separator {
         return None;
     }
-    let candidate = crate::executor::path::shell_path_to_windows(name, env_vars);
+    // rubash#2811 (fault bench, real arm): shell_execve's probes stat the
+    // execve filename against the SHELL's cwd. A relative spelling must
+    // anchor at the session cwd (G-02, anchor_at_session_cwd) — probed
+    // against the process cwd, an embedding host whose session cwd
+    // differs (or the shell after a `cd`) classified `./d` (a directory
+    // in the session cwd) as missing: 127 "No such file or directory"
+    // instead of GNU's 126 "Is a directory".
+    let candidate = crate::executor::path::anchor_at_session_cwd(
+        crate::executor::path::shell_path_to_windows(name, env_vars),
+        env_vars,
+    );
     let (metadata, probe_error) = match std::fs::metadata(&candidate) {
         Ok(metadata) => (Some(metadata), None),
-        Err(_) => match std::fs::metadata(name) {
+        Err(_) => match std::fs::metadata(crate::executor::path::anchor_at_session_cwd(
+            std::path::PathBuf::from(name),
+            env_vars,
+        )) {
             Ok(metadata) => (Some(metadata), None),
             Err(error) => (None, Some(error)),
         },
