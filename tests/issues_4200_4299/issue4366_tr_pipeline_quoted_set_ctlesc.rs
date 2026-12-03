@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 
 fn run_script(script: &str) -> (i32, String, String) {
     let dir = std::env::temp_dir().join(format!(
-        "rubash-4346-{}-{}",
+        "rubash-4366-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -43,7 +43,7 @@ echo "a-b-c" | tr "-" "_"
 echo "abc123" | tr "[:lower:]" "[:upper:]"
 "#,
     );
-    assert_eq!(status, Some(0), "stderr={stderr:?}");
+    assert_eq!(status, 0, "stderr={stderr:?}");
     assert_eq!(stdout, "ABC-DEF\nhello\na-b-c\na_b_c\nABC123\n");
 }
 
@@ -56,7 +56,7 @@ printf 'one\ntwo\n' | wc "-l"
 printf 'alpha\nbeta\n' | grep "-v" alpha
 "#,
     );
-    assert_eq!(status, Some(0), "stderr={stderr:?}");
+    assert_eq!(status, 0, "stderr={stderr:?}");
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 4, "stdout={stdout:?}");
     assert_eq!(lines[0], "one");
