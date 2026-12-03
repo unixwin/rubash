@@ -129,6 +129,51 @@ fn coproc_nounset_redirect_word_gates_line_segment() {
 }
 
 #[test]
+fn coproc_input_nounset_redirect_word_gates_line_segment() {
+    // Refs #4297: pin the cmd.redirect_in pre-pass arm (`coproc.rs:1886`),
+    // already switched to `error_prefix()` in 89ca26839 (PR #4287) to match
+    // GNU `error.c:74-86` (`error_prolog`) / `execute_cmd.c:2546,1759-1762`.
+    let dir = scratch_dir("coproc-input-nounset");
+    let script = script_with(
+        &dir,
+        "d10.sh",
+        "shopt -s gnu_errfmt\nset -u\ncoproc C1 { echo hi; } < $UNBOUND_VAR_XYZ\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 0);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}:3: UNBOUND_VAR_XYZ: unbound variable\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn coproc_input_nounset_redirect_word_keeps_line_segment_without_gnu_errfmt() {
+    // Control for `coproc.rs:1886` without `gnu_errfmt` (GNU `error.c:83`
+    // emits `: line N: ` when `gnu_error_format == 0`).
+    let dir = scratch_dir("coproc-input-nounset-nognu");
+    let script = script_with(
+        &dir,
+        "d11.sh",
+        "set -u\ncoproc C1 { echo hi; } < $UNBOUND_VAR_XYZ\n",
+    );
+    let (status, stdout, stderr) = run_script(&script);
+    assert_eq!(status, 0);
+    assert_eq!(stdout, "");
+    let name = rubash::executor::shell_pwd_display_path(&script.to_string_lossy());
+    assert_eq!(stderr.lines().count(), 1);
+    assert_eq!(
+        stderr,
+        format!("{name}: line 2: UNBOUND_VAR_XYZ: unbound variable\n")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn read_input_open_failure_gates_line_segment() {
     let dir = scratch_dir("read-redir");
     let script = script_with(
