@@ -3383,11 +3383,14 @@ mod assignment_tests {
         assert_eq!(ast.commands.len(), 1);
         // The atomic-compound path records the rejection under the
         // compound-syntax marker while keeping the raw RHS for diagnostics.
+        // rubash#4284: the payload is `message SEP line` — the line the
+        // offending token was read on (SEP is executor::markers::
+        // PARSE_ERROR_FIELD_SEP, U+001E, crate-private).
         assert_eq!(
             ast.commands[0]
                 .get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
                 .map(String::as_str),
-            Some("unexpected token `('")
+            Some("unexpected token `('\u{1e}1")
         );
     }
 
@@ -3400,11 +3403,12 @@ mod assignment_tests {
         assert_eq!(ast.commands.len(), 1);
         // The atomic-compound path records the rejection under the
         // compound-syntax marker while keeping the raw RHS for diagnostics.
+        // rubash#4284: `message SEP line` payload (see the test above).
         assert_eq!(
             ast.commands[0]
                 .get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
                 .map(String::as_str),
-            Some("unexpected token `('")
+            Some("unexpected token `('\u{1e}1")
         );
     }
 

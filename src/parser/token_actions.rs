@@ -405,14 +405,25 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                         // wheat=([six]=6 [foo bar]="qux qix")).
                         if let Some((lhs, rhs)) = token.raw.split_once('=') {
                             if valid_compound_assignment_lhs(lhs) && rhs.starts_with('(') {
-                                if let Some(op) = find_unquoted_ctrl_op(rhs, token.extglob_gate) {
+                                if let Some((op, op_at)) =
+                                    find_unquoted_ctrl_op(rhs, token.extglob_gate)
+                                {
+                                    // `rhs` starts right after the first
+                                    // `=`, so its byte `op_at` sits at
+                                    // `lhs.len() + 1 + op_at` in the raw.
+                                    let (payload, source) = compound_syntax_error_report(
+                                        state,
+                                        token,
+                                        lhs.len() + 1 + op_at,
+                                        &op,
+                                    );
                                     state.current_cmd.insert_assignment(
                                         "__RUBASH_COMPOUND_SYNTAX_ERROR__".to_string(),
-                                        format!("unexpected token `{op}'"),
+                                        payload,
                                     );
                                     state.current_cmd.insert_assignment(
                                         "__RUBASH_PARSE_SOURCE__".to_string(),
-                                        token.raw.clone(),
+                                        source,
                                     );
                                 } else {
                                     var_value = format!(
@@ -1898,7 +1909,123 @@ fn ctrl_op_token_text(bytes: &[u8], i: usize, word_begin: usize) -> String {
         .to_string()
 }
 
-fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
+/// rubash#4284: the report payload and echoed source of a compound-
+/// assignment token error whose operator sits at byte `op_byte` of
+/// `token.raw`. GNU's token loop (parse.y:7140-7158) reads the operator
+/// through read_token on the operator's OWN physical line, so yyerror's
+/// report_syntax_error names `line_number` at the operator
+/// (parse.y:6861) and print_offending_line echoes that one physical
+/// input line verbatim (parse.y:6814-6826, shell_input_line) — not the
+/// assignment's first line, and not the whole multi-line list (a quote
+/// or a newline inside the list carries the operator onto a later
+/// line: `f=('a'"b"'c)<NL>printf '<%s>' ...` names line 2 and echoes the
+/// `printf` line). The payload is `message SEP line`
+/// (PARSE_ERROR_FIELD_SEP, the parse-error payload convention); the
+/// source is the physical line sliced from the parse's original text,
+/// or, without one, that line's share of the token raw.
+fn compound_syntax_error_report(
+    state: &ParseState,
+    token: &Token,
+    op_byte: usize,
+    op: &str,
+) -> (String, String) {
+    let raw = token.raw.as_str();
+    let error_line = compound_operator_physical_line(state, token, op_byte);
+    let source = state
+        .diagnostic_text
+        .as_deref()
+        .and_then(|text| {
+            error_line
+                .checked_sub(state.source_line_offset)
+                .and_then(|line_in_text| {
+                    super::parse_loop::source_line_by_number(text, line_in_text)
+                })
+        })
+        .unwrap_or_else(|| {
+            let start = raw[..op_byte].rfind('\n').map_or(0, |at| at + 1);
+            let end = raw[op_byte..]
+                .find('\n')
+                .map_or(raw.len(), |at| op_byte + at);
+            raw[start..end].to_string()
+        });
+    (
+        format!(
+            "unexpected token `{op}'{}{error_line}",
+            crate::executor::markers::PARSE_ERROR_FIELD_SEP
+        ),
+        source,
+    )
+}
+
+/// rubash#4284: the PHYSICAL line holding byte `op_byte` of `token.raw`.
+/// GNU's shell_getc bumps line_number for every physical line it reads,
+/// elided `\<newline>` continuations included (parse.y:2504/2846), but the
+/// lexer drops those joins from the token text — only the token's start
+/// and end lines (`position`, `end_position`, rubash#3028) still count
+/// them. When the raw's own newlines already account for every line the
+/// token spans, the prefix count is exact. Otherwise the elided joins are
+/// located by walking the raw against the parse's physical source text in
+/// lockstep from the token's start line: a source `\<newline>` the raw
+/// does not carry is a crossed line. A walk that cannot match (an
+/// alias-expanded token, no source text) keeps the prefix count.
+fn compound_operator_physical_line(state: &ParseState, token: &Token, op_byte: usize) -> usize {
+    let raw = token.raw.as_bytes();
+    let counted = token.position + token.raw[..op_byte].matches('\n').count();
+    if token.position + token.raw.matches('\n').count() >= token.end_position {
+        return counted;
+    }
+    let Some(text) = state.diagnostic_text.as_deref() else {
+        return counted;
+    };
+    let Some(first_line) = token.position.checked_sub(state.source_line_offset) else {
+        return counted;
+    };
+    let line_start = if first_line <= 1 {
+        0
+    } else {
+        match text.match_indices('\n').nth(first_line - 2) {
+            Some((at, _)) => at + 1,
+            None => return counted,
+        }
+    };
+    let line_end = text[line_start..]
+        .find('\n')
+        .map_or(text.len(), |at| line_start + at);
+    let source = text.as_bytes();
+    let walk = |start: usize| -> Option<usize> {
+        let (mut at, mut matched, mut crossed) = (start, 0usize, 0usize);
+        while matched < op_byte {
+            if source.get(at) == raw.get(matched) {
+                if raw[matched] == b'\n' {
+                    crossed += 1;
+                }
+                at += 1;
+                matched += 1;
+            } else if source.get(at) == Some(&b'\\') && source.get(at + 1) == Some(&b'\n') {
+                at += 2;
+                crossed += 1;
+            } else {
+                return None;
+            }
+        }
+        // Joins directly before the operator are crossed too.
+        while source.get(at) == Some(&b'\\') && source.get(at + 1) == Some(&b'\n') {
+            at += 2;
+            crossed += 1;
+        }
+        (source.get(at) == raw.get(op_byte)).then_some(crossed)
+    };
+    (line_start..line_end)
+        .filter(|&start| source.get(start) == raw.first())
+        .find_map(walk)
+        .map_or(counted, |crossed| token.position + crossed)
+}
+
+/// The first unquoted operator token of a compound-assignment value (see
+/// the doc above `ctrl_op_token_text`), with the byte index in `value`
+/// where the operator was read (the reported token text may be an
+/// IO_NUMBER digit run starting earlier on the same line).
+fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<(String, usize)> {
     let bytes = value.as_bytes();
     let mut i = 0;
     if i < bytes.len() && bytes[i] == b'(' {
@@ -2023,7 +2150,7 @@ fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
                 continue;
             }
             b'&' | b'|' | b';' | b'<' | b'>' if !in_single && !in_double => {
-                return Some(ctrl_op_token_text(bytes, i, word_begin));
+                return Some((ctrl_op_token_text(bytes, i, word_begin), i));
             }
             // GNU parse.y:7104-7160 parse_compound_assignment's element
             // loop accepts only WORD and ASSIGNMENT_WORD tokens: a `('
@@ -2059,7 +2186,7 @@ fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
                     word_start = false;
                     continue;
                 }
-                return Some("(".to_string());
+                return Some(("(".to_string(), i));
             }
             _ => {}
         }

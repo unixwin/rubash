@@ -1484,6 +1484,66 @@ fn ansi_c_literal_raw_esc_word_initial_tagged_niubash_200() {
     assert_eq!(textual[2].value, raw[2].value);
 }
 
+/// rubash#4284: the unclosed-shape scan's line counter is GNU's physical
+/// line counter — shell_getc bumps line_number once per physical line
+/// read (parse.y:2504), so a newline inside single quotes, after a
+/// backslash (an elided `\<newline>` continuation) or escaped inside
+/// double quotes is a line like any other. A compound-assignment token
+/// error after a multi-line quote names the TOKEN's line (GNU 5.3.20:
+/// `f=('a'"b"'c)<NL>printf '<%s>' ...` reports line 2, not 1), and the
+/// second member is the line the failing unit began on — its earlier
+/// lines are part of the unit, never complete commands of their own.
+#[test]
+fn compassign_token_error_counts_quoted_and_escaped_newlines_issue4284() {
+    // (input, token line, token, unit line)
+    let cases: [(&str, usize, &str, usize); 7] = [
+        ("f=('a'\"b\"'c)\nprintf '<%s>\\n' \"${f[0]}\"\n", 2, "<", 1),
+        ("f=('a\nb\nc' > x 'd\necho e\n", 3, ">", 1),
+        ("echo ok\nf=('x\ny' | z 'w\n", 3, "|", 2),
+        ("f=(a \\\nb ; c 'q\n", 2, ";", 1),
+        ("f=(\"a\\\nb\" & 'q\n", 2, "&", 1),
+        ("v=(a\n(echo", 2, "(", 1),
+        // The list CLOSED; only a quote opened in the discarded rest of
+        // the line leaves the text unclosed (GNU 5.3.20 runs `echo two`).
+        ("echo one\nf=(a < b) 'x\necho two\n", 2, "<", 2),
+    ];
+    for (input, line, token, unit_line) in cases {
+        match unclosed_comsub_eof_shape(input, false) {
+            Some((
+                UnclosedComsubShape::CompassignTokenError {
+                    line: got_line,
+                    token: got_token,
+                    in_comsub,
+                },
+                got_unit_line,
+            )) => assert_eq!(
+                (got_line, got_token.as_str(), in_comsub, got_unit_line),
+                (line, token, false, unit_line),
+                "{input:?}"
+            ),
+            Some(_) => panic!("{input:?}: classified as another shape"),
+            None => panic!("{input:?}: not classified"),
+        }
+    }
+    // A closed list in COMPLETE input stays the real parser's (the
+    // script drivers' DISCARD voiding owns it).
+    assert!(unclosed_comsub_eof_shape("f=(a < b)\necho x\n", false).is_none());
+}
+
+/// rubash#4284: the dangling-redirect scan inside an unclosed comsub body
+/// shares the physical line counter — a single-quoted newline before the
+/// operator moves the reported line.
+#[test]
+fn comsub_dangling_redirect_counts_single_quoted_newlines_issue4284() {
+    match unclosed_comsub_eof_shape("echo $(echo 'a\nb' >\n", false) {
+        Some((UnclosedComsubShape::ComsubBodyTokenError { line, token }, _)) => {
+            assert_eq!((line, token.as_str()), (2, "newline"));
+        }
+        Some(_) => panic!("classified as another shape"),
+        None => panic!("not classified"),
+    }
+}
+
 #[test]
 fn quoted_literal_tilde_marker_still_emitted_niubash_200() {
     // The fix must not disturb the legitimate QUOTED_WORD_PREFIX producer:

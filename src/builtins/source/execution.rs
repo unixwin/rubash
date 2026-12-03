@@ -165,6 +165,10 @@ fn run_source_groups(
             let saved_extended_glob = crate::lexer::parse_extended_glob();
             crate::lexer::set_parse_extended_glob(gather_info.entry_extended_glob);
             let status = executor.with_xtrace_indirection(|executor| {
+                // rubash#4284: this loop re-gathers the lines after a
+                // compound-assignment DISCARD itself (see the rewind
+                // below), so the run hands the DISCARD line back.
+                executor.compound_discard_defer_tail.set(true);
                 crate::script_driver::run_source_with_line_offset_marked(
                     executor,
                     &exec_text,
@@ -179,6 +183,16 @@ fn run_source_groups(
                     &expansion_newlines,
                 )
             });
+            executor.compound_discard_defer_tail.set(false);
+            // rubash#4284: the incomplete group ran to EOF only because a
+            // quote opened in the DISCARD's dropped remainder; the file's
+            // reader resumes on the line after the report (raw_lines[L] is
+            // file line L+1).
+            if let Some(line) = executor.compound_discard_deferred.take() {
+                if line >= start_line && line < index {
+                    index = line;
+                }
+            }
             crate::lexer::set_parse_extended_glob(saved_extended_glob);
             executor.leave_discard_boundary_list(saved_list_boundary);
             executor.absorb_failglob_discard();
@@ -363,7 +377,16 @@ fn run_source_groups(
         // rubash#1138: a gathered group is one GNU reader unit — a
         // syntax error anywhere in it voids the whole group
         // (evalstring.c parse_and_execute parses before executing).
-        crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        // rubash#4284: a compound-assignment token error that is the
+        // group's first error voids it the same way but is a DISCARD:
+        // parse_and_execute's DISCARD arm (evalstring.c:423-445)
+        // `continue`s its read loop, so the file resumes on the line after
+        // the report (the rewind below).
+        let compound_discard_line =
+            crate::script_driver::apply_compound_assignment_discard_voiding(&mut ast);
+        if compound_discard_line.is_none() {
+            crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        }
         // The group's words are final: executor-level alias expansion would
         // expand them a second time (run_history_group precedent). Save the
         // marker so a nested `.` inside an already-streamed context restores
@@ -404,7 +427,20 @@ fn run_source_groups(
         ran_any = true;
         let parse_error = executor.take_parse_error();
         match group_result {
-            Ok(()) if !parse_error => {}
+            Ok(()) if !parse_error => {
+                // rubash#4284: after a compound-assignment DISCARD the
+                // reader resumes with the physical line after the report
+                // (reset_parser dropped the rest of it, parse.y:3515-3521)
+                // — when the group was gathered past that line (an
+                // enclosing compound's later lines), those lines are read
+                // again as fresh input. Token lines are file lines here
+                // (shifted by line_offset), and raw_lines[L] is line L+1.
+                if let Some(line) = compound_discard_line {
+                    if line >= start_line && line < index {
+                        index = line;
+                    }
+                }
+            }
             Ok(()) => {
                 // DE-06 (design 9.3; PLAN row 12): the parse
                 // error aborts this sourced file — a selected

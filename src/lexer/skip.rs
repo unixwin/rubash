@@ -3749,7 +3749,11 @@ fn is_pure_identifier(word: &str) -> bool {
 /// 2026-09-28 snaprec lane). The second tuple member returned by
 /// [`unclosed_comsub_eof_shape`] is the string-relative line at which the
 /// parse stopped — complete commands on earlier lines already ran
-/// (evalstring.c:359-451 parses and executes command by command).
+/// (evalstring.c:359-451 parses and executes command by command). For
+/// [`UnclosedComsubShape::CompassignTokenError`] that is the line the
+/// failing unit BEGAN on (its outermost open construct): a multi-line
+/// list's earlier lines belong to the unit GNU's DISCARD abandons
+/// (rubash#4284), while the variant's own `line` names the token.
 pub enum UnclosedComsubShape {
     /// `$( ...body... (` — a yacc token error inside a comsub body (the `(`
     /// follows body text; the grammar shifts it as a possible function
@@ -3933,15 +3937,23 @@ fn comsub_body_dangling_redirect(
     let mut token_boundary = true;
     while index < chars.len() {
         let ch = chars[index];
+        // rubash#4284: physical line counter — every consumed newline is a
+        // line GNU's shell_getc read (parse.y:2504), escaped and
+        // single-quoted ones included (see unclosed_comsub_eof_shape).
         if escaped {
             escaped = false;
             token_boundary = false;
+            if ch == '\n' {
+                line += 1;
+            }
             index += 1;
             continue;
         }
         if single {
             if ch == '\'' {
                 single = false;
+            } else if ch == '\n' {
+                line += 1;
             }
             index += 1;
             continue;
@@ -4068,21 +4080,38 @@ pub fn unclosed_comsub_eof_shape(
     // therefore held and surfaced at EOF (or yielded to by a bare `(`
     // in the same frame), keyed by the frame's opener index so a
     // closed frame's record can never fire for a later list.
-    let mut compassign_token_error: Option<(usize, usize, String, bool)> = None;
+    // rubash#4284: the fifth member is the line the failing unit began
+    // on — the outermost open frame's line when the token was read.
+    let mut compassign_token_error: Option<(usize, usize, String, bool, usize)> = None;
     while index < chars.len() {
         let ch = chars[index];
+        // rubash#4284: `line` is GNU's physical line counter — shell_getc
+        // bumps line_number once per physical line READ (parse.y:2504),
+        // whatever quoting state the newline is consumed in. An escaped
+        // newline (a `\<newline>' continuation, elided by shell_getc but
+        // still counted) and a newline inside single quotes are physical
+        // lines like any other; skipping them stamped a token error that
+        // follows a multi-line quote with the quote's OPENING line
+        // (`f=('a'"b"'c)<NL>printf '<%s>' ...' reported and echoed line 1
+        // where GNU names line 2). The sibling scan
+        // unclosed_funsub_body_start counts both already.
         if escaped {
             escaped = false;
             // A backslash-quoted character is word text (read_token_word:
             // `\;#' keeps `#' mid-word), so it never ends a token.
             token_boundary = false;
             prev_escaped = true;
+            if ch == '\n' {
+                line += 1;
+            }
             index += 1;
             continue;
         }
         if single {
             if ch == '\'' {
                 single = false;
+            } else if ch == '\n' {
+                line += 1;
             }
             prev_escaped = false;
             index += 1;
@@ -4112,7 +4141,15 @@ pub fn unclosed_comsub_eof_shape(
                 index += 1;
                 while index < chars.len() {
                     match chars[index] {
-                        '\\' => index += 1,
+                        '\\' => {
+                            // The escaped byte is skipped whole; a
+                            // `\<newline>' is still a physical line
+                            // (rubash#4284, see the loop head).
+                            if chars.get(index + 1) == Some(&'\n') {
+                                line += 1;
+                            }
+                            index += 1;
+                        }
                         '`' => break,
                         '\n' => line += 1,
                         _ => {}
@@ -4147,7 +4184,14 @@ pub fn unclosed_comsub_eof_shape(
                 index += 1;
                 while index < chars.len() {
                     match chars[index] {
-                        '\\' => index += 1,
+                        '\\' => {
+                            // rubash#4284: a skipped `\<newline>' still
+                            // advances the physical line counter.
+                            if chars.get(index + 1) == Some(&'\n') {
+                                line += 1;
+                            }
+                            index += 1;
+                        }
                         '`' => break,
                         '\n' => line += 1,
                         _ => {}
@@ -4186,7 +4230,13 @@ pub fn unclosed_comsub_eof_shape(
                     // token — read_token returns it before this `(` —
                     // so it, not the paren, owns the report
                     // (`v=(a; (echo` names `;').
-                    if let Some((_, token_line, token, in_comsub)) =
+                    // rubash#4284: the second member is where the FAILING
+                    // UNIT began — the outermost still-open construct's
+                    // line — not the token's line: a multi-line list's
+                    // earlier lines are part of the unit GNU's DISCARD
+                    // abandons, never complete commands of their own.
+                    let unit_line = stack.first().map_or(line, |&(_, open_line, _)| open_line);
+                    if let Some((_, token_line, token, in_comsub, _)) =
                         compassign_token_error.as_ref().filter(|(frame_idx, ..)| {
                             stack.last().is_some_and(|&(idx, _, _)| idx == *frame_idx)
                         })
@@ -4197,7 +4247,7 @@ pub fn unclosed_comsub_eof_shape(
                                 token: token.clone(),
                                 in_comsub: *in_comsub,
                             },
-                            *token_line,
+                            unit_line,
                         ));
                     }
                     return Some((
@@ -4206,7 +4256,7 @@ pub fn unclosed_comsub_eof_shape(
                             token: "(".to_string(),
                             in_comsub: compassign_matching_suffix(&chars, &stack),
                         },
-                        line,
+                        unit_line,
                     ));
                 }
                 let kind = match top {
@@ -4301,11 +4351,14 @@ pub fn unclosed_comsub_eof_shape(
                             _ => None,
                         };
                         if let Some(token) = token {
+                            let unit_line =
+                                stack.first().map_or(line, |&(_, open_line, _)| open_line);
                             compassign_token_error = Some((
                                 frame_idx,
                                 line,
                                 token,
                                 compassign_matching_suffix(&chars, &stack),
+                                unit_line,
                             ));
                         }
                     }
@@ -4362,18 +4415,32 @@ pub fn unclosed_comsub_eof_shape(
     // on the token before EOF is ever classified, so this precedes
     // every EOF verdict below, including the compound-assignment
     // deferral.
-    if let Some((frame_idx, token_line, token, in_comsub)) = &compassign_token_error {
-        if stack
+    if let Some((frame_idx, token_line, token, in_comsub, unit_line)) = &compassign_token_error {
+        let frame_open = stack
             .iter()
-            .any(|&(idx, _, kind)| idx == *frame_idx && kind == OpenerKind::Compassign)
-        {
+            .any(|&(idx, _, kind)| idx == *frame_idx && kind == OpenerKind::Compassign);
+        // rubash#4284: a list that CLOSED still owns the report when the
+        // input runs unclosed only through constructs that opened AFTER
+        // it (`f=(a < b) 'x<NL>echo two`): GNU's token loop failed on the
+        // token before reading any of them, reset_parser
+        // (parse.y:3515-3521) discarded the rest of that physical line,
+        // and constructs on later lines are fresh input after the
+        // DISCARD (parse.y:7174-7179) — so the text-level EOF they show
+        // is never the first error event (GNU 5.3.20 runs `echo two`).
+        // A construct still open from BEFORE the list keeps its own
+        // verdict, and a complete input (no open quote, no open frame)
+        // stays the real parser's.
+        let closed_but_first = !frame_open
+            && (single || double || !stack.is_empty())
+            && stack.iter().all(|&(idx, _, _)| idx > *frame_idx);
+        if frame_open || closed_but_first {
             return Some((
                 UnclosedComsubShape::CompassignTokenError {
                     line: *token_line,
                     token: token.clone(),
                     in_comsub: *in_comsub,
                 },
-                *token_line,
+                *unit_line,
             ));
         }
     }

@@ -28,6 +28,9 @@ mod issue4276_dollar_star_at_carrier_residuals;
 #[path = "issues_4200_4299/issue4279_wait_signal_notice_single_space.rs"]
 pub mod issue4279_wait_signal_notice_single_space;
 
+#[path = "issues_4200_4299/issue4284_compassign_discard_recovery.rs"]
+mod issue4284_compassign_discard_recovery;
+
 #[path = "issues_4200_4299/issue4285_if_body_stray_close_paren.rs"]
 pub mod issue4285_if_body_stray_close_paren;
 

@@ -1818,6 +1818,26 @@ pub struct Executor {
     /// so nested source/eval/diagnostic-prefix runs inside a unit's
     /// execution never consume the root transport.
     pub(crate) source_run_active: Cell<bool>,
+    /// rubash#4284: the GLOBAL line a compound-assignment token error's
+    /// DISCARD (parse.y:7174-7179) abandoned its reader unit through —
+    /// the line yyerror reported. reset_parser (parse.y:3515-3521) drops
+    /// the rest of that physical line and the reader resumes on the next
+    /// one as fresh input. Set by script_driver's run_source_impl_inner_body
+    /// as its last act and taken by its only caller, run_source_impl_inner,
+    /// which runs that tail; nested units take their own value before the
+    /// enclosing unit can set one, so it never outlives one return.
+    pub(crate) compound_discard_resume: Cell<Option<usize>>,
+    /// rubash#4284: one-shot request from a GROUPED reader (the script
+    /// group reader, the `source` group loop) armed right before it hands
+    /// a gathered group to run_source_impl: the reader re-gathers the
+    /// lines after a DISCARD itself (per-line alias expansion and parse
+    /// gates), so run_source_impl_inner takes this at entry and hands the
+    /// DISCARD line back in `compound_discard_deferred` instead of running
+    /// the tail. Taken at entry, so units nested in the group never see it.
+    pub(crate) compound_discard_defer_tail: Cell<bool>,
+    /// rubash#4284: the DISCARD line handed back to a deferring grouped
+    /// reader (see `compound_discard_defer_tail`).
+    pub(crate) compound_discard_deferred: Cell<Option<usize>>,
     /// rubash#1497: monotonic source for exec_replace_dispatch_stamp.
     pub(crate) exec_replace_stamp_counter: Cell<u64>,
     /// rubash#1497: one-shot pass letting an and_or_list's last element

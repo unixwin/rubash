@@ -328,6 +328,46 @@ fn test_parse_arithmetic_for_command() {
     assert_eq!(for_command.body[0].words, ["echo", "$i"]);
 }
 
+/// rubash#4284: parse_compound_assignment's token loop (parse.y:7140-7158)
+/// reads the offending operator on its OWN physical line, so yyerror
+/// reports that line (parse.y:6861) and print_offending_line echoes that
+/// one physical input line (parse.y:6814-6826) — not the assignment's
+/// first line and not the whole multi-line list. The producer stamps the
+/// line into the payload (`message SEP line`) and slices the verbatim
+/// line, trailing same-line text included, from the source text.
+#[test]
+fn compound_assignment_token_error_stamps_operator_line_issue4284() {
+    let source = "echo a\ng=(one\ntwo ; four) ; echo same-line\n";
+    let ast = parse_with_options(
+        &tokenize(source),
+        ParseLoopOptions {
+            source_text: Some(source.into()),
+            ..ParseLoopOptions::default()
+        },
+    );
+    let node = ast
+        .commands
+        .iter()
+        .find(|command| command.has_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__"))
+        .expect("compound-assignment error node");
+    assert_eq!(
+        node.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
+            .map(String::as_str),
+        Some(
+            format!(
+                "unexpected token `;'{}3",
+                crate::executor::markers::PARSE_ERROR_FIELD_SEP
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        node.get_assignment("__RUBASH_PARSE_SOURCE__")
+            .map(String::as_str),
+        Some("two ; four) ; echo same-line")
+    );
+}
+
 #[test]
 fn test_parse_compact_arithmetic_for_empty_test() {
     let tokens = tokenize("for ((i=0;;i++)); do echo $i; done");

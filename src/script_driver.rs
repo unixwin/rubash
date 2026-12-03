@@ -850,6 +850,10 @@ fn run_script_grouped_at_line_offset(
         if executor.invocation_interactive() {
             executor.observe_jobs_at_reader_boundary();
         }
+        // rubash#4284: this reader re-gathers the lines after a
+        // compound-assignment DISCARD itself (below), so the group's run
+        // hands the DISCARD line back instead of running them as one unit.
+        executor.compound_discard_defer_tail.set(true);
         let status = run_history_group(
             executor,
             &session,
@@ -861,6 +865,24 @@ fn run_script_grouped_at_line_offset(
             Some(gather_info.entry_extended_glob),
             pending.ends_with('\n'),
         );
+        executor.compound_discard_defer_tail.set(false);
+        // rubash#4284: GNU's reader resumes on the physical line after the
+        // DISCARD (reset_parser dropped the rest of it, parse.y:3515-3521;
+        // DISCARD, parse.y:7174-7179). The gather may have read past that
+        // line — a quote opened in the discarded remainder ran the group to
+        // EOF, or an enclosing compound's later lines — and those lines are
+        // fresh input: rewind the line index to them. The reported line is
+        // global (contents line + line_offset); raw_lines[L - line_offset]
+        // is the line after it.
+        if let Some(next_index) = executor
+            .compound_discard_deferred
+            .take()
+            .and_then(|line| line.checked_sub(line_offset))
+        {
+            if next_index >= start_line && next_index < index {
+                index = next_index;
+            }
+        }
         if executor.evalerror_failglob_pending.get() {
             failglob_discard_until = Some(group_last_line);
         }
@@ -4644,6 +4666,20 @@ fn command_tree_walk_nested<'a>(
 /// syntax error without executing the broken reader unit around it
 /// (rubash#1138).
 pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNode> {
+    first_marked_node(command, &|node: &CommandNode| {
+        node.assignments
+            .iter()
+            .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
+    })
+}
+
+/// First node in `command`'s tree that `marked` accepts, in the descent
+/// order of [`first_parse_error_node`] (nested bodies before the node's
+/// own markers).
+fn first_marked_node(
+    command: &CommandNode,
+    marked: &dyn Fn(&CommandNode) -> bool,
+) -> Option<CommandNode> {
     // The parser propagates a body's error marker up onto the compound
     // carrier, but executing the carrier would run its valid body
     // commands before the walker reaches the marked node — the report
@@ -4694,43 +4730,121 @@ pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNod
     }
     for body in bodies {
         for nested in body {
-            if let Some(found) = first_parse_error_node(nested) {
+            if let Some(found) = first_marked_node(nested, marked) {
                 return Some(found);
             }
         }
     }
     if let Some(time) = &command.time_command {
-        if let Some(found) = first_parse_error_node(&time.command) {
+        if let Some(found) = first_marked_node(&time.command, marked) {
             return Some(found);
         }
     }
     if let Some(background) = &command.background_command {
-        if let Some(found) = first_parse_error_node(&background.command) {
+        if let Some(found) = first_marked_node(&background.command, marked) {
             return Some(found);
         }
     }
     if let Some(inverted) = &command.inverted_command {
-        if let Some(found) = first_parse_error_node(&inverted.command) {
+        if let Some(found) = first_marked_node(&inverted.command, marked) {
             return Some(found);
         }
     }
     if let Some(coproc) = &command.coproc_command {
         if let Some(body) = &coproc.body {
             for nested in body {
-                if let Some(found) = first_parse_error_node(nested) {
+                if let Some(found) = first_marked_node(nested, marked) {
                     return Some(found);
                 }
             }
         }
     }
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
-    {
+    if marked(command) {
         return Some(command.clone());
     }
     None
+}
+
+/// True when this command (or any nested command) carries a compound-
+/// assignment token error (`__RUBASH_COMPOUND_SYNTAX_ERROR__`, the
+/// parse_compound_assignment yyerror class — parser/token_actions.rs).
+fn command_tree_has_compound_syntax_error(command: &CommandNode) -> bool {
+    command.has_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
+        || command_tree_walk_nested(command, command_tree_has_compound_syntax_error)
+}
+
+/// rubash#4284: GNU parse_compound_assignment's token error is a
+/// READ-time DISCARD, not an execution-time report. The token loop
+/// (parse.y:7140-7158) hands the first non-WORD token to yyerror, whose
+/// report_syntax_error names it at the token's own physical line and
+/// echoes that line (parse.y:6850-6869); reset_parser frees the rest of
+/// the line (parse.y:3515-3521); then set_exit_status (EXECUTION_FAILURE)
+/// and jump_to_top_level (DISCARD) (parse.y:7167-7179) abandon the WHOLE
+/// reader unit being parsed — every command already read into it never
+/// runs (`echo a; f=(a < b); echo c` prints nothing), and a function
+/// definition, `if` or `{ }` group carrying the list is never defined or
+/// executed — while the reader resumes on the NEXT physical line as
+/// fresh input (an enclosing compound's remaining lines then parse on
+/// their own: GNU 5.3.20 runs a stranded `echo in-if' and then rejects
+/// the orphaned `fi' as a syntax error).
+///
+/// Rubash's parser parks the error as a marker node inside the AST.
+/// When that marker is the unit's FIRST error event (a hard yacc error
+/// read earlier keeps apply_parse_error_unit_voiding's fatal shape),
+/// rewrite the command list exactly like that voiding — the commands of
+/// earlier units plus the marked node itself, whose execution reports
+/// the diagnostic with status 1 (command_parse_diagnostics) — and return
+/// the report line: the caller's reader resumes after it. A legacy
+/// payload without the line field leaves the list untouched (None).
+pub(crate) fn apply_compound_assignment_discard_voiding(
+    ast: &mut crate::parser::Ast,
+) -> Option<usize> {
+    let err_pos = ast.commands.iter().position(|command| {
+        command_tree_has_parse_error(command) || command_tree_has_compound_syntax_error(command)
+    })?;
+    let error_node = first_marked_node(&ast.commands[err_pos], &|node: &CommandNode| {
+        node.assignments.iter().any(|(name, _)| {
+            name.starts_with("__RUBASH_PARSE_ERROR") || name == "__RUBASH_COMPOUND_SYNTAX_ERROR__"
+        })
+    })?;
+    let discard_line = error_node
+        .get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")?
+        .split(crate::executor::markers::PARSE_ERROR_FIELD_SEP)
+        .nth(1)?
+        .parse::<usize>()
+        .ok()?;
+    // Same unit cut as apply_parse_error_unit_voiding: commands starting
+    // on the unit's first line or later belong to the abandoned unit.
+    let unit_line = ast.commands[err_pos].line.or(error_node.line)?;
+    let cut = ast.commands[..err_pos]
+        .iter()
+        .position(|command| command.line.is_some_and(|line| line >= unit_line))
+        .unwrap_or(err_pos);
+    ast.commands.truncate(cut);
+    ast.commands.push(error_node);
+    Some(discard_line)
+}
+
+/// rubash#4284: how many of `noncounting_newlines` (alias-expansion line
+/// separators that do not advance GNU's line counter, rubash#3605) end a
+/// physical line BEFORE physical line `line` (1-based, every newline
+/// counted) of `input`.
+fn noncounting_newlines_before_line(
+    input: &str,
+    line: usize,
+    noncounting_newlines: &[usize],
+) -> usize {
+    if noncounting_newlines.is_empty() || line <= 1 {
+        return 0;
+    }
+    let line_start = input
+        .match_indices('\n')
+        .nth(line - 2)
+        .map_or(input.len(), |(at, _)| at + 1);
+    noncounting_newlines
+        .iter()
+        .filter(|&&at| at < line_start)
+        .count()
 }
 
 /// rubash#1138: GNU read_command parses one complete command — a
@@ -5049,27 +5163,147 @@ fn run_source_impl_inner(
     root_span_outermost: bool,
     noncounting_newlines: &[usize],
 ) -> i32 {
-    let saved_unit_source = executor
-        .shell_state
-        .reader_unit_source
-        .replace(Some((std::rc::Rc::from(input), line_offset)));
-    let result = run_source_impl_inner_body(
-        executor,
-        input,
-        interactive,
-        line_offset,
-        redirect_cmd,
-        diagnostic_text,
-        pre_lexed,
-        suppress_unclosed_diagnostic,
-        root_span_outermost,
-        noncounting_newlines,
-    );
-    executor
-        .shell_state
-        .reader_unit_source
-        .replace(saved_unit_source);
-    result
+    // rubash#4284: the reader loop over this input. A compound-assignment
+    // token error abandons its reader unit through the reported line
+    // (parse.y:7174-7179 DISCARD after reset_parser dropped the rest of
+    // that physical line, parse.y:3515-3521); GNU's reader_loop /
+    // parse_and_execute loop then reads the NEXT physical line as fresh
+    // input. The body records that line in compound_discard_resume as
+    // its last act; the remaining text runs here as the next reader unit
+    // (a loop, not recursion: a script may DISCARD on many lines).
+    let mut input = input;
+    let mut line_offset = line_offset;
+    let mut diagnostic_text = diagnostic_text;
+    let mut pre_lexed = pre_lexed;
+    let mut noncounting: std::borrow::Cow<'_, [usize]> =
+        std::borrow::Cow::Borrowed(noncounting_newlines);
+    // rubash#1497: a -c string's final-unit arming belongs to the unit's
+    // LAST command, which now sits in the resumed tail — re-arm it there.
+    let final_unit_pending = executor.command_string_final_pending.get();
+    // A grouped reader that re-gathers the tail itself asked for the
+    // DISCARD line back (see Executor::compound_discard_defer_tail);
+    // taken here at entry, so units nested in this one never see it.
+    let defer_tail = executor.compound_discard_defer_tail.take();
+    loop {
+        let saved_unit_source = executor
+            .shell_state
+            .reader_unit_source
+            .replace(Some((std::rc::Rc::from(input), line_offset)));
+        let status = run_source_impl_inner_body(
+            executor,
+            input,
+            interactive,
+            line_offset,
+            redirect_cmd,
+            diagnostic_text,
+            pre_lexed.take(),
+            suppress_unclosed_diagnostic,
+            root_span_outermost,
+            &noncounting,
+        );
+        executor
+            .shell_state
+            .reader_unit_source
+            .replace(saved_unit_source);
+        let Some(discard_line) = executor.compound_discard_resume.take() else {
+            return status;
+        };
+        if defer_tail {
+            executor.compound_discard_deferred.set(Some(discard_line));
+            return status;
+        }
+        let Some(tail) = discard_resume_tail(
+            input,
+            discard_line,
+            line_offset,
+            diagnostic_text,
+            &noncounting,
+        ) else {
+            return status;
+        };
+        input = tail.input;
+        line_offset = tail.line_offset;
+        diagnostic_text = tail.diagnostic_text;
+        noncounting = std::borrow::Cow::Owned(tail.noncounting_newlines);
+        executor
+            .command_string_final_pending
+            .set(final_unit_pending);
+    }
+}
+
+/// rubash#4284: where a reader resumes after a compound-assignment
+/// DISCARD reported at GLOBAL line `line` of a unit whose first line is
+/// global line `line_offset + 1`.
+struct DiscardTail<'a> {
+    /// The text after the reported physical line.
+    input: &'a str,
+    /// The tail's own line offset: its first line is global `line + 1`.
+    line_offset: usize,
+    /// The matching slice of the unit's pre-alias diagnostic text.
+    diagnostic_text: Option<&'a str>,
+    /// The unit's alias-expansion newline marks rebased onto the tail.
+    noncounting_newlines: Vec<usize>,
+}
+
+/// The [`DiscardTail`] after GLOBAL line `line`: reset_parser
+/// (parse.y:3515-3521, "resynchronize to the next newline") freed the
+/// rest of that physical line, so reading resumes after its newline.
+/// Alias-expansion newlines (`noncounting_newlines`, rubash#3605) do not
+/// advance GNU's line counter, so they never end the reported line.
+/// None when the unit ends on that line or only blanks follow — the
+/// DISCARD status (1) then stands as the unit's status.
+fn discard_resume_tail<'a>(
+    input: &'a str,
+    line: usize,
+    line_offset: usize,
+    diagnostic_text: Option<&'a str>,
+    noncounting_newlines: &[usize],
+) -> Option<DiscardTail<'a>> {
+    let line_in_unit = line.checked_sub(line_offset).filter(|line| *line > 0)?;
+    let tail_start = input
+        .match_indices('\n')
+        .map(|(at, _)| at)
+        .filter(|at| noncounting_newlines.binary_search(at).is_err())
+        .nth(line_in_unit - 1)?
+        + 1;
+    let tail = &input[tail_start..];
+    if tail.trim().is_empty() {
+        return None;
+    }
+    // The pre-alias text has the same COUNTING lines (group splices
+    // preserve line structure — ParseLoopOptions::diagnostic_text).
+    let diagnostic_tail = diagnostic_text.and_then(|text| {
+        text.match_indices('\n')
+            .nth(line_in_unit - 1)
+            .map(|(at, _)| &text[at + 1..])
+    });
+    Some(DiscardTail {
+        input: tail,
+        line_offset: line,
+        diagnostic_text: diagnostic_tail,
+        noncounting_newlines: noncounting_newlines
+            .iter()
+            .filter(|&&at| at >= tail_start)
+            .map(|at| at - tail_start)
+            .collect(),
+    })
+}
+
+/// rubash#4284: the text after physical line `line` (1-based, every
+/// newline counted) of a parse_and_execute string whose compound-
+/// assignment token error was reported on that line — the input GNU's
+/// evalstring.c:423-445 DISCARD arm `continue`s its read loop with.
+/// None when no command text follows (blank or comment-only lines leave
+/// the DISCARD's EXECUTION_FAILURE as the string's last_result).
+pub(crate) fn compound_discard_text_tail(text: &str, line: usize) -> Option<&str> {
+    let tail_start = text.match_indices('\n').nth(line.checked_sub(1)?)?.0 + 1;
+    let tail = &text[tail_start..];
+    tail.lines()
+        .any(|candidate| {
+            let trimmed = candidate.trim();
+            !trimmed.is_empty() && !trimmed.starts_with('#')
+        })
+        .then_some(tail)
 }
 
 fn run_source_impl_inner_body(
@@ -5423,7 +5657,28 @@ fn run_source_impl_inner_body(
         // into a phantom second diagnostic (#551 C5 — GNU prints one
         // diagnostic, the innermost construct's, at the quote's line).
         let unclosed = crate::lexer::unclosed_input_close_char_posix(input, parse_posix);
-        let cut_line = unclosed.map(|unclosed| unclosed.outermost_line);
+        // rubash#4284: a compound-assignment token error is a READ-time
+        // event that ends GNU's unit where that unit BEGAN — when its
+        // list closed before a later construct left the text unclosed
+        // (`f=(a < b) 'x`), the outermost unclosed construct sits on the
+        // same or a later line, and cutting there would run the failing
+        // list's own line as "complete" prefix text (a second report).
+        let compassign_unit_line = match crate::lexer::unclosed_comsub_eof_shape(
+            input,
+            crate::lexer::parse_extended_glob(),
+        ) {
+            Some((crate::lexer::UnclosedComsubShape::CompassignTokenError { .. }, unit_line)) => {
+                Some(unit_line)
+            }
+            _ => None,
+        };
+        let cut_line = match (
+            unclosed.map(|unclosed| unclosed.outermost_line),
+            compassign_unit_line,
+        ) {
+            (Some(outermost), Some(unit)) => Some(outermost.min(unit)),
+            (outermost, _) => outermost,
+        };
         let source = input.trim_end_matches('\n');
         let prefix = match cut_line {
             Some(open) if open > 1 => source.lines().take(open - 1).collect::<Vec<_>>().join("\n"),
@@ -5458,6 +5713,12 @@ fn run_source_impl_inner_body(
                 diagnostic_text,
             );
         }
+        // rubash#4284: whether GNU's reader would still be reading after
+        // the prefix — a fatal parse error or an exit/errexit jump inside
+        // it ends the input there, so the compound-assignment DISCARD arm
+        // below must not resume past its line.
+        let reader_still_reading =
+            !executor.parse_error_pending() && !executor.exit_jump_pending.get();
         executor.mark_parse_error();
         // GNU parse.y names the close delimiter of the innermost unclosed
         // matched-pair construct ("unexpected EOF while looking for
@@ -5692,7 +5953,14 @@ fn run_source_impl_inner_body(
                     // offending line is NOT echoed then: parser_error
                     // exits before print_offending_line runs
                     // (parse.y:6863-6865).
-                    let report = line + line_offset;
+                    // rubash#4284: `line` is the shape scan's physical line
+                    // of the offending token (every newline counted, the
+                    // ones inside a multi-line quote included); report it
+                    // in the global counting space the token stamps use —
+                    // alias-expansion newlines before it do not advance
+                    // GNU's line counter (rubash#3605).
+                    let report = line + line_offset
+                        - noncounting_newlines_before_line(input, line, noncounting_newlines);
                     let prefix = executor.parser_error_prefix_for_line(report);
                     let suffix = if in_comsub {
                         " while looking for matching `)'"
@@ -5720,6 +5988,26 @@ fn run_source_impl_inner_body(
                         unclosed_report!("{prefix}`{offending}'");
                     }
                     executor.set_last_exit_code(1);
+                    // rubash#4284: this is a READ-time event inside the
+                    // unit, not an EOF verdict over the whole input. GNU
+                    // parse.y:7167-7179: after the report the status is
+                    // EXECUTION_FAILURE and a non-interactive posix shell
+                    // jumps FORCE_EOF (the reader stops — the latch set
+                    // above stays and ends the run with status 1); every
+                    // other shell jumps DISCARD: reset_parser
+                    // (parse.y:3515-3521) already dropped the rest of the
+                    // offending physical line, and the reader resumes on
+                    // the NEXT line as fresh input — the text-level
+                    // scanners' "unclosed to EOF" view (a quote opened in
+                    // the discarded remainder) is never read by GNU at all.
+                    // The resume is the reader loop's
+                    // (run_source_impl_inner); clear the abort latch so no
+                    // driver mistakes the DISCARD for a parse abort.
+                    let posix_now = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
+                    if reader_still_reading && !(posix_now && !executor.invocation_interactive()) {
+                        executor.take_parse_error();
+                        executor.compound_discard_resume.set(Some(report));
+                    }
                     return 1;
                 } else if close == '}'
                     && !report_open
@@ -5911,7 +6199,16 @@ fn run_source_impl_inner_body(
     // rubash#1138: a syntax error voids its whole reader unit — see
     // apply_parse_error_unit_voiding. Interactive readers keep their
     // own per-line error reporting.
-    if !interactive {
+    // rubash#4284: a compound-assignment token error that is the unit's
+    // FIRST error voids the unit the same way but is a DISCARD, not an
+    // abort: the reader resumes after its line (see
+    // apply_compound_assignment_discard_voiding and the resume below).
+    let compound_discard_line = if interactive {
+        None
+    } else {
+        apply_compound_assignment_discard_voiding(&mut ast)
+    };
+    if !interactive && compound_discard_line.is_none() {
         apply_parse_error_unit_voiding(&mut ast);
     }
 
@@ -5945,6 +6242,14 @@ fn run_source_impl_inner_body(
     executor.exec_replace_final_frame.set(final_unit);
     let exec_result = executor.execute_ast(&ast);
     executor.exec_replace_final_frame.set(saved_final_frame);
+    // rubash#4284: the voided unit ended in its compound-assignment
+    // DISCARD report (status 1); the reader loop resumes after the
+    // reported line. A unit that unwound instead (an earlier unit's
+    // `exit`/errexit, the posix FORCE_EOF arm, a fatal signal) stops
+    // reading, so only a clean walk arms the resume.
+    if let (Some(line), Ok(())) = (compound_discard_line, &exec_result) {
+        executor.compound_discard_resume.set(Some(line));
+    }
     match exec_result {
         Ok(()) => executor.last_exit_code(),
         // ExitCode/FatalFunctionError reached the list top: GNU unwound via

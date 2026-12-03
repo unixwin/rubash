@@ -68,10 +68,11 @@ pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) 
     /// on one node (see the fn-level note). Formats, all SEP-joined:
     /// EOF_COMPOUND `{name}{SEP}{name_line}{SEP}{eof_line}`;
     /// EOF_SUBSHELL `{paren_line}{SEP}{eof_line}`; NEAR
-    /// `{name}{SEP}{line}`; HD_WARN_n
+    /// `{name}{SEP}{line}`; COMPOUND_SYNTAX_ERROR `{message}{SEP}{line}`
+    /// (rubash#4284: the compound-assignment token's own line); HD_WARN_n
     /// `{delim}{SEP}{at_line}{SEP}{warn_line}`. The message-only
-    /// shapes (EOF_PAREN, COMPOUND_SYNTAX_ERROR, plain PARSE_ERROR)
-    /// carry no line numbers and need nothing.
+    /// shapes (EOF_PAREN, plain PARSE_ERROR) carry no line numbers and
+    /// need nothing.
     fn shift_parse_error_lines(node: &mut CommandNode, delta: i64) {
         for (name, value) in node.assignments.iter_mut() {
             if name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" {
@@ -80,7 +81,9 @@ pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) 
             } else if name == "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__" {
                 shift_error_field(value, 0, delta);
                 shift_error_field(value, 1, delta);
-            } else if name == "__RUBASH_PARSE_ERROR_NEAR__" {
+            } else if name == "__RUBASH_PARSE_ERROR_NEAR__"
+                || name == "__RUBASH_COMPOUND_SYNTAX_ERROR__"
+            {
                 shift_error_field(value, 1, delta);
             } else if name.starts_with("__RUBASH_PARSE_ERROR_HD_WARN_") && name.ends_with("__") {
                 shift_error_field(value, 1, delta);
@@ -1100,6 +1103,33 @@ impl Executor {
         source: String,
     ) -> Result<(), ExecuteError> {
         let source = eval_source_for_reparse(&source);
+        // GNU eval continues the caller's line numbering: eval-input line
+        // i sits at script line caller_line+i-1, and EOF inside the input
+        // reports at one past the last input line. Read once, before the
+        // string runs anything (a prefix run below updates the ambient
+        // line).
+        let caller_line: usize = self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_CURRENT_LINE")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(1);
+        self.execute_eval_string(cmd, &source, caller_line)
+    }
+
+    /// parse_and_execute's read of eval string `source` whose first line
+    /// sits at script line `caller_line` (evalstring.c:345-357). Split
+    /// out of execute_eval_execute_arm for rubash#4284: a compound-
+    /// assignment token error's DISCARD `continue`s the SAME read loop
+    /// (evalstring.c:423-445) on the string's remaining lines — fresh
+    /// input with its own caller line, subject to the same read-time
+    /// classification as any eval string.
+    fn execute_eval_string(
+        &mut self,
+        cmd: &CommandNode,
+        source: &str,
+        caller_line: usize,
+    ) -> Result<(), ExecuteError> {
         // GNU parse.y: EOF inside a matched-pair construct of the
         // eval string reports "unexpected EOF while looking for
         // matching `X'" naming the innermost close delimiter
@@ -1139,7 +1169,7 @@ impl Executor {
             //    per stream (parse.y:1908/1915), so it can never
             //    stop the outer script's reader by itself.
             if let Some((shape, open_line)) = crate::lexer::unclosed_comsub_eof_shape(
-                &source,
+                source,
                 // The classification must use the same live
                 // extglob value the unit's parse will use
                 // (the pin execute_eval_source applies):
@@ -1148,12 +1178,6 @@ impl Executor {
                 // while the gate is live (rubash#2876).
                 crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob"),
             ) {
-                let caller_line: usize = self
-                    .shell_state
-                    .env_vars
-                    .get("__RUBASH_CURRENT_LINE")
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(1);
                 // evalstring.c:359-451: complete commands before the
                 // failing construct's line already ran.
                 if open_line > 1 {
@@ -1322,7 +1346,7 @@ impl Executor {
                     // compound assignment — posix dies rc 1 with no
                     // `command' gate (GNU probe p24), otherwise the
                     // DISCARD arm contains it with status 1.
-                    crate::lexer::UnclosedComsubShape::CompassignTokenError { .. } => {
+                    crate::lexer::UnclosedComsubShape::CompassignTokenError { line, .. } => {
                         // error.c:324-327: a parser_error printed
                         // while errexit is live exits 2 before the
                         // FORCE_EOF/DISCARD decision.
@@ -1342,6 +1366,22 @@ impl Executor {
                             return Err(ExecuteError::ExitCode(1));
                         }
                         self.exit_code = 1;
+                        // rubash#4284: the DISCARD arm of
+                        // parse_and_execute (evalstring.c:423-445)
+                        // folds last_result to EXECUTION_FAILURE and
+                        // `continue`s its read loop. reset_parser
+                        // (parse.y:3515-3521) dropped the rest of the
+                        // offending physical line, so the string's
+                        // NEXT line is fresh input — the quote a
+                        // discarded remainder opened is never read
+                        // (`f=('a'"b"'c)<NL>printf '<%s>' ...<NL>echo
+                        // inner $?` runs `echo inner 1`). Nothing but
+                        // blanks/comments after it leaves the 1.
+                        if let Some(tail) =
+                            crate::script_driver::compound_discard_text_tail(source, line)
+                        {
+                            return self.execute_eval_string(cmd, tail, caller_line + line);
+                        }
                         return Ok(());
                     }
                     // Main-grammar parse errors: contained to the
@@ -1365,7 +1405,7 @@ impl Executor {
             }
             let eval_posix = self.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
             if let Some(unclosed) =
-                crate::lexer::unclosed_input_close_char_posix(&source, eval_posix)
+                crate::lexer::unclosed_input_close_char_posix(source, eval_posix)
             {
                 let (close, open_line, eof_line, report_open, array_list) = (
                     unclosed.close,
@@ -1379,12 +1419,6 @@ impl Executor {
                 // quote/arithmetic constructs report their open line,
                 // while `}'/`)' report the end-of-input line
                 // (parse.y:3912 start_lineno vs 6891 line_number).
-                let caller_line: usize = self
-                    .shell_state
-                    .env_vars
-                    .get("__RUBASH_CURRENT_LINE")
-                    .and_then(|value| value.parse().ok())
-                    .unwrap_or(1);
                 // GNU's eval reader executes the complete input lines
                 // before the line where the unclosed construct
                 // opened; that line itself is part of the failed
@@ -1472,16 +1506,7 @@ impl Executor {
         // alias expansion applies at command position
         // (parse.y alias_expand_token / push_string; comsub21.sub
         // `eval my_alias` inside a substitution body expands here).
-        let source = self.comsub_body_alias_splice(&source);
-        // GNU eval continues the caller's line numbering: eval-input
-        // line i sits at script line caller_line+i-1, and EOF inside
-        // the input reports at one past the last input line.
-        let caller_line: usize = self
-            .shell_state
-            .env_vars
-            .get("__RUBASH_CURRENT_LINE")
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(1);
+        let source = self.comsub_body_alias_splice(source);
         self.execute_eval_source(&source, caller_line, cmd)
     }
 
@@ -1562,6 +1587,7 @@ impl Executor {
             self.execute_eval_source_grouped(source, caller_line, cmd)
         } else {
             crate::script_driver::echo_verbose_input_lines(self, source);
+            // A one-line string has no line after a DISCARD to resume.
             self.execute_eval_source_inner(source, caller_line, cmd, true, true)
                 .0
         };
@@ -1592,19 +1618,28 @@ impl Executor {
                 crate::script_driver::read_next_source_group(executor, &raw_lines, &mut index)
             {
                 let group_caller_line = caller_line + start_line.saturating_sub(1);
-                let (res, had_commands, had_parse_error) = executor.execute_eval_source_inner(
-                    &pending,
-                    group_caller_line,
-                    cmd,
-                    false,
-                    false,
-                );
+                let (res, had_commands, had_parse_error, discard_resume) = executor
+                    .execute_eval_source_inner(&pending, group_caller_line, cmd, false, false);
                 if had_commands {
                     any_commands = true;
                 }
                 res?;
                 if had_parse_error {
                     break;
+                }
+                // rubash#4284: a compound-assignment DISCARD resumes the
+                // string's read loop on the physical line after the
+                // report (evalstring.c:423-445 `continue`); when this
+                // group was gathered past it, re-read those lines as
+                // fresh input. String line i sits at script line
+                // caller_line+i-1, so the next line's index is
+                // line+1-caller_line.
+                if let Some(next_index) =
+                    discard_resume.and_then(|line| (line + 1).checked_sub(caller_line))
+                {
+                    if next_index < index {
+                        index = next_index;
+                    }
                 }
             }
             if !any_commands {
@@ -1614,6 +1649,10 @@ impl Executor {
         })
     }
 
+    /// Returns (result, had_commands, had_parse_error, discard_resume):
+    /// the last member is the script line of a compound-assignment
+    /// DISCARD that voided this unit (rubash#4284) — a grouped caller
+    /// re-reads the string from the line after it.
     fn execute_eval_source_inner(
         &mut self,
         source: &str,
@@ -1621,7 +1660,7 @@ impl Executor {
         cmd: &CommandNode,
         wrap_redirects: bool,
         reset_empty_exit: bool,
-    ) -> (Result<(), ExecuteError>, bool, bool) {
+    ) -> (Result<(), ExecuteError>, bool, bool, Option<usize>) {
         // The extglob gate for this unit is pinned by the caller
         // (execute_eval_source) for the unit's whole duration, parse
         // AND execution (rubash#2876). GNU evalstring.c
@@ -1699,10 +1738,19 @@ impl Executor {
         // `?` would not compile here.
         if wrap_redirects {
             if let Err(err) = self.apply_command_output_redirects(cmd, &mut ast) {
-                return (Err(err), false, false);
+                return (Err(err), false, false, None);
             }
         }
-        crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        // rubash#4284: a compound-assignment token error that is the
+        // unit's first error voids it like a syntax error but is a
+        // DISCARD — parse_and_execute's DISCARD arm (evalstring.c:423-445)
+        // `continue`s the read loop, so the grouped caller resumes after
+        // the reported line (the fourth tuple member).
+        let compound_discard_line =
+            crate::script_driver::apply_compound_assignment_discard_voiding(&mut ast);
+        if compound_discard_line.is_none() {
+            crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        }
         // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
         // at EXECUTION_SUCCESS, so a string that parses to zero commands
         // (empty, blank, or comment-only) returns 0 instead of preserving $?
@@ -1852,6 +1900,7 @@ impl Executor {
                         Err(ExecuteError::ExpansionFailure(code)),
                         !no_commands,
                         false,
+                        None,
                     );
                 }
                 self.exit_code = code;
@@ -1920,7 +1969,7 @@ impl Executor {
                 // break, not an exit jump.
                 if parser_error_errexited {
                     if let Err(ExecuteError::ExitCode(code)) = other {
-                        return (Err(self.errexit_exit(code)), !no_commands, true);
+                        return (Err(self.errexit_exit(code)), !no_commands, true, None);
                     }
                 }
                 other
@@ -1931,10 +1980,14 @@ impl Executor {
         if eval_result.is_ok() && no_commands && reset_empty_exit {
             self.exit_code = 0;
         }
+        // rubash#4284: only a clean walk resumes after the DISCARD line
+        // (an unwind — the posix FORCE_EOF arm, an `exit` — stops it).
+        let resume_after = compound_discard_line.filter(|_| eval_result.is_ok());
         (
             eval_result,
             !no_commands,
             has_parse_error || parse_error_raised_during_eval,
+            resume_after,
         )
     }
 

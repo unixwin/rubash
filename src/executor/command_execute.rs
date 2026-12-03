@@ -1145,10 +1145,29 @@ impl Executor {
             }
         }
 
-        if let Some(message) = cmd.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__") {
-            let message = bash_style_unexpected_token_message(message);
-            eprintln!("{}syntax error near {message}", self.parser_error_prefix());
-            self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
+        if let Some(payload) = cmd.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__") {
+            // GNU parse.y:7148-7158 parse_compound_assignment: a token that
+            // is not a WORD inside the list goes to yyerror, whose
+            // report_syntax_error (parse.y:6850-6869) names it at
+            // `line_number` — the physical line the TOKEN was read on —
+            // and print_offending_line (parse.y:6814-6826) echoes that
+            // physical line. rubash#4284: the producer
+            // (parser/token_actions.rs) stamps that line into the payload
+            // (`message SEP line`) together with the verbatim physical line
+            // as __RUBASH_PARSE_SOURCE__; a payload without the field is a
+            // legacy producer and keeps the ambient line and raw source.
+            let mut fields = payload.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+            let message = bash_style_unexpected_token_message(fields.next().unwrap_or_default());
+            let error_line = fields.next().and_then(|value| value.parse::<usize>().ok());
+            let prefix = match error_line {
+                Some(line) => self.parser_error_prefix_for_line(line),
+                None => self.parser_error_prefix(),
+            };
+            self.write_diagnostic_fd2(format!("{prefix}syntax error near {message}\n").as_bytes());
+            self.record_run_diagnostic(
+                format!("syntax error near {message}"),
+                error_line.or(cmd.line),
+            );
             // GNU error.c:324-327: parser_error under live errexit prints
             // only the first line and exit_shell(2)s (rubash#306).
             if self.errexit_active_at_diagnostic() {
@@ -1157,14 +1176,30 @@ impl Executor {
             }
             if self.offending_line_echo_enabled() {
                 if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                    eprintln!(
-                        "{}`{}'",
-                        self.parser_error_prefix(),
+                    // The stamped producer stores the verbatim physical line
+                    // (print_offending_line echoes it as read, leading
+                    // whitespace included); only the legacy raw-token source
+                    // goes through the reconstruction display fixups.
+                    let shown = if error_line.is_some() {
+                        source.clone()
+                    } else {
                         parse_error_source_display(source)
-                    );
+                    };
+                    self.write_diagnostic_fd2(format!("{prefix}`{shown}'\n").as_bytes());
                 }
             }
+            // parse.y:7167-7169: set_exit_status (EXECUTION_FAILURE).
             self.exit_code = 1;
+            // parse.y:7172-7173: a non-interactive posix shell jumps
+            // FORCE_EOF — the reader stops reading and the shell exits
+            // with that status. Every other shell takes the DISCARD arm
+            // (parse.y:7174-7179): the unit is abandoned and the reader
+            // resumes on the next physical line (the script drivers' unit
+            // voiding owns that resume — see
+            // script_driver::apply_compound_assignment_discard_voiding).
+            if self.get_env("__RUBASH_POSIX_MODE") == Some("1") && !self.invocation_interactive() {
+                return Err(ExecuteError::ExitCode(1));
+            }
             return Ok(true);
         }
 
