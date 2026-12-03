@@ -76,16 +76,24 @@ mod issue2736_fastpath_hash_record_regressions;
 mod issue2737_compgen_user_tilde;
 #[path = "issues_2700_2799/issue2738_special_compspec_query.rs"]
 mod issue2738_special_compspec_query;
+#[path = "issues_2700_2799/issue2739_continuation_error_attribution_regressions.rs"]
+mod issue2739_continuation_error_attribution_regressions;
 #[path = "issues_2700_2799/issue2740_2743_2679_case_error_attribution_regressions.rs"]
 mod issue2740_2743_2679_case_error_attribution_regressions;
+#[path = "issues_2700_2799/issue2741_2742_if_loop_head_attribution_regressions.rs"]
+mod issue2741_2742_if_loop_head_attribution_regressions;
 #[path = "issues_2700_2799/issue2745_select_in_name_regressions.rs"]
 mod issue2745_select_in_name_regressions;
 #[path = "issues_2700_2799/issue2746_coproc_missing_command_regressions.rs"]
 mod issue2746_coproc_missing_command_regressions;
+#[path = "issues_2700_2799/issue2747_function_body_attribution_regressions.rs"]
+mod issue2747_function_body_attribution_regressions;
 #[path = "issues_2700_2799/issue2748_function_redirect_body_regressions.rs"]
 mod issue2748_function_redirect_body_regressions;
 #[path = "issues_2700_2799/issue2749_arith_for_attribution_regressions.rs"]
 mod issue2749_arith_for_attribution_regressions;
+#[path = "issues_2700_2799/issue2750_conditional_followon_attribution_regressions.rs"]
+mod issue2750_conditional_followon_attribution_regressions;
 #[path = "issues_2700_2799/issue2751_comsub_body_error_regressions.rs"]
 mod issue2751_comsub_body_error_regressions;
 #[path = "issues_2700_2799/issue2752_substring_length_lazy_evaluation.rs"]
@@ -114,6 +122,8 @@ mod issue2764_case_pattern_procsub;
 mod issue2765_heredoc_frame_pairing;
 #[path = "issues_2700_2799/issue2768_subshell_job_table_regressions.rs"]
 mod issue2768_subshell_job_table_regressions;
+#[path = "issues_2700_2799/issue2769_death_notice_line_stamp_regressions.rs"]
+mod issue2769_death_notice_line_stamp_regressions;
 #[path = "issues_2700_2799/issue2770_funcname_listing_view.rs"]
 mod issue2770_funcname_listing_view;
 #[path = "issues_2700_2799/issue2771_posix_function_tempenv_conversion.rs"]
@@ -128,6 +138,8 @@ mod issue2774_interactive_no_tty_job_control;
 mod issue2775_varredir_close_off_persistence;
 #[path = "issues_2700_2799/issue2776_compgen_fignore.rs"]
 mod issue2776_compgen_fignore;
+#[path = "issues_2700_2799/issue2777_stopped_job_state_regressions.rs"]
+mod issue2777_stopped_job_state_regressions;
 #[path = "issues_2700_2799/issue2779_pipeline_brace_group_staged_input.rs"]
 mod issue2779_pipeline_brace_group_staged_input;
 #[path = "issues_2700_2799/issue2780_eval_arith_for_eof_line.rs"]

@@ -76,6 +76,8 @@ mod issue3268_deleted_cwd_cd_redirect;
 mod issue3275_ghost_recreated_cwd;
 #[path = "issues_3200_3399/issue3276_simulated_tools_dead_cwd.rs"]
 mod issue3276_simulated_tools_dead_cwd;
+#[path = "issues_3200_3399/issue3284_engine_wait_termsig_regressions.rs"]
+mod issue3284_engine_wait_termsig_regressions;
 #[path = "issues_3200_3399/issue3286_deleted_cwd_fifo_redirect.rs"]
 mod issue3286_deleted_cwd_fifo_redirect;
 #[path = "issues_3200_3399/issue3286_deleted_cwd_fifo_redirect_regressions.rs"]
@@ -108,6 +110,8 @@ mod issue3307_repl_unclosed_case_comsub;
 mod issue3308_comsub_pipeline_stderr_redirects;
 #[path = "issues_3200_3399/issue3310_exec_shlvl_decrement_regressions.rs"]
 mod issue3310_exec_shlvl_decrement_regressions;
+#[path = "issues_3200_3399/issue3311_exec_child_fd_delivery.rs"]
+mod issue3311_exec_child_fd_delivery;
 #[path = "issues_3200_3399/issue3314_exec_bad_interpreter_dash_c.rs"]
 mod issue3314_exec_bad_interpreter_dash_c;
 #[path = "issues_3200_3399/issue3315_3318_path_spelling.rs"]

@@ -1,5 +1,7 @@
 #[path = "issues_1500_1699/issue1512_lc_collate_regressions.rs"]
 mod issue1512_lc_collate_regressions;
+#[path = "issues_1500_1699/issue1520_parsetime_posix_time_regressions.rs"]
+mod issue1520_parsetime_posix_time_regressions;
 #[path = "issues_1500_1699/issue1523_assignment_procsub_finish_regressions.rs"]
 mod issue1523_assignment_procsub_finish_regressions;
 #[path = "issues_1500_1699/issue1524_cond_deferred_close_diag_regressions.rs"]
@@ -90,6 +92,8 @@ mod issue1593_redirect_setup_side_effects_regressions;
 mod issue1594_close_redirect_target_regressions;
 #[path = "issues_1500_1699/issue1595_combined_redirect_rebind_regressions.rs"]
 mod issue1595_combined_redirect_rebind_regressions;
+#[path = "issues_1500_1699/issue1596_external_stderr_no_shell_envelope.rs"]
+mod issue1596_external_stderr_no_shell_envelope;
 #[path = "issues_1500_1699/issue1597_at_star_assignment_bad_subscript.rs"]
 mod issue1597_at_star_assignment_bad_subscript;
 #[path = "issues_1500_1699/issue1598_list_operator_result_field_splitting.rs"]
@@ -162,6 +166,12 @@ mod issue1633_history_histfile_unset_regressions;
 mod issue1634_marker_data_eval_regressions;
 #[path = "issues_1500_1699/issue1635_carrier_pair_views_regressions.rs"]
 mod issue1635_carrier_pair_views_regressions;
+#[path = "issues_1500_1699/issue1636_sim_layer_decline_regressions.rs"]
+mod issue1636_sim_layer_decline_regressions;
+#[path = "issues_1500_1699/issue1639_1640_interactive_sigint_regressions.rs"]
+mod issue1639_1640_interactive_sigint_regressions;
+#[path = "issues_1500_1699/issue1639_read_loop_eval_discard_regressions.rs"]
+mod issue1639_read_loop_eval_discard_regressions;
 #[path = "issues_1500_1699/issue1641_case_double_close_regressions.rs"]
 mod issue1641_case_double_close_regressions;
 #[path = "issues_1500_1699/issue1642_source_dev_stdin_regressions.rs"]
@@ -224,3 +234,5 @@ mod issue1687_numbered_fd_no_output_builtin_regressions;
 mod issue1690_compound_procsub_assignment;
 #[path = "issues_1500_1699/issue1691_procsub_temp_leak.rs"]
 mod issue1691_procsub_temp_leak;
+#[path = "issues_1500_1699/issue1692_setlocale_warning.rs"]
+mod issue1692_setlocale_warning;

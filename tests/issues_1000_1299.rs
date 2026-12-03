@@ -42,6 +42,8 @@ mod issue1041_compgen_missing_function_redirect;
 mod issue1043_1054_signal_posix_regressions;
 #[path = "issues_1000_1299/issue1044_service_completion.rs"]
 mod issue1044_service_completion;
+#[path = "issues_1000_1299/issue1046_groups_variable_regressions.rs"]
+mod issue1046_groups_variable_regressions;
 #[path = "issues_1000_1299/issue1047_command_p_path_regressions.rs"]
 mod issue1047_command_p_path_regressions;
 #[path = "issues_1000_1299/issue1048_1256_job_notice_regressions.rs"]
@@ -86,6 +88,8 @@ mod issue1090_completion_display_regressions;
 mod issue1091_1092_1093_pattern_trio_regressions;
 #[path = "issues_1000_1299/issue1099_prompt_escape_edges.rs"]
 mod issue1099_prompt_escape_edges;
+#[path = "issues_1000_1299/issue1100_printf_option_parsing.rs"]
+mod issue1100_printf_option_parsing;
 #[path = "issues_1000_1299/issue1101_invalid_octal_value_regressions.rs"]
 mod issue1101_invalid_octal_value_regressions;
 #[path = "issues_1000_1299/issue1102_exec_stdin_regressions.rs"]
@@ -168,6 +172,8 @@ mod issue1171_err_trap_comsubst_regressions;
 mod issue1172_command_p_regressions;
 #[path = "issues_1000_1299/issue1174_colon_question_array_regressions.rs"]
 mod issue1174_colon_question_array_regressions;
+#[path = "issues_1000_1299/issue1175_exec_image_regressions.rs"]
+mod issue1175_exec_image_regressions;
 #[path = "issues_1000_1299/issue1177_setu_regex_rhs_regressions.rs"]
 mod issue1177_setu_regex_rhs_regressions;
 #[path = "issues_1000_1299/issue1184_f4_procsub_diag_line_regressions.rs"]
@@ -208,6 +214,8 @@ mod issue1226_tempenv_expansion_discard;
 mod issue1228_argv0_regressions;
 #[path = "issues_1000_1299/issue1233_tilde_user_regressions.rs"]
 mod issue1233_tilde_user_regressions;
+#[path = "issues_1000_1299/issue1252_interactive_defaults_regressions.rs"]
+mod issue1252_interactive_defaults_regressions;
 #[path = "issues_1000_1299/issue1255_1299_1300_1301_read_input_regressions.rs"]
 mod issue1255_1299_1300_1301_read_input_regressions;
 #[path = "issues_1000_1299/issue1265_compgen_c_path_scan_regressions.rs"]

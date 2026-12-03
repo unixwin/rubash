@@ -24,6 +24,12 @@ mod issue626_restricted_invocation;
 mod issue631_neg_subscript_regressions;
 #[path = "issues_0600_0999/issue635_builtin_oob.rs"]
 mod issue635_builtin_oob;
+#[path = "issues_0600_0999/issue635_export_abort_regressions.rs"]
+mod issue635_export_abort_regressions;
+#[path = "issues_0600_0999/issue636_atstar_compound.rs"]
+mod issue636_atstar_compound;
+#[path = "issues_0600_0999/issue637_eval_discard.rs"]
+mod issue637_eval_discard;
 #[path = "issues_0600_0999/issue638_nounset_array_boundness.rs"]
 mod issue638_nounset_array_boundness;
 #[path = "issues_0600_0999/issue639_nounset_subscript.rs"]
@@ -68,6 +74,10 @@ mod issue701_read_eof_no_delimiter;
 mod issue702_errexit_until_break_regressions;
 #[path = "issues_0600_0999/issue705_dashdash_separator.rs"]
 mod issue705_dashdash_separator;
+#[path = "issues_0600_0999/issue705_error_branding.rs"]
+mod issue705_error_branding;
+#[path = "issues_0600_0999/issue705_nounset_errexit_status.rs"]
+mod issue705_nounset_errexit_status;
 #[path = "issues_0600_0999/issue705_option_list.rs"]
 mod issue705_option_list;
 #[path = "issues_0600_0999/issue707_tr_carrier_classes.rs"]
@@ -82,6 +92,8 @@ mod issue710_comsub_pipeline_reachability;
 mod issue714_read_limit_transport_units;
 #[path = "issues_0600_0999/issue720_err_trap_nested_context_regressions.rs"]
 mod issue720_err_trap_nested_context_regressions;
+#[path = "issues_0600_0999/issue723_streaming_tail_multi_prefix.rs"]
+mod issue723_streaming_tail_multi_prefix;
 #[path = "issues_0600_0999/issue726_compound_exec_rebinding.rs"]
 mod issue726_compound_exec_rebinding;
 #[path = "issues_0600_0999/issue726_function_definition_redirects.rs"]
@@ -114,6 +126,8 @@ mod issue772_comsub_non_utf8_file_regressions;
 mod issue772_comsub_non_utf8_regressions;
 #[path = "issues_0600_0999/issue772_substring_raw_byte_regressions.rs"]
 mod issue772_substring_raw_byte_regressions;
+#[path = "issues_0600_0999/issue773_fd_table_capacity_regressions.rs"]
+mod issue773_fd_table_capacity_regressions;
 #[path = "issues_0600_0999/issue797_bash_preexec_debug_trap_regressions.rs"]
 mod issue797_bash_preexec_debug_trap_regressions;
 #[path = "issues_0600_0999/issue798_testenc_exit_in_source_regressions.rs"]
@@ -124,12 +138,16 @@ mod issue799_command_name_case_regressions;
 mod issue800_tput_inline_arm_regressions;
 #[path = "issues_0600_0999/issue803_compopt_completion_state.rs"]
 mod issue803_compopt_completion_state;
+#[path = "issues_0600_0999/issue804_restricted_redirect_command_regressions.rs"]
+mod issue804_restricted_redirect_command_regressions;
 #[path = "issues_0600_0999/issue813_prompt_transform_status_regressions.rs"]
 mod issue813_prompt_transform_status_regressions;
 #[path = "issues_0600_0999/issue817_alias_read_generation_regressions.rs"]
 mod issue817_alias_read_generation_regressions;
 #[path = "issues_0600_0999/issue825_comsub_debug_functrace_regressions.rs"]
 mod issue825_comsub_debug_functrace_regressions;
+#[path = "issues_0600_0999/issue826_compound_redirect_diag_route_regressions.rs"]
+mod issue826_compound_redirect_diag_route_regressions;
 #[path = "issues_0600_0999/issue828_arith_let_assoc_ansic_subscript_regressions.rs"]
 mod issue828_arith_let_assoc_ansic_subscript_regressions;
 #[path = "issues_0600_0999/issue830_popd_default_chdir_regressions.rs"]
@@ -144,6 +162,10 @@ mod issue844_848_popd_pushd_readonly_range_regressions;
 mod issue845_subshell_stray_close_regressions;
 #[path = "issues_0600_0999/issue846_bang_redirect_regressions.rs"]
 mod issue846_bang_redirect_regressions;
+#[path = "issues_0600_0999/issue856_script_pua_literal_regressions.rs"]
+mod issue856_script_pua_literal_regressions;
+#[path = "issues_0600_0999/issue860_assoc_empty_key_regressions.rs"]
+mod issue860_assoc_empty_key_regressions;
 #[path = "issues_0600_0999/issue861_kvlist_selfread_regressions.rs"]
 mod issue861_kvlist_selfread_regressions;
 #[path = "issues_0600_0999/issue866_background_wrapper_nonce_handshake_regressions.rs"]

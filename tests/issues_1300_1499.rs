@@ -192,5 +192,7 @@ mod issue1493_subshell_signal_notice_regressions;
 mod issue1494_jobs_refresh_regressions;
 #[path = "issues_1300_1499/issue1495_read_directory_regressions.rs"]
 mod issue1495_read_directory_regressions;
+#[path = "issues_1300_1499/issue1496_write_error_diag_regressions.rs"]
+mod issue1496_write_error_diag_regressions;
 #[path = "issues_1300_1499/issue1497_shlvl_self_invocation_regressions.rs"]
 mod issue1497_shlvl_self_invocation_regressions;

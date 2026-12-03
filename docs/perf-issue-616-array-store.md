@@ -814,7 +814,7 @@ aborts fall through to line-skip logic instead of unwinding silently;
 function/loop bodies inside eval run deeper and keep unwinding. Consumed
 at the abandon point (except inside eval strings) and cleared at every
 pending-clearing boundary. Battery 9/20 -> 20/20; regression file
-`tests/issue637_eval_discard.rs`.
+`tests/issues_0600_0999/issue637_eval_discard.rs`.
 
 ## #635 — abort declare/local on out-of-range negative subscripts
 

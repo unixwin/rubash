@@ -2,6 +2,8 @@ mod common;
 
 #[path = "issues_2800_2999/issue2802_procsub_respawn_serialization.rs"]
 mod issue2802_procsub_respawn_serialization;
+#[path = "issues_2800_2999/issue2803_exec_dup_redirects.rs"]
+mod issue2803_exec_dup_redirects;
 #[path = "issues_2800_2999/issue2810_session_cancel_token.rs"]
 mod issue2810_session_cancel_token;
 #[path = "issues_2800_2999/issue2811_fault_injection_harness.rs"]
@@ -30,12 +32,20 @@ mod issue2830_eval_continuation_regressions;
 mod issue2834_stopped_notice_newline_regressions;
 #[path = "issues_2800_2999/issue2835_2837_reader_sigint_regressions.rs"]
 mod issue2835_2837_reader_sigint_regressions;
+#[path = "issues_2800_2999/issue2836_emulated_cat_job_control_regressions.rs"]
+mod issue2836_emulated_cat_job_control_regressions;
 #[path = "issues_2800_2999/issue2836_interactive_stop_signals_ignored_regressions.rs"]
 mod issue2836_interactive_stop_signals_ignored_regressions;
+#[path = "issues_2800_2999/issue2836_pipeline_subshell_job_control_regressions.rs"]
+mod issue2836_pipeline_subshell_job_control_regressions;
+#[path = "issues_2800_2999/issue2838_loop_stop_break_regressions.rs"]
+mod issue2838_loop_stop_break_regressions;
 #[path = "issues_2800_2999/issue2846_drive_letter_completion.rs"]
 mod issue2846_drive_letter_completion;
 #[path = "issues_2800_2999/issue2849_kill_exit_reap_timing_regressions.rs"]
 mod issue2849_kill_exit_reap_timing_regressions;
+#[path = "issues_2800_2999/issue2851_subshell_loop_stop_regressions.rs"]
+mod issue2851_subshell_loop_stop_regressions;
 #[path = "issues_2800_2999/issue2856_b511_empty_initial_compspec_regressions.rs"]
 mod issue2856_b511_empty_initial_compspec_regressions;
 #[path = "issues_2800_2999/issue2871_bind_set_validation_regressions.rs"]
@@ -56,6 +66,8 @@ mod issue2881_boundary_decode_regressions;
 mod issue2883_read_prompt_carrier_regressions;
 #[path = "issues_2800_2999/issue2884_env_import_entry_encoding_regressions.rs"]
 mod issue2884_env_import_entry_encoding_regressions;
+#[path = "issues_2800_2999/issue2886_disown_stopped_current_regressions.rs"]
+mod issue2886_disown_stopped_current_regressions;
 #[path = "issues_2800_2999/issue2890_coproc_empty_body_regressions.rs"]
 mod issue2890_coproc_empty_body_regressions;
 #[path = "issues_2800_2999/issue2891_disown_coproc_fds_regressions.rs"]
@@ -80,6 +92,8 @@ mod issue2900_bash_completion_chain;
 mod issue2905_ecosuite_mvdan_fixtures;
 #[path = "issues_2800_2999/issue2906_mvdan_pinned_snippets.rs"]
 mod issue2906_mvdan_pinned_snippets;
+#[path = "issues_2800_2999/issue2906_mvdan_sh_execution_differential.rs"]
+mod issue2906_mvdan_sh_execution_differential;
 #[path = "issues_2800_2999/issue2907_git_contrib_chain.rs"]
 mod issue2907_git_contrib_chain;
 #[path = "issues_2800_2999/issue2914_bind_old_style_keyname_regressions.rs"]

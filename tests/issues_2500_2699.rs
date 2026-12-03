@@ -26,6 +26,8 @@ mod issue2539_stopped_killed_wait_regressions;
 mod issue2543_respawn_readonly_function_noise;
 #[path = "issues_2500_2699/issue2546_debug_overreport.rs"]
 mod issue2546_debug_overreport;
+#[path = "issues_2500_2699/issue2550_devfull_ambient.rs"]
+mod issue2550_devfull_ambient;
 #[path = "issues_2500_2699/issue2552_varfd_close_drain.rs"]
 mod issue2552_varfd_close_drain;
 #[path = "issues_2500_2699/issue2557_compound_element_fold.rs"]
@@ -54,6 +56,8 @@ mod issue2575_readline_vars_regressions;
 mod issue2576_dead_shopt_regressions;
 #[path = "issues_2500_2699/issue2577_failglob_store_regressions.rs"]
 mod issue2577_failglob_store_regressions;
+#[path = "issues_2500_2699/issue2578_comp_wordbreaks_regressions.rs"]
+mod issue2578_comp_wordbreaks_regressions;
 #[path = "issues_2500_2699/issue2579_wait_force_regressions.rs"]
 mod issue2579_wait_force_regressions;
 #[path = "issues_2500_2699/issue2580_line_env_dual_store_regressions.rs"]
@@ -108,6 +112,10 @@ mod issue2613_stage_varfd_delivery_regressions;
 mod issue2614_scope_restore_undo_regressions;
 #[path = "issues_2500_2699/issue2615_varfd_alloc_save_slots.rs"]
 mod issue2615_varfd_alloc_save_slots;
+#[path = "issues_2500_2699/issue2622_fg_bg_group_sigcont_regressions.rs"]
+mod issue2622_fg_bg_group_sigcont_regressions;
+#[path = "issues_2500_2699/issue2624_kill_jobspec_group_delivery_regressions.rs"]
+mod issue2624_kill_jobspec_group_delivery_regressions;
 #[path = "issues_2500_2699/issue2629_stage_varfd_single_expansion.rs"]
 mod issue2629_stage_varfd_single_expansion;
 #[path = "issues_2500_2699/issue2630_trap_reconcile_entry_ignored.rs"]
@@ -166,6 +174,8 @@ mod issue2659_err_trap_compound_redirect;
 mod issue2660_async_in_redirected_compound;
 #[path = "issues_2500_2699/issue2661_exec_directory_classification.rs"]
 mod issue2661_exec_directory_classification;
+#[path = "issues_2500_2699/issue2662_read_high_byte_delimiter.rs"]
+mod issue2662_read_high_byte_delimiter;
 #[path = "issues_2500_2699/issue2664_extglob_slash_bracket_regressions.rs"]
 mod issue2664_extglob_slash_bracket_regressions;
 #[path = "issues_2500_2699/issue2664_glob_extglob_slash_regressions.rs"]
@@ -208,6 +218,8 @@ mod issue2694_pipeline_umask_leak_regressions;
 mod issue2695_coproc_death_retire;
 #[path = "issues_2500_2699/issue2696_hash_relative_spelling.rs"]
 mod issue2696_hash_relative_spelling;
+#[path = "issues_2500_2699/issue2697_subshell_member_death_notice_regressions.rs"]
+mod issue2697_subshell_member_death_notice_regressions;
 #[path = "issues_2500_2699/issue2698_job_death_notice_retirement_regressions.rs"]
 mod issue2698_job_death_notice_retirement_regressions;
 #[path = "issues_2500_2699/issue2699_builtin_output_interleaving.rs"]

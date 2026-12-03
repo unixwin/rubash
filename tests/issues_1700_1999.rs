@@ -68,6 +68,8 @@ mod issue1798_compgen_redirect_frame;
 mod issue1799_variable_completion_set;
 #[path = "issues_1700_1999/issue1805_nested_time_assignment_regressions.rs"]
 mod issue1805_nested_time_assignment_regressions;
+#[path = "issues_1700_1999/issue1806_prefix_env_composition_regressions.rs"]
+mod issue1806_prefix_env_composition_regressions;
 #[path = "issues_1700_1999/issue1807_pipeline_stage_fd1_rebind_regressions.rs"]
 mod issue1807_pipeline_stage_fd1_rebind_regressions;
 #[path = "issues_1700_1999/issue1820_fifo_redirect_regressions.rs"]
@@ -76,8 +78,12 @@ mod issue1820_fifo_redirect_regressions;
 mod issue1822_stdin_feed_race_regressions;
 #[path = "issues_1700_1999/issue1823_pipeline_function_redirect_regressions.rs"]
 mod issue1823_pipeline_function_redirect_regressions;
+#[path = "issues_1700_1999/issue1825_wait_sigint_discard_regressions.rs"]
+mod issue1825_wait_sigint_discard_regressions;
 #[path = "issues_1700_1999/issue1830_history_interactive_rc_diag_regressions.rs"]
 mod issue1830_history_interactive_rc_diag_regressions;
+#[path = "issues_1700_1999/issue1832_exec_replace_tail_shlvl_regressions.rs"]
+mod issue1832_exec_replace_tail_shlvl_regressions;
 #[path = "issues_1700_1999/issue1835_pipeline_stage_stderr_redirect_regressions.rs"]
 mod issue1835_pipeline_stage_stderr_redirect_regressions;
 #[path = "issues_1700_1999/issue1837_no_locale_default_regressions.rs"]
@@ -96,6 +102,8 @@ mod issue1843_pipeline_element_line;
 mod issue1844_redirect_failure_pipeline;
 #[path = "issues_1700_1999/issue1845_group_fifo_mirror_residue.rs"]
 mod issue1845_group_fifo_mirror_residue;
+#[path = "issues_1700_1999/issue1846_sim_diagnostics_channel_regressions.rs"]
+mod issue1846_sim_diagnostics_channel_regressions;
 #[path = "issues_1700_1999/issue1847_rm_preserve_root_regressions.rs"]
 mod issue1847_rm_preserve_root_regressions;
 #[path = "issues_1700_1999/issue1852_history_read_silence_regressions.rs"]
@@ -156,6 +164,8 @@ mod issue1935_proc_readwrite_regressions;
 mod issue1936_proc_unary_wx_regressions;
 #[path = "issues_1700_1999/issue1937_proc_self_cwd_read_regressions.rs"]
 mod issue1937_proc_self_cwd_read_regressions;
+#[path = "issues_1700_1999/issue1941_1948_sim_layer_option_regressions.rs"]
+mod issue1941_1948_sim_layer_option_regressions;
 #[path = "issues_1700_1999/issue1949_cat_substitution_error_regressions.rs"]
 mod issue1949_cat_substitution_error_regressions;
 #[path = "issues_1700_1999/issue1953_nested_default_blowup_regressions.rs"]
@@ -186,6 +196,8 @@ mod issue1981_heredoc_comsub_operand_regressions;
 mod issue1982_heredoc_header_close_warning_regressions;
 #[path = "issues_1700_1999/issue1983_coproc_assignment_bang_regressions.rs"]
 mod issue1983_coproc_assignment_bang_regressions;
+#[path = "issues_1700_1999/issue1990_1991_signal_job_regressions.rs"]
+mod issue1990_1991_signal_job_regressions;
 #[path = "issues_1700_1999/issue1993_dollar_star_regressions.rs"]
 mod issue1993_dollar_star_regressions;
 #[path = "issues_1700_1999/issue1994_compgen_path_cache_regressions.rs"]

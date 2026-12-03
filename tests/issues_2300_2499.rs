@@ -100,6 +100,8 @@ mod issue2395_exec_piped_stdin_regressions;
 mod issue2396_autocd_regressions;
 #[path = "issues_2300_2499/issue2397_checkjobs_exit_regressions.rs"]
 mod issue2397_checkjobs_exit_regressions;
+#[path = "issues_2300_2499/issue2398_jobstop_regressions.rs"]
+mod issue2398_jobstop_regressions;
 #[path = "issues_2300_2499/issue2404_arith_open_line_regressions.rs"]
 mod issue2404_arith_open_line_regressions;
 #[path = "issues_2300_2499/issue2407_dirstack_element_zero_regressions.rs"]
