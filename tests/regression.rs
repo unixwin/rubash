@@ -781,25 +781,69 @@ fn assert_bytes_eq(actual: &[u8], expected: &[u8], label: &str, name: &str) {
     if actual == expected {
         return;
     }
-    let show = |data: &[u8]| -> String {
-        let text = String::from_utf8_lossy(data);
-        let lines: Vec<&str> = text.split('\n').collect();
-        if lines.len() <= 40 {
-            return lines.join("\n");
-        }
-        let marker = format!("... {} more lines ...", lines.len() - 40);
-        let mut joined = lines[..20].join("\n");
-        joined.push('\n');
-        joined.push_str(&marker);
-        joined.push('\n');
-        joined.push_str(&lines[lines.len() - 20..].join("\n"));
-        joined
-    };
     panic!(
-        "{name}: {label} differs from golden.\n--- expected ---\n{}\n--- actual ---\n{}\n-----------",
-        show(expected),
-        show(actual)
+        "{name}: {label} differs from golden.\n{}",
+        differing_hunk(expected, actual)
     );
+}
+
+/// rubash#4038: render a mismatch as the ONE hunk that spans every
+/// difference — the common leading and trailing lines are trimmed and
+/// the differing region of each side is shown with its 1-based line
+/// numbers plus a few lines of shared context. The previous report
+/// printed only the first and last 20 lines of each side, so a
+/// mismatch in the middle of a long snapshot (comsub2.snap's `jobs`
+/// listing at lines 84-87, most of errors.snap/exp.snap) left the
+/// panic window byte-identical on both sides and the CI log could not
+/// name the bytes that moved — which is how the #4038 slices stayed
+/// uncharacterizable from CI.
+fn differing_hunk(expected: &[u8], actual: &[u8]) -> String {
+    const CONTEXT: usize = 3;
+    const MAX_SHOWN: usize = 60;
+    let expected_text = String::from_utf8_lossy(expected);
+    let actual_text = String::from_utf8_lossy(actual);
+    let exp: Vec<&str> = expected_text.split('\n').collect();
+    let act: Vec<&str> = actual_text.split('\n').collect();
+    let prefix = exp
+        .iter()
+        .zip(act.iter())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let suffix = exp[prefix..]
+        .iter()
+        .rev()
+        .zip(act[prefix..].iter().rev())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let exp_end = exp.len() - suffix;
+    let act_end = act.len() - suffix;
+    let mut report = format!(
+        "expected {} lines / {} bytes, actual {} lines / {} bytes; first difference at line {}\n",
+        exp.len(),
+        expected.len(),
+        act.len(),
+        actual.len(),
+        prefix + 1
+    );
+    for line in prefix.saturating_sub(CONTEXT)..prefix {
+        report.push_str(&format!("  {:>5} | {:?}\n", line + 1, exp[line]));
+    }
+    let mut region = |tag: char, lines: &[&str], start: usize, end: usize| {
+        for (shown, line) in (start..end).enumerate() {
+            if shown == MAX_SHOWN {
+                report.push_str(&format!("{tag} ... {} more lines\n", end - line));
+                break;
+            }
+            report.push_str(&format!("{tag} {:>5} | {:?}\n", line + 1, lines[line]));
+        }
+    };
+    region('-', &exp, prefix, exp_end);
+    region('+', &act, prefix, act_end);
+    for line in exp_end..(exp_end + CONTEXT).min(exp.len()) {
+        report.push_str(&format!("  {:>5} | {:?}\n", line + 1, exp[line]));
+    }
+    report.push_str("(- expected, + actual; lines shown with Rust string escapes)");
+    report
 }
 
 #[test]
@@ -6721,6 +6765,36 @@ mod issue_1905 {
 
 mod harness_isolation_tests {
     use super::*;
+
+    /// rubash#4038: a mismatch in the middle of a long snapshot must be
+    /// named in the panic text itself (the old first/last-20-lines window
+    /// printed byte-identical excerpts for it).
+    #[test]
+    fn differing_hunk_names_a_mid_file_mismatch() {
+        let expected: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        let actual = expected.replace("line 50\n", "line fifty\n");
+        let report = differing_hunk(expected.as_bytes(), actual.as_bytes());
+        assert!(report.contains("first difference at line 50"), "{report}");
+        assert!(report.contains("-    50 | \"line 50\""), "{report}");
+        assert!(report.contains("+    50 | \"line fifty\""), "{report}");
+        assert!(report.contains("     49 | \"line 49\""), "{report}");
+        assert!(
+            !report.contains("\"line 10\""),
+            "context stays local: {report}"
+        );
+    }
+
+    /// Unequal line counts: the hunk spans the inserted lines only.
+    #[test]
+    fn differing_hunk_spans_inserted_lines() {
+        let expected = "a\nb\nc\n";
+        let actual = "a\nb\nX\nY\nc\n";
+        let report = differing_hunk(expected.as_bytes(), actual.as_bytes());
+        assert!(report.contains("first difference at line 3"), "{report}");
+        assert!(report.contains("+     3 | \"X\""), "{report}");
+        assert!(report.contains("+     4 | \"Y\""), "{report}");
+        assert!(!report.contains("-     3"), "{report}");
+    }
 
     #[test]
     fn posix_drive_path_normalizes_any_ascii_drive_letter() {
