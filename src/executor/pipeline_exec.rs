@@ -2235,7 +2235,7 @@ impl Executor {
                 }
             }
             let preserve_compound_errexit = command_is_compound_pipeline_stage(stage)
-                || self.command_first_word_is_function(stage);
+                || self.stage_first_word_is_function_speculative(stage);
             // GNU execute_cmd.c:653-656 — CMD_INVERT_RETURN under
             // exit_immediately_on_error sets CMD_IGNORE_RETURN on the whole
             // command; execute_pipeline then propagates it to EVERY element
@@ -3199,6 +3199,55 @@ impl Executor {
             return false;
         }
         self.function_name_for_command_word(word.as_str()).is_some()
+    }
+
+    fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
+        let Some(word) = command.words.first() else {
+            return false;
+        };
+        if word.is_empty() || word.contains("$(") || word.contains('`') {
+            return false;
+        }
+        if !word
+            .chars()
+            .any(|ch| matches!(ch, '$' | '(' | ')' | '\\' | '\'' | '"'))
+        {
+            return self.function_name_for_command_word(word.as_str()).is_some();
+        }
+        let spec_saved_arith = self.snapshot_arithmetic_error_flags();
+        let spec_saved_discard = self.snapshot_discard_latches();
+        let spec_saved_no_closing_brace = self.no_closing_brace_failure.get();
+        let saved_vars = (word.contains(":=") || word.contains("=(") || word.contains("))")).then(
+            || {
+                (
+                    self.shell_state.env_vars.clone(),
+                    self.shell_state.indexed_arrays.clone(),
+                    self.shell_state.assoc_arrays.clone(),
+                )
+            },
+        );
+        let raw = command
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.as_str());
+        let first_fields = {
+            let _speculative_guard = SpeculativeExpansionGuard::new();
+            self.expand_command_word(command, 0, word, raw)
+        };
+        if let Some((env_vars, indexed_arrays, assoc_arrays)) = saved_vars {
+            self.shell_state.env_vars = env_vars;
+            self.shell_state.indexed_arrays = indexed_arrays;
+            self.shell_state.assoc_arrays = assoc_arrays;
+        }
+        self.restore_discard_latches(&spec_saved_discard);
+        self.no_closing_brace_failure.set(spec_saved_no_closing_brace);
+        let printed = self.shell_state.arithmetic_expansion_error.get();
+        self.restore_arithmetic_error_flags(&spec_saved_arith);
+        self.shell_state.arithmetic_expansion_error.set(printed);
+        first_fields
+            .first()
+            .and_then(|name| self.function_name_for_command_word(name))
+            .is_some()
     }
 
     /// rubash#2483: true when a shell-side stage's fd 2 disposition is
@@ -7072,9 +7121,11 @@ impl Executor {
             .as_ref()
             .and_then(|map| map.get(&memo_key).cloned())
         {
-            if cached.len() == 1 {
-                return crate::executor::markers::decode_word_position_carriers(&cached[0]);
-            }
+            return cached
+                .iter()
+                .map(|field| crate::executor::markers::decode_word_position_carriers(field))
+                .collect::<Vec<_>>()
+                .join(" ");
         }
         self.expand_word(word)
     }
