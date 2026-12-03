@@ -58,6 +58,8 @@ mod issue3256_exec_option_prefix_lock;
 mod issue3256_renamed_prefix_matrix;
 #[path = "issues_3200_3399/issue3260_colon_question_diag_carrier.rs"]
 mod issue3260_colon_question_diag_carrier;
+#[path = "issues_3200_3399/issue3261_locale_translation_regressions.rs"]
+mod issue3261_locale_translation_regressions;
 #[path = "issues_3200_3399/issue3263_quoted_ifs_glue.rs"]
 mod issue3263_quoted_ifs_glue;
 #[path = "issues_3200_3399/issue3267_coproc_redirect_first_regressions.rs"]
