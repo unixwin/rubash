@@ -15,6 +15,8 @@
 //!   12 — the EXIT trap runs once per exit (handler re-registration)
 //!   13 — the DEBUG trap re-fires inside the EXIT trap action
 //!        wearing the frozen pre-trap command (corrected by #2482)
+//!   14 — $(<file) comsub input redirection dequotes CTLESC in double quotes
+//!   15 — SIGINT delivered inside command substitution propagates to parent trap
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -591,16 +593,39 @@ fn issue2212_14_comsub_cat_file_dequotes_ctlesc_in_double_quotes() {
 #[cfg(unix)]
 #[test]
 fn issue2212_15_sigint_inside_comsub_dispatches_parent_trap() {
+    use std::os::unix::fs::PermissionsExt;
+
     let dir = test_dir("15");
     let rubash = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
+    let bin_dir = dir.join("bin");
+    fs::create_dir_all(&bin_dir).expect("create bin dir");
+    let sigsleep = bin_dir.join("sigsleep");
+    fs::write(&sigsleep, "#!/bin/sh\n: > \"$TEST_READY\"\nexec sleep 10\n")
+        .expect("write sigsleep helper");
+    fs::set_permissions(&sigsleep, fs::Permissions::from_mode(0o755))
+        .expect("chmod sigsleep helper");
+    let bin_dir_str = shell_test_path(&bin_dir);
+    let ready_ast = shell_test_path(&dir.join("ready_ast"));
+    let ready_fn = shell_test_path(&dir.join("ready_fn"));
+    let ready_exit = shell_test_path(&dir.join("ready_exit"));
+
+    // Wait on a readiness file touched inside the foreground comsub child so
+    // SIGINT never arrives before `trap ... INT` is registered under load.
+    let wait_ready = "i=0\n\
+         while [ ! -f \"$TEST_READY\" ] && [ \"$i\" -lt 200 ]; do\n\
+           sleep 0.05\n\
+           i=$((i + 1))\n\
+         done\n";
 
     // (a) AST-list comsub shape (matches bats `run`: array expansion in body)
     // with parent INT trap armed.
     let body_trapped_ast = format!(
         "set -m\n\
-         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; pre=(f); trap \"echo GOT_INT; exit 130\" INT; x=$(\"${{pre[@]}}\" sleep 10); echo AFTER=$?' &\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_ast}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; pre=(f); trap \"echo GOT_INT; exit 130\" INT; x=$(\"${{pre[@]}}\" sigsleep); echo AFTER=$?' &\n\
          PID=$!\n\
-         sleep 1\n\
+         {wait_ready}\
          kill -INT -- -$PID\n\
          wait $PID\n\
          echo \"outer_rc=$?\"\n"
@@ -617,9 +642,11 @@ fn issue2212_15_sigint_inside_comsub_dispatches_parent_trap() {
     // (b) Function-call shortcut shape with parent INT trap armed.
     let body_trapped_fn = format!(
         "set -m\n\
-         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo GOT_INT; exit 130\" INT; x=$(f sleep 10); echo AFTER=$?' &\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_fn}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo GOT_INT; exit 130\" INT; x=$(f sigsleep); echo AFTER=$?' &\n\
          PID=$!\n\
-         sleep 1\n\
+         {wait_ready}\
          kill -INT -- -$PID\n\
          wait $PID\n\
          echo \"outer_rc=$?\"\n"
@@ -636,9 +663,11 @@ fn issue2212_15_sigint_inside_comsub_dispatches_parent_trap() {
     // (c) Untrapped parent with EXIT trap: EXIT runs and trailing commands do not.
     let body_untrapped_exit = format!(
         "set -m\n\
-         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo EXIT_TRAP\" EXIT; x=$(f sleep 10); echo AFTER=$?' &\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_exit}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo EXIT_TRAP\" EXIT; x=$(f sigsleep); echo AFTER=$?' &\n\
          PID=$!\n\
-         sleep 1\n\
+         {wait_ready}\
          kill -INT -- -$PID\n\
          wait $PID\n\
          echo \"outer_rc=$?\"\n"
