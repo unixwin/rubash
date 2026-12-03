@@ -30,9 +30,11 @@ use super::completion_view::{full_env_sorted, CompletionView};
 use super::diagnostic::{Diagnostic, DiagnosticKind, ParseFailure, SessionError};
 use super::events::{CommandEvent, SessionEvents};
 use super::finish::Finish;
+use super::interrupt::InterruptHandle;
+use super::program::Program;
 use super::syntax::{SyntaxView, TokenView};
 use super::views::{OptionsView, StateViews, VariablesView};
-use crate::executor::Executor;
+use crate::executor::{BindXRunOutcome, Executor};
 use crate::history::{SessionHistory, SharedHistoryProvider};
 use crate::invocation::ShellInvocation;
 use crate::script_driver;
@@ -426,6 +428,27 @@ pub enum PreparedLine {
 /// restore of the session's own process-environment writes —
 /// the engine's rubash#182 / G-03 semantics) is unchanged
 /// engine behavior, not a session effect.
+///
+/// State faces (rubash#2376: one division of labor, not two
+/// surfaces): the §5.3 views ([`Session::views`],
+/// [`Session::variables`], [`Session::options`]) are the read/write
+/// machinery for session state. The direct state faces on `Session`
+/// (`cwd`, `positional`, `aliases`, `functions`, `has_function`,
+/// `environment`, `environment_full`, `variable_value`,
+/// `last_status`) are `&self` reads of the same engine stores, for
+/// host code that holds only a shared borrow, and their few setters
+/// (`set_cwd`, `set_positional`, `set_last_status`) delegate to the
+/// engine's own writers. Neither door keeps state of its own, so the
+/// two cannot disagree; new state needs land as views, and the
+/// direct faces are not extended beyond `&self` reads.
+///
+/// One error channel (rubash#2376): every face that executes shell
+/// code — [`Session::run`], [`Session::run_program`],
+/// [`Session::poll_pending_traps`], the startup and stdin routes —
+/// reports how execution ended as a [`RunOutcome`] (flow,
+/// classification, diagnostics); [`SessionError`] is reserved for
+/// failures of the session operation itself. No face hands a host
+/// the engine's internal error variants to re-classify.
 pub struct Session {
     executor: Executor,
     events: Option<Box<dyn SessionEvents>>,
@@ -485,21 +508,7 @@ impl Session {
             source_name: source_name.clone(),
             line_offset: options.line_offset,
         };
-        let observing = self.events.is_some();
-        let cwd_before = if observing {
-            Some(self.executor.state_cwd_owned())
-        } else {
-            None
-        };
-        let env_before = if observing {
-            Some(self.executor.view_environment())
-        } else {
-            None
-        };
-        if let Some(events) = self.events.as_mut() {
-            events.before_command(&event);
-        }
-        let started = Instant::now();
+        let observed = self.begin_observed_run(&event);
 
         // GAP-2: the run's parse diagnostics are captured as
         // values from here on; both routes below drain the
@@ -628,47 +637,79 @@ impl Session {
         // overwrite by) any mark the Session layer still owns.
         classification.signal_discard =
             classification.signal_discard || self.executor.take_signal_discard_pending();
-        let elapsed = started.elapsed();
-
-        if let Some(events) = self.events.as_mut() {
-            events.after_command(&event, status, elapsed);
-            if let Some(before) = cwd_before {
-                let now = self.executor.state_cwd_owned();
-                if now != before {
-                    events.cwd_changed(&now);
-                }
-            }
-            if let Some(before) = env_before {
-                let now = self.executor.view_environment();
-                let before_map: HashMap<&str, &str> = before
-                    .iter()
-                    .map(|(name, value)| (name.as_str(), value.as_str()))
-                    .collect();
-                let now_map: HashMap<&str, &str> = now
-                    .iter()
-                    .map(|(name, value)| (name.as_str(), value.as_str()))
-                    .collect();
-                for (name, value) in &now {
-                    if before_map.get(name.as_str()) != Some(&value.as_str()) {
-                        events.exported_variable_changed(name, Some(value));
-                    }
-                }
-                for (name, _) in &before {
-                    if !now_map.contains_key(name.as_str()) {
-                        events.exported_variable_changed(name, None);
-                    }
-                }
-            }
-            if let Flow::ExitRequested(status) = flow {
-                events.exit_requested(status);
-            }
-        }
+        self.finish_observed_run(&event, observed, status, flow);
         Ok(RunOutcome {
             status,
             flow,
             diagnostics,
             classification,
         })
+    }
+
+    /// Run a parsed [`Program`] and report the outcome as a value
+    /// (rubash#2376: the parsed-unit route on the contract's one error
+    /// channel).
+    ///
+    /// The program's tree is executed as one reader unit — GNU's
+    /// reader executes each parsed unit the same way
+    /// (eval.c:61 `reader_loop` → eval.c:183 `execute_command`) — and the
+    /// unit's result is settled by the source driver's own catch
+    /// (`script_driver::settle_unit_result`), so the outcome carries
+    /// the same verdicts a [`Session::run`] reports: an `exit` or
+    /// errexit unwind as [`Flow::ExitRequested`] /
+    /// [`Flow::ErrexitBreak`], an interactive untrapped SIGINT as a
+    /// [`RunClassification::signal_discard`] with the session alive, a
+    /// cooperative cancel as [`Flow::Cancelled`], and parse
+    /// diagnostics from reached error nodes as values. The host never
+    /// matches the engine's error variants; the `Err` arm is reserved
+    /// for session-level failure, exactly as for [`Session::run`].
+    ///
+    /// What this route deliberately does not do: it never re-reads
+    /// the program as text, so the reader-level text facets of
+    /// [`Session::run`] — history expansion, the alias-aware grouped
+    /// reader, verbose echo — do not apply (a parsed unit is past the
+    /// point where GNU applies them). `options.source_name`, when set,
+    /// overrides the program's own source name for the run's
+    /// diagnostics; `options.interactive` shapes the settle exactly as
+    /// it shapes [`Session::run`]'s line route. The settled status is
+    /// `$?` afterwards. The session's event observer sees the run as
+    /// one command whose text is [`Program::source_text`] (empty for a
+    /// tier-C tree).
+    pub fn run_program(
+        &mut self,
+        program: &Program,
+        options: &RunOptions,
+    ) -> Result<RunOutcome, SessionError> {
+        let source_name = options
+            .source_name
+            .clone()
+            .or_else(|| program.source_name().map(str::to_string))
+            .or_else(|| self.argv0.clone());
+        let event = CommandEvent {
+            text: program.source_text().unwrap_or_default().to_string(),
+            source_name: source_name.clone(),
+            line_offset: options.line_offset,
+        };
+        let observed = self.begin_observed_run(&event);
+        self.executor.arm_run_diagnostics();
+        let status = script_driver::run_parsed_unit(
+            &mut self.executor,
+            program.ast(),
+            program.source_text(),
+            options.line_offset,
+            options.interactive,
+        );
+        self.executor.set_last_exit_code(status);
+        let mut outcome = self.outcome_after_driver(status, source_name.as_deref());
+        // The end-of-unit consumption `run` performs: a signal
+        // DISCARD the unit ended on is this unit's bookkeeping and
+        // must not leak into the next unit's accounting (taken
+        // unconditionally, then folded).
+        let pending_discard = self.executor.take_signal_discard_pending();
+        outcome.classification.signal_discard =
+            outcome.classification.signal_discard || pending_discard;
+        self.finish_observed_run(&event, observed, outcome.status, outcome.flow);
+        Ok(outcome)
     }
 
     /// The interactive-shaped sugar of §5.2: history-expand one
@@ -756,23 +797,33 @@ impl Session {
         source: &str,
         source_name: Option<&str>,
     ) -> Result<ParsedUnit, ParseFailure> {
-        let tokens = crate::lexer::tokenize_with_initial_posix(source, self.posix_mode());
-        let ast = crate::parser::parse(&tokens);
-        if let Some(node) = ast
-            .commands
-            .iter()
-            .find_map(|command| script_driver::first_parse_error_node(command))
-        {
-            let diagnostic = diagnostic_from_error_node(&node, source_name);
-            if let Some(sink) = self.diagnostic_sink.as_mut() {
-                sink.diagnostic(&diagnostic);
-            }
-            return Err(ParseFailure::Syntax(diagnostic));
-        }
+        let ast = self.parse_checked(source, source_name)?;
         Ok(ParsedUnit {
             syntax: SyntaxView::from_ast(source_name.unwrap_or(""), &ast),
             needs_more_input: script_driver::stdin_source_needs_more(source),
         })
+    }
+
+    /// Parse source into a runnable [`Program`] (rubash#2376): the
+    /// same parse as [`Session::parse`] — the session's posix mode,
+    /// the first syntax error failing the parse as a [`Diagnostic`]
+    /// value that also reaches the diagnostic sink — keeping the
+    /// parsed unit so [`Session::run_program`] can execute it without
+    /// re-reading the text. The program's read face is the same
+    /// tier-B [`SyntaxView`] ([`Program::syntax`]).
+    ///
+    /// A source with a syntax error does not produce a program, even
+    /// when commands before the error are complete: executing the
+    /// complete prefix of a broken input is the reader's behavior
+    /// (GNU parse_and_execute runs each unit it reads before the
+    /// failing one), and [`Session::run`] is the face that reads.
+    pub fn parse_program(
+        &mut self,
+        source: &str,
+        source_name: Option<&str>,
+    ) -> Result<Program, ParseFailure> {
+        let ast = self.parse_checked(source, source_name)?;
+        Ok(Program::parsed(ast, source_name, source))
     }
 
     /// Read-only word expansion (§5.2's expansion helper, in
@@ -942,6 +993,34 @@ impl Session {
     /// inside the engine).
     pub fn is_known_keymap(&self, name: &str) -> bool {
         crate::shell::bind_registry::KEYMAP_NAMES.contains(&name)
+    }
+
+    /// Run a `bind -x` command on behalf of the host's line editor
+    /// (rubash#4249 Phase 1: the tier-A form of the tier-C
+    /// `Executor::run_bind_x_command`, named for the GNU function it
+    /// ports — bashline.c:4593 `bash_execute_unix_command`).
+    ///
+    /// The protocol is GNU's, unchanged: `READLINE_LINE` is bound to
+    /// `line` and `READLINE_POINT` / `READLINE_MARK` to the
+    /// CHARACTER offsets `point` / `mark`, all exported for the
+    /// command's duration (bashline.c:4653-4673); the command runs
+    /// through the parse-and-execute path without entering history
+    /// (bashline.c:4683, SEVAL_NOHIST); the variables are read back —
+    /// the line when it differs, the offsets clamped to the new
+    /// line's length (bashline.c:2808, 4559) — and unbound again
+    /// (bashline.c:4573). The returned [`BindXRunOutcome`] carries the
+    /// read-back values, the command's status, and the engine's
+    /// `interrupted` verdict (an untrapped SIGINT discarded the
+    /// command — the host discards the edit and settles `$?` per its
+    /// own contract).
+    pub fn execute_unix_command(
+        &mut self,
+        command: &str,
+        line: &str,
+        point: usize,
+        mark: usize,
+    ) -> BindXRunOutcome {
+        self.executor.run_bind_x_command(command, line, point, mark)
     }
 
     // ----------------------------------------------------------
@@ -1159,6 +1238,19 @@ impl Session {
         crate::executor::shell_pwd_display_path(path)
     }
 
+    /// Search `$PATH` for a script operand the way the shell's own
+    /// invocation does (rubash#4249 Phase 1: the tier-A form of the
+    /// tier-C `Executor::find_script_on_path`, named for the GNU
+    /// function it ports). GNU shell.c:1587-1601 (`open_shell_script`):
+    /// a script filename that is not found as given and carries no
+    /// path separator is searched in `$PATH` with `find_path_file`
+    /// (findcmd.c:258) before the shell gives up. The search reads
+    /// this session's `PATH`; the result is the anchored path to open,
+    /// or `None` when no `PATH` element holds the name.
+    pub fn find_path_file(&self, name: &str) -> Option<PathBuf> {
+        self.executor.find_script_on_path(name)
+    }
+
     // ----------------------------------------------------------
     // Functions (§5.2 / §5.3)
     // ----------------------------------------------------------
@@ -1216,25 +1308,6 @@ impl Session {
     // Cancellation and signals (§6.4)
     // ----------------------------------------------------------
 
-    /// Cooperative cancellation: queue SIGINT for this process
-    /// through the engine's delivery machinery — the call a
-    /// host's console/Ctrl+C path makes while a run executes.
-    ///
-    /// Adjudication is the engine's own, and it is GNU's: the
-    /// boundary poll of a run in progress dispatches **trapped**
-    /// signals to their actions; an interactive session routes
-    /// SIGINT through its handler pin (rubash#1662), where an
-    /// untrapped delivery unwinds the current input as a
-    /// DISCARD and the run ends with status 130 while the
-    /// session continues. An untrapped fatal signal in a
-    /// non-interactive session is adjudicated by kernel
-    /// disposition, never by this queue — a queued copy is
-    /// dropped as stale, because its kernel form is what ends
-    /// the process. The delivery queue is process-level, so the
-    /// injecting call may sit on a peer session; a signal queued
-    /// while no run is in progress is consumed by the
-    /// idle-input DISCARD discipline and does not carry into
-    /// the next run.
     /// Cooperative cancellation without signals (rubash#2810):
     /// the session's cancellation token, cloned for the host's
     /// write end. The token is the session's own (installed at
@@ -1258,6 +1331,28 @@ impl Session {
             .expect("session executors always carry a cancellation token")
     }
 
+    /// Queue SIGINT for this process through the engine's delivery
+    /// machinery — the call a host's console/Ctrl+C path makes while
+    /// a run executes. A host whose interrupt source runs on another
+    /// thread (a console control handler, a UI thread) holds the
+    /// `Send + Sync` [`Session::interrupt_handle`] instead; the
+    /// delivery and its adjudication are the same.
+    ///
+    /// Adjudication is the engine's own, and it is GNU's: the
+    /// boundary poll of a run in progress dispatches **trapped**
+    /// signals to their actions; an interactive session routes
+    /// SIGINT through its handler pin (rubash#1662), where an
+    /// untrapped delivery unwinds the current input as a
+    /// DISCARD and the run ends with status 130 while the
+    /// session continues. An untrapped fatal signal in a
+    /// non-interactive session is adjudicated by kernel
+    /// disposition, never by this queue — a queued copy is
+    /// dropped as stale, because its kernel form is what ends
+    /// the process. The delivery queue is process-level, so the
+    /// injecting call may sit on a peer session. A signal queued
+    /// while no run is in progress waits for the next boundary:
+    /// the next run's, or [`Session::poll_pending_traps`], which
+    /// services it without running a command.
     pub fn interrupt(&mut self) {
         self.executor.interrupt();
     }
@@ -1272,6 +1367,103 @@ impl Session {
         self.executor.inject_signal(sig);
     }
 
+    /// The cross-thread signal-injection handle (rubash#4249 Phase 1,
+    /// niubash#1121): a cloneable `Send + Sync` [`InterruptHandle`]
+    /// whose `interrupt()` / `inject_signal()` deliver through the same
+    /// process-level queue as [`Session::interrupt`] /
+    /// [`Session::inject_signal`], callable from any thread while this
+    /// session's thread runs or idles. Unlike [`CancelToken`], what the
+    /// handle delivers is a signal: a trapped INT runs its trap, an
+    /// interactive untrapped INT discards the current input with
+    /// status 130. Deliveries are serviced on the session's thread —
+    /// at the next boundary of a run in progress, or by
+    /// [`Session::poll_pending_traps`] while the session is idle.
+    pub fn interrupt_handle(&self) -> InterruptHandle {
+        InterruptHandle::new()
+    }
+
+    /// Service every signal delivery pending for this session while no
+    /// command runs, and report the verdict as a value (rubash#4249
+    /// Phase 1; niubash#1121's replacement for the host-built empty
+    /// `Ast` run through the tier-C seam). #4249 names the operation
+    /// both `poll_pending_traps` and `dispatch_pending_signals`; it is
+    /// one engine operation, published under the consumer's name.
+    ///
+    /// GNU: when a signal interrupts the interactive reader's read(2),
+    /// readline's event hook runs `bash_event_hook` (bashline.c:4973),
+    /// which ends in `check_signals_and_traps` (bashline.c:5018 →
+    /// trap.c:679): `check_signals` (trap.c:670 — QUIT, the interrupt
+    /// and terminating-signal verdicts) and `run_pending_traps`
+    /// (trap.c:328 — the trapped actions). The engine performs both in
+    /// one pass at a command boundary, and this face runs exactly one
+    /// such boundary with nothing executing: no command runs, nothing
+    /// is recorded in history, no DEBUG trap or event-observer command
+    /// fires. The host calls it after a delivery it knows about (a
+    /// prompt Ctrl+C it delivered through [`Session::interrupt_handle`],
+    /// a hangup doorbell) or whenever it wants idle deliveries serviced
+    /// promptly; with nothing pending it changes nothing and reports
+    /// [`Flow::Completed`] with the current `$?`.
+    ///
+    /// The verdicts are the boundary's own, settled by the source
+    /// driver's unit catch exactly as a run's are — no host
+    /// re-derivation from engine error variants:
+    ///
+    /// - a trapped delivery runs its action (the action observes the
+    ///   current `$?`, which is restored after it — `run_pending_traps`
+    ///   saves it at trap.c:367 and restores it at trap.c:539),
+    ///   [`Flow::Completed`];
+    /// - an ignored delivery is dropped, [`Flow::Completed`];
+    /// - an interactive session's untrapped SIGINT is the DISCARD
+    ///   class: `$?` becomes 130, [`RunClassification::signal_discard`]
+    ///   is set, and the session continues ([`Flow::Completed`]);
+    /// - a trap action that runs `exit`, and an untrapped terminating
+    ///   signal the engine adjudicates as the shell's death (rubash
+    ///   #2233/#2346 — the death mark then rides to the finish funnel),
+    ///   end in [`Flow::ExitRequested`] with the exit status; a trap
+    ///   action whose own command trips `set -e` ends in
+    ///   [`Flow::ErrexitBreak`] (a verdict the engine marked on the way
+    ///   out — never one derived from `$?`, since no command of the
+    ///   host's ran here);
+    /// - a cooperative cancel still set on the session's
+    ///   [`CancelToken`] reports [`Flow::Cancelled`].
+    ///
+    /// The settled status is `$?` afterwards. Status policy beyond the
+    /// engine's verdict (a host that settles `$?` for a prompt
+    /// interrupt) stays the host's, applied around this call.
+    pub fn poll_pending_traps(&mut self) -> RunOutcome {
+        self.executor.arm_run_diagnostics();
+        let result = self.executor.dispatch_idle_signal_boundary();
+        let status =
+            script_driver::settle_unit_result(&mut self.executor, result, self.interactive);
+        self.executor.set_last_exit_code(status);
+        let outcome = self.outcome_after_idle_boundary(status);
+        // No command ran, so the observer sees no before/after pair —
+        // but an exit the boundary adjudicated is still an exit
+        // request, reported exactly as a run reports one.
+        if let (Flow::ExitRequested(status), Some(events)) = (outcome.flow, self.events.as_mut()) {
+            events.exit_requested(status);
+        }
+        outcome
+    }
+
+    /// The signal the engine adjudicated as this shell's death and
+    /// whose finish is still owed, if any (rubash#4249 Phase 1: the
+    /// tier-A form of the tier-C `Executor::hangup_death_pending`,
+    /// generalized to every terminating signal). GNU's
+    /// `terminating_signal` (sig.c `termsig_handler`): an untrapped
+    /// terminating signal caught by a shell that owes an EXIT trap,
+    /// or an interactive shell's SIGHUP, is not a DISCARD — the
+    /// session must run its finish (EXIT trap, then death by the
+    /// signal) rather than prompt again (rubash#2233/#2346). A pure
+    /// read: the finish funnel is the mark's sole consumer. The mark
+    /// exists only where the engine adjudicates kernel signal deaths
+    /// (Unix); elsewhere this is always `None`. A host's
+    /// "hangup death pending" check is
+    /// `terminating_signal() == Some(SIGHUP)`.
+    pub fn terminating_signal(&self) -> Option<i32> {
+        self.executor.termsig_death_pending()
+    }
+
     // ----------------------------------------------------------
     // Streams and terminal (§5.4)
     // ----------------------------------------------------------
@@ -1281,6 +1473,25 @@ impl Session {
     /// process-stdin inheritance; also settable at build time).
     pub fn inherit_process_stdin(&mut self) {
         self.executor.inherit_process_stdin();
+    }
+
+    /// Fetch the script reader's next command line when the session's
+    /// fd 0 has been retargeted (rubash#4249 Phase 1: the tier-A form
+    /// of the tier-C `Executor::script_fd0_line`, named for the GNU
+    /// structure it serves). GNU input.c binds the script reader to fd
+    /// 0 (`bash_input`), so a permanent `exec 0<file` (redir.c
+    /// do_redirections under REDIR_PERSIST, via builtins/exec.def)
+    /// moves the reader onto the new input — later commands come from
+    /// the redirected file.
+    ///
+    /// Returns `None` while fd 0 still designates the process's real
+    /// standard input (the host reads it itself, byte-wise, so no
+    /// prefetch steals bytes from children that inherit fd 0);
+    /// `Some(n)` after appending a buffered line of `n` bytes to
+    /// `output`; and `Some(0)` at end of input — a closed or
+    /// unreadable fd 0 included (`exec 0<&-` retires the stream).
+    pub fn read_bash_input_line(&mut self, output: &mut String) -> Option<usize> {
+        self.executor.script_fd0_line(output)
     }
 
     /// Tell the session the terminal size changed: `LINES` /
@@ -1802,6 +2013,159 @@ impl Session {
         self.executor.view_option_enabled("posix").unwrap_or(false)
     }
 
+    /// The one parse [`Session::parse`] and [`Session::parse_program`]
+    /// share: the session's posix mode, and the first syntax error as
+    /// a [`ParseFailure`] (delivered to the diagnostic sink).
+    fn parse_checked(
+        &mut self,
+        source: &str,
+        source_name: Option<&str>,
+    ) -> Result<crate::parser::Ast, ParseFailure> {
+        let tokens = crate::lexer::tokenize_with_initial_posix(source, self.posix_mode());
+        let ast = crate::parser::parse(&tokens);
+        if let Some(node) = ast
+            .commands
+            .iter()
+            .find_map(script_driver::first_parse_error_node)
+        {
+            let diagnostic = diagnostic_from_error_node(&node, source_name);
+            if let Some(sink) = self.diagnostic_sink.as_mut() {
+                sink.diagnostic(&diagnostic);
+            }
+            return Err(ParseFailure::Syntax(diagnostic));
+        }
+        Ok(ast)
+    }
+
+    /// The observer's captures before a run (cwd and exported
+    /// environment, taken only when an observer is installed), then
+    /// the `before_command` notification — shared by [`Session::run`]
+    /// and [`Session::run_program`] so both routes report identically.
+    fn begin_observed_run(&mut self, event: &CommandEvent) -> ObservedRun {
+        let observing = self.events.is_some();
+        let cwd_before = if observing {
+            Some(self.executor.state_cwd_owned())
+        } else {
+            None
+        };
+        let env_before = if observing {
+            Some(self.executor.view_environment())
+        } else {
+            None
+        };
+        if let Some(events) = self.events.as_mut() {
+            events.before_command(event);
+        }
+        ObservedRun {
+            cwd_before,
+            env_before,
+            started: Instant::now(),
+        }
+    }
+
+    /// The observer's notifications after a run: `after_command`, the
+    /// cwd and exported-environment diffs against the captures, and
+    /// `exit_requested` for an exit flow.
+    fn finish_observed_run(
+        &mut self,
+        event: &CommandEvent,
+        observed: ObservedRun,
+        status: i32,
+        flow: Flow,
+    ) {
+        let elapsed = observed.started.elapsed();
+        if let Some(events) = self.events.as_mut() {
+            events.after_command(event, status, elapsed);
+            if let Some(before) = observed.cwd_before {
+                let now = self.executor.state_cwd_owned();
+                if now != before {
+                    events.cwd_changed(&now);
+                }
+            }
+            if let Some(before) = observed.env_before {
+                let now = self.executor.view_environment();
+                let before_map: HashMap<&str, &str> = before
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+                    .collect();
+                let now_map: HashMap<&str, &str> = now
+                    .iter()
+                    .map(|(name, value)| (name.as_str(), value.as_str()))
+                    .collect();
+                for (name, value) in &now {
+                    if before_map.get(name.as_str()) != Some(&value.as_str()) {
+                        events.exported_variable_changed(name, Some(value));
+                    }
+                }
+                for (name, _) in &before {
+                    if !now_map.contains_key(name.as_str()) {
+                        events.exported_variable_changed(name, None);
+                    }
+                }
+            }
+            if let Flow::ExitRequested(status) = flow {
+                events.exit_requested(status);
+            }
+        }
+    }
+
+    /// The outcome of [`Session::poll_pending_traps`]: the unit
+    /// bookkeeping the shared settle recorded, read exactly as
+    /// [`Session::outcome_after_driver`] reads it, with one deliberate
+    /// difference — no status-derived errexit verdict. GNU's `-e`
+    /// decision is made per failed command inside
+    /// execute_command_internal (execute_cmd.c:624); the idle boundary
+    /// executes no command of the host's, so a nonzero `$?` sitting
+    /// there (a prompt interrupt's 130, an exempt `! true`) is never a
+    /// break. The only errexit break this boundary can report is one a
+    /// trap action's own command marked on its way out.
+    fn outcome_after_idle_boundary(&mut self, status: i32) -> RunOutcome {
+        let parse_error = self.executor.take_parse_error();
+        let exit_jump_raw = self.executor.take_exit_jump_pending();
+        let errexit_unwind = self.executor.take_errexit_unwind_armed();
+        let exit_jump = exit_jump_raw && !errexit_unwind;
+        // Both takes run unconditionally (no short-circuit): each
+        // record is this boundary's bookkeeping and must not outlive it.
+        let unit_discard = self.executor.take_unit_signal_discard();
+        let pending_discard = self.executor.take_signal_discard_pending();
+        let signal_discard = unit_discard || pending_discard;
+        let expansion_error_discard = self.executor.take_unit_expansion_error_discard();
+        let cancelled = self.executor.take_unit_cancelled();
+        let errexit_break = exit_jump_raw && errexit_unwind;
+        let unwind = if exit_jump && !parse_error {
+            Some(RunUnwind::ExitJump)
+        } else if errexit_break {
+            Some(RunUnwind::ErrexitBreak)
+        } else {
+            None
+        };
+        let flow = if cancelled {
+            Flow::Cancelled
+        } else {
+            match unwind {
+                Some(RunUnwind::ExitJump) => Flow::ExitRequested(status),
+                Some(RunUnwind::ErrexitBreak) => Flow::ErrexitBreak(status),
+                None => Flow::Completed,
+            }
+        };
+        RunOutcome {
+            status,
+            flow,
+            diagnostics: self.drain_run_diagnostics(None),
+            classification: RunClassification {
+                parse_error,
+                signal_discard,
+                expansion_error_discard,
+                exit_jump,
+                exit_jump_raw,
+                errexit_break,
+                last_inverted: self.executor.last_command_inverted(),
+                unwind,
+                cancelled,
+            },
+        }
+    }
+
     /// The post-run flag accounting both shipped hosts poll by
     /// hand, folded into the outcome value: a parse-flagged
     /// run's pending jump is the reader discard, not an exit
@@ -2000,6 +2364,15 @@ impl Session {
         self.executor.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         Ok(status)
     }
+}
+
+/// The observer's before-run captures (see
+/// `Session::begin_observed_run`): `None` captures when no observer is
+/// installed, so an unobserved run pays for neither snapshot.
+struct ObservedRun {
+    cwd_before: Option<PathBuf>,
+    env_before: Option<Vec<(String, String)>>,
+    started: Instant,
 }
 
 /// Extract the §6.3 value from the parser's error node: the
@@ -2202,6 +2575,16 @@ impl SessionBuilder {
 
     /// Mark the session a login shell at build time (the
     /// builder-time form of the session-configuration family).
+    ///
+    /// Deprecation path (rubash#2376): superseded by
+    /// [`SessionBuilder::invocation_shape`], which declares the whole
+    /// shape as one construction fact. This per-flag writer stays for
+    /// source compatibility through the frozen 1.5.x surface — it
+    /// writes the same declared shape, so the two faces agree — and
+    /// is not `#[deprecated]` there because consumers build with
+    /// `-D warnings` and the API ledger forbids breaking them within
+    /// the minor. New hosts use `invocation_shape`; this writer
+    /// leaves at the next breaking contract revision.
     pub fn login_shell(mut self, login: bool) -> SessionBuilder {
         self.login_shell = login;
         self.shape.login = login;
@@ -2211,6 +2594,12 @@ impl SessionBuilder {
 
     /// The session is an interactive shell: the flag
     /// [`Session::close`] passes to the finish machinery.
+    ///
+    /// Deprecation path (rubash#2376): superseded by
+    /// [`SessionBuilder::invocation_shape`], on the same terms as
+    /// [`SessionBuilder::login_shell`] — kept, undeprecated, through
+    /// 1.5.x as a writer of the declared shape; new hosts declare the
+    /// shape instead.
     pub fn interactive(mut self, interactive: bool) -> SessionBuilder {
         self.interactive = interactive;
         self.shape.interactive = interactive;

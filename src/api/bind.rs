@@ -22,6 +22,35 @@
 use crate::builtins::bind::{
     format_function_readable, format_macro_readable, format_unix_command_readable,
 };
+
+// The offline binding toolkit (rubash#4249 Phase 1, niubash#1121):
+// the `bind` builtin's own parsers, tables and formatters, published
+// under the contract so a host's line editor never reaches into
+// `crate::builtins::bind` to agree with the engine about a binding.
+// These are the same items the builtin uses — re-exported, not
+// copied — so the host and the shell cannot drift:
+//
+// - the readline function table (`READLINE_FUNCTIONS`: readline's
+//   funmap.c `funmap[]` plus bash's own initialize_readline defuns,
+//   captured from the GNU 5.3.20 `bind -l`) and the emacs-standard
+//   default bindings (`DEFAULT_FUNCTION_BINDINGS`, captured from the
+//   GNU 5.3.20 `bind -p` dump);
+// - the inputrc reader (`parse_inputrc_with_env` with its
+//   `InputrcEnv` conditionals context, producing `InputrcParsed` /
+//   `InputrcDiagnostic`);
+// - the binding-spec parsers (`parse_positional_binding` →
+//   `ParsedBinding` / `BindingSpec`, `parse_unix_command_spec` for
+//   `bind -x`, `strip_set_keyword` for `set` lines; failures as
+//   `BindSpecError`);
+// - the plain-dump formatters (`format_macro_plain`,
+//   `format_variable_plain`) and the invalid-keymap diagnostic
+//   (`format_invalid_keymap`, bind.def:255).
+pub use crate::builtins::bind::{
+    format_invalid_keymap, format_macro_plain, format_variable_plain, parse_inputrc_with_env,
+    parse_positional_binding, parse_unix_command_spec, strip_set_keyword, BindSpecError,
+    BindingSpec, InputrcDiagnostic, InputrcEnv, InputrcParsed, ParsedBinding,
+    DEFAULT_FUNCTION_BINDINGS, READLINE_FUNCTIONS,
+};
 use crate::shell::bind_registry::{keyseq_identity, normalize_keymap_name, BindKind, BindRegistry};
 
 /// What a key sequence is bound to, as the contract reports it —

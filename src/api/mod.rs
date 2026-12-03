@@ -22,6 +22,23 @@
 //!   `call_function` / `call_function_with_env`,
 //!   `interrupt` / `inject_signal`,
 //!   `source_startup_files`, and the `close` finish contract.
+//! - The signal faces of rubash#4249 Phase 1: the `Send + Sync`
+//!   [`InterruptHandle`] (`Session::interrupt_handle`) a host's
+//!   console/Ctrl+C thread holds, and
+//!   `Session::poll_pending_traps` — the idle-boundary dispatch
+//!   (GNU `check_signals_and_traps`) with its verdict as a
+//!   [`RunOutcome`] — plus `Session::terminating_signal`.
+//! - The parsed-program route of rubash#2376: [`Program`]
+//!   (`Session::parse_program` / `Session::run_program`), so a
+//!   parsed unit runs on the same [`RunOutcome`] error channel as
+//!   source text; the program's tree is reachable only through its
+//!   explicitly tier-C accessors.
+//! - The niubash#1121 escape-hatch lifts: [`builtin_command_names`],
+//!   the [`bind`] module's offline toolkit (inputrc parser, function
+//!   tables, spec parsers, plain formatters),
+//!   `Session::execute_unix_command` (`bind -x`, returning
+//!   [`BindXRunOutcome`]), `Session::find_path_file` and
+//!   `Session::read_bash_input_line`.
 //! - [`RunOutcome`] / [`Flow`] — how a run ended, as values the
 //!   host acts on (`exit` is a flow, not a process exit).
 //! - The §5.3 state views ([`StateViews`], [`VariablesView`],
@@ -91,6 +108,8 @@ pub mod completion_view;
 pub mod diagnostic;
 pub mod events;
 pub mod finish;
+pub mod interrupt;
+pub mod program;
 pub mod session;
 pub mod syntax;
 pub mod views;
@@ -109,6 +128,8 @@ pub use completion_view::CompletionView;
 pub use diagnostic::{Diagnostic, DiagnosticKind, ParseFailure, SessionError};
 pub use events::{CommandEvent, JobInfo, SessionEvents};
 pub use finish::{Finish, FinishDuties, FinishOutcome, SessionHistoryWrite};
+pub use interrupt::InterruptHandle;
+pub use program::Program;
 pub use session::{
     CloseReport, Flow, InvocationShape, ParsedUnit, PreparedLine, RespawnSource, RunClassification,
     RunOptions, RunOutcome, RunUnwind, Session, SessionBuilder,
@@ -118,8 +139,21 @@ pub use syntax::{
 };
 pub use views::{OptionState, OptionsView, StateViews, VariableSnapshot, VariablesView};
 
+pub use crate::executor::BindXRunOutcome;
 pub use crate::executor::HostExternalCommandOutput;
 pub use crate::history::{HistoryProvider, SharedHistoryProvider};
+
+/// The engine's builtin command names, sorted (rubash#4249 Phase 1,
+/// niubash#1121): the tier-A form of the tier-C
+/// `Executor::builtin_command_names`. It is the engine's canonical
+/// builtin-name table, so a host's completion and highlighting never
+/// hardcode a copy that drifts when a builtin is added or removed.
+/// Sorted by byte value, so a
+/// membership test can binary-search it (the token view's
+/// command-position classification does).
+pub fn builtin_command_names() -> &'static [&'static str] {
+    crate::executor::Executor::builtin_command_names()
+}
 
 #[cfg(test)]
 mod consumer_tests;

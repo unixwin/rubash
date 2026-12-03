@@ -15,12 +15,13 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use rubash::api::{
-    Candidate, CompletionProvider, Diagnostic, DiagnosticKind, DiagnosticSink,
+    Candidate, CommandEvent, CompletionProvider, Diagnostic, DiagnosticKind, DiagnosticSink,
     ExternalCommandHandler, Flow, HistoryProvider, HostExternalCommandOutput, PreparedLine,
-    RcPolicy, RunOptions, Session, SessionEvents, SharedHistoryProvider, StartupClass,
-    StartupContext,
+    Program, RcPolicy, RunOptions, RunUnwind, Session, SessionEvents, SharedHistoryProvider,
+    StartupClass, StartupContext,
 };
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -949,4 +950,256 @@ fn posix_run_expands_aliases_defined_in_the_same_submission() {
     let outcome = session.run(&script, &opts()).expect("run");
     assert_eq!(outcome.status, 0, "{:?}", outcome.classification);
     assert_eq!(read(&dir, "out.txt"), "foo=v bar=\n");
+}
+
+// ---------------------------------------------------------------------------
+// rubash#2376: the parsed-program route. A parsed unit runs on the same
+// RunOutcome channel as source text — the host never matches the
+// engine's error variants — and its read face is the tier-B view.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn issue2376_parse_program_runs_on_the_run_outcome_channel() {
+    let mut session = Session::builder().build().expect("session builds");
+    let source = "greeting=hello; f() { return 4; }; f";
+    let program = session
+        .parse_program(source, Some("unit.sh"))
+        .expect("the program parses");
+    assert_eq!(program.source_name(), Some("unit.sh"));
+    assert_eq!(program.source_text(), Some(source));
+    assert!(
+        program.syntax().function_site("f").is_some(),
+        "the program's tier-B view sees the definition"
+    );
+    let outcome = session
+        .run_program(&program, &opts())
+        .expect("a run of a parsed unit is an outcome, not an error");
+    assert_eq!(outcome.flow, Flow::Completed);
+    assert_eq!(outcome.status, 4);
+    assert_eq!(session.last_status(), 4, "the settled status is $?");
+    assert_eq!(session.variable_value("greeting").as_deref(), Some("hello"));
+}
+
+#[test]
+fn issue2376_run_program_reports_exit_as_a_flow() {
+    let mut session = Session::builder().build().expect("session builds");
+    let program = session.parse_program("exit 7", None).expect("parses");
+    let outcome = session.run_program(&program, &opts()).expect("outcome");
+    assert_eq!(outcome.flow, Flow::ExitRequested(7));
+    assert_eq!(outcome.status, 7);
+    assert_eq!(outcome.classification.unwind, Some(RunUnwind::ExitJump));
+    assert!(outcome.classification.exit_jump);
+    // An exit is a flow the host acts on; the session itself lives.
+    let next = session.run("true", &opts()).expect("the session is usable");
+    assert_eq!(next.status, 0);
+}
+
+#[test]
+fn issue2376_run_program_reaches_the_same_verdict_as_run() {
+    // The same unit, once as text and once parsed: one settle, one
+    // classification — the errexit unwind included.
+    let source = "set -e; false; reached=yes";
+    let mut by_text = Session::builder().build().expect("session builds");
+    let text_outcome = by_text.run(source, &opts()).expect("outcome");
+    let mut by_program = Session::builder().build().expect("session builds");
+    let program = by_program.parse_program(source, None).expect("parses");
+    let program_outcome = by_program.run_program(&program, &opts()).expect("outcome");
+    assert_eq!(program_outcome.flow, text_outcome.flow);
+    assert_eq!(program_outcome.status, text_outcome.status);
+    assert_eq!(
+        program_outcome.classification.unwind,
+        text_outcome.classification.unwind
+    );
+    assert_eq!(
+        program_outcome.classification.errexit_break,
+        text_outcome.classification.errexit_break
+    );
+    assert_ne!(program_outcome.status, 0, "errexit ended the unit");
+    assert_eq!(by_text.variable_value("reached"), None);
+    assert_eq!(by_program.variable_value("reached"), None);
+}
+
+#[test]
+fn issue2376_parse_program_fails_on_a_syntax_error_exactly_like_parse() {
+    let mut session = Session::builder().build().expect("session builds");
+    let source = "echo ok; if then";
+    let program_failure = session
+        .parse_program(source, Some("broken.sh"))
+        .expect_err("a syntax error is a parse failure");
+    let parse_failure = session
+        .parse(source, Some("broken.sh"))
+        .expect_err("the same failure");
+    assert_eq!(program_failure, parse_failure);
+    assert_eq!(program_failure.diagnostic().kind, DiagnosticKind::Parse);
+}
+
+#[test]
+fn issue2376_tier_c_tree_round_trips_and_runs() {
+    let mut session = Session::builder().build().expect("session builds");
+    let parsed = session
+        .parse_program("value=$((6 * 7))", None)
+        .expect("parses");
+    let program = Program::from_ast(parsed.into_ast());
+    assert_eq!(program.source_text(), None, "a host tree carries no text");
+    let outcome = session.run_program(&program, &opts()).expect("outcome");
+    assert_eq!(outcome.flow, Flow::Completed);
+    assert_eq!(session.variable_value("value").as_deref(), Some("42"));
+}
+
+#[derive(Default)]
+struct ObservedEvents {
+    before: Vec<String>,
+    after: Vec<i32>,
+    exits: Vec<i32>,
+}
+
+struct ProgramObserver(Rc<RefCell<ObservedEvents>>);
+
+impl SessionEvents for ProgramObserver {
+    fn before_command(&mut self, event: &CommandEvent) {
+        self.0.borrow_mut().before.push(event.text.clone());
+    }
+
+    fn after_command(&mut self, _event: &CommandEvent, status: i32, _elapsed: Duration) {
+        self.0.borrow_mut().after.push(status);
+    }
+
+    fn exit_requested(&mut self, status: i32) {
+        self.0.borrow_mut().exits.push(status);
+    }
+}
+
+#[test]
+fn issue2376_run_program_drives_the_observer_like_run() {
+    let log = Rc::new(RefCell::new(ObservedEvents::default()));
+    let mut session = Session::builder()
+        .events(Box::new(ProgramObserver(Rc::clone(&log))))
+        .build()
+        .expect("session builds");
+    let program = session.parse_program("exit 5", None).expect("parses");
+    session.run_program(&program, &opts()).expect("outcome");
+    session.run("exit 6", &opts()).expect("outcome");
+    let log = log.borrow();
+    assert_eq!(log.before, vec!["exit 5".to_string(), "exit 6".to_string()]);
+    assert_eq!(log.after, vec![5, 6]);
+    assert_eq!(log.exits, vec![5, 6]);
+}
+
+// ---------------------------------------------------------------------------
+// rubash#4249 Phase 1 (niubash#1121): the escape-hatch lifts — every
+// face below used to be reachable only through the tier-C executor
+// seam or an internal module.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn issue4249_builtin_command_names_is_the_sorted_builtin_table() {
+    let names = rubash::api::builtin_command_names();
+    for builtin in ["cd", "echo", "export", "trap"] {
+        assert!(names.contains(&builtin), "{builtin} is a builtin");
+    }
+    assert!(
+        !names.contains(&"ls"),
+        "an external command is not a builtin"
+    );
+    assert!(
+        names.windows(2).all(|pair| pair[0] <= pair[1]),
+        "sorted, so a membership test can binary-search it"
+    );
+}
+
+#[test]
+fn issue4249_bind_toolkit_is_reachable_through_the_contract() {
+    use rubash::api::bind::{
+        format_invalid_keymap, format_macro_plain, format_variable_plain, parse_inputrc_with_env,
+        parse_positional_binding, parse_unix_command_spec, strip_set_keyword, BindingSpec,
+        InputrcEnv, DEFAULT_FUNCTION_BINDINGS, READLINE_FUNCTIONS,
+    };
+    assert!(READLINE_FUNCTIONS.contains(&"accept-line"));
+    assert!(DEFAULT_FUNCTION_BINDINGS
+        .iter()
+        .any(|(seq, name)| *seq == "\\C-a" && *name == "beginning-of-line"));
+    let parsed = parse_positional_binding("\"\\C-t\": \"text\"").expect("a macro binding parses");
+    assert!(matches!(parsed.spec, BindingSpec::Macro { ref text } if text == "text"));
+    let (_keyseq, command) =
+        parse_unix_command_spec("\"\\C-x\": echo hi").expect("a bind -x spec parses");
+    assert_eq!(command, "echo hi");
+    assert!(strip_set_keyword("set bell-style none").is_some());
+    assert!(strip_set_keyword("\"\\C-a\": beginning-of-line").is_none());
+    assert_eq!(
+        format_variable_plain("bell-style", "none"),
+        "bell-style is set to `none'"
+    );
+    assert_eq!(format_macro_plain("\\C-t", "text"), "\\C-t outputs text");
+    assert_eq!(
+        format_invalid_keymap("bogus"),
+        "`bogus': invalid keymap name"
+    );
+    let inputrc = parse_inputrc_with_env(
+        "set bell-style none\n\"\\C-t\": \"text\"\n",
+        "test.inputrc",
+        &InputrcEnv::default(),
+        &mut |_| None,
+    );
+    assert!(inputrc
+        .variables
+        .iter()
+        .any(|(name, value)| name == "bell-style" && value == "none"));
+    assert_eq!(inputrc.bindings.len(), 1);
+    assert!(inputrc.diagnostics.is_empty(), "{:?}", inputrc.diagnostics);
+}
+
+#[test]
+fn issue4249_execute_unix_command_runs_the_bind_x_protocol() {
+    let mut session = Session::builder().build().expect("session builds");
+    let outcome = session.execute_unix_command(
+        "READLINE_LINE=\"$READLINE_LINE!\"; READLINE_POINT=2",
+        "hello",
+        5,
+        0,
+    );
+    assert_eq!(outcome.line.as_deref(), Some("hello!"));
+    assert_eq!(outcome.point, Some(2));
+    assert_eq!(outcome.status, 0);
+    assert!(!outcome.interrupted);
+    assert_eq!(
+        session.variable_value("READLINE_LINE"),
+        None,
+        "the READLINE_* variables exist only for the command's duration"
+    );
+}
+
+#[test]
+fn issue4249_read_bash_input_line_follows_a_retargeted_fd0() {
+    let dir = temp_dir("bash-input-line");
+    std::fs::write(dir.join("input.txt"), "first line\nsecond\n").expect("input file");
+    let mut session = Session::builder()
+        .working_directory(&dir)
+        .build()
+        .expect("session builds");
+    // Relative spelling: see posix_run_expands_aliases_defined_in_the_same_submission.
+    let outcome = session.run("exec 0<input.txt", &opts()).expect("run");
+    assert_eq!(outcome.status, 0);
+    let mut line = String::new();
+    let read = session
+        .read_bash_input_line(&mut line)
+        .expect("fd 0 is retargeted, so the engine reads it");
+    assert!(read > 0);
+    assert_eq!(line.trim_end(), "first line");
+    line.clear();
+    session.read_bash_input_line(&mut line);
+    assert_eq!(line.trim_end(), "second");
+}
+
+#[test]
+fn issue4249_path_and_termsig_faces_answer_through_the_contract() {
+    let session = Session::builder().build().expect("session builds");
+    assert_eq!(
+        session.find_path_file("no-such-script-rubash-4249.sh"),
+        None
+    );
+    assert_eq!(
+        session.terminating_signal(),
+        None,
+        "no signal death is pending on a fresh session"
+    );
 }

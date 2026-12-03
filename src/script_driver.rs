@@ -5025,6 +5025,46 @@ fn run_source_impl(
     status
 }
 
+/// rubash#2376: execute one already-parsed unit as a reader unit —
+/// the parsed-program route of `Session::run_program`. The unit-level
+/// bookkeeping is `run_source_impl`'s, applied to a tree the reader
+/// did not read: the outermost-unit errexit-suppression reset and the
+/// nested-run marker (rubash#2652 / #2332), the reader-unit source
+/// park for the comsub-body error echo (rubash#2783, when the program
+/// carries its text), the shared unit catch (`settle_unit_result`),
+/// and the parse-abort status record (rubash#2680). Nothing is
+/// re-lexed or re-parsed: GNU's reader executes each parsed unit as
+/// given (eval.c:61 reader_loop → eval.c:183 execute_command).
+pub(crate) fn run_parsed_unit(
+    executor: &mut Executor,
+    ast: &crate::parser::Ast,
+    text: Option<&str>,
+    line_offset: usize,
+    interactive: bool,
+) -> i32 {
+    let source_run_prior = executor.source_run_active.get();
+    if !source_run_prior {
+        executor.clear_errexit_suppressed_terminal();
+    }
+    executor.source_run_active.set(true);
+    let saved_unit_source = text.map(|text| {
+        executor
+            .shell_state
+            .reader_unit_source
+            .replace(Some((std::rc::Rc::from(text), line_offset)))
+    });
+    let exec_result = executor.execute_ast(ast);
+    let status = settle_unit_result(executor, exec_result, interactive);
+    if let Some(saved) = saved_unit_source {
+        executor.shell_state.reader_unit_source.replace(saved);
+    }
+    if executor.parse_error_pending() {
+        executor.set_last_exit_code(status);
+    }
+    executor.source_run_active.set(source_run_prior);
+    status
+}
+
 #[allow(clippy::too_many_arguments)]
 /// rubash#2783: park the executing reader unit's source text (and its
 /// line offset) on the executor's shell state for the unit's extent,
@@ -5945,6 +5985,28 @@ fn run_source_impl_inner_body(
     executor.exec_replace_final_frame.set(final_unit);
     let exec_result = executor.execute_ast(&ast);
     executor.exec_replace_final_frame.set(saved_final_frame);
+    settle_unit_result(executor, exec_result, interactive)
+}
+
+/// The reader's verdict on one executed unit: map the unit's
+/// `execute_ast` result onto the unit bookkeeping the driver layer
+/// classifies from (the exit-jump pending, the errexit-unwind and
+/// signal-discard records, the cancellation record) and return the
+/// unit's status. This is the catch GNU's reader makes around each
+/// unit it executes (eval.c:61 reader_loop: the top-level setjmp at
+/// eval.c:79 and its ERREXIT / EXITPROG / DISCARD arms at
+/// eval.c:97-118; builtins/evalstring.c:315 parse_and_execute: the
+/// setjmp at :372 and its arms at :379-423) — one mapping,
+/// shared by the source driver above and by the Session faces that
+/// execute a unit the driver did not read (rubash#4249 Phase 1: the
+/// idle-boundary signal dispatch; rubash#2376: the parsed-program
+/// route), so a host never re-derives the verdict from the engine's
+/// error variants.
+pub(crate) fn settle_unit_result(
+    executor: &mut Executor,
+    exec_result: Result<(), ExecuteError>,
+    interactive: bool,
+) -> i32 {
     match exec_result {
         Ok(()) => executor.last_exit_code(),
         // ExitCode/FatalFunctionError reached the list top: GNU unwound via

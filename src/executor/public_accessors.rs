@@ -1223,6 +1223,31 @@ impl Executor {
         self.inject_signal(2);
     }
 
+    /// rubash#4249 (Phase 1): the reader's idle-boundary signal
+    /// dispatch — one command-boundary poll with no command running.
+    ///
+    /// GNU: while the interactive reader waits for input, a signal
+    /// that interrupts readline's read(2) runs `bash_event_hook`
+    /// (bashline.c:4973), whose tail is `check_signals_and_traps`
+    /// (bashline.c:5018 → trap.c:679): `check_signals` (trap.c:670,
+    /// QUIT — the interrupt and terminating-signal verdicts) followed
+    /// by `run_pending_traps` (trap.c:328 — the trapped actions). The
+    /// engine adjudicates both halves in one pass at a command
+    /// boundary (`run_pending_signal_traps`), and an empty program's
+    /// run is exactly that boundary: `execute_ast` establishes the run
+    /// context trap actions execute under (the env-journal attribution
+    /// and the run-nesting marker), the list walk executes nothing — no
+    /// command, no DEBUG trap, nothing recorded — and the walker's tail
+    /// poll is the only work done. Hosts used to reproduce this by
+    /// building an empty `Ast` through the tier-C seam; the engine owns
+    /// the shape now, and `Session::poll_pending_traps` reports its
+    /// verdict as a value.
+    pub(crate) fn dispatch_idle_signal_boundary(&mut self) -> Result<(), ExecuteError> {
+        self.execute_ast(&crate::parser::Ast {
+            commands: Vec::new(),
+        })
+    }
+
     /// GNU execute_cmd.c:652-656: `!` gives the command CMD_IGNORE_RETURN
     /// under errexit — the grouped drivers' post-group `status != 0 &&
     /// errexit` check reads this to honor the exemption.

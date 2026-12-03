@@ -116,6 +116,10 @@ pub mod profiler;
 // executor uses for $PWD.
 pub use path::bash_invocation_name;
 pub use path::shell_pwd_display_path;
+// rubash#4249 Phase 1: the `bind -x` run outcome is the value the
+// Session face `execute_unix_command` returns, so it must be nameable
+// (the tier-A re-export lives in `crate::api`).
+pub use bind_builtins::BindXRunOutcome;
 mod job_builtins;
 mod job_control_wait;
 mod limit_builtins;
