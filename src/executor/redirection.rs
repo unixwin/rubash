@@ -421,23 +421,20 @@ impl Executor {
     /// A redirect injected from an enclosing compound
     /// (GROUP_REDIRECT_INJECTED_MARK) mirrors a redirection GNU applies once
     /// to the compound's real descriptors (redir.c:767-955
-    /// do_redirection_internal). When the fd table already carries a File
-    /// endpoint for that fd — the group scope's binding — the leaf must
-    /// write through that shared open file description, not a fresh
-    /// append-mode reopen whose offset starts at the file's end while the
-    /// bound description's offset stays behind (or vice versa: a dup of the
-    /// bound fd clobbers what append-channel leaves wrote). Returns true
-    /// when the injected redirect is already realized by the live binding.
+    /// do_redirection_internal). When the fd table already carries an entry
+    /// for that fd — the group scope's binding, or a body `exec` mutation
+    /// such as `exec 1>&-` (`redir.c:1239 r_close_this`,
+    /// `builtins/exec.def:132-136`) — the live `fd_table` entry is
+    /// authoritative, and the leaf must never re-open the outer compound's
+    /// target on top of it. Returns true when `redirect` is an injected
+    /// group redirect whose descriptor already has an entry in `fd_table`.
     pub(in crate::executor) fn injected_redirect_fd_is_bound(
         &self,
         redirect: &Redirect,
         fd: u32,
     ) -> bool {
         crate::executor::support_names::is_injected_group_redirect(redirect)
-            && matches!(
-                self.fd_table.write_endpoint(fd),
-                Some(FdWriteEndpoint::File(_))
-            )
+            && self.fd_table.entries.contains_key(&fd)
     }
 
     /// RESTRICTED_SHELL scan for a COMPOUND command's own redirects (#804).
@@ -3658,25 +3655,14 @@ impl Executor {
                         return Ok(true);
                     }
                     // See injected_redirect_fd_is_bound: an injected group
-                    // redirect is already realized when the seeded fd holds
-                    // the group's shared File binding (the seeded state maps
-                    // fd-table File endpoints to SharedFile one-to-one).
-                    // The pipeline routing walks (route_pipeline_stage_streams,
-                    // pipeline_stage_stdio_targets) re-seed fd 1 as the stage
-                    // pipe (OutputTarget::Stdout, defer_stdout_writes) BEFORE
-                    // the ordered walk — the binding is still the group's
-                    // File in the fd table, so the skip must hold there too:
-                    // falling through to open_command_output_target replaced
-                    // the shared description with a Path target whose writes
-                    // reopen in append mode on a second offset, and the
-                    // body's later writes through the bound handle overwrote
-                    // the pipeline's contribution (niubash#532:
-                    // `( echo A; printf B | cat; echo C ) > f` lost B).
-                    if self.injected_redirect_fd_is_bound(redirect, fd)
-                        && (matches!(state.fds.get(&fd), Some(OutputTarget::SharedFile(_)))
-                            || (state.defer_stdout_writes
-                                && matches!(state.fds.get(&fd), Some(OutputTarget::Stdout))))
-                    {
+                    // redirect is already realized by the enclosing compound's
+                    // fd-table entry (or superseded by a body `exec` close /
+                    // rebinding such as `exec 1>&-`), and pipeline routing
+                    // walks re-seed fd 1 as OutputTarget::Stdout with
+                    // defer_stdout_writes. In all cases, skip re-opening the
+                    // outer target so the live fd-table binding (or stage
+                    // pipe) stays authoritative (niubash#532, rubash#4307).
+                    if self.injected_redirect_fd_is_bound(redirect, fd) {
                         state.saw_output_redirect = true;
                         continue;
                     }
