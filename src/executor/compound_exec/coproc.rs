@@ -40,7 +40,7 @@ fn dup_process_std_handle(fd: u32) -> Option<std::fs::File> {
 enum CoprocFdSpec {
     Null,
     Pipe(std::io::PipeWriter),
-    File(std::fs::File),
+    File(crate::fd::RedirectFile),
 }
 
 impl CoprocFdSpec {
@@ -56,7 +56,7 @@ impl CoprocFdSpec {
         match self {
             CoprocFdSpec::Null => Stdio::null(),
             CoprocFdSpec::Pipe(writer) => Stdio::from(writer),
-            CoprocFdSpec::File(file) => Stdio::from(file),
+            CoprocFdSpec::File(file) => file.into_stdio(),
         }
     }
 }
@@ -73,8 +73,8 @@ fn write_coproc_redirect_diagnostic(spec: &CoprocFdSpec, text: &str) {
     use std::io::Write as _;
     match spec {
         CoprocFdSpec::File(file) => {
-            if let Ok(mut dup) = file.try_clone() {
-                let _ = dup.write_all(text.as_bytes());
+            if let Ok(dup) = file.try_clone() {
+                let _ = crate::fd::write_redirect_file_all(&dup, text.as_bytes());
             }
         }
         CoprocFdSpec::Pipe(writer) => {
@@ -107,10 +107,10 @@ fn coproc_doomed_stdin(
 /// the same error) and hand back None so the caller returns the
 /// walk's Declined outcome.
 fn coproc_open_or_report(
-    result: std::io::Result<std::fs::File>,
+    result: std::io::Result<crate::fd::RedirectFile>,
     err_spec: &CoprocFdSpec,
     prefix: &str,
-) -> Option<std::fs::File> {
+) -> Option<crate::fd::RedirectFile> {
     match result {
         Ok(file) => Some(file),
         Err(error) => {
@@ -129,17 +129,20 @@ fn coproc_open_or_report(
 /// dup_process_std_handle this reports failure (and maps a missing
 /// std handle to /dev/null / NUL) because the seed feeds the ordered
 /// redirect application, whose errors already have a reporting path.
-fn dup_coproc_process_fd(fd: u32) -> std::io::Result<std::fs::File> {
+fn dup_coproc_process_fd(fd: u32) -> std::io::Result<crate::fd::RedirectFile> {
     let handle = crate::fd::process_std_handle(fd);
     if handle == 0 || handle == -1 {
         return if cfg!(windows) {
-            std::fs::OpenOptions::new().write(true).open("NUL")
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("NUL")
+                .map(crate::fd::RedirectFile::from)
         } else {
-            std::fs::File::create("/dev/null")
+            std::fs::File::create("/dev/null").map(crate::fd::RedirectFile::from)
         };
     }
     let dup = crate::fd::duplicate_handle(handle)?;
-    Ok(crate::fd::handle_to_file(dup))
+    Ok(crate::fd::handle_to_redirect_file(dup))
 }
 
 /// rubash#1632 save-slot hand-back under the ordered redirect pass
@@ -199,12 +202,7 @@ fn coproc_spec_binding(spec: &CoprocFdSpec, path: &Option<PathBuf>) -> Option<Co
         CoprocFdSpec::File(file) => {
             let cloned = file.try_clone().ok()?;
             Some(CoprocFdBinding::File {
-                file: Rc::new(FileFd {
-                    handle: crate::fd::into_handle(cloned),
-                    closed: std::cell::Cell::new(false),
-                    adopted: false,
-                    path: path.clone().unwrap_or_default(),
-                }),
+                file: FileFd::from_redirect_file(cloned, path.clone().unwrap_or_default()),
                 read: false,
                 write: true,
             })
@@ -212,12 +210,14 @@ fn coproc_spec_binding(spec: &CoprocFdSpec, path: &Option<PathBuf>) -> Option<Co
         CoprocFdSpec::Null => Some(CoprocFdBinding::Closed),
         CoprocFdSpec::Pipe(writer) => {
             let cloned = writer.try_clone().ok()?;
+            let handle = crate::fd::into_handle(cloned);
             Some(CoprocFdBinding::File {
                 file: Rc::new(FileFd {
-                    handle: crate::fd::into_handle(cloned),
+                    handle,
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path: PathBuf::from("coproc:pipe"),
+                    is_socket: false,
                 }),
                 read: false,
                 write: true,
@@ -330,7 +330,7 @@ fn coproc_source_spec(
             CoprocFdBinding::File { file, .. } => {
                 let dup = crate::fd::duplicate_handle_inheritable(file.handle).ok()?;
                 Some((
-                    CoprocFdSpec::File(crate::fd::handle_to_file(dup)),
+                    CoprocFdSpec::File(crate::fd::handle_to_redirect_file(dup)),
                     Some(file.path.clone()),
                 ))
             }
@@ -348,7 +348,7 @@ fn coproc_source_spec(
     }?;
     let dup = crate::fd::duplicate_handle_inheritable(file.handle).ok()?;
     Some((
-        CoprocFdSpec::File(crate::fd::handle_to_file(dup)),
+        CoprocFdSpec::File(crate::fd::handle_to_redirect_file(dup)),
         Some(file.path.clone()),
     ))
 }
@@ -1475,12 +1475,14 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: std::path::PathBuf::from(format!("coproc:{pid}:stdin")),
+                        is_socket: false,
                     });
                     let coproc_read_file = Rc::new(FileFd {
                         handle: crate::fd::into_handle(stdout_reader),
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: std::path::PathBuf::from(format!("coproc:{pid}:stdout")),
+                        is_socket: false,
                     });
                     let (coproc_read_fd, coproc_write_fd) = self.allocate_coproc_fds();
                     self.fd_table.open_input(
@@ -1971,7 +1973,7 @@ impl Executor {
                 // The forwarder itself append-opens this path per
                 // chunk, so an append open here lands in the same
                 // file with the same semantics.
-                CoprocFdSpec::File(open_redirect_append(path)?)
+                CoprocFdSpec::File(crate::fd::RedirectFile::from(open_redirect_append(path)?))
             }
             None => self.coproc_stderr_direct_spec()?,
         };
@@ -2060,15 +2062,13 @@ impl Executor {
                             extra_bindings.insert(
                                 fd,
                                 CoprocFdBinding::File {
-                                    file: Rc::new(FileFd {
-                                        handle: crate::fd::into_handle(file),
-                                        closed: std::cell::Cell::new(false),
-                                        adopted: false,
-                                        path: self.session_path(shell_path_to_windows(
+                                    file: FileFd::from_redirect_file(
+                                        file,
+                                        self.session_path(shell_path_to_windows(
                                             &target,
                                             &self.shell_state.env_vars,
                                         )),
-                                    }),
+                                    ),
                                     read: false,
                                     write: true,
                                 },
@@ -2080,7 +2080,7 @@ impl Executor {
                     let session_target =
                         self.session_path(self.redirect_target_filesystem_path(&target));
                     let Some(file) = coproc_open_or_report(
-                        open_redirect_append(&session_target),
+                        open_redirect_append(&session_target).map(crate::fd::RedirectFile::from),
                         &err_spec,
                         &self.error_prefix(),
                     ) else {
@@ -2113,12 +2113,7 @@ impl Executor {
                             extra_bindings.insert(
                                 fd,
                                 CoprocFdBinding::File {
-                                    file: Rc::new(FileFd {
-                                        handle: crate::fd::into_handle(file),
-                                        closed: std::cell::Cell::new(false),
-                                        adopted: false,
-                                        path: session_target,
-                                    }),
+                                    file: FileFd::from_redirect_file(file, session_target),
                                     read: false,
                                     write: true,
                                 },
@@ -2159,7 +2154,7 @@ impl Executor {
                     let session_target =
                         self.session_path(self.redirect_target_filesystem_path(&target));
                     let Some(file) = coproc_open_or_report(
-                        open_redirect_append(&session_target),
+                        open_redirect_append(&session_target).map(crate::fd::RedirectFile::from),
                         &err_spec,
                         &self.error_prefix(),
                     ) else {
@@ -2519,15 +2514,13 @@ impl Executor {
                             extra_bindings.insert(
                                 fd,
                                 CoprocFdBinding::File {
-                                    file: Rc::new(FileFd {
-                                        handle: crate::fd::into_handle(file),
-                                        closed: std::cell::Cell::new(false),
-                                        adopted: false,
-                                        path: self.session_path(shell_path_to_windows(
+                                    file: FileFd::from_redirect_file(
+                                        file,
+                                        self.session_path(shell_path_to_windows(
                                             &target,
                                             &self.shell_state.env_vars,
                                         )),
-                                    }),
+                                    ),
                                     read: true,
                                     write: false,
                                 },
@@ -2548,7 +2541,8 @@ impl Executor {
                             std::fs::OpenOptions::new()
                                 .read(true)
                                 .write(true)
-                                .open(&session_target),
+                                .open(&session_target)
+                                .map(crate::fd::RedirectFile::from),
                             &err_spec,
                             &self.error_prefix(),
                         ) else {
@@ -2565,12 +2559,7 @@ impl Executor {
                         extra_bindings.insert(
                             fd,
                             CoprocFdBinding::File {
-                                file: Rc::new(FileFd {
-                                    handle: crate::fd::into_handle(file),
-                                    closed: std::cell::Cell::new(false),
-                                    adopted: false,
-                                    path: session_target,
-                                }),
+                                file: FileFd::from_redirect_file(file, session_target),
                                 read: true,
                                 write: true,
                             },
@@ -2661,18 +2650,22 @@ impl Executor {
         Ok(match self.fd_table.write_endpoint(2) {
             None | Some(FdWriteEndpoint::Stderr) => CoprocFdSpec::File(dup_coproc_process_fd(2)?),
             Some(FdWriteEndpoint::Stdout) => CoprocFdSpec::File(dup_coproc_process_fd(1)?),
-            Some(FdWriteEndpoint::File(file_fd)) => CoprocFdSpec::File(crate::fd::handle_to_file(
-                crate::fd::duplicate_handle_inheritable(file_fd.handle)?,
-            )),
+            Some(FdWriteEndpoint::File(file_fd)) => {
+                CoprocFdSpec::File(crate::fd::handle_to_redirect_file(
+                    crate::fd::duplicate_handle_inheritable(file_fd.handle)?,
+                ))
+            }
             Some(FdWriteEndpoint::ProcessSubstitution { path, .. }) => {
                 // The plan always forwards this endpoint, so the
                 // direct seed never serves it in practice; mirror
                 // the forwarder's append-open if it ever did.
-                CoprocFdSpec::File(open_redirect_append(&path)?)
+                CoprocFdSpec::File(crate::fd::RedirectFile::from(open_redirect_append(&path)?))
             }
-            Some(FdWriteEndpoint::CoprocStdin { fd, .. }) => CoprocFdSpec::File(
-                crate::fd::handle_to_file(crate::fd::duplicate_handle_inheritable(fd.handle)?),
-            ),
+            Some(FdWriteEndpoint::CoprocStdin { fd, .. }) => {
+                CoprocFdSpec::File(crate::fd::handle_to_redirect_file(
+                    crate::fd::duplicate_handle_inheritable(fd.handle)?,
+                ))
+            }
             // rubash#1898: mirrors the plan's /dev/full arm.
             Some(FdWriteEndpoint::FullDevice) => CoprocFdSpec::Null,
             // rubash#2042: mirrors the plan's synthetic-/proc arm —

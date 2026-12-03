@@ -396,7 +396,7 @@ impl Executor {
                     stdio.map(|resolved| match resolved {
                         BackgroundStdio::Inherit => std::process::Stdio::inherit(),
                         BackgroundStdio::Null => std::process::Stdio::null(),
-                        BackgroundStdio::File(file) => std::process::Stdio::from(file),
+                        BackgroundStdio::File(file) => file.into_stdio(),
                     });
                 process
                     .stdin(stdin_stdio)
@@ -929,8 +929,6 @@ impl Executor {
         // across), so resolve each stdio disposition to an owned inheritable
         // HANDLE and spawn through STARTUPINFOEXW +
         // PROC_THREAD_ATTRIBUTE_HANDLE_LIST (src/fd::spawn_whitelisted).
-        #[cfg(windows)]
-        use std::os::windows::io::AsRawHandle;
         let mut owned_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut std_handles = [0 as crate::fd::HANDLE; 3];
         for (fd, resolved) in stdio.iter().enumerate() {
@@ -945,18 +943,7 @@ impl Executor {
                 }
                 BackgroundStdio::Null => crate::fd::open_null_device_inheritable()?,
                 BackgroundStdio::File(file) => {
-                    #[cfg(windows)]
-                    {
-                        crate::fd::duplicate_handle_inheritable(
-                            file.as_raw_handle() as crate::fd::HANDLE
-                        )?
-                    }
-                    #[cfg(unix)]
-                    {
-                        crate::fd::duplicate_handle_inheritable(
-                            std::os::unix::io::AsRawFd::as_raw_fd(file),
-                        )?
-                    }
+                    crate::fd::duplicate_handle_inheritable(file.as_raw())?
                 }
             };
             owned_handles.push(h);

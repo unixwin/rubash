@@ -4374,16 +4374,7 @@ impl Executor {
                         redirect.append,
                         redirect.clobber,
                     ) {
-                        #[cfg(windows)]
-                        let raw = {
-                            use std::os::windows::io::AsRawHandle;
-                            file.as_raw_handle() as crate::fd::HANDLE
-                        };
-                        #[cfg(unix)]
-                        let raw = {
-                            use std::os::unix::io::AsRawFd;
-                            file.as_raw_fd()
-                        };
+                        let raw = file.as_raw();
                         self.stamp_child_fd_handle(
                             &mut process,
                             &mut command_fd_pins,
@@ -4397,7 +4388,7 @@ impl Executor {
                         if let Ok(clone) = file.try_clone() {
                             walk_opened.insert(
                                 fd,
-                                crate::executor::fd_table::FileFd::from_file(clone, path),
+                                crate::executor::fd_table::FileFd::from_redirect_file(clone, path),
                             );
                         }
                     }
@@ -4564,7 +4555,7 @@ impl Executor {
             // classified readwrite open (the same ladder the builtin
             // faces probe `<>` with).
             let readwrite = redirect.kind == crate::parser::RedirectKind::ReadWrite;
-            let mut opened_file: Option<std::fs::File> = None;
+            let mut opened_file: Option<crate::fd::RedirectFile> = None;
             let raw = if let Some(file) = &stashed {
                 file.handle
             } else {
@@ -4573,6 +4564,7 @@ impl Executor {
                         open_redirect_append(&self.session_path(
                             self.redirect_target_filesystem_path_for(redirect, &target),
                         ))
+                        .map(crate::fd::RedirectFile::from)
                     } else {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)
                             .map_err(|error| crate::posix_errors::path_error(&target, error))
@@ -4585,16 +4577,7 @@ impl Executor {
                 let Ok(file) = opened else {
                     continue;
                 };
-                #[cfg(windows)]
-                let raw = {
-                    use std::os::windows::io::AsRawHandle;
-                    file.as_raw_handle() as crate::fd::HANDLE
-                };
-                #[cfg(unix)]
-                let raw = {
-                    use std::os::unix::io::AsRawFd;
-                    file.as_raw_fd()
-                };
+                let raw = file.as_raw();
                 opened_file = Some(file);
                 raw
             };
@@ -4634,7 +4617,10 @@ impl Executor {
             let walk_file = match (&stashed, &opened_file) {
                 (Some(file), _) => Some(file.clone()),
                 (None, Some(file)) => file.try_clone().ok().map(|clone| {
-                    crate::executor::fd_table::FileFd::from_file(clone, target.clone().into())
+                    crate::executor::fd_table::FileFd::from_redirect_file(
+                        clone,
+                        target.clone().into(),
+                    )
                 }),
                 (None, None) => None,
             };
@@ -4927,16 +4913,7 @@ impl Executor {
         let Ok(file) = self.open_input_redirect(&carrier) else {
             return;
         };
-        #[cfg(windows)]
-        let raw = {
-            use std::os::windows::io::AsRawHandle;
-            file.as_raw_handle() as crate::fd::HANDLE
-        };
-        #[cfg(unix)]
-        let raw = {
-            use std::os::unix::io::AsRawFd;
-            file.as_raw_fd()
-        };
+        let raw = file.as_raw();
         self.stamp_child_fd_handle(
             process,
             command_fd_pins,
@@ -5482,7 +5459,7 @@ impl Executor {
                     stdio_null[index] = true;
                 }
                 super::compound_exec::BackgroundStdio::File(file) => {
-                    let dup = unsafe { libc::dup(file.as_raw_fd()) };
+                    let dup = unsafe { libc::dup(file.as_raw()) };
                     if dup < 0 {
                         return Err(std::io::Error::last_os_error());
                     }

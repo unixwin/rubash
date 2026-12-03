@@ -365,7 +365,7 @@ enum ExecSpawnBinding {
     /// fd-table File endpoint's handle); clones share one open
     /// file description. The path is the shell-level target
     /// spelling for the /dev/stdout operand materializer.
-    File(std::rc::Rc<std::fs::File>, Option<String>),
+    File(std::rc::Rc<crate::fd::RedirectFile>, Option<String>),
     /// Closed at this walk position (`>&-` / `N>&-`).
     Closed,
 }
@@ -631,7 +631,7 @@ impl Executor {
             // Raw error: every caller of this function applies
             // posix_errors::path_error itself.
             let file = self.open_net_redirect_raw(target)?;
-            let file_fd = FileFd::from_file(file, target.into());
+            let file_fd = FileFd::from_redirect_file(file, target.into());
             // rubash#3655: one O_RDWR description — a single
             // open_readwrite install, not an input bind followed by
             // an output bind (the second would retire the first).
@@ -683,7 +683,7 @@ impl Executor {
                 FdWriteEndpoint::FullDevice
             } else {
                 let write_file = self.create_redirect_output("/dev/null", true)?;
-                FdWriteEndpoint::File(FileFd::from_file(write_file, target.into()))
+                FdWriteEndpoint::File(FileFd::from_redirect_file(write_file, target.into()))
             };
             self.fd_table
                 .open_readwrite(fd, FdReadEndpoint::File(read_fd), write, dynamic);
@@ -864,7 +864,7 @@ impl Executor {
         // socket, not a filesystem path (redir.c netopen).
         if crate::special_paths::is_net_redirect_target(&target) {
             let file = self.open_net_redirect(&target)?;
-            let file_fd = FileFd::from_file(file, target.clone().into());
+            let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             self.fd_table
                 .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -890,7 +890,7 @@ impl Executor {
                     .open_output(fd, FdWriteEndpoint::FullDevice, dynamic);
             } else {
                 let file = self.create_redirect_output("/dev/null", true)?;
-                let file_fd = FileFd::from_file(file, target.clone().into());
+                let file_fd = FileFd::from_redirect_file(file, target.clone().into());
                 self.fd_table
                     .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             }
@@ -998,9 +998,9 @@ impl Executor {
         fd: u32,
         target: String,
         dynamic: bool,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_file(file, target.clone().into());
+        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -5275,7 +5275,7 @@ impl Executor {
                     if fd >= 3 {
                         preopened.insert(
                             position,
-                            FileFd::from_file(file.try_clone()?, target.clone().into()),
+                            FileFd::from_redirect_file(file.try_clone()?, target.clone().into()),
                         );
                     }
                     bindings.insert(
@@ -5425,11 +5425,11 @@ impl Executor {
         redirect: &crate::parser::Redirect,
         target: &str,
         append: bool,
-    ) -> Result<std::fs::File, ExecuteError> {
+    ) -> Result<crate::fd::RedirectFile, ExecuteError> {
         if let Some(file) =
             crate::executor::external_redirects::open_spawn_full_device(target, append)
         {
-            return Ok(file);
+            return Ok(file.into());
         }
         if append {
             // rubash#3286: the append open is a classified open, not
@@ -5453,15 +5453,13 @@ impl Executor {
     /// else stays Ambient.
     fn exec_spawn_table_binding(&self, fd: u32) -> ExecSpawnBinding {
         match self.fd_table.write_endpoint(fd) {
-            Some(FdWriteEndpoint::File(file_fd)) => {
-                match crate::fd::duplicate_handle_inheritable(file_fd.handle) {
-                    Ok(dup) => ExecSpawnBinding::File(
-                        std::rc::Rc::new(crate::fd::handle_to_file(dup)),
-                        Some(file_fd.path.to_string_lossy().into_owned()),
-                    ),
-                    Err(_) => ExecSpawnBinding::Ambient(fd),
-                }
-            }
+            Some(FdWriteEndpoint::File(file_fd)) => match file_fd.duplicate_redirect_file() {
+                Ok(file) => ExecSpawnBinding::File(
+                    std::rc::Rc::new(file),
+                    Some(file_fd.path.to_string_lossy().into_owned()),
+                ),
+                Err(_) => ExecSpawnBinding::Ambient(fd),
+            },
             // rubash#3985: a /dev/full table binding materializes as
             // the opened device (the #2550 full_device_stdio_slot
             // precedent in the external planner): GNU's image
@@ -5478,7 +5476,7 @@ impl Executor {
                     false,
                 ) {
                     Some(file) => ExecSpawnBinding::File(
-                        std::rc::Rc::new(file),
+                        std::rc::Rc::new(file.into()),
                         Some("/dev/full".to_string()),
                     ),
                     None => ExecSpawnBinding::Ambient(fd),
@@ -5524,15 +5522,14 @@ impl Executor {
         binding: &ExecSpawnBinding,
     ) -> Result<Stdio, ExecuteError> {
         match binding {
-            ExecSpawnBinding::File(file, _) => Ok(Stdio::from(file.as_ref().try_clone()?)),
+            ExecSpawnBinding::File(file, _) => Ok(file.as_ref().try_clone()?.into_stdio()),
             ExecSpawnBinding::Closed => Ok(Stdio::null()),
             ExecSpawnBinding::Ambient(fd) if *fd == slot => self.exec_inherited_stdio(*fd),
             ExecSpawnBinding::Ambient(fd) => {
                 let fd = *fd;
                 match self.fd_table.write_endpoint(fd) {
                     Some(FdWriteEndpoint::File(file_fd)) => {
-                        let dup = crate::fd::duplicate_handle_inheritable(file_fd.handle)?;
-                        Ok(Stdio::from(crate::fd::handle_to_file(dup)))
+                        Ok(file_fd.duplicate_redirect_file()?.into_stdio())
                     }
                     Some(FdWriteEndpoint::Stderr) => Ok(Stdio::from(
                         crate::executor::external_redirects::dup_process_handle(2)?,
@@ -5759,8 +5756,7 @@ impl Executor {
                     // file's clone, or the process stdout channel).
                     match self.fd_table.write_endpoint(1) {
                         Some(FdWriteEndpoint::File(file_fd)) => {
-                            let dup = crate::fd::duplicate_handle_inheritable(file_fd.handle)?;
-                            let mut diag = crate::fd::handle_to_file(dup);
+                            let mut diag = file_fd.duplicate_redirect_file()?;
                             crate::builtins::exec::execute_with_child_stdio_closing(
                                 Some(&mut *self),
                                 &exec_args,
@@ -7812,7 +7808,7 @@ impl Executor {
                         // connects (redir.c netopen serves both
                         // directions); the socket binds as the read end.
                         let file = self.open_net_redirect(&target)?;
-                        let file_fd = FileFd::from_file(file, target.clone().into());
+                        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
                         self.set_fd_input_file(fd, file_fd, fd != 0);
                     } else if crate::special_paths::is_zero_device(&target)
                         || crate::special_paths::is_full_device(&target)

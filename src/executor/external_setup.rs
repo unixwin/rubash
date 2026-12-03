@@ -114,7 +114,7 @@ pub(in crate::executor) enum PendingStdinChannel {
 pub(in crate::executor) struct OwnBindingFold {
     pub(in crate::executor) source_fd: u32,
     pub(in crate::executor) base_offset: usize,
-    pub(in crate::executor) file: std::fs::File,
+    pub(in crate::executor) file: crate::fd::RedirectFile,
 }
 
 #[derive(Debug)]
@@ -998,11 +998,12 @@ impl Executor {
                             .write(true)
                             .create(true)
                             .open(&path)
+                            .map(crate::fd::RedirectFile::from)
                     } else {
                         self.open_input_redirect(&target)
                     };
                     let file = opened.ok()?;
-                    let bound = FileFd::from_file(file, path);
+                    let bound = FileFd::from_redirect_file(file, path);
                     self.own_input_bindings.insert(fd, bound.clone());
                     return Some(bound);
                 }
@@ -1084,7 +1085,7 @@ impl Executor {
                         });
                     }
                 }
-                let bound = FileFd::from_file(file, target.to_string().into());
+                let bound = FileFd::from_redirect_file(file, target.to_string().into());
                 self.own_input_bindings.insert(fd, bound.clone());
                 Some(bound)
             }
@@ -1386,8 +1387,7 @@ impl Executor {
                 None
             };
             let file = if let Some(file_fd) = preopened_readwrite {
-                let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                crate::fd::handle_to_file(dup)
+                file_fd.duplicate_redirect_file()?
             } else if redirect.append && crate::special_paths::is_net_redirect_target(&target) {
                 // rubash#2091: a net target has no filesystem path — the
                 // raw open below reported a bare ENOENT (no target
@@ -1403,19 +1403,21 @@ impl Executor {
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
                 if is_con_device_path(&path) {
-                    File::open("CONIN$")?
+                    crate::fd::RedirectFile::from(File::open("CONIN$")?)
                 } else {
-                    OpenOptions::new()
-                        .create(true)
-                        .read(true)
-                        .write(true)
-                        .open(&path)?
+                    crate::fd::RedirectFile::from(
+                        OpenOptions::new()
+                            .create(true)
+                            .read(true)
+                            .write(true)
+                            .open(&path)?,
+                    )
                 }
             } else {
                 self.open_input_redirect(&target)?
             };
             if redirect.fd.unwrap_or(0) == 0 {
-                process.stdin(Stdio::from(file));
+                process.stdin(file.into_stdio());
             }
         } else if self.fd_table.is_closed(0)
             || (self.fd_table.has_entry(0) && !self.fd_table.is_open_for_read(0))
@@ -1436,8 +1438,8 @@ impl Executor {
             // win over the FUNCTION_STDIN buffer below — inside a pipeline
             // stage an `exec <file` rebinds fd 0 to the file, and only the
             // readers that ran BEFORE the exec keep the pipe bytes.
-            let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-            process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
+            let file = file_fd.duplicate_redirect_file()?;
+            process.stdin(file.into_stdio());
         } else if self.function_stdin_is_command_source(cmd) {
             // rubash#2238: the child inherits the FUNCTION_STDIN
             // stream itself — GNU hands it the shell's fd 0
@@ -2781,22 +2783,15 @@ impl Executor {
                 Err(_) => ProcsubPlanCapture::Failed,
             },
             ProcsubPlanMode::WriteAppend => match open_redirect_append(&session_target) {
-                Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                    handle: crate::fd::into_handle(file),
-                    closed: std::cell::Cell::new(false),
-                    adopted: false,
-                    path: session_target,
-                })),
+                Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target)),
                 Err(_) => ProcsubPlanCapture::Failed,
             },
             ProcsubPlanMode::WriteTruncate => {
                 match self.create_redirect_output_for(Some(redirect), target, redirect.clobber) {
-                    Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                        handle: crate::fd::into_handle(file),
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: session_target,
-                    })),
+                    Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_redirect_file(
+                        file,
+                        session_target,
+                    )),
                     Err(_) => ProcsubPlanCapture::Failed,
                 }
             }
@@ -2806,12 +2801,9 @@ impl Executor {
                     .write(true)
                     .open(&session_target)
                 {
-                    Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                        handle: crate::fd::into_handle(file),
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: session_target,
-                    })),
+                    Ok(file) => {
+                        ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target))
+                    }
                     Err(_) => ProcsubPlanCapture::Failed,
                 }
             }
@@ -2885,6 +2877,7 @@ impl Executor {
             closed: std::cell::Cell::new(false),
             adopted: false,
             path: PathBuf::from("ambient:stdout"),
+            is_socket: crate::fd::is_socket_handle(handle),
         }))
     }
 
@@ -2893,12 +2886,10 @@ impl Executor {
             return None;
         }
         let file = crate::executor::shell_options::background_capture_write_end()?;
-        Some(Rc::new(crate::executor::fd_table::FileFd {
-            handle: crate::fd::into_handle(file),
-            closed: std::cell::Cell::new(false),
-            adopted: false,
-            path: PathBuf::from("ambient:stdout"),
-        }))
+        Some(crate::executor::fd_table::FileFd::from_file(
+            file,
+            PathBuf::from("ambient:stdout"),
+        ))
     }
 
     pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {
@@ -2920,6 +2911,7 @@ impl Executor {
                             closed: std::cell::Cell::new(false),
                             adopted: false,
                             path: PathBuf::from(label),
+                            is_socket: crate::fd::is_socket_handle(dup),
                         })
                     })
             }),
@@ -2961,6 +2953,7 @@ impl Executor {
                                     closed: std::cell::Cell::new(false),
                                     adopted: false,
                                     path: PathBuf::from(label),
+                                    is_socket: crate::fd::is_socket_handle(dup),
                                 })
                             })
                     })
@@ -2981,6 +2974,7 @@ impl Executor {
                             closed: std::cell::Cell::new(false),
                             adopted: false,
                             path: PathBuf::from(label),
+                            is_socket: crate::fd::is_socket_handle(dup),
                         })
                     })
             }),
@@ -3185,6 +3179,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: file.path.clone(),
+                        is_socket: file.is_socket,
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);
@@ -3229,6 +3224,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: file.path.clone(),
+                        is_socket: file.is_socket,
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);

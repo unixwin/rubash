@@ -401,7 +401,7 @@ struct OutputFdState {
     /// rubash#2121: flush-open cache keyed by the sharing ROOT fd (the
     /// fd an alias chain resolves to): the handle the first alias's
     /// flush opened, reused by every other alias of the same binding.
-    path_handle_cache: std::cell::RefCell<HashMap<u32, std::rc::Rc<std::fs::File>>>,
+    path_handle_cache: std::cell::RefCell<HashMap<u32, std::rc::Rc<crate::fd::RedirectFile>>>,
     /// rubash#3828: the walk's own opens, by redirect-list position —
     /// the FileFd each plain-file output entry opened (the SharedFile
     /// arm below). GNU opens each redirect target exactly once per
@@ -4459,46 +4459,47 @@ impl Executor {
             // File here (access-only / resolution-only validation
             // as before); their single open still happens at the
             // flush pairing site.
-            let open_result: Result<Option<std::fs::File>, std::io::Error> = match fifo_validation {
-                Some(result) => result.map(|_| None),
-                // Routing resolution (OutputFdState::resolve_only_
-                // numbered): the element's setup already opened this
-                // target for its descriptor — a validation re-open
-                // here (truncate / append / net-connect alike) can
-                // only destroy what the element wrote through it.
-                // Fall through to the target record below, unchanged.
-                None if state.resolve_only_numbered && fd > 2 => Ok(None),
-                None if crate::special_paths::is_net_redirect_target(&target) => {
-                    // rubash#1967: net twin of the #1868 FIFO
-                    // validation above — this walk's create would
-                    // CONNECT and drop the File (only the Path is
-                    // kept in the state), and the flush's open
-                    // connects again: two connections where GNU's
-                    // do_redirections opens once. Validate by
-                    // resolution; the flush open is the single
-                    // connect, and a refusal surfaces there with
-                    // the same diagnostic.
-                    self.validate_net_redirect_target(&target)
-                        .map(|_| None)
-                        .map_err(|e| crate::posix_errors::path_error(&target, e))
-                }
-                None if redirect.append => {
-                    // GNU redir.c redirection_error (redir.c:149-176) carries the
-                    // failed open's target word (`$FIX/b: No such file or
-                    // directory`, issue #518); a bare OS error renders
-                    // message-only and drops the word. The open itself
-                    // classifies through the registry (rubash#1964):
-                    // this validation is an append open, so it must
-                    // succeed and fail for exactly the shapes the
-                    // real append does.
-                    self.open_append_target_for(Some(redirect), &target)
-                        .map(Some)
-                        .map_err(|e| crate::posix_errors::path_error(&target, e))
-                }
-                None => self
-                    .create_redirect_output_for(Some(redirect), &target, redirect.clobber)
-                    .map(Some),
-            };
+            let open_result: Result<Option<crate::fd::RedirectFile>, std::io::Error> =
+                match fifo_validation {
+                    Some(result) => result.map(|_| None),
+                    // Routing resolution (OutputFdState::resolve_only_
+                    // numbered): the element's setup already opened this
+                    // target for its descriptor — a validation re-open
+                    // here (truncate / append / net-connect alike) can
+                    // only destroy what the element wrote through it.
+                    // Fall through to the target record below, unchanged.
+                    None if state.resolve_only_numbered && fd > 2 => Ok(None),
+                    None if crate::special_paths::is_net_redirect_target(&target) => {
+                        // rubash#1967: net twin of the #1868 FIFO
+                        // validation above — this walk's create would
+                        // CONNECT and drop the File (only the Path is
+                        // kept in the state), and the flush's open
+                        // connects again: two connections where GNU's
+                        // do_redirections opens once. Validate by
+                        // resolution; the flush open is the single
+                        // connect, and a refusal surfaces there with
+                        // the same diagnostic.
+                        self.validate_net_redirect_target(&target)
+                            .map(|_| None)
+                            .map_err(|e| crate::posix_errors::path_error(&target, e))
+                    }
+                    None if redirect.append => {
+                        // GNU redir.c redirection_error (redir.c:149-176) carries the
+                        // failed open's target word (`$FIX/b: No such file or
+                        // directory`, issue #518); a bare OS error renders
+                        // message-only and drops the word. The open itself
+                        // classifies through the registry (rubash#1964):
+                        // this validation is an append open, so it must
+                        // succeed and fail for exactly the shapes the
+                        // real append does.
+                        self.open_append_target_for(Some(redirect), &target)
+                            .map(Some)
+                            .map_err(|e| crate::posix_errors::path_error(&target, e))
+                    }
+                    None => self
+                        .create_redirect_output_for(Some(redirect), &target, redirect.clobber)
+                        .map(Some),
+                };
             let open_file = match open_result {
                 Ok(file) => file,
                 Err(error) => {
@@ -4546,8 +4547,10 @@ impl Executor {
                 // (the external spawn, whose preflight IS this walk);
                 // every other class keeps its own open (the spawn
                 // re-opens it as today).
-                let file_fd =
-                    crate::executor::fd_table::FileFd::from_file(file, target.clone().into());
+                let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(
+                    file,
+                    target.clone().into(),
+                );
                 if matches!(
                     crate::special_paths::classify_special_path(&target),
                     crate::special_paths::SpecialPathClass::Filesystem
@@ -5033,7 +5036,7 @@ impl Executor {
                 // /dev/full`, and the internally-emulated /bin/echo all
                 // took that bare channel). Mirror the Closed arm: diag
                 // into the opposite stream, status + write-failed flag.
-                if let Err(error) = crate::fd::write_file_all(&file, &bytes) {
+                if let Err(error) = crate::fd::write_redirect_file_all(&file, &bytes) {
                     if fd == 1 && !bytes.is_empty() {
                         let command = cmd.words.first().map(String::as_str).unwrap_or("command");
                         diag.push_str(&format!(
@@ -5325,7 +5328,7 @@ impl OutputFdState {
         }
     }
 
-    fn cached_shared_handle(&self, owner: u32) -> Option<std::rc::Rc<std::fs::File>> {
+    fn cached_shared_handle(&self, owner: u32) -> Option<std::rc::Rc<crate::fd::RedirectFile>> {
         self.path_handle_cache.borrow().get(&owner).cloned()
     }
 
@@ -5340,7 +5343,7 @@ impl OutputFdState {
         executor: &mut Executor,
         fd: u32,
         path: &str,
-    ) -> Result<std::rc::Rc<std::fs::File>, ExecuteError> {
+    ) -> Result<std::rc::Rc<crate::fd::RedirectFile>, ExecuteError> {
         if let Some(owner) = self.path_sharing_owner(fd, path) {
             if let Some(handle) = self.cached_shared_handle(owner) {
                 return Ok(handle);
@@ -5553,7 +5556,7 @@ impl OutputFdState {
                 // rubash#2121: a dup-aliased binding routes through
                 // open_flush_file so the alias pair shares one open.
                 let file = self.open_flush_file(executor, fd, &path)?;
-                crate::fd::write_file_all(&file, output)?;
+                crate::fd::write_redirect_file_all(&file, output)?;
                 Ok(())
             }
             OutputTarget::SharedFile(file) => {

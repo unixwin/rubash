@@ -1423,7 +1423,7 @@ impl Executor {
                 // fails ENXIO in GNU — decline the live serve (the
                 // byte serve below declines too, and the caller
                 // reports the alias layer's ENXIO).
-                if crate::fd::is_socket_handle(file.handle) {
+                if file.is_socket || crate::fd::is_socket_handle(file.handle) {
                     return None;
                 }
                 Some(file)
