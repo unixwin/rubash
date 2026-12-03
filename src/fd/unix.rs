@@ -356,7 +356,7 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
 }
 
 pub fn duplicate_handle(h: HANDLE) -> std::io::Result<HANDLE> {
-    let n = unsafe { libc::dup(h) };
+    let n = unsafe { libc::fcntl(h, libc::F_DUPFD_CLOEXEC, 0) };
     if n < 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -1327,12 +1327,11 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
 }
 
 fn dup_for_child(fd: HANDLE) -> std::io::Result<HANDLE> {
-    // Dup off the caller's fd (so the child's stdio is independent of
-    // lifetime management in the parent) and mark the child-side fd to
-    // survive exec.
-    let n = duplicate_handle(fd)?;
-    set_inheritable(n, true)?;
-    Ok(n)
+    // Dup off the caller's fd for Stdio::from_raw_fd. On Unix, Command
+    // dup2()s the descriptor onto 0/1/2 in the child (clearing FD_CLOEXEC
+    // on 0/1/2), so keeping FD_CLOEXEC set on the staging descriptor
+    // prevents an extra fd >= 10 from leaking into sibling threads' spawns.
+    duplicate_handle_for_stdio(fd)
 }
 
 /// Unix counterpart of the Windows sliced child wait (windows_impl.rs
