@@ -107,12 +107,7 @@ fn test_redirect_target_records_word_metadata() {
     let tokens = tokenize(input);
     let ast = parse(&tokens);
     let command = &ast.commands[0];
-    assert_eq!(
-        command
-            .get_assignment("__RUBASH_PARSE_ERROR__")
-            .map(String::as_str),
-        Some("unexpected token `('")
-    );
+    assert_eq!(command.parse_error_message(), Some("unexpected token `('"));
     assert_eq!(command.redirects[0].target, "$dir/{out,err}.@");
 }
 
@@ -587,12 +582,10 @@ fn test_process_substitution_keeps_case_pattern_starting_with_esac() {
     // The procsub's inner command is the CLEAN empty case; the error lives
     // on the outer command as the `;;' rejection.
     assert!(process[0].commands[0].case_command.is_some());
-    assert!(process[0].commands[0]
-        .get_assignment("__RUBASH_PARSE_ERROR__")
-        .is_none());
+    assert!(process[0].commands[0].parse_error_message().is_none());
     assert_eq!(
-        ast.commands[0].get_assignment("__RUBASH_PARSE_ERROR__"),
-        Some(&"unexpected token `;;'".to_string())
+        ast.commands[0].parse_error_message(),
+        Some("unexpected token `;;'")
     );
 }
 

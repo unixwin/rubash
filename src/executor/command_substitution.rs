@@ -2059,8 +2059,8 @@ impl Executor {
             // read-time failure of the ENCLOSING command — after this command
             // finishes the reader stops (`$( esac ; ...)` in a case pattern:
             // the `*)` arm prints, `echo we should not see this` is skipped).
-            // The body ast carried a __RUBASH_PARSE_ERROR__ node past the
-            // early command_has_parse_error screen, so propagate the child's
+            // The body ast carried a parse-error node past the early
+            // command_has_parse_error screen, so propagate the child's
             // parse_error latch onto the parent's abort flag here.
             if subshell.parse_error_occurred {
                 self.latch_command_substitution_parse_error();
@@ -2786,7 +2786,11 @@ impl Executor {
         let [command] = ast.commands.as_slice() else {
             return None;
         };
-        if command_has_parse_error(command) {
+        // Any parked parse error disqualifies the shortcut — not only the
+        // message facet: `$(< f |)` parks the EOF facet on the redirect's
+        // own node, and the quick-read would otherwise cat the file past
+        // the syntax error (rubash#4209).
+        if command.parse_error.is_some() {
             return None;
         }
         if !command.words.is_empty() || !command.assignments.is_empty() {
@@ -3834,7 +3838,7 @@ fn command_has_parse_error(command: &CommandNode) -> bool {
 }
 
 fn command_parse_error_node(command: &CommandNode) -> Option<&CommandNode> {
-    if command.has_assignment("__RUBASH_PARSE_ERROR__") {
+    if command.parse_error_message().is_some() {
         return Some(command);
     }
     command
@@ -3849,17 +3853,12 @@ fn command_parse_error_node(command: &CommandNode) -> Option<&CommandNode> {
         })
 }
 
-/// Every parse-error marker class, for the comsub body screen
+/// Every primary parse-error facet, for the comsub body screen
 /// (rubash#2751): GNU's read-time body parse fails the whole body
 /// however the error is encoded, so the screen must see NEAR, COND
-/// and both EOF shapes as well as the plain message marker.
+/// and both EOF shapes as well as the plain message facet.
 fn command_parse_error_node_any(command: &CommandNode) -> Option<&CommandNode> {
-    if command.has_assignment("__RUBASH_PARSE_ERROR__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_COND__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__")
-    {
+    if command.has_parse_error_marker() {
         return Some(command);
     }
     command
@@ -4134,12 +4133,12 @@ fn substitution_line_offset(text: &str, node: &crate::parser::CommandSubstitutio
 /// and the execution screen's re-parse do (a skipped bad body on a
 /// later unit line must report that line, rubash#2783). `offset` is
 /// the unit line of the body's first line minus one. Applied to the
-/// marker node's own line (the plain / EOF report arms read it) and
-/// to the line fields of the NEAR and COND spec encodings; the
-/// stored parse source text is already in the unit frame, so the
-/// echoed offending line follows the same translation. The parked
-/// original is untouched — the execution screen consumes it in its
-/// own frame.
+/// marker node's own line (the plain / EOF report arms read it), to the
+/// near token's line, and to the `[[ ]]` diagnostic's report line and
+/// message lines (its EOF tail's open line stays as parsed); the stored
+/// offending line is already in the unit frame, so the echoed line
+/// follows the same translation. The parked original is untouched —
+/// the execution screen consumes it in its own frame.
 fn adjust_marker_line_frame(marker: &mut CommandNode, offset: usize) {
     if offset == 0 {
         return;
@@ -4147,37 +4146,16 @@ fn adjust_marker_line_frame(marker: &mut CommandNode, offset: usize) {
     if let Some(line) = marker.line {
         marker.line = Some(line + offset);
     }
-    let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-    for (name, value) in marker.assignments.iter_mut() {
-        // NEAR spec: `{token}{SEP}{line}` — the line is field 1.
-        // COND spec: `{shape}{SEP}{near}{SEP}{line}` followed by
-        // `{line}\u{1}{message}` fields — the line is field 2 and
-        // each message field carries its own line prefix.
-        let field = match name.as_str() {
-            "__RUBASH_PARSE_ERROR_NEAR__" => 1,
-            "__RUBASH_PARSE_ERROR_COND__" => 2,
-            _ => continue,
-        };
-        let mut fields: Vec<String> = value.split(sep).map(str::to_string).collect();
-        let mut changed = false;
-        if let Some(slot) = fields.get_mut(field) {
-            if let Ok(n) = slot.parse::<usize>() {
-                *slot = (n + offset).to_string();
-                changed = true;
-            }
-        }
-        if field == 2 {
-            for extra in fields.iter_mut().skip(3) {
-                if let Some((line, message)) = extra.split_once('\u{1}') {
-                    if let Ok(n) = line.parse::<usize>() {
-                        *extra = format!("{}{}{}", n + offset, '\u{1}', message);
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if changed {
-            *value = fields.join(&sep.to_string());
+    let Some(error) = marker.parse_error.as_deref_mut() else {
+        return;
+    };
+    if let Some(near) = error.near.as_mut() {
+        near.line += offset;
+    }
+    if let Some(cond) = error.cond.as_mut() {
+        *cond.tail.report_line_mut() += offset;
+        for (line, _) in &mut cond.messages {
+            *line += offset;
         }
     }
 }
@@ -4196,12 +4174,7 @@ fn comsub_body_error_marker(commands: &[CommandNode]) -> Option<&CommandNode> {
 }
 
 fn command_parse_error_marker_non_candidate(command: &CommandNode) -> Option<&CommandNode> {
-    let carries_marker = command.has_assignment("__RUBASH_PARSE_ERROR__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_COND__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
-        || command.has_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__");
-    if carries_marker && !command_is_extglob_recovery_candidate(command) {
+    if command.has_parse_error_marker() && !command_is_extglob_recovery_candidate(command) {
         return Some(command);
     }
     command
@@ -4247,6 +4220,18 @@ fn command_word_texts<'a>(command: &'a CommandNode) -> Vec<&'a str> {
         push(&mut texts, value.as_str());
         if let Some(raw) = command.assignment_raws.get(index) {
             push(&mut texts, raw.as_str());
+        }
+    }
+    // A parked parse error's texts are walked too. A token error discards
+    // the commands on its line (push_unexpected_token_error), so the
+    // offending-line facet is the only record of words the reader had
+    // already lexed — and lexing them is where GNU's parse_comsub runs a
+    // substitution body (parse.y:4451), before the token that failed the
+    // line. The string-keyed carrier exposed these texts through the
+    // assignment loop above; the typed payload is walked explicitly.
+    if let Some(error) = command.parse_error.as_deref() {
+        for text in parse_error_texts(error) {
+            push(&mut texts, text);
         }
     }
     for compound in &command.compound_assignments {
@@ -4326,18 +4311,46 @@ fn command_word_texts<'a>(command: &'a CommandNode) -> Vec<&'a str> {
     texts
 }
 
+/// Every text payload of a parked parse error, in facet order: the
+/// diagnostic texts, then the offending line and the alias-retry span.
+fn parse_error_texts(error: &crate::parser::ParseError) -> Vec<&str> {
+    let mut texts: Vec<&str> = Vec::new();
+    texts.extend(error.message.as_deref());
+    texts.extend(error.near.as_ref().map(|near| near.token.as_str()));
+    if let Some(cond) = &error.cond {
+        if let crate::parser::CondTail::Near { token, .. } = &cond.tail {
+            texts.push(token.as_str());
+        }
+        texts.extend(cond.messages.iter().map(|(_, message)| message.as_str()));
+    }
+    texts.extend(
+        error
+            .unclosed_compound
+            .as_ref()
+            .map(|compound| compound.name.as_str()),
+    );
+    texts.extend(error.unclosed_compound_assignment.as_deref());
+    texts.extend(error.compound_assignment_syntax.as_deref());
+    texts.extend(
+        error
+            .heredoc_warnings
+            .iter()
+            .map(|warning| warning.delimiter.as_str()),
+    );
+    texts.extend(error.offending_line.as_deref());
+    texts.extend(error.source_span.as_deref());
+    texts
+}
+
 /// The rubash#1093 candidate: a NEAR node blaming `(' may be a
 /// closed-extglob-gate artifact that the execute arm reparses away
 /// when an earlier line opened the gate at runtime — the comsub body
 /// screen leaves those to execution, exactly as before.
 fn command_is_extglob_recovery_candidate(command: &CommandNode) -> bool {
     command
-        .get_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-        .is_some_and(|spec| {
-            spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP)
-                .next()
-                == Some("(")
-        })
+        .parse_error
+        .as_deref()
+        .is_some_and(crate::parser::ParseError::near_blames_open_paren)
 }
 
 /// rubash#117 whitelist admission for the word-level command-substitution

@@ -130,7 +130,7 @@ pub(in crate::executor) fn classify_exported_function_value(
     let tokens = crate::lexer::tokenize(&synthetic);
     let ast = crate::parser::parse(&tokens);
     // A syntax error anywhere in the definition bubbles to the top
-    // command's marker assignments (parser propagate_subtree_parse_
+    // command's parked parse error (parser propagate_subtree_parse_
     // error), which is exactly the unit GNU's parse_command aborts.
     if let Some(marked) = ast
         .commands
@@ -192,65 +192,45 @@ fn import_parse_diagnostics(cmd: &CommandNode, synthetic: &str) -> Vec<(usize, S
             .unwrap_or_default();
         (gnu_line(line), format!("`{text}'"))
     };
-    if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-        let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-        let token = fields.next().unwrap_or_default();
-        let line = fields
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or_else(|| cmd.line.unwrap_or(1));
+    let parse_error = cmd.parse_error.as_deref();
+    if let Some(near) = parse_error.and_then(|error| error.near.as_ref()) {
+        let line = near.line;
         return vec![
             (
                 gnu_line(line),
-                format!("syntax error near unexpected token `{token}'"),
+                format!("syntax error near unexpected token `{}'", near.token),
             ),
             echo(line),
         ];
     }
-    if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__") {
-        let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-        let compound_name = fields.next().unwrap_or("(");
-        let open_line = fields
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(1);
-        let eof_line = fields
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(1);
+    if let Some(compound) = parse_error.and_then(|error| error.unclosed_compound.as_ref()) {
         return vec![(
-            gnu_line(eof_line),
+            gnu_line(compound.eof_line),
             format!(
-                "syntax error: unexpected end of file from `{compound_name}' command on line {}",
-                gnu_line(open_line)
+                "syntax error: unexpected end of file from `{}' command on line {}",
+                compound.name,
+                gnu_line(compound.open_line)
             ),
         )];
     }
-    if cmd.has_assignment("__RUBASH_PARSE_ERROR_EOF__") {
+    if parse_error.is_some_and(|error| error.eof) {
         let line = cmd.line.unwrap_or(1);
         return vec![(line, "syntax error: unexpected end of file".to_string())];
     }
-    if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_COND__") {
-        // Conditional diagnostics carry their own message fields after
-        // (shape, token, line): (line, message) pairs, each rendered
-        // verbatim — the same reading command_execute's COND arm uses.
-        let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-        let _shape = fields.next();
-        let _token = fields.next();
-        let _line = fields.next();
-        let mut out = Vec::new();
-        while let (Some(line), Some(message)) = (fields.next(), fields.next()) {
-            let line = line.parse::<usize>().unwrap_or(1);
-            out.push((gnu_line(line), message.to_string()));
-        }
+    if let Some(cond) = parse_error.and_then(|error| error.cond.as_ref()) {
+        // Conditional diagnostics carry their own (line, message) pairs,
+        // each rendered verbatim — the same reading command_execute's
+        // COND arm uses.
+        let out: Vec<(usize, String)> = cond
+            .messages
+            .iter()
+            .map(|(line, message)| (gnu_line(*line), message.clone()))
+            .collect();
         if !out.is_empty() {
             return out;
         }
     }
-    let message = cmd
-        .get_assignment("__RUBASH_PARSE_ERROR__")
-        .map(String::as_str)
-        .unwrap_or("unexpected token");
+    let message = cmd.parse_error_message().unwrap_or("unexpected token");
     let line = cmd.line.unwrap_or(1);
     if message.starts_with("syntax error:") || message.starts_with("unexpected EOF") {
         vec![(gnu_line(line), message.to_string())]

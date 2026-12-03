@@ -5,8 +5,8 @@ use crate::lexer::{Token, TokenKind};
 /// rubash#2918: a coproc body is re-parsed on a token SLICE (the split
 /// brace body, the subshell body, the command-sequence body) or on a
 /// re-lexed token stream (the folded brace-group token), so a parse
-/// error produced by the inner parse stored its
-/// `__RUBASH_PARSE_SOURCE__` echo from that fragment alone — for
+/// error produced by the inner parse stored its offending-line echo
+/// (`ParseError::offending_line`) from that fragment alone — for
 /// `coproc {;}` the echo was the bare `` `;' ``. GNU's
 /// report_syntax_error (parse.y:6833) echoes the whole physical input
 /// line via print_offending_line (parse.y:6814) over shell_input_line,
@@ -21,14 +21,12 @@ fn reattach_coproc_body_error_lines(body: &mut [CommandNode], tokens: &[Token], 
 }
 
 fn reattach_coproc_error_line(command: &mut CommandNode, tokens: &[Token], anchor: usize) {
-    if command.has_parse_error_marker() && command.has_assignment("__RUBASH_PARSE_SOURCE__") {
+    if command.has_parse_error_marker() && command.parse_error_offending_line().is_some() {
         let blamed_line = command
-            .get_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-            .and_then(|spec| {
-                spec.rsplit(crate::executor::markers::PARSE_ERROR_FIELD_SEP)
-                    .next()
-                    .and_then(|field| field.trim().parse::<usize>().ok())
-            })
+            .parse_error
+            .as_deref()
+            .and_then(|error| error.near.as_ref())
+            .map(|near| near.line)
             .or(command.line)
             .unwrap_or_else(|| tokens.get(anchor).map(|token| token.position).unwrap_or(1));
         // The blamed line's tokens all sit in the outer stream; any one
@@ -40,12 +38,9 @@ fn reattach_coproc_error_line(command: &mut CommandNode, tokens: &[Token], ancho
             .position(|token| token.position == blamed_line)
             .unwrap_or(anchor);
         let line_text = offending_line_text(tokens, outer_index, None, 0);
-        for (name, value) in command.assignments.iter_mut() {
-            if name == "__RUBASH_PARSE_SOURCE__" {
-                *value = line_text;
-                break;
-            }
-        }
+        // A deliberate overwrite, not a first-wins recording: the
+        // fragment-local echo is replaced by the outer stream's line.
+        command.parse_error_mut().offending_line = Some(line_text);
     }
     // Descend the compound payloads (the same child lists as
     // nodes.rs `command_child_lists_mut`, minus process-substitution
@@ -548,18 +543,9 @@ fn coproc_missing_command_error(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{blame}{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            blame_position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, source_index, None, 0),
-    );
+    let error = command.parse_error_mut();
+    error.set_near(blame, blame_position);
+    error.set_offending_line(offending_line_text(tokens, source_index, None, 0));
     let mut end = bad.min(tokens.len());
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;
@@ -575,25 +561,15 @@ fn coproc_missing_command_error(
 /// command boundary) is swallowed so parsing resumes cleanly at
 /// the next command.
 /// A1 F06: the error node for a function definition offered as a coproc
-/// body — same __RUBASH_PARSE_ERROR_NEAR__ plumbing as coproc_bang_error,
-/// blaming the `)` of the `()` pair (GNU's blamed token for the unnamed
-/// spelling).
+/// body — same near-token facet as coproc_bang_error, blaming the `)` of
+/// the `()` pair (GNU's blamed token for the unnamed spelling).
 fn coproc_funcdef_error(tokens: &[Token], start: usize, paren: usize) -> (CommandNode, usize) {
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "){}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[paren].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, paren, None, 0),
-    );
+    let error = command.parse_error_mut();
+    error.set_near(")", tokens[paren].position);
+    error.set_offending_line(offending_line_text(tokens, paren, None, 0));
     let mut end = paren;
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;
@@ -604,9 +580,9 @@ fn coproc_funcdef_error(tokens: &[Token], start: usize, paren: usize) -> (Comman
 /// rubash#2890: the error node for an EMPTY brace-group coproc body
 /// (`coproc { }`, `coproc NAME { }`). GNU's compound_list (parse.y:1262)
 /// requires a non-empty list, so the parse fails at the closing `}' —
-/// same __RUBASH_PARSE_ERROR_NEAR__ plumbing as coproc_funcdef_error,
-/// blaming the `}' token (for the folded single-token spelling, the
-/// brace-group token itself). Consumption ends just past the `}'.
+/// same near-token facet as coproc_funcdef_error, blaming the `}' token
+/// (for the folded single-token spelling, the brace-group token itself).
+/// Consumption ends just past the `}'.
 fn coproc_empty_brace_body_error(
     tokens: &[Token],
     start: usize,
@@ -615,18 +591,9 @@ fn coproc_empty_brace_body_error(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "}}{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[close].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, close, None, 0),
-    );
+    let error = command.parse_error_mut();
+    error.set_near("}", tokens[close].position);
+    error.set_offending_line(offending_line_text(tokens, close, None, 0));
     finish_coproc_command(command, tokens, close + 1)
 }
 
@@ -634,18 +601,9 @@ fn coproc_bang_error(tokens: &[Token], start: usize, bang: usize) -> (CommandNod
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "!{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[bang].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, bang, None, 0),
-    );
+    let error = command.parse_error_mut();
+    error.set_near("!", tokens[bang].position);
+    error.set_offending_line(offending_line_text(tokens, bang, None, 0));
     let mut end = bang;
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;

@@ -33,8 +33,10 @@ pub(in crate::executor) fn command_has_no_effect(cmd: &CommandNode) -> bool {
     // every word-bearing command through execute_simple_command (and a brace
     // group's body through execute_command), so `time { echo x; }` must run
     // the group body. This predicate only recognizes nodes with literally
-    // nothing to execute.
-    cmd.words.is_empty()
+    // nothing to execute. A parked parse error (rubash#4209) is something
+    // to execute: its diagnostic is the node's whole effect.
+    cmd.parse_error.is_none()
+        && cmd.words.is_empty()
         && cmd.assignments.is_empty()
         && cmd.redirect_in.is_none()
         && cmd.redirect_out.is_none()

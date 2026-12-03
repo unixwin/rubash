@@ -898,20 +898,16 @@ fn compound_close_precedes(tokens: &[Token], index: usize) -> bool {
 /// that command (parse.y parse_command -> report_syntax_error; verified:
 /// GNU 5.3.0 rejects `f() { case x in ?(a)) :;; esac; }` with rc 2 at the
 /// definition, and `bash -n` on bash-completion fails at the pattern line).
-/// Rubash parks body errors as marker assignments on the inner node, so
-/// this walks the child command containers and reports the innermost
-/// marked node. Word-embedded command substitutions are deliberately not
+/// Rubash parks body errors on the inner node (`CommandNode::parse_error`),
+/// so this walks the child command containers and reports the innermost
+/// failed node. Word-embedded command substitutions are deliberately not
 /// walked: their failure is contained per GNU's child parse (rubash#131).
 pub(super) fn subtree_parse_error_node(command: &CommandNode) -> Option<&CommandNode> {
     fn walk<'a>(command: &'a CommandNode, found: &mut Option<&'a CommandNode>) {
         if found.is_some() {
             return;
         }
-        if command
-            .assignments
-            .iter()
-            .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
-        {
+        if command.has_parse_error() {
             *found = Some(command);
             return;
         }
@@ -984,16 +980,12 @@ pub(super) fn subtree_parse_error_node(command: &CommandNode) -> Option<&Command
     found
 }
 
-/// Bubble an inner parse-error marker up to the compound command's own
-/// node so the executor's top-level marker check (which fires under `-n`
-/// too, via the reader-loop diagnostics) reports the failure where GNU's
-/// parser would have aborted (rubash#131).
+/// Bubble an inner parse error up to the compound command's own node so
+/// the executor's top-level diagnostic check (which fires under `-n` too,
+/// via the reader-loop diagnostics) reports the failure where GNU's parser
+/// would have aborted (rubash#131).
 pub(super) fn propagate_subtree_parse_error(command: &mut CommandNode) {
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
-    {
+    if command.has_parse_error() {
         return;
     }
     // GNU yyerror's parser_error cites the parser's line_number at the
@@ -1002,22 +994,55 @@ pub(super) fn propagate_subtree_parse_error(command: &mut CommandNode) {
     // must report it there, not at the compound's own opening line
     // (`while :; do case x in\nesac) ...` names the `esac)' line,
     // rubash#390 q3).
-    let error_line;
-    let markers: Vec<(String, String)> = match subtree_parse_error_node(command) {
-        Some(inner) => {
-            error_line = inner.line;
-            inner
-                .assignments
-                .iter()
-                .filter(|(name, _)| name.starts_with("__RUBASH_PARSE"))
-                .cloned()
-                .collect()
-        }
+    let (error_line, inner_error) = match subtree_parse_error_node(command) {
+        Some(inner) => match inner.parse_error.as_deref() {
+            Some(error) => (inner.line, error.clone()),
+            None => return,
+        },
         None => return,
     };
     command.line = error_line.or(command.line);
-    for (name, value) in markers {
-        command.insert_assignment(name, value);
+    adopt_subtree_parse_error(command.parse_error_mut(), &inner_error);
+}
+
+/// Record `inner`'s facets onto an enclosing compound's error without
+/// displacing any facet the compound already holds (first-wins, the
+/// order the readers consult). The compound-assignment syntax facet is
+/// not adopted: it belongs to the simple command whose assignment word
+/// carried it, and the subtree verdict ([`ParseError::has_error`]) never
+/// counts it.
+fn adopt_subtree_parse_error(target: &mut ParseError, inner: &ParseError) {
+    if let Some(message) = &inner.message {
+        target.set_message(message.clone());
+    }
+    if let Some(near) = &inner.near {
+        target.set_near(near.token.clone(), near.line);
+    }
+    if let Some(cond) = &inner.cond {
+        target.set_cond(cond.clone());
+    }
+    if inner.eof {
+        target.set_eof();
+    }
+    if let Some(compound) = &inner.unclosed_compound {
+        target.set_unclosed_compound(compound.name.clone(), compound.open_line, compound.eof_line);
+    }
+    if let Some(subshell) = inner.unclosed_subshell {
+        target.set_unclosed_subshell(subshell.open_line, subshell.eof_line);
+    }
+    if let Some(message) = &inner.unclosed_compound_assignment {
+        target.set_unclosed_compound_assignment(message.clone());
+    }
+    // The target held no error facet (the caller's gate), so it holds no
+    // heredoc warning either: the inner list is copied whole.
+    target
+        .heredoc_warnings
+        .extend(inner.heredoc_warnings.iter().cloned());
+    if let Some(line) = &inner.offending_line {
+        target.set_offending_line(line.clone());
+    }
+    if let Some(span) = &inner.source_span {
+        target.set_source_span(span.clone());
     }
 }
 
@@ -1203,9 +1228,10 @@ fn word_command_open_brace(tokens: &[Token], index: usize) -> bool {
 /// assignment prefix (`x=1 y=2 +(a|b)' errors at `('), or a redirection
 /// prefix (`>f (a)' errors at `(') — does not. Word-DERIVED records
 /// (expansions, quotes, extglob patterns) ride on the single word and never
-/// disqualify it; `__RUBASH_*' marker pairs share the assignments list with
-/// real assignments and are likewise ignored. The structural fields are
-/// exactly what `command_is_empty` checks once the word itself is stripped.
+/// disqualify it; a parse error already parked on the node is not a
+/// grammar element either and is likewise ignored. The structural fields
+/// are exactly what `command_is_empty` checks once the word itself is
+/// stripped.
 pub(super) fn lone_word_function_head_candidate(cmd: &CommandNode) -> bool {
     if cmd.words.len() != 1 {
         return false;
@@ -1214,16 +1240,19 @@ pub(super) fn lone_word_function_head_candidate(cmd: &CommandNode) -> bool {
     bare.inverted = false;
     bare.words.clear();
     bare.word_kinds.clear();
-    bare.assignments
-        .retain(|(name, _)| !name.starts_with("__RUBASH_"));
+    bare.parse_error = None;
     bare.process_substitutions.clear();
     bare.extglob_patterns.clear();
     bare.pathname_patterns.clear();
     command_is_empty(&bare)
 }
 
+/// Whether `cmd` holds nothing at all. A node carrying a parked parse
+/// error (rubash#4209) is never empty: it is a command the reader must
+/// keep — flushing it as empty would drop the diagnostic.
 pub(super) fn command_is_empty(cmd: &CommandNode) -> bool {
-    cmd.words.is_empty()
+    cmd.parse_error.as_deref().is_none_or(ParseError::is_empty)
+        && cmd.words.is_empty()
         && cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()

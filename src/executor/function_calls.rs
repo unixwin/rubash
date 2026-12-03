@@ -66,18 +66,18 @@ impl Executor {
         // syntax error anywhere in the body aborts the reader at the
         // definition (parse.y parse_command -> report_syntax_error; e.g. an
         // extglob case pattern with the shopt off). The parser bubbles the
-        // body's marker onto this node (support.rs
+        // body's parse error onto this node (support.rs
         // propagate_subtree_parse_error); the compound dispatch reaches
         // this point before the generic preamble, so report the
         // near-token diagnostic here.
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
+        if let Some(near) = cmd
+            .parse_error
+            .as_deref()
+            .and_then(|error| error.near.as_ref())
+        {
             self.mark_parse_error();
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let token = fields.next().unwrap_or_default();
-            let line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
+            let token = near.token.as_str();
+            let line = near.line;
             eprintln!(
                 "{}syntax error near unexpected token `{token}'",
                 self.parser_error_prefix_for_line(line)
@@ -88,7 +88,7 @@ impl Executor {
             );
             // parse.y:6865: no offending-line echo in an interactive shell.
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     eprintln!("{}`{source}'", self.parser_error_prefix_for_line(line));
                 }
             }

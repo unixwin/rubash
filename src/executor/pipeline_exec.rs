@@ -2753,6 +2753,7 @@ impl Executor {
             || command.pipeline_command.is_some()
             || command.and_or_list.is_some()
             || !command.assignments.is_empty()
+            || command.parse_error.is_some()
             || command.redirect_in.is_some()
             || command.redirect_out.is_some()
             || command.append.is_some()
@@ -3349,6 +3350,7 @@ impl Executor {
         let group = command.brace_group.as_ref()?;
         let inert = command.words.is_empty()
             && command.assignments.is_empty()
+            && command.parse_error.is_none()
             && command.redirects.is_empty()
             && command.redirect_out.is_none()
             && command.append.is_none()
@@ -5197,6 +5199,7 @@ impl Executor {
         // claims. Its own redirects/tempenv/heredoc/procsubs keep the
         // shell-aware sequential machine.
         if !shell_command.assignments.is_empty()
+            || shell_command.parse_error.is_some()
             || !shell_command.redirects.is_empty()
             || shell_command.redirect_in.is_some()
             || shell_command.redirect_out.is_some()
@@ -10422,6 +10425,7 @@ fn pipeline_streaming_plain_stage(command: &CommandNode) -> bool {
         && command.here_string.is_none()
         && command.redirects.is_empty()
         && command.assignments.is_empty()
+        && command.parse_error.is_none()
         && command.process_substitutions.is_empty()
         && !command.inverted
         && command.inverted_command.is_none()
@@ -10447,6 +10451,7 @@ fn pipeline_streaming_tail_stage(command: &CommandNode) -> bool {
             .iter()
             .all(|redirect| redirect.is_output_side() && redirect.fd == Some(2))
         && command.assignments.is_empty()
+        && command.parse_error.is_none()
         && command.process_substitutions.is_empty()
         && !command.inverted
         && command.inverted_command.is_none()
@@ -10647,10 +10652,12 @@ fn time_pipeline_prefix(command: &CommandNode) -> Option<TimePipelinePrefix> {
         return None;
     }
     // rubash#1355: an assignment prefix makes `time` a plain command
-    // name (GNU parse.y), never the timing keyword.
+    // name (GNU parse.y), never the timing keyword. A parked parse error
+    // keeps the node unfolded too (the parser's own fold gate).
     if !command.assignments.is_empty()
         || !command.compound_assignments.is_empty()
         || !command.array_element_assignments.is_empty()
+        || command.parse_error.is_some()
     {
         return None;
     }
@@ -10789,6 +10796,7 @@ fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
     };
     let inert = command.words.is_empty()
         && command.assignments.is_empty()
+        && command.parse_error.is_none()
         && command.redirect_out.is_none()
         && command.append.is_none()
         && command.redirect_in.is_none()

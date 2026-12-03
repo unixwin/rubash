@@ -78,7 +78,6 @@ src/executor/assignment_helpers.rs | L3 | replace:PARAM_NAME_END_MARKER | owner 
 src/executor/builtin_diag.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/builtin_diag.rs | L1 | \\u\{0*E00D\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/builtin_diag.rs | L3 | contains:RAW_BYTE_MARKER_ESCAPE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/command_execute.rs | L2 | \\u\{0*1\} | field separator of the shadow-word record written by the lexer placeholder pushes (domain-local 0x01)
 src/executor/command_prepare.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/executor/command_prepare.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/command_prepare.rs | L3 | contains:COMPOUND_ASSIGNMENT_MARKER | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
@@ -91,7 +90,6 @@ src/executor/command_prepare.rs | L3 | replace:CTLESC | owner restore chain: inp
 src/executor/command_prepare.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_prepare.rs | L3 | replace:DATA_SQUOTE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_prepare.rs | L3 | replace:IFS_GLUE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
-src/executor/command_substitution.rs | L2 | \\u\{0*1\} | field separator inside an internal diagnostic record string (domain-local 0x01): the PARSE_ERROR_COND message fields, split and rejoined only to shift their embedded line numbers
 src/executor/command_substitution.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_substitution.rs | L3 | replace:DATA_BACKTICK | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_substitution.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
@@ -202,7 +200,6 @@ src/executor/pipeline_exec.rs | L3 | replace:CTLESC | owner restore chain: input
 src/executor/pipeline_stages.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/pipeline_stages.rs | L3 | replace:PROTECTED_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/prompt_expansion.rs | L3 | trim_start_matches:ARRAY_FIELD_SPLIT_MARKER | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
-src/executor/public_accessors.rs | L2 | \\u\{0*1\} | field separator of the shadow-word record written by the lexer placeholder pushes (domain-local 0x01)
 src/executor/read_builtin.rs | L2 | \\u\{0*\} | the read -d delimiter byte itself (NUL default): data, not a sentinel reference
 src/executor/splits_gate.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/splits_gate.rs | L1 | \\u\{0*E401\} | test data: expected values / probe inputs spelled with marker literals in test code
@@ -269,7 +266,6 @@ src/locale.rs | L2 | \\u\{0*1\} | test data: expected values / probe inputs spel
 src/locale.rs | L2 | \\u\{0*3\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/parser/assignment.rs | L3 | replace:STORAGE_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
 src/parser/case_command.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
-src/parser/conditional_command.rs | L2 | \\u\{0*1\} | field separator inside an internal diagnostic record string (domain-local 0x01)
 src/parser/command_substitution.rs | L2 | \\u\{0*1\} | inert placeholder byte fed to the case-word machine for an opaquely-skipped nested $( span (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/parser/conditional_command.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/parser/redirections.rs | L3 | contains:PREEXPANDED_STDIN_BODY | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing

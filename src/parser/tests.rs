@@ -34,11 +34,12 @@ fn test_extglob_enabled_after_parse_is_rejected() {
     // 5.3.0: the whole line is the `(' syntax error).
     assert_eq!(ast.commands.len(), 1);
     assert_eq!(
-        ast.commands[0]
-            .get_assignment("__RUBASH_PARSE_ERROR__")
-            .map(String::as_str),
+        ast.commands[0].parse_error_message(),
         Some("unexpected token `('")
     );
+    // rubash#4209: the error rides the typed payload, never the node's
+    // assignment list.
+    assert!(ast.commands[0].assignments.is_empty());
 }
 
 #[test]
@@ -48,7 +49,7 @@ fn test_extglob_on_next_input_line_remains_valid() {
     assert!(ast
         .commands
         .iter()
-        .all(|command| !command.has_assignment("__RUBASH_PARSE_ERROR__")));
+        .all(|command| command.parse_error.is_none()));
 }
 
 #[test]
@@ -351,7 +352,16 @@ fn test_parse_compact_arithmetic_for_empty_test() {
 #[test]
 fn spaced_compound_assignment_is_marked_as_syntax_error() {
     let ast = parse(&tokenize("a= (1 2)"));
-    assert!(ast.commands[0].has_assignment("__RUBASH_PARSE_ERROR__"));
+    assert_eq!(
+        ast.commands[0].parse_error_message(),
+        Some("unexpected token `('")
+    );
+    // Only the real assignment rides the assignment list: the error no
+    // longer shares the vector (rubash#4209).
+    assert!(ast.commands[0]
+        .assignments
+        .iter()
+        .all(|(name, _)| name == "a"));
 }
 
 #[test]

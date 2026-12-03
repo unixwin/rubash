@@ -151,12 +151,6 @@ pub(crate) const PATTERN_LITERAL_BACKSLASH: char = '\u{18}';
 /// `&str` companion of PATTERN_LITERAL_BACKSLASH.
 pub(crate) const PATTERN_LITERAL_BACKSLASH_STR: &str = "\u{18}";
 
-/// Field separator inside `__RUBASH_PARSE_ERROR_*` assignment payloads
-/// (parser/parse_loop.rs producer, command_execute.rs consumer). Shares
-/// the SUBSCRIPT_CARRIER codepoint — disjoint channel (env-string
-/// payloads, never word text).
-pub(crate) const PARSE_ERROR_FIELD_SEP: char = '\u{1e}';
-
 /// Prefix on a HereDocBody token whose delimiter was found but emitted a
 /// warning (lexer/mod.rs producer; execution_misc.rs and
 /// parser/parse_loop.rs consumers). Shares the SUBSCRIPT_CARRIER
@@ -617,9 +611,6 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // FAMILY __RUBASH_FD_ - per-fd state: prefix + role infix (PATH_/WPATH_/HANDLE_/WHANDLE_/TARGET_/ACCESS_/FILE_/PIPE_/CLOSED_/STDIN_/OUTPUT_/TERMINAL_/DYNAMIC_INPUT_) + fd index
 // FAMILY __RUBASH_TRAP_ - per-trap state: prefix + signal/trap name (SIG* spelling, legacy bare name, or signal number)
 // FAMILY __RUBASH_ULIMIT_ - ulimit state: prefix + limit letter
-// FAMILY __RUBASH_PARSE_ERROR_ - parse-error payload fields: prefix + field name (fields joined by PARSE_ERROR_FIELD_SEP)
-// FAMILY __RUBASH_PARSE_SOURCE__ - parse-source span table: prefix + span id
-// FAMILY __RUBASH_PARSE_ - parse-state serialization keys (umbrella; PARSE_ERROR_ / PARSE_SOURCE__ subfamilies above)
 // FAMILY __RUBASH_CSB1_ - comsub payload serialization v1: prefix + slot/index suffix
 // FAMILY __RUBASH_COPROC_ - coproc plumbing: prefix + role/index suffix
 // FAMILY __RUBASH_ALIAS_ - alias state: prefix + generation/line suffix
@@ -646,8 +637,6 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_CMD_START_LINE - state key (cmd start line) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_CNF_HANDLER_RUNNING - state key (cnf handler running) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_COMPATIBLE_SHELL_PATH - state key (compatible shell path) - serialized across the respawn/subshell boundary; see the owning subsystem
-// EXACT __RUBASH_COMPOUND_SYNTAX_ERROR - state key (compound syntax error) - serialized across the respawn/subshell boundary; see the owning subsystem
-// EXACT __RUBASH_COMPOUND_SYNTAX_ERROR__ - state key (compound syntax error  ) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_COMSUB_BODY - state key (comsub body) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_COPROC_CHILD - state key (coproc child) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_CURRENT_COMMAND - state key (current command) - serialized across the respawn/subshell boundary; see the owning subsystem
@@ -711,8 +700,6 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_NO_EDITING - state key (no editing) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_NO_PROFILE - state key (no profile) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_NO_RC - state key (no rc) - serialized across the respawn/subshell boundary; see the owning subsystem
-// EXACT __RUBASH_PARSE - state key (parse) - serialized across the respawn/subshell boundary; see the owning subsystem
-// EXACT __RUBASH_PARSE_ERROR - state key (parse error) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_PC_NOHIST - state key (pc nohist) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_PHYSICAL_PWD - state key (physical pwd) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_PIPESSTATUS_STATE - legacy spelling of the PIPESTATUS state key (kept for compat)
@@ -1072,12 +1059,6 @@ pub(crate) const MARKERS: &[MarkerInfo] = &[
         name: "PATTERN_LITERAL_BACKSLASH",
         code: PATTERN_LITERAL_BACKSLASH as u32,
         boundaries: &[Boundary::Output],
-        user_reachable: true,
-    },
-    MarkerInfo {
-        name: "PARSE_ERROR_FIELD_SEP",
-        code: PARSE_ERROR_FIELD_SEP as u32,
-        boundaries: &[Boundary::Storage],
         user_reachable: true,
     },
     MarkerInfo {

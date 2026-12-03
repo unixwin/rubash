@@ -18,6 +18,7 @@ mod function_command;
 mod if_command;
 mod loop_command;
 mod nodes;
+mod parse_error;
 mod parse_loop;
 pub(crate) mod pathname_pattern;
 mod process_substitution;
@@ -57,6 +58,10 @@ mod tests;
 
 pub(crate) use function_command::find_body_parse_error;
 pub use nodes::*;
+pub use parse_error::{
+    CondDiagnostic, CondTail, HeredocEofWarning, NearToken, ParseError, UnclosedCompound,
+    UnclosedSubshell,
+};
 pub use parse_loop::{parse, parse_with_options, ParseLoopOptions};
 pub(crate) use parse_loop::{
     reclassify_leading_assignment_words, scan_time_prefix_tokens, scan_time_prefix_words,

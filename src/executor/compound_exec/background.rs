@@ -39,9 +39,13 @@ pub(super) fn async_job_pgrp(first_pid: u32, job_control: bool) -> u32 {
 /// child) and no surviving outer redirects or heredoc payloads (consumed
 /// stdio rides the spawn handles; anything left behind would be dropped
 /// with the parens). `! (...)` and heredoc-carrying parens keep the old
-/// shape (rare corners, behavior unchanged).
+/// shape (rare corners, behavior unchanged). Parens carrying a parked
+/// parse error (rubash#4209) keep their node too: the diagnostic rides it.
 fn background_paren_absorbable(command: &CommandNode, consumed: &[bool]) -> bool {
-    if command.subshell_command.is_none() || !command.assignments.is_empty() {
+    if command.subshell_command.is_none()
+        || !command.assignments.is_empty()
+        || command.parse_error.is_some()
+    {
         return false;
     }
     // Heredoc payloads live beside `redirects` (legacy mirrors plus
@@ -1358,6 +1362,7 @@ impl Executor {
             || !command.compound_assignments.is_empty()
             || !command.array_element_assignments.is_empty()
             || !command.assignment_raws.is_empty()
+            || command.parse_error.is_some()
             || (redirect_fields_present && !redirects_fully_consumed)
         {
             return None;

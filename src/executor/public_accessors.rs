@@ -290,7 +290,8 @@ impl Executor {
     /// `bash -i -c 'source badrc'` and `--rcfile badrc -i` both print
     /// `bash: badrc: line 1: \`if then'`; the earlier `bash -i < err.sh`
     /// verification covered only the stdin-stream case). Every
-    /// `__RUBASH_PARSE_SOURCE__' echo site must consult this gate.
+    /// offending-line (`ParseError::offending_line`) echo site must consult
+    /// this gate.
     pub(in crate::executor) fn offending_line_echo_enabled(&self) -> bool {
         !self.invocation_interactive() || self.in_source_context()
     }
@@ -319,11 +320,11 @@ impl Executor {
         self.errexit_enabled() && self.errexit_is_active()
     }
 
-    /// Emit the stored `__RUBASH_PARSE_ERROR__`/`__RUBASH_PARSE_SOURCE__`
-    /// diagnostic for a command node — the same text the parse-error arm in
-    /// execute_command prints. Shared so a command-substitution body that
-    /// parsed to an error node can report GNU's `syntax error near ...`
-    /// lines without executing the broken ast.
+    /// Emit the parse error parked on a command node (rubash#4209) — the
+    /// same text the parse-error arms in execute_command print. Shared so
+    /// a command-substitution body that parsed to an error node can report
+    /// GNU's `syntax error near ...` lines without executing the broken
+    /// ast.
     ///
     /// Every line goes through write_diagnostic_fd2, never raw eprintln:
     /// GNU parser_error (error.c) writes to fd 2 AS CURRENTLY BOUND, so a
@@ -331,25 +332,19 @@ impl Executor {
     /// redirections (`eval '...' 2>&1` routes the diagnostic to stdout;
     /// rubash#1609, the #167 family).
     pub(in crate::executor) fn report_command_parse_error(&self, cmd: &crate::parser::CommandNode) {
+        let parse_error = cmd.parse_error.as_deref();
         // The compound-EOF shape (parse.y yyerror EOF path, printed by the
         // execute_command arm for top-level nodes): a node carrying the
-        // EOF_COMPOUND marker reports `syntax error: unexpected end of
-        // file from `X' command on line N' — the plain-marker arm below
+        // keyword compound-EOF facet reports `syntax error: unexpected end
+        // of file from `X' command on line N' — the message arm below
         // would misrender it as the near shape. Under the ambient
         // contained-child window (backtick, issue #515, or
         // arith-fallback, rubash#2677) the prefix is GNU's
         // parse_and_execute child name; otherwise the enclosing script's.
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__") {
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let compound_name = fields.next().unwrap_or("(");
-            let _open_line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            let eof_line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
+        if let Some(compound) = parse_error.and_then(|error| error.unclosed_compound.as_ref()) {
+            let compound_name = compound.name.as_str();
+            let open_line = compound.open_line;
+            let eof_line = compound.eof_line;
             let prefix = if self.comsub_body_parse_is_contained() {
                 self.comsub_eof_error_diagnostic(eof_line)
             } else {
@@ -357,19 +352,19 @@ impl Executor {
             };
             self.write_diagnostic_fd2(
                 format!(
-                    "{prefix}syntax error: unexpected end of file from `{compound_name}' command on line {_open_line}\n"
+                    "{prefix}syntax error: unexpected end of file from `{compound_name}' command on line {open_line}\n"
                 )
                 .as_bytes(),
             );
             self.record_run_diagnostic(
                 format!(
-                    "syntax error: unexpected end of file from `{compound_name}' command on line {_open_line}"
+                    "syntax error: unexpected end of file from `{compound_name}' command on line {open_line}"
                 ),
                 Some(eof_line),
             );
             return;
         }
-        // The COND encoding reaches this renderer through the same
+        // The COND facet reaches this renderer through the same
         // delegate sites (a backtick body whose error is a malformed
         // conditional): render it like execute_command's COND arm —
         // each classifier message, then the near/EOF tail — under the
@@ -377,15 +372,7 @@ impl Executor {
         // when that window is live. The
         // bare-message fallback below would drop the whole report
         // (`` `[[ a ==]]` ``, rubash#2751).
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_COND__") {
-            let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-            let mut fields = spec.split(sep);
-            let shape = fields.next().unwrap_or("near").to_string();
-            let aux_a = fields.next().unwrap_or_default().to_string();
-            let aux_b = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
+        if let Some(cond) = parse_error.and_then(|error| error.cond.as_ref()) {
             let prefix_for = |this: &Self, line: usize| {
                 if this.comsub_body_parse_is_contained() {
                     this.comsub_eof_error_diagnostic(line)
@@ -393,71 +380,71 @@ impl Executor {
                     this.parser_error_prefix_for_line(line)
                 }
             };
-            for field in fields {
-                let (line, message) = field
-                    .split_once('\u{1}')
-                    .map(|(line, msg)| (line.parse::<usize>().unwrap_or(1), msg))
-                    .unwrap_or((1, field));
+            for (line, message) in &cond.messages {
                 self.write_diagnostic_fd2(
-                    format!("{}{}\n", prefix_for(self, line), message).as_bytes(),
+                    format!("{}{}\n", prefix_for(self, *line), message).as_bytes(),
                 );
-                self.record_run_diagnostic(message.to_string(), Some(line));
+                self.record_run_diagnostic(message.clone(), Some(*line));
                 if self.errexit_active_at_diagnostic() {
                     return;
                 }
             }
-            if shape == "eof" {
-                self.write_diagnostic_fd2(
-                    format!(
-                        "{}syntax error: unexpected end of file from `[[' command on line {aux_a}\n",
-                        prefix_for(self, aux_b)
-                    )
-                    .as_bytes(),
-                );
-                self.record_run_diagnostic(
-                    format!(
-                        "syntax error: unexpected end of file from `[[' command on line {aux_a}"
-                    ),
-                    Some(aux_b),
-                );
-                self.errexit_active_at_diagnostic();
-            } else if shape != "bare" {
-                self.write_diagnostic_fd2(
-                    format!("{}syntax error near `{aux_a}'\n", prefix_for(self, aux_b)).as_bytes(),
-                );
-                self.record_run_diagnostic(format!("syntax error near `{aux_a}'"), Some(aux_b));
-                if self.errexit_active_at_diagnostic() {
-                    return;
+            match &cond.tail {
+                crate::parser::CondTail::Eof {
+                    open_line,
+                    eof_line,
+                } => {
+                    self.write_diagnostic_fd2(
+                        format!(
+                            "{}syntax error: unexpected end of file from `[[' command on line {open_line}\n",
+                            prefix_for(self, *eof_line)
+                        )
+                        .as_bytes(),
+                    );
+                    self.record_run_diagnostic(
+                        format!(
+                            "syntax error: unexpected end of file from `[[' command on line {open_line}"
+                        ),
+                        Some(*eof_line),
+                    );
+                    self.errexit_active_at_diagnostic();
                 }
-                if self.offending_line_echo_enabled() {
-                    if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                        self.write_diagnostic_fd2(
-                            format!(
-                                "{}`{}'\n",
-                                prefix_for(self, aux_b),
-                                super::command_execute::parse_error_source_display(source)
-                            )
+                crate::parser::CondTail::Bare { .. } => {}
+                crate::parser::CondTail::Near { token, line } => {
+                    self.write_diagnostic_fd2(
+                        format!("{}syntax error near `{token}'\n", prefix_for(self, *line))
                             .as_bytes(),
-                        );
+                    );
+                    self.record_run_diagnostic(format!("syntax error near `{token}'"), Some(*line));
+                    if self.errexit_active_at_diagnostic() {
+                        return;
+                    }
+                    if self.offending_line_echo_enabled() {
+                        if let Some(source) = cmd.parse_error_offending_line() {
+                            self.write_diagnostic_fd2(
+                                format!(
+                                    "{}`{}'\n",
+                                    prefix_for(self, *line),
+                                    super::command_execute::parse_error_source_display(source)
+                                )
+                                .as_bytes(),
+                            );
+                        }
                     }
                 }
             }
             return;
         }
-        // The NEAR encoding reaches this renderer through the
+        // The NEAR facet reaches this renderer through the
         // delegate sites (the backtick child's body report, the
         // session/function error paths): render it exactly like
         // execute_command's NEAR arm — the bare-message fallback below
         // would print `syntax error near unexpected token' with the
         // offender's name dropped (`` `while do done` ``,
         // rubash#2751).
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let token = fields.next().unwrap_or_default();
-            let line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or_else(|| cmd.line.unwrap_or(1));
+        if let Some(near) = parse_error.and_then(|error| error.near.as_ref()) {
+            let token = near.token.as_str();
+            let line = near.line;
             let prefix = if self.comsub_body_parse_is_contained() {
                 self.comsub_eof_error_diagnostic(line)
             } else {
@@ -474,17 +461,17 @@ impl Executor {
                 return;
             }
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     self.write_diagnostic_fd2(format!("{prefix}`{source}'\n").as_bytes());
                 }
             }
             return;
         }
-        // The plain-EOF encoding (a body that ran out mid-list, e.g.
+        // The plain-EOF facet (a body that ran out mid-list, e.g.
         // `` `echo hi |` ``): GNU's child reports `syntax error:
         // unexpected end of file' at the end-of-input line — the same
         // shape execute_command's EOF arm renders.
-        if cmd.has_assignment("__RUBASH_PARSE_ERROR_EOF__") {
+        if parse_error.is_some_and(|error| error.eof) {
             let eof_line = cmd.line.map(|line| line + 1).unwrap_or(1);
             let prefix = if self.comsub_body_parse_is_contained() {
                 self.comsub_eof_error_diagnostic(eof_line)
@@ -501,10 +488,7 @@ impl Executor {
             self.errexit_active_at_diagnostic();
             return;
         }
-        let message = cmd
-            .get_assignment("__RUBASH_PARSE_ERROR__")
-            .map(String::as_str)
-            .unwrap_or("unexpected token");
+        let message = cmd.parse_error_message().unwrap_or("unexpected token");
         // GNU parser_error (parse.y:6839 via error.c:300-316) cites the
         // parser's line_number AT the error — the offending token's line,
         // which the error node records (push_unexpected_token_error and the
@@ -549,7 +533,7 @@ impl Executor {
             }
             // parse.y:6865: the offending-line echo is non-interactive only.
             if message.starts_with("syntax error:") && self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     self.write_diagnostic_fd2(
                         format!("{prefix}syntax error: `{source}'\n").as_bytes(),
                     );
@@ -569,7 +553,7 @@ impl Executor {
             // trim/`;then' display rewrite corrupted the physical line).
             // parse.y:6865: the echo is non-interactive only.
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     self.write_diagnostic_fd2(format!("{prefix}`{source}'\n").as_bytes());
                 }
             }
@@ -629,27 +613,13 @@ impl Executor {
         body_text: Option<&str>,
         funsub: bool,
     ) {
-        let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
+        let parse_error = cmd.parse_error.as_deref();
         // GNU's shell_eof_token for this body (parse.y:4727): `}' for a
         // `${ cmds; }`/`${| cmds; }` funsub, `)' for `$(`.
         let close = if funsub { '}' } else { ')' };
         let eof_token = close.to_string();
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_COND__") {
-            let mut fields = spec.split(sep);
-            let shape = fields.next().unwrap_or("near").to_string();
-            let aux_a = fields.next().unwrap_or_default().to_string();
-            let aux_b = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            let messages: Vec<(usize, String)> = fields
-                .filter_map(|field| {
-                    field
-                        .split_once('\u{1}')
-                        .map(|(line, msg)| (line.parse::<usize>().unwrap_or(1), msg.to_string()))
-                })
-                .collect();
-            for (line, message) in &messages {
+        if let Some(cond) = parse_error.and_then(|error| error.cond.as_ref()) {
+            for (line, message) in &cond.messages {
                 self.write_diagnostic_fd2(
                     format!("{}{}\n", self.parser_error_prefix_for_line(*line), message).as_bytes(),
                 );
@@ -658,10 +628,10 @@ impl Executor {
                     return;
                 }
             }
-            match shape.as_str() {
-                "bare" => {}
-                "eof" => {
-                    let paren_line = aux_b.saturating_sub(1).max(1);
+            match &cond.tail {
+                crate::parser::CondTail::Bare { .. } => {}
+                crate::parser::CondTail::Eof { eof_line, .. } => {
+                    let paren_line = eof_line.saturating_sub(1).max(1);
                     self.write_diagnostic_fd2(
                         format!(
                             "{}syntax error near unexpected token `{eof_token}'\n",
@@ -674,7 +644,8 @@ impl Executor {
                         Some(paren_line),
                     );
                 }
-                _ => {
+                crate::parser::CondTail::Near { token, line } => {
+                    let line = *line;
                     // The walk extends over the paren only when it was
                     // glued to the conditional's end: the extracted
                     // body then ends with the conditional's closing
@@ -683,32 +654,36 @@ impl Executor {
                     // node carries no words). A break-character near
                     // (`;' / `|' / `&' from a follower) is where the
                     // walk stopped — it stands alone.
-                    let break_only = matches!(aux_a.as_str(), ";" | "|" | "&");
-                    let closer = cmd.words.last().map(String::as_str).unwrap_or(&aux_a);
+                    let break_only = matches!(token.as_str(), ";" | "|" | "&");
+                    let closer = cmd
+                        .words
+                        .last()
+                        .map(String::as_str)
+                        .unwrap_or(token.as_str());
                     let glued = !break_only && body_text.is_some_and(|text| text.ends_with(closer));
                     let near = if glued {
-                        format!("{aux_a}{close}")
+                        format!("{token}{close}")
                     } else {
-                        aux_a.clone()
+                        token.clone()
                     };
                     self.write_diagnostic_fd2(
                         format!(
                             "{}syntax error near `{near}'\n",
-                            self.parser_error_prefix_for_line(aux_b)
+                            self.parser_error_prefix_for_line(line)
                         )
                         .as_bytes(),
                     );
-                    self.record_run_diagnostic(format!("syntax error near `{near}'"), Some(aux_b));
+                    self.record_run_diagnostic(format!("syntax error near `{near}'"), Some(line));
                     if self.errexit_active_at_diagnostic() {
                         return;
                     }
                     if self.offending_line_echo_enabled() {
-                        if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                            let source = self.comsub_body_echo_source(aux_b, source);
+                        if let Some(source) = cmd.parse_error_offending_line() {
+                            let source = self.comsub_body_echo_source(line, source);
                             self.write_diagnostic_fd2(
                                 format!(
                                     "{}`{}'\n",
-                                    self.parser_error_prefix_for_line(aux_b),
+                                    self.parser_error_prefix_for_line(line),
                                     super::command_execute::parse_error_source_display(&source)
                                 )
                                 .as_bytes(),
@@ -719,13 +694,9 @@ impl Executor {
             }
             return;
         }
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-            let mut fields = spec.split(sep);
-            let token = fields.next().unwrap_or_default().to_string();
-            let line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
+        if let Some(near) = parse_error.and_then(|error| error.near.as_ref()) {
+            let token = near.token.clone();
+            let line = near.line;
             // rubash#3405: GNU's suffix rule (parse.y:6858-6859) adds
             // "while looking for matching" only when the offending
             // token is NOT the sub-parse's EOF token. A missing-target
@@ -766,7 +737,7 @@ impl Executor {
                 return;
             }
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     let source = self.comsub_body_echo_source(line, source);
                     self.write_diagnostic_fd2(
                         format!("{}`{}'\n", self.parser_error_prefix_for_line(line), source)
@@ -776,15 +747,8 @@ impl Executor {
             }
             return;
         }
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__") {
-            let mut fields = spec.split(sep);
-            let _compound = fields.next();
-            let _open_line = fields.next();
-            let eof_line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            let paren_line = eof_line.saturating_sub(1).max(1);
+        if let Some(compound) = parse_error.and_then(|error| error.unclosed_compound.as_ref()) {
+            let paren_line = compound.eof_line.saturating_sub(1).max(1);
             self.write_diagnostic_fd2(
                 format!(
                     "{}syntax error near unexpected token `{eof_token}'\n",
@@ -806,10 +770,7 @@ impl Executor {
                 // the line GNU's print_offending_line (parse.y:6814)
                 // echoes for this body-boundary re-presentation
                 // (rubash#3184: `: $( for z in 1 2 3; do )').
-                let stored = cmd
-                    .get_assignment("__RUBASH_PARSE_SOURCE__")
-                    .map(String::as_str)
-                    .unwrap_or("");
+                let stored = cmd.parse_error_offending_line().unwrap_or("");
                 let source = self.comsub_body_echo_source(paren_line, stored);
                 if !source.is_empty() {
                     self.write_diagnostic_fd2(
@@ -824,7 +785,7 @@ impl Executor {
             }
             return;
         }
-        if cmd.has_assignment("__RUBASH_PARSE_ERROR_EOF__") {
+        if parse_error.is_some_and(|error| error.eof) {
             let paren_line = cmd.line.unwrap_or(1);
             self.write_diagnostic_fd2(
                 format!(
@@ -841,7 +802,7 @@ impl Executor {
                 return;
             }
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     let source = self.comsub_body_echo_source(paren_line, source);
                     self.write_diagnostic_fd2(
                         format!(
@@ -855,11 +816,11 @@ impl Executor {
             }
             return;
         }
-        // The message encoding of a near error (`unexpected token
+        // The message facet of a near error (`unexpected token
         // `X'' — push_unexpected_token_error's stored form) gains the
-        // same suffix the NEAR encoding gets above: inside the body
+        // same suffix the NEAR facet gets above: inside the body
         // every yyerror report carries shell_eof_token (parse.y:4519).
-        if let Some(message) = cmd.get_assignment("__RUBASH_PARSE_ERROR__") {
+        if let Some(message) = cmd.parse_error_message() {
             if message.starts_with("unexpected token `") {
                 let line = cmd.line.unwrap_or(1);
                 let styled = super::command_execute::bash_style_unexpected_token_message(message);
@@ -878,7 +839,7 @@ impl Executor {
                     return;
                 }
                 if self.offending_line_echo_enabled() {
-                    if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                    if let Some(source) = cmd.parse_error_offending_line() {
                         let source = self.comsub_body_echo_source(line, source);
                         self.write_diagnostic_fd2(
                             format!("{}`{}'\n", self.parser_error_prefix_for_line(line), source)
@@ -893,7 +854,7 @@ impl Executor {
         // arithmetic scans' encoding) is the same body-boundary EOF:
         // the `)' is the token the reader tripped on.
         if cmd
-            .get_assignment("__RUBASH_PARSE_ERROR__")
+            .parse_error_message()
             .is_some_and(|message| message.starts_with("unexpected EOF while looking for matching"))
         {
             let paren_line = cmd.line.unwrap_or(1);
@@ -912,7 +873,7 @@ impl Executor {
                 return;
             }
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     let source = self.comsub_body_echo_source(paren_line, source);
                     self.write_diagnostic_fd2(
                         format!(
@@ -931,19 +892,18 @@ impl Executor {
     }
 
     /// Pretty-print driver entry (`bash --pretty-print`, eval.c:215-253
-    /// pretty_print_loop): a command node carrying a parse-error marker
-    /// makes read_command() longjmp — yyerror's stderr diagnostic is the
-    /// ONLY output for that command (nothing reaches stdout) and the loop
-    /// returns EXECUTION_FAILURE. The internal `__RUBASH_PARSE_*` marker
-    /// assignments must never pretty-print as command text.
+    /// pretty_print_loop): a command node carrying a parse error makes
+    /// read_command() longjmp — yyerror's stderr diagnostic is the ONLY
+    /// output for that command (nothing reaches stdout) and the loop
+    /// returns EXECUTION_FAILURE.
     pub fn report_pretty_print_parse_error(&self, cmd: &crate::parser::CommandNode) {
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let token = fields.next().unwrap_or_default();
-            let line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or_else(|| cmd.line.unwrap_or(1));
+        if let Some(near) = cmd
+            .parse_error
+            .as_deref()
+            .and_then(|error| error.near.as_ref())
+        {
+            let token = near.token.as_str();
+            let line = near.line;
             let prefix = self.parser_error_prefix_for_line(line);
             self.write_diagnostic_fd2(
                 format!("{prefix}syntax error near unexpected token `{token}'\n").as_bytes(),
@@ -954,7 +914,7 @@ impl Executor {
             );
             // parse.y:6865: the offending-line echo is non-interactive only.
             if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                if let Some(source) = cmd.parse_error_offending_line() {
                     self.write_diagnostic_fd2(format!("{prefix}`{source}'\n").as_bytes());
                 }
             }

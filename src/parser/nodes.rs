@@ -1,5 +1,7 @@
 use crate::lexer::TokenKind;
 
+use super::parse_error::ParseError;
+
 /// Typed carrier for stdin body that may be pre-expanded.
 /// Replaces the in-band PREEXPANDED_STDIN_BODY (\u{5}) sentinel with a
 /// structured enum field, eliminating M-class collision risk from user 0x05
@@ -1186,8 +1188,8 @@ pub struct CommandNode {
     /// assignment token's full word text (quotes ride in word->word until
     /// expansion), and print_cmd.c print_simple_command prints that text
     /// verbatim — `declare -f` shows `X=""`, not a re-quoted `X=''`
-    /// (rubash#202). Entries may be empty (synthetic / error-marker
-    /// assignments), in which case printers fall back to value rendering.
+    /// (rubash#202). Entries may be empty (synthetic assignments), in
+    /// which case printers fall back to value rendering.
     pub assignment_raws: Vec<String>,
     /// Structured compound array assignment words parsed from `name=(...)`.
     pub compound_assignments: Vec<CompoundAssignment>,
@@ -1375,6 +1377,14 @@ pub struct CommandNode {
     /// `;`. Only the AST-reprint paths (exportstr / declare -f,
     /// rubash#2500) read this flag.
     pub separator_newline: bool,
+    /// rubash#4209: the parse failure parked on this node — on a
+    /// dedicated error node, on the command that was being built when
+    /// the parser rejected a token, or on a compound that adopted its
+    /// body's error (`propagate_subtree_parse_error`). The executor's
+    /// `command_parse_diagnostics` reports it before any dispatch. Boxed:
+    /// None on every well-formed command, and this struct is
+    /// size-budgeted (see the budget tests below).
+    pub parse_error: Option<Box<ParseError>>,
 }
 
 impl CommandNode {
@@ -1398,19 +1408,40 @@ impl CommandNode {
     pub fn has_assignment(&self, name: &str) -> bool {
         self.assignments.iter().any(|(n, _)| n == name)
     }
-    /// Whether the node carries a parse error in ANY of the marker
-    /// encodings (message / near / conditional / EOF / compound-EOF).
-    /// Error-attribution consumers must consult every encoding: a
-    /// check that sees only the message marker treats an
-    /// already-failed compound as clean and lets a later token's
-    /// diagnostic replace the first error (rubash#2750: a word after
-    /// an errored `[[ ]]` discarded the conditional's own report).
+    /// Whether the node carries a parse error in ANY of the primary
+    /// diagnostic facets (message / near / conditional / EOF /
+    /// compound-EOF, [`ParseError::has_primary_diagnostic`]).
+    /// Error-attribution consumers must consult every facet: a check
+    /// that sees only the message facet treats an already-failed
+    /// compound as clean and lets a later token's diagnostic replace the
+    /// first error (rubash#2750: a word after an errored `[[ ]]`
+    /// discarded the conditional's own report).
     pub fn has_parse_error_marker(&self) -> bool {
-        self.has_assignment("__RUBASH_PARSE_ERROR__")
-            || self.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-            || self.has_assignment("__RUBASH_PARSE_ERROR_COND__")
-            || self.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
-            || self.has_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__")
+        self.parse_error
+            .as_deref()
+            .is_some_and(ParseError::has_primary_diagnostic)
+    }
+    /// Whether the node carries any parse-error facet
+    /// ([`ParseError::has_error`]): the "this node failed" verdict the
+    /// subtree walkers use.
+    pub fn has_parse_error(&self) -> bool {
+        self.parse_error
+            .as_deref()
+            .is_some_and(ParseError::has_error)
+    }
+    /// The parked parse error, created empty on first use so producers
+    /// can record facets onto the node being built.
+    pub fn parse_error_mut(&mut self) -> &mut ParseError {
+        self.parse_error.get_or_insert_with(Box::default)
+    }
+    /// The parked parse error's message facet.
+    pub fn parse_error_message(&self) -> Option<&str> {
+        self.parse_error.as_deref()?.message.as_deref()
+    }
+    /// The parked offending source line (GNU print_offending_line,
+    /// parse.y:6814).
+    pub fn parse_error_offending_line(&self) -> Option<&str> {
+        self.parse_error.as_deref()?.offending_line.as_deref()
     }
     pub fn assignment_values(&self) -> impl Iterator<Item = &String> {
         self.assignments.iter().map(|(_, v)| v)
@@ -1478,6 +1509,7 @@ impl CommandNode {
             heredoc_gather_line: None,
             heredoc_end_line: None,
             separator_newline: false,
+            parse_error: None,
         }
     }
 

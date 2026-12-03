@@ -12,80 +12,53 @@ use super::*;
 /// because the DEBUG action cache reuses one parse across firings at
 /// different lines.
 ///
-/// rubash#3327 re-derivation: the parse-error diagnostic VALUES on the
-/// action's nodes carry parse-time line numbers too (the
-/// `__RUBASH_PARSE_ERROR_EOF_COMPOUND__` / `__RUBASH_PARSE_ERROR_EOF_SUBSHELL__`
-/// / `__RUBASH_PARSE_ERROR_NEAR__` / `__RUBASH_PARSE_ERROR_HD_WARN_n__`
-/// assignments) — they are data, not node lines, so the slot rebase
-/// above cannot see them. They are rebased by the same delta, in the
-/// same walk, so the firing-line diagnostic survives while the action
-/// keeps plain tokenize + base 1: tokenize-time start_line breaks the
-/// debugger frame via the stale `first_word_end_line` stamp (the
-/// bisection proved it — REPORT.md), so the line base must live ONLY
-/// in this rebase, never in the tokenize call. Values track ast_base
-/// exactly like node lines, so the DEBUG cache stays consistent
-/// across firings.
+/// rubash#3327 re-derivation: the parked parse error on the action's
+/// nodes carries parse-time line numbers too (the compound/subshell EOF
+/// lines, the near token's line, the heredoc warning lines) — they are
+/// diagnostic data, not node lines, so the slot rebase above cannot see
+/// them. They are rebased by the same delta, in the same walk, so the
+/// firing-line diagnostic survives while the action keeps plain
+/// tokenize + base 1: tokenize-time start_line breaks the debugger
+/// frame via the stale `first_word_end_line` stamp (the bisection
+/// proved it — REPORT.md), so the line base must live ONLY in this
+/// rebase, never in the tokenize call. Values track ast_base exactly
+/// like node lines, so the DEBUG cache stays consistent across firings.
 pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) {
     if delta == 0 {
         return;
     }
     fn shift_slot(slot: &mut Option<usize>, delta: i64) {
         if let Some(value) = slot {
-            *value = (*value as i64 + delta).max(1) as usize;
+            shift_line(value, delta);
         }
     }
-    /// Shift one SEP-separated line field of a parse-error value by
-    /// `delta` (clamped at 1, like shift_slot). Silently leaves the
-    /// value alone when the field is absent or not a number — a
-    /// diagnostic value is never corrupted by a rebase.
-    fn shift_error_field(value: &mut String, index: usize, delta: i64) {
-        let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-        let parts: Vec<&str> = value.split(sep).collect();
-        let Some(field) = parts.get(index) else {
-            return;
-        };
-        let Ok(line) = field.parse::<usize>() else {
-            return;
-        };
-        let shifted = (line as i64 + delta).max(1) as usize;
-        if shifted == line {
-            return;
-        }
-        let mut out = String::with_capacity(value.len());
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 {
-                out.push(sep);
-            }
-            if i == index {
-                out.push_str(&shifted.to_string());
-            } else {
-                out.push_str(part);
-            }
-        }
-        *value = out;
+    fn shift_line(line: &mut usize, delta: i64) {
+        *line = (*line as i64 + delta).max(1) as usize;
     }
-    /// Rebase the parse-error line fields carried as assignment VALUES
-    /// on one node (see the fn-level note). Formats, all SEP-joined:
-    /// EOF_COMPOUND `{name}{SEP}{name_line}{SEP}{eof_line}`;
-    /// EOF_SUBSHELL `{paren_line}{SEP}{eof_line}`; NEAR
-    /// `{name}{SEP}{line}`; HD_WARN_n
-    /// `{delim}{SEP}{at_line}{SEP}{warn_line}`. The message-only
-    /// shapes (EOF_PAREN, COMPOUND_SYNTAX_ERROR, plain PARSE_ERROR)
-    /// carry no line numbers and need nothing.
+    /// Rebase the line fields of the parse error parked on one node (see
+    /// the fn-level note). The message-only facets (the unclosed
+    /// compound assignment, the compound-assignment syntax facet, the
+    /// plain message) carry no line numbers and need nothing; the
+    /// `[[ ]]` diagnostic's lines are not rebased here either (unchanged
+    /// from the string-keyed carrier this walk was written against).
     fn shift_parse_error_lines(node: &mut CommandNode, delta: i64) {
-        for (name, value) in node.assignments.iter_mut() {
-            if name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" {
-                shift_error_field(value, 1, delta);
-                shift_error_field(value, 2, delta);
-            } else if name == "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__" {
-                shift_error_field(value, 0, delta);
-                shift_error_field(value, 1, delta);
-            } else if name == "__RUBASH_PARSE_ERROR_NEAR__" {
-                shift_error_field(value, 1, delta);
-            } else if name.starts_with("__RUBASH_PARSE_ERROR_HD_WARN_") && name.ends_with("__") {
-                shift_error_field(value, 1, delta);
-                shift_error_field(value, 2, delta);
-            }
+        let Some(error) = node.parse_error.as_deref_mut() else {
+            return;
+        };
+        if let Some(compound) = error.unclosed_compound.as_mut() {
+            shift_line(&mut compound.open_line, delta);
+            shift_line(&mut compound.eof_line, delta);
+        }
+        if let Some(subshell) = error.unclosed_subshell.as_mut() {
+            shift_line(&mut subshell.open_line, delta);
+            shift_line(&mut subshell.eof_line, delta);
+        }
+        if let Some(near) = error.near.as_mut() {
+            shift_line(&mut near.line, delta);
+        }
+        for warning in &mut error.heredoc_warnings {
+            shift_line(&mut warning.at_line, delta);
+            shift_line(&mut warning.warn_line, delta);
         }
     }
     fn shift_node(node: &mut CommandNode, delta: i64) {
@@ -166,9 +139,9 @@ pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) 
 /// UNIT AT A TIME — `parse_command()` per iteration, executing each
 /// finished unit before reading on (evalstring.c:355-470). An unclosed
 /// quote is an end-of-input verdict the lexer folds into word text
-/// BEFORE the parser sees it, so the re-parse above carries no
-/// `__RUBASH_PARSE_ERROR*` marker and the malformed unit would
-/// silently execute (`trap "echo 'ab" EXIT` printed `ab`).
+/// BEFORE the parser sees it, so the re-parse above parks no parse
+/// error and the malformed unit would silently execute (`trap "echo
+/// 'ab" EXIT` printed `ab`).
 ///
 /// Returns `Some((prefix, close, report_line, word_pair))` when the
 /// just-parsed action (`commands`, marker-free by the caller's gate)
@@ -194,7 +167,7 @@ fn trap_action_unclosed_eof(
     // (parse.y:6833-6917 report_syntax_error), and a command-position
     // `(`/`{`/`((` construct carries special "from `X' command"
     // wording the generic matched-pair report cannot reproduce — both
-    // stay with the `__RUBASH_PARSE_ERROR*` arms. End-of-input markers
+    // stay with the parked-parse-error arms. End-of-input facets
     // do NOT block: an unclosed keyword compound only reports at clean
     // EOF, which the pair's own EOF inside it beats (parse.y:6883-6901
     // checks shell_eof_token before compoundcmd_top — the c12 shape:
@@ -1717,7 +1690,7 @@ impl Executor {
         let has_parse_error = ast
             .commands
             .iter()
-            .any(|command| command.has_assignment("__RUBASH_PARSE_ERROR__"));
+            .any(|command| command.parse_error_message().is_some());
         // rubash#1013: an eval string that parses to no commands at all
         // (empty, blanks, or comments only) succeeds — GNU evalstring.c
         // parse_and_execute on an empty string leaves eval_builtin
@@ -1770,7 +1743,7 @@ impl Executor {
         // `should_jump_to_top_level` fires solely when `posixly_correct`
         // (evalstring.c:583-589). The eval'd parse-error diagnosis sets the
         // executor's reader-abort flag (command_execute mark_parse_error on
-        // the __RUBASH_PARSE_ERROR__ node) on its way up; take it now so the
+        // the parse-error node) on its way up; take it now so the
         // containment below cannot leave it set — otherwise the script
         // driver treats the eval'd parse error as a top-level syntax error
         // and aborts the whole script instead of continuing with eval's

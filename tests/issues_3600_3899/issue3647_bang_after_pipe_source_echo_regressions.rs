@@ -12,11 +12,12 @@
 //! - Script files echo the same way (`probe.sh: line 1: `...'`).
 //!
 //! Root cause: the `!`-after-pipe arm in `src/parser/token_actions.rs`
-//! (parse.y:1408-1413, rubash#360) hand-rolled a
-//! `__RUBASH_PARSE_ERROR_NEAR__` node with the token + line but no
-//! `__RUBASH_PARSE_SOURCE__` assignment, so the executor's NEAR arm had
-//! no line to echo. Every sibling NEAR producer attaches the source via
-//! `offending_line_text`; this arm was the only one that did not.
+//! (parse.y:1408-1413, rubash#360) hand-rolled a near-token error node
+//! with the token + line but no offending-line source (both string-keyed
+//! markers then, typed `ParseError` facets since rubash#4209), so the
+//! executor's NEAR arm had no line to echo. Every sibling NEAR producer
+//! attaches the source via `offending_line_text`; this arm was the only
+//! one that did not.
 //!
 //! The `-c` assertions match on line suffixes, not the full stderr text:
 //! the diagnostic prefix carries argv[0], which is the test binary path

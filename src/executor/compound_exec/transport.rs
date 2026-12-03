@@ -200,8 +200,6 @@ pub(in crate::executor) fn fork_respawn_transport_key(key: &str) -> bool {
         || key.starts_with("__RUBASH_FORK_")
         || key.starts_with("__RUBASH_SETOPT_")
         || key.starts_with("__RUBASH_ALIAS_")
-        || key.starts_with("__RUBASH_PARSE_")
-        || key.starts_with("__RUBASH_COMPOUND_SYNTAX_ERROR")
         || (key.starts_with("__RUBASH_TRAP") && key != crate::builtins::trap::TRAP_ORIG_IGNORES)
 }
 

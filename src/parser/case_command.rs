@@ -183,19 +183,9 @@ pub(super) fn parse_case_command(
                 let mut command = CommandNode::new();
                 command.line = tokens.get(start).map(|token| token.position);
                 command.logical_line = tokens.get(start).map(|token| token.logical_line);
-                command.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "{}{}{}",
-                        token_text,
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        tokens[i].position
-                    ),
-                );
-                command.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    pattern_error_line_text(tokens, i),
-                );
+                let error = command.parse_error_mut();
+                error.set_near(token_text, tokens[i].position);
+                error.set_offending_line(pattern_error_line_text(tokens, i));
                 return Some(finish_compound_command(command, tokens, tokens.len()));
             }
             // GNU parse.y:1225-1236 pattern_list: a pattern is ONE word —
@@ -307,18 +297,9 @@ pub(super) fn parse_case_command(
                         let mut command = CommandNode::new();
                         command.line = tokens.get(start).map(|token| token.position);
                         command.logical_line = tokens.get(start).map(|token| token.logical_line);
-                        command.insert_assignment(
-                            "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                            format!(
-                                "({}{}",
-                                crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                                tokens[i].position,
-                            ),
-                        );
-                        command.insert_assignment(
-                            "__RUBASH_PARSE_SOURCE__".to_string(),
-                            pattern_error_line_text(tokens, i),
-                        );
+                        let error = command.parse_error_mut();
+                        error.set_near("(", tokens[i].position);
+                        error.set_offending_line(pattern_error_line_text(tokens, i));
                         // Consume only through this case's `esac`, not
                         // the rest of the input: commands after the case
                         // are separate units (GNU's reader reaches them
@@ -466,18 +447,9 @@ pub(super) fn parse_case_command(
             let mut command = CommandNode::new();
             command.line = tokens.get(start).map(|token| token.position);
             command.logical_line = tokens.get(start).map(|token| token.logical_line);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                format!(
-                    "){}{}",
-                    crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                    tokens[body_head].position
-                ),
-            );
-            command.insert_assignment(
-                "__RUBASH_PARSE_SOURCE__".to_string(),
-                pattern_error_line_text(tokens, body_head),
-            );
+            let error = command.parse_error_mut();
+            error.set_near(")", tokens[body_head].position);
+            error.set_offending_line(pattern_error_line_text(tokens, body_head));
             return Some(finish_compound_command(
                 command,
                 tokens,
@@ -503,19 +475,9 @@ pub(super) fn parse_case_command(
             let mut command = CommandNode::new();
             command.line = tokens.get(start).map(|token| token.position);
             command.logical_line = tokens.get(start).map(|token| token.logical_line);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                format!(
-                    "{}{}{}",
-                    case_offender_text(&tokens[stray]),
-                    crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                    tokens[stray].position
-                ),
-            );
-            command.insert_assignment(
-                "__RUBASH_PARSE_SOURCE__".to_string(),
-                pattern_error_line_text(tokens, stray),
-            );
+            let error = command.parse_error_mut();
+            error.set_near(case_offender_text(&tokens[stray]), tokens[stray].position);
+            error.set_offending_line(pattern_error_line_text(tokens, stray));
             return Some(finish_compound_command(
                 command,
                 tokens,
@@ -762,19 +724,9 @@ fn case_near_error_node_text(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
     command.logical_line = tokens.get(start).map(|token| token.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{}{}{}",
-            token_text,
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            line
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        pattern_error_line_text(tokens, source_index),
-    );
+    let error = command.parse_error_mut();
+    error.set_near(token_text, line);
+    error.set_offending_line(pattern_error_line_text(tokens, source_index));
     finish_compound_command(command, tokens, tokens.len())
 }
 
@@ -796,19 +748,9 @@ fn case_pattern_error_node(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
     command.logical_line = tokens.get(start).map(|token| token.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{}{}{}",
-            blame_text,
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[blame_index].position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        pattern_error_line_text(tokens, blame_index),
-    );
+    let error = command.parse_error_mut();
+    error.set_near(blame_text, tokens[blame_index].position);
+    error.set_offending_line(pattern_error_line_text(tokens, blame_index));
     finish_compound_command(command, tokens, case_command_end_index(tokens, start))
 }
 

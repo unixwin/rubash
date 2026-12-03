@@ -85,7 +85,7 @@ fn command_starts_if(executor: &Executor, command: &CommandNode) -> bool {
 fn command_first_word_is(executor: &Executor, command: &CommandNode, word: &str) -> bool {
     if command.words.is_empty()
         && command
-            .get_assignment("__RUBASH_PARSE_ERROR__")
+            .parse_error_message()
             .and_then(parse_unexpected_token)
             .is_some_and(|token| token == word)
     {
@@ -94,7 +94,7 @@ fn command_first_word_is(executor: &Executor, command: &CommandNode, word: &str)
     command_control_word(executor, &command.words).as_deref() == Some(word)
 }
 
-fn parse_unexpected_token(message: &String) -> Option<String> {
+fn parse_unexpected_token(message: &str) -> Option<String> {
     let (_, token) = message.split_once("unexpected token `")?;
     Some(token.trim_end_matches(['`', '\'']).to_string())
 }
@@ -112,11 +112,6 @@ fn command_tail_first_word_is(
 }
 
 fn command_control_word(executor: &Executor, words: &[String]) -> Option<String> {
-    if let Some(word) = words.first() {
-        if word == "__RUBASH_PARSE_ERROR__" {
-            return words.get(1).cloned();
-        }
-    }
     expanded_command_words(executor, words).into_iter().next()
 }
 

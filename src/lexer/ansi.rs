@@ -28,7 +28,7 @@ pub(crate) fn is_assignment_carrier_byte(byte: u32) -> bool {
     // {0x0c, CTLESC(0x11), PARAM_NAME_END_MARKER(0x13)} plus the whole
     // 0x14..=0x1f carrier block — including PROTECTED_BACKSLASH(0x15),
     // PROTECTED_LITERAL_BACKSLASH(0x19), and SUBSCRIPT_CARRIER /
-    // PARSE_ERROR_FIELD_SEP / HEREDOC_WARNED_BODY_PREFIX(0x1e). An
+    // HEREDOC_WARNED_BODY_PREFIX(0x1e). An
     // incomplete list is what made $'\025'/$'\031'/$'\036' decode to a raw
     // char that the backslash/subscript restores then mangled
     // (unicode1.sub U+00000015/U+00000019/U+0000001E).

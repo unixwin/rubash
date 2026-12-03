@@ -27,7 +27,7 @@
 //! the executor stamp.
 //!
 //! The dangling-connector EOF face (t0065) is the same family on the
-//! parser side: the `__RUBASH_PARSE_ERROR_EOF__` renderer reports the
+//! parser side: the plain-EOF parse-error renderer reports the
 //! carrier node's line + 1 as the end-of-input line, and the fold
 //! anchored the carrier on the last stage's START line; a stage whose
 //! connector token sits on a later physical line (`foo \` + `|&`)

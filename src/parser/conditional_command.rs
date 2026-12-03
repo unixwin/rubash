@@ -39,7 +39,7 @@ pub(super) fn parse_conditional_command(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
     command.logical_line = tokens.get(start).map(|token| token.logical_line);
-    if let Some((spec, echo_line)) = conditional_syntax_error_spec(
+    if let Some((diagnostic, echo_line)) = conditional_syntax_error_spec(
         &merged_args,
         true,
         stream_eof_line(tokens, diagnostic_text, source_line_offset),
@@ -47,7 +47,7 @@ pub(super) fn parse_conditional_command(
         diagnostic_text,
         source_line_offset,
     ) {
-        command.insert_assignment("__RUBASH_PARSE_ERROR_COND__".to_string(), spec);
+        command.parse_error_mut().set_cond(diagnostic);
         if let Some(source) = conditional_offending_line(
             tokens,
             start,
@@ -56,7 +56,7 @@ pub(super) fn parse_conditional_command(
             diagnostic_text,
             source_line_offset,
         ) {
-            command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+            command.parse_error_mut().set_offending_line(source);
         }
     }
     command.words.push("[[".to_string());
@@ -84,17 +84,6 @@ pub(super) fn parse_conditional_command(
     Some((command, next))
 }
 
-/// parse.y cond_term/cond_and/cond_or (5038-5246) + cond_error (5013-5029)
-/// + report_syntax_error (6833-6900): run GNU's recursive-descent
-/// conditional grammar over the collected arguments and encode the exact
-/// diagnostic sequence GNU prints for `[[` syntax errors.
-///
-/// Marker spec for `__RUBASH_PARSE_ERROR_COND__` (PARSE_ERROR_FIELD_SEP):
-///   `near` SEP near_token SEP near_line SEP (msg_line SOH msg)*
-///   `eof`  SEP open_line  SEP eof_line  SEP (msg_line SOH msg)*
-/// `near` prints each message, then `syntax error near `tok'` and echoes the
-/// offending source line. `eof` prints each message, then
-/// `syntax error: unexpected end of file from `[[' command on line N`.
 /// The line GNU reports for an EOF discovered while scanning to the
 /// end of the input: parse_matched_pair consumes raw text up to EOF,
 /// so the report lands one past the last newline of the whole stream
@@ -185,6 +174,14 @@ fn cond_follower_text(tokens: &[Token], end: usize) -> Option<String> {
     Some(follower.raw.clone())
 }
 
+/// parse.y cond_term/cond_and/cond_or (5038-5246), cond_error (5013-5029)
+/// and report_syntax_error (6833-6900): run GNU's recursive-descent
+/// conditional grammar over the collected arguments and record the exact
+/// diagnostic sequence GNU prints for `[[` syntax errors as a typed
+/// [`CondDiagnostic`]: the cond_error messages, then a [`CondTail`] —
+/// `Near` prints `syntax error near `tok'` and echoes the offending
+/// source line, `Eof` prints `syntax error: unexpected end of file from
+/// `[[' command on line N`, `Bare` prints nothing more.
 pub(super) fn conditional_syntax_error_spec(
     args: &[CondArg],
     closed: bool,
@@ -192,7 +189,7 @@ pub(super) fn conditional_syntax_error_spec(
     follower: Option<String>,
     diagnostic_text: Option<&std::rc::Rc<str>>,
     source_line_offset: usize,
-) -> Option<(String, Option<usize>)> {
+) -> Option<(CondDiagnostic, Option<usize>)> {
     let open_line = args.first().map(|(_, _, _, line)| *line).unwrap_or(1);
     let mut cursor = CondCursor {
         args,
@@ -308,17 +305,16 @@ struct CondFail {
 }
 
 impl CondFail {
-    /// Returns (spec, echo_line): echo_line is the offending input line GNU
-    /// prints via print_offending_line (parse.y:6814) — None for the EOF
-    /// shape, which echoes nothing.
+    /// Returns (diagnostic, echo_line): echo_line is the offending input
+    /// line GNU prints via print_offending_line (parse.y:6814) — None for
+    /// the EOF shapes, which echo nothing.
     fn encode(
         self,
         args: &[CondArg],
         follower: Option<&str>,
         source_extra: Option<char>,
         source_near: Option<&str>,
-    ) -> (String, Option<usize>) {
-        let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
+    ) -> (CondDiagnostic, Option<usize>) {
         let last_line = args.last().map(|(_, _, _, line)| *line).unwrap_or(1);
         let open_line = args.first().map(|(_, _, _, line)| *line).unwrap_or(1);
         if matches!(self.offending, CondOffending::Eof) {
@@ -326,24 +322,28 @@ impl CondFail {
             // parse.y:6884-6901): specific messages, then the
             // `unexpected end of file' tail naming the `[[` line.
             let eof_line = last_line + 1;
-            let mut spec = format!("eof{sep}{open_line}{sep}{eof_line}");
-            for (line, msg) in &self.messages {
-                spec.push(sep);
-                spec.push_str(&format!("{line}\u{1}{msg}"));
-            }
-            return (spec, None);
+            let diagnostic = CondDiagnostic {
+                tail: CondTail::Eof {
+                    open_line,
+                    eof_line,
+                },
+                messages: self.messages,
+            };
+            return (diagnostic, None);
         }
         if matches!(self.offending, CondOffending::BareEof) {
             // PST_NOERROR shape (parse.y:3914 + 6724-6726): parse_matched_
             // pair already reported inside the word read, so yyerror prints
             // nothing — the carried messages are the whole diagnostic.
             let eof_line = last_line + 1;
-            let mut spec = format!("bare{sep}{open_line}{sep}{eof_line}");
-            for (line, msg) in &self.messages {
-                spec.push(sep);
-                spec.push_str(&format!("{line}\u{1}{msg}"));
-            }
-            return (spec, None);
+            let diagnostic = CondDiagnostic {
+                tail: CondTail::Bare {
+                    open_line,
+                    eof_line,
+                },
+                messages: self.messages,
+            };
+            return (diagnostic, None);
         }
         // Near shape: error_token_from_text (parse.y:6772) reports the
         // offending token text; when the offender is virtual (newline or
@@ -434,12 +434,14 @@ impl CondFail {
                 last_line,
             ),
         };
-        let mut spec = format!("near{sep}{near}{sep}{near_line}");
-        for (line, msg) in &self.messages {
-            spec.push(sep);
-            spec.push_str(&format!("{line}\u{1}{msg}"));
-        }
-        (spec, Some(echo_line))
+        let diagnostic = CondDiagnostic {
+            tail: CondTail::Near {
+                token: near,
+                line: near_line,
+            },
+            messages: self.messages,
+        };
+        (diagnostic, Some(echo_line))
     }
 }
 
@@ -1922,7 +1924,7 @@ pub(super) fn conditional_eof_error_command(
         absorbed_closer.unwrap_or(tokens.len() - 1),
     ));
     let follower = absorbed_closer.and_then(|end| cond_follower_text(tokens, end));
-    let (spec, echo_line) = conditional_syntax_error_spec(
+    let (diagnostic, echo_line) = conditional_syntax_error_spec(
         &merged,
         false,
         stream_eof_line(tokens, diagnostic_text, source_line_offset),
@@ -1931,23 +1933,29 @@ pub(super) fn conditional_eof_error_command(
         source_line_offset,
     )
     .unwrap_or_else(|| {
-        let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
         let open_line = tokens.get(start).map(|token| token.position).unwrap_or(1);
         let eof_line = tokens
             .last()
             .map(|token| token.position + 1)
             .unwrap_or(open_line + 1);
         (
-            format!(
-                "eof{sep}{open_line}{sep}{eof_line}{sep}{open_line}\u{1}unexpected EOF while looking for `]]'"
-            ),
+            CondDiagnostic {
+                tail: CondTail::Eof {
+                    open_line,
+                    eof_line,
+                },
+                messages: vec![(
+                    open_line,
+                    "unexpected EOF while looking for `]]'".to_string(),
+                )],
+            },
             None,
         )
     });
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
     command.logical_line = tokens.get(start).map(|token| token.logical_line);
-    command.insert_assignment("__RUBASH_PARSE_ERROR_COND__".to_string(), spec);
+    command.parse_error_mut().set_cond(diagnostic);
     if let Some(source) = conditional_offending_line(
         tokens,
         start,
@@ -1956,7 +1964,7 @@ pub(super) fn conditional_eof_error_command(
         diagnostic_text,
         source_line_offset,
     ) {
-        command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+        command.parse_error_mut().set_offending_line(source);
     }
     (command, tokens.len())
 }

@@ -300,10 +300,9 @@ fn set_arithmetic_command_words(
     arithmetic.raw_expression = raw_expression.filter(|raw| !raw.is_empty());
     command.arithmetic_command = Some(Box::new(arithmetic));
     if !delimiters_balanced {
-        command.insert_assignment(
-            "__RUBASH_PARSE_ERROR__".to_string(),
-            "unexpected EOF while looking for matching `)'".to_string(),
-        );
+        command
+            .parse_error_mut()
+            .set_message("unexpected EOF while looking for matching `)'");
     }
 }
 

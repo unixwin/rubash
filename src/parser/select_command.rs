@@ -122,23 +122,14 @@ pub(super) fn parse_select_command(
             {
                 let mut command = CommandNode::new();
                 command.line = tokens.get(start).map(|token| token.position);
-                command.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "({}{}",
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        tokens[i].position
-                    ),
-                );
-                command.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    super::parse_loop::offending_line_text(
-                        tokens,
-                        i,
-                        source.map(|rc| &**rc),
-                        source_line_offset,
-                    ),
-                );
+                let error = command.parse_error_mut();
+                error.set_near("(", tokens[i].position);
+                error.set_offending_line(super::parse_loop::offending_line_text(
+                    tokens,
+                    i,
+                    source.map(|rc| &**rc),
+                    source_line_offset,
+                ));
                 return Some(finish_compound_command(command, tokens, tokens.len()));
             }
             // GNU's lexer returns SEMI_SEMI for the case-terminator
@@ -360,9 +351,9 @@ fn build_keyword_metadata(token: &Token) -> Box<WordMetadata> {
 
 /// The `syntax error near unexpected token' node for a token that
 /// breaks the `select` head's grammar at its position (rubash#2087) —
-/// the same `__RUBASH_PARSE_ERROR_NEAR__` encoding as the `(`-in-list
-/// node above: the spec carries the offending token and ITS line, the
-/// source assignment echoes its physical line.
+/// the same near-token facet as the `(`-in-list node above: it carries
+/// the offending token and ITS line, and the offending-line facet
+/// echoes that physical line.
 fn head_unexpected_token_node(
     tokens: &[Token],
     start: usize,
@@ -373,24 +364,14 @@ fn head_unexpected_token_node(
     let token = &tokens[bad_index];
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{}{}{}",
-            near_blame_text(token),
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            token.position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        super::parse_loop::offending_line_text(
-            tokens,
-            bad_index,
-            source.map(|rc| &**rc),
-            source_line_offset,
-        ),
-    );
+    let error = command.parse_error_mut();
+    error.set_near(near_blame_text(token), token.position);
+    error.set_offending_line(super::parse_loop::offending_line_text(
+        tokens,
+        bad_index,
+        source.map(|rc| &**rc),
+        source_line_offset,
+    ));
     finish_compound_command(command, tokens, tokens.len())
 }
 

@@ -4176,8 +4176,8 @@ fn command_paren_verdict_disproved_by_parser(
     }
     // rubash#3904 (A29): when the shape scan positively identifies a
     // token error at a compound-assignment list's own level, the real
-    // parser's pre-EOF event marker for the never-closed list
-    // (__RUBASH_PARSE_ERROR_EOF_PAREN__, rubash#413) is NOT the first
+    // parser's pre-EOF event for the never-closed list (the
+    // unclosed-compound-assignment facet, rubash#413) is NOT the first
     // error event — GNU's token loop fails on the token before EOF is
     // classified (parse.y:7141-7159) — so the verdict is not disproved
     // by any marker the parser raises for the list's EOF. Let the
@@ -4273,23 +4273,25 @@ fn command_paren_verdict_disproved_by_parser(
         .any(command_tree_has_pre_eof_event_marker)
 }
 
+/// The parse error parked on `command` itself (not its subtree).
+fn own_parse_error(command: &CommandNode) -> Option<&crate::parser::ParseError> {
+    command.parse_error.as_deref()
+}
+
 /// True when this command (or any nested command) carries one of the
-/// pre-EOF event markers the unclosed-`(` parse can raise ahead of the
-/// eof-from-`(` report: `__RUBASH_PARSE_ERROR_NEAR__` (word after a nested
-/// subshell's closer), `__RUBASH_PARSE_ERROR_EOF_PAREN__` (compound
-/// assignment never closed) and `__RUBASH_PARSE_ERROR_COND__` (a
-/// conditional's own diagnostic). The COND marker belongs here because
-/// the text-level close-char verdict has no conditional model: a `(`
+/// pre-EOF event facets the unclosed-`(` parse can raise ahead of the
+/// eof-from-`(` report: a near token (word after a nested subshell's
+/// closer), an unclosed compound assignment, and a conditional's own
+/// diagnostic. The conditional facet belongs here because the
+/// text-level close-char verdict has no conditional model: a `(`
 /// pair inside `[[ ... ]]` reads as an unclosed command paren to the
 /// scanner, but GNU's cond_term consumes the stream itself and its
 /// diagnostic is the first error event (parse.y:5074-5247 — e.g.
 /// `[[ a == ((a ]]' reports the operator-slot `(', never an
 /// unclosed-`(' EOF, rubash#1538).
 fn command_tree_has_pre_eof_event_marker(command: &CommandNode) -> bool {
-    if command.assignments.iter().any(|(name, _)| {
-        name == "__RUBASH_PARSE_ERROR_NEAR__"
-            || name == "__RUBASH_PARSE_ERROR_EOF_PAREN__"
-            || name == "__RUBASH_PARSE_ERROR_COND__"
+    if own_parse_error(command).is_some_and(|error| {
+        error.near.is_some() || error.unclosed_compound_assignment.is_some() || error.cond.is_some()
     }) {
         return true;
     }
@@ -4297,23 +4299,25 @@ fn command_tree_has_pre_eof_event_marker(command: &CommandNode) -> bool {
 }
 
 /// True when this command (or any nested command) carries the
-/// conditional's own parse-error marker (`__RUBASH_PARSE_ERROR_COND__`).
+/// conditional's own parse-error facet.
 fn command_tree_has_cond_marker(command: &CommandNode) -> bool {
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name == "__RUBASH_PARSE_ERROR_COND__")
-    {
+    if own_parse_error(command).is_some_and(|error| error.cond.is_some()) {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_cond_marker)
 }
 
 /// True when this command (or any nested command) carries a parse-error
-/// marker of any family OTHER than the conditional's own.
+/// facet of any family OTHER than the conditional's own.
 fn command_tree_has_non_cond_parse_error(command: &CommandNode) -> bool {
-    if command.assignments.iter().any(|(name, _)| {
-        name.starts_with("__RUBASH_PARSE_ERROR") && name.as_str() != "__RUBASH_PARSE_ERROR_COND__"
+    if own_parse_error(command).is_some_and(|error| {
+        error.message.is_some()
+            || error.near.is_some()
+            || error.eof
+            || error.unclosed_compound.is_some()
+            || error.unclosed_subshell.is_some()
+            || error.unclosed_compound_assignment.is_some()
+            || !error.heredoc_warnings.is_empty()
     }) {
         return true;
     }
@@ -4321,63 +4325,54 @@ fn command_tree_has_non_cond_parse_error(command: &CommandNode) -> bool {
 }
 
 /// True when this command node, or any command nested inside it (pipeline
-/// stages, and-or lists, compound bodies, clause bodies), carries one of
-/// the parser's error markers. Mirrors the marker set the executor's
-/// diagnostics read (command_execute.rs `__RUBASH_PARSE_ERROR*` arms).
+/// stages, and-or lists, compound bodies, clause bodies), carries a
+/// parked parse error ([`crate::parser::ParseError::has_error`]) — the
+/// facets the executor's diagnostics read (command_execute.rs
+/// `command_parse_diagnostics`).
 pub(crate) fn command_tree_has_parse_error(command: &CommandNode) -> bool {
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
-    {
+    if command.has_parse_error() {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_parse_error)
 }
 
 /// True when this command (or any nested command) carries the
-/// near-token parse-error marker — a token the parser rejected at its
+/// near-token parse-error facet — a token the parser rejected at its
 /// position, as opposed to an end-of-input shortfall.
 fn command_tree_has_near_marker(command: &CommandNode) -> bool {
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name == "__RUBASH_PARSE_ERROR_NEAR__")
-    {
+    if own_parse_error(command).is_some_and(|error| error.near.is_some()) {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_near_marker)
 }
 
 /// True when this command (or any nested command) carries a HARD
-/// parse failure — a token the parser rejected (`__RUBASH_PARSE_ERROR_NEAR__`,
-/// a plain `__RUBASH_PARSE_ERROR__` "unexpected token" value, a
-/// `__RUBASH_PARSE_ERROR_COND__` condition error, or a
-/// `__RUBASH_COMPOUND_SYNTAX_ERROR*` compound error). GNU's reader hits
-/// these at the offending token's position, before EOF inside any
-/// matched pair is ever reached, so they preempt the unclosed-pair
-/// verdict (rubash#3641). The end-of-input marker family is excluded:
-/// an unclosed keyword compound only reports "from `X' command" when
-/// the reader reaches clean EOF, which a pair error inside it beats
+/// parse failure — a token the parser rejected (a near token, an
+/// "unexpected token" message, a conditional error, or a
+/// compound-assignment syntax error). GNU's reader hits these at the
+/// offending token's position, before EOF inside any matched pair is
+/// ever reached, so they preempt the unclosed-pair verdict
+/// (rubash#3641). The end-of-input facets are excluded: an unclosed
+/// keyword compound only reports "from `X' command" when the reader
+/// reaches clean EOF, which a pair error inside it beats
 /// (parse.y:6883-6901 checks shell_eof_token before compoundcmd_top).
 pub(crate) fn command_tree_has_hard_parse_error(command: &CommandNode) -> bool {
-    let hard = command.assignments.iter().any(|(name, value)| {
-        name == "__RUBASH_PARSE_ERROR_NEAR__"
-            || name == "__RUBASH_PARSE_ERROR_COND__"
-            || name.starts_with("__RUBASH_COMPOUND_SYNTAX_ERROR")
-            || (name == "__RUBASH_PARSE_ERROR__" && value.starts_with("unexpected token"))
+    let hard = own_parse_error(command).is_some_and(|error| {
+        error.near.is_some()
+            || error.cond.is_some()
+            || error.compound_assignment_syntax.is_some()
+            || error.message_is_unexpected_token()
     });
     hard || command_tree_walk_nested(command, command_tree_has_hard_parse_error)
 }
 
 /// First node in `command`'s tree carrying a HARD parse failure, in
 /// the descent order of `command_tree_walk_nested` (the command itself
-/// first, then nested bodies). The marker predicate is the
-/// `command_tree_has_hard_parse_error` set except that a
-/// `__RUBASH_PARSE_ERROR_COND__` marker holding an end-of-input value
-/// (`eof...` / `eof`) is NOT hard: the body only reaches EOF, so the
-/// caller must fall through to the EOF diagnostic rather than report
-/// a token error (rubash#4080). Reuses the generic walker instead of
+/// first, then nested bodies). The facet predicate is the
+/// `command_tree_has_hard_parse_error` set except that a conditional
+/// diagnostic with the end-of-input tail is NOT hard: the body only
+/// reaches EOF, so the caller must fall through to the EOF diagnostic
+/// rather than report a token error (rubash#4080). Reuses the generic walker instead of
 /// a second hand enumeration of the command variants — the walker's
 /// field order (including `coproc` bodies, which the hand enumeration
 /// missed) is the canonical one. The hit is recorded through a `Cell`
@@ -4405,14 +4400,11 @@ fn find_first_hard_parse_error_node(command: &CommandNode) -> Option<&CommandNod
 /// True when this node itself carries a hard token error (see
 /// `find_first_hard_parse_error_node`).
 fn is_hard_token_error_node(command: &CommandNode) -> bool {
-    let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-    command.assignments.iter().any(|(name, value)| {
-        name == "__RUBASH_PARSE_ERROR_NEAR__"
-            || (name == "__RUBASH_PARSE_ERROR_COND__"
-                && !value.starts_with(&format!("eof{sep}"))
-                && value != "eof")
-            || name.starts_with("__RUBASH_COMPOUND_SYNTAX_ERROR")
-            || (name == "__RUBASH_PARSE_ERROR__" && value.starts_with("unexpected token"))
+    own_parse_error(command).is_some_and(|error| {
+        error.near.is_some()
+            || error.cond.as_ref().is_some_and(|cond| !cond.tail.is_eof())
+            || error.compound_assignment_syntax.is_some()
+            || error.message_is_unexpected_token()
     })
 }
 
@@ -4461,48 +4453,38 @@ fn funsub_body_token_error_reported(
 }
 
 /// True when this command (or any nested command) carries an
-/// end-of-input verdict — the `__RUBASH_PARSE_ERROR_EOF*` marker family
-/// or the plain `__RUBASH_PARSE_ERROR__` "unexpected end of file"
-/// value (the incomplete-input family; hard `unexpected token'
-/// diagnostics are excluded). Trap-action prefix screening uses this
-/// to tell a complete command list from one GNU's parse_and_execute
-/// reader loop would still be gathering (rubash#3641).
+/// end-of-input verdict — the end-of-input facets
+/// ([`crate::parser::ParseError::has_eof_shortfall`]) or an "unexpected
+/// end of file" message (the incomplete-input family; hard `unexpected
+/// token' diagnostics are excluded). Trap-action prefix screening uses
+/// this to tell a complete command list from one GNU's
+/// parse_and_execute reader loop would still be gathering (rubash#3641).
 pub(crate) fn command_tree_has_eof_parse_error(command: &CommandNode) -> bool {
-    if command.assignments.iter().any(|(name, value)| {
-        name.starts_with("__RUBASH_PARSE_ERROR_EOF")
-            || (name == "__RUBASH_PARSE_ERROR__" && value.starts_with("unexpected end of file"))
-    }) {
+    if own_parse_error(command)
+        .is_some_and(|error| error.has_eof_shortfall() || error.message_is_unexpected_eof())
+    {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_eof_parse_error)
 }
 
 /// True when this command (or any nested command) carries one of the
-/// end-of-input marker family — the parse only failed for want of
-/// more input, so an interactive reader should keep gathering.
+/// end-of-input facets — the parse only failed for want of more input,
+/// so an interactive reader should keep gathering.
 fn command_tree_has_eof_marker(command: &CommandNode) -> bool {
-    if command.assignments.iter().any(|(name, _)| {
-        matches!(
-            name.as_str(),
-            "__RUBASH_PARSE_ERROR_EOF__"
-                | "__RUBASH_PARSE_ERROR_EOF_COMPOUND__"
-                | "__RUBASH_PARSE_ERROR_EOF_PAREN__"
-                | "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__"
-        )
-    }) {
+    if own_parse_error(command).is_some_and(crate::parser::ParseError::has_eof_shortfall) {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_eof_marker)
 }
 
-/// True when this command (or any nested command) carries the generic
-/// parse-error marker with an `unexpected token' diagnostic (the
-/// hard-error value family; the same marker's `unexpected end of
-/// file' values are the incomplete family).
+/// True when this command (or any nested command) carries the message
+/// facet with an `unexpected token' diagnostic (the hard-error message
+/// family; `unexpected end of file' messages are the incomplete
+/// family).
 fn command_tree_has_hard_token_error(command: &CommandNode) -> bool {
-    if command.assignments.iter().any(|(name, value)| {
-        name == "__RUBASH_PARSE_ERROR__" && value.starts_with("unexpected token")
-    }) {
+    if own_parse_error(command).is_some_and(crate::parser::ParseError::message_is_unexpected_token)
+    {
         return true;
     }
     command_tree_walk_nested(command, command_tree_has_hard_token_error)
@@ -4638,18 +4620,17 @@ fn command_tree_walk_nested<'a>(
             .is_some_and(|coproc| coproc.body.as_ref().is_some_and(|body| nested(body)))
 }
 
-/// First node in `command`'s tree carrying a `__RUBASH_PARSE_ERROR*`
-/// marker, in the descent order of [`command_tree_walk_nested`] (the
-/// command itself first, then nested bodies). Used to report a parked
-/// syntax error without executing the broken reader unit around it
-/// (rubash#1138).
+/// First node in `command`'s tree carrying a parked parse error, in the
+/// descent order of [`command_tree_walk_nested`] (the command itself
+/// first, then nested bodies). Used to report a parked syntax error
+/// without executing the broken reader unit around it (rubash#1138).
 pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNode> {
-    // The parser propagates a body's error marker up onto the compound
+    // The parser propagates a body's parse error up onto the compound
     // carrier, but executing the carrier would run its valid body
-    // commands before the walker reaches the marked node — the report
-    // must go through the INNERMOST marked node, whose execute_command
-    // marker arm fires before any dispatch. Only a node whose marker
-    // is its own (no marked descendant) reports itself.
+    // commands before the walker reaches the failed node — the report
+    // must go through the INNERMOST failed node, whose execute_command
+    // diagnostic arm fires before any dispatch. Only a node whose error
+    // is its own (no failed descendant) reports itself.
     let mut bodies: Vec<&[CommandNode]> = Vec::new();
     if let Some(pipeline) = &command.pipeline_command {
         bodies.push(&pipeline.stages);
@@ -4723,11 +4704,7 @@ pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNod
             }
         }
     }
-    if command
-        .assignments
-        .iter()
-        .any(|(name, _)| name.starts_with("__RUBASH_PARSE_ERROR"))
-    {
+    if command.has_parse_error() {
         return Some(command.clone());
     }
     None

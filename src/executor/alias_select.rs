@@ -63,7 +63,7 @@ impl Executor {
         while commands.get(do_index).is_some_and(|command| {
             command.words.is_empty()
                 && command.brace_group.is_none()
-                && command.get_assignment("__RUBASH_PARSE_ERROR__").is_none()
+                && command.parse_error_message().is_none()
         }) {
             do_index += 1;
         }

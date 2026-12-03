@@ -84,7 +84,7 @@ fn boundary_claims_name_a_decoder() {
     ];
     // Markers whose named boundary is consumed by their own helper
     // (documented at the row): owner decode fn, not the visible decoder.
-    const OWN_BOUNDARY_DECODERS: [&str; 41] = [
+    const OWN_BOUNDARY_DECODERS: [&str; 40] = [
         "PROTECTED_BACKSLASH",         // builtins/echo.rs $'...' fast path
         "PROTECTED_LITERAL_BACKSLASH", // embedded_parameters walker tail
         "PROTECTED_LITERAL_DOLLAR",    // embedded_parameters walker tail
@@ -100,7 +100,6 @@ fn boundary_claims_name_a_decoder() {
         "PROMPT_ESCAPE_GUARD",        // assignment_expansion preserve/restore + locale.rs guard arm
         "CASE_PATTERN_BACKSLASH_GUARD", // compound_exec case-pattern walker + locale.rs guard arm
         "SUBSCRIPT_CARRIER",          // substitution_metadata subscript decode
-        "PARSE_ERROR_FIELD_SEP",      // parse_error payload split
         "HEREDOC_WARNED_BODY_PREFIX", // execution_misc heredoc body strip
         "QUOTED_WORD_VALUE_PREFIX",   // expand/tilde QUOTED_ASSIGNMENT_VALUE
         "HASH_ENV_FIELD_SEP",         // builtins/hash env serialization

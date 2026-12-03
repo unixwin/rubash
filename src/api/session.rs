@@ -2003,29 +2003,23 @@ impl Session {
 }
 
 /// Extract the §6.3 value from the parser's error node: the
-/// message is the node's stored marker text (the plain marker
-/// verbatim; the near-token and EOF-compound markers in the
-/// same wording the text form's report renders from those
-/// fields), the line the node's own stamp.
+/// message is the node's parked diagnostic (the message facet
+/// verbatim; the near-token and EOF-compound facets in the
+/// same wording the text form's report renders from them),
+/// the line the node's own stamp.
 fn diagnostic_from_error_node(
     node: &crate::parser::CommandNode,
     source_name: Option<&str>,
 ) -> Diagnostic {
-    let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-    let (message, line) = if let Some(message) = node.get_assignment("__RUBASH_PARSE_ERROR__") {
-        (message.clone(), node.line)
-    } else if let Some(spec) = node.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-        let mut fields = spec.split(sep);
-        let token = fields.next().unwrap_or_default();
-        let line = fields
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .or(node.line);
+    let error = node.parse_error.as_deref();
+    let (message, line) = if let Some(message) = node.parse_error_message() {
+        (message.to_string(), node.line)
+    } else if let Some(near) = error.and_then(|error| error.near.as_ref()) {
         (
-            format!("syntax error near unexpected token `{token}'"),
-            line,
+            format!("syntax error near unexpected token `{}'", near.token),
+            Some(near.line),
         )
-    } else if node.get_assignment("__RUBASH_PARSE_ERROR_EOF__").is_some() {
+    } else if error.is_some_and(|error| error.eof) {
         // Plain end-of-input error (dangling `|`/`&&`/`||`): GNU parse.y
         // yyerror "syntax error: unexpected end of file" at the line after
         // the node's line (deep-audit B6-F1).
@@ -2033,19 +2027,13 @@ fn diagnostic_from_error_node(
             "syntax error: unexpected end of file".to_string(),
             node.line.map(|line| line + 1).or(node.line),
         )
-    } else if let Some(spec) = node.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__") {
-        let mut fields = spec.split(sep);
-        let name = fields.next().unwrap_or("(");
-        let open_line = fields
-            .next()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(1);
-        let eof_line = fields.next().and_then(|value| value.parse::<usize>().ok());
+    } else if let Some(compound) = error.and_then(|error| error.unclosed_compound.as_ref()) {
         (
             format!(
-                "syntax error: unexpected end of file from `{name}' command on line {open_line}"
+                "syntax error: unexpected end of file from `{}' command on line {}",
+                compound.name, compound.open_line
             ),
-            eof_line.or(node.line),
+            Some(compound.eof_line),
         )
     } else {
         ("syntax error".to_string(), node.line)

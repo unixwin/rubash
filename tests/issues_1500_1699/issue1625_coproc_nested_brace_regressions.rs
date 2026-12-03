@@ -74,7 +74,5 @@ fn coproc_word_before_brace_stays_a_plain_argument() {
     let ast = rubash::parser::parse(&rubash::lexer::tokenize("echo coproc a {"));
     assert_eq!(ast.commands.len(), 1);
     assert_eq!(ast.commands[0].words, ["echo", "coproc", "a", "{"]);
-    assert!(ast.commands[0]
-        .get_assignment("__RUBASH_PARSE_ERROR__")
-        .is_none());
+    assert!(ast.commands[0].parse_error_message().is_none());
 }

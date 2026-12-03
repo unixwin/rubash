@@ -1713,14 +1713,19 @@ fn flush_pretty_print_chunk(
     let ast = crate::parser::parse(&tokens);
     let mut printed = false;
     for command in &ast.commands {
-        // The parse-error nodes carry their diagnostics as internal
-        // `__RUBASH_PARSE_*` marker assignments; pretty-printing those as
-        // command text leaks the markers into stdout. GNU's reader
-        // longjmps before any print (eval.c:225 `code = setjmp_nosigs
-        // (top_level)`); the caller reports the diagnostic and stops.
-        if command.assignments.iter().any(|(name, _)| {
-            name.starts_with("__RUBASH_PARSE_ERROR") || name == "__RUBASH_COMPOUND_SYNTAX_ERROR"
-        }) {
+        // A node carrying a parked parse error (rubash#4209) is never
+        // command text: GNU's reader longjmps before any print (eval.c:225
+        // `code = setjmp_nosigs (top_level)`); the caller reports the
+        // diagnostic and stops. The compound-assignment syntax facet
+        // counts too — it is the same yyerror (`name=(a;b)`), which the
+        // string carrier meant to match but compared against a misspelled
+        // key, pretty-printing the marker assignments to stdout instead.
+        if command.has_parse_error()
+            || command
+                .parse_error
+                .as_deref()
+                .is_some_and(|error| error.compound_assignment_syntax.is_some())
+        {
             return Err(command.clone());
         }
         if is_pretty_print_empty(command) {

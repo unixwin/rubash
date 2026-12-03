@@ -15,7 +15,8 @@
 //! run_exit_trap_action, run_debug_trap, run_return_trap,
 //! run_pending_signal_traps, maybe_run_error_trap_inner,
 //! run_sigchld_trap_for_reaped_child), which carries no source text,
-//! so the stored `__RUBASH_PARSE_SOURCE__` fell back to the token-join
+//! so the stored offending line (then a string-keyed source marker,
+//! `ParseError::offending_line` since rubash#4209) fell back to the token-join
 //! reconstruction (`echo inaction ; echo (` for `echo inaction; echo (`).
 //! The fix threads the action string as `ParseLoopOptions::source_text`
 //! at those six sites — the same shape the eval/comsub re-parses

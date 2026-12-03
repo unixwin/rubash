@@ -91,10 +91,9 @@ pub(super) fn parse_brace_group_command(
                     .matches('\n')
                     .count();
             command.line = Some(close_line);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR__".to_string(),
-                "unexpected token `}'".to_string(),
-            );
+            command
+                .parse_error_mut()
+                .set_message("unexpected token `}'");
             let source_line = source.and_then(|text| {
                 close_line
                     .checked_sub(source_line_offset)
@@ -103,7 +102,7 @@ pub(super) fn parse_brace_group_command(
                     })
             });
             if let Some(line) = source_line {
-                command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), line);
+                command.parse_error_mut().set_offending_line(line);
             }
             return Some((command, start + 1));
         }
@@ -167,10 +166,9 @@ pub(super) fn parse_brace_group_command(
         let mut command = CommandNode::new();
         command.line = tokens.get(i).map(|token| token.position);
         command.logical_line = tokens.get(i).map(|token| token.logical_line);
-        command.insert_assignment(
-            "__RUBASH_PARSE_ERROR__".to_string(),
-            "unexpected token `}'".to_string(),
-        );
+        command
+            .parse_error_mut()
+            .set_message("unexpected token `}'");
         let close_line = tokens.get(i).map_or(1, |token| token.position);
         let source_line = source.and_then(|text| {
             close_line
@@ -180,7 +178,7 @@ pub(super) fn parse_brace_group_command(
                 })
         });
         if let Some(line) = source_line {
-            command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), line);
+            command.parse_error_mut().set_offending_line(line);
         }
         return Some((command, i + 1));
     }

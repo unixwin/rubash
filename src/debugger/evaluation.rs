@@ -393,19 +393,15 @@ pub fn check_implicit<'a>(ast: &'a Ast, source_text: &str) -> Result<&'a str, Wh
     Ok(single_expansion_word(ast).unwrap_or(""))
 }
 
-/// The parse-error marker the parser stamps on a failed
-/// fragment (`__RUBASH_PARSE_ERROR__`, message as the value), as
-/// a Parse diagnostic. Both power rules consult it before
-/// anything executes: a fragment that did not parse is a failed
-/// evaluation, never a command.
+/// The parse-error message the parser parks on a failed fragment
+/// (`ParseError::message`), as a Parse diagnostic. Both power rules
+/// consult it before anything executes: a fragment that did not
+/// parse is a failed evaluation, never a command.
 pub fn parse_failure(ast: &Ast) -> Option<EvaluationDiagnostic> {
     for cmd in &ast.commands {
-        if let Some((_, message)) = cmd
-            .assignments
-            .iter()
-            .find(|(name, _)| name == "__RUBASH_PARSE_ERROR__")
-        {
-            let mut diagnostic = EvaluationDiagnostic::new(DiagnosticKind::Parse, message.clone());
+        if let Some(message) = cmd.parse_error_message() {
+            let mut diagnostic =
+                EvaluationDiagnostic::new(DiagnosticKind::Parse, message.to_string());
             diagnostic.line = cmd.line;
             return Some(diagnostic);
         }

@@ -62,7 +62,8 @@ fn if_condition_is_side_effect_free(condition: &[CommandNode]) -> bool {
     if !matches!(command.words.as_slice(), [word] if word == ":" || word == "true") {
         return false;
     }
-    command.assignments.is_empty()
+    command.parse_error.is_none()
+        && command.assignments.is_empty()
         && command.assignment_raws.is_empty()
         && command.compound_assignments.is_empty()
         && command.array_element_assignments.is_empty()
@@ -119,7 +120,8 @@ fn for_body_is_bare_colon(body: &[CommandNode]) -> Option<&CommandNode> {
     if !matches!(command.words.as_slice(), [word] if word == ":") {
         return None;
     }
-    if !(command.assignments.is_empty()
+    if !(command.parse_error.is_none()
+        && command.assignments.is_empty()
         && command.assignment_raws.is_empty()
         && command.compound_assignments.is_empty()
         && command.array_element_assignments.is_empty()

@@ -326,10 +326,7 @@ fn test_coproc_time_word_keeps_keywords_as_simple_words() {
     let ast = parse(&tokens);
     assert_eq!(ast.commands.len(), 1);
     assert!(ast.commands[0].coproc_command.is_none());
-    assert!(ast.commands[0]
-        .assignments
-        .iter()
-        .any(|(key, _)| key.starts_with("__RUBASH_PARSE_ERROR")));
+    assert!(ast.commands[0].has_parse_error());
 }
 
 #[test]

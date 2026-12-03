@@ -62,7 +62,8 @@ fn materialize_expanded_command_word(word: &str) -> String {
 /// still handled by falling through to that path. A false negative only
 /// costs speed, never semantics (rubash#117 whitelist rule; rubash#156).
 fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
-    cmd.assignments.is_empty()
+    cmd.parse_error.is_none()
+        && cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
         && cmd.redirects.is_empty()

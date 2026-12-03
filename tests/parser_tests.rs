@@ -49,9 +49,7 @@ fn test_spaced_subshell_containing_arithmetic_command() {
 fn escaped_quote_array_subscript_is_marked_as_arithmetic_parse_error() {
     let ast = parse(&tokenize(r#"a[\" \"]=15"#));
 
-    assert!(ast.commands[0]
-        .get_assignment("__RUBASH_PARSE_ERROR__")
-        .is_none());
+    assert!(ast.commands[0].parse_error_message().is_none());
     assert_eq!(ast.commands[0].words, ["a[\u{18} \u{18}]=15"]);
 }
 
@@ -60,9 +58,7 @@ fn escaped_quote_array_subscript_is_allowed_for_declare_and_let() {
     for input in [r#"declare "a[\" \"]=14"#, r#"let a\[\" \"]=13"#] {
         let ast = parse(&tokenize(input));
         assert!(
-            ast.commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR__")
-                .is_none(),
+            ast.commands[0].parse_error_message().is_none(),
             "unexpected parse error for {input:?}"
         );
     }
@@ -785,8 +781,8 @@ mod pipeline_tests {
         let ast = parse(&tokens);
         assert_eq!(ast.commands.len(), 1);
         assert_eq!(
-            ast.commands[0].get_assignment("__RUBASH_PARSE_ERROR__"),
-            Some(&"unexpected token `printf'".to_string()),
+            ast.commands[0].parse_error_message(),
+            Some("unexpected token `printf'"),
             "the subshell absorbs the `)'; the missing separator names `printf'"
         );
     }
@@ -956,7 +952,7 @@ mod command_body_kind_tests {
     // \`)'` rc 2, byte-identical to GNU 5.3.0, for both the compact and the
     // multiline form (rubash#390: the case closes at the `esac` and the
     // outer grammar rejects the stray `)' — the error node now carries the
-    // canonical PARSE_ERROR marker instead of the old NEAR placement).
+    // canonical message facet instead of the old NEAR placement).
     #[test]
     fn test_brace_bodies_keep_esac_pattern_and_close_brace_argument() {
         let compact_tokens = tokenize("{ case esac in esac) echo } arg ;; esac; echo after; }");
@@ -974,7 +970,7 @@ mod command_body_kind_tests {
                 brace
                     .body
                     .iter()
-                    .any(|command| command.get_assignment("__RUBASH_PARSE_ERROR__").is_some()),
+                    .any(|command| command.parse_error_message().is_some()),
                 "stray `)` after the empty-case esac must be a syntax error"
             );
         }
@@ -1148,7 +1144,7 @@ mod command_body_kind_tests {
         assert!(ast
             .commands
             .iter()
-            .all(|command| command.get_assignment("__RUBASH_PARSE_ERROR__").is_none()));
+            .all(|command| command.parse_error_message().is_none()));
         assert!(ast.commands[0].case_command.is_some());
     }
 
@@ -1269,8 +1265,9 @@ mod command_body_kind_tests {
 
         assert_eq!(ast.commands.len(), 1);
         assert!(ast.commands[0]
-            .get_assignment("__RUBASH_PARSE_ERROR_EOF_PAREN__")
-            .is_some());
+            .parse_error
+            .as_ref()
+            .is_some_and(|error| error.unclosed_compound_assignment.is_some()));
         assert!(ast.commands[0].arithmetic_command.is_none());
     }
 
@@ -2270,9 +2267,9 @@ mod conditional_tests {
         assert_eq!(conditional.expression.children[1].operands, ["$other"]);
     }
 
-    // wt33 (#373): the conditional parse error moved to the dedicated
-    // `__RUBASH_PARSE_ERROR_COND__` marker (composed `near\x1eTOKEN\x1eLINE
-    // \x1eCOL\x1eMESSAGE`). Execution is GNU-verified — probe
+    // wt33 (#373): the conditional parse error rides the dedicated
+    // conditional facet (rubash#4209: `ParseError::cond`, the classifier
+    // messages plus the near/EOF tail). Execution is GNU-verified — probe
     // wt33-373/run/A06_cond_extra_operand (byte-identical):
     //   [[ a = b c ]] -> rc 2, `syntax error in conditional expression` +
     //   `syntax error near unexpected token \`c'`
@@ -2281,8 +2278,14 @@ mod conditional_tests {
         for input in ["[[ a = b c ]]", "[[ a < b c ]]"] {
             let ast = parse(&tokenize(input));
             let marker = ast.commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR_COND__")
-                .map(|value| value.contains("syntax error in conditional expression"));
+                .parse_error
+                .as_ref()
+                .and_then(|error| error.cond.as_ref())
+                .map(|cond| {
+                    cond.messages.iter().any(|(_, message)| {
+                        message.contains("syntax error in conditional expression")
+                    })
+                });
             assert_eq!(
                 marker,
                 Some(true),
@@ -2956,9 +2959,7 @@ mod case_tests {
         // `)'s line, byte-identical to WSL GNU 5.3.0).
         let error_ast = parse(&tokenize("case esac in esac) echo single ;; esac"));
         assert!(
-            error_ast.commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR__")
-                .is_some(),
+            error_ast.commands[0].parse_error_message().is_some(),
             "bare esac pattern must be a syntax error"
         );
     }
@@ -3382,13 +3383,13 @@ mod assignment_tests {
         let ast = parse(&tokens);
         assert_eq!(ast.commands.len(), 1);
         // The atomic-compound path records the rejection under the
-        // compound-syntax marker while keeping the raw RHS for diagnostics.
+        // compound-syntax facet while keeping the raw RHS for diagnostics.
+        let error = ast.commands[0].parse_error.as_ref();
         assert_eq!(
-            ast.commands[0]
-                .get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
-                .map(String::as_str),
+            error.and_then(|error| error.compound_assignment_syntax.as_deref()),
             Some("unexpected token `('")
         );
+        assert!(error.is_some_and(|error| error.offending_line.is_some()));
     }
 
     #[test]
@@ -3399,11 +3400,12 @@ mod assignment_tests {
         let ast = parse(&tokens);
         assert_eq!(ast.commands.len(), 1);
         // The atomic-compound path records the rejection under the
-        // compound-syntax marker while keeping the raw RHS for diagnostics.
+        // compound-syntax facet while keeping the raw RHS for diagnostics.
         assert_eq!(
             ast.commands[0]
-                .get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__")
-                .map(String::as_str),
+                .parse_error
+                .as_ref()
+                .and_then(|error| error.compound_assignment_syntax.as_deref()),
             Some("unexpected token `('")
         );
     }
@@ -3583,9 +3585,7 @@ mod assignment_tests {
         let ast = parse(&tokens);
         assert_eq!(ast.commands.len(), 1);
         assert_eq!(
-            ast.commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR__")
-                .map(String::as_str),
+            ast.commands[0].parse_error_message(),
             Some("unexpected token `('")
         );
     }
@@ -3600,9 +3600,7 @@ mod assignment_tests {
         let ast = parse(&tokens);
         assert_eq!(ast.commands.len(), 1);
         assert_eq!(
-            ast.commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR__")
-                .map(String::as_str),
+            ast.commands[0].parse_error_message(),
             Some("unexpected token `('")
         );
     }
@@ -3948,8 +3946,9 @@ mod command_substitution_tests {
         assert_eq!(substitutions[0].source, "case esac in\nesac");
         assert!(
             substitutions[0].commands[0]
-                .get_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-                .is_none(),
+                .parse_error
+                .as_ref()
+                .is_none_or(|error| error.near.is_none()),
             "empty case inside comsub must parse cleanly"
         );
         assert!(substitutions[0].commands[0].case_command.is_some());
