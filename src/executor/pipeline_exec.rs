@@ -3216,12 +3216,18 @@ impl Executor {
         }
         let spec_saved_arith = self.snapshot_arithmetic_error_flags();
         let spec_saved_discard = self.snapshot_discard_latches();
+        let spec_saved_bad_substitution_reported = self.shell_state.bad_substitution_reported.get();
         let spec_saved_no_closing_brace = self.no_closing_brace_failure.get();
-        let needs_var_snapshot = word.contains(":=") || word.contains("=(") || word.contains("))");
-        let saved_vars = needs_var_snapshot.then(|| {
+        // The admission expansion is a probe, not GNU's element expansion:
+        // every mutation it can reach must die with the probe. Any `$` can
+        // evaluate arithmetic or a parameter assignment, so snapshot the
+        // whole variable state (and `$?`) for that class rather than keying
+        // the bracket off individual operator spellings.
+        let saved_vars = word.contains('$').then(|| {
             (
                 self.shell_state.variables.clone(),
                 self.shell_state.env_vars.clone(),
+                self.exit_code,
             )
         });
         let raw = command
@@ -3232,16 +3238,18 @@ impl Executor {
             let _speculative_guard = SpeculativeExpansionGuard::new();
             self.expand_command_word(command, 0, word, raw)
         };
-        if let Some((variables, env_vars)) = saved_vars {
+        if let Some((variables, env_vars, exit_code)) = saved_vars {
             self.shell_state.variables = variables;
             self.shell_state.env_vars = env_vars;
+            self.exit_code = exit_code;
         }
         self.restore_discard_latches(&spec_saved_discard);
+        self.shell_state
+            .bad_substitution_reported
+            .set(spec_saved_bad_substitution_reported);
         self.no_closing_brace_failure
             .set(spec_saved_no_closing_brace);
-        let printed = self.shell_state.arithmetic_expansion_error.get();
         self.restore_arithmetic_error_flags(&spec_saved_arith);
-        self.shell_state.arithmetic_expansion_error.set(printed);
         first_fields
             .first()
             .and_then(|name| self.function_name_for_command_word(name))

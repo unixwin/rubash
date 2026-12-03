@@ -144,10 +144,11 @@ n=f
 $n | cat
 x=
 f$x | cat
+echo SURVIVED
 ",
     );
     assert_eq!(
-        run.stdout, "",
+        run.stdout, "SURVIVED\n",
         "dynamic function name ($n or f$x) in a pipeline stage must preserve set -e inside the function body; got stdout={:?}, stderr={:?}",
         run.stdout, run.stderr
     );
@@ -160,15 +161,14 @@ fn issue4311_multifield_comsub_in_inline_stage_runs_once() {
     let run = run_script(
         &dir,
         "rm -f CNT
-printf 'a\nb\n' | head $(echo y >> CNT; echo -n 1)
+echo seed | cat $(echo y >> CNT; echo f1 f2) 2>/dev/null
 wc -l < CNT
 ",
     );
     assert_eq!(run.code, Some(0), "stderr: {:?}", run.stderr);
     let lines: Vec<&str> = run.stdout.lines().collect();
-    assert_eq!(lines.first().copied(), Some("a"));
     assert_eq!(
-        lines.get(1).map(|s| s.trim()),
+        lines.first().map(|s| s.trim()),
         Some("1"),
         "multi-field command substitution in an inline pipeline stage must expand once, stdout: {:?}",
         run.stdout
