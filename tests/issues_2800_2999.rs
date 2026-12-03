@@ -6,6 +6,9 @@ mod issue2802_procsub_respawn_serialization;
 mod issue2810_session_cancel_token;
 // rubash::fault_injection is public only in debug-assertions builds.
 #[cfg(debug_assertions)]
+#[path = "issues_2800_2999/issue2811_fault_differential.rs"]
+mod issue2811_fault_differential;
+#[cfg(debug_assertions)]
 #[path = "issues_2800_2999/issue2811_fault_injection_harness.rs"]
 mod issue2811_fault_injection_harness;
 #[path = "issues_2800_2999/issue2812_alloc_counter.rs"]

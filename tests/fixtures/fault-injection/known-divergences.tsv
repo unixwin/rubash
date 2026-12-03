@@ -1,0 +1,12 @@
+# rubash#2811 fault-injection differential -- tracked divergences from the GNU oracle.
+# One row per case (and platform set) whose rubash outcome is KNOWN to differ from
+# gnu-ledger.tsv. The row pins rubash's current outcome exactly; the bench fails when
+# it drifts and when it starts matching GNU (then drop the row in the fixing change).
+# platforms: `*` or a comma list of std::env::consts::OS values (windows, linux, macos).
+# tracking: the owning issue / divergence tag (see README.md "Tracked divergences").
+id	platforms	tracking	status	stdout	stderr
+real-03-directory-operands	windows	windows-eisdir-open	0	out=1\nread=1\nexec=126\n	fault-harness: line 1: d: Permission denied\nfault-harness: line 2: read: 0: read error: Is a directory\nfault-harness: line 3: ./d: Is a directory\n
+real-05-wrong-direction-fds	windows	dup-direction-check	0	write_ro=1\nread_wo=1\n	fault-harness: line 2: echo: write error: Bad file descriptor\nfault-harness: line 3: 4: Bad file descriptor\n
+spawn-05-enoent-pipeline	windows	pipeline-member-line	0	left=127 0\nright=0 127\n	fault-harness: line 3: ./noloader: cannot execute: required file not found\nfault-harness: line 3: ./noloader: cannot execute: required file not found\n
+spawn-06-eagain-fork	windows	fork-eagain-retry-abort	0	rc=126\nafter\n	fault-harness: line 1: ./ok: Resource temporarily unavailable\n
+write-07-epipe-default	windows	epipe-sigpipe-death	0	rc=1\nafter\n	fault-harness: line 1: echo: write error: Broken pipe\n

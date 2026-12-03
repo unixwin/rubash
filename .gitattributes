@@ -27,4 +27,8 @@ scripts/git-hooks/* text eol=lf
 tests/regression/golden/** -text
 tests/regression/snapshots/** -text
 tests/regression/corpus/** -text
+
+# rubash#2811 fault-injection corpus: the case bodies are run byte-for-byte
+# by both oracles and the TSV ledgers pin exact output; keep all of it LF.
+tests/fixtures/fault-injection/** text eol=lf
 LICENSE text eol=lf
