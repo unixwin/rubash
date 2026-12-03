@@ -1568,16 +1568,29 @@ impl Executor {
     }
 
     /// Command text for a foreground child's signal-death notice
-    /// (rubash#229). GNU prints the job's `command` string — the pipeline
-    /// text as typed (jobs.c make_job stores the_printed_command), not a
-    /// re-quoted argv. __RUBASH_LAST_COMMAND holds exactly that source text
-    /// for the command currently executing (public_accessors
-    /// set_current_command); the expanded `cmd`'s words no longer match
-    /// their WordMetadata (the raw-vs-value filter fails and every word
-    /// falls into the single-quote fallback), so prefer it and keep
+    /// (rubash#229). GNU prints the dying process's own job-table command —
+    /// `print_pipeline`'s `p->command` (jobs.c:2115) via `pretty_print_job`
+    /// (jobs.c:2172) — not a re-quoted argv. Whose command that is depends
+    /// on which job table owns the process: a member killed inside a
+    /// foreground subshell is a plain job of the SUBSHELL's table, whose
+    /// command is the member's own printed text (execute_cmd.c:2777
+    /// append_process); the subshell PROCESS itself (the `exec` form, or a
+    /// killed background subshell job) is a job of the PARENT's table, whose
+    /// command is the whole `( ... )` text (execute_cmd.c:701 make_child
+    /// stores `make_command_string(command)`). Rubash runs subshells flat,
+    /// so both shapes reach this one accessor; it must NOT wrap a member's
+    /// text in parens — that fabricates the parent's view for the inner
+    /// shell's job (rubash#2697).
+    /// __RUBASH_LAST_COMMAND already holds the right source for both: the
+    /// member's own text for a member death, the whole subshell source for a
+    /// layer death (the layer-death caller reaches this after the state
+    /// restore, where the stored text is the enclosing `( ... )`). The
+    /// expanded `cmd`'s words no longer match their WordMetadata (the
+    /// raw-vs-value filter fails and every word falls into the single-quote
+    /// fallback), so prefer the stored text and keep
     /// bash_command_source_text as the shape-preserving fallback.
     pub(crate) fn signal_notice_command_text(&self, cmd: &CommandNode) -> String {
-        let text = if let Some(text) = self
+        if let Some(text) = self
             .shell_state
             .env_vars
             .get("__RUBASH_LAST_COMMAND")
@@ -1586,18 +1599,6 @@ impl Executor {
             text.clone()
         } else {
             bash_command_source_text(cmd)
-        };
-        // GNU's job for a `( ... )` is the subshell pipeline itself, so the
-        // notice prints `( <inner text> )` (jobs.c pretty_print_job wraps
-        // the subshell's stored command). Rubash runs the subshell flat, and
-        // the notice fires for the inner child — wrap when one is open. The
-        // single-pipeline subshell (the shape the notices occur in) matches
-        // byte-for-byte; a multi-command subshell reports its last member's
-        // text inside the parens.
-        if self.shell_state.subshell_depth.get() > 0 && !text.starts_with('(') {
-            format!("( {text} )")
-        } else {
-            text
         }
     }
 
