@@ -4078,24 +4078,6 @@ pub fn unclosed_comsub_eof_shape(
     let mut compassign_token_error: Option<(usize, usize, String, bool)> = None;
     while index < chars.len() {
         let ch = chars[index];
-        if ch == '\n' {
-            if let Some((frame_idx, token_line, token, in_comsub)) = &compassign_token_error {
-                if stack
-                    .iter()
-                    .any(|&(idx, _, kind)| idx == *frame_idx && kind == OpenerKind::Compassign)
-                {
-                    let open_line = stack.first().map_or(*token_line, |&(_, open, _)| open);
-                    return Some((
-                        UnclosedComsubShape::CompassignTokenError {
-                            line: *token_line,
-                            token: token.clone(),
-                            in_comsub: *in_comsub,
-                        },
-                        open_line,
-                    ));
-                }
-            }
-        }
         if escaped {
             escaped = false;
             if ch == '\n' {

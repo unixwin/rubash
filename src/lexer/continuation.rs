@@ -378,7 +378,10 @@ pub(super) fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
         return true;
     }
     let b = chars[start - 1];
-    if matches!(b, '(' | ';' | '&' | '|' | '\n' | '{' | '}') {
+    if b == '(' {
+        return !(start >= 2 && chars[start - 2] == '(' && (start < 3 || chars[start - 3] != '$'));
+    }
+    if matches!(b, ';' | '&' | '|' | '\n' | '{' | '}') {
         return true;
     }
     if b != ' ' && b != '\t' {
