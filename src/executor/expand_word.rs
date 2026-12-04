@@ -422,13 +422,11 @@ impl Executor {
         let saved_arith_err = self.shell_state.arithmetic_expansion_error.get();
         let saved_arith_fatal = self.shell_state.arithmetic_fatal_error.get();
         let saved_arith_nounset = self.shell_state.arithmetic_nounset_error.get();
-        let (target, _captured) =
+        let (target, captured) =
             crate::executor::arithmetic::with_operand_subscript_diag_capture(|| {
                 self.expand_redirect_target(redirect)
             });
-        if self.shell_state.arithmetic_expansion_error.get()
-            || self.shell_state.arithmetic_fatal_error.get()
-        {
+        if !captured.is_empty() {
             self.evalerror_pending.set(saved_evalerror_pending);
             self.shell_state
                 .arithmetic_expansion_error

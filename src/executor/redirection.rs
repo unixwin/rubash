@@ -1276,10 +1276,6 @@ impl Executor {
                     let _ = writeln!(&mut stderr, "{line}");
                 }
                 self.write_redirect_diagnostic_at(cmd, index, &stderr)?;
-            }
-            if self.shell_state.arithmetic_expansion_error.get()
-                || self.shell_state.arithmetic_fatal_error.get()
-            {
                 let nounset = self.shell_state.arithmetic_nounset_error.replace(false);
                 self.shell_state.arithmetic_expansion_error.set(false);
                 self.shell_state.arithmetic_fatal_error.set(false);
@@ -1295,25 +1291,14 @@ impl Executor {
                 }
                 self.exit_code = 1;
                 if self.heredoc_error_command_runs_in_main_shell(cmd) {
-                    // GNU execute_cmd.c:5606 / 4268 -> redir.c:237
-                    // do_redirections -> arrayfunc.c:1388
-                    // array_expand_index -> jump_to_top_level (DISCARD):
-                    // in-process builtin/function/non-forking-null
-                    // redirections run in the main shell, so the
-                    // arithmetic evalerror discards the rest of the
-                    // current command list (eval.c:111-131) and the
-                    // reader continues at the next line.
                     self.persist_discard_output_redirect_prefix(cmd, index)?;
                     self.command_expansion_failed.set(true);
                     self.evalerror_arith_pending.set(true);
+                    if self.posix_mode_enabled() && !self.invocation_interactive() {
+                        return Ok(Some(RedirectRejection::ArithFatal));
+                    }
                     return Err(ExecuteError::ExpansionFailure(1));
                 }
-                // GNU execute_cmd.c:5884 (execute_disk_command) / 4244
-                // (forked execute_null_command): do_redirections runs in
-                // the forked child, where jump_to_top_level (DISCARD)
-                // exits only the child with EXECUTION_FAILURE (1)
-                // (eval.c:117-122). The parent shell continues the
-                // current command list with $?=1.
                 self.evalerror_pending.set(was_evalerror_pending);
                 return Ok(Some(RedirectRejection::Command));
             }
