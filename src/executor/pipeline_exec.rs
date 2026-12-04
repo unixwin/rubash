@@ -9297,7 +9297,11 @@ impl Executor {
                 let args = command.words[1..]
                     .iter()
                     .enumerate()
-                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
+                    .map(|(offset, word)| {
+                        unguard_pipeline_operand(
+                            &self.expand_stage_inline_word(command, offset + 1, word),
+                        )
+                    })
                     .collect::<Vec<_>>();
                 // Options (-d/-s/-c/-t/--) are NOT sets: `tr -d b` would be read as
                 // SET1="-d" by the translate fast path — input without '-'
