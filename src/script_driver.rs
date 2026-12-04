@@ -5720,6 +5720,41 @@ fn run_source_impl_inner_body(
                         unclosed_report!("{prefix}`{offending}'");
                     }
                     executor.set_last_exit_code(1);
+                    // rubash#4284 (parse.y:7173-7179): a top-level compound-assignment
+                    // token error outside POSIX mode discards the bad command through
+                    // the end of the offending physical line (reset_parser) and resumes
+                    // reading at the next line with $? = 1.
+                    if !in_comsub
+                        && !((parse_posix || executor.posix_mode_enabled())
+                            && !executor.invocation_interactive())
+                    {
+                        let _ = executor.take_parse_error();
+                        let mut seen_nl = 0usize;
+                        let mut tail_start = None;
+                        for (idx, ch) in input.char_indices() {
+                            if ch == '\n' {
+                                seen_nl += 1;
+                                if seen_nl == line {
+                                    tail_start = Some(idx + 1);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(off) = tail_start {
+                            let tail = &input[off..];
+                            if !tail.trim().is_empty() {
+                                return run_source_with_line_offset_marked(
+                                    executor,
+                                    tail,
+                                    interactive,
+                                    line_offset + line,
+                                    redirect_cmd,
+                                    None,
+                                    &[],
+                                );
+                            }
+                        }
+                    }
                     return 1;
                 } else if close == '}'
                     && !report_open
