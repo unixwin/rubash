@@ -2843,7 +2843,7 @@ impl Executor {
                     let sigint = signal == 2;
                     #[cfg(unix)]
                     let parent_armed = self.comsub_parent_termsig_armed(signal)
-                        || crate::builtins::kill::exit_reroutes(signal);
+                        || crate::signals::exit_reroutes(signal);
                     #[cfg(not(unix))]
                     let parent_armed = false;
                     if sigint || parent_armed {
