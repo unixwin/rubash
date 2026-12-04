@@ -723,6 +723,13 @@ impl Executor {
         // (execute_cmd.c execute_function: the body inherits the element's
         // CMD_IGNORE_RETURN), so the subshell keeps the parent's
         // suppress_errexit like the compound-stage path above.
+        // If the pipeline driver added +1 suppression only because speculative
+        // admission declined a command-substitution command name (e.g.
+        // `$(echo f) | cat`), undo that one extra level so the resolved
+        // function inherits the pipeline's actual suppress_errexit depth.
+        if self.pipeline_stage_added_errexit_suppression.get() {
+            subshell.suppress_errexit = subshell.suppress_errexit.saturating_sub(1);
+        }
         // rubash#1873: when the element is stage 0 and its fd 0 is the
         // shell's live fd 0 (live_stdin), the mirror stays ABSENT — the
         // body's readers pull the inherited handle / file endpoint the

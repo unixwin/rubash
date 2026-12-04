@@ -175,3 +175,30 @@ wc -l < CNT
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn issue4305_comsub_function_name_in_pipeline_stage_preserves_errexit_and_runs_once() {
+    let dir = scratch("comsub-func-errexit");
+    let run = run_script(
+        &dir,
+        "set -e
+f() { false; echo AFTER_COMSUB; }
+rm -f CNT1 CNT2
+$(echo y >> CNT1; echo f) | cat
+`echo y >> CNT2; echo f` | cat
+echo SURVIVED
+wc -l < CNT1
+wc -l < CNT2
+",
+    );
+    assert_eq!(run.code, Some(0), "stderr: {:?}", run.stderr);
+    let lines: Vec<&str> = run.stdout.lines().map(str::trim).collect();
+    assert_eq!(
+        lines,
+        vec!["SURVIVED", "1", "1"],
+        "comsub/backtick function name in pipeline stage must preserve set -e and expand once; stdout={:?}, stderr={:?}",
+        run.stdout,
+        run.stderr
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

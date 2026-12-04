@@ -2045,6 +2045,7 @@ pub struct Executor {
     pipeline_stage_bad_substitution_discarded: Cell<bool>,
     pipeline_stage_word_memo:
         RefCell<Option<HashMap<(usize, String, Option<String>), Vec<String>>>>,
+    pipeline_stage_added_errexit_suppression: Cell<bool>,
     /// Tracks the (source, dispatch generation) of the last heredoc EOF
     /// warning emitted from command_substitution_heredoc_output_mut_typed,
     /// to avoid duplicate warnings when the same comsub occurrence is

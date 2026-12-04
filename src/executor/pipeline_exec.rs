@@ -2349,7 +2349,10 @@ impl Executor {
                         // Non-final simple pipeline stages never trigger errexit
                         // (bash manual: "any command in a pipeline but the
                         // last").
-                        self.with_errexit_suppressed(|executor| {
+                        let prev_added = self
+                            .pipeline_stage_added_errexit_suppression
+                            .replace(true);
+                        let res = self.with_errexit_suppressed(|executor| {
                             executor.execute_pipeline_stage(
                                 stage,
                                 &input,
@@ -2357,7 +2360,10 @@ impl Executor {
                                 stage0_stdin_live,
                                 stage_index > 0,
                             )
-                        })?
+                        });
+                        self.pipeline_stage_added_errexit_suppression
+                            .set(prev_added);
+                        res?
                     })
                 })();
             self.pipeline_stage_stderr_live = saved_stderr_live;
@@ -4001,6 +4007,10 @@ impl Executor {
             || !command.process_substitutions.is_empty()
             || command_has_pipeline_process_substitution(command)
             || command_is_compound_pipeline_stage(command)
+            || command
+                .words
+                .first()
+                .is_some_and(|word| word.contains("$(") || word.contains('`'))
         {
             return None;
         }
