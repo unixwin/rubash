@@ -9298,9 +9298,11 @@ impl Executor {
                     .iter()
                     .enumerate()
                     .map(|(offset, word)| {
-                        unguard_pipeline_operand(
-                            &self.expand_stage_inline_word(command, offset + 1, word),
-                        )
+                        unguard_pipeline_operand(&self.expand_stage_inline_word(
+                            command,
+                            offset + 1,
+                            word,
+                        ))
                     })
                     .collect::<Vec<_>>();
                 // Options (-d/-s/-c/-t/--) are NOT sets: `tr -d b` would be read as
