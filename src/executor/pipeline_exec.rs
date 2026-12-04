@@ -9303,8 +9303,10 @@ impl Executor {
                 // SET1="-d" by the translate fast path — input without '-'
                 // or 'd' then passes through unchanged, rc=0, silent
                 // (niubash#166). GNU coreutils tr owns option parsing; only
-                // plain two-set operands may take the fast path.
-                if args.iter().any(|arg| arg.starts_with('-')) {
+                // plain two-set operands may take the fast path. A bare `-`
+                // of length 1 is a literal 1-char set (`tr " " "-"`), not an
+                // option cluster.
+                if args.iter().any(|arg| arg.starts_with('-') && arg.len() > 1) {
                     self.execute_external_pipeline_stage(
                         command,
                         input,
@@ -11016,6 +11018,8 @@ impl Drop for SpeculativeExpansionGuard {
 /// open as part of the name (`cat a\ b | wc -l`).
 fn unguard_pipeline_operand(value: &str) -> String {
     crate::executor::markers::strip_ansi_c_ifs_guard(
-        &value.replace(crate::executor::markers::CTLESC, ""),
+        &crate::executor::markers::decode_word_position_carriers(
+            &value.replace(crate::executor::markers::CTLESC, ""),
+        ),
     )
 }
