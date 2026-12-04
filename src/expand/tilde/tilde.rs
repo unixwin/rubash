@@ -870,6 +870,7 @@ mod tests {
     /// Creates a temporary RUBASH_ROOT with an etc/passwd fixture. No passwd
     /// file is ever committed to the repository — the fixture lives in the
     /// process temp directory and each test removes its own root.
+    #[allow(dead_code)]
     fn fixture_env(user: &str, home: &str) -> (std::path::PathBuf, HashMap<String, String>) {
         // Cargo runs tests as threads of one process, so a per-process name
         // made concurrent fixtures share (and remove_dir_all) each other's

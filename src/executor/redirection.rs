@@ -1265,7 +1265,43 @@ impl Executor {
                     self.apply_parameter_assignment_expansions_in_word(target_word);
                 }
             }
-            let target = self.expand_redirect_target(redirect);
+            let was_evalerror_pending = self.evalerror_pending.get();
+            let (target, captured_subscript_diags) =
+                crate::executor::arithmetic::with_operand_subscript_diag_capture(|| {
+                    self.expand_redirect_target(redirect)
+                });
+            if !captured_subscript_diags.is_empty() {
+                let mut stderr = Vec::new();
+                for line in &captured_subscript_diags {
+                    let _ = writeln!(&mut stderr, "{line}");
+                }
+                self.write_redirect_diagnostic_at(cmd, index, &stderr)?;
+                let nounset = self.shell_state.arithmetic_nounset_error.replace(false);
+                self.shell_state.arithmetic_expansion_error.set(false);
+                self.shell_state.arithmetic_fatal_error.set(false);
+                if nounset {
+                    if self.expansion_error_is_interactive_discard() {
+                        self.note_unit_expansion_error_discard();
+                        self.exit_code = 1;
+                        self.command_expansion_failed.set(true);
+                        return Err(ExecuteError::ExpansionFailure(1));
+                    }
+                    self.exit_code = 1;
+                    return Ok(Some(RedirectRejection::FatalNounset));
+                }
+                self.exit_code = 1;
+                if self.heredoc_error_command_runs_in_main_shell(cmd) {
+                    self.persist_discard_output_redirect_prefix(cmd, index)?;
+                    self.command_expansion_failed.set(true);
+                    self.evalerror_arith_pending.set(true);
+                    if self.posix_mode_enabled() && !self.invocation_interactive() {
+                        return Ok(Some(RedirectRejection::ArithFatal));
+                    }
+                    return Err(ExecuteError::ExpansionFailure(1));
+                }
+                self.evalerror_pending.set(was_evalerror_pending);
+                return Ok(Some(RedirectRejection::Command));
+            }
             // GNU subst.c:12663-12668: failglob inside redirection_expand
             // prints `no match: WORD' (done, at the expansion) and DISCARDs
             // the command list with status 1 — the command never runs and
@@ -2322,6 +2358,30 @@ impl Executor {
         )?;
         self.write_redirect_diagnostic_at(cmd, index, &stderr)?;
         self.exit_code = 1;
+        Ok(())
+    }
+
+    /// Keep the output half of the redirect prefix that GNU has already
+    /// applied when array_expand_index longjmps out of do_redirections
+    /// (arrayfunc.c:1381-1388). The failing simple command's undo records
+    /// have not yet been put under an unwind protect, so the DISCARD path
+    /// leaves those descriptor bindings installed. Dropping the saved scope
+    /// here is intentional: this is the one path that must not undo them.
+    fn persist_discard_output_redirect_prefix(
+        &mut self,
+        cmd: &CommandNode,
+        index: usize,
+    ) -> Result<(), ExecuteError> {
+        if index == 0 {
+            return Ok(());
+        }
+        let mut prefix_cmd = cmd.clone();
+        prefix_cmd.redirects.truncate(index);
+        if prefix_cmd.redirects.is_empty() {
+            return Ok(());
+        }
+        let _leaked_redirect_state = self.open_compound_output_redirects(&prefix_cmd)?;
+        self.compound_binder_saves = None;
         Ok(())
     }
 
