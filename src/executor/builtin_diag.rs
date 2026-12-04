@@ -174,7 +174,7 @@ impl PrologParts {
                         variables
                             .get(key)
                             .cloned()
-                            .or_else(|| std::env::var(key).ok())
+                            .or_else(|| crate::builtins::prefix::session_carrier(key))
                     };
                     crate::builtins::prefix::error_file_name(&get)
                 };
@@ -184,10 +184,9 @@ impl PrologParts {
                     shell_basename: crate::builtins::prefix::shell_basename(&get),
                     error_name: error_report_name(&script_file, variables),
                     script_file,
-                    line: variables
-                        .get("__RUBASH_CURRENT_LINE")
-                        .cloned()
-                        .or_else(|| std::env::var("__RUBASH_CURRENT_LINE").ok()),
+                    line: variables.get("__RUBASH_CURRENT_LINE").cloned().or_else(|| {
+                        crate::builtins::prefix::session_carrier("__RUBASH_CURRENT_LINE")
+                    }),
                 }
             }
         }

@@ -157,7 +157,7 @@ impl Executor {
         self.external_write_diagnosed.set(false);
         let handled = {
             #[cfg(unix)]
-            let _sigpipe_guard = crate::builtins::kill::sigpipe_block_guard();
+            let _sigpipe_guard = crate::signals::sigpipe_block_guard();
             match cmd.words[0].as_str() {
                 "/bin/pwd" | "/usr/bin/pwd" => {
                     // Issue #2093 (GNU findcmd.c:383-385): a slash-bearing word

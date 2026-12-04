@@ -172,7 +172,11 @@ fn run_main() -> i32 {
     // Consumed BEFORE the executor imports the process environment — it
     // describes how THIS process was invoked, never a shell variable or a
     // child-inheritable setting (the same consume-on-read rule the niubash
-    // runtime host applies).
+    // runtime host applies). rubash#4205 audit: this block and the
+    // carrier strip below are the binary's own single-threaded startup
+    // (no Executor or Session exists yet, no thread has been spawned) —
+    // the only place process-environment writes remain; execution paths
+    // write the session environment view instead.
     let invoked_as = env::var("NIU_INVOKED_AS").ok().filter(|v| !v.is_empty());
     if invoked_as.is_some() {
         env::remove_var("NIU_INVOKED_AS");
@@ -184,8 +188,9 @@ fn run_main() -> i32 {
     // stale inherited copy cannot re-enter through any other reader),
     // __RUBASH_SOURCED_RC (the rc file THIS process's startup chain
     // already sourced), and the --noprofile/--norc suppressors
-    // __RUBASH_NO_PROFILE/__RUBASH_NO_RC. Executor::set_env mirrors
-    // __RUBASH_* markers into the process env, so every child of a
+    // __RUBASH_NO_PROFILE/__RUBASH_NO_RC. Executor::set_env records
+    // __RUBASH_* markers in the session environment view, which projects
+    // them into spawned children, so every child of a
     // shell that ran its startup inherits copies describing the
     // PARENT's startup, not this invocation: an inherited DONE made a
     // genuine nested `rubash -lc 'rubash -lc true'` skip its own

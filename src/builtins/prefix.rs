@@ -28,11 +28,23 @@
 //! The carriers are read through a getter so one implementation
 //! serves the three storage shapes the builtin layer uses: the
 //! executor env map (`HashMap`), the `VarTable` value view, and
-//! the process environment (the executor mirrors the current
-//! file/line carriers there; see `Executor::set_current_line`).
+//! the running session's environment view (the executor stamps the
+//! current file/line carriers there; see `Executor::set_current_line`
+//! and [`session_carrier`]).
 
 /// A carrier lookup: the value bound to `key`, if any.
 pub(crate) type CarrierGet<'a> = dyn Fn(&str) -> Option<String> + 'a;
+
+/// The carrier getter for builtin faces that receive no variable
+/// table: the running session's environment view
+/// (`executor::session_env`), never the shared process block.
+/// rubash#4205: these faces used to read `std::env::var`, where every
+/// session on every thread stamped its own `__RUBASH_CURRENT_LINE` /
+/// `__RUBASH_CURRENT_FILE` — a sibling session's line could land in
+/// this session's `kill`/`alias`/`help` diagnostics.
+pub(crate) fn session_carrier(key: &str) -> Option<String> {
+    crate::executor::session_env::active_session_env_var(key)
+}
 
 fn non_empty(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.is_empty())

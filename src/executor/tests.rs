@@ -910,71 +910,48 @@ mod unit_tests {
         assert_eq!(executor.last_exit_code(), 1);
     }
 
-    // rubash#2178: on Windows the process block spells the variable
-    // "Path" while the write journal records the shell spelling
-    // "PATH". The Drop restore must still find the birth value: a
-    // journaled write restores to it, and a journaled removal
-    // reinstates it — neither may delete the host's PATH. The
-    // snapshot's spelling is arranged by hand so the pin does not
-    // depend on the runner's block details (the standard Windows
-    // block spells it "Path" anyway); the write/removal themselves go
-    // through the production mirror funnel.
-    #[cfg(windows)]
+    // rubash#4205: a session's environment writes — through the
+    // assignment funnel, the host-directed set_env face and a script
+    // run, removals included — land in its own session view and never
+    // in the process block, before or after its Drop. (This replaces
+    // the rubash#2178 pins: the G-03 Drop restore whose Windows
+    // "Path"/"PATH" spelling they guarded is gone with the mirror, so
+    // the host's PATH can no longer be deleted or rewritten at all.)
     #[test]
-    fn issue2178_drop_restore_finds_birth_value_spelled_path_in_snapshot() {
-        let ambient = std::env::var_os("PATH");
-        let birth = "issue2178-birth-value";
-        let journal_value = "issue2178-journal-value";
+    fn issue4205_session_env_writes_never_reach_the_process_block() {
+        const WRITTEN: &str = "__RUBASH_ISSUE4205_WRITTEN_PROBE";
+        let host_path = std::env::var_os("PATH");
         let mut executor = Executor::new();
-        let _ = executor.process_env_snapshot.remove("PATH");
-        executor
-            .process_env_snapshot
-            .insert("Path".to_string(), birth.to_string());
-        {
-            let _journal =
-                crate::executor::local_helpers::push_env_journal(&executor.env_write_journal);
-            crate::executor::local_helpers::set_process_env("PATH", journal_value);
-        }
-        drop(executor);
-        let after = std::env::var_os("PATH");
-        match ambient {
-            Some(value) => std::env::set_var("PATH", value),
-            None => std::env::remove_var("PATH"),
-        }
+        executor.set_env(WRITTEN, "host-face");
         assert_eq!(
-            after.as_deref().and_then(|value| value.to_str()),
-            Some(birth),
-            "Drop restore must return PATH to its birth value, not delete it"
+            executor.session_env_var(WRITTEN).as_deref(),
+            Some("host-face")
         );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn issue2178_drop_restore_reinstates_path_removed_during_lifetime() {
-        let ambient = std::env::var_os("PATH");
-        let birth = "issue2178-birth-value";
-        let mut executor = Executor::new();
-        let _ = executor.process_env_snapshot.remove("PATH");
-        executor
-            .process_env_snapshot
-            .insert("Path".to_string(), birth.to_string());
-        std::env::set_var("PATH", "issue2178-live-value");
-        {
-            let _journal =
-                crate::executor::local_helpers::push_env_journal(&executor.env_write_journal);
-            crate::executor::local_helpers::unset_process_env("PATH");
-        }
-        drop(executor);
-        let after = std::env::var_os("PATH");
-        match ambient {
-            Some(value) => std::env::set_var("PATH", value),
-            None => std::env::remove_var("PATH"),
-        }
+        let ast = parse(&tokenize(&format!(
+            "{WRITTEN}=from-script; PATH=/issue4205/session-path; unset PATH"
+        )));
+        executor.execute_ast(&ast).expect("run");
         assert_eq!(
-            after.as_deref().and_then(|value| value.to_str()),
-            Some(birth),
-            "Drop restore must reinstate the birth PATH, not leave it deleted"
+            executor.session_env_var(WRITTEN).as_deref(),
+            Some("from-script")
         );
+        assert_eq!(
+            executor.session_env_var("PATH"),
+            None,
+            "the session's unset masks the inherited PATH in its own view"
+        );
+        assert!(
+            std::env::var_os(WRITTEN).is_none(),
+            "a session write must never reach the process block"
+        );
+        assert_eq!(
+            std::env::var_os("PATH"),
+            host_path,
+            "a session unset must never remove the host's PATH"
+        );
+        drop(executor);
+        assert!(std::env::var_os(WRITTEN).is_none());
+        assert_eq!(std::env::var_os("PATH"), host_path);
     }
 }
 

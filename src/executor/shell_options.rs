@@ -5624,7 +5624,7 @@ pub(in crate::executor) fn feed_child_stdin(
     payload: &[u8],
 ) -> Result<(), ExecuteError> {
     #[cfg(unix)]
-    let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+    let _sigpipe_block = crate::signals::sigpipe_block_guard();
     match stdin.write_all(payload) {
         Ok(()) => Ok(()),
         Err(error) if is_broken_pipe_error(&error) => Ok(()),

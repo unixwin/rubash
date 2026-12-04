@@ -479,7 +479,7 @@ pub(crate) fn command_lookup_fingerprint(env_vars: &HashMap<String, String>) -> 
         fingerprint.push(DATA_DOLLAR);
     }
     for key in PROCESS_FALLBACK_KEYS {
-        if let Ok(value) = std::env::var(key) {
+        if let Some(value) = crate::executor::session_env::active_session_env_var(key) {
             fingerprint.push_str(key);
             fingerprint.push('~');
             fingerprint.push_str(&value);
@@ -2514,7 +2514,7 @@ fn arm_child_signal_reset(command: &mut Command) {
     #[cfg(unix)]
     unsafe {
         use std::os::unix::process::CommandExt;
-        command.pre_exec(crate::builtins::kill::child_pre_exec_reset);
+        command.pre_exec(crate::signals::child_pre_exec_reset);
     }
     #[cfg(not(unix))]
     let _ = command;
@@ -4151,8 +4151,8 @@ fn windows_powershell_processor(env_vars: &HashMap<String, String>) -> PathBuf {
                 .get("SystemRoot")
                 .or_else(|| env_vars.get("WINDIR"))
                 .cloned()
-                .or_else(|| std::env::var("SystemRoot").ok())
-                .or_else(|| std::env::var("WINDIR").ok())?;
+                .or_else(|| crate::executor::session_env::active_session_env_var("SystemRoot"))
+                .or_else(|| crate::executor::session_env::active_session_env_var("WINDIR"))?;
             let path = PathBuf::from(system_root)
                 .join("System32")
                 .join("WindowsPowerShell")
@@ -4164,7 +4164,7 @@ fn windows_powershell_processor(env_vars: &HashMap<String, String>) -> PathBuf {
 }
 
 fn windows_command_processor() -> PathBuf {
-    std::env::var_os("ComSpec")
+    crate::executor::session_env::active_session_env_var("ComSpec")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
 }
@@ -4215,7 +4215,7 @@ pub fn required_windows_child_environment_pairs(
         let value = env_vars
             .get(name)
             .cloned()
-            .or_else(|| std::env::var(name).ok());
+            .or_else(|| crate::executor::session_env::active_session_env_var(name));
         if let Some(value) = value {
             if !value.contains('\0') {
                 pairs.push((name.to_string(), value));
@@ -4226,7 +4226,7 @@ pub fn required_windows_child_environment_pairs(
     let home = env_vars
         .get("USERPROFILE")
         .cloned()
-        .or_else(|| std::env::var("USERPROFILE").ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var("USERPROFILE"))
         .or_else(|| {
             env_vars.get("HOME").map(|value| {
                 shell_path_to_windows(value, env_vars)
@@ -4466,7 +4466,7 @@ fn executable_extensions(env_vars: &HashMap<String, String>) -> Vec<String> {
     let mut exts = env_vars
         .get("PATHEXT")
         .cloned()
-        .or_else(|| std::env::var("PATHEXT").ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var("PATHEXT"))
         .map(|value| {
             value
                 .split(';')
@@ -5230,7 +5230,7 @@ fn windows_real_home_path(env_vars: &HashMap<String, String>) -> Option<PathBuf>
             env_vars
                 .get(name)
                 .cloned()
-                .or_else(|| std::env::var(name).ok())
+                .or_else(|| crate::executor::session_env::active_session_env_var(name))
         })
         .filter(|value| !value.is_empty())
         .find_map(|value| windows_real_home_candidate(&value))
