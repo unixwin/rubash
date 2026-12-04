@@ -49,7 +49,6 @@ issue2777_stopped_job_state_regressions pins-first, fix pending (rubash#2777 OPE
 
 # First-census triage (87 stems, 283 tests) + run-2 flake (1 stem, 2 tests); see header.
 issue1025_1026_1068_1103_1359_redirect_fd_regressions PRODUCT/TIMING: #1967 CLOSED; 2 tests fail; dev/tcp cells get 0 connections delivered on plain `>` redirect; needs serial re-run (product vs timing)
-issue1046_groups_variable_regressions ENV: #1046 CLOSED; 1 test fails; runner group set differs from expectation (GROUPS=(1000)); environment (runner group set)
 issue1100_printf_option_parsing PRODUCT: #1100 CLOSED; 5 tests fail; printf option-parsing diagnostics; fix 63172b5e landed; stale pin vs regression
 issue1175_exec_image_regressions PRODUCT: #1175 CLOSED; 2 tests fail; exec image/pid; pin-only last touch ee83063d; product divergence
 issue1252_interactive_defaults_regressions PRODUCT: #1252 CLOSED; 1 test fails; rubash parser rejects probe script `$( [[ -d /etc/fs ]] )` (syntax error at `]]`); product-vs-probe, needs valid-bash check
@@ -117,7 +116,6 @@ issue637_eval_discard PRODUCT: #637 CLOSED; 5 tests fail; eval discard; fix d4d8
 issue705_error_branding PRODUCT: #705 CLOSED; 9 tests fail; error branding; last touch test-hygiene ac6b176f; product divergence
 issue705_nounset_errexit_status PRODUCT: #705 CLOSED; 1 test fails; nounset errexit status; fix c4ca8eb6 (#778) landed; stale pin vs regression
 issue723_streaming_tail_multi_prefix TIMING: #723 CLOSED; 1 test fails; `seq 100000 | while read` did not terminate within 20s (unbounded-producer hang); fix 98dea1dd landed; serial re-run (parallel-load timing)
-issue773_fd_table_capacity_regressions ENV: #773 CLOSED; 1 test fails; runner fd limit 65536, expects unlimited; last touch f5b34c13; environment (runner ulimit)
 issue804_restricted_redirect_command_regressions PRODUCT: #804 CLOSED; 1 test fails; restricted redirect diagnostic printed twice; last touch test-hygiene ac6b176f; product divergence
 issue826_compound_redirect_diag_route_regressions PRODUCT: #826 CLOSED; 9 tests fail; compound redirect diag route; fix 5daa47c4 landed; stale pin vs regression
 issue856_script_pua_literal_regressions PRODUCT: #856 CLOSED; 3 tests fail; script PUA literal bytes; fix a692b20c (#946) landed; stale pin vs regression
