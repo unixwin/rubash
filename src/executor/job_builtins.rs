@@ -2122,7 +2122,8 @@ impl Executor {
                 // deterministic for a producer that already delivered
                 // EOF. A genuinely live producer pays the grace once
                 // and stays registered.
-                let grace = matches!(self.procsub_stream_children.get(pid), Some(false))
+                let grace = (foreground_blocked
+                    && matches!(self.procsub_stream_children.get(pid), Some(false)))
                     || (line_advanced
                         && self.pipe_read_drained_coprocs.contains(pid)
                         && self.shell_state.coproc_names.contains_key(pid));
