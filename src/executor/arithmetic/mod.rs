@@ -6126,7 +6126,10 @@ fn arith_parse_cache_exec_add_imm(
     imm: i128,
     env_vars: &crate::shell::var_table::VarTable,
 ) -> Option<i128> {
-    if arith_parse_cache_var_doubtful(env_vars, var) {
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || env_vars.attr_of(var).declared_unset
+        || arith_parse_cache_is_unbound(env_vars, var)
+    {
         return None;
     }
     let raw: std::borrow::Cow<'_, str> = if let Some(value) = env_vars.get(var) {
@@ -6134,7 +6137,7 @@ fn arith_parse_cache_exec_add_imm(
     } else if let Ok(value) = std::env::var(var) {
         std::borrow::Cow::Owned(value)
     } else {
-        std::borrow::Cow::Borrowed("")
+        return None;
     };
     let current = arith_parse_cache_plain_load(&raw)?;
     Some(current.wrapping_add(imm) as i64 as i128)
