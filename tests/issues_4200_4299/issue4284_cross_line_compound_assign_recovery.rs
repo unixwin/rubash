@@ -5,10 +5,8 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn temp_script(tag: &str, body: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "rubash_issue4284_{tag}_{}.sh",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("rubash_issue4284_{tag}_{}.sh", std::process::id()));
     std::fs::write(&path, body).expect("write script");
     path
 }
