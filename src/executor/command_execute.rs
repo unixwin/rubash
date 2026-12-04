@@ -1033,6 +1033,12 @@ impl Executor {
         }
         self.note_simple_command_dispatch(word);
         self.note_builtin_dispatch(Self::builtin_dispatch_class(word));
+        // rubash#815 profiler: this fast entry replaces the dispatch funnel
+        // that arms the tentative command frame in execute_prepared_command,
+        // yet still dispatches a confirmed builtin. Arm the same seam here so
+        // `[`/`test` stay visible (fixture demo.sh: `builtin:[` frames were
+        // missing, 12 of 21 builtin calls). Off path: one relaxed load.
+        let _profiler_command = super::profiler::enter_prepared_command(word);
         self.special_builtin_failed.set(false);
         *self.shell_state.expansion_command_name.borrow_mut() =
             self.shell_state.this_command_name.borrow().clone();

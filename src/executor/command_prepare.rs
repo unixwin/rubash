@@ -320,6 +320,10 @@ impl Executor {
     fn execute_bare_colon_command(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
         self.note_simple_command_dispatch(":");
         self.note_builtin_dispatch(Self::builtin_dispatch_class(":"));
+        // Same #815 seam requirement as the test fast entry: this bypasses
+        // execute_prepared_command's tentative command frame, so arm it here
+        // or a profiled bare `:` leaves no `builtin::` node.
+        let _profiler_command = super::profiler::enter_prepared_command(":");
         self.special_builtin_failed.set(false);
         self.exit_code = crate::builtins::colon::colon();
         self.update_underscore_parameter(cmd);
