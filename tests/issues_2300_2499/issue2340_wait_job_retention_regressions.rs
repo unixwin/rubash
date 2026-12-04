@@ -91,7 +91,7 @@ fn operand_waits_leave_no_entries() {
 fn single_operand_wait_keeps_unwaited_job() {
     let (stdout, _) = run(
         "one-operand",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1 2>/dev/null; echo done; jobs | wc -l; jobs\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1 2>/dev/null; echo done; jobs | wc -l; jobs\n",
     );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 3, "stdout: {stdout}");
