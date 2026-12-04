@@ -764,7 +764,7 @@ impl Executor {
             .any(|word| word.contains('x') || word.contains('r'))
     }
 
-    pub(in crate::executor) fn posix_mode_enabled(&self) -> bool {
+    pub(crate) fn posix_mode_enabled(&self) -> bool {
         self.shell_state
             .env_vars
             .get("__RUBASH_POSIX_MODE")

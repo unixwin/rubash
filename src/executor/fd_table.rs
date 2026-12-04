@@ -321,7 +321,11 @@ impl FileFd {
             if n < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            n
+            if unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } > 64 {
+                crate::fd::move_to_high_fd(n)
+            } else {
+                n
+            }
         };
         #[cfg(windows)]
         let handle = if self.is_socket {

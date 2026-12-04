@@ -8704,7 +8704,7 @@ impl Executor {
                 }
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect::<Vec<_>>();
                 // rubash#2753: CASE_HELPOPT (builtins/common.h:38-41)
                 // for the inline stage — this arm calls the trap
@@ -8769,7 +8769,7 @@ impl Executor {
             Some(PipelineSlot::Head) => {
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect::<Vec<_>>();
                 // GNU head with file operands ignores stdin and reads the
                 // files (`printf x | head -1 f*` prints the file header, not
@@ -9065,7 +9065,7 @@ impl Executor {
                 }
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect::<Vec<_>>();
                 // GNU has no sed builtin: a bare `sed` resolves through
                 // PATH (findcmd.c), so when a sed IS resolvable the
@@ -9112,7 +9112,7 @@ impl Executor {
                 // matching lines instead of a count.
                 let args: Vec<String> = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect();
                 let Some(spec) = inline_grep_args(&args) else {
                     return self.execute_external_pipeline_stage(
@@ -9171,7 +9171,7 @@ impl Executor {
             Some(PipelineSlot::Wc) => {
                 let args: Vec<String> = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect();
                 // niubash#383: the stage input is transport text, so carrier
                 // bytes such as 0x1B/0x0C travel as U+E000+U+E0xx marker
@@ -9252,14 +9252,16 @@ impl Executor {
             Some(PipelineSlot::Tr) => {
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| self.expand_word(word))
+                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
                     .collect::<Vec<_>>();
                 // Options (-d/-s/-c/-t/--) are NOT sets: `tr -d b` would be read as
                 // SET1="-d" by the translate fast path — input without '-'
                 // or 'd' then passes through unchanged, rc=0, silent
                 // (niubash#166). GNU coreutils tr owns option parsing; only
-                // plain two-set operands may take the fast path.
-                if args.iter().any(|arg| arg.starts_with('-')) {
+                // plain two-set operands may take the fast path. A bare `-`
+                // of length 1 is a literal 1-char set (`tr " " "-"`), not an
+                // option cluster.
+                if args.iter().any(|arg| arg.starts_with('-') && arg.len() > 1) {
                     self.execute_external_pipeline_stage(
                         command,
                         input,
@@ -10971,6 +10973,8 @@ impl Drop for SpeculativeExpansionGuard {
 /// open as part of the name (`cat a\ b | wc -l`).
 fn unguard_pipeline_operand(value: &str) -> String {
     crate::executor::markers::strip_ansi_c_ifs_guard(
-        &value.replace(crate::executor::markers::CTLESC, ""),
+        &crate::executor::markers::decode_word_position_carriers(
+            &value.replace(crate::executor::markers::CTLESC, ""),
+        ),
     )
 }

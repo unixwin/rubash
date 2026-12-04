@@ -436,6 +436,8 @@ pub fn dup_adopted_fd(fd: u32) -> Option<HANDLE> {
     let n = unsafe { libc::fcntl(fd as HANDLE, libc::F_DUPFD_CLOEXEC, 10) };
     if n < 0 {
         None
+    } else if high_fd_ceiling() > 64 {
+        Some(move_to_high_fd(n))
     } else {
         Some(n)
     }
@@ -1120,6 +1122,7 @@ pub fn open_null_device() -> std::io::Result<HANDLE> {
     open_file_read(std::path::Path::new("/dev/null"))
 }
 
+#[allow(dead_code)]
 pub fn open_null_device_inheritable() -> std::io::Result<HANDLE> {
     let fd = open_null_device()?;
     set_inheritable(fd, true)?;
