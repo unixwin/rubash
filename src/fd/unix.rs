@@ -1001,6 +1001,7 @@ pub fn open_null_device() -> std::io::Result<HANDLE> {
     open_file_read(std::path::Path::new("/dev/null"))
 }
 
+#[allow(dead_code)]
 pub fn open_null_device_inheritable() -> std::io::Result<HANDLE> {
     let fd = open_null_device()?;
     set_inheritable(fd, true)?;
