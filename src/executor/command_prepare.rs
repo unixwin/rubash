@@ -61,7 +61,7 @@ fn materialize_expanded_command_word(word: &str) -> String {
 /// cleanup, `_`-less underscore semantics variants) is excluded here and
 /// still handled by falling through to that path. A false negative only
 /// costs speed, never semantics (rubash#117 whitelist rule; rubash#156).
-fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
+pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
@@ -88,6 +88,37 @@ fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
             .iter()
             .chain(cmd.assignments.iter().map(|(_, value)| value))
             .all(|text| !text.contains('$') && !text.contains('`'))
+        && !cmd.background
+        && cmd.pipe.is_none()
+        && cmd.pipeline_command.is_none()
+        && cmd.and_or.is_none()
+        && cmd.and_or_list.is_none()
+        && !cmd.inverted
+        && cmd.inverted_command.is_none()
+        && cmd.time_command.is_none()
+        && cmd.background_command.is_none()
+        && cmd.subshell_command.is_none()
+        && !cmd.subshell
+}
+
+pub(in crate::executor) fn bare_colon_command_is_fast(cmd: &CommandNode) -> bool {
+    cmd.words.len() == 1
+        && cmd.words[0] == ":"
+        && cmd.assignments.is_empty()
+        && cmd.compound_assignments.is_empty()
+        && cmd.array_element_assignments.is_empty()
+        && cmd.redirects.is_empty()
+        && cmd.redirect_in.is_none()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirect_err.is_none()
+        && cmd.redirect_err_append.is_none()
+        && cmd.heredoc.is_none()
+        && cmd.heredoc_body.is_none()
+        && cmd.heredoc_redirects.is_empty()
+        && cmd.here_string.is_none()
+        && cmd.here_string_carrier.is_none()
+        && cmd.process_substitutions.is_empty()
         && !cmd.background
         && cmd.pipe.is_none()
         && cmd.pipeline_command.is_none()
@@ -223,6 +254,22 @@ impl Executor {
         // assignments, background, pipes, subshells, process or command
         // substitutions) falls through to the generic path unchanged, so a
         // false negative only costs speed.
+        // Bare `:` twin of the arithmetic fast entry below: with exactly
+        // one literal word and no redirects/assignments/wrappers, GNU's
+        // simple-command machinery expands nothing, runs colon_builtin
+        // (builtins/colon.def), binds the last argument and clears
+        // this_command_name. The whitelist keeps every shape that could
+        // observe the skipped funnel (xtrace, a function or disabled
+        // builtin shadow, redirections, tempenv, pipes/background) on the
+        // full path; admission failure only costs speed (rubash#117).
+        if bare_colon_command_is_fast(cmd)
+            && self.shell_state.aliases.is_empty()
+            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
+            && !self.shell_state.functions.contains_key(":")
+        {
+            return Some(self.execute_bare_colon_command(cmd));
+        }
         if cmd.arithmetic_command.is_some() && arithmetic_command_is_bare(cmd) {
             return Some(self.execute_bare_arithmetic_command(cmd));
         }
@@ -268,6 +315,16 @@ impl Executor {
             return Some(self.define_function(cmd, function_command));
         }
         None
+    }
+
+    fn execute_bare_colon_command(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
+        self.note_simple_command_dispatch(":");
+        self.note_builtin_dispatch(Self::builtin_dispatch_class(":"));
+        self.special_builtin_failed.set(false);
+        self.exit_code = crate::builtins::colon::colon();
+        self.update_underscore_parameter(cmd);
+        *self.shell_state.this_command_name.borrow_mut() = None;
+        Ok(())
     }
 
     /// Fast entry for a bare `(( ... ))` command (GNU execute_cmd.c:1125
@@ -1021,6 +1078,44 @@ impl Executor {
                 self.shell_state.arithmetic_expansion_error.set(false);
                 status = 1;
             }
+        }
+        // A null command with no stdin body, no redirections and no
+        // process substitutions has nothing left for the do_redirections
+        // machinery below to do: its observable work was exactly the
+        // assignment loop above plus this completion status. Skip the
+        // ordered-redirect walk and both no-op apply passes. The errexit
+        // tail is the same conversion the bottom of this function runs.
+        let null_command_is_bare = cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.heredoc_redirects.is_empty()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.process_substitutions.is_empty()
+            && self.assignment_input_process_substitution_files.is_empty()
+            && self.assignment_output_process_substitutions.is_empty();
+        if null_command_is_bare {
+            self.exit_code = status;
+            if self.errexit_enabled() && self.errexit_is_active() && self.exit_code != 0 {
+                if self.timed_dispatch_depth.get() == 0 {
+                    self.maybe_run_error_trap(cmd)?;
+                }
+                self.errexit_status_converted.set(true);
+                if self.timed_dispatch_depth.get() == 0 {
+                    self.debugger_note_exception_site(
+                        crate::debugger::ExceptionKind::Errexit,
+                        self.exit_code,
+                        None,
+                    )?;
+                }
+                return Err(self.errexit_exit(self.exit_code));
+            }
+            return Ok(());
         }
         // rubash#2761: a wordless command carrying a here-document /
         // here-string never reached the stdin pre-expansion funnel
