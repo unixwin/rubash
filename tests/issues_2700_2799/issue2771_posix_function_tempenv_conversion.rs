@@ -82,11 +82,7 @@ fn issue2771_posix_in_function_seconds_converts_and_ticks() {
     let dir = scratch("seconds-chain");
     let (stdout, stderr) = run_script(
         &dir,
-        "set -o posix
-g() { echo "in-g: $SECONDS"; }
-f() { SECONDS=100 :; echo "in-f: $SECONDS"; g; sleep 1; echo "in-f2: $SECONDS"; }
-f
-",
+        "set -o posix\ng() { echo \"in-g: $SECONDS\"; }\nf() { SECONDS=100 :; echo \"in-f: $SECONDS\"; g; sleep 1; echo \"in-f2: $SECONDS\"; }\nf\n",
     );
     assert_eq!(stderr, "", "seconds-chain: stderr");
     let lines: Vec<&str> = stdout.lines().collect();
@@ -129,12 +125,7 @@ fn issue2771_posix_in_function_conversion_reaches_global_cell() {
     let dir = scratch("seconds-global");
     let (stdout, stderr) = run_script(
         &dir,
-        "set -o posix
-f() { SECONDS=100 :; }
-f
-sleep 1
-echo "top-after: $SECONDS"
-",
+        "set -o posix\nf() { SECONDS=100 :; }\nf\nsleep 1\necho \"top-after: $SECONDS\"\n",
     );
     assert_eq!(stderr, "", "seconds-global: stderr");
     let value: i64 = stdout
@@ -159,10 +150,7 @@ fn issue2771_posix_in_function_random_converts_to_draws() {
     let dir = scratch("random-draws");
     let (out, stderr) = run_script(
         &dir,
-        "set -o posix
-f() { RANDOM=7 :; echo "draws: $RANDOM,$RANDOM"; }
-f
-",
+        "set -o posix\nf() { RANDOM=7 :; echo \"draws: $RANDOM,$RANDOM\"; }\nf\n",
     );
     assert_eq!(stderr, "", "stderr");
     let draws: Vec<&str> = out
@@ -199,10 +187,7 @@ fn issue2771_posix_top_level_kept_seconds_ticks() {
     let dir = scratch("top-level-control");
     let (stdout, stderr) = run_script(
         &dir,
-        "set -o posix
-SECONDS=100 :
-s=$SECONDS; sleep 1; echo "top: $s -> $SECONDS"
-",
+        "set -o posix\nSECONDS=100 :\ns=$SECONDS; sleep 1; echo \"top: $s -> $SECONDS\"\n",
     );
     assert_eq!(stderr, "", "top-level-control: stderr");
     let (before, after) = parse_tick_pair("top-level-control", stdout.trim(), "top: ");
@@ -226,9 +211,7 @@ fn issue2771_default_mode_keeps_nothing() {
     let dir = scratch("default-control");
     let (stdout, stderr) = run_script(
         &dir,
-        "f() { SECONDS=100 :; s=$SECONDS; sleep 1; echo "in-f: $s -> $SECONDS"; }
-f
-",
+        "f() { SECONDS=100 :; s=$SECONDS; sleep 1; echo \"in-f: $s -> $SECONDS\"; }\nf\n",
     );
     assert_eq!(stderr, "", "default-control: stderr");
     let (before, after) = parse_tick_pair("default-control", stdout.trim(), "in-f: ");
