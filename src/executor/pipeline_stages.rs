@@ -2708,6 +2708,9 @@ impl Executor {
         if command.pipe.is_none() || command.words.len() != 1 {
             return Ok(None);
         }
+        if self.shell_state.aliases.is_empty() {
+            return Ok(None);
+        }
 
         let Some(alias) = self.shell_state.aliases.get(&command.words[0]) else {
             return Ok(None);
