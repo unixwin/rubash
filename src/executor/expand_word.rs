@@ -1846,6 +1846,26 @@ pub(in crate::executor) fn braced_name_ends_on_quote(name: &str) -> bool {
     i < bytes.len() && matches!(bytes[i], b'\'' | b'"' | 0x17 | 0x18)
 }
 
+/// Owned thread-local citation for a parser word. The record is immutable
+/// and shareable inside one thread, so installing a nested scope never
+/// copies the word again and restoring an outer scope is an `Rc` clone.
+/// Owning the text (rather than caching a borrowed pointer) is the
+/// rubash#4211 soundness contract: a caller-controlled lifetime can never
+/// leave a dangling referent in the diagnostic slot.
+#[derive(Clone)]
+struct PendingDiagnosticWordRecord {
+    word: std::rc::Rc<str>,
+    runtime_text: bool,
+}
+
+/// Owned thread-local citation for a raw source word; the bool is the
+/// outer-double-quoted state at the record site.
+#[derive(Clone)]
+struct PendingDiagnosticRawRecord {
+    raw: std::rc::Rc<str>,
+    outer_double_quoted: bool,
+}
+
 thread_local! {
     /// One-shot display word for the next bad-substitution diagnostic: the
     /// ENCLOSING word a walked `${}` fragment belongs to. GNU's
@@ -1855,29 +1875,26 @@ thread_local! {
     /// (rubash#758). Consumed by the first gate evaluation so a NESTED
     /// fragment (`${x-${y[0]z}}`) keeps its own word.
     ///
-    /// Stored as a raw `(ptr, len, runtime_text)` borrow rather than a
-    /// `String`: the guard is created once per walked `${}` fragment and
-    /// the value is read only on the bad-substitution path, so the
-    /// historical `word.to_string()` paid one allocation per fragment to
-    /// describe an error that almost never fires. The referent is the
-    /// walker's `word: &str`, which the guard's scope cannot outlive (the
-    /// slot is restored on drop and the one-shot `take` only runs inside
-    /// that scope), so the pointer is valid for every read — see the
-    /// safety note on `take_pending_diagnostic_word`. `runtime_text` marks
+    /// Owned immutable text rather than a borrowed pointer: the guard is
+    /// created once per walked `${}` fragment, while nested inert frames
+    /// share the same `Rc` and pay no additional allocation. The one
+    /// copy at frame entry is the price of making the dynamic-extent
+    /// thread-local representation memory-safe (rubash#4211); the value
+    /// itself is read only on the bad-substitution path. `runtime_text` marks
     /// words GNU never ran parse_comsub on (here-document bodies,
     /// prompt strings — redir.c:348 heredoc_expand /
     /// parse.y:6689 expand_prompt_string expand runtime text), whose
     /// `$(` spans GNU cites raw (rubash#3543).
-    static PENDING_DIAGNOSTIC_WORD: std::cell::Cell<Option<(*const u8, usize, bool)>> =
-        const { std::cell::Cell::new(None) };
+    static PENDING_DIAGNOSTIC_WORD: std::cell::RefCell<Option<PendingDiagnosticWordRecord>> =
+        const { std::cell::RefCell::new(None) };
     /// The raw source word of the enclosing expansion level, recorded by
     /// `PendingDiagnosticRawGuard`: the citation for a fragment is
     /// rebuilt from it by `bad_substitution_diagnostic_word_from_raw`, so
     /// quote delimiters and backslashes survive into the diagnostic
     /// (rubash#4029). The bool is the outer-double-quoted state at the
     /// record site.
-    static PENDING_DIAGNOSTIC_RAW: std::cell::Cell<Option<(*const u8, usize, bool)>> =
-        const { std::cell::Cell::new(None) };
+    static PENDING_DIAGNOSTIC_RAW: std::cell::RefCell<Option<PendingDiagnosticRawRecord>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Run `f` with `word` recorded as the enclosing word for a walked `${}`
@@ -1974,21 +1991,12 @@ pub(in crate::executor) fn declare_assoc_hint_contains(name: &str) -> bool {
 /// itself valid consumes the record so a nested fragment cannot inherit the
 /// outer word.
 ///
-/// # Safety
-/// The stored pointer was taken from a `&str` that is still borrowed by the
-/// enclosing guard/`with_pending_diagnostic_word` frame; the slot is restored
-/// (to the outer pointer or `None`) when that frame ends, and this take is
-/// only reachable while the frame is live. The referent therefore outlives
-/// the read and cannot have been moved (it is borrowed immutably for the
-/// whole frame).
+/// The thread-local record owns its text, so consuming it needs no lifetime
+/// or pointer invariant beyond the scope restoration documented above.
 pub(in crate::executor) fn take_pending_diagnostic_word() -> Option<(String, bool)> {
     PENDING_DIAGNOSTIC_WORD.with(|slot| {
-        slot.take().map(|(ptr, len, runtime_text)| {
-            // SAFETY: see the function-level safety note.
-            let word =
-                unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) };
-            (word.to_string(), runtime_text)
-        })
+        slot.take()
+            .map(|record| (record.word.to_string(), record.runtime_text))
     })
 }
 
@@ -2021,23 +2029,20 @@ pub(in crate::executor) fn take_pending_diagnostic_word_for_display(
 /// active `PENDING_DIAGNOSTIC_RAW` slot, if any (without consuming the slot,
 /// because sibling fragments in the same outer word share it).
 pub(in crate::executor) fn diagnostic_word_for_fragment(frag_index: usize) -> Option<String> {
-    if PENDING_DIAGNOSTIC_WORD.with(|slot| slot.get().is_some()) {
+    if PENDING_DIAGNOSTIC_WORD.with(|slot| slot.borrow().is_some()) {
         return None;
     }
-    PENDING_DIAGNOSTIC_RAW.with(|slot| {
-        slot.get().map(|(ptr, len, outer_dq)| {
-            // SAFETY: `PendingDiagnosticRawGuard` borrows `raw` for its whole scope.
-            let raw =
-                unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) };
-            let offset =
-                nth_quoted_parameter_expansion_start(raw, frag_index, outer_dq).unwrap_or(0);
-            bad_substitution_diagnostic_word_from_raw(raw, offset, outer_dq)
-        })
+    let record = PENDING_DIAGNOSTIC_RAW.with(|slot| slot.borrow().clone());
+    record.as_ref().map(|record| {
+        let raw = record.raw.as_ref();
+        let outer_dq = record.outer_double_quoted;
+        let offset = nth_quoted_parameter_expansion_start(raw, frag_index, outer_dq).unwrap_or(0);
+        bad_substitution_diagnostic_word_from_raw(raw, offset, outer_dq)
     })
 }
 
 pub(in crate::executor) fn pending_diagnostic_raw_active() -> bool {
-    PENDING_DIAGNOSTIC_RAW.with(|slot| slot.get().is_some())
+    PENDING_DIAGNOSTIC_RAW.with(|slot| slot.borrow().is_some())
 }
 
 /// RAII scope arm: records `raw` as the raw source word for the enclosing
@@ -2045,37 +2050,32 @@ pub(in crate::executor) fn pending_diagnostic_raw_active() -> bool {
 /// `PendingDiagnosticWordGuard`, an inner raw guard overrides any outer one
 /// (e.g. expanding an operator RHS word `${v:-...}` replaces the outer word).
 ///
-/// The guard is private and is never returned from its closure-scoped helpers:
-/// the lifetime parameter ties the raw pointer in the thread-local slot to the
-/// borrowed source text, while the helper scope makes it impossible for safe
-/// callers to forget the guard or let it outlive that text.
-struct PendingDiagnosticRawGuard<'a> {
-    previous: Option<(*const u8, usize, bool)>,
-    _referent: std::marker::PhantomData<&'a str>,
+/// The guard is private and is never returned from its closure-scoped helpers.
+/// The thread-local record owns the cited text, so even a panic-safe scope
+/// boundary cannot leave a dangling reference behind.
+struct PendingDiagnosticRawGuard {
+    previous: Option<PendingDiagnosticRawRecord>,
 }
 
-impl<'a> PendingDiagnosticRawGuard<'a> {
-    fn new(raw: &'a str, outer_double_quoted: bool) -> Self {
-        let previous = PENDING_DIAGNOSTIC_RAW
-            .with(|slot| slot.replace(Some((raw.as_ptr(), raw.len(), outer_double_quoted))));
-        Self {
-            previous,
-            _referent: std::marker::PhantomData,
-        }
+impl PendingDiagnosticRawGuard {
+    fn new(raw: &str, outer_double_quoted: bool) -> Self {
+        let record = PendingDiagnosticRawRecord {
+            raw: std::rc::Rc::from(raw),
+            outer_double_quoted,
+        };
+        let previous = PENDING_DIAGNOSTIC_RAW.with(|slot| slot.replace(Some(record)));
+        Self { previous }
     }
 
     fn suppressed() -> Self {
         let previous = PENDING_DIAGNOSTIC_RAW.with(|slot| slot.replace(None));
-        Self {
-            previous,
-            _referent: std::marker::PhantomData,
-        }
+        Self { previous }
     }
 }
 
-impl Drop for PendingDiagnosticRawGuard<'_> {
+impl Drop for PendingDiagnosticRawGuard {
     fn drop(&mut self) {
-        PENDING_DIAGNOSTIC_RAW.with(|slot| slot.set(self.previous));
+        PENDING_DIAGNOSTIC_RAW.with(|slot| slot.replace(self.previous.take()));
     }
 }
 
@@ -2104,38 +2104,37 @@ pub(in crate::executor) fn without_pending_diagnostic_raw<T>(f: impl FnOnce() ->
 /// fragment's gate evaluation consumes the record (take) before any nested
 /// operator word expands, so the slot is empty again by then.
 ///
-/// The guard is private and is never returned from its closure-scoped helpers:
-/// the lifetime parameter ties the raw pointer in the thread-local slot to the
-/// borrowed source text, while the helper scope makes it impossible for safe
-/// callers to forget the guard or let it outlive that text.
-struct PendingDiagnosticWordGuard<'a> {
-    previous: Option<(*const u8, usize, bool)>,
-    _referent: std::marker::PhantomData<&'a str>,
+/// The guard is private and is never returned from its closure-scoped helpers.
+/// The thread-local record owns the cited text, so even a panic-safe scope
+/// boundary cannot leave a dangling reference behind.
+struct PendingDiagnosticWordGuard {
+    previous: Option<PendingDiagnosticWordRecord>,
 }
 
-impl<'a> PendingDiagnosticWordGuard<'a> {
+impl PendingDiagnosticWordGuard {
     /// `runtime_text` marks a word GNU expands without parse_comsub —
     /// a here-document body (redir.c:348 heredoc_expand -> expand_string)
     /// or a prompt string (parse.y:6689 expand_prompt_string) — whose
     /// `$(` spans the diagnostic cites raw (rubash#3543).
-    fn new(word: &'a str, runtime_text: bool) -> Self {
+    fn new(word: &str, runtime_text: bool) -> Self {
         let previous = PENDING_DIAGNOSTIC_WORD.with(|slot| {
-            let previous = slot.get();
+            let mut slot = slot.borrow_mut();
+            let previous = slot.clone();
             if previous.is_none() {
-                slot.set(Some((word.as_ptr(), word.len(), runtime_text)));
+                *slot = Some(PendingDiagnosticWordRecord {
+                    word: std::rc::Rc::from(word),
+                    runtime_text,
+                });
             }
             previous
         });
-        Self {
-            previous,
-            _referent: std::marker::PhantomData,
-        }
+        Self { previous }
     }
 }
 
-impl Drop for PendingDiagnosticWordGuard<'_> {
+impl Drop for PendingDiagnosticWordGuard {
     fn drop(&mut self) {
-        PENDING_DIAGNOSTIC_WORD.with(|slot| slot.set(self.previous));
+        PENDING_DIAGNOSTIC_WORD.with(|slot| slot.replace(self.previous.take()));
     }
 }
 
@@ -2148,23 +2147,53 @@ mod diagnostic_guard_tests {
 
     fn pending_word_snapshot() -> Option<(String, bool)> {
         PENDING_DIAGNOSTIC_WORD.with(|slot| {
-            slot.get().map(|(ptr, len, runtime_text)| {
-                let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-                (std::str::from_utf8(bytes).unwrap().to_owned(), runtime_text)
-            })
+            slot.borrow()
+                .as_ref()
+                .map(|record| (record.word.to_string(), record.runtime_text))
         })
     }
 
     fn pending_raw_snapshot() -> Option<(String, bool)> {
         PENDING_DIAGNOSTIC_RAW.with(|slot| {
-            slot.get().map(|(ptr, len, outer_double_quoted)| {
-                let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-                (
-                    std::str::from_utf8(bytes).unwrap().to_owned(),
-                    outer_double_quoted,
-                )
-            })
+            slot.borrow()
+                .as_ref()
+                .map(|record| (record.raw.to_string(), record.outer_double_quoted))
         })
+    }
+
+    #[test]
+    fn diagnostic_records_own_their_text_after_the_source_drops() {
+        // rubash#4211: this test intentionally uses the record's owned
+        // `Rc<str>` face. A regression to a borrowed `(ptr, len)` tuple
+        // fails to compile here rather than relying on Miri/ASan to catch
+        // a use-after-free at runtime.
+        let word_record = {
+            let source = String::from("owned ${word}");
+            with_pending_diagnostic_word(&source, false, || {
+                PENDING_DIAGNOSTIC_WORD.with(|slot| {
+                    slot.borrow()
+                        .as_ref()
+                        .map(|record| (std::rc::Rc::clone(&record.word), record.runtime_text))
+                })
+            })
+        }
+        .expect("word record installed");
+        assert_eq!(word_record.0.as_ref(), "owned ${word}");
+        assert!(!word_record.1);
+
+        let raw_record = {
+            let source = String::from("owned raw ${word}");
+            with_pending_diagnostic_raw(&source, true, || {
+                PENDING_DIAGNOSTIC_RAW.with(|slot| {
+                    slot.borrow()
+                        .as_ref()
+                        .map(|record| (std::rc::Rc::clone(&record.raw), record.outer_double_quoted))
+                })
+            })
+        }
+        .expect("raw record installed");
+        assert_eq!(raw_record.0.as_ref(), "owned raw ${word}");
+        assert!(raw_record.1);
     }
 
     #[test]
