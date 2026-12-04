@@ -3130,7 +3130,7 @@ impl Executor {
                     _ => false,
                 }
             };
-            if !fresh {
+            if !fresh && unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } > 64 {
                 if let Ok(dir) = std::fs::File::open(cwd).map(crate::fd::move_file_to_high_fd) {
                     *self.shell_state.cwd_anchor.borrow_mut() =
                         Some(crate::shell::state::CwdAnchor {
