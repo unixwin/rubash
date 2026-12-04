@@ -242,7 +242,10 @@ pub(crate) fn slurp_marker_bytes(
 
 #[cfg(windows)]
 mod imp {
-    #![allow(non_snake_case)]
+    // rubash#4206: no `#![allow(non_snake_case)]` here. Every identifier in
+    // this module is already snake_case, and the Win32 items come from
+    // `windows-sys` under their foreign names in `use` statements, which the
+    // lint does not police.
 
     use super::{winuxcmd_fifo_pipe_name, FIFO_MARKER};
     use crate::fd::{DWORD, HANDLE};
