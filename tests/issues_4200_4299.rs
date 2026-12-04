@@ -59,3 +59,6 @@ pub mod issue4307_compound_redir_exec_close;
 
 #[path = "issues_4200_4299/issue4366_tr_pipeline_quoted_set_ctlesc.rs"]
 pub mod issue4366_tr_pipeline_quoted_set_ctlesc;
+
+#[path = "issues_4200_4299/issue4284_cross_line_compound_assign_recovery.rs"]
+pub mod issue4284_cross_line_compound_assign_recovery;

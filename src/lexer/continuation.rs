@@ -333,7 +333,7 @@ pub(crate) struct UnclosedInput {
 /// word, then judge the position from what precedes it (a command
 /// boundary, a command keyword, an assignment builtin, or another
 /// assignment word).
-fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
+pub(super) fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
     if i == 0 || chars[i - 1] != '=' {
         return false;
     }
@@ -378,7 +378,10 @@ fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
         return true;
     }
     let b = chars[start - 1];
-    if matches!(b, '(' | ';' | '&' | '|' | '\n' | '{' | '}') {
+    if b == '(' {
+        return !(start >= 2 && chars[start - 2] == '(' && (start < 3 || chars[start - 3] != '$'));
+    }
+    if matches!(b, ';' | '&' | '|' | '\n' | '{' | '}') {
         return true;
     }
     if b != ' ' && b != '\t' {
@@ -389,45 +392,67 @@ fn nested_compassign_opener(chars: &[char], i: usize) -> bool {
     // assignment builtin (PST_ASSIGNOK), or another assignment word
     // (ASSIGNMENT_WORD is itself a command token position).
     let mut p = start;
-    while p > 0 && (chars[p - 1] == ' ' || chars[p - 1] == '\t') {
-        p -= 1;
-    }
-    if p == 0 {
-        return true;
-    }
-    let pb = chars[p - 1];
-    if matches!(pb, '(' | ')' | ';' | '&' | '|' | '\n' | '{' | '}') {
-        return true;
-    }
-    let mut w = p;
-    while w > 0 {
-        let c = chars[w - 1];
-        if c.is_whitespace() || matches!(c, '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}') {
-            break;
+    let mut saw_option = false;
+    loop {
+        while p > 0 && (chars[p - 1] == ' ' || chars[p - 1] == '\t') {
+            p -= 1;
         }
-        w -= 1;
-    }
-    if w == p {
+        if p == 0 {
+            return !saw_option;
+        }
+        let pb = chars[p - 1];
+        if matches!(pb, '(' | ')' | ';' | '&' | '|' | '\n' | '{' | '}') {
+            return !saw_option;
+        }
+        let mut w = p;
+        while w > 0 {
+            let c = chars[w - 1];
+            if c.is_whitespace() || matches!(c, '(' | ')' | ';' | '&' | '|' | '<' | '>' | '{' | '}')
+            {
+                break;
+            }
+            w -= 1;
+        }
+        if w == p {
+            return false;
+        }
+        let word: String = chars[w..p].iter().collect();
+        if matches!(
+            word.as_str(),
+            "declare" | "local" | "export" | "readonly" | "typeset"
+        ) {
+            return true;
+        }
+        if !saw_option
+            && matches!(
+                word.as_str(),
+                "if" | "then"
+                    | "else"
+                    | "elif"
+                    | "while"
+                    | "until"
+                    | "do"
+                    | "!"
+                    | "time"
+                    | "coproc"
+            )
+        {
+            return true;
+        }
+        if word.starts_with('-') || word.starts_with('+') {
+            saw_option = true;
+            p = w;
+            continue;
+        }
+        if word_is_assignment_shaped(&word) {
+            if !saw_option {
+                return true;
+            }
+            p = w;
+            continue;
+        }
         return false;
     }
-    let word: String = chars[w..p].iter().collect();
-    matches!(
-        word.as_str(),
-        "if" | "then"
-            | "else"
-            | "elif"
-            | "while"
-            | "until"
-            | "do"
-            | "!"
-            | "time"
-            | "coproc"
-            | "declare"
-            | "local"
-            | "export"
-            | "readonly"
-            | "typeset"
-    ) || word_is_assignment_shaped(&word)
 }
 
 /// Start of the identifier run that ends at `end` (exclusive), or None

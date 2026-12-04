@@ -277,6 +277,15 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 // behind the compound marker like the Assignment path does.
                 if let Some((lhs, rhs)) = token.raw.split_once('=') {
                     if valid_compound_assignment_lhs(lhs) {
+                        if rhs.starts_with('(') {
+                            if let Some((op, line_delta)) =
+                                find_unquoted_ctrl_op_with_line(rhs, token.extglob_gate)
+                            {
+                                return reject_compound_assignment_ctrl_op(
+                                    tokens, i, state, token, &op, line_delta,
+                                );
+                            }
+                        }
                         let word = format!(
                             "{lhs}={}{}",
                             crate::executor::types::COMPOUND_ASSIGNMENT_MARKER,
@@ -405,14 +414,11 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                         // wheat=([six]=6 [foo bar]="qux qix")).
                         if let Some((lhs, rhs)) = token.raw.split_once('=') {
                             if valid_compound_assignment_lhs(lhs) && rhs.starts_with('(') {
-                                if let Some(op) = find_unquoted_ctrl_op(rhs, token.extglob_gate) {
-                                    state.current_cmd.insert_assignment(
-                                        "__RUBASH_COMPOUND_SYNTAX_ERROR__".to_string(),
-                                        format!("unexpected token `{op}'"),
-                                    );
-                                    state.current_cmd.insert_assignment(
-                                        "__RUBASH_PARSE_SOURCE__".to_string(),
-                                        token.raw.clone(),
+                                if let Some((op, line_delta)) =
+                                    find_unquoted_ctrl_op_with_line(rhs, token.extglob_gate)
+                                {
+                                    return reject_compound_assignment_ctrl_op(
+                                        tokens, i, state, token, &op, line_delta,
                                     );
                                 } else {
                                     var_value = format!(
@@ -471,6 +477,15 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                         // split-form path below.
                         if let Some((lhs, rhs)) = raw_word.split_once('=') {
                             if valid_compound_assignment_lhs(lhs) {
+                                if rhs.starts_with('(') {
+                                    if let Some((op, line_delta)) =
+                                        find_unquoted_ctrl_op_with_line(rhs, token.extglob_gate)
+                                    {
+                                        return reject_compound_assignment_ctrl_op(
+                                            tokens, i, state, token, &op, line_delta,
+                                        );
+                                    }
+                                }
                                 word = format!(
                                     "{lhs}={}",
                                     crate::executor::types::COMPOUND_ASSIGNMENT_MARKER
@@ -1898,7 +1913,67 @@ fn ctrl_op_token_text(bytes: &[u8], i: usize, word_begin: usize) -> String {
         .to_string()
 }
 
-fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
+fn reject_compound_assignment_ctrl_op(
+    tokens: &[Token],
+    i: &mut usize,
+    state: &mut ParseState,
+    token: &Token,
+    op: &str,
+    line_delta: usize,
+) -> TokenAction {
+    let error_line = token.position + line_delta;
+    while state
+        .ast
+        .commands
+        .last()
+        .is_some_and(|command| command.line.is_some_and(|l| l >= token.position))
+    {
+        state.ast.commands.pop();
+    }
+    let source = state
+        .diagnostic_text
+        .as_deref()
+        .and_then(|text| {
+            error_line
+                .checked_sub(state.source_line_offset)
+                .and_then(|line_in_text| {
+                    super::parse_loop::source_line_by_number(text, line_in_text)
+                })
+        })
+        .or_else(|| {
+            if line_delta > 0 {
+                token.raw.lines().nth(line_delta).map(str::to_string)
+            } else {
+                parse_error_source_line(
+                    tokens,
+                    *i,
+                    state.diagnostic_text.as_deref(),
+                    state.source_line_offset,
+                )
+            }
+        })
+        .unwrap_or_else(|| token.raw.clone());
+    state.current_cmd = CommandNode::default();
+    state.current_cmd.line = Some(error_line);
+    state.current_cmd.insert_assignment(
+        "__RUBASH_COMPOUND_SYNTAX_ERROR__".to_string(),
+        format!("unexpected token `{op}'"),
+    );
+    state
+        .current_cmd
+        .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+    state
+        .ast
+        .commands
+        .push(std::mem::take(&mut state.current_cmd));
+    *i += 1;
+    while *i < tokens.len() && tokens[*i].position <= error_line {
+        *i += 1;
+    }
+    TokenAction::Continue
+}
+
+fn find_unquoted_ctrl_op_with_line(value: &str, extglob: bool) -> Option<(String, usize)> {
     let bytes = value.as_bytes();
     let mut i = 0;
     if i < bytes.len() && bytes[i] == b'(' {
@@ -2023,7 +2098,8 @@ fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
                 continue;
             }
             b'&' | b'|' | b';' | b'<' | b'>' if !in_single && !in_double => {
-                return Some(ctrl_op_token_text(bytes, i, word_begin));
+                let line_delta = bytes[..i].iter().filter(|&&b| b == b'\n').count();
+                return Some((ctrl_op_token_text(bytes, i, word_begin), line_delta));
             }
             // GNU parse.y:7104-7160 parse_compound_assignment's element
             // loop accepts only WORD and ASSIGNMENT_WORD tokens: a `('
@@ -2059,7 +2135,8 @@ fn find_unquoted_ctrl_op(value: &str, extglob: bool) -> Option<String> {
                     word_start = false;
                     continue;
                 }
-                return Some("(".to_string());
+                let line_delta = bytes[..i].iter().filter(|&&b| b == b'\n').count();
+                return Some(("(".to_string(), line_delta));
             }
             _ => {}
         }
