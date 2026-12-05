@@ -611,11 +611,13 @@ pub(in crate::executor) fn plain_variable_subscript_index(
     if crate::builtins::set::shell_option_enabled(env_vars, "nounset") {
         return None;
     }
-    let value = env_vars
-        .get(resolved)
-        .cloned()
-        .or_else(|| std::env::var(resolved).ok())
-        .unwrap_or_default();
+    let value: std::borrow::Cow<'_, str> = if let Some(value) = env_vars.get(resolved) {
+        std::borrow::Cow::Borrowed(value)
+    } else if let Ok(value) = std::env::var(resolved) {
+        std::borrow::Cow::Owned(value)
+    } else {
+        std::borrow::Cow::Borrowed("")
+    };
     // GNU expr.c:271 subexpr on the variable's value: empty reads as 0
     // (variable_value -> evaluate_variable_text's trim-empty arm).
     if value.trim().is_empty() {
@@ -1002,6 +1004,36 @@ impl Executor {
         let _ = take_arith_eval_error();
         clear_arith_eval_events();
         clear_arith_subscript_unbound();
+        // Cache-hit boundary fast path: once the slower first evaluation
+        // has admitted one of the strict parse-cache shapes, a hit over the
+        // same raw text has already proved the pre-expansion pipeline is
+        // the identity. The specialized executor re-checks the live binding
+        // class and value on every hit (readonly, array/assoc/nameref,
+        // dynamic/locale spellings, octal or expression-valued text all
+        // fall through to the full path), so the entry ticket is
+        // unobservable for a successful hit. `nounset` is the exception:
+        // an unbound bare name traps in the slow evaluator while the cache
+        // treats missing bindings as zero, so keep the complete entry for
+        // that mode. Writes still drain through the same sync boundary;
+        // read-only hits provably leave the log untouched and skip it.
+        if arithmetic_preexpansion_is_identity(expression.as_bytes())
+            && arith_write_log_is_empty()
+            && arith_locale_bind_log_is_empty()
+            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+        {
+            if let Some((Some(result), writes)) =
+                arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
+            {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                if writes {
+                    sync_arith_writes_to_shell_state(self);
+                }
+                return Some(result);
+            }
+        }
+
         // GNU execute_cmd.c:3903/3931 (execute_arith_command),
         // :3204/:3231 (arith-for) and let.def's evalexp all evaluate
         // under this_command_name = the entry label for the WHOLE
@@ -2941,6 +2973,11 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes(
     Vec<(String, String)>,
     Option<ArithmeticErrorCategory>,
 ) {
+    if let Some(result) = arith_parse_cache_exec_cached_add_imm(value, false, env_vars) {
+        let _ = take_arith_eval_error();
+        let _ = take_arith_unbound_name();
+        return (Some(result), Vec::new(), None);
+    }
     let mut cloned = seed_arith_scratch_env(value, env_vars);
     let (result, category) =
         eval_mutable_arith_result(value, &mut cloned, None, None, false, false, None);
@@ -4780,23 +4817,9 @@ fn eval_mutable_arith_result(
     // non-plain-decimal (or otherwise doubtful) binding falls back to the
     // slow parser WITHOUT evicting the entry. A miss tries admission for
     // the next evaluation and then runs slow this time.
-    if let Some(hit) = arith_parse_cache_lookup(value, no_expand) {
-        match hit {
-            ArithParseCacheKind::CmpLt { var, bound } => {
-                if let Some(result) = arith_parse_cache_exec_cmp_lt(&var, bound, env_vars) {
-                    return (Some(result), None);
-                }
-            }
-            ArithParseCacheKind::PostInc { var } => {
-                if let Some(result) = arith_parse_cache_exec_post_inc(&var, env_vars) {
-                    return (Some(result), None);
-                }
-            }
-            ArithParseCacheKind::AddAssign { dst, src } => {
-                if let Some(result) = arith_parse_cache_exec_add_assign(&dst, &src, env_vars) {
-                    return (Some(result), None);
-                }
-            }
+    if let Some((result, _writes)) = arith_parse_cache_exec_cached(value, no_expand, env_vars) {
+        if let Some(result) = result {
+            return (Some(result), None);
         }
     } else if let Some((kind, slot)) = arith_parse_cache_try_admit(value) {
         arith_parse_cache_store(slot, value.to_string(), no_expand, kind);
@@ -5541,7 +5564,7 @@ pub(crate) struct ArithCounterLoop {
 /// multi-digit form (GNU strlong reads that as octal — doubt, not fast),
 /// fitting `i64` exactly as rendered (bash_arith wraps every literal, so an
 /// overflowing bound takes a different slow value and stays slow).
-fn arith_counter_canonical_decimal(text: &str) -> Option<i64> {
+pub(crate) fn arith_counter_canonical_decimal(text: &str) -> Option<i64> {
     let trimmed = text.trim();
     if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -5640,6 +5663,7 @@ enum ArithParseCacheKind {
     CmpLt { var: String, bound: i128 },
     PostInc { var: String },
     AddAssign { dst: String, src: ArithAddAssignSrc },
+    AddImm { var: String, imm: i128 },
 }
 
 /// AddAssign right-hand side: a live variable read or an immediate literal.
@@ -5655,6 +5679,7 @@ enum ArithParseCacheSlot {
     CmpLt,
     PostInc,
     AddAssign,
+    AddImm,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -5662,6 +5687,7 @@ struct ArithParseCache {
     cmp_lt: Option<(String, bool, String, i128)>,
     post_inc: Option<(String, bool, String)>,
     add_assign: Option<(String, bool, String, ArithAddAssignSrc)>,
+    add_imm: Option<(String, bool, String, i128)>,
 }
 
 impl ArithParseCache {
@@ -5669,6 +5695,7 @@ impl ArithParseCache {
         cmp_lt: None,
         post_inc: None,
         add_assign: None,
+        add_imm: None,
     };
 }
 
@@ -5795,6 +5822,43 @@ fn arith_parse_cache_parse_add_assign(
     ))
 }
 
+/// Strict AddImm shape: exactly `name+decimal` with blanks around the
+/// operator. The same decimal-immediate and dynamic-name doubt rules as
+/// AddAssign apply; the variable is only read, never written.
+fn arith_parse_cache_parse_add_imm(
+    expression: &str,
+) -> Option<(ArithParseCacheKind, ArithParseCacheSlot)> {
+    if expression.contains("+=") || expression.contains("++") {
+        return None;
+    }
+    if expression.matches('+').count() != 1 {
+        return None;
+    }
+    let (left_raw, right_raw) = expression.split_once('+')?;
+    let var = left_raw.trim();
+    let imm_text = right_raw.trim();
+    if var.is_empty() || imm_text.is_empty() {
+        return None;
+    }
+    if !is_shell_name(var) || arith_parse_cache_is_dynamic(var) {
+        return None;
+    }
+    if !imm_text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if imm_text.len() > 1 && imm_text.starts_with('0') {
+        return None;
+    }
+    let imm: i128 = imm_text.parse().ok()?;
+    Some((
+        ArithParseCacheKind::AddImm {
+            var: var.to_string(),
+            imm: imm as i64 as i128,
+        },
+        ArithParseCacheSlot::AddImm,
+    ))
+}
+
 /// Strict shape parse over the RAW expression text (no normalization):
 /// exactly `name < decimal` (single `<`, no `<=`/`<<`/`=`/`>`/`!`),
 /// exactly `name++` (suffix only, whitespace allowed), or exactly
@@ -5832,6 +5896,9 @@ fn arith_parse_cache_parse(expression: &str) -> Option<(ArithParseCacheKind, Ari
     // and a Var|Imm src. Single `+=`, no `==`/`<=`/`!=`/other symbols, no
     // leading-zero immediates, no overflowing literals, no dynamic names.
     if let Some(parsed) = arith_parse_cache_parse_add_assign(expression) {
+        return Some(parsed);
+    }
+    if let Some(parsed) = arith_parse_cache_parse_add_imm(expression) {
         return Some(parsed);
     }
     // CmpLT: exactly one `<`, otherwise only name/digits/blanks.
@@ -5898,37 +5965,44 @@ fn arith_parse_cache_try_admit(
     if !arithmetic_preexpansion_is_identity(expression.as_bytes()) {
         return None;
     }
-    if fast_arith_ticket_shape(expression).is_none() {
-        return None;
-    }
+    fast_arith_ticket_shape(expression)?;
     if arith_parse_cache_has_forbidden_op(expression) {
         return None;
     }
     arith_parse_cache_parse(expression)
 }
 
-fn arith_parse_cache_lookup(expression: &str, no_expand: bool) -> Option<ArithParseCacheKind> {
+/// Execute a cache hit while the entry is still borrowed, avoiding the
+/// per-hit clone of every variable name that `arith_parse_cache_lookup`
+/// otherwise performs. Outer `Some` means the raw-text/flag key hit; the
+/// inner value is the specialized evaluation, with `None` representing
+/// live-state doubt (the caller must fall back to the slow parser without
+/// evicting the entry). Outer `None` means no hit.
+fn arith_parse_cache_exec_cached(
+    expression: &str,
+    no_expand: bool,
+    env_vars: &mut crate::shell::var_table::VarTable,
+) -> Option<(Option<i128>, bool)> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
         if let Some((expr, flag, var, bound)) = cache.cmp_lt.as_ref() {
             if expr == expression && *flag == no_expand {
-                return Some(ArithParseCacheKind::CmpLt {
-                    var: var.clone(),
-                    bound: *bound,
-                });
+                return Some((arith_parse_cache_exec_cmp_lt(var, *bound, env_vars), false));
             }
         }
         if let Some((expr, flag, var)) = cache.post_inc.as_ref() {
             if expr == expression && *flag == no_expand {
-                return Some(ArithParseCacheKind::PostInc { var: var.clone() });
+                return Some((arith_parse_cache_exec_post_inc(var, env_vars), true));
             }
         }
         if let Some((expr, flag, dst, src)) = cache.add_assign.as_ref() {
             if expr == expression && *flag == no_expand {
-                return Some(ArithParseCacheKind::AddAssign {
-                    dst: dst.clone(),
-                    src: src.clone(),
-                });
+                return Some((arith_parse_cache_exec_add_assign(dst, src, env_vars), true));
+            }
+        }
+        if let Some((expr, flag, var, imm)) = cache.add_imm.as_ref() {
+            if expr == expression && *flag == no_expand {
+                return Some((arith_parse_cache_exec_add_imm(var, *imm, env_vars), false));
             }
         }
         None
@@ -5952,6 +6026,9 @@ fn arith_parse_cache_store(
             }
             (ArithParseCacheSlot::AddAssign, ArithParseCacheKind::AddAssign { dst, src }) => {
                 cache.add_assign = Some((expression, no_expand, dst, src));
+            }
+            (ArithParseCacheSlot::AddImm, ArithParseCacheKind::AddImm { var, imm }) => {
+                cache.add_imm = Some((expression, no_expand, var, imm));
             }
             _ => {}
         }
@@ -5981,7 +6058,7 @@ fn arith_parse_cache_plain_load(raw: &str) -> Option<i128> {
 }
 
 fn arith_parse_cache_var_doubtful(env_vars: &crate::shell::var_table::VarTable, var: &str) -> bool {
-    if arith_parse_cache_is_dynamic(var) {
+    if arith_parse_cache_is_dynamic(var) || crate::locale::is_locale_family_name(var) {
         return true;
     }
     is_marked_var(env_vars, ARRAY_VARS, var)
@@ -6043,6 +6120,44 @@ fn arith_parse_cache_exec_post_inc(
         crate::builtins::hash::flush_command_hash_table(env_vars);
     }
     Some(current)
+}
+
+fn arith_parse_cache_exec_cached_add_imm(
+    expression: &str,
+    no_expand: bool,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i128> {
+    ARITH_PARSE_CACHE.with(|cache| {
+        let cache = cache.borrow();
+        let (expr, flag, var, imm) = cache.add_imm.as_ref()?;
+        if expr == expression && *flag == no_expand {
+            arith_parse_cache_exec_add_imm(var, *imm, env_vars)
+        } else {
+            None
+        }
+    })
+}
+
+fn arith_parse_cache_exec_add_imm(
+    var: &str,
+    imm: i128,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i128> {
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || env_vars.attr_of(var).declared_unset
+        || arith_parse_cache_is_unbound(env_vars, var)
+    {
+        return None;
+    }
+    let raw: std::borrow::Cow<'_, str> = if let Some(value) = env_vars.get(var) {
+        std::borrow::Cow::Borrowed(value)
+    } else if let Ok(value) = std::env::var(var) {
+        std::borrow::Cow::Owned(value)
+    } else {
+        return None;
+    };
+    let current = arith_parse_cache_plain_load(&raw)?;
+    Some(current.wrapping_add(imm) as i64 as i128)
 }
 
 /// Whether a cached-shape variable is currently unbound (no shell entry and
@@ -6126,6 +6241,8 @@ mod arith_parse_cache_tests {
         assert!(arith_parse_cache_try_admit("x+=i").is_some());
         assert!(arith_parse_cache_try_admit("x+=1").is_some());
         assert!(arith_parse_cache_try_admit("x += i").is_some());
+        assert!(arith_parse_cache_try_admit("i+1").is_some());
+        assert!(arith_parse_cache_try_admit("i + 1").is_some());
         // Everything else is doubt -> slow path, no store.
         for expression in [
             "i<=n",
@@ -6141,6 +6258,12 @@ mod arith_parse_cache_tests {
             "x+=010",
             "x+=1+2",
             "x+=i*2",
+            "i+01",
+            "i+010",
+            "i+1+2",
+            "i++ +1",
+            "RANDOM+1",
+            "i+170141183460469231731687303715884105728",
             "x+=--1",
             "x+=-1",
             "i--",
@@ -6181,6 +6304,9 @@ mod arith_parse_cache_tests {
             executor.set_env("i", "5");
         }
         assert_eq!(executor.get_env("i"), Some("5"));
+        for _ in 0..3 {
+            assert_eq!(executor.eval_arithmetic_command_value("i+1"), Some(6));
+        }
         // Octal-valued loads and expression-valued loads fall back to slow
         // without changing the outcome.
         executor.set_env("i", "010");

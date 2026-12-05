@@ -49,13 +49,29 @@ fn run(tag: &str, script: &str) -> (String, String) {
 
 /// The issue seed: bare `wait` after killing both jobs keeps exactly
 /// the $! job's entry (GNU: `done` then count 1; rubash deleted both).
+/// A bounded readiness loop gates the bare wait on both killed pids no
+/// longer being signalable. That is the settled state, verifiably:
+/// `kill -0` succeeds for a live child and fails once the shell has
+/// reaped it (probed on GNU 5.3.20 and the fixed binary), and the loop
+/// observed 0 iterations in 50/50 runs on both shells. Without the gate
+/// the immediate-kill seed races 46/50 one vs 4/50 zero on GNU itself —
+/// a job still RUNNING at the wait's scan is reaped live and marked
+/// notified (wait_for_single_pid, jobs.c:2776-2779), so the force pass
+/// cannot exempt $! (jobs.c:5192-5201). A gate timeout is an explicit
+/// failure (`ready=0`), never a delay that falls through into the wait.
 #[test]
 fn bare_wait_keeps_last_async_job_entry() {
     let (stdout, _) = run(
         "seed",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; echo done; jobs | wc -l\n",
+        "sleep 30 >/dev/null 2>&1 & p1=$!; sleep 30 >/dev/null 2>&1 & p2=$!; kill %1 %2\n\
+         n=0; ready=1\n\
+         while kill -0 $p1 2>/dev/null || kill -0 $p2 2>/dev/null; do\n\
+         \x20 n=$((n+1)); if [ $n -ge 200 ]; then ready=0; break; fi\n\
+         done\n\
+         [ $ready -eq 1 ] && wait 2>/dev/null\n\
+         echo \"ready=$ready\"; echo done; jobs | wc -l\n",
     );
-    assert_eq!(stdout, "done\n1\n");
+    assert_eq!(stdout, "ready=1\ndone\n1\n");
 }
 
 /// The survivor is job %2 — the most recently started async job — and
