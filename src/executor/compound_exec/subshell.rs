@@ -639,7 +639,7 @@ impl Executor {
         let mut captured_pipe_writer = false;
         if matches!(stdio[1], BackgroundStdio::Inherit) {
             if let Some(write) = crate::executor::shell_options::background_capture_write_end() {
-                stdio[1] = BackgroundStdio::File(write);
+                stdio[1] = BackgroundStdio::File(write.into());
                 // Registration is conservative: a later fd-1 redirect may drop
                 // the pipe for THIS child, but reaping it then only drains an
                 // empty pipe — never another child's bytes (the drain fires when
@@ -681,7 +681,7 @@ impl Executor {
                     }
                     match self.materialize_async_stdin_body(command, index) {
                         Some((file, _path)) => {
-                            let value = BackgroundStdio::File(file);
+                            let value = BackgroundStdio::File(file.into());
                             stdio[fd as usize] = value.clone();
                             slot_writes[fd as usize].push((index, value, None, true));
                             consumed[index] = true;
@@ -863,7 +863,7 @@ impl Executor {
                         match open_redirect_append(
                             &self.session_path(self.redirect_target_filesystem_path(&target)),
                         ) {
-                            Ok(file) => BackgroundStdio::File(file),
+                            Ok(file) => BackgroundStdio::File(file.into()),
                             Err(_) => continue,
                         }
                     }
@@ -898,7 +898,7 @@ impl Executor {
                             .open(&path)
                     };
                     match opened {
-                        Ok(file) => BackgroundStdio::File(file),
+                        Ok(file) => BackgroundStdio::File(file.into()),
                         Err(_) => continue,
                     }
                 }
@@ -937,6 +937,7 @@ impl Executor {
                                 &target,
                                 &self.shell_state.env_vars,
                             )))
+                            .map(crate::fd::RedirectFile::from)
                         } else {
                             self.create_redirect_output_for(Some(redirect), &target, false)
                         };
@@ -988,7 +989,7 @@ impl Executor {
         let dup_file = |handle: crate::fd::HANDLE| -> Option<BackgroundStdio> {
             crate::fd::duplicate_handle(handle)
                 .ok()
-                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_file(dup)))
+                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)))
         };
         match self.fd_table.write_endpoint(fd) {
             Some(FdWriteEndpoint::File(file_fd)) => dup_file(file_fd.handle),
@@ -1101,7 +1102,7 @@ impl Executor {
                     // scope ends.
                     self.shell_state.env_vars.remove(FUNCTION_STDIN);
                     self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
-                    return BackgroundStdio::File(file);
+                    return BackgroundStdio::File(file.into());
                 }
                 None => return BackgroundStdio::Null,
             }
@@ -1110,7 +1111,7 @@ impl Executor {
             Some(FdReadEndpoint::File(file))
             | Some(FdReadEndpoint::CoprocStdout { fd: file, .. }) => {
                 match crate::fd::duplicate_handle_inheritable(file.handle) {
-                    Ok(dup) => BackgroundStdio::File(crate::fd::handle_to_file(dup)),
+                    Ok(dup) => BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)),
                     Err(_) => BackgroundStdio::Null,
                 }
             }
@@ -1121,7 +1122,7 @@ impl Executor {
                     .map(|(data, offset)| data[offset.min(data.len())..].to_vec())
                     .unwrap_or_default();
                 match self.materialize_virtual_stdin_fd0(&bytes) {
-                    Some(file) => BackgroundStdio::File(file),
+                    Some(file) => BackgroundStdio::File(file.into()),
                     None => BackgroundStdio::Null,
                 }
             }

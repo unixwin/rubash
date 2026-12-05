@@ -1356,7 +1356,7 @@ impl Executor {
                 }
                 match self.open_net_redirect(&expanded_target) {
                     Ok(file) => {
-                        let file = FileFd::from_file(file, expanded_target.clone().into());
+                        let file = FileFd::from_redirect_file(file, expanded_target.clone().into());
                         // rubash#3728: snapshot fd 0 with a kernel dup
                         // (saved_entry), not a bare Rc clone — the bind
                         // below retires the displaced descriptor

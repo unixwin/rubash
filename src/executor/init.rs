@@ -2150,11 +2150,16 @@ impl Executor {
                 adopted.unwrap_or(stamped)
             };
             let read_rc = read_h.map(|handle| {
+                let handle = restore_handle(handle);
                 Rc::new(FileFd {
-                    handle: restore_handle(handle),
+                    handle,
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path: path.clone(),
+                    // rubash#4211: a delivered /dev/tcp|udp endpoint
+                    // restores as a SOCKET — mark it so close/dup take
+                    // the Winsock primitives.
+                    is_socket: crate::fd::is_socket_handle(handle),
                 })
             });
             let write_rc = match write_h {
@@ -2162,12 +2167,16 @@ impl Executor {
                     // Same stamped value: parent's read/write endpoints
                     // shared one open file description — keep it shared.
                     Some(rc) if read_h == Some(handle) => Some(rc.clone()),
-                    _ => Some(Rc::new(FileFd {
-                        handle: restore_handle(handle),
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: path.clone(),
-                    })),
+                    _ => {
+                        let handle = restore_handle(handle);
+                        Some(Rc::new(FileFd {
+                            handle,
+                            closed: std::cell::Cell::new(false),
+                            adopted: false,
+                            path: path.clone(),
+                            is_socket: crate::fd::is_socket_handle(handle),
+                        }))
+                    }
                 },
                 None => None,
             };
