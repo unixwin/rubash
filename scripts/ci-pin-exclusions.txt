@@ -145,7 +145,6 @@ issues_0600_0999::issue637_eval_discard PRODUCT: #637 CLOSED; 5 tests fail; eval
 issues_0600_0999::issue705_error_branding PRODUCT: #705 CLOSED; 9 tests fail; error branding; last touch test-hygiene ac6b176f; product divergence
 issues_0600_0999::issue705_nounset_errexit_status PRODUCT: #705 CLOSED; 1 test fails; nounset errexit status; fix c4ca8eb6 (#778) landed; stale pin vs regression
 issues_0600_0999::issue723_streaming_tail_multi_prefix TIMING: #723 CLOSED; 1 test fails; `seq 100000 | while read` did not terminate within 20s (unbounded-producer hang); fix 98dea1dd landed; serial re-run (parallel-load timing)
-issues_0600_0999::issue773_fd_table_capacity_regressions ENV: #773 CLOSED; 1 test fails; runner fd limit 65536, expects unlimited; last touch f5b34c13; environment (runner ulimit)
 issues_0600_0999::issue804_restricted_redirect_command_regressions PRODUCT: #804 CLOSED; 1 test fails; restricted redirect diagnostic printed twice; last touch test-hygiene ac6b176f; product divergence
 issues_0600_0999::issue826_compound_redirect_diag_route_regressions PRODUCT: #826 CLOSED; 9 tests fail; compound redirect diag route; fix 5daa47c4 landed; stale pin vs regression
 issues_0600_0999::issue860_assoc_empty_key_regressions PRODUCT: #860 CLOSED; 11 tests fail; assoc empty key; last touch test correction 66efaa47; product divergence
