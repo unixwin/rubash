@@ -1457,7 +1457,7 @@ impl Executor {
                 // before translating; a literal that names no signal keeps
                 // the historical empty-output behavior.
                 let expanded = self.expand_word(word);
-                if let Some(signal) = crate::builtins::kill::translate_signal_for_platform(
+                if let Some(signal) = crate::signals::translate_signal_for_platform(
                     self.shell_state.platform,
                     &expanded,
                 ) {
@@ -2094,7 +2094,7 @@ impl Executor {
         // and its teardown re-queues it again, so the signal reaches
         // the top shell whatever the nesting depth.
         if let Some(sig) = subshell.comsub_termsig_pending.get() {
-            crate::builtins::kill::requeue_pending_signals(vec![sig]);
+            crate::signals::requeue_pending_signals(vec![sig]);
         }
         let mut output = subshell.stdout_capture.take().unwrap_or_default();
         output.extend_from_slice(&captured);
@@ -2403,8 +2403,8 @@ impl Executor {
             // WP-8: nor a pending syntax-unit identity — a child's
             // units are its own text, never the parent's file.
             debug_syntax_unit_file: None,
-            line_env_os_value: std::cell::RefCell::new(None),
-            file_env_os_value: std::cell::RefCell::new(None),
+            line_session_env_value: std::cell::RefCell::new(None),
+            file_session_env_value: std::cell::RefCell::new(None),
             pre_stamped_line: std::cell::Cell::new(false),
             expansion_probe_active: std::rc::Rc::new(std::cell::Cell::new(false)),
             return_trap_running: false,
@@ -2456,6 +2456,8 @@ impl Executor {
             pipeline_stage_pre_traced: std::cell::Cell::new(false),
             pipeline_stage_restricted_refused: std::cell::Cell::new(false),
             pipeline_stage_bad_substitution_discarded: std::cell::Cell::new(false),
+            pipeline_stage_word_memo: std::cell::RefCell::new(None),
+            pipeline_stage_added_errexit_suppression: std::cell::Cell::new(false),
             last_heredoc_warning_source: RefCell::new(None),
             heredoc_admission_declined_source: RefCell::new(None),
             comsub_leading_newlines: Cell::new(0),
@@ -2554,30 +2556,23 @@ impl Executor {
             #[cfg(windows)]
             elevation_handler: None,
             external_command_backend: self.external_command_backend,
-            // GNU subst.c:7143 command_substitute forks: the child's process
-            // environment is the parent's CURRENT exported env at fork time,
-            // and nothing the child does (or its exit) can alter the parent's
-            // environment — a variable the parent unset stays unset
-            // (variables.c unbind_variable is permanent for the session).
-            // The Drop restore models "the child leaves the parent's process
-            // env untouched", so its restore point must be the fork-time env,
-            // NOT the parent's startup snapshot: propagating the startup
-            // snapshot here made every comsub subshell's drop resurrect
-            // startup values the parent had unset (rubash#182 —
-            // `unset LANG; Y="$(dirname "D:/x")"` revived LANG, read back
-            // through the bare-$NAME std::env::var fallback in
-            // embedded_parameters.rs).
-            process_env_snapshot: crate::executor::local_helpers::with_process_state_lock(|| {
-                crate::executor::env_helpers::process_env_pairs()
-                    .into_iter()
-                    .collect()
-            }),
             saved_thread_locale,
-            // G-03: a fork copy starts a fresh journal. (When the body runs
-            // under a parent's execute_ast the journal stack attributes its
-            // writes to the parent's journal, and this one stays empty —
-            // the parent restores them at its own Drop.)
-            env_write_journal: std::rc::Rc::new(std::cell::RefCell::new(HashMap::new())),
+            // rubash#4205: the fork copy shares its parent's session
+            // environment handle — exactly the sharing it had when the
+            // view was the one process block (its body's mirror writes
+            // landed there, attributed to the parent's G-03 journal, and
+            // its readers saw the parent's writes). GNU subst.c:7143
+            // command_substitute's child starts from the parent's
+            // CURRENT environment at fork time, so a variable the parent
+            // unset stays unset in it (rubash#182 — `unset LANG;
+            // Y="$(dirname "D:/x")"` must not revive LANG through the
+            // bare-$NAME fallback): the shared view carries the parent's
+            // removal records, and nothing is restored at the copy's
+            // Drop because nothing outside the session was written.
+            session_env: self.session_env.clone(),
+            // The fork copy's spawns never projected the lineage's
+            // `__RUBASH_*` writes (its own G-03 journal stayed empty).
+            session_env_owner: false,
             history_provider: self.history_provider.clone(),
             // The stamp ledger rides the same Rc the provider does (see
             // the field docs): a fork copy must not fork the stamps off
@@ -2730,7 +2725,7 @@ impl Executor {
         // parent's next boundary poll adjudicates it (see the typed
         // site for the full note).
         if let Some(sig) = subshell.comsub_termsig_pending.get() {
-            crate::builtins::kill::requeue_pending_signals(vec![sig]);
+            crate::signals::requeue_pending_signals(vec![sig]);
         }
         if subshell.parse_error_occurred {
             self.latch_command_substitution_parse_error();

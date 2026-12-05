@@ -37,7 +37,7 @@ fn diag_prolog() -> Prolog {
     // prefix::fallback_error_name's presence-based $0 step), while
     // shell_basename keeps the shared basename derivation (the
     // verbatim carrier printed a renamed shell's full path).
-    let get = |key: &str| std::env::var(key).ok();
+    let get = crate::builtins::prefix::session_carrier;
     // rubash#3048: the FRAME file carrier (BASH_SOURCE[0], mirrored to
     // the process env by the executor's per-command stamp) first, the
     // top-level SCRIPT_NAME only as the fallback.
@@ -47,11 +47,11 @@ fn diag_prolog() -> Prolog {
         None => crate::builtins::prefix::fallback_error_name(&get),
     };
     Prolog {
-        interactive: std::env::var("__RUBASH_INTERACTIVE").is_ok(),
+        interactive: get("__RUBASH_INTERACTIVE").is_some(),
         shell_basename: crate::builtins::prefix::shell_basename(&get),
         error_name,
         script_file,
-        line: std::env::var("__RUBASH_CURRENT_LINE").ok(),
+        line: get("__RUBASH_CURRENT_LINE"),
     }
 }
 

@@ -2068,7 +2068,7 @@ impl Executor {
             self.shell_state.env_vars.attr_of("LC_ALL").array,
             self.shell_state.env_vars.attr_of("LC_ALL").assoc,
         );
-        crate::executor::sync_shell_assignment_process_env(
+        crate::executor::sync_shell_assignment_session_env(
             &self.shell_state.env_vars,
             &shape.var,
             &new_value,
@@ -2263,7 +2263,7 @@ impl Executor {
                     executor.shell_state.env_vars.attr_of("LC_ALL").array,
                     executor.shell_state.env_vars.attr_of("LC_ALL").assoc,
                 );
-                crate::executor::sync_shell_assignment_process_env(
+                crate::executor::sync_shell_assignment_session_env(
                     &executor.shell_state.env_vars,
                     &var,
                     &new_value,

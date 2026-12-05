@@ -1683,7 +1683,7 @@ impl Executor {
     ///   no metacharacters).
     /// The resolution chain mirrors the walker's unquoted `$name` arm
     /// (`dynamic_parameter_value` -> `shell_variable_value` ->
-    /// `exact_case_env_var`), minus the identity `shell_safe_value` clone
+    /// `session_env_var_exact`), minus the identity `shell_safe_value` clone
     /// (provably a no-op on the admitted `[0-9-]` bytes — see below).
     /// Construction mirrors `try_expand_literal_words_command`
     /// field-for-field. A false negative only costs speed, never semantics.
@@ -1769,7 +1769,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))?;
+            .or_else(|| self.session_env_var_exact(name))?;
         // No `shell_safe_value` call: it is currently the identity clone
         // (`parse_helpers.rs` — Windows path conversion happens at
         // filesystem/process boundaries, never here), and the canonical
@@ -2172,6 +2172,7 @@ impl Executor {
                 })
             })
             .collect::<Vec<_>>();
+        self.pipeline_stage_word_memo.replace(None);
         drop(_declare_assoc_guard);
         // GNU subst.c:9955-9956 + 4288-4296: a bad array subscript in a
         // length expansion (${#arr[bad]}) returns &expand_wdesc_error, which
@@ -2304,7 +2305,7 @@ impl Executor {
     /// the call site. Mirrors the walker's `$name` arm
     /// (embedded_mutations.rs `Some(first) if is_shell_name_start(first)`):
     /// the same dynamic_parameter_value -> shell_variable_value ->
-    /// exact_case_env_var fetch chain, the same shell_safe_value, the same
+    /// session_env_var_exact fetch chain, the same shell_safe_value, the same
     /// walker-tail marker restores, and the same strip_ifs_protection_markers
     /// the general tail applies to a non-split word. An unresolved name
     /// pushes nothing in the walker arm, so the word is the empty string.
@@ -2360,7 +2361,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name));
+            .or_else(|| self.session_env_var_exact(name));
         let Some(value) = value else {
             return Some(vec![String::new()]);
         };
@@ -2555,6 +2556,20 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
+        let memo_key = (
+            index,
+            word.to_string(),
+            raw.map(std::string::ToString::to_string),
+        );
+        if let Some(cached) = self
+            .pipeline_stage_word_memo
+            .borrow()
+            .as_ref()
+            .and_then(|map| map.get(&memo_key).cloned())
+        {
+            return cached;
+        }
+        let saved_memo = self.pipeline_stage_word_memo.take();
         let saved_frame = self
             .comsub_site_frame
             .replace(Some(crate::executor::ComsubSiteFrame {
@@ -2564,6 +2579,10 @@ impl Executor {
             }));
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
+        if let Some(mut map) = saved_memo {
+            map.insert(memo_key, expanded.clone());
+            self.pipeline_stage_word_memo.replace(Some(map));
+        }
         expanded
     }
 
@@ -6563,7 +6582,7 @@ fn quoted_pure_reference_expands_empty(content: &str, executor: &Executor) -> bo
     executor
         .dynamic_parameter_value(name)
         .or_else(|| executor.shell_variable_value(name))
-        .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+        .or_else(|| executor.session_env_var_exact(name))
         .is_none_or(|value| value.is_empty())
 }
 

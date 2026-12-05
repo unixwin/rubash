@@ -1216,7 +1216,11 @@ impl Executor {
 
         if let Some(message) = cmd.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__") {
             let message = bash_style_unexpected_token_message(message);
-            eprintln!("{}syntax error near {message}", self.parser_error_prefix());
+            let prefix = match cmd.line {
+                Some(line) => self.parser_error_prefix_for_line(line),
+                None => self.parser_error_prefix(),
+            };
+            eprintln!("{prefix}syntax error near {message}");
             self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
             // GNU error.c:324-327: parser_error under live errexit prints
             // only the first line and exit_shell(2)s (rubash#306).
@@ -1226,14 +1230,14 @@ impl Executor {
             }
             if self.offending_line_echo_enabled() {
                 if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                    eprintln!(
-                        "{}`{}'",
-                        self.parser_error_prefix(),
-                        parse_error_source_display(source)
-                    );
+                    eprintln!("{prefix}`{}'", parse_error_source_display(source));
                 }
             }
             self.exit_code = 1;
+            if self.posix_mode_enabled() && !self.invocation_interactive() {
+                self.mark_parse_error();
+                return Err(ExecuteError::ExitCode(1));
+            }
             return Ok(true);
         }
 
@@ -2202,7 +2206,10 @@ impl Executor {
     /// True when the command carrying a failing heredoc would dispatch to
     /// a builtin or function (main-shell redirects, execute_cmd.c:5606)
     /// rather than a forked external child (execute_cmd.c:5884+).
-    fn heredoc_error_command_runs_in_main_shell(&mut self, cmd: &CommandNode) -> bool {
+    pub(in crate::executor) fn heredoc_error_command_runs_in_main_shell(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> bool {
         // rubash#3429: a compound command's redirections run in the main
         // shell (GNU execute_cmd.c:854 compound prologue,
         // RX_ACTIVE|RX_UNDOABLE — cm_arith/cm_cond/cm_case/cm_while/

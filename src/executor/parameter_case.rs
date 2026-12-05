@@ -66,8 +66,8 @@ pub(in crate::executor) fn prompt_hostname(
         .get("HOSTNAME")
         .or_else(|| env_vars.get("COMPUTERNAME"))
         .cloned()
-        .or_else(|| env::var("HOSTNAME").ok())
-        .or_else(|| env::var("COMPUTERNAME").ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var("HOSTNAME"))
+        .or_else(|| crate::executor::session_env::active_session_env_var("COMPUTERNAME"))
         .unwrap_or_default();
     if full {
         hostname
