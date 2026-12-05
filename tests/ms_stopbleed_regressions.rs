@@ -23,6 +23,12 @@
 //!    imported by every later Executor in the process, flipping its
 //!    invocation classification (the six cross-test lib failures).
 //!
+//! rubash#4205 retired the process-env mirror behind classes 2 and 3:
+//! a session's carriers now live in its own environment view and never
+//! touch the process block, so the "rolled back at Drop" assertions
+//! below hold by construction (and class 2 additionally pins that the
+//! write never reaches the process env while the session lives).
+//!
 //! Everything lives in a single #[test] on purpose: each scenario
 //! mutates process-global state by design, and cargo runs a binary's
 //! tests on parallel threads of one process.
@@ -88,6 +94,13 @@ fn stopbleed_repairs_relative_paths_child_env_and_marker_leak() {
     let mut b = Executor::new();
     run(&mut b, &format!("cd {}", shell_path(&sess)));
     run(&mut b, "__RUBASH_MSREGR_PROBE=probe-b");
+    // rubash#4205: the carrier lives in the session's own environment
+    // view (which the child-env composition projects below) — never in
+    // the shared process block, where a sibling session would see it.
+    assert!(
+        std::env::var("__RUBASH_MSREGR_PROBE").is_err(),
+        "a session's carrier assignment must never reach the process env"
+    );
     run(&mut b, "MSREGR_PLAIN_UNEXPORTED=nope");
     run(&mut b, "/usr/bin/env > msregr_env.txt");
     let dump = std::fs::read_to_string(sess.join("msregr_env.txt"))

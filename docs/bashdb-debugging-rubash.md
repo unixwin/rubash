@@ -205,7 +205,7 @@ fixture host, and use the forwarded Rust test arguments for a smaller slice.
 The requirement policy has an independent regression target:
 
 ```sh
-cargo test --test issue615_bashdb_fixture_gate --locked -- --nocapture
+cargo test --test issues_0600_0999 --locked issue615_bashdb_fixture_gate -- --nocapture
 ```
 
 The focused regression suite for this workflow is:

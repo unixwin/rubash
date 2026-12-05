@@ -32,7 +32,7 @@
 //! CI wiring of this differential (a dedicated job vs a periodic eco
 //! chain) is #3033's decision, deliberately not made here; this pin runs
 //! wherever the full integration-test set runs:
-//!   cargo test --test issue2906_mvdan_sh_execution_differential
+//!   cargo test --test issues_2800_2999 issue2906_mvdan_sh_execution_differential
 //!
 //! Ledger regeneration: re-run the GNU half and the rubash half of the
 //! eco chain (ecosuite `scripts/run-mvdan-sh-chain.py` isolation) and

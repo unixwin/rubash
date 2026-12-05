@@ -968,7 +968,7 @@ impl Executor {
         // bodies, captured-output flushes and teardown writes all run
         // on this thread while members die on EPIPE individually.
         #[cfg(unix)]
-        let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+        let _sigpipe_block = crate::signals::sigpipe_block_guard();
         // Expand aliases in pipeline stages before running them, like Bash
         // does during parsing. Without this, `alias pipehi='echo pipehi';
         // pipehi | cat` fails with "pipeline command could not execute".
@@ -6026,9 +6026,9 @@ impl Executor {
                 && !forwarded
                 && super::external_inner::fg_forward_drain(&sigint_guard)
             {
-                let _ = crate::builtins::kill::send_signal_to_process_group(
+                let _ = crate::signals::send_signal_to_process_group(
                     job_pgrp as i32,
-                    crate::builtins::kill::SIGINT_NUMBER,
+                    crate::signals::SIGINT_NUMBER,
                 );
                 forwarded = true;
             }
@@ -6593,10 +6593,10 @@ impl Executor {
                 // deadlock the child.
                 match job_pgrp {
                     None => unsafe {
-                        process.pre_exec(crate::builtins::kill::child_pre_exec_reset_grouped);
+                        process.pre_exec(crate::signals::child_pre_exec_reset_grouped);
                     },
                     Some(leader) => unsafe {
-                        process.pre_exec(crate::builtins::kill::child_pre_exec_reset_join_group(
+                        process.pre_exec(crate::signals::child_pre_exec_reset_join_group(
                             leader as i32,
                         ));
                     },
@@ -6641,11 +6641,11 @@ impl Executor {
                     if job_control {
                         match job_pgrp {
                             None => {
-                                crate::builtins::kill::group_spawned_child(child.id());
+                                crate::signals::group_spawned_child(child.id());
                                 job_pgrp = Some(child.id());
                             }
                             Some(leader) => {
-                                crate::builtins::kill::group_spawned_child_into(child.id(), leader);
+                                crate::signals::group_spawned_child_into(child.id(), leader);
                             }
                         }
                     }
@@ -6736,7 +6736,7 @@ impl Executor {
         // inert in every non-wrapper process, and its span is
         // exactly this wait: it drops when the function returns,
         // after every member has been reaped.
-        let _wrapper_relay_guard = crate::builtins::kill::WrapperRelayTargetGuard::publish(
+        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(
             processes
                 .iter()
                 .rev()
@@ -7286,7 +7286,7 @@ impl Executor {
         // with EPIPE and the stage machinery reports 141 for the member
         // while the shell survives.
         #[cfg(unix)]
-        let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+        let _sigpipe_block = crate::signals::sigpipe_block_guard();
         // rubash#1551: a pipeline element is a forked child (see the
         // RANDOM bracket below) — its hash-table writes stay inside it.
         let _hashed_fork =

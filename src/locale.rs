@@ -228,12 +228,14 @@ fn locale_numeric_name_from_vars(env_vars: &std::collections::HashMap<String, St
 /// Read one locale variable through this thread's effective locale layers:
 /// first a builtin dispatch guard's complete variable-table overlay, then the
 /// table installed by [`sync_process_locale`] on this thread, and only when no
-/// synchronized table exists the inherited process environment. Inside either
-/// table a missing slot means the variable is unset in that shell; it never
-/// falls through to a stale lower-layer value.
+/// synchronized table exists the running session's environment view (its
+/// recorded locale assignments over the inherited process block —
+/// rubash#4205: no longer a process-env mirror another session could
+/// overwrite). Inside either table a missing slot means the variable is unset
+/// in that shell; it never falls through to a stale lower-layer value.
 fn read_effective_locale_var(name: &str) -> String {
     let Some(index) = locale_var_index(name) else {
-        return std::env::var(name).unwrap_or_default();
+        return crate::executor::session_env::active_session_env_var(name).unwrap_or_default();
     };
     if let Some(slot) = SHELL_LOCALE_TABLE_OVERRIDE
         .try_with(|cell| {
@@ -257,7 +259,7 @@ fn read_effective_locale_var(name: &str) -> String {
     {
         return slot.unwrap_or_default();
     }
-    std::env::var(name).unwrap_or_default()
+    crate::executor::session_env::active_session_env_var(name).unwrap_or_default()
 }
 
 /// The LC_NUMERIC category name a running builtin should observe: the
@@ -1055,6 +1057,14 @@ fn errno_location() -> *mut libc::c_int {
 /// first failing bind of each name, as in GNU.
 #[cfg(unix)]
 fn attempt_setlocale(category: libc::c_int, name: &str) -> Result<(), Option<String>> {
+    // rubash#4205: an empty name makes the C library read environ — fed
+    // from the session view whenever that view differs from environ for
+    // the locale family (see attempt_setlocale_from_session_view).
+    if name.is_empty()
+        && crate::executor::session_env::active_session_env_shadows(&LOCALE_VAR_NAMES)
+    {
+        return attempt_setlocale_from_session_view(category);
+    }
     let Ok(c_name) = std::ffi::CString::new(name) else {
         return Err(None);
     };
@@ -1073,6 +1083,59 @@ fn attempt_setlocale(category: libc::c_int, name: &str) -> Result<(), Option<Str
         }
     }
 }
+/// rubash#4205: setlocale's empty name ("") is resolved by the C library
+/// from environ — LC_ALL, then the category's own LC_* variable, then
+/// LANG, else "C" (empty values count as unset). GNU bash answers those
+/// getenv() calls from its own variables (lib/sh/getenv.c:40-67), so a
+/// script's locale assignments steer the resolution without the shell
+/// ever editing environ. Rubash's locale-family assignments used to be
+/// mirrored into environ for exactly this; they now live only in the
+/// session's environment view, so the resolution reads the view, in the
+/// C library's order. The composite (LC_ALL) applies LC_ALL-or-LANG to
+/// every category first, then each category variable the view sets.
+/// Only reached when the view differs from environ for the family
+/// (`active_session_env_shadows`); otherwise "" goes to the library
+/// untouched, as before.
+#[cfg(unix)]
+fn attempt_setlocale_from_session_view(category: libc::c_int) -> Result<(), Option<String>> {
+    let view = |name: &str| {
+        crate::executor::session_env::active_session_env_var(name).filter(|value| !value.is_empty())
+    };
+    let lc_all = view("LC_ALL");
+    let base = lc_all
+        .clone()
+        .or_else(|| view("LANG"))
+        .unwrap_or_else(|| "C".to_string());
+    if category != libc::LC_ALL {
+        let Some(category_name) = LOCALE_VAR_NAMES
+            .iter()
+            .copied()
+            .find(|name| *name != "LC_ALL" && category_constant(name) == Some(category))
+        else {
+            return Err(None);
+        };
+        let resolved = lc_all.or_else(|| view(category_name)).unwrap_or(base);
+        return attempt_setlocale(category, &resolved);
+    }
+    attempt_setlocale(libc::LC_ALL, &base)?;
+    if lc_all.is_none() {
+        for category_name in [
+            "LC_CTYPE",
+            "LC_COLLATE",
+            "LC_MESSAGES",
+            "LC_NUMERIC",
+            "LC_TIME",
+        ] {
+            if let (Some(value), Some(constant)) =
+                (view(category_name), category_constant(category_name))
+            {
+                attempt_setlocale(constant, &value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// locale.c reset_locale_vars: composite re-apply when LC_ALL is
 /// empty — setlocale(LC_ALL, lang) then each category from its
 /// precedence value. Never warns (the function has no diagnostic).
@@ -1192,12 +1255,12 @@ pub fn sync_process_locale(env_vars: &std::collections::HashMap<String, String>)
 }
 
 /// Keep an already synchronized thread table current when the executor's
-/// assignment funnel commits one locale-family write or unset. The process-env
-/// mirror still exists for other transport reasons; this hook only prevents a
-/// later plain assignment (for example `export LC_ALL=C` followed by
-/// `LC_ALL=en_US.UTF-8`) from being hidden by the snapshot taken at export
-/// time. Without a synchronized table there is nothing to update: readers use
-/// the process-environment fallback exactly as before.
+/// assignment funnel commits one locale-family write or unset. The funnel
+/// also records the write in the session's environment view (rubash#4205);
+/// this hook only prevents a later plain assignment (for example `export
+/// LC_ALL=C` followed by `LC_ALL=en_US.UTF-8`) from being hidden by the
+/// snapshot taken at export time. Without a synchronized table there is
+/// nothing to update: readers use the session-view fallback.
 pub(crate) fn update_synced_thread_locale_var(name: &str, value: Option<&str>) {
     let Some(index) = locale_var_index(name) else {
         return;

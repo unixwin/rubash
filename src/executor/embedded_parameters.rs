@@ -1942,7 +1942,7 @@ impl Executor {
                     }
                     if let Some(value) = self.dynamic_parameter_value(&name).or_else(|| {
                         self.shell_variable_value(&name)
-                            .or_else(|| crate::executor::env_helpers::exact_case_env_var(&name))
+                            .or_else(|| self.session_env_var_exact(&name))
                     }) {
                         let value = shell_safe_value(&value);
                         if heredoc {

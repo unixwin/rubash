@@ -47,7 +47,7 @@ pub fn execute(args: &[String]) -> io::Result<ShiftAction> {
         // The name cells derive from the single argv[0] carrier
         // chain (builtins::prefix, rubash#2791), as in exit's
         // standalone entry.
-        let get = |key: &str| std::env::var(key).ok();
+        let get = crate::builtins::prefix::session_carrier;
         Prolog {
             interactive: false,
             shell_basename: crate::builtins::prefix::shell_basename(&get),
@@ -55,7 +55,7 @@ pub fn execute(args: &[String]) -> io::Result<ShiftAction> {
             // rubash#3048: the FRAME file carrier (BASH_SOURCE[0])
             // first, the top-level SCRIPT_NAME only as the fallback.
             script_file: crate::builtins::prefix::error_file_name(&get),
-            line: std::env::var("__RUBASH_CURRENT_LINE").ok(),
+            line: get("__RUBASH_CURRENT_LINE"),
         }
     });
     Ok(action)

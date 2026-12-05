@@ -19,8 +19,12 @@
 //! Windows edge case carried over from the POC: a drained anonymous pipe
 //! whose write end is closed reports ERROR_BROKEN_PIPE (109) from ReadFile
 //! instead of a zero-byte read — `read_n` maps 109 to logical EOF.
-
-#![allow(non_snake_case, non_camel_case_types)]
+//!
+//! FFI boundary (rubash#4206): every Win32 function, structure and constant
+//! comes from `windows-sys`; the local `sys_*` helpers are snake-case
+//! adapters that cross the `isize` handle carrier through
+//! `crate::win32_ffi`. Nothing here re-declares a Win32 item, so this module
+//! needs no lint suppression.
 
 use crate::win32_ffi::{local_handle, sys_handle};
 use std::ffi::c_void;
@@ -31,7 +35,6 @@ use windows_sys::Win32::Networking::WinSock::closesocket;
 pub type HANDLE = isize; // isize so FdEntry/FdTable are Send+Sync
 pub type BOOL = i32;
 pub type DWORD = u32;
-pub type WORD = u16;
 
 const INVALID_HANDLE_VALUE: HANDLE = -1;
 const GENERIC_READ: DWORD = 0x8000_0000;
@@ -52,57 +55,27 @@ const DUPLICATE_SAME_ACCESS: DWORD = 0x0000_0002;
 const FILE_FLAG_BACKUP_SEMANTICS: DWORD = 0x0200_0000;
 const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x0000_0010;
 
-#[repr(C)]
-struct BY_HANDLE_FILE_INFORMATION {
-    dwFileAttributes: DWORD,
-    // FILETIME is two aligned DWORDs (a u64 field would misalign repr(C)).
-    ftCreationTime: [DWORD; 2],
-    ftLastAccessTime: [DWORD; 2],
-    ftLastWriteTime: [DWORD; 2],
-    dwVolumeSerialNumber: DWORD,
-    nFileSizeHigh: DWORD,
-    nFileSizeLow: DWORD,
-    nNumberOfLinks: DWORD,
-    nFileIndexHigh: DWORD,
-    nFileIndexLow: DWORD,
-}
-
-#[repr(C)]
-pub struct SECURITY_ATTRIBUTES {
-    pub nLength: DWORD,
-    pub lpSecurityDescriptor: *mut c_void,
-    pub bInheritHandle: BOOL,
-}
-
-#[repr(C)]
-struct WsaFdSet {
-    fd_count: u32,
-    fd_array: [usize; 64],
-}
-
-#[repr(C)]
-struct WsaTimeval {
-    tv_sec: i32,
-    tv_usec: i32,
-}
+// rubash#4206: the Win32 structures in this module are the `windows-sys`
+// bindings, not local copies. Hand-written twins are exactly what made one
+// Win32 function appear twice with incompatible types and forced the
+// crate-wide `clashing_extern_declarations` allow.
+pub use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION;
 
 type SysHandle = windows_sys::Win32::Foundation::HANDLE;
-type SysSecurityAttributes = windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
 #[inline]
-unsafe fn sys_security_attributes(
-    attrs: *const SECURITY_ATTRIBUTES,
-) -> *const SysSecurityAttributes {
-    attrs as *const SysSecurityAttributes
+unsafe fn sys_security_attributes(attrs: *const SECURITY_ATTRIBUTES) -> *const SECURITY_ATTRIBUTES {
+    attrs
 }
 
 #[inline]
-unsafe fn GetCurrentProcess() -> HANDLE {
+unsafe fn sys_get_current_process() -> HANDLE {
     local_handle(windows_sys::Win32::System::Threading::GetCurrentProcess())
 }
 
 #[inline]
-unsafe fn CreateFileW(
+unsafe fn sys_create_file_w(
     name: *const u16,
     access: DWORD,
     share: DWORD,
@@ -115,7 +88,7 @@ unsafe fn CreateFileW(
         name,
         access,
         share,
-        sa as *const SysSecurityAttributes,
+        sa as *const SECURITY_ATTRIBUTES,
         disposition,
         flags,
         sys_handle(template),
@@ -123,9 +96,9 @@ unsafe fn CreateFileW(
 }
 
 #[inline]
-unsafe fn CreatePipe(
-    hRead: *mut HANDLE,
-    hWrite: *mut HANDLE,
+unsafe fn sys_create_pipe(
+    h_read: *mut HANDLE,
+    h_write: *mut HANDLE,
     sa: *const SECURITY_ATTRIBUTES,
     size: DWORD,
 ) -> BOOL {
@@ -138,45 +111,45 @@ unsafe fn CreatePipe(
         size,
     );
     if ok != 0 {
-        *hRead = local_handle(sys_read);
-        *hWrite = local_handle(sys_write);
+        *h_read = local_handle(sys_read);
+        *h_write = local_handle(sys_write);
     }
     ok
 }
 
 #[inline]
-unsafe fn DuplicateHandle(
-    hSrcProc: HANDLE,
-    hSrc: HANDLE,
-    hDstProc: HANDLE,
-    lpTarget: *mut HANDLE,
+unsafe fn dup_handle_raw(
+    h_src_proc: HANDLE,
+    h_src: HANDLE,
+    h_dst_proc: HANDLE,
+    lp_target: *mut HANDLE,
     access: DWORD,
     inherit: BOOL,
     options: DWORD,
 ) -> BOOL {
     let mut sys_target: SysHandle = std::ptr::null_mut();
     let ok = windows_sys::Win32::Foundation::DuplicateHandle(
-        sys_handle(hSrcProc),
-        sys_handle(hSrc),
-        sys_handle(hDstProc),
+        sys_handle(h_src_proc),
+        sys_handle(h_src),
+        sys_handle(h_dst_proc),
         &mut sys_target,
         access,
         inherit,
         options,
     );
     if ok != 0 {
-        *lpTarget = local_handle(sys_target);
+        *lp_target = local_handle(sys_target);
     }
     ok
 }
 
 #[inline]
-unsafe fn CloseHandle(h: HANDLE) -> BOOL {
+unsafe fn close_handle_raw(h: HANDLE) -> BOOL {
     windows_sys::Win32::Foundation::CloseHandle(sys_handle(h))
 }
 
 #[inline]
-unsafe fn ReadFile(
+unsafe fn sys_read_file(
     h: HANDLE,
     buf: *mut u8,
     n: DWORD,
@@ -193,7 +166,7 @@ unsafe fn ReadFile(
 }
 
 #[inline]
-unsafe fn WriteFile(
+unsafe fn sys_write_file(
     h: HANDLE,
     buf: *const u8,
     n: DWORD,
@@ -210,27 +183,32 @@ unsafe fn WriteFile(
 }
 
 #[inline]
-unsafe fn SetFilePointer(h: HANDLE, dist: i32, dist_high: *mut i32, method: DWORD) -> DWORD {
+unsafe fn sys_set_file_pointer(h: HANDLE, dist: i32, dist_high: *mut i32, method: DWORD) -> DWORD {
     windows_sys::Win32::Storage::FileSystem::SetFilePointer(sys_handle(h), dist, dist_high, method)
 }
 
 #[inline]
-unsafe fn SetHandleInformation(h: HANDLE, mask: DWORD, flags: DWORD) -> BOOL {
+unsafe fn sys_set_handle_information(h: HANDLE, mask: DWORD, flags: DWORD) -> BOOL {
     windows_sys::Win32::Foundation::SetHandleInformation(sys_handle(h), mask, flags)
 }
 
 #[inline]
-unsafe fn GetHandleInformation(h: HANDLE, flags: *mut DWORD) -> BOOL {
+unsafe fn sys_get_handle_information(h: HANDLE, flags: *mut DWORD) -> BOOL {
     windows_sys::Win32::Foundation::GetHandleInformation(sys_handle(h), flags)
 }
 
 #[inline]
-unsafe fn GetFileType(h: HANDLE) -> DWORD {
+unsafe fn sys_get_file_type(h: HANDLE) -> DWORD {
     windows_sys::Win32::Storage::FileSystem::GetFileType(sys_handle(h))
 }
 
 #[inline]
-unsafe fn GetFinalPathNameByHandleW(h: HANDLE, buf: *mut u16, len: DWORD, flags: DWORD) -> DWORD {
+unsafe fn sys_get_final_path_name_by_handle_w(
+    h: HANDLE,
+    buf: *mut u16,
+    len: DWORD,
+    flags: DWORD,
+) -> DWORD {
     windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW(
         sys_handle(h),
         buf,
@@ -240,7 +218,10 @@ unsafe fn GetFinalPathNameByHandleW(h: HANDLE, buf: *mut u16, len: DWORD, flags:
 }
 
 #[inline]
-unsafe fn GetFileInformationByHandle(h: HANDLE, info: *mut BY_HANDLE_FILE_INFORMATION) -> BOOL {
+unsafe fn sys_get_file_information_by_handle(
+    h: HANDLE,
+    info: *mut BY_HANDLE_FILE_INFORMATION,
+) -> BOOL {
     windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
         sys_handle(h),
         info as *mut windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
@@ -248,22 +229,22 @@ unsafe fn GetFileInformationByHandle(h: HANDLE, info: *mut BY_HANDLE_FILE_INFORM
 }
 
 #[inline]
-unsafe fn GetConsoleMode(h: HANDLE, mode: *mut DWORD) -> BOOL {
+unsafe fn sys_get_console_mode(h: HANDLE, mode: *mut DWORD) -> BOOL {
     windows_sys::Win32::System::Console::GetConsoleMode(sys_handle(h), mode)
 }
 
 #[inline]
-unsafe fn SetConsoleMode(h: HANDLE, mode: DWORD) -> BOOL {
+unsafe fn sys_set_console_mode(h: HANDLE, mode: DWORD) -> BOOL {
     windows_sys::Win32::System::Console::SetConsoleMode(sys_handle(h), mode)
 }
 
 #[inline]
-unsafe fn WaitForSingleObject(h: HANDLE, ms: DWORD) -> DWORD {
+unsafe fn sys_wait_for_single_object(h: HANDLE, ms: DWORD) -> DWORD {
     windows_sys::Win32::System::Threading::WaitForSingleObject(sys_handle(h), ms)
 }
 
 #[inline]
-unsafe fn PeekNamedPipe(
+unsafe fn sys_peek_named_pipe(
     h: HANDLE,
     buf: *mut u8,
     buflen: DWORD,
@@ -282,7 +263,7 @@ unsafe fn PeekNamedPipe(
 }
 
 #[inline]
-unsafe fn GetNamedPipeInfo(
+unsafe fn sys_get_named_pipe_info(
     h: HANDLE,
     flags: *mut DWORD,
     in_size: *mut DWORD,
@@ -299,44 +280,33 @@ unsafe fn GetNamedPipeInfo(
 }
 
 #[inline]
-unsafe fn PeekConsoleInputW(
+unsafe fn sys_peek_console_input_w(
     h: HANDLE,
-    record: *mut InputRecord,
+    record: *mut INPUT_RECORD,
     length: DWORD,
     read: *mut DWORD,
 ) -> BOOL {
-    windows_sys::Win32::System::Console::PeekConsoleInputW(
-        sys_handle(h),
-        record as *mut windows_sys::Win32::System::Console::INPUT_RECORD,
-        length,
-        read,
-    )
+    windows_sys::Win32::System::Console::PeekConsoleInputW(sys_handle(h), record, length, read)
 }
 
 #[inline]
-unsafe fn select(
+unsafe fn sys_select(
     nfds: i32,
-    readfds: *mut WsaFdSet,
-    writefds: *mut WsaFdSet,
-    exceptfds: *mut WsaFdSet,
-    timeout: *const WsaTimeval,
+    readfds: *mut windows_sys::Win32::Networking::WinSock::FD_SET,
+    writefds: *mut windows_sys::Win32::Networking::WinSock::FD_SET,
+    exceptfds: *mut windows_sys::Win32::Networking::WinSock::FD_SET,
+    timeout: *const windows_sys::Win32::Networking::WinSock::TIMEVAL,
 ) -> i32 {
-    windows_sys::Win32::Networking::WinSock::select(
-        nfds,
-        readfds as *mut windows_sys::Win32::Networking::WinSock::FD_SET,
-        writefds as *mut windows_sys::Win32::Networking::WinSock::FD_SET,
-        exceptfds as *mut windows_sys::Win32::Networking::WinSock::FD_SET,
-        timeout as *const windows_sys::Win32::Networking::WinSock::TIMEVAL,
-    )
+    windows_sys::Win32::Networking::WinSock::select(nfds, readfds, writefds, exceptfds, timeout)
 }
 
 #[inline]
-unsafe fn GetStdHandle(n: DWORD) -> HANDLE {
+unsafe fn sys_get_std_handle(n: DWORD) -> HANDLE {
     local_handle(windows_sys::Win32::System::Console::GetStdHandle(n))
 }
 
 #[inline]
-unsafe fn NtQueryInformationFile(
+unsafe fn sys_nt_query_information_file(
     file_handle: HANDLE,
     io_status_block: *mut [usize; 2],
     file_information: *mut i64,
@@ -353,7 +323,7 @@ unsafe fn NtQueryInformationFile(
 }
 
 #[inline]
-unsafe fn CreateProcessW(
+unsafe fn sys_create_process_w(
     app: *const u16,
     cmd: *mut u16,
     pa: *const c_void,
@@ -362,25 +332,28 @@ unsafe fn CreateProcessW(
     flags: DWORD,
     env: *const c_void,
     dir: *const u16,
-    si: *const STARTUPINFOW,
-    pi: *mut PROCESS_INFORMATION,
+    si: *const windows_sys::Win32::System::Threading::STARTUPINFOEXW,
+    pi: *mut windows_sys::Win32::System::Threading::PROCESS_INFORMATION,
 ) -> BOOL {
     windows_sys::Win32::System::Threading::CreateProcessW(
         app,
         cmd,
-        pa as *const SysSecurityAttributes,
-        ta as *const SysSecurityAttributes,
+        pa as *const SECURITY_ATTRIBUTES,
+        ta as *const SECURITY_ATTRIBUTES,
         inherit,
         flags,
         env,
         dir,
+        // lpStartupInfo is LPPROC_THREAD_ATTRIBUTE_LIST-bearing
+        // STARTUPINFOW; STARTUPINFOEXW is that header with the attribute
+        // list as its tail, so the address is the same.
         si as *const windows_sys::Win32::System::Threading::STARTUPINFOW,
-        pi as *mut windows_sys::Win32::System::Threading::PROCESS_INFORMATION,
+        pi,
     )
 }
 
 #[inline]
-unsafe fn InitializeProcThreadAttributeList(
+unsafe fn sys_initialize_proc_thread_attribute_list(
     list: *mut c_void,
     count: DWORD,
     flags: DWORD,
@@ -392,7 +365,7 @@ unsafe fn InitializeProcThreadAttributeList(
 }
 
 #[inline]
-unsafe fn UpdateProcThreadAttribute(
+unsafe fn sys_update_proc_thread_attribute(
     list: *mut c_void,
     flags: DWORD,
     attr: usize,
@@ -407,17 +380,17 @@ unsafe fn UpdateProcThreadAttribute(
 }
 
 #[inline]
-unsafe fn DeleteProcThreadAttributeList(list: *mut c_void) {
+unsafe fn sys_delete_proc_thread_attribute_list(list: *mut c_void) {
     windows_sys::Win32::System::Threading::DeleteProcThreadAttributeList(list)
 }
 
 #[inline]
-unsafe fn GetExitCodeProcess(h: HANDLE, code: *mut DWORD) -> BOOL {
+unsafe fn sys_get_exit_code_process(h: HANDLE, code: *mut DWORD) -> BOOL {
     windows_sys::Win32::System::Threading::GetExitCodeProcess(sys_handle(h), code)
 }
 
 #[inline]
-unsafe fn TerminateProcess(h: HANDLE, code: DWORD) -> BOOL {
+unsafe fn sys_terminate_process(h: HANDLE, code: DWORD) -> BOOL {
     windows_sys::Win32::System::Threading::TerminateProcess(sys_handle(h), code)
 }
 
@@ -438,8 +411,9 @@ pub struct FdEntry {
 
 impl FdEntry {
     fn mark_inheritable(&mut self) -> Result<(), String> {
-        let ok =
-            unsafe { SetHandleInformation(self.handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+        let ok = unsafe {
+            sys_set_handle_information(self.handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)
+        };
         if ok == 0 {
             return Err("SetHandleInformation failed".into());
         }
@@ -450,7 +424,8 @@ impl FdEntry {
     pub fn is_inheritable(&self) -> bool {
         let mut flags: DWORD = 0;
         unsafe {
-            GetHandleInformation(self.handle, &mut flags) != 0 && (flags & HANDLE_FLAG_INHERIT) != 0
+            sys_get_handle_information(self.handle, &mut flags) != 0
+                && (flags & HANDLE_FLAG_INHERIT) != 0
         }
     }
 }
@@ -505,7 +480,7 @@ impl FdTable {
         }
         let wide = to_wide(path);
         let h = unsafe {
-            CreateFileW(
+            sys_create_file_w(
                 wide.as_ptr(),
                 GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -525,7 +500,7 @@ impl FdTable {
     pub fn open_write(&mut self, slot: usize, path: &str) -> Result<(), String> {
         let wide = to_wide(path);
         let h = unsafe {
-            CreateFileW(
+            sys_create_file_w(
                 wide.as_ptr(),
                 GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -549,7 +524,7 @@ impl FdTable {
             bInheritHandle: 1,
         };
         let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-        if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
+        if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
             return Err("CreatePipe failed".into());
         }
         self.install(read_slot, r)?;
@@ -568,13 +543,13 @@ impl FdTable {
             bInheritHandle: 1,
         };
         let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-        if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
+        if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
             return Err("install_read_bytes: CreatePipe failed".into());
         }
         if !content.is_empty() {
             let mut written: DWORD = 0;
             let ok = unsafe {
-                WriteFile(
+                sys_write_file(
                     w,
                     content.as_ptr().cast(),
                     content.len() as DWORD,
@@ -583,12 +558,12 @@ impl FdTable {
                 )
             };
             if ok == 0 || written as usize != content.len() {
-                unsafe { CloseHandle(r) };
-                unsafe { CloseHandle(w) };
+                unsafe { close_handle_raw(r) };
+                unsafe { close_handle_raw(w) };
                 return Err("install_read_bytes: WriteFile failed".into());
             }
         }
-        unsafe { CloseHandle(w) };
+        unsafe { close_handle_raw(w) };
         self.install(slot, r)
     }
 
@@ -598,10 +573,10 @@ impl FdTable {
         let src = self.query(from).ok_or(format!("dup: fd {from} not open"))?;
         let mut target: HANDLE = 0;
         let ok = unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
+            dup_handle_raw(
+                sys_get_current_process(),
                 src,
-                GetCurrentProcess(),
+                sys_get_current_process(),
                 &mut target,
                 0,
                 0,
@@ -652,10 +627,10 @@ impl FdTable {
             if let Some(entry) = slot {
                 let mut target: HANDLE = 0;
                 let ok = unsafe {
-                    DuplicateHandle(
-                        GetCurrentProcess(),
+                    dup_handle_raw(
+                        sys_get_current_process(),
                         entry.handle,
-                        GetCurrentProcess(),
+                        sys_get_current_process(),
                         &mut target,
                         0,
                         0,
@@ -715,7 +690,7 @@ impl FdTable {
         let h = self
             .query(slot)
             .ok_or(format!("seek: fd {slot} not open"))?;
-        let r = unsafe { SetFilePointer(h, pos, std::ptr::null_mut(), FILE_BEGIN) };
+        let r = unsafe { sys_set_file_pointer(h, pos, std::ptr::null_mut(), FILE_BEGIN) };
         if r == 0xFFFF_FFFF {
             return Err(format!("seek fd {slot}: SetFilePointer failed"));
         }
@@ -729,7 +704,7 @@ impl FdTable {
 /// # Safety
 /// `h` must be a valid readable HANDLE; `buf`/`n` a valid region.
 pub unsafe fn raw_read(h: HANDLE, buf: *mut u8, n: DWORD, got: *mut DWORD) -> BOOL {
-    ReadFile(h, buf, n, got, std::ptr::null_mut())
+    sys_read_file(h, buf, n, got, std::ptr::null_mut())
 }
 
 // ---- engine-facing free functions (FdTable-independent) ----
@@ -764,7 +739,7 @@ fn create_file_with_flags(
         .chain(std::iter::once(0))
         .collect();
     let h = unsafe {
-        CreateFileW(
+        sys_create_file_w(
             wide.as_ptr(),
             access,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -829,13 +804,13 @@ fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
         bInheritHandle: 1,
     };
     let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-    if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
+    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
     let mut written: DWORD = 0;
     let write_ok = content.is_empty()
         || unsafe {
-            WriteFile(
+            sys_write_file(
                 w,
                 content.as_ptr().cast(),
                 content.len() as DWORD,
@@ -845,11 +820,11 @@ fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
         } != 0;
     if !write_ok || written as usize != content.len() {
         let err = std::io::Error::last_os_error();
-        unsafe { CloseHandle(r) };
-        unsafe { CloseHandle(w) };
+        unsafe { close_handle_raw(r) };
+        unsafe { close_handle_raw(w) };
         return Err(err);
     }
-    unsafe { CloseHandle(w) };
+    unsafe { close_handle_raw(w) };
     Ok(r)
 }
 
@@ -920,10 +895,10 @@ pub fn open_file_readwrite(path: &std::path::Path) -> std::io::Result<HANDLE> {
 pub fn duplicate_handle(h: HANDLE) -> std::io::Result<HANDLE> {
     let mut target: HANDLE = 0;
     let ok = unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
+        dup_handle_raw(
+            sys_get_current_process(),
             h,
-            GetCurrentProcess(),
+            sys_get_current_process(),
             &mut target,
             0,
             0,
@@ -943,7 +918,7 @@ fn close_os_handle(h: HANDLE) -> bool {
     if is_socket_handle(h) {
         unsafe { closesocket(h as usize) == 0 }
     } else {
-        unsafe { CloseHandle(h) != 0 }
+        unsafe { close_handle_raw(h) != 0 }
     }
 }
 
@@ -967,13 +942,13 @@ const WAIT_TIMEOUT: DWORD = 0x102;
 /// GNU builtins/read.def fstat gate (`tmsec = tmusec = 0` on S_ISREG):
 /// a regular-file input disables `read -t` entirely.
 pub fn is_disk_file(h: HANDLE) -> bool {
-    (unsafe { GetFileType(h) }) == FILE_TYPE_DISK
+    (unsafe { sys_get_file_type(h) }) == FILE_TYPE_DISK
 }
 
 /// The handle refers to a pipe (FILE_TYPE_PIPE) — GNU test.c's `-p`
 /// file test on an fd path (rubash#1467).
 pub fn is_pipe_handle(h: HANDLE) -> bool {
-    (unsafe { GetFileType(h) }) == FILE_TYPE_PIPE
+    (unsafe { sys_get_file_type(h) }) == FILE_TYPE_PIPE
 }
 
 /// rubash#2385: no Windows twin of the unix magic-link open exists —
@@ -1009,12 +984,12 @@ pub fn is_socket_handle(h: HANDLE) -> bool {
         return false;
     }
     let mut junk: DWORD = 0;
-    (unsafe { GetNamedPipeInfo(h, &mut junk, &mut junk, &mut junk, &mut junk) }) == 0
+    (unsafe { sys_get_named_pipe_info(h, &mut junk, &mut junk, &mut junk, &mut junk) }) == 0
 }
 
 /// Run one byte-I/O operation on a socket HANDLE through std's socket API.
 /// `TcpStream::from_raw_socket` is only a recv/send carrier for the raw
-/// handle — the fd table owns the close (`close_handle` / `FdTable`
+/// handle — the fd table owns the close (`CloseHandle` / `FdTable`
 /// dispatches socket handles to `closesocket`), so this temporary wrapper
 /// is `ManuallyDrop` and does not close the socket on return. recv/send work on an overlapped
 /// socket regardless of the overlap flag (that is how every std::net
@@ -1045,7 +1020,8 @@ pub fn disk_file_path(h: HANDLE) -> Option<std::path::PathBuf> {
         return None;
     }
     let mut buf = vec![0u16; 1024];
-    let n = unsafe { GetFinalPathNameByHandleW(h, buf.as_mut_ptr(), buf.len() as DWORD, 0) };
+    let n =
+        unsafe { sys_get_final_path_name_by_handle_w(h, buf.as_mut_ptr(), buf.len() as DWORD, 0) };
     if n == 0 || n as usize >= buf.len() {
         return None;
     }
@@ -1063,7 +1039,7 @@ pub fn disk_file_path(h: HANDLE) -> Option<std::path::PathBuf> {
 /// /dev/null.
 pub fn is_console_handle(h: HANDLE) -> bool {
     let mut mode: DWORD = 0;
-    (unsafe { GetConsoleMode(h, &mut mode) }) != 0
+    (unsafe { sys_get_console_mode(h, &mut mode) }) != 0
 }
 
 /// True when the console input handle is in line-input (cooked) mode.
@@ -1076,13 +1052,13 @@ pub fn is_console_handle(h: HANDLE) -> bool {
 /// constants below.
 pub fn console_line_input_mode(h: HANDLE) -> bool {
     let mut mode: DWORD = 0;
-    (unsafe { GetConsoleMode(h, &mut mode) }) != 0 && (mode & ENABLE_LINE_INPUT) != 0
+    (unsafe { sys_get_console_mode(h, &mut mode) }) != 0 && (mode & ENABLE_LINE_INPUT) != 0
 }
 
 /// FILE_TYPE_CHAR check for `test -c` (GNU test.c filetest → S_ISCHR):
 /// both the console and NUL qualify as character devices.
 pub fn is_char_device_handle(h: HANDLE) -> bool {
-    (unsafe { GetFileType(h) }) == FILE_TYPE_CHAR
+    (unsafe { sys_get_file_type(h) }) == FILE_TYPE_CHAR
 }
 
 const ENABLE_LINE_INPUT: DWORD = 0x0002;
@@ -1119,7 +1095,7 @@ impl ConsoleOnecharGuard {
 impl Drop for ConsoleOnecharGuard {
     fn drop(&mut self) {
         unsafe {
-            SetConsoleMode(self.handle, self.saved_mode);
+            sys_set_console_mode(self.handle, self.saved_mode);
         }
     }
 }
@@ -1132,12 +1108,12 @@ pub fn enter_console_noecho_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
         return None;
     }
     let mut mode: DWORD = 0;
-    if unsafe { GetConsoleMode(h, &mut mode) } == 0 {
+    if unsafe { sys_get_console_mode(h, &mut mode) } == 0 {
         return None;
     }
     let saved = mode;
     let silenced = mode & !ENABLE_ECHO_INPUT;
-    if unsafe { SetConsoleMode(h, silenced) } == 0 {
+    if unsafe { sys_set_console_mode(h, silenced) } == 0 {
         return None;
     }
     Some(ConsoleOnecharGuard {
@@ -1153,12 +1129,12 @@ pub fn enter_console_onechar_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
         return None;
     }
     let mut mode: DWORD = 0;
-    if unsafe { GetConsoleMode(h, &mut mode) } == 0 {
+    if unsafe { sys_get_console_mode(h, &mut mode) } == 0 {
         return None;
     }
     let saved = mode;
     let raw = mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
-    if unsafe { SetConsoleMode(h, raw) } == 0 {
+    if unsafe { sys_set_console_mode(h, raw) } == 0 {
         return None;
     }
     Some(ConsoleOnecharGuard {
@@ -1184,7 +1160,7 @@ pub fn wait_child_slice(
     const WAIT_TIMEOUT: DWORD = 0x102;
     let ms = timeout.as_millis().min(DWORD::MAX as u128) as DWORD;
     let raw = child.as_raw_handle() as HANDLE;
-    match unsafe { WaitForSingleObject(raw, ms) } {
+    match unsafe { sys_wait_for_single_object(raw, ms) } {
         WAIT_OBJECT_0 => child.try_wait(),
         WAIT_TIMEOUT => Ok(None),
         _ => Err(std::io::Error::last_os_error()),
@@ -1206,26 +1182,19 @@ pub fn sleep_wait_slice(slice: std::time::Duration) {
 /// are not waitable objects, so poll PeekNamedPipe — a failed peek means
 /// the pipe broke, which select would also report as readable (EOF).
 ///
-/// Console input records (wincon INPUT_RECORD): only a key-down record
-/// feeds a ReadFile on the input handle.
-#[repr(C)]
-struct KeyEventRecord {
-    key_down: BOOL,
-    repeat_count: WORD,
-    virtual_key_code: WORD,
-    virtual_scan_code: WORD,
-    unicode_char: u16,
-    control_key_state: DWORD,
-}
+// rubash#4206: the canonical wincon INPUT_RECORD/KEY_EVENT_RECORD, so the
+// event union's layout and the key-state field widths are the binding's.
+use windows_sys::Win32::System::Console::{INPUT_RECORD, KEY_EVENT};
 
-#[repr(C)]
-struct InputRecord {
-    event_type: WORD,
-    _pad: WORD,
-    key: KeyEventRecord,
+/// The key-down + character test wait_readable applies to each peeked
+/// record: exactly the shape a cooked ReadFile consumes.
+fn record_is_consumable_key(record: &INPUT_RECORD) -> bool {
+    if record.EventType != KEY_EVENT as u16 {
+        return false;
+    }
+    let key = unsafe { record.Event.KeyEvent };
+    key.bKeyDown != 0 && unsafe { key.uChar.UnicodeChar } != 0
 }
-
-const KEY_EVENT: WORD = 0x0001;
 
 /// Bounded wait until `h` has readable input — the Windows port of GNU
 /// builtins/read.def's select()-backed read_timeout (`shtimer_select`).
@@ -1253,7 +1222,7 @@ const KEY_EVENT: WORD = 0x0001;
 /// deliver: a key-down with a character. Peek never consumes, so records
 /// stay in order for the readers.
 pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
-    match unsafe { GetFileType(h) } {
+    match unsafe { sys_get_file_type(h) } {
         FILE_TYPE_CHAR => {
             if is_console_handle(h) {
                 /// Batch depth of one readiness poll. A keystroke's
@@ -1263,18 +1232,15 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
                 const PEEK_BATCH: DWORD = 16;
                 let deadline = std::time::Instant::now() + timeout;
                 loop {
-                    let mut records: [InputRecord; PEEK_BATCH as usize] =
-                        unsafe { std::mem::zeroed() };
+                    let mut records = [INPUT_RECORD::default(); PEEK_BATCH as usize];
                     let mut read: DWORD = 0;
                     let ok = unsafe {
-                        PeekConsoleInputW(h, records.as_mut_ptr(), PEEK_BATCH, &mut read)
+                        sys_peek_console_input_w(h, records.as_mut_ptr(), PEEK_BATCH, &mut read)
                     };
                     if ok != 0 && read > 0 {
-                        let consumable = records[..read as usize].iter().any(|record| {
-                            record.event_type == KEY_EVENT
-                                && record.key.key_down != 0
-                                && record.key.unicode_char != 0
-                        });
+                        let consumable = records[..read as usize]
+                            .iter()
+                            .any(record_is_consumable_key);
                         if consumable {
                             return ReadWait::Ready;
                         }
@@ -1286,7 +1252,7 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
                 }
             }
             let ms = timeout.as_millis().min(DWORD::MAX as u128 - 1) as DWORD;
-            match unsafe { WaitForSingleObject(h, ms) } {
+            match unsafe { sys_wait_for_single_object(h, ms) } {
                 WAIT_OBJECT_0 => ReadWait::Ready,
                 WAIT_TIMEOUT => ReadWait::Timeout,
                 _ => ReadWait::Ready,
@@ -1304,7 +1270,7 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
             loop {
                 let mut avail: DWORD = 0;
                 let ok = unsafe {
-                    PeekNamedPipe(
+                    sys_peek_named_pipe(
                         h,
                         std::ptr::null_mut(),
                         0,
@@ -1338,19 +1304,20 @@ pub fn wait_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
 /// forever. SOCKET_ERROR (winsock uninitialized, closed handle) degrades
 /// to Ready — the same fallback shape as the pipe branch's failed peek.
 fn wait_socket_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
-    const WSA_FD_SET_SIZE: usize = 64;
+    use windows_sys::Win32::Networking::WinSock::{FD_SET, FD_SETSIZE, SOCKET, TIMEVAL};
     const SOCKET_ERROR: i32 = -1;
     // nfds is ignored on Windows; the set carries the descriptor.
-    let mut readfds = WsaFdSet {
+    let mut readfds = FD_SET {
         fd_count: 1,
-        fd_array: [h as usize; WSA_FD_SET_SIZE],
+        fd_array: [0 as SOCKET; FD_SETSIZE as usize],
     };
-    let tv = WsaTimeval {
+    readfds.fd_array[0] = h as SOCKET;
+    let tv = TIMEVAL {
         tv_sec: timeout.as_secs().min(i32::MAX as u64) as i32,
         tv_usec: timeout.subsec_micros() as i32,
     };
     match unsafe {
-        select(
+        sys_select(
             0,
             &mut readfds,
             std::ptr::null_mut(),
@@ -1369,19 +1336,8 @@ fn wait_socket_readable(h: HANDLE, timeout: std::time::Duration) -> ReadWait {
 /// like a regular file, so neither GetFileType nor the open outcome
 /// separates it — only the file attributes do.
 fn is_directory_handle(h: HANDLE) -> bool {
-    let mut info = BY_HANDLE_FILE_INFORMATION {
-        dwFileAttributes: 0,
-        ftCreationTime: [0; 2],
-        ftLastAccessTime: [0; 2],
-        ftLastWriteTime: [0; 2],
-        dwVolumeSerialNumber: 0,
-        nFileSizeHigh: 0,
-        nFileSizeLow: 0,
-        nNumberOfLinks: 0,
-        nFileIndexHigh: 0,
-        nFileIndexLow: 0,
-    };
-    let ok = unsafe { GetFileInformationByHandle(h, &mut info) } != 0;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let ok = unsafe { sys_get_file_information_by_handle(h, &mut info) } != 0;
     ok && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
 }
 
@@ -1409,7 +1365,7 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     let mut buf = vec![0u8; n.max(1)];
     let mut got: DWORD = 0;
     let ok = unsafe {
-        ReadFile(
+        sys_read_file(
             h,
             buf.as_mut_ptr(),
             n as DWORD,
@@ -1468,7 +1424,7 @@ pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
     while off < bytes.len() {
         let mut n: DWORD = 0;
         let ok = unsafe {
-            WriteFile(
+            sys_write_file(
                 h,
                 bytes[off..].as_ptr(),
                 (bytes.len() - off) as DWORD,
@@ -1487,7 +1443,7 @@ pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
 /// Move the shared file offset to end-of-file (append-by-seek for `<>`
 /// readers, or `consume` semantics).
 pub fn seek_end(h: HANDLE) -> std::io::Result<()> {
-    let r = unsafe { SetFilePointer(h, 0, std::ptr::null_mut(), FILE_END) };
+    let r = unsafe { sys_set_file_pointer(h, 0, std::ptr::null_mut(), FILE_END) };
     if r == 0xFFFF_FFFF {
         return Err(std::io::Error::last_os_error());
     }
@@ -1500,7 +1456,7 @@ pub fn seek_end(h: HANDLE) -> std::io::Result<()> {
 /// lseek so duplicated descriptors keep the shared-offset contract.
 pub fn seek_absolute(h: HANDLE, pos: u64) -> std::io::Result<()> {
     let mut high = (pos >> 32) as i32;
-    let r = unsafe { SetFilePointer(h, pos as u32 as i32, &mut high, FILE_BEGIN) };
+    let r = unsafe { sys_set_file_pointer(h, pos as u32 as i32, &mut high, FILE_BEGIN) };
     if r == 0xFFFF_FFFF {
         return Err(std::io::Error::last_os_error());
     }
@@ -1511,7 +1467,7 @@ pub fn seek_absolute(h: HANDLE, pos: u64) -> std::io::Result<()> {
 pub fn file_position(h: HANDLE) -> std::io::Result<u64> {
     const FILE_CURRENT: DWORD = 1;
     let mut high: i32 = 0;
-    let r = unsafe { SetFilePointer(h, 0, &mut high, FILE_CURRENT) };
+    let r = unsafe { sys_set_file_pointer(h, 0, &mut high, FILE_CURRENT) };
     if r == 0xFFFF_FFFF {
         return Err(std::io::Error::last_os_error());
     }
@@ -1533,7 +1489,7 @@ pub fn create_capture_pipe() -> std::io::Result<(HANDLE, HANDLE)> {
         bInheritHandle: 0,
     };
     let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-    if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
+    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok((r, w))
@@ -1546,7 +1502,7 @@ pub fn read_available(mut file: &std::fs::File) -> std::io::Result<Vec<u8>> {
     use std::os::windows::io::AsRawHandle;
     const FILE_TYPE_PIPE: DWORD = 0x0000_0003;
     let h = file.as_raw_handle() as HANDLE;
-    if unsafe { GetFileType(h) } != FILE_TYPE_PIPE {
+    if unsafe { sys_get_file_type(h) } != FILE_TYPE_PIPE {
         let mut buffer = Vec::new();
         use std::io::Read;
         file.read_to_end(&mut buffer)?;
@@ -1557,7 +1513,7 @@ pub fn read_available(mut file: &std::fs::File) -> std::io::Result<Vec<u8>> {
     loop {
         let mut available: DWORD = 0;
         if unsafe {
-            PeekNamedPipe(
+            sys_peek_named_pipe(
                 h,
                 std::ptr::null_mut(),
                 0,
@@ -1575,7 +1531,7 @@ pub fn read_available(mut file: &std::fs::File) -> std::io::Result<Vec<u8>> {
         let want = (available as usize).min(chunk.len());
         let mut read_n: DWORD = 0;
         if unsafe {
-            ReadFile(
+            sys_read_file(
                 h,
                 chunk.as_mut_ptr(),
                 want as DWORD,
@@ -1605,10 +1561,10 @@ pub fn handle_to_file(h: HANDLE) -> std::fs::File {
 pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
     let mut target: HANDLE = 0;
     let ok = unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
+        dup_handle_raw(
+            sys_get_current_process(),
             h,
-            GetCurrentProcess(),
+            sys_get_current_process(),
             &mut target,
             0,
             1,
@@ -1626,10 +1582,10 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
 pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
     let mut target: HANDLE = 0;
     let ok = unsafe {
-        DuplicateHandle(
-            GetCurrentProcess(),
+        dup_handle_raw(
+            sys_get_current_process(),
             h,
-            GetCurrentProcess(),
+            sys_get_current_process(),
             &mut target,
             0,
             0,
@@ -1660,7 +1616,7 @@ pub fn process_std_handle(fd: u32) -> HANDLE {
         1 => STD_OUTPUT_HANDLE,
         _ => STD_ERROR_HANDLE,
     };
-    unsafe { GetStdHandle(n) }
+    unsafe { sys_get_std_handle(n) }
 }
 
 /// rubash#4331: clear HANDLE_FLAG_INHERIT on the process's own std
@@ -1680,7 +1636,7 @@ pub fn disable_std_handle_inheritance() {
         let h = process_std_handle(fd);
         if h != INVALID_HANDLE_VALUE && h != 0 {
             unsafe {
-                SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0);
+                sys_set_handle_information(h, HANDLE_FLAG_INHERIT, 0);
             }
         }
     }
@@ -1735,22 +1691,13 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     if h == INVALID_HANDLE_VALUE || h == 0 {
         return None;
     }
-    let mut info = BY_HANDLE_FILE_INFORMATION {
-        dwFileAttributes: 0,
-        ftCreationTime: [0; 2],
-        ftLastAccessTime: [0; 2],
-        ftLastWriteTime: [0; 2],
-        dwVolumeSerialNumber: 0,
-        nFileSizeHigh: 0,
-        nFileSizeLow: 0,
-        nNumberOfLinks: 0,
-        nFileIndexHigh: 0,
-        nFileIndexLow: 0,
-    };
-    if unsafe { GetFileInformationByHandle(h, &mut info) } != 0 {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { sys_get_file_information_by_handle(h, &mut info) } != 0 {
         let dev = u64::from(info.dwVolumeSerialNumber);
         let ino = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-        let ticks = (u64::from(info.ftLastWriteTime[1]) << 32) | u64::from(info.ftLastWriteTime[0]);
+        // windows-sys FILETIME is the named pair, not a [u32; 2].
+        let ticks = (u64::from(info.ftLastWriteTime.dwHighDateTime) << 32)
+            | u64::from(info.ftLastWriteTime.dwLowDateTime);
         // Windows FILETIME epoch is 1601-01-01; Unix epoch is 1970-01-01
         // (11_644_473_600 seconds = 116_444_736_000_000_000 * 100ns).
         const WINDOWS_TO_UNIX_EPOCH_100NS: i64 = 116_444_736_000_000_000;
@@ -1764,7 +1711,7 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     let mut iosb = [0usize; 2];
     let mut index_number: i64 = 0;
     let status = unsafe {
-        NtQueryInformationFile(
+        sys_nt_query_information_file(
             h,
             &mut iosb,
             &mut index_number,
@@ -1781,7 +1728,7 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
 /// `NUL` device handle (child stdio for a null-redirected fd).
 pub fn open_null_device() -> std::io::Result<HANDLE> {
     let h = unsafe {
-        CreateFileW(
+        sys_create_file_w(
             to_wide("NUL").as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1806,7 +1753,7 @@ pub fn open_null_device_inheritable() -> std::io::Result<HANDLE> {
         bInheritHandle: 1,
     };
     let h = unsafe {
-        CreateFileW(
+        sys_create_file_w(
             to_wide("NUL").as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -1834,41 +1781,10 @@ const PROC_THREAD_ATTRIBUTE_HANDLE_LIST: usize = 0x0002_0002;
 const STARTF_USESTDHANDLES: DWORD = 0x0000_0100;
 const CREATE_UNICODE_ENVIRONMENT: DWORD = 0x0000_0400;
 
-#[repr(C)]
-struct STARTUPINFOW {
-    cb: DWORD,
-    lpReserved: *mut u16,
-    lpDesktop: *mut u16,
-    lpTitle: *mut u16,
-    dwX: DWORD,
-    dwY: DWORD,
-    dwXSize: DWORD,
-    dwYSize: DWORD,
-    dwXCountChars: DWORD,
-    dwYCountChars: DWORD,
-    dwFillAttribute: DWORD,
-    dwFlags: DWORD,
-    wShowWindow: u16,
-    cbReserved2: u16,
-    lpReserved2: *mut u8,
-    hStdInput: HANDLE,
-    hStdOutput: HANDLE,
-    hStdError: HANDLE,
-}
-
-#[repr(C)]
-struct STARTUPINFOEXW {
-    si: STARTUPINFOW,
-    attr: *mut c_void,
-}
-
-#[repr(C)]
-struct PROCESS_INFORMATION {
-    hProcess: HANDLE,
-    hThread: HANDLE,
-    dwProcessId: DWORD,
-    dwThreadId: DWORD,
-}
+// rubash#4206: the canonical windows-sys STARTUPINFO(EX)W /
+// PROCESS_INFORMATION, so the header layout and the std-handle field types
+// are the binding's, not a local copy kept in step by hand.
+use windows_sys::Win32::System::Threading::{PROCESS_INFORMATION, STARTUPINFOEXW};
 
 /// Everything needed to spawn a child whose inherited handles are exactly
 /// `std_handles` + `extra_handles`.
@@ -1994,7 +1910,8 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     // buffer (passing a Vec's address would serialize ptr/len/cap).
     let mut attr_size: usize = 0;
     unsafe {
-        let _ = InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut attr_size);
+        let _ =
+            sys_initialize_proc_thread_attribute_list(std::ptr::null_mut(), 1, 0, &mut attr_size);
     }
     let attr_buf = unsafe {
         std::alloc::alloc(std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap())
@@ -2005,7 +1922,9 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
             "attr list",
         ));
     }
-    if unsafe { InitializeProcThreadAttributeList(attr_buf as _, 1, 0, &mut attr_size) } == 0 {
+    if unsafe { sys_initialize_proc_thread_attribute_list(attr_buf as _, 1, 0, &mut attr_size) }
+        == 0
+    {
         unsafe {
             std::alloc::dealloc(
                 attr_buf,
@@ -2015,7 +1934,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         return Err(std::io::Error::last_os_error());
     }
     if unsafe {
-        UpdateProcThreadAttribute(
+        sys_update_proc_thread_attribute(
             attr_buf as _,
             0,
             PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -2027,7 +1946,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     } == 0
     {
         unsafe {
-            DeleteProcThreadAttributeList(attr_buf as _);
+            sys_delete_proc_thread_attribute_list(attr_buf as _);
             std::alloc::dealloc(
                 attr_buf,
                 std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
@@ -2036,19 +1955,21 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         return Err(std::io::Error::last_os_error());
     }
 
-    let mut si: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
-    si.si.cb = std::mem::size_of::<STARTUPINFOEXW>() as DWORD;
-    si.si.dwFlags = STARTF_USESTDHANDLES;
-    si.si.hStdInput = spec.std_handles[0];
-    si.si.hStdOutput = spec.std_handles[1];
-    si.si.hStdError = spec.std_handles[2];
-    si.attr = attr_buf as _;
+    let mut si = STARTUPINFOEXW::default();
+    // STARTUPINFOEXW callers pass cb = sizeof(STARTUPINFOEXW) (the
+    // documented UpdateProcThreadAttribute pattern), not the plain header.
+    si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as DWORD;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = sys_handle(spec.std_handles[0]);
+    si.StartupInfo.hStdOutput = sys_handle(spec.std_handles[1]);
+    si.StartupInfo.hStdError = sys_handle(spec.std_handles[2]);
+    si.lpAttributeList = attr_buf as _;
 
     let cwd_w = spec.cwd.as_ref().map(|cwd| to_wide(&cwd.to_string_lossy()));
-    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let mut pi = PROCESS_INFORMATION::default();
     let orphan_flags = crate::executor::path::orphan_console_creation_flags();
     let ok = unsafe {
-        CreateProcessW(
+        sys_create_process_w(
             program_w.as_ptr(),
             cmdline.as_mut_ptr(),
             std::ptr::null(),
@@ -2057,12 +1978,12 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | orphan_flags,
             env_block.as_ptr() as _,
             cwd_w.as_ref().map_or(std::ptr::null(), |cwd| cwd.as_ptr()),
-            &si.si,
+            &si,
             &mut pi,
         )
     };
     unsafe {
-        DeleteProcThreadAttributeList(attr_buf as _);
+        sys_delete_proc_thread_attribute_list(attr_buf as _);
         std::alloc::dealloc(
             attr_buf,
             std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
@@ -2073,7 +1994,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     }
     crate::executor::path::adopt_orphan_console(pi.dwProcessId);
     unsafe {
-        CloseHandle(pi.hThread);
+        close_handle_raw(local_handle(pi.hThread));
     }
     use std::os::windows::io::FromRawHandle;
     let owned = unsafe {
@@ -2136,11 +2057,11 @@ impl SpawnedChild {
         const WAIT_OBJECT_0: DWORD = 0;
         const WAIT_TIMEOUT: DWORD = 0x102;
         let raw = process.as_raw_handle() as HANDLE;
-        let r = unsafe { WaitForSingleObject(raw, timeout_ms) };
+        let r = unsafe { sys_wait_for_single_object(raw, timeout_ms) };
         match r {
             WAIT_OBJECT_0 => {
                 let mut code: DWORD = 0;
-                if unsafe { GetExitCodeProcess(raw, &mut code) } == 0 {
+                if unsafe { sys_get_exit_code_process(raw, &mut code) } == 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(Some(std::process::ExitStatus::from_raw(code)))
@@ -2177,7 +2098,7 @@ impl SpawnedChild {
             SpawnedChildInner::Whitelisted { process, .. } => {
                 use std::os::windows::io::AsRawHandle;
                 let raw = process.as_raw_handle() as HANDLE;
-                if unsafe { TerminateProcess(raw, 1) } == 0 {
+                if unsafe { sys_terminate_process(raw, 1) } == 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -2367,7 +2288,9 @@ mod tests {
         assert_eq!(unsafe { closesocket(h1 as usize) }, SOCKET_ERROR);
         assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
 
-        // Case 2: close_handle dispatches socket handles to closesocket.
+        // Case 2: the fd layer's close_handle dispatches socket handles to
+        // closesocket (not to Win32 CloseHandle, which would leave the
+        // Winsock table entry behind).
         let client2 = TcpStream::connect(addr).unwrap();
         let _accepted2 = listener.accept().unwrap();
         let h2 = client2.into_raw_socket() as HANDLE;
@@ -2408,7 +2331,7 @@ pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::Path
         .chain(std::iter::once(0))
         .collect();
     let handle = unsafe {
-        CreateFileW(
+        sys_create_file_w(
             wide.as_ptr(),
             0, // query attributes only; no access rights to conflict with locks
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -2421,24 +2344,14 @@ pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::Path
     if handle == INVALID_HANDLE_VALUE || handle == 0 {
         return None;
     }
-    let mut info = BY_HANDLE_FILE_INFORMATION {
-        dwFileAttributes: 0,
-        ftCreationTime: [0; 2],
-        ftLastAccessTime: [0; 2],
-        ftLastWriteTime: [0; 2],
-        dwVolumeSerialNumber: 0,
-        nFileSizeHigh: 0,
-        nFileSizeLow: 0,
-        nNumberOfLinks: 0,
-        nFileIndexHigh: 0,
-        nFileIndexLow: 0,
-    };
-    let is_dir = unsafe { GetFileInformationByHandle(handle, &mut info) } != 0
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let is_dir = unsafe { sys_get_file_information_by_handle(handle, &mut info) } != 0
         && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     let mut buf: Vec<u16> = vec![0u16; 1024];
     let n = loop {
-        let n =
-            unsafe { GetFinalPathNameByHandleW(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0) };
+        let n = unsafe {
+            sys_get_final_path_name_by_handle_w(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0)
+        };
         if n > 0 && n as usize > buf.len() {
             // Required size (excluding the NUL) — grow and retry.
             buf.resize(n as usize + 1, 0);
@@ -2446,7 +2359,7 @@ pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::Path
         }
         break n;
     };
-    unsafe { CloseHandle(handle) };
+    unsafe { close_handle_raw(handle) };
     if n == 0 {
         return None;
     }

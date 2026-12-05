@@ -1584,7 +1584,7 @@ impl Executor {
     ///   no metacharacters).
     /// The resolution chain mirrors the walker's unquoted `$name` arm
     /// (`dynamic_parameter_value` -> `shell_variable_value` ->
-    /// `exact_case_env_var`), minus the identity `shell_safe_value` clone
+    /// `session_env_var_exact`), minus the identity `shell_safe_value` clone
     /// (provably a no-op on the admitted `[0-9-]` bytes — see below).
     /// Construction mirrors `try_expand_literal_words_command`
     /// field-for-field. A false negative only costs speed, never semantics.
@@ -1670,7 +1670,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))?;
+            .or_else(|| self.session_env_var_exact(name))?;
         // No `shell_safe_value` call: it is currently the identity clone
         // (`parse_helpers.rs` — Windows path conversion happens at
         // filesystem/process boundaries, never here), and the canonical
@@ -2206,7 +2206,7 @@ impl Executor {
     /// the call site. Mirrors the walker's `$name` arm
     /// (embedded_mutations.rs `Some(first) if is_shell_name_start(first)`):
     /// the same dynamic_parameter_value -> shell_variable_value ->
-    /// exact_case_env_var fetch chain, the same shell_safe_value, the same
+    /// session_env_var_exact fetch chain, the same shell_safe_value, the same
     /// walker-tail marker restores, and the same strip_ifs_protection_markers
     /// the general tail applies to a non-split word. An unresolved name
     /// pushes nothing in the walker arm, so the word is the empty string.
@@ -2262,7 +2262,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name));
+            .or_else(|| self.session_env_var_exact(name));
         let Some(value) = value else {
             return Some(vec![String::new()]);
         };
@@ -6483,7 +6483,7 @@ fn quoted_pure_reference_expands_empty(content: &str, executor: &Executor) -> bo
     executor
         .dynamic_parameter_value(name)
         .or_else(|| executor.shell_variable_value(name))
-        .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+        .or_else(|| executor.session_env_var_exact(name))
         .is_none_or(|value| value.is_empty())
 }
 

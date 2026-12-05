@@ -935,7 +935,9 @@ pub fn materialize_command_file(args: &mut Vec<String>) {
     };
     // Consume the key unconditionally so it can never leak to a grandchild
     // or into the shell's variable table, even if the read below fails.
-    std::env::remove_var("__RUBASH_CMD_FILE");
+    // rubash#4205: a startup consumer (main.rs, before any Session) —
+    // the one sanctioned process-environment scrub.
+    crate::executor::session_env::scrub_process_env_at_startup("__RUBASH_CMD_FILE");
     let Ok(contents) = std::fs::read_to_string(&path) else {
         return;
     };
