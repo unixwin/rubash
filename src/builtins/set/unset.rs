@@ -50,7 +50,7 @@ fn diag_prolog(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
         env_vars
             .get(key)
             .cloned()
-            .or_else(|| std::env::var(key).ok())
+            .or_else(|| crate::builtins::prefix::session_carrier(key))
     });
     let get = |key: &str| env_vars.get(key).cloned();
     Prolog {
@@ -61,7 +61,7 @@ fn diag_prolog(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
         line: env_vars
             .get("__RUBASH_CURRENT_LINE")
             .cloned()
-            .or_else(|| std::env::var("__RUBASH_CURRENT_LINE").ok()),
+            .or_else(|| crate::builtins::prefix::session_carrier("__RUBASH_CURRENT_LINE")),
     }
 }
 
@@ -273,7 +273,7 @@ fn unset_name(
     // ordinary names were never mirrored by writes, but an inherited copy
     // predates the mirror and must be dropped so table-miss fallbacks do
     // not resurrect it. Runs before the unmark calls below.
-    crate::executor::local_helpers::unset_process_env(&unset_name);
+    crate::executor::local_helpers::unset_session_env(&unset_name);
     // #916: one attrs.remove clears all SHELL_VAR bits instead of ten
     // attr_of + write_flag round-trips (ASSOC_128 string dropped inside).
     env_vars.remove_unset_marks(&unset_name);

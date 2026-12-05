@@ -584,7 +584,7 @@ impl Executor {
     /// cooked literal-`$` carriers arrive as DATA_DOLLAR, outside the
     /// set, so mixed encodings fall through).
     /// Conservatism mirrors fast_plain_copy (nounset/dynamics refuse)
-    /// plus the walker's exact_case_env_var fallback and a full
+    /// plus the walker's session_env_var_exact fallback and a full
     /// marker-bytes refusal, so the resolved bytes are byte-identical:
     /// hoisting is identity (no quotes/backslash), the walker's DQ/SQ
     /// replaces and sq restores are identity (no sentinels), the tail
@@ -620,7 +620,7 @@ impl Executor {
         }
         let resolved = self
             .shell_variable_value(name)
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+            .or_else(|| self.session_env_var_exact(name))
             .unwrap_or_default();
         if crate::executor::markers::contains_word_marker_bytes(&resolved) {
             return None;

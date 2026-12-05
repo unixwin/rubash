@@ -624,6 +624,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // FAMILY __RUBASH_COPROC_ - coproc plumbing: prefix + role/index suffix
 // FAMILY __RUBASH_ALIAS_ - alias state: prefix + generation/line suffix
 // FAMILY __RUBASH_FORK_ - fork/subshell state snapshot prefix literal (snapshot keys are the EXACT FORK_* entries)
+// FAMILY __RUBASH_ISSUE4205_ - rubash#4205 session-env isolation probes: lib unit-test fixture names only (session_env / local_helpers / executor tests), never written by the engine
 //
 // EXACT __RUBASH_ALIAS_STREAMED - state key (alias streamed) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_ARGV0_AFTER_UNSET - state key (argv0 after unset) - serialized across the respawn/subshell boundary; see the owning subsystem

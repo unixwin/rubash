@@ -14,8 +14,12 @@ mod issue2309_heredoc_precheck_regressions;
 mod issue2310_scriptface_fdvar_regressions;
 #[path = "issues_2300_2499/issue2314_dup_source_position_regressions.rs"]
 mod issue2314_dup_source_position_regressions;
+#[path = "issues_2300_2499/issue2316_spelling_gate_position_regressions.rs"]
+mod issue2316_spelling_gate_position_regressions;
 #[path = "issues_2300_2499/issue2317_bash_source_relative_path_regressions.rs"]
 mod issue2317_bash_source_relative_path_regressions;
+#[path = "issues_2300_2499/issue2322_close_position_regressions.rs"]
+mod issue2322_close_position_regressions;
 #[path = "issues_2300_2499/issue2329_dev_fd_spelling_in_list_regressions.rs"]
 mod issue2329_dev_fd_spelling_in_list_regressions;
 #[path = "issues_2300_2499/issue2332_respawn_text_body_lineno_regressions.rs"]
@@ -56,6 +60,8 @@ mod issue2352_exit_trap_status_regressions;
 mod issue2353_ancestor_lane_termsig_regressions;
 #[path = "issues_2300_2499/issue2359_dev_paths_regressions.rs"]
 mod issue2359_dev_paths_regressions;
+#[path = "issues_2300_2499/issue2368_foreign_spawn_post_wait_trunc_regressions.rs"]
+mod issue2368_foreign_spawn_post_wait_trunc_regressions;
 #[path = "issues_2300_2499/issue2369_noassign_regressions.rs"]
 mod issue2369_noassign_regressions;
 #[path = "issues_2300_2499/issue2374_dollar_bracket_extraction_regressions.rs"]
@@ -94,6 +100,8 @@ mod issue2395_exec_piped_stdin_regressions;
 mod issue2396_autocd_regressions;
 #[path = "issues_2300_2499/issue2397_checkjobs_exit_regressions.rs"]
 mod issue2397_checkjobs_exit_regressions;
+#[path = "issues_2300_2499/issue2398_jobstop_regressions.rs"]
+mod issue2398_jobstop_regressions;
 #[path = "issues_2300_2499/issue2404_arith_open_line_regressions.rs"]
 mod issue2404_arith_open_line_regressions;
 #[path = "issues_2300_2499/issue2407_dirstack_element_zero_regressions.rs"]

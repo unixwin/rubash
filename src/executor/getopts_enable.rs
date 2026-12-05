@@ -525,7 +525,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .insert("OPTIND".to_string(), value.clone());
-        set_process_env("OPTIND", &value);
+        set_session_env("OPTIND", &value);
 
         // Also sync to shell_state.variables so parameter expansion sees the update
         if let Some(variable) = self.shell_state.variables.get_mut("OPTIND") {
