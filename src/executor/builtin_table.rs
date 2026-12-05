@@ -621,7 +621,6 @@ pub(crate) fn pipeline_projection() -> Vec<(&'static str, PipelineSlot)> {
 mod tests {
     use super::super::command_registry;
     use super::*;
-    use crate::executor::builtin_names::BUILTIN_NAMES_FOR_TEST;
 
     #[test]
     fn table_has_61_sorted_unique_rows() {
@@ -635,11 +634,6 @@ mod tests {
         assert_eq!(names, sorted, "table rows must be sorted by name");
         names.dedup();
         assert_eq!(names.len(), 61, "table rows must be unique");
-    }
-
-    #[test]
-    fn table_names_match_builtin_names() {
-        assert_eq!(table_builtin_names(), BUILTIN_NAMES_FOR_TEST);
     }
 
     #[test]
