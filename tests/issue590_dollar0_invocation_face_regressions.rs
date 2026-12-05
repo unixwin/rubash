@@ -13,6 +13,9 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TREE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// A throwaway install tree: the shim copied under each face name, with the
 /// engine as the forward target (NIU_SHELL).
@@ -22,7 +25,8 @@ struct ShimTree {
 
 impl ShimTree {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("issue590-shim-{}", std::process::id()));
+        let id = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("issue590-shim-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create shim tree");
         for face in ["sh.exe", "bash.exe", "rbash.exe"] {
@@ -146,7 +150,8 @@ fn explicit_c_operand_still_wins() {
 /// a bare name (PATH-style invocation) is reported as-is.
 #[test]
 fn bare_name_invocation_reports_argv0_verbatim() {
-    let dir = std::env::temp_dir().join(format!("issue590-bare-{}", std::process::id()));
+    let id = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("issue590-bare-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create bare tree");
     let exe = dir.join("faceprov.exe");
