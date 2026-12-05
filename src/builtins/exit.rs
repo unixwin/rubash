@@ -30,7 +30,7 @@ pub fn execute(args: &[String], last_status: i32) -> io::Result<ExitAction> {
         // "rubash" named every renamed shell "rubash" on this
         // standalone entry (the executor path supplies its own
         // prolog and never reaches this one).
-        let get = |key: &str| std::env::var(key).ok();
+        let get = crate::builtins::prefix::session_carrier;
         Prolog {
             interactive: false,
             shell_basename: crate::builtins::prefix::shell_basename(&get),
@@ -38,7 +38,7 @@ pub fn execute(args: &[String], last_status: i32) -> io::Result<ExitAction> {
             // rubash#3048: the FRAME file carrier (BASH_SOURCE[0])
             // first, the top-level SCRIPT_NAME only as the fallback.
             script_file: crate::builtins::prefix::error_file_name(&get),
-            line: std::env::var("__RUBASH_CURRENT_LINE").ok(),
+            line: get("__RUBASH_CURRENT_LINE"),
         }
     });
     Ok(action)

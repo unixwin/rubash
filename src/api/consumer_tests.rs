@@ -717,6 +717,57 @@ fn issue2084_session_end_restores_host_process_state() {
     issue2084_child_scenario();
 }
 
+/// rubash#4205: a respawned child that layers its state entries over a
+/// base block (the coproc route) starts from the session's environment
+/// view, not from the host's process block — a variable the session
+/// unset must not revive in the child. The process block used to be the
+/// mirror (the unset removed the name from it); it is never written any
+/// more, so the base is applied explicitly (apply_session_env_base).
+/// Re-executed child test process: the inherited variable is planted in
+/// the child's own environment, deterministically.
+#[test]
+fn issue4205_coproc_respawn_does_not_revive_an_unset_inherited_variable() {
+    if std::env::var_os("ISSUE4205_COPROC_CHILD").is_none() {
+        let exe = std::env::current_exe().expect("test exe");
+        let status = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "api::consumer_tests::issue4205_coproc_respawn_does_not_revive_an_unset_inherited_variable",
+                "--nocapture",
+            ])
+            .env("ISSUE4205_COPROC_CHILD", "1")
+            .env("ISSUE4205_INHERITED", "host")
+            .status()
+            .expect("child test process spawns");
+        assert!(status.success(), "child scenario failed: {status}");
+        return;
+    }
+    let dir = temp_dir("issue4205-coproc");
+    let dir_text = dir.to_string_lossy().into_owned();
+    let mut session = Session::builder()
+        .env("OUT", &dir_text)
+        .build()
+        .expect("session builds");
+    session
+        .run(
+            "unset ISSUE4205_INHERITED\n\
+             coproc { printf '%s\\n' \"${ISSUE4205_INHERITED-unset}\" > \"$OUT/coproc.txt\"; }\n\
+             wait",
+            &RunOptions::new(),
+        )
+        .expect("run");
+    assert_eq!(
+        read(&dir, "coproc.txt"),
+        "unset\n",
+        "the coproc child must not inherit a variable its session unset"
+    );
+    assert_eq!(
+        std::env::var("ISSUE4205_INHERITED").as_deref(),
+        Ok("host"),
+        "the session's unset never touches the host's process env"
+    );
+}
+
 #[cfg(unix)]
 fn issue2084_disposition(sig: i32) -> usize {
     let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -728,14 +779,15 @@ fn issue2084_disposition(sig: i32) -> usize {
 }
 
 fn issue2084_child_scenario() {
-    // Environment. Ordinary exports never touch the host env at all
-    // (#916: children receive them through the explicit spawn env).
-    // The special-name set (PATH/PWD/OLDPWD/HOME, every __RUBASH_*
-    // bookkeeping name, the locale family) DOES mirror to the
-    // process env while the session lives — those writes are
-    // journaled (G-03) and unwound when the session's executor
-    // drops. PATH is the #2084 evidence shape (a session rewrote
-    // the host's PATH/PWD/OLDPWD).
+    // Environment. rubash#4205: a session never writes the host's
+    // process environment at all — not ordinary exports (#916:
+    // children receive them through the explicit spawn env), and no
+    // longer the special-name set either (PATH/PWD/OLDPWD/HOME, every
+    // __RUBASH_* bookkeeping name, the locale family), which used to
+    // mirror into the process env while the session lived and be
+    // unwound at drop (G-03). Those writes now land in the session's
+    // own environment view. PATH is the #2084 evidence shape (a
+    // session rewrote the host's PATH/PWD/OLDPWD).
     std::env::set_var("__RUBASH_ISSUE2084_HOSTVAR", "before");
     let host_path = std::env::var("PATH").unwrap_or_default();
     {
@@ -752,18 +804,29 @@ fn issue2084_child_scenario() {
         );
         assert_eq!(
             std::env::var("PATH").unwrap(),
-            "/issue2084-session-path",
-            "a special-name (PATH) write mirrors while the session lives"
+            host_path,
+            "a special-name (PATH) write never reaches the host env"
         );
-        // The host funnel writes through the same journal for
-        // mirrored names, and stays out of the process env for
-        // ordinary ones.
+        assert_eq!(
+            session.executor_mut().session_env_var("PATH").as_deref(),
+            Some("/issue2084-session-path"),
+            "the session's own environment view carries its PATH write"
+        );
+        // The host funnel records mirrored names in the same view,
+        // and stays out of the process env for every name.
         session
             .executor_mut()
             .set_env("__RUBASH_ISSUE2084_HOSTVAR", "session");
         assert_eq!(
             std::env::var("__RUBASH_ISSUE2084_HOSTVAR").unwrap(),
-            "session"
+            "before"
+        );
+        assert_eq!(
+            session
+                .executor_mut()
+                .session_env_var("__RUBASH_ISSUE2084_HOSTVAR")
+                .as_deref(),
+            Some("session")
         );
         session.executor_mut().set_env("ISSUE2084_PLAIN", "x");
         assert!(
@@ -774,12 +837,12 @@ fn issue2084_child_scenario() {
     assert_eq!(
         std::env::var("PATH").unwrap(),
         host_path,
-        "the mirrored PATH returns to its pre-session value at drop"
+        "the host's PATH is untouched after drop"
     );
     assert_eq!(
         std::env::var("__RUBASH_ISSUE2084_HOSTVAR").unwrap(),
         "before",
-        "the host's variable returns to its pre-session value at drop"
+        "the host's variable is untouched after drop"
     );
     assert!(
         std::env::var_os("__RUBASH_CURRENT_LINE").is_none(),
@@ -1172,11 +1235,13 @@ fn issue863_gap12_mark_login_shell_companion() {
     assert!(!session.applied_invocation_shape().login);
 }
 
-/// The Q-D journal pin. A removal is journaled, and the session's
-/// Drop restores the birth value — pinned as the removal face's
-/// implementation semantics, in a re-executed child test process
-/// like the #2084 pin (process-global state is only deterministic
-/// when no sibling test's session era overlaps).
+/// The Q-D removal pin. A removal lands in the session's own
+/// environment view — rubash#4205: it no longer mirrors out of the
+/// host's process environment (which the G-03 journal then had to
+/// restore at Drop), so the host keeps its value throughout — pinned
+/// as the removal face's implementation semantics, in a re-executed
+/// child test process like the #2084 pin (process-global state is
+/// only deterministic when no sibling test's session era overlaps).
 #[test]
 fn issue863_gap12_journal_drop_restores_birth() {
     if std::env::var_os("ISSUE863_GAP12_JOURNAL_CHILD").is_none() {
@@ -1210,24 +1275,33 @@ fn issue863_gap12_journal_child_scenario() {
         );
         session.remove_env("__RUBASH_GAP12_JOURNAL");
         assert_eq!(session.variable_value("__RUBASH_GAP12_JOURNAL"), None);
-        assert!(
-            std::env::var_os("__RUBASH_GAP12_JOURNAL").is_none(),
-            "the removal mirrors out of the process env while the session lives"
+        assert_eq!(
+            session
+                .executor_mut()
+                .session_env_var("__RUBASH_GAP12_JOURNAL"),
+            None,
+            "the removal masks the inherited value in the session's own view"
+        );
+        assert_eq!(
+            std::env::var("__RUBASH_GAP12_JOURNAL").unwrap(),
+            "journal-birth",
+            "the removal never reaches the host's process env"
         );
     }
     assert_eq!(
         std::env::var("__RUBASH_GAP12_JOURNAL").unwrap(),
         "journal-birth",
-        "the session's Drop restores the birth value its journal recorded"
+        "nothing needs restoring at Drop: the host value never moved"
     );
     std::env::remove_var("__RUBASH_GAP12_JOURNAL");
 }
 
 /// The U-2 read-safety pin. A poisoned environment must never
 /// classify the session: the live read consults typed state, never
-/// the carriers, and the import strips the family (table and
-/// process-env mirror) so a respawn builder seeded from the process
-/// env cannot re-import it either.
+/// the carriers, and the import strips the family (table and the
+/// session's environment view) so a respawn builder seeded from that
+/// view cannot re-import it either. rubash#4205: the strip is a
+/// recorded removal in the view; the host's process env is untouched.
 #[test]
 fn issue863_gap12_poisoned_env_never_classifies() {
     if std::env::var_os("ISSUE863_GAP12_U2_CHILD").is_none() {
@@ -1268,20 +1342,41 @@ fn issue863_gap12_u2_child_scenario() {
         !live.interactive && !live.login,
         "typed state is born unshaped despite the poisoned env"
     );
-    assert!(
-        std::env::var_os("__RUBASH_INTERACTIVE").is_none(),
-        "the import scrubs the carrier's process-env mirror too"
+    assert_eq!(
+        session
+            .executor_mut()
+            .session_env_var("__RUBASH_INTERACTIVE"),
+        None,
+        "the import scrubs the carrier from the session's environment view too"
     );
-    assert!(std::env::var_os("__RUBASH_LOGIN_SHELL").is_none());
+    assert_eq!(
+        session
+            .executor_mut()
+            .session_env_var("__RUBASH_LOGIN_SHELL"),
+        None
+    );
+    assert!(
+        !session
+            .executor_mut()
+            .session_env_pairs()
+            .iter()
+            .any(|(name, _)| name == "__RUBASH_INTERACTIVE" || name == "__RUBASH_LOGIN_SHELL"),
+        "a respawn builder seeded from the view cannot re-import the carriers"
+    );
+    assert_eq!(
+        std::env::var("__RUBASH_INTERACTIVE").unwrap(),
+        "1",
+        "the scrub never writes the host's process env"
+    );
     // The session still runs: the strip is silent, not an error.
     session.run("true", &RunOptions::new()).expect("run");
 }
 
 /// The U-3 interleaving pin. Two live sessions interleave writes to
-/// one mirrored name; each session's journal is its own lineage — a
-/// dropping session restores only keys whose current value still
-/// equals its own journal's final state, so it can never roll back
-/// a live sibling's write.
+/// one mirrored name; each session's environment view is its own
+/// lineage — rubash#4205: neither write reaches the shared process
+/// env, so one session can never observe (or roll back, or be rolled
+/// back by) its sibling's write, and the host's value never moves.
 #[test]
 fn issue863_gap12_interleaved_sessions_keep_lineage() {
     if std::env::var_os("ISSUE863_GAP12_U3_CHILD").is_none() {
@@ -1307,29 +1402,46 @@ fn issue863_gap12_u3_child_scenario() {
     let mut first = Session::builder().build().expect("first session builds");
     let mut second = Session::builder().build().expect("second session builds");
     first.remove_env("__RUBASH_GAP12_U3");
-    assert!(
-        std::env::var_os("__RUBASH_GAP12_U3").is_none(),
-        "the first session's removal mirrors out while it lives"
+    assert_eq!(
+        first.executor_mut().session_env_var("__RUBASH_GAP12_U3"),
+        None,
+        "the first session's removal lands in its own view"
     );
     second
         .run("export __RUBASH_GAP12_U3=u3-second", &RunOptions::new())
         .expect("run");
     assert_eq!(
+        second
+            .executor_mut()
+            .session_env_var("__RUBASH_GAP12_U3")
+            .as_deref(),
+        Some("u3-second"),
+        "the sibling's write lands in the sibling's own view"
+    );
+    assert_eq!(
+        first.executor_mut().session_env_var("__RUBASH_GAP12_U3"),
+        None,
+        "a sibling's write never reaches this session's view"
+    );
+    assert_eq!(
         std::env::var("__RUBASH_GAP12_U3").unwrap(),
-        "u3-second",
-        "the live sibling's write mirrors in"
+        "u3-birth",
+        "neither session writes the shared process env"
     );
     drop(first);
     assert_eq!(
-        std::env::var("__RUBASH_GAP12_U3").unwrap(),
-        "u3-second",
-        "the dropped session does not roll back its live sibling"
+        second
+            .executor_mut()
+            .session_env_var("__RUBASH_GAP12_U3")
+            .as_deref(),
+        Some("u3-second"),
+        "the dropped session cannot roll back its live sibling"
     );
     drop(second);
     assert_eq!(
         std::env::var("__RUBASH_GAP12_U3").unwrap(),
         "u3-birth",
-        "the last drop restores the birth value"
+        "the host's value never moved"
     );
     std::env::remove_var("__RUBASH_GAP12_U3");
 }

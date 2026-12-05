@@ -117,11 +117,13 @@ static RESPAWN_PROOF_VALIDATED: std::sync::OnceLock<bool> = std::sync::OnceLock:
 
 /// rubash#3300: read the two proof keys from the process env,
 /// validate the pipe, close it on success, remove the keys from the
-/// process env (they are transport keys, consumed at entry, never to
-/// surface as shell variables or ride the mirror into children), and
-/// cache the verdict. Returns false on every failure shape, including
-/// absent keys — a child spawned without proof simply takes the old
-/// two arms of `respawn_provenance_validated`.
+/// constructing session's view (they are transport keys, consumed at
+/// entry, never to surface as shell variables or ride the session view
+/// into children — every executor's construction strips them again
+/// below, since rubash#4205 leaves the process block itself untouched),
+/// and cache the verdict. Returns false on every failure shape,
+/// including absent keys — a child spawned without proof simply takes
+/// the old two arms of `respawn_provenance_validated`.
 #[cfg(unix)]
 fn respawn_proof_validated() -> bool {
     *RESPAWN_PROOF_VALIDATED.get_or_init(|| {
@@ -132,8 +134,8 @@ fn respawn_proof_validated() -> bool {
         // Remove the keys either way: even a failed proof leaves
         // nothing behind for a grandchild to inherit or a variable
         // table to import.
-        mirror_env_remove(RESPAWN_PROOF_FD_KEY);
-        mirror_env_remove(RESPAWN_PROOF_KEY);
+        remove_session_env(RESPAWN_PROOF_FD_KEY);
+        remove_session_env(RESPAWN_PROOF_KEY);
         let Some(fd) = fd else {
             return false;
         };
@@ -555,24 +557,17 @@ impl Executor {
         // then is skipped. GNU has no such snapshot because it has no
         // table: redir.c checks the kernel per redirect (redir.c:1160).
         let inherited_fds_snapshot = crate::fd::inherited_open_fds();
-        // G-01: the birth snapshot is a process-state read — take it
-        // under the lock so a sibling's mirror write cannot tear it.
-        let process_env_snapshot: HashMap<String, String> = if process_exit {
-            HashMap::new()
-        } else {
-            crate::executor::local_helpers::with_process_state_lock(|| {
-                crate::executor::env_helpers::process_env_pairs()
-                    .into_iter()
-                    .collect()
-            })
-        };
-        // G-03: this executor's process-env write journal, pushed for the
-        // rest of construction so the init-time __RUBASH_* clears below
-        // are journaled as this lineage's writes (its Drop restores them
-        // against the snapshot above, conditionally — see Drop).
-        let env_write_journal: EnvWriteJournal =
-            std::rc::Rc::new(std::cell::RefCell::new(HashMap::new()));
-        let _env_journal_guard = push_env_journal(&env_write_journal);
+        // rubash#4205: this lineage's session environment — its view of
+        // the process block it is born into, over which every former
+        // process-env mirror write now lands (see session_env). Pushed
+        // for the rest of construction so the init-time transport strips
+        // below are recorded as this lineage's own removals. No birth
+        // snapshot and no process lock: no runtime path writes the
+        // process environment any more, so it cannot tear under us, and
+        // Drop has nothing to restore.
+        let session_env: SessionEnv =
+            std::rc::Rc::new(std::cell::RefCell::new(SessionEnvOverlay::over_process()));
+        let _session_env_guard = push_session_env(&session_env);
         // VarTable::from_values also imports any __RUBASH_*_VARS attribute
         // lists a parent rubash left in the environment — the structured
         // form of the cross-process attribute transport.
@@ -581,9 +576,7 @@ impl Executor {
         // variables.c:368 stores environ verbatim, but this engine's
         // stored spelling is a transport domain and environment import
         // was the one entry that skipped the encoding every other
-        // value channel applies. The process_env_snapshot FIELD keeps
-        // the raw values: the Drop-time restore writes them back to
-        // the process environment verbatim.
+        // value channel applies. The session view keeps the raw values.
         // rubash#3049: the respawn provenance must be decided on the RAW
         // environment, before VarTable::from_values imports any
         // `__RUBASH_*_VARS` attribute strings — and every other member
@@ -596,8 +589,8 @@ impl Executor {
         // environment (variables.c maybe_make_export_env /
         // make_env_array_from_var_list), so attribute lists, spawn
         // stamps and serialized table state must be inert: stripped
-        // from the import below AND removed from the process env so
-        // they cannot ride the compose_child_environment mirror into
+        // from the import below AND removed from the session view so
+        // they cannot ride the compose_child_environment projection into
         // this process's own children either. Without this, a
         // respawned process's transport residue crossed the exec
         // boundary into bats-exec-test and VarTable::from_values
@@ -606,13 +599,10 @@ impl Executor {
         // assignment (`BATS_TEST_TAGS=("${tags[@]+${tags[@]}}")`,
         // bats-core test_functions.bash) failed "readonly variable",
         // deadlocking bats-core test #71.
-        let mut raw_env: HashMap<String, String> = if process_exit {
+        let mut raw_env: HashMap<String, String> =
             crate::executor::env_helpers::process_env_pairs()
                 .into_iter()
-                .collect()
-        } else {
-            process_env_snapshot.clone()
-        };
+                .collect();
         let coproc_child_claimed =
             raw_env.get("__RUBASH_COPROC_CHILD").map(String::as_str) == Some("1");
         let provenance_claim = coproc_child_claimed || raw_env.contains_key("__RUBASH_SHELL_PID");
@@ -631,7 +621,7 @@ impl Executor {
         // key arms nothing and never surfaces as a variable or export.
         let respawn_payload_face = if internal_respawn {
             match raw_env
-                .get(crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY)
+                .get(crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY)
                 .map(String::as_str)
             {
                 Some("simple") => 1u8,
@@ -647,8 +637,8 @@ impl Executor {
         } else {
             0
         };
-        raw_env.remove(crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY);
-        mirror_env_remove(crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY);
+        raw_env.remove(crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY);
+        remove_session_env(crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY);
         if !internal_respawn {
             let foreign: Vec<String> = raw_env
                 .keys()
@@ -657,7 +647,7 @@ impl Executor {
                 .collect();
             for key in foreign {
                 raw_env.remove(&key);
-                mirror_env_remove(&key);
+                remove_session_env(&key);
             }
         }
         // rubash#3965 (captain graft of #4010): a validated respawn's
@@ -697,23 +687,22 @@ impl Executor {
                 .cloned()
             {
                 env_vars.remove(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY);
-                mirror_env_remove(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY);
+                remove_session_env(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY);
                 if let Ok(bytes) = std::fs::read(&state_path) {
                     let _ = std::fs::remove_file(&state_path);
                     if let Some(entries) = crate::invocation::decode_respawn_state_entries(&bytes) {
                         for (key, value) in entries {
                             env_vars.insert(key.clone(), value.clone());
-                            // rubash#3049: restore the execve-shape env
-                            // WITHOUT journaling — the journal records
-                            // session writes, and these entries are
-                            // transport residue of this process's own
-                            // birth, not session state. Journaling them
-                            // would let compose_child_environment's
-                            // session-write gate re-project them into
-                            // this process's real children.
-                            crate::executor::local_helpers::with_process_state_lock(|| {
-                                std::env::set_var(&key, &value);
-                            });
+                            // rubash#3049: restore the execve-shape block
+                            // as INHERITED, not as a session write — these
+                            // entries are transport residue of this
+                            // process's own birth, and a write would let
+                            // compose_child_environment's session-write
+                            // gate re-project them into this process's
+                            // real children. rubash#4205: grafted into
+                            // the session view, never set_var'd into the
+                            // process block.
+                            session_env.borrow_mut().graft_inherited(&key, &value);
                         }
                     }
                 }
@@ -1021,11 +1010,11 @@ impl Executor {
             0
         };
         env_vars.remove("__RUBASH_SUBSHELL_DEPTH");
-        // G-03/G-01: the init-time process-env clears route through
-        // mirror_env_remove — journaled to this executor's lineage
-        // (the journal guard above is still held) and serialized
-        // against sibling sessions' mirror writes.
-        mirror_env_remove("__RUBASH_SUBSHELL_DEPTH");
+        // rubash#4205: the init-time transport clears route through
+        // remove_session_env — recorded in this executor's own session
+        // view (the push above is still held); the process block, and
+        // with it every sibling session, is left untouched.
+        remove_session_env("__RUBASH_SUBSHELL_DEPTH");
         // rubash#2456: the process-substitution spawner stamps its
         // effective login state under FORK_LOGIN_SHELL_TRANSPORT
         // because GNU's procsub fork (subst.c:6412-6445
@@ -1098,36 +1087,36 @@ impl Executor {
         }
         env_vars.remove("__RUBASH_SHELL_NAME");
         env_vars.remove(crate::executor::path::COMPATIBLE_SHELL_PATH_ENV);
-        mirror_env_remove("__RUBASH_CURRENT_FUNCTION");
-        mirror_env_remove("__RUBASH_IN_SOURCE");
-        mirror_env_remove(super::types::FUNCTION_STDIN);
-        mirror_env_remove(super::types::FUNCTION_STDIN_OFFSET);
-        mirror_env_remove("__RUBASH_COMSUB_BODY");
-        mirror_env_remove("__RUBASH_DEBUGGER_MODE");
-        mirror_env_remove("__RUBASH_DEBUGGER_ATTEMPTED");
+        remove_session_env("__RUBASH_CURRENT_FUNCTION");
+        remove_session_env("__RUBASH_IN_SOURCE");
+        remove_session_env(super::types::FUNCTION_STDIN);
+        remove_session_env(super::types::FUNCTION_STDIN_OFFSET);
+        remove_session_env("__RUBASH_COMSUB_BODY");
+        remove_session_env("__RUBASH_DEBUGGER_MODE");
+        remove_session_env("__RUBASH_DEBUGGER_ATTEMPTED");
         // rubash#2259: the invocation-classification family's mirrors
         // leave with the table copies stripped above.
-        mirror_env_remove("__RUBASH_INTERACTIVE");
-        mirror_env_remove("__RUBASH_INTERACTIVE_FLAG_OFF");
-        mirror_env_remove("__RUBASH_IS_C");
-        mirror_env_remove("__RUBASH_LOGIN_SHELL");
+        remove_session_env("__RUBASH_INTERACTIVE");
+        remove_session_env("__RUBASH_INTERACTIVE_FLAG_OFF");
+        remove_session_env("__RUBASH_IS_C");
+        remove_session_env("__RUBASH_LOGIN_SHELL");
         // Only the posix pair leaves the process-env mirror (rubash#2137
         // F9): the non-posix SETOPT keys stay as the diagnostic surface
         // they were, and the niu host's pretty-print read of
         // __RUBASH_POSIX_MODE consults a live shell's own mirror.
-        mirror_env_remove("__RUBASH_POSIX_MODE");
-        mirror_env_remove("__RUBASH_SETOPT_posix");
-        mirror_env_remove(RESPAWN_SPAWNER_PID_KEY);
-        mirror_env_remove("__RUBASH_COPROC_CHILD");
+        remove_session_env("__RUBASH_POSIX_MODE");
+        remove_session_env("__RUBASH_SETOPT_posix");
+        remove_session_env(RESPAWN_SPAWNER_PID_KEY);
+        remove_session_env("__RUBASH_COPROC_CHILD");
         if !internal_respawn {
-            mirror_env_remove("__RUBASH_SCRIPT_NAME");
-            mirror_env_remove("__RUBASH_TOP_LEVEL_NAME");
-            mirror_env_remove("__RUBASH_CURRENT_LINE");
-            mirror_env_remove("__RUBASH_CURRENT_FILE");
-            mirror_env_remove("__RUBASH_ARGV0_AFTER_UNSET");
+            remove_session_env("__RUBASH_SCRIPT_NAME");
+            remove_session_env("__RUBASH_TOP_LEVEL_NAME");
+            remove_session_env("__RUBASH_CURRENT_LINE");
+            remove_session_env("__RUBASH_CURRENT_FILE");
+            remove_session_env("__RUBASH_ARGV0_AFTER_UNSET");
         }
-        mirror_env_remove("__RUBASH_SHELL_NAME");
-        mirror_env_remove(crate::executor::path::COMPATIBLE_SHELL_PATH_ENV);
+        remove_session_env("__RUBASH_SHELL_NAME");
+        remove_session_env(crate::executor::path::COMPATIBLE_SHELL_PATH_ENV);
         // Birth context: the session cwd field (set in the ShellState
         // literal below) starts at the process cwd.
         //
@@ -1236,7 +1225,7 @@ impl Executor {
             std::process::id()
         };
         env_vars.remove("__RUBASH_SHELL_PID");
-        mirror_env_remove("__RUBASH_SHELL_PID");
+        remove_session_env("__RUBASH_SHELL_PID");
 
         // rubash#1095: an async-wrapper spawn (compound_exec.rs) already is
         // GNU's single async/subshell fork (execute_cmd.c:701), so the
@@ -1253,7 +1242,7 @@ impl Executor {
             None
         };
         env_vars.remove("__RUBASH_BG_DEPTH");
-        mirror_env_remove("__RUBASH_BG_DEPTH");
+        remove_session_env("__RUBASH_BG_DEPTH");
         let bg_bashpid_base = if internal_respawn {
             env_vars
                 .get("__RUBASH_BG_BASHPID_BASE")
@@ -1262,7 +1251,7 @@ impl Executor {
             None
         };
         env_vars.remove("__RUBASH_BG_BASHPID_BASE");
-        mirror_env_remove("__RUBASH_BG_BASHPID_BASE");
+        remove_session_env("__RUBASH_BG_BASHPID_BASE");
 
         // rubash#2032: every fork-shaped respawn (async/subshell wrapper,
         // coproc, both process-substitution forms) stamps the parent's
@@ -1283,7 +1272,7 @@ impl Executor {
                 _ => Vec::new(),
             };
         env_vars.remove(super::compound_exec::POSITIONAL_PARAMS_TRANSPORT);
-        mirror_env_remove(super::compound_exec::POSITIONAL_PARAMS_TRANSPORT);
+        remove_session_env(super::compound_exec::POSITIONAL_PARAMS_TRANSPORT);
 
         // rubash#3605: the fork-shaped children that execute the
         // parent's flagged command node (the async `&` wrapper and
@@ -1298,7 +1287,7 @@ impl Executor {
         let respawn_suppress_errexit = internal_respawn
             && env_vars.contains_key(super::compound_exec::SUPPRESS_ERREXIT_TRANSPORT);
         env_vars.remove(super::compound_exec::SUPPRESS_ERREXIT_TRANSPORT);
-        mirror_env_remove(super::compound_exec::SUPPRESS_ERREXIT_TRANSPORT);
+        remove_session_env(super::compound_exec::SUPPRESS_ERREXIT_TRANSPORT);
 
         // rubash#2058: the fork-context stamp (see
         // Executor::fork_context_transport_entries) — the parent's
@@ -1403,7 +1392,7 @@ impl Executor {
         }
         for key in super::compound_exec::FORK_TRANSPORT_KEYS {
             env_vars.remove(key);
-            mirror_env_remove(key);
+            remove_session_env(key);
         }
         // rubash#2521: the fd-delivery contract declaration (see
         // FD_DELIVERY_AT_STAMPED_KEY) — consumed here with the other
@@ -1412,7 +1401,7 @@ impl Executor {
         #[cfg_attr(not(unix), allow(unused_variables))]
         let fd_delivery_at_stamped =
             env_vars.remove(FD_DELIVERY_AT_STAMPED_KEY).as_deref() == Some("1");
-        mirror_env_remove(FD_DELIVERY_AT_STAMPED_KEY);
+        remove_session_env(FD_DELIVERY_AT_STAMPED_KEY);
         // rubash#3300: the respawn proof keys are consumed here with
         // the other transport keys so they never surface as shell
         // variables or ride the process-env mirror into children. The
@@ -1432,8 +1421,8 @@ impl Executor {
             .and_then(|value| value.parse::<u32>().ok());
         env_vars.remove(RESPAWN_PROOF_FD_KEY);
         env_vars.remove(RESPAWN_PROOF_KEY);
-        mirror_env_remove(RESPAWN_PROOF_FD_KEY);
-        mirror_env_remove(RESPAWN_PROOF_KEY);
+        remove_session_env(RESPAWN_PROOF_FD_KEY);
+        remove_session_env(RESPAWN_PROOF_KEY);
 
         // Forked-child fd table restore: a `rubash -c` background/subshell
         // child inherits the parent's fd>=3 File endpoints through the
@@ -1459,10 +1448,10 @@ impl Executor {
                 if let Ok(fd) = num.parse::<u32>() {
                     inherited_fd_handles.entry(fd).or_default().2 = Some(value.clone());
                 }
-                mirror_env_remove(key);
+                remove_session_env(key);
                 return false;
             } else if let Some(_num) = key.strip_prefix("__RUBASH_FD_WPATH_") {
-                mirror_env_remove(key);
+                remove_session_env(key);
                 return false;
             } else {
                 return true;
@@ -1477,7 +1466,7 @@ impl Executor {
                     entry.0 = handle;
                 }
             }
-            mirror_env_remove(key);
+            remove_session_env(key);
             false
         });
         // rubash#2084: a root executor that outlives its construction
@@ -1489,7 +1478,7 @@ impl Executor {
         // dispositions are unobservable afterwards.
         let owns_session_process_state = !process_exit;
         if owns_session_process_state {
-            crate::builtins::kill::session_dispositions_acquire();
+            crate::signals::session_dispositions_acquire();
         }
         let owns_signal_mailbox = if coproc_child_claimed && internal_respawn {
             // A blocked coprocess reader cannot consume a queued TERM,
@@ -1503,7 +1492,7 @@ impl Executor {
             // where GNU's forked child dies silently on the signal
             // (rubash#1882; the #1333 disposition reset is part of
             // the capture).
-            crate::builtins::kill::capture_entry_policy_without_mailbox();
+            crate::signals::capture_entry_policy_without_mailbox();
             false
         } else {
             // startup21: registration moved off the critical path —
@@ -1511,7 +1500,7 @@ impl Executor {
             // only cross-process kill consults the marker. Drop joins
             // the registration thread before unregistering, so the
             // marker never outlives a normally exiting shell.
-            crate::builtins::kill::register_signal_mailbox_async(std::process::id());
+            crate::signals::register_signal_mailbox_async(std::process::id());
             true
         };
 
@@ -1819,8 +1808,8 @@ impl Executor {
             runtime_parse_cache: std::cell::RefCell::new(RuntimeParseCache::new()),
             debug_driver: None,
             debug_syntax_unit_file: None,
-            line_env_os_value: std::cell::RefCell::new(None),
-            file_env_os_value: std::cell::RefCell::new(None),
+            line_session_env_value: std::cell::RefCell::new(None),
+            file_session_env_value: std::cell::RefCell::new(None),
             pre_stamped_line: std::cell::Cell::new(false),
             expansion_probe_active: std::rc::Rc::new(std::cell::Cell::new(false)),
             return_trap_running: false,
@@ -2004,9 +1993,9 @@ impl Executor {
             #[cfg(windows)]
             elevation_handler: None,
             external_command_backend: ExternalCommandBackend::EmulatedInProcess,
-            process_env_snapshot,
             saved_thread_locale,
-            env_write_journal,
+            session_env,
+            session_env_owner: true,
             history_provider: None,
             provider_stamp_ledger: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
         };
@@ -2500,7 +2489,7 @@ impl Executor {
             // Word expansion falls back to the live process environment
             // when a name is absent from env_vars, so clear it there too or
             // `$OLDPWD` would still expand to the rejected value.
-            mirror_env_remove("OLDPWD");
+            remove_session_env("OLDPWD");
         }
         // rubash#2058: see the keep_shlvl parameter.
         if !keep_shlvl {

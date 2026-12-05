@@ -2844,7 +2844,7 @@ impl Executor {
             return false;
         }
         if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some()
-            && crate::builtins::kill::exit_reroutes(signal)
+            && crate::signals::exit_reroutes(signal)
         {
             return true;
         }
@@ -2920,8 +2920,8 @@ impl Executor {
     pub(crate) fn note_routed_untrapped_termsig(&mut self, signal: i32) -> bool {
         if signal == libc::SIGINT as i32
             || self.invocation_interactive()
-            || crate::builtins::kill::direct_child_route_active()
-            || !crate::builtins::kill::exit_reroutes(signal)
+            || crate::signals::direct_child_route_active()
+            || !crate::signals::exit_reroutes(signal)
         {
             return false;
         }
@@ -2986,7 +2986,7 @@ impl Executor {
             rest.push(signal);
         }
         if !rest.is_empty() {
-            crate::builtins::kill::requeue_pending_signals(rest);
+            crate::signals::requeue_pending_signals(rest);
         }
         if found {
             // rubash#2352: same trap-entry capture as
@@ -3008,8 +3008,8 @@ impl Executor {
             if attempt == 1 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            let signals = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let signals =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if signals.is_empty() {
                 continue;
             }
@@ -3040,8 +3040,8 @@ impl Executor {
         }
         let deadline = std::time::Instant::now() + budget;
         loop {
-            let signals = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let signals =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if !signals.is_empty() {
                 let (found, saw_sighup) = self.classify_drained_hangup(signals);
                 if found || saw_sighup {
@@ -3082,7 +3082,7 @@ impl Executor {
         // KERNEL, never through this queue. The boundary poll (and the trap
         // builtin's own mutation path) keeps the two in lockstep.
         #[cfg(unix)]
-        crate::builtins::kill::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
+        crate::signals::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
 
         // rubash#1654: deliveries a flat subshell addressed to the
         // shell's own pid were queued for THIS layer's adjudication
@@ -3094,7 +3094,7 @@ impl Executor {
         // so the CURRENT (restored top-level) trap table below is
         // their only judge (trapped -> run, ignored -> drop,
         // untrapped -> the 128+sig death).
-        let signals = crate::builtins::kill::take_pending_signals(std::process::id())?;
+        let signals = crate::signals::take_pending_signals(std::process::id())?;
         // #682: with_capacity(4) heap-allocated at every command boundary
         // even when no delivery is pending (the common case); Vec::new()
         // defers the allocation to the first push — identical growth
@@ -3104,7 +3104,7 @@ impl Executor {
         let mut queue: Vec<(i32, bool, Option<i32>)> = Vec::new();
         #[cfg(unix)]
         queue.extend(
-            crate::builtins::kill::take_ancestor_signals()
+            crate::signals::take_ancestor_signals()
                 .into_iter()
                 .map(|(signal, sender_status)| (signal, false, Some(sender_status))),
         );
@@ -3114,7 +3114,7 @@ impl Executor {
             // a delivery raced): a signal the kernel no longer routes here
             // cannot be a legitimate pending trap.
             #[cfg(unix)]
-            if stale_check && !crate::builtins::kill::kernel_handler_installed(signal) {
+            if stale_check && !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3128,9 +3128,9 @@ impl Executor {
                 // a synthetic 128+SIGCHLD shell exit when no CHLD trap is
                 // installed (busybox ash `reap*.tests`). SIGCHLD follows
                 // the TARGET numbering: 17 on Linux, 20 on Darwin/BSD
-                // (crate::builtins::kill::SIGCHLD_NUMBER resolves libc on
+                // (crate::signals::SIGCHLD_NUMBER resolves libc on
                 // unix; non-unix keeps the mailbox wire-format 17).
-                if signal == crate::builtins::kill::SIGCHLD_NUMBER {
+                if signal == crate::signals::SIGCHLD_NUMBER {
                     continue;
                 }
                 // sig.c:333 (initialize_shell_signals): every shell sets
@@ -3139,7 +3139,7 @@ impl Executor {
                 // dropped, never a 128+SIGQUIT shell exit. Only a user trap
                 // overrides the ignore, and `trap - QUIT` returns to it
                 // (trap.c marks SIGQUIT SIG_SPECIAL for that reset).
-                if signal == crate::builtins::kill::SIGQUIT_NUMBER {
+                if signal == crate::signals::SIGQUIT_NUMBER {
                     continue;
                 }
                 // rubash#2233/#2346: an untrapped terminating signal
@@ -3167,7 +3167,7 @@ impl Executor {
                     // child's exit boundary can queue the parent's
                     // job-death notice for it (a real child's wait(2)
                     // status carries the same fact).
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
                 // rubash#2353: a routed (ancestor-lane) delivery in
@@ -3181,7 +3181,7 @@ impl Executor {
                 // are excluded inside the helper (its death is the
                 // simulated plain path below, rubash#2236).
                 if !stale_check && self.note_routed_untrapped_termsig(signal) {
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
                 // rubash#2353 (SIGINT cell): a routed SIGINT the
@@ -3201,7 +3201,7 @@ impl Executor {
                 if !stale_check
                     && signal == libc::SIGINT as i32
                     && !self.invocation_interactive()
-                    && !crate::builtins::kill::direct_child_route_active()
+                    && !crate::signals::direct_child_route_active()
                 {
                     continue;
                 }
@@ -3210,7 +3210,7 @@ impl Executor {
                 // child's exit boundary can queue the parent's
                 // job-death notice for it (a real child's wait(2)
                 // status carries the same fact).
-                crate::builtins::kill::note_adjudicated_signal_death(signal);
+                crate::signals::note_adjudicated_signal_death(signal);
                 // rubash#1662: in an interactive shell this abort is a
                 // DISCARD-class unwind (GNU: the interrupted command
                 // ends with 128+sig and the reader prompts again), not
@@ -3497,7 +3497,7 @@ impl Executor {
             return self.observe_signals_comsub_conduit();
         }
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return Ok(());
         }
@@ -3517,7 +3517,7 @@ impl Executor {
             // Stale registry flag from a disposition flip: drop it (see
             // run_pending_signal_traps above).
             #[cfg(unix)]
-            if !crate::builtins::kill::kernel_handler_installed(signal) {
+            if !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3528,10 +3528,10 @@ impl Executor {
             match action {
                 Some(action) if !action.is_empty() => trapped.push(signal),
                 Some(_) => {}
-                None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
+                None if signal == crate::signals::SIGCHLD_NUMBER => {}
                 // sig.c:333: every shell ignores SIGQUIT for itself; an
                 // untrapped delivery while blocked is dropped, not fatal.
-                None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+                None if signal == crate::signals::SIGQUIT_NUMBER => {}
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, delivered while blocked, is
@@ -3572,12 +3572,12 @@ impl Executor {
                     // rubash#2236: same death record as the boundary
                     // dispatch — a blocked wait inside an in-process
                     // child adjudicates the child's death too.
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
             }
         }
-        crate::builtins::kill::requeue_pending_signals(trapped);
+        crate::signals::requeue_pending_signals(trapped);
         Ok(())
     }
 
@@ -3606,7 +3606,7 @@ impl Executor {
         }
         let exit_armed = self.comsub_parent_exit_armed.get()
             || crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some();
-        exit_armed && crate::builtins::kill::exit_reroutes(signal)
+        exit_armed && crate::signals::exit_reroutes(signal)
     }
 
     /// rubash#3401: the shared termsig classifier for `&self` waits
@@ -3626,7 +3626,7 @@ impl Executor {
     #[cfg(unix)]
     pub(in crate::executor) fn pending_termsig_verdict(&self) -> Option<i32> {
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return None;
         }
@@ -3639,7 +3639,7 @@ impl Executor {
                 trapped.push(signal);
                 continue;
             }
-            if !crate::builtins::kill::kernel_handler_installed(signal) {
+            if !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3650,10 +3650,10 @@ impl Executor {
             match action {
                 Some(action) if !action.is_empty() => trapped.push(signal),
                 Some(_) => {}
-                None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
+                None if signal == crate::signals::SIGCHLD_NUMBER => {}
                 // sig.c:333: every shell ignores SIGQUIT for itself; an
                 // untrapped delivery while blocked is dropped, not fatal.
-                None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+                None if signal == crate::signals::SIGQUIT_NUMBER => {}
                 None => {
                     if self.comsub_parent_termsig_armed(signal) {
                         death = Some(signal);
@@ -3663,7 +3663,7 @@ impl Executor {
                 }
             }
         }
-        crate::builtins::kill::requeue_pending_signals(trapped);
+        crate::signals::requeue_pending_signals(trapped);
         death
     }
 
@@ -3767,7 +3767,7 @@ impl Executor {
         if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
             return false;
         }
-        let Some(sender) = crate::builtins::kill::last_delivery_sender_pid(signal) else {
+        let Some(sender) = crate::signals::last_delivery_sender_pid(signal) else {
             return false;
         };
         if sender == std::process::id() {
@@ -3837,7 +3837,7 @@ impl Executor {
             #[cfg(unix)]
             match self.observe_signals_while_blocked() {
                 Err(ExecuteError::ExitCode(code)) if code == 128 + libc::SIGINT => {
-                    if crate::builtins::kill::last_delivery_kernel_caused(libc::SIGINT) {
+                    if crate::signals::last_delivery_kernel_caused(libc::SIGINT) {
                         return Ok(Some(libc::SIGINT));
                     }
                     // The delivery is forgotten (see above), so the
@@ -3857,7 +3857,7 @@ impl Executor {
                 // Stopped arm. Any other untrapped delivery keeps the
                 // pre-existing unwind.
                 if let ExecuteError::ExitCode(code) = error {
-                    if code == 128 + crate::builtins::kill::SIGTSTP_NUMBER {
+                    if code == 128 + crate::signals::SIGTSTP_NUMBER {
                         return self.windows_stop_virtual_sleep(command_text, deadline);
                     }
                 }
@@ -3866,8 +3866,8 @@ impl Executor {
             // observe_signals_while_blocked re-queued any trapped
             // deliveries; take them back for the virtual-child check
             // and put back whatever does not abort the sleep.
-            let pending = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let pending =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if pending.is_empty() {
                 continue;
             }
@@ -3881,13 +3881,13 @@ impl Executor {
                     // trapped arrival. Before the stop class joined
                     // the managed set no such delivery could be pending
                     // here at all; the exclusion keeps that invariant.
-                    !crate::builtins::kill::kernel_is_stop_class(signal)
-                        && crate::builtins::kill::kernel_handler_installed(signal)
+                    !crate::signals::kernel_is_stop_class(signal)
+                        && crate::signals::kernel_handler_installed(signal)
                         // Kernel-caused (terminal ^C): the real child
                         // dies, rubash#1034. Kill(2)-caused: the real
                         // child dies only when the delivery addressed
                         // the shared process group (rubash#2241).
-                        && (crate::builtins::kill::last_delivery_kernel_caused(signal)
+                        && (crate::signals::last_delivery_kernel_caused(signal)
                             || self.delivery_would_kill_virtual_child(signal))
                         && signal_trap_name(signal).is_some_and(|name| {
                             crate::builtins::trap::get_trap_action(
@@ -3903,7 +3903,7 @@ impl Executor {
                     false
                 }
             });
-            crate::builtins::kill::requeue_pending_signals(pending);
+            crate::signals::requeue_pending_signals(pending);
             if let Some(signal) = abort {
                 self.run_pending_signal_traps()?;
                 return Ok(Some(signal));
@@ -3941,7 +3941,7 @@ impl Executor {
         command: &str,
         deadline: std::time::Instant,
     ) -> Result<Option<i32>, ExecuteError> {
-        use crate::builtins::kill::SIGTSTP_NUMBER;
+        use crate::signals::SIGTSTP_NUMBER;
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
             return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER));
@@ -3969,7 +3969,7 @@ impl Executor {
         // race process creation under wine.
         let mut suspended = false;
         for _ in 0..3 {
-            if crate::builtins::kill::send_signal(pid, SIGTSTP_NUMBER).is_ok() {
+            if crate::signals::send_signal(pid, SIGTSTP_NUMBER).is_ok() {
                 suspended = true;
                 break;
             }
@@ -3990,7 +3990,7 @@ impl Executor {
         // discard before returning it; a stop is neither — drop both
         // records so no death notice prints and the list continues
         // (GNU jobs.c:3243; see windows_stop_fg_child).
-        let _ = crate::builtins::kill::take_adjudicated_signal_death();
+        let _ = crate::signals::take_adjudicated_signal_death();
         self.take_signal_discard_pending();
         self.windows_mark_fg_stopped(pid, command, SIGTSTP_NUMBER);
         self.background_children
@@ -6332,7 +6332,7 @@ impl Executor {
         // behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         let mut child = Command::new(&exe);
         child.arg("-c").arg(source);
         // rubash#2356: gather the respawn environment into a Vec
@@ -6395,7 +6395,7 @@ impl Executor {
         // 5816-5817). Consumed by the child's init under the provenance
         // gate.
         env_entries.push((
-            crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+            crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
             "procsub".to_string(),
         ));
         // rubash#3300: the per-spawn proof pair (fd number + nonce).
@@ -6633,6 +6633,10 @@ impl Executor {
         // the gather above).
         let argv_bytes = exe.as_os_str().len() + source.len() + 8;
         let (env_entries, state_temp) = self.spill_respawn_env_entries(env_entries, argv_bytes);
+        // rubash#4205: the entries layer over this session's environment
+        // view, not over the inherited process block (see
+        // apply_session_env_base).
+        self.apply_session_env_base(&mut child);
         for (key, value) in env_entries {
             child.env(key, value);
         }
@@ -8703,7 +8707,13 @@ impl Executor {
         let spawned = (|| -> Option<std::process::Child> {
             let exe = std::env::current_exe().ok()?;
             let carrier_file = fs::File::open(carrier).ok()?;
-            std::process::Command::new(exe)
+            let mut command = std::process::Command::new(exe);
+            // rubash#4205: the body runs in the block this session's
+            // children inherit — its environment view (see
+            // apply_session_env_base), which the process block used to
+            // mirror.
+            self.apply_session_env_base(&mut command);
+            command
                 .arg("--internal-procsub-body")
                 .arg(carrier)
                 .arg(&body_path)
@@ -12194,7 +12204,7 @@ pub(crate) fn signal_trap_name(signal: i32) -> Option<String> {
     if signal <= 0 {
         return None;
     }
-    crate::builtins::kill::translate_signal(&signal.to_string()).map(|name| format!("SIG{name}"))
+    crate::signals::translate_signal(&signal.to_string()).map(|name| format!("SIG{name}"))
 }
 
 /// rubash#2282: the full set of descriptor slots a command's own

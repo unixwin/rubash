@@ -1563,7 +1563,7 @@ impl Executor {
                     executor.shell_state.env_vars.attr_of("LC_ALL").array,
                     executor.shell_state.env_vars.attr_of("LC_ALL").assoc,
                 );
-                crate::executor::sync_shell_assignment_process_env(
+                crate::executor::sync_shell_assignment_session_env(
                     &executor.shell_state.env_vars,
                     &var,
                     &new_value,
