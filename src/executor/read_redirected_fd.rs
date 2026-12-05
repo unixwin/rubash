@@ -125,7 +125,7 @@ impl Executor {
                         Some(line) => trim_read_input(
                             line,
                             delimiter,
-                            self.read_delim_word_byte,
+                            self.read_runtime.read_delim_word_byte,
                             char_limit,
                             exact_char_limit,
                             escape_aware,
@@ -133,7 +133,7 @@ impl Executor {
                         ),
                         None => {
                             if !self.fd_table.read_timed_out {
-                                self.read_eof_no_delimiter = true;
+                                self.read_runtime.read_eof_no_delimiter = true;
                             }
                             String::new()
                         }
@@ -144,13 +144,13 @@ impl Executor {
             let (record, eof_no_delimiter) = slurped_record(
                 output,
                 delimiter,
-                self.read_delim_word_byte,
+                self.read_runtime.read_delim_word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
                 raw,
             );
-            self.read_eof_no_delimiter |= eof_no_delimiter;
+            self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
             return Some(record);
         }
 
@@ -203,7 +203,7 @@ impl Executor {
                         Some(line) => trim_read_input(
                             line,
                             delimiter,
-                            self.read_delim_word_byte,
+                            self.read_runtime.read_delim_word_byte,
                             char_limit,
                             exact_char_limit,
                             escape_aware,
@@ -211,7 +211,7 @@ impl Executor {
                         ),
                         None => {
                             if !self.fd_table.read_timed_out {
-                                self.read_eof_no_delimiter = true;
+                                self.read_runtime.read_eof_no_delimiter = true;
                             }
                             String::new()
                         }
@@ -249,13 +249,13 @@ impl Executor {
             let (record, eof_no_delimiter) = slurped_record(
                 input,
                 delimiter,
-                self.read_delim_word_byte,
+                self.read_runtime.read_delim_word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
                 raw,
             );
-            self.read_eof_no_delimiter |= eof_no_delimiter;
+            self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
             return Some(record);
         }
         // Same byte-preserving contract as read_io.rs for the shell-owned
@@ -267,13 +267,13 @@ impl Executor {
         let (record, eof_no_delimiter) = slurped_record(
             input,
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
             escape_aware,
             raw,
         );
-        self.read_eof_no_delimiter |= eof_no_delimiter;
+        self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
         Some(record)
     }
 
@@ -364,13 +364,13 @@ impl Executor {
                 let (record, eof_no_delimiter) = slurped_record(
                     input,
                     delimiter,
-                    self.read_delim_word_byte,
+                    self.read_runtime.read_delim_word_byte,
                     char_limit,
                     exact_char_limit,
                     escape_aware,
                     raw,
                 );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
+                self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
                 return Some(record);
             }
         }
@@ -381,13 +381,13 @@ impl Executor {
             let (record, eof_no_delimiter) = slurped_record(
                 input,
                 delimiter,
-                self.read_delim_word_byte,
+                self.read_runtime.read_delim_word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
                 raw,
             );
-            self.read_eof_no_delimiter |= eof_no_delimiter;
+            self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
             return Some(record);
         }
         let input = if let Some(pre) = preexpanded_stdin_body(body) {
@@ -398,13 +398,13 @@ impl Executor {
         let (record, eof_no_delimiter) = slurped_record(
             input,
             delimiter,
-            self.read_delim_word_byte,
+            self.read_runtime.read_delim_word_byte,
             char_limit,
             exact_char_limit,
             escape_aware,
             raw,
         );
-        self.read_eof_no_delimiter |= eof_no_delimiter;
+        self.read_runtime.read_eof_no_delimiter |= eof_no_delimiter;
         Some(record)
     }
 }
@@ -800,7 +800,7 @@ impl Executor {
             trim_read_input(
                 output,
                 delimiter,
-                self.read_delim_word_byte,
+                self.read_runtime.read_delim_word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
@@ -859,7 +859,7 @@ impl Executor {
                     trim_read_input(
                         output,
                         delimiter,
-                        self.read_delim_word_byte,
+                        self.read_runtime.read_delim_word_byte,
                         char_limit,
                         exact_char_limit,
                         escape_aware,

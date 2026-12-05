@@ -1663,7 +1663,7 @@ impl Executor {
             // here; a stage command with its own `< file` re-dup2's first
             // (redir.c) and the table entry IS the truth again.
             if *fd == 0
-                && self.pipeline_stdin_stream.is_some()
+                && self.pipeline_runtime.pipeline_stdin_stream.is_some()
                 && cmd
                     .and_then(|command| command.redirect_in.as_ref())
                     .is_none()
