@@ -2073,6 +2073,7 @@ impl Executor {
                 })
             })
             .collect::<Vec<_>>();
+        self.pipeline_stage_word_memo.replace(None);
         drop(_declare_assoc_guard);
         // GNU subst.c:9955-9956 + 4288-4296: a bad array subscript in a
         // length expansion (${#arr[bad]}) returns &expand_wdesc_error, which
@@ -2456,6 +2457,20 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
+        let memo_key = (
+            index,
+            word.to_string(),
+            raw.map(std::string::ToString::to_string),
+        );
+        if let Some(cached) = self
+            .pipeline_stage_word_memo
+            .borrow()
+            .as_ref()
+            .and_then(|map| map.get(&memo_key).cloned())
+        {
+            return cached;
+        }
+        let saved_memo = self.pipeline_stage_word_memo.take();
         let saved_frame = self
             .comsub_site_frame
             .replace(Some(crate::executor::ComsubSiteFrame {
@@ -2465,6 +2480,10 @@ impl Executor {
             }));
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
+        if let Some(mut map) = saved_memo {
+            map.insert(memo_key, expanded.clone());
+            self.pipeline_stage_word_memo.replace(Some(map));
+        }
         expanded
     }
 
