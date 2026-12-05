@@ -3425,10 +3425,19 @@ fn issue2859_jobs_face_two_background_jobs_count() {
 fn issue2859_jobs_face_reaped_job_does_not_count() {
     let mut session = issue863_gap6_session();
     issue863_gap6_run(&mut session, "sleep 0.1 &");
-    issue863_gap6_run(&mut session, "sleep 0.5");
-    // The boundary refresh runs at the start of the next top-level
-    // command, so one no-op line forces the reap before the read.
-    issue863_gap6_run(&mut session, ":");
+    // Under heavy parallel CI load (notably macOS), the background
+    // `sleep 0.1` child can take longer than a fixed 0.5s window to
+    // spawn and exit. Poll with `:` (boundary refresh, no explicit
+    // `wait`) until the child exits and is reaped, then assert repeated
+    // reads stay 0 without flickering.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        issue863_gap6_run(&mut session, ":");
+        if session.background_job_count() == 0 || std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     assert_eq!(session.background_job_count(), 0);
     assert_eq!(session.background_job_count(), 0);
     assert_eq!(session.background_job_count(), 0);
