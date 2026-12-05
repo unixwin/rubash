@@ -311,25 +311,26 @@ pub(in crate::executor) fn simple_command_first_word_end_line(cmd: &CommandNode)
 /// execute_cmd.c:1799-1806: inside a user `( )` child, a body that is a
 /// single simple command is marked CMD_NO_FORK — a disk command then
 /// execs in that child (execute_cmd.c:5782-5784 nofork) instead of
-/// forking a member. The exec is abandoned when the command leaves FIFOs
-/// pending (execute_cmd.c:4927-4929 fifos_pending, i.e. a process
-/// substitution), and an async (`cmd &`) body forks by construction.
+/// forking a member, and an async (`cmd &`) body forks by construction.
 /// In the no-fork shapes anything the body kills IS the subshell
 /// process, so the parent's job table names the whole `( ... )`
 /// (rubash#2236); a multi-command body forks each member, whose notice
 /// names the bare member text (rubash#2697). `body` is the region's
 /// command list.
+///
+/// A process substitution does NOT defeat the optimization. The
+/// `fifos_pending` check this function used to cite (execute_cmd.c:4927)
+/// cannot rescue the exec here: a procsub as an ARGUMENT never made the
+/// command list a FIFO, and GNU still runs these bodies in the subshell
+/// process — an external body carrying a procsub redirect
+/// (`( dd … > >(cat) )`) is reported by the parent with the whole
+/// `( ... )` text, verified against GNU 5.3.20. Excluding procsubs here
+/// made those bodies print the BARE member text instead.
 pub(in crate::executor) fn subshell_body_runs_in_parens_process(body: &[CommandNode]) -> bool {
     let [node] = body else {
         return false;
     };
-    command_is_plain_simple(node)
-        && !node.background
-        && node.process_substitutions.is_empty()
-        && !node
-            .redirects
-            .iter()
-            .any(|redirect| redirect.target.starts_with("<(") || redirect.target.starts_with(">("))
+    command_is_plain_simple(node) && !node.background
 }
 
 /// Whether `cmd` is a plain simple command — no compound payload and
@@ -1388,6 +1389,48 @@ mod literal_render_tests {
         let ast = crate::parser::parse(&tokens);
         assert_eq!(ast.commands.len(), 1, "{src:?} should parse to one command");
         ast.commands.into_iter().next().unwrap()
+    }
+
+    fn subshell_body(src: &str) -> Vec<crate::parser::CommandNode> {
+        parse_one(src)
+            .subshell_command
+            .expect("a subshell command")
+            .body
+    }
+
+    /// rubash#2697 review R1: a single-simple-command `( )` body runs in
+    /// the subshell process (CMD_NO_FORK), so the parent names the whole
+    /// `( ... )` text for its death. A process substitution must not
+    /// change that — least of all one used as an ARGUMENT, which leaves
+    /// the command list's FIFO state untouched. GNU 5.3.20 prints the
+    /// whole text for every shape below except the two-command body,
+    /// which forks its members and names the bare one.
+    #[test]
+    fn single_command_body_keeps_whole_text_through_a_process_substitution() {
+        for src in [
+            "( kill -KILL $BASHPID )",
+            "( kill -KILL $BASHPID > >(cat >/dev/null) )",
+            "( kill -KILL $BASHPID >(cat >/dev/null) )",
+            "( dd if=/dev/zero of=big bs=1024 count=4 > >(cat >/dev/null) )",
+            "( dd if=/dev/zero of=big bs=1024 count=4 2>/dev/null >(cat >/dev/null) )",
+        ] {
+            assert!(
+                subshell_body_runs_in_parens_process(&subshell_body(src)),
+                "single-simple-command body must keep the whole `( ... )` \
+                 text even with a process substitution: {src:?}"
+            );
+        }
+        // The forking shapes keep the bare-member classification.
+        assert!(
+            !subshell_body_runs_in_parens_process(&subshell_body("( : ; kill -KILL $BASHPID )")),
+            "a two-command body forks its members and names the bare one"
+        );
+        assert!(
+            !subshell_body_runs_in_parens_process(&subshell_body(
+                "( command > >(cat >/dev/null) & )"
+            )),
+            "an async body forks by construction"
+        );
     }
 
     /// rubash#2493: GNU closes a brace group through
