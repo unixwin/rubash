@@ -1924,6 +1924,8 @@ impl Executor {
             pipeline_stage_pre_traced: std::cell::Cell::new(false),
             pipeline_stage_restricted_refused: std::cell::Cell::new(false),
             pipeline_stage_bad_substitution_discarded: std::cell::Cell::new(false),
+            pipeline_stage_word_memo: std::cell::RefCell::new(None),
+            pipeline_stage_added_errexit_suppression: std::cell::Cell::new(false),
             last_heredoc_warning_source: RefCell::new(None),
             heredoc_admission_declined_source: RefCell::new(None),
             comsub_leading_newlines: Cell::new(0),
