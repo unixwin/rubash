@@ -195,6 +195,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "rubash-build-info",
+ "sha2",
  "signal-hook",
  "stacker",
  "windows-sys",

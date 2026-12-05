@@ -113,13 +113,16 @@ signal-hook = { version = "0.3", features = ["extended-siginfo"] }
 # rubash#827: build.rs stamps a `-dirty-<8 hex>` digest of the uncommitted
 # diff into the version banner (#488: a bare HEAD hash does not guarantee
 # content). rubash#4207: the git queries and the digest moved to the
-# `rubash-build-info` workspace crate, so `sha2` is no longer needed here —
-# the root build script only re-emits the crate's two values.
+# `rubash-build-info` workspace crate, so the *build script* no longer needs
+# `sha2` — it only re-emits the crate's two values. The test suite still
+# hashes in-process (tests/issues_2800_2999/issue2900_*), so sha2 stays a
+# dev-dependency.
 [build-dependencies]
 rubash-build-info = { path = "crates/build-info", version = "1.5.3" }
 
 [dev-dependencies]
 pretty_assertions = "1.4"
+sha2 = "0.10"
 
 [profile.release]
 opt-level = 3
