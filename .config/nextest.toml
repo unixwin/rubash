@@ -15,3 +15,17 @@ slow-timeout = { period = "30s", terminate-after = 3, grace-period = "10s" }
 [[profile.ci.overrides]]
 filter = 'binary_id(rubash::enable_dynamic_loading)'
 threads-required = "num-test-threads"
+
+# Retry the two regression families whose pins assert on a kill-then-wait
+# seed that GNU bash itself races: a death processed during the `wait`
+# instead of before it flips the expected 1/0 to 0/0 (the seed is documented
+# as racy in the header of issue2340_wait_job_retention_regressions.rs).
+# Measured on master and on PR heads alike at a few percent under CI load,
+# so a single red run is not a regression signal: issue2340 alone produced
+# 4-of-4 reds in one census (run 47384980222) and a clean green in the next,
+# and issue2983 failed on master's own census while passing on a PR.
+# `retries` only affects the CI profile, so a red here means three
+# consecutive failures of the same test, which is a real signal again.
+[[profile.ci.overrides]]
+filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/)'
+retries = 2

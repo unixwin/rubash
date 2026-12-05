@@ -16,7 +16,7 @@ use super::{
 };
 use crate::executor::arithmetic::eval_conditional_arith_value;
 use crate::executor::builtin_diag::DiagKind;
-use crate::executor::local_helpers::sync_shell_assignment_process_env;
+use crate::executor::local_helpers::sync_shell_assignment_session_env;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 use crate::executor::types::ARRAY_FIELD_SPLIT_MARKER;
 
@@ -613,7 +613,7 @@ pub(super) fn assign_declare_names(
                 // rubash#1531: same bind hook as the scalar path below —
                 // gated names (locale family) must reach the process-env
                 // mirror on a declare bind too.
-                sync_shell_assignment_process_env(variables, var_name, value);
+                sync_shell_assignment_session_env(variables, var_name, value);
                 // rubash#1692: a declare bind is bind_variable — GNU's
                 // sv_locale watcher fires on it (variables.c:6272).
                 if let Some(warning) = crate::locale::locale_assignment_warning(var_name, variables)
@@ -904,7 +904,7 @@ pub(super) fn assign_declare_names(
         // plain `declare LC_COLLATE=de_DE.UTF-8` must re-collate at
         // once. The sync is gated (#916), so ordinary names pay only
         // the name check.
-        sync_shell_assignment_process_env(variables, var_name, &value);
+        sync_shell_assignment_session_env(variables, var_name, &value);
         // rubash#1692: same sv_locale bind hook as the nameref path
         // above (variables.c:6272).
         if let Some(warning) = crate::locale::locale_assignment_warning(var_name, variables) {

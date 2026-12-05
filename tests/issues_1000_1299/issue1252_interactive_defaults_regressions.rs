@@ -46,6 +46,16 @@ fn rubash(args: &[&str], script: &str) -> (String, String, Option<i32>) {
 
 /// Run `rubash -i <probe file>` under a `script(1)` PTY and return
 /// the merged transcript; None when script(1) is unavailable.
+///
+/// HOME is the (empty) scratch dir so the interactive shell sources no
+/// personal rc file: an interactive non-login shell runs
+/// execute_bashrc_file (shell.c:1235-1236), which reads ~/.bashrc
+/// (DEFAULT_BASHRC, shell.c:1143). With the account's HOME the
+/// transcript depended on that file: an Ubuntu default .bashrc
+/// aliases `grep --color=auto`, which wraps the matched `monitor` in
+/// color escapes, and the census fg transcript carried a
+/// `[[ ... =~ ... ]]` parse error that is not in the probe -- most
+/// likely the runner account's rc (rubash#4203 triage).
 #[cfg(unix)]
 fn rubash_pty_interactive(probe_body: &str) -> Option<String> {
     if Command::new("script").arg("--version").output().is_err() {
@@ -69,6 +79,7 @@ fn rubash_pty_interactive(probe_body: &str) -> Option<String> {
     );
     let out = Command::new("script")
         .args(["-qec", &cmdline, "/dev/null"])
+        .env("HOME", &dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
