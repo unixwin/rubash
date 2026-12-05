@@ -1346,7 +1346,7 @@ impl Executor {
                     .env_vars
                     .get(name)
                     .cloned()
-                    .or_else(|| env::var(name).ok())
+                    .or_else(|| self.session_env_var(name))
                 {
                     ordered_env_insert(&mut env_vars, name.to_string(), value);
                 }
@@ -2343,8 +2343,7 @@ impl Executor {
         // written). GNU has no wrapper interposed: the delivery
         // reaches the script process and its trap runs. The guard
         // is inert outside wrapper-role processes (and off unix).
-        let _wrapper_relay_guard =
-            crate::builtins::kill::WrapperRelayTargetGuard::publish(child.id());
+        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
         #[cfg(not(unix))]
         {
             // jobs.c:3064 wait_for blocks in waitchld — reaping any
@@ -2378,7 +2377,7 @@ impl Executor {
                     // Stopped arm. Any other untrapped delivery keeps
                     // the pre-existing kill-the-child unwind below.
                     if let ExecuteError::ExitCode(code) = error {
-                        if code == 128 + crate::builtins::kill::SIGTSTP_NUMBER {
+                        if code == 128 + crate::signals::SIGTSTP_NUMBER {
                             if let Some(stopped) = self.windows_stop_fg_child(child, command) {
                                 return Ok(stopped);
                             }
@@ -2450,7 +2449,7 @@ impl Executor {
                         == Some(libc::SIGINT)
                     {
                         if trapped.is_some() {
-                            crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
+                            crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                         } else {
                             self.termsig_death_trap_status = Some(self.exit_code);
                             self.exit_code = 128 + libc::SIGINT;
@@ -2463,7 +2462,7 @@ impl Executor {
                         // (child_caught_sigint != 0) and SIGINT is trapped — run
                         // the trap handler at the boundary without treating the job
                         // as interrupted.
-                        crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
+                        crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                     }
                 }
                 status
@@ -2516,9 +2515,9 @@ impl Executor {
     ) -> Option<std::process::ExitStatus> {
         use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::ExitStatusExt;
-        let stop = crate::builtins::kill::SIGTSTP_NUMBER;
+        let stop = crate::signals::SIGTSTP_NUMBER;
         let pid = child.id();
-        if crate::builtins::kill::send_signal(pid, stop).is_err() {
+        if crate::signals::send_signal(pid, stop).is_err() {
             // The child may have finished in the race between the
             // last slice poll and the suspend: a finished child
             // reports its natural status, not a stop.
@@ -2530,7 +2529,7 @@ impl Executor {
         // observe() classified the delivery as a death + (interactive)
         // discard before returning it; a stop is neither — drop both
         // records so no death notice prints and the list continues.
-        let _ = crate::builtins::kill::take_adjudicated_signal_death();
+        let _ = crate::signals::take_adjudicated_signal_death();
         self.take_signal_discard_pending();
         // Duplicate the handle before the caller drops `child`: the
         // duplicate keeps the suspended process waitable for fg/bg/wait.
@@ -5655,7 +5654,7 @@ impl Executor {
         #[cfg(unix)]
         unsafe {
             use std::os::unix::process::CommandExt;
-            process.pre_exec(crate::builtins::kill::child_pre_exec_reset);
+            process.pre_exec(crate::signals::child_pre_exec_reset);
         }
         // rubash#3219: a child born inside an in-process fork region
         // also takes the region's recorded ulimit pairs — the
@@ -5675,7 +5674,7 @@ impl Executor {
         if fg_job_control {
             unsafe {
                 use std::os::unix::process::CommandExt;
-                process.pre_exec(crate::builtins::kill::child_pre_exec_setpgid);
+                process.pre_exec(crate::signals::child_pre_exec_setpgid);
             }
         }
 
@@ -5805,7 +5804,7 @@ impl Executor {
                 // setpgid has run.
                 #[cfg(unix)]
                 if fg_job_control {
-                    crate::builtins::kill::group_spawned_child(child.id());
+                    crate::signals::group_spawned_child(child.id());
                 }
                 for dup in parent_side_dups {
                     crate::fd::close_handle(dup);
@@ -6431,12 +6430,12 @@ impl ForegroundWaitSigintGuard {
                 sigint_epoch_at_arm: 0,
             };
         }
-        crate::builtins::kill::hold_fg_sigint();
+        crate::signals::hold_fg_sigint();
         Self {
             armed: true,
             script_recording: false,
             held: true,
-            sigint_epoch_at_arm: crate::builtins::kill::sigint_kernel_epoch(),
+            sigint_epoch_at_arm: crate::signals::sigint_kernel_epoch(),
         }
     }
 
@@ -6459,7 +6458,7 @@ impl ForegroundWaitSigintGuard {
             };
         }
         if sigint_disposition_is_default() {
-            crate::builtins::kill::hold_fg_sigint();
+            crate::signals::hold_fg_sigint();
             return Self {
                 armed: false,
                 script_recording: true,
@@ -6504,10 +6503,8 @@ impl ForegroundWaitSigintGuard {
 /// Shared with the pipeline job-control wait (rubash#2836 slice 4).
 #[cfg(unix)]
 pub(in crate::executor) fn fg_forward_drain(sigint_guard: &ForegroundWaitSigintGuard) -> bool {
-    let pending =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
-    let epoch_moved =
-        crate::builtins::kill::sigint_kernel_epoch() != sigint_guard.sigint_epoch_at_arm();
+    let pending = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let epoch_moved = crate::signals::sigint_kernel_epoch() != sigint_guard.sigint_epoch_at_arm();
     if !pending.is_empty() {
         let rest: Vec<i32> = if epoch_moved {
             pending
@@ -6518,7 +6515,7 @@ pub(in crate::executor) fn fg_forward_drain(sigint_guard: &ForegroundWaitSigintG
             pending
         };
         if !rest.is_empty() {
-            crate::builtins::kill::requeue_pending_signals(rest);
+            crate::signals::requeue_pending_signals(rest);
         }
     }
     epoch_moved
@@ -6661,8 +6658,7 @@ fn wait_fg_child_recording(
     // The handler is still installed for one more instant —
     // give a just-landed SIGINT its recorded verdict before
     // the guard's Drop restores the steady disposition.
-    let pending =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let pending = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
     if !pending.is_empty() {
         let mut rest = Vec::with_capacity(pending.len());
         for signal in pending {
@@ -6672,7 +6668,7 @@ fn wait_fg_child_recording(
                 rest.push(signal);
             }
         }
-        crate::builtins::kill::requeue_pending_signals(rest);
+        crate::signals::requeue_pending_signals(rest);
     }
     Ok(status)
 }
@@ -6776,7 +6772,7 @@ pub(in crate::executor) fn foreground_sigint_needs_protection(executor: &Executo
     if sigint_disposition_is_default() {
         return true;
     }
-    crate::builtins::kill::kernel_handler_installed(libc::SIGINT)
+    crate::signals::kernel_handler_installed(libc::SIGINT)
         && crate::builtins::trap::get_trap_action(&executor.shell_state.env_vars, "SIGINT")
             .is_none()
 }
@@ -6811,7 +6807,7 @@ impl Drop for ForegroundWaitSigintGuard {
         if !self.armed && !self.held {
             return;
         }
-        crate::builtins::kill::release_fg_sigint();
+        crate::signals::release_fg_sigint();
     }
 }
 
@@ -6842,7 +6838,7 @@ impl ForegroundBuiltinSigintGuard {
         if !foreground_sigint_needs_protection(executor) {
             return Self { armed: false };
         }
-        crate::builtins::kill::hold_fg_sigint();
+        crate::signals::hold_fg_sigint();
         Self { armed: true }
     }
 
@@ -6861,7 +6857,7 @@ impl ForegroundBuiltinSigintGuard {
             return false;
         }
         let pending =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if pending.is_empty() {
             return false;
         }
@@ -6879,15 +6875,15 @@ impl ForegroundBuiltinSigintGuard {
             // like the trapped path's origin check in
             // sleep_interruptibly).
             if signal == libc::SIGINT
-                && crate::builtins::kill::kernel_handler_installed(signal)
-                && crate::builtins::kill::last_delivery_kernel_caused(signal)
+                && crate::signals::kernel_handler_installed(signal)
+                && crate::signals::last_delivery_kernel_caused(signal)
             {
                 interrupted = true;
             } else {
                 rest.push(signal);
             }
         }
-        crate::builtins::kill::requeue_pending_signals(rest);
+        crate::signals::requeue_pending_signals(rest);
         interrupted
     }
 }
@@ -6898,7 +6894,7 @@ impl Drop for ForegroundBuiltinSigintGuard {
         if !self.armed {
             return;
         }
-        crate::builtins::kill::release_fg_sigint();
+        crate::signals::release_fg_sigint();
     }
 }
 
@@ -7150,9 +7146,9 @@ unsafe fn raw_fork_async_child(
         libc::nanosleep(&delay, std::ptr::null_mut());
     }
     let pre_exec: std::io::Result<()> = if monitor {
-        crate::builtins::kill::child_pre_exec_reset_grouped()
+        crate::signals::child_pre_exec_reset_grouped()
     } else {
-        crate::builtins::kill::child_pre_exec_reset_async()
+        crate::signals::child_pre_exec_reset_async()
     };
     if let Err(error) = pre_exec {
         let code = error.raw_os_error().unwrap_or(0);
@@ -7342,7 +7338,7 @@ fn materialize_required_windows_env(
         if let Some(value) = shell_env_vars
             .get(name)
             .cloned()
-            .or_else(|| env::var(name).ok())
+            .or_else(|| crate::executor::session_env::active_session_env_var(name))
         {
             ordered_env_insert(env_vars, name.to_string(), value);
         }
@@ -7351,7 +7347,7 @@ fn materialize_required_windows_env(
     let home = ordered_env_get(env_vars, "USERPROFILE")
         .cloned()
         .or_else(|| shell_env_vars.get("USERPROFILE").cloned())
-        .or_else(|| env::var("USERPROFILE").ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var("USERPROFILE"))
         .or_else(|| {
             ordered_env_get(env_vars, "HOME")
                 .or_else(|| shell_env_vars.get("HOME"))

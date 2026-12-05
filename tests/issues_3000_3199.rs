@@ -9,6 +9,8 @@ mod issue3004_git_complete_ctrl_byte_names;
 #[allow(non_snake_case)]
 #[path = "issues_3000_3199/issue3008_printf_S_c_locale_regressions.rs"]
 mod issue3008_printf_S_c_locale_regressions;
+#[path = "issues_3000_3199/issue3009_printf_v_locale_warning.rs"]
+mod issue3009_printf_v_locale_warning;
 #[path = "issues_3000_3199/issue3016_e316_assignment_concat_regressions.rs"]
 mod issue3016_e316_assignment_concat_regressions;
 #[path = "issues_3000_3199/issue3017_set_listing_ansic_quote_regressions.rs"]
@@ -47,6 +49,8 @@ mod issue3034_assignment_paren_expansion_regressions;
 mod issue3035_sourced_function_error_file_regressions;
 #[path = "issues_3000_3199/issue3045_case_for_assignment_word.rs"]
 mod issue3045_case_for_assignment_word;
+#[path = "issues_3000_3199/issue3046_exec_pipeline_chardev_stdin.rs"]
+mod issue3046_exec_pipeline_chardev_stdin;
 #[path = "issues_3000_3199/issue3048_diagnostic_prefix_residuals.rs"]
 mod issue3048_diagnostic_prefix_residuals;
 #[path = "issues_3000_3199/issue3049_bats71_ctrl_c_hang.rs"]
@@ -61,6 +65,10 @@ mod issue3053_time_procsub_first_element_stamp;
 mod issue3054_respawn_first_word_end_line;
 #[path = "issues_3000_3199/issue3058_assignment_comsub_carrier_leak.rs"]
 mod issue3058_assignment_comsub_carrier_leak;
+#[path = "issues_3000_3199/issue3059_arith_locale_warning.rs"]
+mod issue3059_arith_locale_warning;
+#[path = "issues_3000_3199/issue3060_for_loop_locale_warning.rs"]
+mod issue3060_for_loop_locale_warning;
 #[path = "issues_3000_3199/issue3061_printf_v_element_storage.rs"]
 mod issue3061_printf_v_element_storage;
 #[path = "issues_3000_3199/issue3063_question_substring.rs"]

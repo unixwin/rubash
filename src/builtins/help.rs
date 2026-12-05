@@ -59,7 +59,7 @@ where
     E: Write,
 {
     let layout = HelpListingLayout {
-        columns_var: std::env::var("COLUMNS").ok(),
+        columns_var: crate::builtins::prefix::session_carrier("COLUMNS"),
         multibyte: crate::locale::is_multi_byte_active(),
     };
     execute_with_io_and_layout(args, stdout, stderr, &layout)
@@ -667,5 +667,5 @@ fn diagnostic_prefix() -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791): the old fallback's "rubash: " literal named
     // every renamed shell "rubash" whenever one arm was missing.
-    crate::builtins::prefix::diagnostic_prefix(&|key: &str| std::env::var(key).ok())
+    crate::builtins::prefix::diagnostic_prefix(&crate::builtins::prefix::session_carrier)
 }

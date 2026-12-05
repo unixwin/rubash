@@ -1220,7 +1220,7 @@ impl Executor {
                         if let Some(sig) = self.pending_termsig_verdict() {
                             let _ = spawned.kill();
                             let _ = spawned.wait();
-                            crate::builtins::kill::requeue_pending_signals(vec![sig]);
+                            crate::signals::requeue_pending_signals(vec![sig]);
                             self.last_command_substitution_status.set(Some(128 + sig));
                             return Some(String::new());
                         }

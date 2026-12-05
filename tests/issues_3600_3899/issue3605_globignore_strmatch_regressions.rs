@@ -115,7 +115,7 @@ fn strmatch_probe_object() -> &'static Path {
         let source = dir.join("strmatch_probe.c");
         std::fs::write(
             &source,
-            include_str!("fixtures/dynamic_builtin/strmatch_probe.c"),
+            include_str!("../fixtures/dynamic_builtin/strmatch_probe.c"),
         )
         .expect("write fixture source");
         let object = dir.join("strmatch_probe.so");

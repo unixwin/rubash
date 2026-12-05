@@ -772,7 +772,7 @@ impl Executor {
                     // the same mirror for the shadow so an attributed
                     // locale name still drives the window's locale.
                     // Restore re-syncs the previous process value.
-                    sync_shell_assignment_process_env(
+                    sync_shell_assignment_session_env(
                         &self.shell_state.env_vars,
                         &target,
                         &expanded_value,
@@ -1913,7 +1913,7 @@ impl Executor {
             self.shell_state
                 .env_vars
                 .insert(SECONDS_OFFSET.to_string(), (assigned - elapsed).to_string());
-            set_process_env(base_name, assigned.to_string());
+            set_session_env(base_name, assigned.to_string());
             // The assignment stores the literal into the dynamic
             // cell (variables.c bind_variable): a listing before the
             // next read renders it — WITHOUT the integer attribute,
@@ -1935,7 +1935,7 @@ impl Executor {
                 self.shell_state
                     .env_vars
                     .insert(base_name.to_string(), value.to_string());
-                set_process_env(base_name, value);
+                set_session_env(base_name, value);
                 return true;
             }
             // GNU assign_random evaluates the value with evalexp
@@ -1969,7 +1969,7 @@ impl Executor {
                 .borrow_mut()
                 .values
                 .insert(base_name.to_string(), value.clone());
-            set_process_env(base_name, value);
+            set_session_env(base_name, value);
             return true;
         }
         if base_name == "SRANDOM" && !append && !dynamic_unbound && !dynamic_plain {
@@ -2588,7 +2588,7 @@ impl Executor {
         } else {
             value.as_str()
         };
-        sync_shell_assignment_process_env(&self.shell_state.env_vars, base_name, projected);
+        sync_shell_assignment_session_env(&self.shell_state.env_vars, base_name, projected);
         // rubash#1692: the store above is a bind — GNU's sv_locale
         // watcher fires on it (variables.c:6272).
         self.note_locale_assignment(base_name);
@@ -2648,7 +2648,7 @@ impl Executor {
     ///   DECLARED_UNSET unmark). An exported-only variable's generic
     ///   tail is exactly this lane's dual store: children are served
     ///   from the spawn env built off the EXPORTED mark (#916), and
-    ///   set_process_env is gated to the process-env name set, which
+    ///   set_session_env is gated to the process-env name set, which
     ///   is excluded separately below.
     /// - The name registry below holds only names with an INNER bind
     ///   arm in apply_shell_assignment_inner: dynamic write-back
@@ -2721,7 +2721,7 @@ impl Executor {
                     | "BASH_SOURCE"
                     | "PIPESTATUS"
             )
-            || shell_assignment_needs_process_env(base)
+            || shell_assignment_needs_session_env(base)
             || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
             || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base)
         {

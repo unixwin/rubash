@@ -112,44 +112,6 @@ pub(in crate::executor) fn entry_encode_imported_env_respawn(
         .collect()
 }
 
-/// Exact-case bare-name fallback into the process environment.
-///
-/// GNU variables.c: the shell variable table is case-sensitive and the
-/// process environment is imported once at startup with its stored
-/// spelling (variables.c initialize_shell_variables). Windows
-/// `std::env::var` looks up the environment block case-INSENSITIVELY, so
-/// using it for the bare `$NAME` fallback resolves `$m2` against an
-/// ambient `M2` (e.g. `$username` leaking `USERNAME`). The fallback must
-/// match the stored key exactly; a case-variant miss is simply unbound
-/// (rubash#273: `M2=x rubash -u -c 'echo $m2'` must fail like GNU).
-pub(in crate::executor) fn exact_case_env_var(name: &str) -> Option<String> {
-    // rubash#4333: this fallback runs on EVERY shell-table lookup miss —
-    // i.e. once per unset operand in command-word position — and the
-    // collect below materializes the whole process environment (two
-    // String allocations per entry) just to answer one name. That made
-    // a quoted unset operand cost +15–23 µs over a set one. Gate on a
-    // direct environment probe first: `std::env::var_os` performs one
-    // environment-block lookup (on Unix the key comparison is already
-    // byte-exact; on Windows `GetEnvironmentVariableW` compares
-    // case-INSENSITIVELY — a superset of the exact-case contract, so a
-    // probe MISS proves no exact-case entry exists in any spelling,
-    // while a probe HIT only means an exact entry MAY exist). The
-    // original enumeration therefore still runs on the rare possible
-    // hit and decides with the unchanged semantics (first exact-case
-    // key whose name and value are both valid UTF-8); the common miss
-    // costs one probe instead of a full materialization. The #273
-    // guarantee is untouched: a case-variant-only hit (`$username` vs
-    // an ambient `USERNAME`) still enumerates, finds no exact key, and
-    // reports unbound.
-    if std::env::var_os(name).is_none() {
-        return None;
-    }
-    process_env_pairs()
-        .into_iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value)
-}
-
 /// The export candidates for the standalone shell PROCESS's own
 /// startup import (rubash#2212, bats-core's BATS_TMPDIR case): GNU
 /// variables.c initialize_shell_variables binds EVERY imported
@@ -214,9 +176,10 @@ pub(in crate::executor) fn is_initial_export_candidate(name: &str) -> bool {
     // exclusion) de-exported every lowercase-first name for executors
     // constructed inside a shared process, on the theory that a
     // sibling executor's shell-local mirror writes could accumulate in
-    // the process environment; that surface no longer exists —
-    // set_process_env mirrors only a fixed uppercase/internal
-    // whitelist (shell_assignment_needs_process_env), so no lowercase
+    // the process environment; that surface no longer exists — the
+    // mirror recorded only a fixed uppercase/internal whitelist
+    // (shell_assignment_needs_session_env), and since rubash#4205 it
+    // never writes the process environment at all, so no lowercase
     // name in the environment can be a mirror write (rubash#2723:
     // `http_proxy`, `my_var`, `x=1` reached GNU's children but not an
     // embedded session's). What stays excluded is only what never came
