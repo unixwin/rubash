@@ -942,33 +942,25 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+        OpenProcess, PROCESS_BASIC_INFORMATION, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
-
-    // Same PROCESS_BASIC_INFORMATION layout as nt_own_parent_pid.
-    #[repr(C)]
-    #[allow(non_snake_case)]
-    struct ProcessBasicInformation {
-        ExitStatus: *mut c_void,
-        PebBaseAddress: *mut c_void,
-        AffinityMask: [*mut c_void; 2],
-        UniqueProcessId: usize,
-        InheritedFromUniqueProcessId: usize,
-    }
 
     let handle = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, 0, pid) };
     if handle.is_null() {
         return None;
     }
     let result = (|| {
-        let mut info = unsafe { std::mem::zeroed::<ProcessBasicInformation>() };
+        // Same PROCESS_BASIC_INFORMATION as nt_own_parent_pid: the
+        // windows-sys binding, so the layout is the header's, not a
+        // hand-copy that can drift (rubash#4206).
+        let mut info = PROCESS_BASIC_INFORMATION::default();
         let mut returned = 0u32;
         let status = unsafe {
             NtQueryInformationProcess(
                 handle,
-                0,
+                windows_sys::Wdk::System::Threading::ProcessBasicInformation,
                 &mut info as *mut _ as *mut c_void,
-                std::mem::size_of::<ProcessBasicInformation>() as u32,
+                std::mem::size_of::<PROCESS_BASIC_INFORMATION>() as u32,
                 &mut returned,
             )
         };
