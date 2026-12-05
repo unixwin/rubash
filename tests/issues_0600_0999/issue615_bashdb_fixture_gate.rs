@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-#[path = "support/bashdb_fixture.rs"]
+#[path = "../support/bashdb_fixture.rs"]
 mod bashdb_fixture;
 
 fn missing_launcher() -> PathBuf {

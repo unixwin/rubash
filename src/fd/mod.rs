@@ -10,7 +10,7 @@
 //! Consumers import `crate::fd::*` unchanged on both platforms.
 
 #[cfg(windows)]
-#[allow(dead_code)] // Refs #4206: clean after #4216 merges
+#[allow(dead_code)] // Refs #4206: the FdTable harness + Windows-only helpers; separate slice
 pub(crate) mod windows_impl;
 
 #[cfg(windows)]

@@ -32,6 +32,12 @@ impl Executor {
 
     pub fn execute_ast(&mut self, ast: &Ast) -> Result<(), ExecuteError> {
         if EXECUTION_LOCK_DEPTH.with(|depth| depth.get() > 0) {
+            // rubash#4205: a nested run still attributes its session-env
+            // writes to THIS executor's view — a no-op push for the same
+            // executor or a fork copy sharing its handle, the correct
+            // owner for a different session driven from inside another
+            // session's run on this thread.
+            let _session_env_guard = push_session_env(&self.session_env);
             return self.execute_ast_inner(&ast.commands);
         }
 
@@ -76,11 +82,11 @@ impl Executor {
         // at the process-global touch points — see
         // local_helpers::acquire_process_state.
         EXECUTION_LOCK_DEPTH.with(|depth| depth.set(1));
-        // G-03: attribute this run's process-env mirror writes to this
-        // executor's journal (nested runs on the same executor share the
-        // push; child executors running under this run journal into it as
-        // the same lineage — see local_helpers::push_env_journal).
-        let _env_journal_guard = push_env_journal(&self.env_write_journal);
+        // G-03 / rubash#4205: attribute this run's session-env writes
+        // (and its free-function readers) to this executor's view (nested
+        // runs on the same executor share the push; fork copies share the
+        // handle itself — see session_env::push_session_env).
+        let _session_env_guard = push_session_env(&self.session_env);
         let result = self.execute_ast_inner(&ast.commands);
         EXECUTION_LOCK_DEPTH.with(|depth| depth.set(0));
         // rubash#1639: a marked SIGINT discard whose foreground command
@@ -962,7 +968,7 @@ impl Executor {
             // disarmed and the async arm below governs the seam.
             if self.exec_replace_final_frame.get()
                 && self.evalerror_exec_depth.get() == 1
-                && !crate::builtins::kill::background_wrapper_role_armed()
+                && !crate::signals::background_wrapper_role_armed()
             {
                 let armed = index + 1 == commands.len()
                     && subshell_state.is_none()

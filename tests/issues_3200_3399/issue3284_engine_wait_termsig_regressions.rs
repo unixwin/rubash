@@ -265,7 +265,7 @@ fn issue3284_term_during_exec_wait_dies_promptly() {
     // wait_fg_child_draining).
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-exec",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nexec /usr/bin/sleep 15\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 1; kill -TERM \"$me\" ) &\nexec /usr/bin/sleep 15\necho unreachable\n",
     );
     assert_eq!(stdout, "", "term-exec: no EXIT trap after exec: {stdout:?}");
     assert_eq!(code, None, "term-exec: must die by signal: {code:?}");

@@ -6,7 +6,7 @@
 //! platform-conditional expectations — NOT forcing one host's outcomes
 //! onto every platform.
 //!
-//! Face (A) is already pinned by tests/issue615_bashdb_fixture_gate.rs
+//! Face (A) is already pinned by tests/issues_0600_0999/issue615_bashdb_fixture_gate.rs
 //! (the `launcher_available` gate semantics). This file pins face (B)'s
 //! canonical example, the `nUl` null-device alias, in its
 //! platform-conditional form so the split itself cannot regress back

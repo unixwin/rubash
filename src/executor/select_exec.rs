@@ -309,7 +309,7 @@ impl Executor {
                 }
                 return Ok(());
             }
-            set_process_env("REPLY", &reply);
+            set_session_env("REPLY", &reply);
             if at_eof {
                 // GNU zread/read.def: an unterminated tail still binds
                 // REPLY but fails the read, so the menu is done — stdout
@@ -362,7 +362,7 @@ impl Executor {
                 }
                 return Ok(());
             }
-            set_process_env(&select_command.variable, selected);
+            set_session_env(&select_command.variable, selected);
 
             let body_flow = self.execute_select_body(&select_command.body)?;
             // GNU execute_cmd.c:3606 REAP() (execute_select_command).

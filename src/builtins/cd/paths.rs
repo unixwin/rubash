@@ -1,6 +1,5 @@
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
-use std::env;
 use std::path::{Component, Path, PathBuf};
 
 use crate::executor::path::shell_path_to_windows;
@@ -209,7 +208,7 @@ pub(super) fn shell_var(env_vars: &HashMap<String, String>, name: &str) -> Optio
     env_vars
         .get(name)
         .cloned()
-        .or_else(|| env::var(name).ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var(name))
         .filter(|value| !value.is_empty())
 }
 
@@ -252,7 +251,7 @@ pub(super) fn set_shell_env(env_vars: &mut VarTable, name: &str, value: String) 
     // Gated like every other mirror (#916): PWD/OLDPWD are always special,
     // so behavior is unchanged, but future callers inherit the gate.
     env_vars.insert(name.to_string(), value.clone());
-    crate::executor::local_helpers::set_process_env(name, &value);
+    crate::executor::local_helpers::set_session_env(name, &value);
 }
 
 pub(super) fn shell_display_path(path: &Path) -> String {

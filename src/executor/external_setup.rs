@@ -4302,10 +4302,11 @@ impl Executor {
         // behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         // Same environment transport as the `cmd &` respawn
-        // (compound_exec.rs execute_background_ast_command): the process env
-        // merged with the shell's env_vars, `__RUBASH_*` keys crossing only
+        // (compound_exec.rs execute_background_ast_command): the session's
+        // environment view (rubash#4205) merged with the shell's env_vars,
+        // `__RUBASH_*` keys crossing only
         // through the spawn-inherited whitelist, and the parent's caught
         // traps cancelled for the child (subst.c:6421).
         // rubash#2259: the process-env base crosses through the same
@@ -4315,13 +4316,11 @@ impl Executor {
         // planted there by a foreign parent rode into the child
         // unadjudicated. Explicit stamps inserted after this merge are
         // unaffected.
-        let mut env_map: std::collections::BTreeMap<String, String> =
-            crate::executor::env_helpers::process_env_pairs()
-                .into_iter()
-                .filter(|(key, _)| {
-                    !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key)
-                })
-                .collect();
+        let mut env_map: std::collections::BTreeMap<String, String> = self
+            .session_env_pairs()
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key))
+            .collect();
         // rubash#2486: the snapshot, not the write-behind live table, so
         // the attribute markers (`__RUBASH_*_VARS`) ride to the respawned
         // child (same reason as the `cmd &` site in compound_exec.rs).
@@ -4424,7 +4423,7 @@ impl Executor {
         #[cfg(unix)]
         if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
             env_map.insert(
-                crate::builtins::kill::ASYNC_CHILD_ENV_KEY.to_string(),
+                crate::signals::ASYNC_CHILD_ENV_KEY.to_string(),
                 "1".to_string(),
             );
         }
@@ -4701,6 +4700,10 @@ impl Executor {
             None => self.procsub_plan_stdio(spawn_plan.get(2).or(ambient_stderr.as_ref())),
         };
         let mut process = std::process::Command::new(&exe);
+        // rubash#4205: the entries below layer over this session's
+        // environment view, not over the inherited process block (see
+        // apply_session_env_base).
+        self.apply_session_env_base(&mut process);
         process
             .args(&spawn_args)
             // rubash#3965 (captain graft of #4010): respawn state channel —
@@ -4762,7 +4765,7 @@ impl Executor {
                 // feed must end as EPIPE, not kill the shell (SIGPIPE is
                 // SIG_DFL process-wide since rubash#1333).
                 #[cfg(unix)]
-                crate::builtins::kill::block_sigpipe_on_this_thread();
+                crate::signals::block_sigpipe_on_this_thread();
                 let _ = stdin.write_all(&input);
             });
             // rubash#2179: the feed thread is not fire-and-forget. The

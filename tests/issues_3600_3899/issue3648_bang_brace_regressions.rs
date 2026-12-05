@@ -28,7 +28,7 @@
 //! The `-c` assertions match on line suffixes, not the full stderr text:
 //! the diagnostic prefix carries argv[0], which is the test binary path
 //! under `cargo test` and `bash` under GNU (see the pre-existing stale
-//! `bash:` expectations in `tests/issue360_parser_overlax_regressions.rs`).
+//! `bash:` expectations in `tests/issues_0001_0399/issue360_parser_overlax_regressions.rs`).
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};

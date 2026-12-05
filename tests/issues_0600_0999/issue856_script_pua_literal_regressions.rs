@@ -27,13 +27,24 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const E000: char = '\u{E000}';
 const E001: char = '\u{E001}';
 const E400: char = '\u{E400}';
 
+/// Every call writes its own script file. A single shared
+/// `target/issue856/probe.sh` raced under nextest, where each test is a
+/// separate process and they run concurrently: one test rewrote the file
+/// while another was executing it and asserted the other test's output
+/// (rubash#4203 census: 4 of 7 red on a parallel re-run, all green serial).
 fn run_script_file(script: &str) -> (Vec<u8>, String) {
-    let dir = Path::new("target").join("issue856");
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new("target").join("issue856").join(format!(
+        "{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir_all(&dir).expect("mkdir");
     let path = dir.join("probe.sh");
     fs::write(&path, script).expect("write script");
@@ -41,6 +52,7 @@ fn run_script_file(script: &str) -> (Vec<u8>, String) {
         .arg(&path)
         .output()
         .expect("run rubash");
+    let _ = fs::remove_dir_all(&dir);
     (
         output.stdout,
         String::from_utf8_lossy(&output.stderr).into_owned(),

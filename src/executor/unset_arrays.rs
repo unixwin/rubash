@@ -232,7 +232,7 @@ impl Executor {
                     && !self.unset_outer_local_variable(&name)
                 {
                     self.shell_state.env_vars.remove(&name);
-                    crate::executor::local_helpers::mirror_env_remove(&name);
+                    crate::executor::local_helpers::remove_session_env(&name);
                     self.shell_state.variables.remove(&name);
                     for key in [
                         EXPORTED_VARS,
@@ -651,7 +651,7 @@ impl Executor {
                     return Some(1);
                 }
                 self.shell_state.env_vars.remove(&cell);
-                crate::executor::local_helpers::mirror_env_remove(&cell);
+                crate::executor::local_helpers::remove_session_env(&cell);
                 self.shell_state.variables.remove(&cell);
                 for key in [
                     EXPORTED_VARS,
@@ -767,7 +767,7 @@ impl Executor {
             let keep_exported = is_marked_var(&self.shell_state.env_vars, EXPORTED_VARS, name)
                 && self.tempenv_names.iter().any(|tempenv| tempenv == name);
             self.shell_state.env_vars.remove(name);
-            crate::executor::local_helpers::mirror_env_remove(name);
+            crate::executor::local_helpers::remove_session_env(name);
             self.shell_state.variables.remove(name);
             let mut attrs = VarAttrs {
                 declared_unset: true,
@@ -906,7 +906,7 @@ impl Executor {
                 || is_array_storage(&current))
         {
             self.shell_state.env_vars.remove(array_name);
-            crate::executor::local_helpers::mirror_env_remove(array_name);
+            crate::executor::local_helpers::remove_session_env(array_name);
             self.shell_state.variables.remove(array_name);
             for key in [
                 EXPORTED_VARS,
@@ -1102,7 +1102,7 @@ impl Executor {
             return None;
         }
         self.shell_state.env_vars.remove(array_name);
-        crate::executor::local_helpers::mirror_env_remove(array_name);
+        crate::executor::local_helpers::remove_session_env(array_name);
         self.shell_state.variables.remove(array_name);
         for key in [
             EXPORTED_VARS,

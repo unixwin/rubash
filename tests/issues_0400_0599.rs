@@ -1,3 +1,5 @@
+#[path = "issues_0400_0599/issue413_caseerr_batch2_regressions.rs"]
+mod issue413_caseerr_batch2_regressions;
 #[path = "issues_0400_0599/issue414_posix_reserved_word_alias_regressions.rs"]
 mod issue414_posix_reserved_word_alias_regressions;
 #[path = "issues_0400_0599/issue415_external_cat_option_regressions.rs"]
@@ -10,6 +12,8 @@ mod issue419_console_repl_channel_regressions;
 mod issue419_real_readline_regressions;
 #[path = "issues_0400_0599/issue421_prompt_username_env_independent_regressions.rs"]
 mod issue421_prompt_username_env_independent_regressions;
+#[path = "issues_0400_0599/issue423_interactive_cd_child_cwd_regressions.rs"]
+mod issue423_interactive_cd_child_cwd_regressions;
 #[path = "issues_0400_0599/issue424_redirect_extglob_interactive_parse.rs"]
 mod issue424_redirect_extglob_interactive_parse;
 #[path = "issues_0400_0599/issue426_sourced_exit_regressions.rs"]
@@ -20,6 +24,8 @@ mod issue427_complete_dashed_funcname_regressions;
 mod issue428_assign_default_split_regressions;
 #[path = "issues_0400_0599/issue429_pipeline_stdin_redirect_regressions.rs"]
 mod issue429_pipeline_stdin_redirect_regressions;
+#[path = "issues_0400_0599/issue431_prompt_marker_render_regressions.rs"]
+mod issue431_prompt_marker_render_regressions;
 #[path = "issues_0400_0599/issue431_readline_surface_regressions.rs"]
 mod issue431_readline_surface_regressions;
 #[path = "issues_0400_0599/issue432_compound_quoted_default_regressions.rs"]
@@ -84,6 +90,8 @@ mod issue515_backtick_parse_error_recovery_regressions;
 mod issue516_command_position_paren_regressions;
 #[path = "issues_0400_0599/issue517_xtrace_case_word_regressions.rs"]
 mod issue517_xtrace_case_word_regressions;
+#[path = "issues_0400_0599/issue518_redirect_message_regressions.rs"]
+mod issue518_redirect_message_regressions;
 #[path = "issues_0400_0599/issue519_caller_stack_limit_regressions.rs"]
 mod issue519_caller_stack_limit_regressions;
 #[path = "issues_0400_0599/issue519_dev_tty_redirect_regressions.rs"]
@@ -177,6 +185,8 @@ mod issue587_pipeline_function_lookup;
 mod issue588_path_starve_lookup_contract;
 #[path = "issues_0400_0599/issue589_posix_special_fatal_c_exit_regressions.rs"]
 mod issue589_posix_special_fatal_c_exit_regressions;
+#[path = "issues_0400_0599/issue590_dollar0_invocation_face_regressions.rs"]
+mod issue590_dollar0_invocation_face_regressions;
 #[path = "issues_0400_0599/issue591_stdin_script_dollar_minus_regressions.rs"]
 mod issue591_stdin_script_dollar_minus_regressions;
 #[path = "issues_0400_0599/issue592_argv_translation_completeness.rs"]
