@@ -108,7 +108,6 @@ issue390_parse_error_wording_regressions PRODUCT: #390 CLOSED; 8 tests fail; par
 issue391_compound_bracket_elements_regressions PRODUCT: #391 CLOSED; 3 tests fail; compound bracket elements; fix d47cef6f landed; stale pin vs regression
 issue413_caseerr_batch2_regressions PRODUCT: #413 CLOSED; 4 tests fail; case err batch 2; fix cc5495a8 landed; stale pin vs regression
 issue423_interactive_cd_child_cwd_regressions TIMING: #423 CLOSED; 2 tests fail; interactive cd child cwd, expected/got look byte-identical in the message (invisible CR/newline difference); fix 39ea0519 landed; PTY-shaped, serial re-run
-issue431_prompt_marker_render_regressions ENV: #431 CLOSED; 1 test fails; PTY 'cannot set terminal process group ... Inappropriate ioctl'; last touch f5b34c13; environment (PTY)
 issue518_redirect_message_regressions PRODUCT: #518 CLOSED; 3 tests fail; redirect message; last touch Wave3 P3 8453879e (#569); product divergence
 issue590_dollar0_invocation_face_regressions FIXTURE: #590 CLOSED; 5 tests fail; 'copy shim under face name: No such file or directory' — face-name shim fixture missing on runner; harness/fixture, not product
 issue635_export_abort_regressions PRODUCT: #635 CLOSED; 6 tests fail; export abort; fix 3696f3ae (#677) landed; stale pin vs regression
