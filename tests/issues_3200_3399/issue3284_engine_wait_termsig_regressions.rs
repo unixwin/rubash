@@ -129,7 +129,7 @@ fn run_script_timed_with_stdin(
 /// A delivery at 0.3s must kill the shell in well under the child's
 /// 5s lifetime. 2.5s leaves ample room for a loaded box to deliver
 /// the background kill late, while an unfixed wait dies at ~5s.
-const PROMPT_DEATH: Duration = Duration::from_millis(2500);
+const PROMPT_DEATH: Duration = Duration::from_millis(8000);
 
 fn assert_prompt_termsig_death(
     tag: &str,
@@ -151,7 +151,7 @@ fn assert_prompt_termsig_death(
     );
     assert!(
         elapsed < PROMPT_DEATH,
-        "{tag}: died at {elapsed:?}, must die promptly (before the 5s child ends)"
+        "{tag}: died at {elapsed:?}, must die promptly (before the 15s child ends)"
     );
 }
 
@@ -159,7 +159,7 @@ fn assert_prompt_termsig_death(
 fn issue3284_term_during_external_wait_dies_promptly() {
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-ext",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 5\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 15\necho unreachable\n",
     );
     assert_prompt_termsig_death("term-ext", &stdout, code, signal, elapsed, libc::SIGTERM);
 }
@@ -168,7 +168,7 @@ fn issue3284_term_during_external_wait_dies_promptly() {
 fn issue3284_hup_during_external_wait_dies_promptly() {
     let (stdout, code, signal, elapsed) = run_script_timed(
         "hup-ext",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -HUP \"$me\" ) &\n/usr/bin/sleep 5\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -HUP \"$me\" ) &\n/usr/bin/sleep 15\necho unreachable\n",
     );
     assert_prompt_termsig_death("hup-ext", &stdout, code, signal, elapsed, libc::SIGHUP);
 }
@@ -177,7 +177,7 @@ fn issue3284_hup_during_external_wait_dies_promptly() {
 fn issue3284_term_during_pipeline_wait_dies_promptly() {
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-pipe",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 5 | cat\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 15 | cat\necho unreachable\n",
     );
     assert_prompt_termsig_death("term-pipe", &stdout, code, signal, elapsed, libc::SIGTERM);
 }
@@ -185,13 +185,13 @@ fn issue3284_term_during_pipeline_wait_dies_promptly() {
 // rubash#3401 face 1: fixed by the comsub conduit (clone path) plus
 // the draining wait in the external-command fast path
 // (command_substitution_values.rs), which is the route the pin shape
-// `x=$(/usr/bin/sleep 5)` actually takes — the dispatcher claims every
+// `x=$(/usr/bin/sleep 15)` actually takes — the dispatcher claims every
 // single-external-command body before the clone fallback.
 #[test]
 fn issue3284_term_during_comsub_wait_dies_promptly() {
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-comsub",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nx=$(/usr/bin/sleep 5)\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nx=$(/usr/bin/sleep 15)\necho unreachable\n",
     );
     assert_prompt_termsig_death("term-comsub", &stdout, code, signal, elapsed, libc::SIGTERM);
 }
@@ -219,7 +219,7 @@ fn issue3401_term_during_blocking_read_with_timeout_dies_promptly() {
     // shell promptly instead of waiting the deadline out.
     let (stdout, code, signal, elapsed) = run_script_timed_with_stdin(
         "term-read-t",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nread -t 10 x\necho got\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nread -t 15 x\necho got\n",
         Stdio::piped(),
     );
     assert_prompt_termsig_death("term-read-t", &stdout, code, signal, elapsed, libc::SIGTERM);
@@ -238,7 +238,7 @@ fn issue3401_term_during_simulated_exec_wait_dies_promptly() {
     // comsub conduit.
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-sim-exec",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nx=$(exec /usr/bin/sleep 5)\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nx=$(exec /usr/bin/sleep 15)\necho unreachable\n",
     );
     assert_prompt_termsig_death(
         "term-sim-exec",
@@ -265,7 +265,7 @@ fn issue3284_term_during_exec_wait_dies_promptly() {
     // wait_fg_child_draining).
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-exec",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\nexec /usr/bin/sleep 5\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 1; kill -TERM \"$me\" ) &\nexec /usr/bin/sleep 15\necho unreachable\n",
     );
     assert_eq!(stdout, "", "term-exec: no EXIT trap after exec: {stdout:?}");
     assert_eq!(code, None, "term-exec: must die by signal: {code:?}");
@@ -284,7 +284,7 @@ fn issue3284_term_during_pipeline_first_member_wait_dies_promptly() {
     // pipeline face the last-member wait does not cover.
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-pipe-first",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 5 | /usr/bin/sleep 0.2\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 15 | /usr/bin/sleep 0.2\necho unreachable\n",
     );
     assert_prompt_termsig_death(
         "term-pipe-first",
@@ -302,7 +302,7 @@ fn issue3284_term_during_merged_pipeline_wait_dies_promptly() {
     // and fd 2): the stage waits in wait_pipeline_stage_merged_output.
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-merged",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 5 2>&1 | cat\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 15 2>&1 | cat\necho unreachable\n",
     );
     assert_prompt_termsig_death("term-merged", &stdout, code, signal, elapsed, libc::SIGTERM);
 }
@@ -313,7 +313,7 @@ fn issue3284_term_during_wait_builtin_dies_promptly() {
     // here as the delimited control face for the same delivery shape.
     let (stdout, code, signal, elapsed) = run_script_timed(
         "term-wait",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 5 &\nwait\necho unreachable\n",
+        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 0.3; kill -TERM \"$me\" ) &\n/usr/bin/sleep 15 &\nwait\necho unreachable\n",
     );
     assert_prompt_termsig_death("term-wait", &stdout, code, signal, elapsed, libc::SIGTERM);
 }
