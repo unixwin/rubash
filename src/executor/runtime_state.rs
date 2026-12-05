@@ -174,6 +174,21 @@ pub(in crate::executor) struct PipelineRuntimeState {
     /// materialize the very file the discarded element must never
     /// create. Same shape as `pipeline_stage_restricted_refused` above.
     pub(in crate::executor) pipeline_stage_bad_substitution_discarded: Cell<bool>,
+    /// rubash#4305/#4311/#4312/#4313: one-shot per-stage memo of expanded
+    /// element words, keyed by (word index, cooked word, raw word). GNU
+    /// execute_simple_command expands every word once (execute_cmd.c:4617
+    /// before do_redirections at :5518), so the stage must never run a
+    /// command substitution twice for the same word while the preflight,
+    /// the inline arms and the routed spawner all consult the expansion.
+    /// Armed for one stage dispatch and restored afterwards.
+    pub(in crate::executor) pipeline_stage_word_memo: std::cell::RefCell<
+        Option<std::collections::HashMap<(usize, String, Option<String>), Vec<String>>>,
+    >,
+    /// rubash#4310: true while the pipeline driver's speculative admission
+    /// expansion added the +1 errexit suppression level. A resolved function
+    /// stage inherits the pipeline's actual suppression depth, so the extra
+    /// level the probe added is undone before the body runs.
+    pub(in crate::executor) pipeline_stage_added_errexit_suppression: Cell<bool>,
     /// niubash#345: while a shell-side pipeline producer (compound `while`/
     /// `for`/`until`, ...) streams its fd 1 into the NEXT stage's OS pipe
     /// instead of the in-memory capture. Set by
