@@ -194,10 +194,18 @@ dependencies = [
  "os_pipe",
  "pretty_assertions",
  "regex",
+ "rubash-build-info",
  "sha2",
  "signal-hook",
  "stacker",
  "windows-sys",
+]
+
+[[package]]
+name = "rubash-build-info"
+version = "1.5.3"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

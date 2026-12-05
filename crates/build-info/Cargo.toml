@@ -1,0 +1,22 @@
+[package]
+name = "rubash-build-info"
+version = "1.5.3"
+edition = "2021"
+rust-version = "1.91"
+authors = ["unixwin team <arookieofc@gmail.com>"]
+description = "Git-derived build provenance stamp for the rubash shell"
+homepage = "https://github.com/unixwin/rubash"
+repository = "https://github.com/unixwin/rubash"
+license = "MIT"
+
+# rubash#4207: the git-derived stamp lives in its own crate so the build
+# logic (and its fixture tests) are not compiled into the shell's package.
+# `sha2` is needed twice because the crate compiles twice: the library
+# (`src/revision.rs`, exposed to tests) and the build script, and a build
+# script is its own binary target — normal dependencies are not linked
+# into it.
+[dependencies]
+sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"
