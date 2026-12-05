@@ -52,7 +52,6 @@ issue1025_1026_1068_1103_1359_redirect_fd_regressions PRODUCT/TIMING: #1967 CLOS
 issue1046_groups_variable_regressions ENV: #1046 CLOSED; 1 test fails; runner group set differs from expectation (GROUPS=(1000)); environment (runner group set)
 issue1100_printf_option_parsing PRODUCT: #1100 CLOSED; 5 tests fail; printf option-parsing diagnostics; fix 63172b5e landed; stale pin vs regression
 issue1175_exec_image_regressions PRODUCT: #1175 CLOSED; 2 tests fail; exec image/pid; pin-only last touch ee83063d; product divergence
-issue1252_interactive_defaults_regressions PRODUCT: #1252 CLOSED; 1 test fails; rubash parser rejects probe script `$( [[ -d /etc/fs ]] )` (syntax error at `]]`); product-vs-probe, needs valid-bash check
 issue1496_write_error_diag_regressions PRODUCT: #1496 CLOSED; 1 test fails; write-error diagnostic wording; pin-only last touch 732a9c8f; product divergence
 issue1520_parsetime_posix_time_regressions PRODUCT: #1520 CLOSED; 3 tests fail; `time` output format; last touch test-hygiene ac6b176f; product divergence
 issue1596_external_stderr_no_shell_envelope PRODUCT: #1596 CLOSED; 1 test fails; external stderr envelope; fix 23cf817f landed; stale pin vs regression

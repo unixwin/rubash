@@ -63,7 +63,7 @@ fn rubash_pty_interactive(probe_body: &str) -> Option<String> {
     let probe = dir.join("probe.sh");
     std::fs::write(&probe, probe_body).expect("write probe");
     let cmdline = format!(
-        "{} -i {}",
+        "{} --norc -i {}",
         env!("CARGO_BIN_EXE_rubash"),
         probe.to_string_lossy()
     );
