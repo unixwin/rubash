@@ -169,6 +169,17 @@ impl Executor {
         // restore reverts this automatically.
         self.shell_state.subshell_source_text =
             Some(crate::executor::command_text::bash_command_source_text(cmd));
+        // execute_cmd.c:1799-1806: the same fork-optimization fact the
+        // flat region entry records — a body that is one simple command
+        // runs in this subshell process, so its signal deaths belong to
+        // the parent's whole-`( ... )` job (rubash#2236), while a
+        // multi-command body's members are this table's own jobs and
+        // name their bare text (rubash#2697).
+        self.shell_state.subshell_body_no_fork.set(
+            crate::executor::command_text::subshell_body_runs_in_parens_process(
+                &subshell_command.body,
+            ),
+        );
         // rubash#1115: the forked child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for the wholesale restore.

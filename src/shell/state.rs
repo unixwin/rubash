@@ -590,6 +590,22 @@ pub struct ShellState {
     /// clone_for_child_save, so the wholesale boundary restore
     /// reverts it to the parent's value like every other field here.
     pub(crate) subshell_source_text: Option<String>,
+    /// execute_cmd.c:1799-1806: a user `( )` whose whole body is one
+    /// simple command is dispatched with CMD_NO_FORK, so the body runs
+    /// in the subshell PROCESS itself — a disk command execs there
+    /// (execute_cmd.c:5782-5784 nofork, cleared only when FIFOs are
+    /// pending, :4927) and a builtin/function runs in place. Whatever
+    /// such a body kills therefore IS the subshell job of the PARENT's
+    /// table, whose command text is the whole `( ... )`
+    /// (execute_cmd.c:701 make_child stores
+    /// make_command_string(command)). A multi-command body forks each
+    /// member instead; the member is a job of the SUBSHELL's own table
+    /// and its death notice names the bare member text
+    /// (execute_cmd.c:2777 append_process — rubash#2697 vs the
+    /// rubash#2236 whole-region shape). Recorded at the `( )` region
+    /// entries after their clone_for_child_save, so every boundary
+    /// restore reverts it like subshell_source_text.
+    pub(crate) subshell_body_no_fork: Cell<bool>,
     /// The reader unit currently executing: its verbatim source text
     /// and the line offset the driver parsed it under (absolute line =
     /// offset + string-relative line). GNU's parser holds the current
@@ -977,6 +993,7 @@ pub(crate) struct ProcSubStream {
 pub(crate) struct InteriorSnapshot {
     subshell_depth: usize,
     subshell_login_cleared: bool,
+    subshell_body_no_fork: bool,
     in_command_substitution: bool,
     stdin_redir: bool,
     xtrace_suspended: usize,
@@ -1053,6 +1070,7 @@ impl ShellState {
         InteriorSnapshot {
             subshell_depth: self.subshell_depth.get(),
             subshell_login_cleared: self.subshell_login_cleared.get(),
+            subshell_body_no_fork: self.subshell_body_no_fork.get(),
             in_command_substitution: self.in_command_substitution.get(),
             stdin_redir: self.stdin_redir.get(),
             xtrace_suspended: self.xtrace_suspended.get(),
@@ -1120,6 +1138,8 @@ impl ShellState {
         self.subshell_depth.set(snapshot.subshell_depth);
         self.subshell_login_cleared
             .set(snapshot.subshell_login_cleared);
+        self.subshell_body_no_fork
+            .set(snapshot.subshell_body_no_fork);
         self.in_command_substitution
             .set(snapshot.in_command_substitution);
         self.stdin_redir.set(snapshot.stdin_redir);
@@ -1237,6 +1257,7 @@ impl Clone for ShellState {
             subshell_login_cleared: Cell::new(self.subshell_login_cleared.get()),
             job_control: Cell::new(self.job_control.get()),
             subshell_source_text: self.subshell_source_text.clone(),
+            subshell_body_no_fork: Cell::new(self.subshell_body_no_fork.get()),
             reader_unit_source: std::cell::RefCell::new(self.reader_unit_source.borrow().clone()),
             xtrace_indirection_level: Cell::new(self.xtrace_indirection_level.get()),
             xtrace_suspended: Cell::new(self.xtrace_suspended.get()),
