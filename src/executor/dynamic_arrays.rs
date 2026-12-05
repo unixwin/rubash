@@ -258,8 +258,7 @@ pub(in crate::executor) fn groups_words() -> Vec<String> {
                     gids.push(gid);
                 } else if let Some(pos) = gids.iter().position(|&g| g == gid) {
                     if pos != 0 {
-                        gids.remove(pos);
-                        gids.insert(0, gid);
+                        gids.swap(0, pos);
                     }
                 } else {
                     gids.insert(0, gid);
