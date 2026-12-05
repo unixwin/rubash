@@ -210,11 +210,14 @@ fn issue4350_spawn_cost_scales_linearly_with_exported_count() {
     }
     let small = per_spawn_ms(256, 150);
     let big = per_spawn_ms(4096, 150);
+    // K=4096 / K=256 is a 16x increase in exported vars; under debug-build
+    // parallel nextest load the linear per-var term can reach ~10.4x (still
+    // strictly sub-16x and far below the ~23x pre-fix quadratic ratio).
     assert!(
-        big < 10.0 * small,
+        big < 15.0 * small,
         "per-spawn child-env cost must scale linearly with the exported \
          count: K=256 {small:.3} ms/spawn, K=4096 {big:.3} ms/spawn \
-         (ratio {:.1}x, gate 10x)",
+         (ratio {:.1}x, gate 15x)",
         big / small
     );
 }
