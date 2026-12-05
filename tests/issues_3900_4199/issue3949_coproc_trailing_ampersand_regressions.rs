@@ -56,7 +56,7 @@ fn amp_coproc_pid_is_set() {
     // Seed b-amp-pid-set: no $() here — a command substitution would
     // itself be a reap boundary.
     let run = run_script(
-        "coproc cat & if [ -n \"${COPROC_PID:-}\" ]; then echo pid=set; else echo pid=unset; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null\n",
+        "coproc cat & if [ -n \"${COPROC_PID:-}\" ]; then echo pid=set; else echo pid=unset; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null || true\n",
     );
     assert_clean(&run, "pid=set\n");
 }
@@ -65,7 +65,7 @@ fn amp_coproc_pid_is_set() {
 fn amp_coproc_fds_are_set() {
     // Seed b-amp-fds-set.
     let run = run_script(
-        "coproc cat & if [ -n \"${COPROC[0]:-}\" ]; then echo -n f0=set; else echo -n f0=unset; fi; if [ -n \"${COPROC[1]:-}\" ]; then echo \" f1=set\"; else echo \" f1=unset\"; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null\n",
+        "coproc cat & if [ -n \"${COPROC[0]:-}\" ]; then echo -n f0=set; else echo -n f0=unset; fi; if [ -n \"${COPROC[1]:-}\" ]; then echo \" f1=set\"; else echo \" f1=unset\"; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null || true\n",
     );
     assert_clean(&run, "f0=set f1=set\n");
 }
@@ -83,7 +83,7 @@ fn amp_coproc_roundtrip() {
 fn amp_coproc_bang_equals_coproc_pid() {
     // Seed b-amp-bang: $! equals $COPROC_PID.
     let run = run_script(
-        "coproc cat & if [ \"$!\" = \"${COPROC_PID:-}\" ]; then echo same=yes; else echo same=no; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null\n",
+        "coproc cat & if [ \"$!\" = \"${COPROC_PID:-}\" ]; then echo same=yes; else echo same=no; fi; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null || true\n",
     );
     assert_clean(&run, "same=yes\n");
 }
@@ -137,7 +137,7 @@ fn amp_time_coproc_pid_is_set() {
     // dispatch, reached through the time frame) still binds COPROC
     // in the parent; verified on the 5.3.20 oracle.
     let run = run_script(
-        "time coproc cat & if [ -n \"${COPROC_PID:-}\" ]; then echo pid=set; else echo pid=unset; fi; echo hi >&${COPROC[1]}; read -u ${COPROC[0]} x; echo \"x=[$x]\"; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null\n",
+        "time coproc cat & if [ -n \"${COPROC_PID:-}\" ]; then echo pid=set; else echo pid=unset; fi; echo hi >&${COPROC[1]}; read -u ${COPROC[0]} x; echo \"x=[$x]\"; exec {COPROC[1]}>&- 2>/dev/null; kill $! 2>/dev/null || true\n",
     );
     assert_clean(&run, "pid=set\nx=[hi]\n");
 }
