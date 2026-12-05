@@ -148,6 +148,10 @@ mod windows_faces {
         status: i32,
         flow: Flow,
         elapsed: Duration,
+        /// What the console face answered at this step's injection, when
+        /// the step injected a `ConsoleCtrlZ` (niubash#1139's handshake
+        /// answer). `None` for plain steps and `ShellTstp` injections.
+        accepted: Option<bool>,
     }
 
     /// A scenario's scratch layout: `notice` receives the session's
@@ -230,12 +234,14 @@ mod windows_faces {
                         status: outcome.status,
                         flow: outcome.flow,
                         elapsed: t0.elapsed(),
+                        accepted: None,
                     });
                 }
                 runner_current.store(usize::MAX, Ordering::SeqCst);
                 outcomes.pop();
                 outcomes
             });
+            let mut answers: Vec<(usize, bool)> = Vec::new();
             for (index, marker, what) in injections {
                 let begun = Instant::now();
                 while !marker.exists() {
@@ -258,7 +264,12 @@ mod windows_faces {
                     "step {index} ended before the injection: the scenario never blocked"
                 );
                 match what {
-                    Inject::ConsoleCtrlZ => rubash::script_driver::inject_console_ctrl_z(),
+                    Inject::ConsoleCtrlZ => {
+                        // niubash#1139: the host consumes the key record on
+                        // this answer, so the pin asserts it too — a stop
+                        // scenario must report "a wait took it".
+                        answers.push((index, rubash::script_driver::inject_console_ctrl_z()));
+                    }
                     Inject::ShellTstp => {
                         let mut peer = Session::builder().build().expect("peer session builds");
                         peer.inject_signal(20);
@@ -270,13 +281,22 @@ mod windows_faces {
                 assert!(Instant::now() < deadline, "the scenario never settled");
                 std::thread::sleep(Duration::from_millis(50));
             }
-            runner.join().expect("runner thread")
+            let mut outcomes = runner.join().expect("runner thread");
+            for (index, answer) in answers {
+                outcomes[index].accepted = Some(answer);
+            }
+            outcomes
         }
     }
 
     fn assert_stopped(step: &StepOutcome, what: &str) {
         assert_eq!(step.status, 148, "{what}: the wait's verdict is 128+20");
         assert_eq!(step.flow, Flow::Completed, "{what}: a stop is not an exit");
+        assert_eq!(
+            step.accepted,
+            Some(true),
+            "{what}: a stoppable wait was open, so the host consumes the key record"
+        );
     }
 
     /// The #877 acceptance shape: foreground emulated `sleep` + ^Z
@@ -582,6 +602,11 @@ mod windows_faces {
         ]);
         assert_eq!(steps[0].status, 0);
         assert_eq!(
+            steps[0].accepted,
+            Some(false),
+            "the shell held the terminal, so the host must keep the key record"
+        );
+        assert_eq!(
             read(&after).trim(),
             "after=0",
             "the builtin loop was discarded"
@@ -623,6 +648,11 @@ mod windows_faces {
             Inject::ConsoleCtrlZ,
         )]);
         assert_eq!(steps[0].status, 0);
+        assert_eq!(
+            steps[0].accepted,
+            Some(false),
+            "the wait builtin holds no stop window, so the host keeps the record"
+        );
         assert_eq!(read(&waited).trim(), "w=0", "the wait was interrupted");
         assert!(
             steps[0].elapsed >= Duration::from_secs(2),
@@ -655,6 +685,11 @@ mod windows_faces {
             Step::plain(format!("jobs > \"{}\"", shell_path(&jobs))),
         ]);
         assert_eq!(steps[0].status, 0);
+        assert_eq!(
+            steps[0].accepted,
+            Some(false),
+            "without the monitor option no stop window opens"
+        );
         assert_eq!(read(&after).trim(), "after=0");
         assert!(
             steps[0].elapsed >= Duration::from_secs(2),
@@ -693,6 +728,11 @@ mod windows_faces {
         )]);
         assert_eq!(steps[0].status, 0, "the ^Z ended the pipeline");
         assert_eq!(
+            steps[0].accepted,
+            Some(false),
+            "the pipeline waits arm no window yet, so the record stays queued"
+        );
+        assert_eq!(
             read(&out).trim(),
             "got-tail",
             "the pipeline's output was lost"
@@ -729,7 +769,7 @@ mod unix_faces {
     fn run_with_injection(
         tag: &str,
         sleep_seconds: u64,
-        inject: impl FnOnce(),
+        inject: impl FnOnce() -> bool,
     ) -> (i32, Duration, i32) {
         let dir =
             std::env::temp_dir().join(format!("rubash-issue3467-{tag}-{}", std::process::id()));
@@ -763,7 +803,7 @@ mod unix_faces {
         // while the real child is already spawned and the shell is
         // inside its wait — not before the sleep starts.
         std::thread::sleep(Duration::from_millis(1500));
-        inject();
+        let _ = inject();
         let deadline = Instant::now() + SETTLE_LIMIT + Duration::from_secs(sleep_seconds);
         loop {
             if runner.is_finished() {
@@ -789,6 +829,7 @@ mod unix_faces {
         let (status, elapsed, alive) = run_with_injection("unix-queued", 30, || {
             let mut peer = Session::builder().build().expect("peer session builds");
             peer.inject_signal(20);
+            false
         });
         assert_eq!(
             status, 0,
@@ -804,14 +845,22 @@ mod unix_faces {
 
     /// The console face is a no-op on unix: the kernel delivers a real
     /// terminal ^Z to the foreground process group itself and waitpid
-    /// reports the stop, so a host-side call must change nothing.
+    /// reports the stop, so a host-side call must change nothing — and
+    /// it answers false, because no engine-side window is ever open
+    /// there for the host to consume its key record on.
     #[test]
     fn unix_console_ctrl_z_face_is_inert() {
         let _guard = serial();
-        let (status, elapsed, alive) = run_with_injection(
-            "unix-console",
-            3,
-            rubash::script_driver::inject_console_ctrl_z,
+        let mut answer = None;
+        let (status, elapsed, alive) = run_with_injection("unix-console", 3, || {
+            let accepted = rubash::script_driver::inject_console_ctrl_z();
+            answer = Some(accepted);
+            accepted
+        });
+        assert_eq!(
+            answer,
+            Some(false),
+            "unix: the kernel owns the stop, so the face reports no acceptance"
         );
         assert_eq!(status, 0, "the console face disturbed a unix sleep");
         assert!(
