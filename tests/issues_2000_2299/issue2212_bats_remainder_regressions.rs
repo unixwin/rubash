@@ -15,6 +15,8 @@
 //!   12 — the EXIT trap runs once per exit (handler re-registration)
 //!   13 — the DEBUG trap re-fires inside the EXIT trap action
 //!        wearing the frozen pre-trap command (corrected by #2482)
+//!   14 — $(<file) comsub input redirection dequotes CTLESC in double quotes
+//!   15 — SIGINT delivered inside command substitution propagates to parent trap
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -539,5 +541,145 @@ fn issue2212_13_debug_trap_refires_in_exit_action_frozen() {
         dbg, "DEBUG trap 'echo in-handler' EXIT\nDEBUG echo body\nDEBUG echo body\n",
         "dbg.log: {dbg:?}"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// 14 — `$(< file)` quick-read (GNU subst.c:7165-7168 ->
+// subst.c:6666 optimize_cat_file -> evalstring.c:759 open_redir_file
+// -> redir.c:298 redirection_expand -> subst.c:12645-12688
+// dequote_string) must strip CTLESC (\x11) and decode word-position
+// carriers before opening the file or reporting an error (bats.bats
+// #98 and #101: `$(<"$OUTPUT_DIR/1-no failure prints no output.log")`
+// opened `.../1\x11-no ...` and printed `1 -no ...`).
+#[test]
+fn issue2212_14_comsub_cat_file_dequotes_ctlesc_in_double_quotes() {
+    let dir = test_dir("14");
+    fs::write(dir.join("1-no failure.log"), "ok-dash\n").expect("write 1-no");
+    fs::write(dir.join("1+2.log"), "ok-plus\n").expect("write 1+2");
+    fs::write(dir.join("@(z).log"), "ok-extglob\n").expect("write extglob");
+    let dir_str = shell_test_path(&dir);
+    let body = format!(
+        "D=\"{dir_str}\"\n\
+         a=$(<\"$D/1-no failure.log\")\n\
+         b=$(<\"$D/1+2.log\")\n\
+         c=$(<\"$D/@(z).log\")\n\
+         printf '[%s|%s|%s]\\n' \"$a\" \"$b\" \"$c\"\n\
+         missing=$(<\"$D/1-missing.log\")\n\
+         echo \"missing_rc=$?\"\n"
+    );
+    let output = run_script(&dir, "main.sh", &body);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stdout, "[ok-dash|ok-plus|ok-extglob]\nmissing_rc=1\n",
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("1-missing.log: No such file or directory"),
+        "stderr: {stderr}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// 15 — SIGINT delivered while waiting on a foreground child inside a
+// command substitution (GNU jobs.c:3337-3351 -> subst.c:7449-7465):
+// the parent shell must receive and adjudicate the SIGINT against its
+// own trap table (running an armed INT trap immediately after the
+// substitution, or aborting without executing trailing commands when
+// untrapped). In bats.bats #84 (`run sleep 10` interrupted by CTRL-C),
+// the tail drain of wait_fg_child_recording swallowed SIGINT into
+// subshell.termsig_death_pending, so `bats_interrupt_trap_in_run`
+// never fired.
+#[cfg(unix)]
+#[test]
+fn issue2212_15_sigint_inside_comsub_dispatches_parent_trap() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_dir("15");
+    let rubash = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
+    let bin_dir = dir.join("bin");
+    fs::create_dir_all(&bin_dir).expect("create bin dir");
+    let sigsleep = bin_dir.join("sigsleep");
+    fs::write(&sigsleep, "#!/bin/sh\n: > \"$TEST_READY\"\nexec sleep 10\n")
+        .expect("write sigsleep helper");
+    fs::set_permissions(&sigsleep, fs::Permissions::from_mode(0o755))
+        .expect("chmod sigsleep helper");
+    let bin_dir_str = shell_test_path(&bin_dir);
+    let ready_ast = shell_test_path(&dir.join("ready_ast"));
+    let ready_fn = shell_test_path(&dir.join("ready_fn"));
+    let ready_exit = shell_test_path(&dir.join("ready_exit"));
+
+    // Wait on a readiness file touched inside the foreground comsub child so
+    // SIGINT never arrives before `trap ... INT` is registered under load.
+    let wait_ready = "i=0\n\
+         while [ ! -f \"$TEST_READY\" ] && [ \"$i\" -lt 200 ]; do\n\
+           sleep 0.05\n\
+           i=$((i + 1))\n\
+         done\n";
+
+    // (a) AST-list comsub shape (matches bats `run`: array expansion in body)
+    // with parent INT trap armed.
+    let body_trapped_ast = format!(
+        "set -m\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_ast}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; pre=(f); trap \"echo GOT_INT; exit 130\" INT; x=$(\"${{pre[@]}}\" sigsleep); echo AFTER=$?' &\n\
+         PID=$!\n\
+         {wait_ready}\
+         kill -INT -- -$PID\n\
+         wait $PID\n\
+         echo \"outer_rc=$?\"\n"
+    );
+    let out_ast = run_script(&dir, "trapped_ast.sh", &body_trapped_ast);
+    let stdout_ast = String::from_utf8_lossy(&out_ast.stdout);
+    assert_eq!(
+        stdout_ast,
+        "GOT_INT\nouter_rc=130\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&out_ast.stderr)
+    );
+
+    // (b) Function-call shortcut shape with parent INT trap armed.
+    let body_trapped_fn = format!(
+        "set -m\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_fn}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo GOT_INT; exit 130\" INT; x=$(f sigsleep); echo AFTER=$?' &\n\
+         PID=$!\n\
+         {wait_ready}\
+         kill -INT -- -$PID\n\
+         wait $PID\n\
+         echo \"outer_rc=$?\"\n"
+    );
+    let out_fn = run_script(&dir, "trapped_fn.sh", &body_trapped_fn);
+    let stdout_fn = String::from_utf8_lossy(&out_fn.stdout);
+    assert_eq!(
+        stdout_fn,
+        "GOT_INT\nouter_rc=130\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&out_fn.stderr)
+    );
+
+    // (c) Untrapped parent with EXIT trap: EXIT runs and trailing commands do not.
+    let body_untrapped_exit = format!(
+        "set -m\n\
+         export PATH=\"{bin_dir_str}:$PATH\"\n\
+         export TEST_READY=\"{ready_exit}\"\n\
+         \"{rubash}\" -c 'f() {{ \"$@\" 2>&1; }}; trap \"echo EXIT_TRAP\" EXIT; x=$(f sigsleep); echo AFTER=$?' &\n\
+         PID=$!\n\
+         {wait_ready}\
+         kill -INT -- -$PID\n\
+         wait $PID\n\
+         echo \"outer_rc=$?\"\n"
+    );
+    let out_exit = run_script(&dir, "untrapped_exit.sh", &body_untrapped_exit);
+    let stdout_exit = String::from_utf8_lossy(&out_exit.stdout);
+    assert_eq!(
+        stdout_exit,
+        "EXIT_TRAP\nouter_rc=130\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&out_exit.stderr)
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }

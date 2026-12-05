@@ -248,15 +248,19 @@ fn raw_word_has_simulation_dependent_ifs(raw: &str, ifs: &str) -> bool {
 /// them at this value boundary or the open() receives carrier bytes
 /// (rubash#424: `>"@(zz)q"` failed open with ERROR_INVALID_NAME because the
 /// CTLESC byte led the name).
-fn redirect_operand_literal(expanded: &str) -> String {
+pub(in crate::executor) fn redirect_operand_pre_fold_dequoted(expanded: &str) -> String {
     if !crate::executor::markers::contains_word_marker_bytes(expanded) {
         return expanded.to_string();
     }
-    let decoded = crate::executor::markers::strip_split_on_spaces_sentinel(
+    crate::executor::markers::strip_split_on_spaces_sentinel(
         &crate::executor::markers::decode_word_position_carriers(
             &expanded.replace(crate::executor::markers::CTLESC, ""),
         ),
-    );
+    )
+}
+
+pub(in crate::executor) fn redirect_operand_literal(expanded: &str) -> String {
+    let decoded = redirect_operand_pre_fold_dequoted(expanded);
     // The operand is now a FILENAME: GNU redir.c:298
     // redirection_expand returns the string do_redirection_internal
     // opens verbatim, so a stored value's E400 literal-char escape
@@ -834,9 +838,7 @@ impl Executor {
             }
             _ => expanded,
         };
-        let decoded = crate::executor::markers::decode_word_position_carriers(
-            &expanded.replace(crate::executor::markers::CTLESC, ""),
-        );
+        let decoded = redirect_operand_pre_fold_dequoted(expanded);
         let spelling =
             crate::executor::substitution_metadata::transport_name_spelling_bytes(&decoded);
         self.redirect_target_transport_spellings

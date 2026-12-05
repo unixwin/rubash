@@ -3332,6 +3332,7 @@ impl Executor {
         // state restore at the end rolls the parent's trap table back.
         // The ERR trap is the errtrace exception (rubash#1133): under
         // `set -E` it stays live in the child, like the `( )` path.
+        let termsig_scope = self.begin_inplace_comsub_termsig_scope();
         crate::builtins::trap::reset_for_subshell_child(&mut self.shell_state.env_vars);
         // Bash runs command substitution in a subshell where the -e option
         // is turned off at child entry: `$(false; echo ok)` prints ok
@@ -3483,6 +3484,7 @@ impl Executor {
 
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
+        self.end_inplace_comsub_termsig_scope(termsig_scope);
         self.fd_table = saved_fd_table;
         // rubash#846: the substitution body ran in a fork-equivalent child
         // frame (GNU subst.c:7143 command_substitute has no :1831-style
@@ -3532,6 +3534,16 @@ impl Executor {
         // forked child in GNU — so variable/scope/job mutations of the call
         // die with the substitution. Whole-state clone, not a field list.
         let saved_state = self.shell_state.clone_for_child_save();
+        // GNU subst.c:7143 command_substitute forks a child whose
+        // execute_in_subshell frame carries the parent's subshell level + 1
+        // (execute_cmd.c:1576). The in-place call must carry that level too:
+        // without it the shared-process boundary poll treats the body as the
+        // parent shell and can consume a signal that belongs to the comsub
+        // conduit before the foreground wait records it.
+        self.shell_state
+            .subshell_depth
+            .set(saved_state.subshell_depth.get() + 1);
+        self.shell_state.in_command_substitution.set(true);
         // rubash#1115: the substitution child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for restore_flat_subshell.
@@ -3608,6 +3620,7 @@ impl Executor {
         // trap, so a parent trap cannot fire inside the substitution. The
         // in-place call runs on this executor, but the wholesale state
         // restore at the end rolls the parent's trap table back.
+        let termsig_scope = self.begin_inplace_comsub_termsig_scope();
         crate::builtins::trap::reset_for_subshell(&mut self.shell_state.env_vars);
         // errpath2 (#1541/#1542): this body runs in place on the caller's
         // executor, but GNU runs it in the forked substitution child
@@ -3693,6 +3706,7 @@ impl Executor {
         };
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
+        self.end_inplace_comsub_termsig_scope(termsig_scope);
         // Same rubash#485 reap contract as the AST substitution tail above:
         // the substitution's status is the executor's $? the moment the
         // child is reaped, before the enclosing command runs.
@@ -3705,6 +3719,51 @@ impl Executor {
                 .trim_capture_terminator()
                 .to_string(),
         )
+    }
+
+    fn begin_inplace_comsub_termsig_scope(
+        &mut self,
+    ) -> (Option<i32>, Option<i32>, Option<i32>, bool, bool) {
+        let saved_termsig_death = self.termsig_death_pending.take();
+        let saved_termsig_trap_status = self.termsig_death_trap_status.take();
+        let saved_comsub_termsig = self.comsub_termsig_pending.replace(None);
+        let saved_comsub_drain_permit = self.comsub_drain_permit.replace(true);
+        let saved_comsub_parent_exit_armed = self.comsub_parent_exit_armed.replace(
+            self.comsub_parent_exit_armed.get()
+                || crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT")
+                    .is_some(),
+        );
+        (
+            saved_termsig_death,
+            saved_termsig_trap_status,
+            saved_comsub_termsig,
+            saved_comsub_drain_permit,
+            saved_comsub_parent_exit_armed,
+        )
+    }
+
+    fn end_inplace_comsub_termsig_scope(
+        &mut self,
+        (
+            saved_termsig_death,
+            saved_termsig_trap_status,
+            saved_comsub_termsig,
+            saved_comsub_drain_permit,
+            saved_comsub_parent_exit_armed,
+        ): (Option<i32>, Option<i32>, Option<i32>, bool, bool),
+    ) {
+        self.comsub_drain_permit.set(saved_comsub_drain_permit);
+        self.comsub_parent_exit_armed
+            .set(saved_comsub_parent_exit_armed);
+        let child_termsig = self
+            .comsub_termsig_pending
+            .replace(saved_comsub_termsig)
+            .or_else(|| self.termsig_death_pending.take());
+        self.termsig_death_pending = saved_termsig_death;
+        self.termsig_death_trap_status = saved_termsig_trap_status;
+        if let Some(sig) = child_termsig {
+            self.handoff_comsub_termsig_to_parent(sig);
+        }
     }
 }
 

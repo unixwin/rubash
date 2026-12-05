@@ -2093,8 +2093,12 @@ impl Executor {
         // an outer clone's own drain re-records the re-queued delivery
         // and its teardown re-queues it again, so the signal reaches
         // the top shell whatever the nesting depth.
-        if let Some(sig) = subshell.comsub_termsig_pending.get() {
-            crate::builtins::kill::requeue_pending_signals(vec![sig]);
+        if let Some(sig) = subshell
+            .comsub_termsig_pending
+            .get()
+            .or(subshell.termsig_death_pending)
+        {
+            self.handoff_comsub_termsig_to_parent(sig);
         }
         let mut output = subshell.stdout_capture.take().unwrap_or_default();
         output.extend_from_slice(&captured);
@@ -2238,6 +2242,7 @@ impl Executor {
                         .is_some(),
             ),
             comsub_termsig_pending: Cell::new(None),
+            comsub_untrapped_termsig_pending: Cell::new(None),
             // GNU exit.def bash_logout: subshells never source ~/.bash_logout
             // (subshell_environment check); inherit the parent's latch so a
             // subshell logout cannot double-source it either.
@@ -2731,8 +2736,12 @@ impl Executor {
         // recorded back to the parent — re-queue the raw signal so the
         // parent's next boundary poll adjudicates it (see the typed
         // site for the full note).
-        if let Some(sig) = subshell.comsub_termsig_pending.get() {
-            crate::builtins::kill::requeue_pending_signals(vec![sig]);
+        if let Some(sig) = subshell
+            .comsub_termsig_pending
+            .get()
+            .or(subshell.termsig_death_pending)
+        {
+            self.handoff_comsub_termsig_to_parent(sig);
         }
         if subshell.parse_error_occurred {
             self.latch_command_substitution_parse_error();
@@ -2895,33 +2904,53 @@ impl Executor {
         // open_redir_file sets disallow_filename_globbing).
         let glob_allowed =
             !posix_no_glob && (quote_state.unquoted_glob_char || quote_state.unquoted_expansion);
-        let mut words: Vec<String> = Vec::new();
+        let mut words: Vec<(String, bool)> = Vec::new();
         for field in fields {
             if glob_allowed && !field.is_empty() {
-                words.extend(self.apply_command_substitution_pathname_expansion(&field));
+                match glob::pathname_expand_word(
+                    &field,
+                    &self.shell_state.env_vars,
+                    &self.shell_state.cwd,
+                    &self.open_fds(),
+                ) {
+                    glob::PathnameExpansion::Matches(matches) => {
+                        words.extend(matches.into_iter().map(|matched| (matched, true)));
+                    }
+                    glob::PathnameExpansion::NoMatch | glob::PathnameExpansion::Fail(_) => {
+                        words.push((field, false));
+                    }
+                }
             } else {
-                words.push(field);
+                words.push((field, false));
             }
         }
         // redirection_expand returned NULL: zero words (empty unquoted
         // expansion) or several words (field split / glob match).
-        let [file_word] = words.as_slice() else {
-            return ambiguity(strip_matching_quotes(target));
+        let [(file_word, from_glob_match)] = words.as_slice() else {
+            return ambiguity(&super::expand_word::redirect_operand_literal(
+                strip_matching_quotes(target),
+            ));
         };
         // The finalized word is a FILENAME from here on: GNU
         // open_redir_file (builtins/evalstring.c:759) opens the
-        // expanded word verbatim, so fold any carrier pair it
+        // expanded word verbatim, so strip CTLESC (\x11), decode
+        // word-position carriers, and fold any carrier pair it
         // carries through the shared name-boundary gate + decoder
-        // (rubash#3104). This face finalizes its own word and never
-        // passes redirect_operand_literal, so a stored raw-byte
-        // pair otherwise reached the open — and its diagnostic —
-        // verbatim.
+        // (subst.c:12645-12688 / 4807 dequote_string, rubash#3104).
+        // Glob matches already hold literal disk names.
         // Whether the word carried transport is recorded before the
         // fold (rubash#3104 p23): the folded string cannot tell a
         // byte char from a genuine char of the same code point, so a
         // high-byte name must probe as raw bytes here.
+        let dequoted_file_word;
+        let pre_fold_word: &str = if *from_glob_match {
+            file_word
+        } else {
+            dequoted_file_word = super::expand_word::redirect_operand_pre_fold_dequoted(file_word);
+            &dequoted_file_word
+        };
         let file_word_had_transport =
-            crate::executor::markers::contains_decodable_transport(file_word);
+            crate::executor::markers::contains_decodable_transport(pre_fold_word);
         // rubash#3372: the byte spelling is computed from the pre-fold
         // word — folding first and converting afterwards
         // (path_buf_from_folded_name) cannot tell a folded byte char
@@ -2932,10 +2961,10 @@ impl Executor {
         // spelled the same either way; the mixed name is the face
         // this changes.
         let file_word_spelling = file_word_had_transport.then(|| {
-            crate::executor::substitution_metadata::transport_name_spelling_bytes(file_word)
+            crate::executor::substitution_metadata::transport_name_spelling_bytes(pre_fold_word)
         });
         let folded_file_word =
-            crate::executor::substitution_metadata::fold_literal_char_escapes(file_word);
+            crate::executor::substitution_metadata::fold_literal_char_escapes(pre_fold_word);
         let file_word: &str = &folded_file_word;
         // Model the Linux open(dir, O_RDONLY)+read dance: open succeeds and
         // the first zread fails EISDIR, so read_comsub (subst.c:6700-6712)

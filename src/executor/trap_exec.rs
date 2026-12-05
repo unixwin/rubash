@@ -3067,9 +3067,25 @@ impl Executor {
         // dispositions, a `trap` in the body installs fresh ones
         // (builtins/trap.def), and the pending TERM dispatches at the next
         // execute_cmd.c:643 run_pending_traps before the body scope ends.
-        if self.signal_trap_running
-            || (self.shell_state.subshell_depth.get() > 0 && self.shell_pid == std::process::id())
-        {
+        if self.signal_trap_running {
+            return Ok(());
+        }
+        if !self.comsub_drain_permit.get() {
+            if let Some(signal) = self.comsub_untrapped_termsig_pending.take() {
+                if self.invocation_interactive() {
+                    self.exit_code = 128 + signal;
+                    self.signal_discard_pending = true;
+                    return Err(ExecuteError::ExitCode(128 + signal));
+                }
+                if !self.note_untrapped_termsig(signal) {
+                    self.termsig_death_trap_status = Some(self.exit_code);
+                    self.exit_code = 128 + signal;
+                    self.termsig_death_pending = Some(signal);
+                }
+                return Err(ExecuteError::ExitCode(128 + signal));
+            }
+        }
+        if self.shell_state.subshell_depth.get() > 0 && self.shell_pid == std::process::id() {
             return Ok(());
         }
 
@@ -3665,6 +3681,41 @@ impl Executor {
         }
         crate::builtins::kill::requeue_pending_signals(trapped);
         death
+    }
+
+    /// Hand a terminating signal observed inside a command substitution back
+    /// to the enclosing shell for GNU `subst.c:7449-7465` adjudication:
+    /// trapped signals re-queue for the parent's boundary trap poll, ignored
+    /// signals drop, nested comsubs bubble up, and untrapped signals record a
+    /// pending abort so commands after the substitution never execute.
+    pub(in crate::executor) fn handoff_comsub_termsig_to_parent(&self, signal: i32) {
+        let action = signal_trap_name(signal).and_then(|name| {
+            crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name)
+        });
+        match action {
+            Some(action) if !action.is_empty() => {
+                crate::builtins::kill::requeue_pending_signals(vec![signal]);
+            }
+            Some(_) => {}
+            None => {
+                if self.comsub_drain_permit.get() {
+                    self.comsub_termsig_pending.set(Some(signal));
+                } else {
+                    #[cfg(unix)]
+                    let sigint = signal == libc::SIGINT as i32;
+                    #[cfg(not(unix))]
+                    let sigint = signal == 2;
+                    #[cfg(unix)]
+                    let parent_armed = self.comsub_parent_termsig_armed(signal)
+                        || crate::builtins::kill::exit_reroutes(signal);
+                    #[cfg(not(unix))]
+                    let parent_armed = false;
+                    if sigint || parent_armed {
+                        self.comsub_untrapped_termsig_pending.set(Some(signal));
+                    }
+                }
+            }
+        }
     }
 
     /// rubash#3401 (face 1): the command-substitution conduit drain.

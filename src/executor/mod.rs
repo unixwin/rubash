@@ -852,6 +852,7 @@ pub struct Executor {
     comsub_drain_permit: Cell<bool>,
     comsub_parent_exit_armed: Cell<bool>,
     comsub_termsig_pending: Cell<Option<i32>>,
+    comsub_untrapped_termsig_pending: Cell<Option<i32>>,
     /// GNU exit.def:52 (sourced_logout): ~/.bash_logout runs at most once
     /// per shell process (bash_logout, exit.def:156-166).
     bash_logout_sourced: bool,
