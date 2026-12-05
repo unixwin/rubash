@@ -403,7 +403,7 @@ fn forward_coproc_stderr(
     // with an io error, not kill the shell (SIGPIPE is SIG_DFL
     // process-wide since rubash#1333).
     #[cfg(unix)]
-    crate::builtins::kill::block_sigpipe_on_this_thread();
+    crate::signals::block_sigpipe_on_this_thread();
     let mut buffer = [0_u8; 8192];
     loop {
         let count = stderr.read(&mut buffer)?;
@@ -934,6 +934,14 @@ impl Executor {
             self.exit_code = 1;
             return Ok(());
         };
+        // rubash#4205: the respawn route's base block is this session's
+        // environment view (it used to be the inherited process block —
+        // see apply_session_env_base); the state entries below layer over
+        // it exactly as they layered over the inherited block. The direct
+        // route already composed its whole block at construction.
+        if direct_plan.is_none() {
+            self.apply_session_env_base(&mut child);
+        }
 
         // The env snapshot and the rubash-child state keys below are
         // the respawn route's inheritance transport; a direct child
@@ -954,7 +962,7 @@ impl Executor {
         // without proof keys, i.e. today's behavior.
         #[cfg(unix)]
         let respawn_proof = if direct_plan.is_none() {
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce())
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce())
         } else {
             None
         };
@@ -1335,7 +1343,7 @@ impl Executor {
             if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
                 unsafe {
                     use std::os::unix::process::CommandExt as _;
-                    child.pre_exec(crate::builtins::kill::child_pre_exec_setpgid);
+                    child.pre_exec(crate::signals::child_pre_exec_setpgid);
                 }
             }
             // rubash#2893: the coproc child must not inherit a blocked
@@ -1348,7 +1356,7 @@ impl Executor {
             #[cfg(unix)]
             unsafe {
                 use std::os::unix::process::CommandExt as _;
-                child.pre_exec(crate::builtins::kill::child_pre_exec_unblock_sigpipe);
+                child.pre_exec(crate::signals::child_pre_exec_unblock_sigpipe);
             }
             // rubash#3300: the mint already cleared CLOEXEC on the
             // proof fd; re-clear it here so the fd survives exec at
@@ -1444,7 +1452,7 @@ impl Executor {
                     // (GNU jobs.c:2455).
                     #[cfg(unix)]
                     if job_control {
-                        crate::builtins::kill::group_spawned_child(pid);
+                        crate::signals::group_spawned_child(pid);
                     }
                     let job_id = self.shell_state.job_table.register_process_with_stages(
                         pid,

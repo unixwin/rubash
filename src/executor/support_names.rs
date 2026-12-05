@@ -918,8 +918,7 @@ mod split_shell_path_tests {
 }
 
 pub(in crate::executor) fn executable_extensions() -> Vec<String> {
-    std::env::var("PATHEXT")
-        .ok()
+    crate::executor::session_env::active_session_env_var("PATHEXT")
         .map(|value| {
             value
                 .split(';')

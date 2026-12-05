@@ -2164,7 +2164,7 @@ impl Executor {
                     crate::executor::substitution_metadata::shell_text_to_raw_bytes(input);
                 std::thread::spawn(move || {
                     #[cfg(unix)]
-                    crate::builtins::kill::block_sigpipe_on_this_thread();
+                    crate::signals::block_sigpipe_on_this_thread();
                     let _ = writer.write_all(&payload);
                 });
                 stage_stdio.stdin_channel = Some(channel);
@@ -2409,7 +2409,7 @@ impl Executor {
                 // EPIPE (see the spawn comment): SIGPIPE is SIG_DFL for
                 // the shell process since rubash#1333, so block it here.
                 #[cfg(unix)]
-                crate::builtins::kill::block_sigpipe_on_this_thread();
+                crate::signals::block_sigpipe_on_this_thread();
                 // rubash#2693: but the EPIPE itself is the verdict GNU's
                 // producer dies on — an upstream element writing the
                 // inter-member pipe gets SIGPIPE when the reader closes

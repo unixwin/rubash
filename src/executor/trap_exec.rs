@@ -2038,7 +2038,7 @@ impl Executor {
         // behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         let mut child = Command::new(&exe);
         child.arg("-c").arg(source);
         // rubash#2356: gather the respawn environment into a Vec
@@ -2101,7 +2101,7 @@ impl Executor {
         // 5816-5817). Consumed by the child's init under the provenance
         // gate.
         env_entries.push((
-            crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+            crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
             "procsub".to_string(),
         ));
         // rubash#3300: the per-spawn proof pair (fd number + nonce).
@@ -2339,6 +2339,10 @@ impl Executor {
         // the gather above).
         let argv_bytes = exe.as_os_str().len() + source.len() + 8;
         let (env_entries, state_temp) = self.spill_respawn_env_entries(env_entries, argv_bytes);
+        // rubash#4205: the entries layer over this session's environment
+        // view, not over the inherited process block (see
+        // apply_session_env_base).
+        self.apply_session_env_base(&mut child);
         for (key, value) in env_entries {
             child.env(key, value);
         }
@@ -4409,7 +4413,13 @@ impl Executor {
         let spawned = (|| -> Option<std::process::Child> {
             let exe = std::env::current_exe().ok()?;
             let carrier_file = fs::File::open(carrier).ok()?;
-            std::process::Command::new(exe)
+            let mut command = std::process::Command::new(exe);
+            // rubash#4205: the body runs in the block this session's
+            // children inherit — its environment view (see
+            // apply_session_env_base), which the process block used to
+            // mirror.
+            self.apply_session_env_base(&mut command);
+            command
                 .arg("--internal-procsub-body")
                 .arg(carrier)
                 .arg(&body_path)

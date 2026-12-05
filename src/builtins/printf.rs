@@ -480,7 +480,7 @@ fn note_printf_locale_bind(
         return Ok(());
     }
     if let Some(value) = env_vars.get(operand).cloned() {
-        crate::executor::local_helpers::sync_shell_assignment_process_env(env_vars, operand, value);
+        crate::executor::local_helpers::sync_shell_assignment_session_env(env_vars, operand, value);
     }
     if let Some(warning) = crate::locale::locale_assignment_warning(operand, env_vars) {
         writeln!(

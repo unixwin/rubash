@@ -4897,7 +4897,7 @@ impl Executor {
                     return (!self.scan_sim_says_bound(base)
                         && !self.dynamic_parameter_is_set(base)
                         && !self.shell_state.env_vars.contains_key(base)
-                        && std::env::var(base).is_err())
+                        && self.session_env_var(base).is_none())
                     .then(|| reference.to_string());
                 }
                 // GNU subst.c: the VALUE form `${a[k]}` is unbound when the
@@ -4929,7 +4929,7 @@ impl Executor {
                 return (!self.scan_sim_says_bound(base)
                     && !self.dynamic_parameter_is_set(base)
                     && !self.shell_state.env_vars.contains_key(base)
-                    && std::env::var(base).is_err())
+                    && self.session_env_var(base).is_none())
                 .then(|| core.to_string());
             }
             return None;
@@ -4986,7 +4986,7 @@ impl Executor {
                     return (!self.scan_sim_says_bound(&target)
                         && !self.dynamic_parameter_is_set(&target)
                         && !self.shell_state.env_vars.contains_key(&target)
-                        && std::env::var(&target).is_err())
+                        && self.session_env_var(&target).is_none())
                     .then(|| name.to_string());
                 }
                 return None;
@@ -5117,9 +5117,7 @@ impl Executor {
                 }
                 true
             }
-            None => {
-                !array_marked && crate::executor::env_helpers::exact_case_env_var(name).is_some()
-            }
+            None => !array_marked && self.session_env_var_exact(name).is_some(),
         }
     }
 
@@ -5253,7 +5251,7 @@ impl Executor {
                     .then(|| reported.to_string())
             }
             Some(_) => (self.eval_integer_assignment_value(sub) != 0).then(|| reported.to_string()),
-            None => (!self.dynamic_parameter_is_set(base) && std::env::var(base).is_err()
+            None => (!self.dynamic_parameter_is_set(base) && self.session_env_var(base).is_none()
                 || self.eval_integer_assignment_value(sub) != 0)
                 .then(|| reported.to_string()),
         }
@@ -5336,7 +5334,7 @@ impl Executor {
             }
             if !self.dynamic_parameter_is_set(&token)
                 && !self.shell_state.env_vars.contains_key(&token)
-                && std::env::var(&token).is_err()
+                && self.session_env_var(&token).is_none()
             {
                 return Some(token);
             }

@@ -14,15 +14,14 @@ impl Executor {
         #[cfg(unix)]
         let _ancestor_route = (self.shell_state.subshell_depth.get() > 0
             && self.shell_pid == std::process::id())
-        .then(crate::builtins::kill::arm_ancestor_route);
+        .then(crate::signals::arm_ancestor_route);
         // rubash#2352: stamp any ancestor entries this dispatch queues
         // with the status completed before the builtin started (see
         // kill.rs ANCESTOR_SENDER_STATUS). Armed unconditionally — the
         // direct-child route's entries are queued from inside this
         // same dispatch — for exactly the dispatch's span.
         #[cfg(unix)]
-        let _ancestor_sender_status =
-            crate::builtins::kill::arm_ancestor_sender_status(self.exit_code);
+        let _ancestor_sender_status = crate::signals::arm_ancestor_sender_status(self.exit_code);
         if let Some(result) = self.intercept_fake_bashpid_kill(cmd) {
             return result;
         }
@@ -151,7 +150,7 @@ impl Executor {
             let mut any_failed = false;
             for operand in request.operands {
                 let Some(pid) = operand.parse::<u32>().ok() else {
-                    // Not a u32 pid or job spec — fall through to kill::execute_with_io
+                    // Not a u32 pid or job spec — fall through to the kill builtin
                     // for negative pids (Unix process groups) and other formats.
                     return Ok(None);
                 };
@@ -251,10 +250,7 @@ impl Executor {
                             if request.check_only {
                                 // kill_pid with sig 0: the killpg result
                                 // IS the verdict (jobs.c:4008).
-                                match crate::builtins::kill::send_signal_to_process_group(
-                                    pgrp as i32,
-                                    0,
-                                ) {
+                                match crate::signals::send_signal_to_process_group(pgrp as i32, 0) {
                                     Ok(()) => any_succeeded = true,
                                     Err(message) => {
                                         writeln!(
@@ -267,15 +263,15 @@ impl Executor {
                                 }
                                 continue;
                             }
-                            match crate::builtins::kill::send_signal_to_process_group(
+                            match crate::signals::send_signal_to_process_group(
                                 pgrp as i32,
                                 request.signal,
                             ) {
                                 Ok(()) => {
                                     if stopped && matches!(request.signal, 1 | 15) {
-                                        let _ = crate::builtins::kill::send_signal_to_process_group(
+                                        let _ = crate::signals::send_signal_to_process_group(
                                             pgrp as i32,
-                                            crate::builtins::kill::SIGCONT_NUMBER,
+                                            crate::signals::SIGCONT_NUMBER,
                                         );
                                     }
                                     for member in &members {
@@ -350,15 +346,16 @@ impl Executor {
                                 // later members are never reached.
                                 break;
                             }
-                            let signal_args =
-                                vec![format!("-{}", request.signal), member.to_string()];
+                            // rubash#4205: the shared single-operand
+                            // delivery (formerly a re-entry of the whole
+                            // builtin with synthesized argv).
                             let mut signal_stderr = Vec::new();
-                            let signal_status = crate::builtins::kill::execute_with_io(
-                                &signal_args,
-                                &mut std::io::sink(),
+                            let delivered = crate::builtins::kill::kill_single_operand(
+                                &member.to_string(),
+                                request.signal,
                                 &mut signal_stderr,
                             )?;
-                            if signal_status != 0 {
+                            if !delivered {
                                 if !process_exists(member) {
                                     // Died between the snapshot and
                                     // the delivery — the same skip as
@@ -418,20 +415,19 @@ impl Executor {
                                 // and takes a real kill(2) attempt, whose
                                 // failure reports `({pid}) - No such
                                 // process` and moves any_failed — it is
-                                // NOT a badpid. Delegate this operand to
-                                // the builtin (owner of group delivery)
-                                // and fold its verdict into the counters.
+                                // NOT a badpid. Deliver it through the
+                                // builtin's single-operand face (the
+                                // shared kill_pid group delivery) and
+                                // fold its verdict into the counters.
                                 // rubash#1631 (`kill -n 10 -15 $job`).
-                                let signal_args =
-                                    vec![format!("-{}", request.signal), operand.clone()];
                                 let mut signed_stderr = Vec::new();
-                                let signed_status = crate::builtins::kill::execute_with_io(
-                                    &signal_args,
-                                    &mut std::io::sink(),
+                                let delivered = crate::builtins::kill::kill_single_operand(
+                                    &operand,
+                                    request.signal,
                                     &mut signed_stderr,
                                 )?;
                                 stderr.extend(signed_stderr);
-                                if signed_status != 0 {
+                                if !delivered {
                                     any_failed = true;
                                 } else {
                                     any_succeeded = true;
@@ -482,14 +478,13 @@ impl Executor {
                 continue;
             }
 
-            let signal_args = vec![format!("-{}", request.signal), pid.to_string()];
             let mut signal_stderr = Vec::new();
-            let signal_status = crate::builtins::kill::execute_with_io(
-                &signal_args,
-                &mut std::io::sink(),
+            let delivered = crate::builtins::kill::kill_single_operand(
+                &pid.to_string(),
+                request.signal,
                 &mut signal_stderr,
             )?;
-            if signal_status != 0 {
+            if !delivered {
                 any_failed = true;
                 stderr.extend(signal_stderr);
                 continue;
@@ -638,19 +633,8 @@ impl Executor {
     }
 }
 
-#[cfg(unix)]
 fn process_exists(pid: u32) -> bool {
-    crate::builtins::kill::process_exists(pid)
-}
-
-#[cfg(windows)]
-fn process_exists(pid: u32) -> bool {
-    crate::builtins::kill::process_exists(pid)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn process_exists(_pid: u32) -> bool {
-    false
+    crate::signals::process_exists(pid)
 }
 
 struct KillRequest {
@@ -686,14 +670,14 @@ fn kill_request(words: &[String]) -> Option<KillRequest> {
         if word == "-s" || word == "-n" {
             if words
                 .get(index + 1)
-                .is_none_or(|signal| crate::builtins::kill::translate_signal(signal).is_none())
+                .is_none_or(|signal| crate::signals::translate_signal(signal).is_none())
             {
                 return None;
             }
             let Some(sigspec) = words.get(index + 1) else {
                 return None;
             };
-            signal = crate::builtins::kill::signal_number_for_spec(sigspec)?;
+            signal = crate::signals::signal_number_for_spec(sigspec)?;
             check_only |= signal == 0;
             saw_signal = true;
             index += 2;
@@ -729,10 +713,10 @@ fn kill_request(words: &[String]) -> Option<KillRequest> {
             } else {
                 &word[1..]
             };
-            if spec != "0" && crate::builtins::kill::translate_signal(spec).is_none() {
+            if spec != "0" && crate::signals::translate_signal(spec).is_none() {
                 return None;
             }
-            signal = crate::builtins::kill::signal_number_for_spec(spec)?;
+            signal = crate::signals::signal_number_for_spec(spec)?;
             check_only |= signal == 0;
             saw_signal = true;
             index += 1;

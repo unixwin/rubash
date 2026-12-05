@@ -209,7 +209,7 @@ where
             }
             remove_trap(env_vars, &signal);
             #[cfg(unix)]
-            crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+            crate::signals::reconcile_kernel_trap_dispositions(env_vars);
             return Ok(0);
         }
         print_usage(stderr)?;
@@ -232,7 +232,7 @@ where
             // through the reconcile below).
             if action == "-" && signal == "SIGINT" && is_hard_ignored(env_vars, "SIGINT") {
                 #[cfg(unix)]
-                crate::builtins::kill::revert_entry_ignored_sigint(
+                crate::signals::revert_entry_ignored_sigint(
                     env_vars.get("__RUBASH_INTERACTIVE").map(String::as_str) == Some("1"),
                 );
             }
@@ -242,7 +242,7 @@ where
             remove_trap(env_vars, "EXIT");
         }
         #[cfg(unix)]
-        crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+        crate::signals::reconcile_kernel_trap_dispositions(env_vars);
         return Ok(i32::from(signals.invalid));
     }
 
@@ -255,7 +255,7 @@ where
     // state in lockstep with the trap table (rubash#226): the very next
     // blocking command must see the new disposition.
     #[cfg(unix)]
-    crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+    crate::signals::reconcile_kernel_trap_dispositions(env_vars);
     Ok(i32::from(signals.invalid))
 }
 
@@ -674,7 +674,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
     // parent's ignores are visible solely through the kernel probe.
     // Idempotent (orig list is sorted/deduped), so subshell executors
     // re-entering this constructor keep the same set.
-    for number in crate::builtins::kill::entry_ignored_signal_numbers() {
+    for number in crate::signals::entry_ignored_signal_numbers() {
         // rubash#1035 vs the golden trap-signal-matrix: an async child's
         // entry SIGINT/SIGQUIT ignore comes from the spawn site's
         // setup_async_signals, not from inheritance — it must NOT become
@@ -684,7 +684,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
         // trappable). Foreign entry ignores still fold to hard here, and
         // exec-like bodies still arrive hard via the ORIG_IGN transport.
         #[cfg(unix)]
-        if crate::builtins::kill::async_child_entry()
+        if crate::signals::async_child_entry()
             && (number == libc::SIGINT as i32 || number == libc::SIGQUIT as i32)
         {
             continue;
@@ -738,7 +738,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
     // set a real action (or an exec-like body that arrived hard via the
     // transport) keeps its entry untouched.
     #[cfg(unix)]
-    if crate::builtins::kill::async_child_entry() {
+    if crate::signals::async_child_entry() {
         for signal in ["INT", "QUIT"] {
             let key = trap_key(signal);
             if env_vars.get(&key).is_none() {
@@ -1206,7 +1206,7 @@ mod tests {
         let table = super::Platform::host().signal_table();
         for (index, entry) in table.iter().enumerate() {
             let number = (index + 1).to_string();
-            let kill_name = crate::builtins::kill::translate_signal(&number);
+            let kill_name = crate::signals::translate_signal(&number);
             match (entry.sig_name.is_empty(), kill_name) {
                 (true, None) => {}
                 (false, Some(name)) => {
@@ -1226,7 +1226,7 @@ mod tests {
         }
         // Reverse direction: every kill-table row lands on the same trap slot.
         for number in 1..=table.len() {
-            if let Some(name) = crate::builtins::kill::translate_signal(&number.to_string()) {
+            if let Some(name) = crate::signals::translate_signal(&number.to_string()) {
                 let expected = format!("SIG{name}");
                 assert_eq!(
                     super::normalize_signal(&number.to_string()),

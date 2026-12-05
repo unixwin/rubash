@@ -11,18 +11,25 @@
 //! the shell environment.
 
 use std::fs;
+#[cfg(feature = "windows-shim")]
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TREE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// A throwaway install tree: the shim copied under each face name, with the
 /// engine as the forward target (NIU_SHELL).
+#[cfg(feature = "windows-shim")]
 struct ShimTree {
     dir: PathBuf,
 }
 
+#[cfg(feature = "windows-shim")]
 impl ShimTree {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("issue590-shim-{}", std::process::id()));
+        let id = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("issue590-shim-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create shim tree");
         for face in ["sh.exe", "bash.exe", "rbash.exe"] {
@@ -51,6 +58,7 @@ impl ShimTree {
     }
 }
 
+#[cfg(feature = "windows-shim")]
 impl Drop for ShimTree {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
@@ -59,6 +67,7 @@ impl Drop for ShimTree {
 
 /// `sh -c 'echo $0'` prints `sh` (rubash#504 acceptance, re-pinned through
 /// the #590 forward), and the sh POSIX contract still rides the same name.
+#[cfg(feature = "windows-shim")]
 #[test]
 fn sh_face_reports_sh_as_dollar_zero_with_posix_on() {
     let tree = ShimTree::new();
@@ -69,6 +78,7 @@ fn sh_face_reports_sh_as_dollar_zero_with_posix_on() {
 
 /// `bash -c 'echo $0'` prints `bash` — the face GNU set_shell_name
 /// (shell.c:1797-1799) reports, not the host product name.
+#[cfg(feature = "windows-shim")]
 #[test]
 fn bash_face_reports_bash_as_dollar_zero() {
     let tree = ShimTree::new();
@@ -79,6 +89,7 @@ fn bash_face_reports_bash_as_dollar_zero() {
 
 /// `rbash -c 'echo $0'` prints `rbash` (shell.c:1258-1299 keys the
 /// restricted shell off the same basename the forward carries).
+#[cfg(feature = "windows-shim")]
 #[test]
 fn rbash_face_reports_rbash_as_dollar_zero() {
     let tree = ShimTree::new();
@@ -89,6 +100,7 @@ fn rbash_face_reports_rbash_as_dollar_zero() {
 
 /// The forwarded name is consumed on read: the shell environment never sees
 /// NIU_INVOKED_AS (the #504 isolation rule).
+#[cfg(feature = "windows-shim")]
 #[test]
 fn forwarded_name_does_not_leak_into_the_shell_env() {
     let tree = ShimTree::new();
@@ -146,7 +158,8 @@ fn explicit_c_operand_still_wins() {
 /// a bare name (PATH-style invocation) is reported as-is.
 #[test]
 fn bare_name_invocation_reports_argv0_verbatim() {
-    let dir = std::env::temp_dir().join(format!("issue590-bare-{}", std::process::id()));
+    let id = NEXT_TREE_ID.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("issue590-bare-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create bare tree");
     let exe = dir.join("faceprov.exe");
@@ -168,6 +181,7 @@ fn bare_name_invocation_reports_argv0_verbatim() {
 /// The stdin-script driver reports the same invocation face, not the engine
 /// path a shim chain erased (shell.c:1613 only rebinds $0 for script FILES;
 /// a stdin script keeps set_shell_name's argv[0]).
+#[cfg(feature = "windows-shim")]
 #[test]
 fn stdin_script_keeps_the_forwarded_face_as_dollar_zero() {
     let tree = ShimTree::new();

@@ -1313,11 +1313,11 @@ impl Executor {
                                 self.shell_state
                                     .env_vars
                                     .insert(name.clone(), value.clone());
-                                set_process_env(name, value);
+                                set_session_env(name, value);
                             }
                             None => {
                                 self.shell_state.env_vars.remove(name);
-                                crate::executor::local_helpers::unset_process_env(name);
+                                crate::executor::local_helpers::unset_session_env(name);
                             }
                         }
                         self.restore_typed_temporary_value(name, saved_typed.clone());
@@ -1343,7 +1343,7 @@ impl Executor {
                 crate::shell::Variable::scalar(merged_value.clone()),
             );
             set_var_attrs(&mut self.shell_state.env_vars, name, merged_attrs);
-            sync_shell_assignment_process_env(&self.shell_state.env_vars, name, &merged_value);
+            sync_shell_assignment_session_env(&self.shell_state.env_vars, name, &merged_value);
             // rubash#1692: the merge reinstalls the binding — GNU's
             // sv_locale watcher runs on the reinstall.
             self.note_locale_assignment(name);

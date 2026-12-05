@@ -37,8 +37,7 @@ pub(crate) fn tilde_home(env_vars: &HashMap<String, String>) -> Option<String> {
         if let Some(home) = env_vars.get("USERPROFILE").filter(|v| !v.is_empty()) {
             return Some(home.clone());
         }
-        std::env::var("USERPROFILE")
-            .ok()
+        crate::executor::session_env::active_session_env_var("USERPROFILE")
             .filter(|value| !value.is_empty())
     }
     #[cfg(unix)]
