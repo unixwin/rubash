@@ -2349,9 +2349,8 @@ impl Executor {
                         // Non-final simple pipeline stages never trigger errexit
                         // (bash manual: "any command in a pipeline but the
                         // last").
-                        let prev_added = self
-                            .pipeline_stage_added_errexit_suppression
-                            .replace(true);
+                        let prev_added =
+                            self.pipeline_stage_added_errexit_suppression.replace(true);
                         let res = self.with_errexit_suppressed(|executor| {
                             executor.execute_pipeline_stage(
                                 stage,
@@ -5149,6 +5148,13 @@ impl Executor {
     /// Whether a stage's first word expands to exactly `word` (the
     /// classification peek the spec machinery itself performs).
     fn stage_first_word_expands_to(&mut self, command: &CommandNode, word: &str) -> bool {
+        if command
+            .words
+            .first()
+            .is_some_and(|first| first.contains("$(") || first.contains('`'))
+        {
+            return false;
+        }
         let fields = self.expand_stage_first_word(command);
         fields.len() == 1 && fields[0] == word
     }
@@ -6303,7 +6309,12 @@ impl Executor {
         let _speculative_guard = SpeculativeExpansionGuard::new();
         let mut specs = Vec::with_capacity(commands.len());
         for command in commands {
-            if command.words.is_empty() {
+            if command.words.is_empty()
+                || command
+                    .words
+                    .first()
+                    .is_some_and(|word| word.contains("$(") || word.contains('`'))
+            {
                 return Ok(None);
             }
             // rubash#1564: bracket this member's speculative expansion
