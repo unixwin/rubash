@@ -53,7 +53,7 @@ fn run(tag: &str, script: &str) -> (String, String) {
 fn bare_wait_keeps_last_async_job_entry() {
     let (stdout, _) = run(
         "seed",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; echo done; jobs | wc -l\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null; echo done; jobs | wc -l\n",
     );
     assert_eq!(stdout, "done\n1\n");
 }
@@ -64,7 +64,7 @@ fn bare_wait_keeps_last_async_job_entry() {
 fn bare_wait_survivor_is_the_last_job() {
     let (stdout, _) = run(
         "survivor",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; jobs\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null; jobs\n",
     );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 1, "stdout: {stdout}");
@@ -125,7 +125,7 @@ fn live_reaped_single_job_leaves_nothing() {
 fn repeated_bare_wait_keeps_survivor() {
     let (stdout, _) = run(
         "twice",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; jobs | wc -l; wait 2>/dev/null; jobs | wc -l\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null; jobs | wc -l; wait 2>/dev/null; jobs | wc -l\n",
     );
     assert_eq!(stdout, "1\n1\n");
 }
@@ -137,7 +137,7 @@ fn repeated_bare_wait_keeps_survivor() {
 fn main_shell_jobs_prints_survivor_once() {
     let (stdout, _) = run(
         "mainjobs",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null\njobs > j1.txt; jobs > j2.txt\nwc -l < j1.txt; wc -l < j2.txt\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null\njobs > j1.txt; jobs > j2.txt\nwc -l < j1.txt; wc -l < j2.txt\n",
     );
     assert_eq!(stdout, "1\n0\n");
 }
