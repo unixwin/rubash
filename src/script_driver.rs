@@ -4077,7 +4077,7 @@ fn unquoted_delimiter_depth(source: &str, open: char) -> usize {
 /// from this row on. On Unix it is a no-op by design: the
 /// kernel backend already receives the process's SIGINT.
 pub fn inject_console_ctrl_c() {
-    crate::builtins::kill::note_console_ctrl_c();
+    crate::signals::note_console_ctrl_c();
 }
 
 /// Tier B host hook (PLAN row 11, M-3): deliver a console Ctrl+Z the
@@ -4091,11 +4091,12 @@ pub fn inject_console_ctrl_c() {
 /// the foreground and the request is dropped, as GNU's interactive
 /// shell ignores SIGTSTP for itself. A TSTP trap is never consulted.
 /// This is the driver-layer face hosts consume; it delegates to the
-/// kill builtin's internal plumbing
-/// (`builtins::kill::note_console_ctrl_z`). On Unix it is a no-op by
-/// design: the kernel delivers SIGTSTP to the foreground process group
-/// and waitpid reports the stop — there is no console keypress to
-/// forward.
+/// signal runtime's internal hook (`crate::signals::note_console_ctrl_z`,
+/// formerly `builtins::kill::note_console_ctrl_z` before rubash#4205
+/// moved the signal runtime out of the kill builtin). On Unix it is a
+/// no-op by design: the kernel delivers SIGTSTP to the foreground
+/// process group and waitpid reports the stop — there is no console
+/// keypress to forward.
 ///
 /// Returns whether the request was ACCEPTED: `true` when a stoppable
 /// foreground wait's window was open at call time, so the request
@@ -4106,7 +4107,7 @@ pub fn inject_console_ctrl_c() {
 /// on `true`, and leaves it queued on `false` for the re-offer. Unix
 /// always answers `false`, matching its no-op.
 pub fn inject_console_ctrl_z() -> bool {
-    crate::builtins::kill::note_console_ctrl_z()
+    crate::signals::note_console_ctrl_z()
 }
 
 /// niubash#1139: the driver face's contract, one level above
@@ -4167,7 +4168,7 @@ mod console_ctrl_z_driver_tests {
 /// is internal plumbing from this row on. Rubash's own binary
 /// calls the same internal entry; hosts call this one.
 pub fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
-    crate::builtins::kill::consume_background_wrapper_handshake(args);
+    crate::signals::consume_background_wrapper_handshake(args);
 }
 
 pub fn run_source(executor: &mut Executor, input: &str, interactive: bool) -> i32 {
@@ -5787,6 +5788,41 @@ fn run_source_impl_inner_body(
                         unclosed_report!("{prefix}`{offending}'");
                     }
                     executor.set_last_exit_code(1);
+                    // rubash#4284 (parse.y:7173-7179): a top-level compound-assignment
+                    // token error outside POSIX mode discards the bad command through
+                    // the end of the offending physical line (reset_parser) and resumes
+                    // reading at the next line with $? = 1.
+                    if !in_comsub
+                        && !((parse_posix || executor.posix_mode_enabled())
+                            && !executor.invocation_interactive())
+                    {
+                        let _ = executor.take_parse_error();
+                        let mut seen_nl = 0usize;
+                        let mut tail_start = None;
+                        for (idx, ch) in input.char_indices() {
+                            if ch == '\n' {
+                                seen_nl += 1;
+                                if seen_nl == line {
+                                    tail_start = Some(idx + 1);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(off) = tail_start {
+                            let tail = &input[off..];
+                            if !tail.trim().is_empty() {
+                                return run_source_with_line_offset_marked(
+                                    executor,
+                                    tail,
+                                    interactive,
+                                    line_offset + line,
+                                    redirect_cmd,
+                                    None,
+                                    &[],
+                                );
+                            }
+                        }
+                    }
                     return 1;
                 } else if close == '}'
                     && !report_open
@@ -6254,8 +6290,8 @@ fn stdin_console_size() -> Option<(i32, i32)> {
 
 /// variables.c:1039 sh_set_lines_and_columns: bind LINES then COLUMNS as
 /// (non-exported) shell variables. bind_variable does not export, so the
-/// process environment is only updated for names the parent had already
-/// exported (an exported var stays exported across rebinds).
+/// session's environment view is only updated for names the parent had
+/// already exported (an exported var stays exported across rebinds).
 fn bind_lines_columns(executor: &mut Executor, lines: i32, columns: i32) {
     executor
         .shell_state
@@ -6290,15 +6326,16 @@ fn bind_lines_columns(executor: &mut Executor, lines: i32, columns: i32) {
             }
         }
     }
-    // G-01: winsize sync writes the process env — serialize it.
-    crate::executor::local_helpers::with_process_state_lock(|| {
-        if std::env::var_os("LINES").is_some() {
-            std::env::set_var("LINES", lines.to_string());
+    // rubash#4205: the conditional refresh of an inherited LINES/COLUMNS
+    // lands in this session's own environment view — it used to rewrite
+    // the shared process block (under the G-01 lock), where a sibling
+    // session's resize could overwrite this one's. Still only for names
+    // the view already holds: a bind never creates them there.
+    for (name, value) in [("LINES", lines), ("COLUMNS", columns)] {
+        if executor.session_env_var(name).is_some() {
+            executor.record_session_env(name, Some(&value.to_string()));
         }
-        if std::env::var_os("COLUMNS").is_some() {
-            std::env::set_var("COLUMNS", columns.to_string());
-        }
-    });
+    }
 }
 
 /// The Session API's terminal-size notification
@@ -6382,9 +6419,13 @@ pub fn bind_interactive_screen_size(executor: &mut Executor) {
     if columns_bound && lines_bound {
         return;
     }
+    // terminal.c sh_get_env_value is getenv(), which bash answers from
+    // its own variable space (lib/sh/getenv.c:40-67); the session view
+    // is rubash's environ-shaped face of it (rubash#4205).
     let env_positive = |name: &str| {
-        std::env::var_os(name)
-            .and_then(|v| v.to_str()?.parse::<i32>().ok())
+        executor
+            .session_env_var(name)
+            .and_then(|v| v.parse::<i32>().ok())
             .filter(|v| *v > 0)
     };
     let mut width = env_positive("COLUMNS").unwrap_or(-1);
@@ -6815,7 +6856,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
     // without this call the first prompt would still sit at the SIGINT
     // kernel default.
     #[cfg(unix)]
-    crate::builtins::kill::reconcile_kernel_trap_dispositions(&executor.shell_state.env_vars);
+    crate::signals::reconcile_kernel_trap_dispositions(&executor.shell_state.env_vars);
     // rubash#1991: job control must exist for every interactive
     // session, whoever drives it. GNU establishes it inside
     // initialize_shell_basics for interactive shells (jobs.c:4869

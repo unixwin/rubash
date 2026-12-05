@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### 不兼容变更（embedding 方）
+
+- **撤回了 E1 契约：会话内的 `PATH`/`PWD`/`OLDPWD`/`HOME`/`LC_*`/`__RUBASH_*` 写入不再对宿主可观察的进程 environ 中途可见。** 运行时改为每个 Session 自己持有环境视图，在 fork/exec 边界才把子进程的 environ 物化出来（#4205）。此前依赖 `docs/design/session-env-boundary.md` 里 E1 描述的嵌入方，如果要观察某个会话的环境，必须通过新的会话环境 API，而不是读进程 environ。这样改的原因是进程级 `setenv`/`getenv` 在多 Session、多线程下是未定义行为；不撤回 E1 就无法消除该 UB。该契约的撤回合入后，原文档段落标记为已被取代。
+
 ## [1.5.3] - 2026-12-02
 
 ### 修复

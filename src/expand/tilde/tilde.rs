@@ -37,8 +37,7 @@ pub(crate) fn tilde_home(env_vars: &HashMap<String, String>) -> Option<String> {
         if let Some(home) = env_vars.get("USERPROFILE").filter(|v| !v.is_empty()) {
             return Some(home.clone());
         }
-        std::env::var("USERPROFILE")
-            .ok()
+        crate::executor::session_env::active_session_env_var("USERPROFILE")
             .filter(|value| !value.is_empty())
     }
     #[cfg(unix)]
@@ -870,6 +869,7 @@ mod tests {
     /// Creates a temporary RUBASH_ROOT with an etc/passwd fixture. No passwd
     /// file is ever committed to the repository — the fixture lives in the
     /// process temp directory and each test removes its own root.
+    #[allow(dead_code)]
     fn fixture_env(user: &str, home: &str) -> (std::path::PathBuf, HashMap<String, String>) {
         // Cargo runs tests as threads of one process, so a per-process name
         // made concurrent fixtures share (and remove_dir_all) each other's

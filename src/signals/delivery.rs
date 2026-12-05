@@ -457,6 +457,150 @@ pub(crate) fn signal_process(_pid: u32, signal: i32) -> Result<(), &'static str>
     }
 }
 
+/// The outcome of one [`kill_pid`] attempt, in the terms of GNU
+/// kill.def:196-207 (what the operand loop does with jobs.c:3961
+/// kill_pid's return value and errno).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KillPidVerdict {
+    /// kill_pid returned 0: `any_succeeded++`.
+    Delivered,
+    /// kill_pid returned -1 with errno EINVAL: sh_invalidsig(sigspec)
+    /// (kill.def:198-199), `any_failed++`.
+    InvalidSignal,
+    /// kill_pid returned -1 with any other errno: kill_error(pid,
+    /// errno), i.e. `(pid) - <strerror>` (kill.def:200-201),
+    /// `any_failed++`.
+    Failed(String),
+    /// No delivery was attempted and neither counter moves: a process
+    /// group operand on a target without process groups (Windows; the
+    /// signal-0 probes of the current group are answered before this,
+    /// rubash#1631).
+    #[cfg_attr(unix, allow(dead_code))]
+    Unaddressable,
+}
+
+/// GNU jobs.c:3961 kill_pid for one numeric `kill` operand (kill.def:192
+/// resolves it with valid_number; see `table::parse_pid_operand`), with
+/// rubash's in-process routing in front of the OS delivery. rubash#4205:
+/// extracted from the kill builtin's operand loop so the builtin and the
+/// executor's tracked-job paths share one delivery decision instead of
+/// the executor re-entering the builtin with synthesized argv.
+pub(crate) fn kill_pid(pid: i32, signal: i32) -> KillPidVerdict {
+    // Negative pid → Unix process group (GNU kill.def:194-216 kill_pid:
+    // a valid negative number is delivered through kill(2) as-is — the
+    // negative value IS the group addressing — and a failure reports
+    // `({pid}) - {strerror}` and moves any_failed, exactly like a
+    // positive pid). Windows has no such target, so the operand moves no
+    // counter there. rubash#1631.
+    if pid < 0 {
+        return kill_process_group_operand(pid, signal);
+    }
+    let pid = pid as u32;
+
+    // Bash treats pid 0 as the current process group. Windows does not
+    // expose that target through OpenProcess, but signal 0 is only an
+    // existence probe, so the shell can answer it from its own group
+    // context without attempting to terminate a process.
+    if pid == 0 && signal == 0 {
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#1654: a delivery addressed to the shell's own pid
+    // from inside a flat subshell layer (ancestor route armed) is
+    // judged by the top-level layer that OWNS the pid, not by the
+    // subshell layer's just-reprogrammed kernel disposition —
+    // queue it for the depth-0 boundary dispatch instead of
+    // raising it into the child's SIG_IGN / handler. Signal 0
+    // probes and non-adjudicable signals (SIGKILL, stop class)
+    // keep the raw path.
+    #[cfg(unix)]
+    if pid == std::process::id()
+        && signal != 0
+        && crate::signals::mailbox::ancestor_route_active()
+        && crate::signals::dispositions::boundary_adjudicable_signal(signal)
+    {
+        crate::signals::mailbox::queue_ancestor_signal(signal);
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#2236: a delivery addressed to the process's own pid
+    // from inside an in-process child shell (direct-child route
+    // armed) is addressed to the CHILD — GNU's child is a separate
+    // process whose $$ is its own pid, so the kill can only kill
+    // the child. It joins the ancestor lane (ANCESTOR_SIGNALS):
+    // that lane's contract is exactly the child's — no kernel
+    // disposition judges it (the stale-handler check in
+    // run_pending_signal_traps does not apply), the boundary
+    // dispatch adjudicates it against the then-current (child)
+    // trap table, and an untrapped verdict ends only the child's
+    // run. The plain self-signal queue would be wrong here: its
+    // entries carry the stale check, and an untrapped signal has
+    // no kernel handler installed by design (#226), so the
+    // delivery would be dropped instead of adjudicated. Raising
+    // it into the hosting process instead killed the outer shell
+    // with the child's signal.
+    #[cfg(unix)]
+    if pid == std::process::id()
+        && signal != 0
+        && crate::signals::mailbox::direct_child_route_active()
+        && crate::signals::dispositions::boundary_adjudicable_signal(signal)
+    {
+        crate::signals::mailbox::queue_ancestor_signal(signal);
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#2926: a trap pseudo-signal (65/66/67) must never be
+    // delivered — kill(2) rejects it with EINVAL — and it must
+    // never reach the mailbox path either. Adjudicate by the
+    // kernel's order (kill.def:194-216): a dead pid reports
+    // "No such process" (ESRCH first); a live pid reports the
+    // invalid signal specification. process_exists probes with
+    // signal 0, which never EINVALs.
+    if crate::signals::table::is_trap_pseudo_signal(signal) {
+        return if process_exists(pid) {
+            KillPidVerdict::InvalidSignal
+        } else {
+            KillPidVerdict::Failed("No such process".to_string())
+        };
+    }
+
+    match deliver_rubash_signal(pid, signal) {
+        Ok(true) => return KillPidVerdict::Delivered,
+        Ok(false) => {}
+        Err(error) => return KillPidVerdict::Failed(error.to_string()),
+    }
+
+    match signal_process(pid, signal) {
+        Ok(()) => KillPidVerdict::Delivered,
+        Err(message) => KillPidVerdict::Failed(message.to_string()),
+    }
+}
+
+/// The group arm of [`kill_pid`] (a negative operand).
+#[cfg(unix)]
+fn kill_process_group_operand(pid: i32, signal: i32) -> KillPidVerdict {
+    if crate::signals::table::is_trap_pseudo_signal(signal) {
+        // rubash#2926: kill.def:194-216 — the kernel decides: ESRCH
+        // (dead group) beats EINVAL (live group, bad signal). Probe
+        // with signal 0 (which never EINVALs) and report the probe's
+        // verdict, not a delivery.
+        return match signal_process_group(pid, 0) {
+            Ok(()) => KillPidVerdict::InvalidSignal,
+            Err(message) => KillPidVerdict::Failed(message.to_string()),
+        };
+    }
+    match signal_process_group(pid, signal) {
+        Ok(()) => KillPidVerdict::Delivered,
+        Err(message) => KillPidVerdict::Failed(message.to_string()),
+    }
+}
+
+/// The group arm of [`kill_pid`] where no process groups exist.
+#[cfg(not(unix))]
+fn kill_process_group_operand(_pid: i32, _signal: i32) -> KillPidVerdict {
+    KillPidVerdict::Unaddressable
+}
+
 trait KillResultExt {
     fn is_ok_or_permission_denied(&self) -> bool;
 }
@@ -611,16 +755,16 @@ pub(crate) fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
         None => {
             // No flag: a plain (user-invoked) rubash. Still scrub a forged
             // ambient value — nothing may read it anymore.
-            std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+            crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
             return;
         }
     };
     args.remove(1);
     if std::env::var(BACKGROUND_WRAPPER_ENV_KEY).as_deref() != Ok(nonce.as_str()) {
-        std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+        crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
         return;
     }
-    std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+    crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
     #[cfg(unix)]
     {
         BACKGROUND_WRAPPER_ROLE.store(true, std::sync::atomic::Ordering::Release);
@@ -1039,7 +1183,7 @@ fn invocation_is_interactive_shaped() -> bool {
 #[cfg(unix)]
 pub fn apply_async_child_entry_ignores() {
     let claimed = std::env::var(ASYNC_CHILD_ENV_KEY).as_deref() == Ok("1");
-    std::env::remove_var(ASYNC_CHILD_ENV_KEY);
+    crate::executor::session_env::scrub_process_env_at_startup(ASYNC_CHILD_ENV_KEY);
     if !claimed {
         return;
     }
@@ -1219,6 +1363,43 @@ pub fn group_spawned_child(pid: u32) {
 pub fn group_spawned_child_into(pid: u32, pgrp: u32) {
     unsafe {
         libc::setpgid(pid as libc::pid_t, pgrp as libc::pid_t);
+    }
+}
+
+/// rubash#4205: the shared kill_pid delivery decision, on targets that
+/// never deliver a real signal (pid 0 / dead pids / group operands that
+/// name no live group), so the pins are safe in the shared test process.
+#[cfg(test)]
+mod kill_pid_tests {
+    use super::{kill_pid, KillPidVerdict};
+
+    /// A pid past every live pid on both platforms.
+    const DEAD: i32 = 2_147_483_646;
+
+    #[test]
+    fn signal_zero_probe_of_the_current_group_succeeds() {
+        assert_eq!(kill_pid(0, 0), KillPidVerdict::Delivered);
+    }
+
+    #[test]
+    fn dead_pids_report_esrch_for_real_and_pseudo_signals() {
+        let dead = KillPidVerdict::Failed("No such process".to_string());
+        assert_eq!(kill_pid(DEAD, 0), dead);
+        assert_eq!(kill_pid(DEAD, 15), dead);
+        // rubash#2926: ESRCH beats EINVAL for the trap pseudo-signals.
+        assert_eq!(kill_pid(DEAD, 66), dead);
+    }
+
+    #[test]
+    fn group_operands_follow_the_platform() {
+        let verdict = kill_pid(-DEAD, 15);
+        #[cfg(unix)]
+        assert_eq!(
+            verdict,
+            KillPidVerdict::Failed("No such process".to_string())
+        );
+        #[cfg(not(unix))]
+        assert_eq!(verdict, KillPidVerdict::Unaddressable);
     }
 }
 

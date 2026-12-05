@@ -104,17 +104,15 @@ pub(in crate::executor) fn deliver_job_sigcont(group_pgrp: Option<i32>, pids: &[
     #[cfg(unix)]
     {
         if let Some(pgrp) = group_pgrp {
-            let _ = crate::builtins::kill::send_signal_to_process_group(
-                pgrp,
-                crate::builtins::kill::SIGCONT_NUMBER,
-            );
+            let _ =
+                crate::signals::send_signal_to_process_group(pgrp, crate::signals::SIGCONT_NUMBER);
             return;
         }
     }
     #[cfg(not(unix))]
     let _ = group_pgrp;
     for member in pids {
-        let _ = crate::builtins::kill::send_signal(*member, crate::builtins::kill::SIGCONT_NUMBER);
+        let _ = crate::signals::send_signal(*member, crate::signals::SIGCONT_NUMBER);
     }
 }
 
@@ -226,7 +224,7 @@ impl Executor {
                 entry.background = true;
             }
         }
-        if stop_signal == crate::builtins::kill::SIGTSTP_NUMBER {
+        if stop_signal == crate::signals::SIGTSTP_NUMBER {
             let depth = self.shell_state.subshell_saved_loop_depth + self.shell_state.loop_depth;
             if depth > 0 {
                 self.stopped_loop_breaking = depth;

@@ -100,8 +100,14 @@ mod issue4029_bad_substitution_raw_word_regressions;
 mod issue4031_funsub_case_placement;
 #[path = "issues_3900_4199/issue4035_extended_utf8_length.rs"]
 mod issue4035_extended_utf8_length;
+#[path = "issues_3900_4199/issue4036_xtrace_diag_interleave.rs"]
+mod issue4036_xtrace_diag_interleave;
+#[path = "issues_3900_4199/issue4043_exec_walk_emfile.rs"]
+mod issue4043_exec_walk_emfile;
 #[path = "issues_3900_4199/issue4044_nested_exec_stdio_close_isolation.rs"]
 mod issue4044_nested_exec_stdio_close_isolation;
+#[path = "issues_3900_4199/issue4045_async_respawn_fd_carrier_leak.rs"]
+mod issue4045_async_respawn_fd_carrier_leak;
 #[path = "issues_3900_4199/issue4047_async_redir_swallowed.rs"]
 mod issue4047_async_redir_swallowed;
 #[path = "issues_3900_4199/issue4059_printf_t2_seconds.rs"]
@@ -114,6 +120,8 @@ mod issue4062_imported_scalar_default;
 mod issue4068_bad_subst_comsub_order;
 #[path = "issues_3900_4199/issue4080_unclosed_dolbrace_diag.rs"]
 mod issue4080_unclosed_dolbrace_diag;
+#[path = "issues_3900_4199/issue4089_cd_recreated_cwd_anchor.rs"]
+mod issue4089_cd_recreated_cwd_anchor;
 #[path = "issues_3900_4199/issue4098_array_elem_assign_redirect.rs"]
 mod issue4098_array_elem_assign_redirect;
 #[path = "issues_3900_4199/issue4099_redirect_word_spawn_walks.rs"]
@@ -122,6 +130,8 @@ mod issue4099_redirect_word_spawn_walks;
 mod issue4102_severed_dynamic_array_faces;
 #[path = "issues_3900_4199/issue4103_procsub_mtime.rs"]
 mod issue4103_procsub_mtime;
+#[path = "issues_3900_4199/issue4114_subscript_arith_redir_order.rs"]
+mod issue4114_subscript_arith_redir_order;
 #[path = "issues_3900_4199/issue4120_entry_poisoned_cd_chdir_line.rs"]
 mod issue4120_entry_poisoned_cd_chdir_line;
 #[path = "issues_3900_4199/issue4125_rematch_carrier_bytes_regressions.rs"]
@@ -188,3 +198,5 @@ mod issue4189_procsub_redirect_first_regressions;
 mod issue4190_comsub_warning_occurrence_identity_regressions;
 #[path = "issues_3900_4199/issue4193_herestring_comsub_heredoc_warning_regressions.rs"]
 mod issue4193_herestring_comsub_heredoc_warning_regressions;
+#[path = "issues_3900_4199/issue4195_brace_quote_state_regressions.rs"]
+mod issue4195_brace_quote_state_regressions;

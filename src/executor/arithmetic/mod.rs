@@ -12,7 +12,7 @@ use super::Executor;
 use crate::executor::execution_misc::RandomGen;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
-    is_marked_var, is_shell_name, sync_shell_assignment_process_env, SubstitutionQuoteContext,
+    is_marked_var, is_shell_name, sync_shell_assignment_session_env, SubstitutionQuoteContext,
     ARRAY_VARS, ASSOC_128_VARS, ASSOC_VARS, NAMEREF_VARS, READONLY_VARS, UNSET_DYNAMIC_VARS,
 };
 use std::collections::HashMap;
@@ -145,6 +145,21 @@ pub(in crate::executor) fn arm_operand_subscript_diag_capture() {
 /// Disarm the capture and return the collected diagnostic lines.
 pub(in crate::executor) fn take_operand_subscript_diag_capture() -> Vec<String> {
     OPERAND_SUBSCRIPT_DIAG_CAPTURE.with(|slot| slot.borrow_mut().take().unwrap_or_default())
+}
+
+/// Run `f` with the operand-subscript diagnostic capture armed, restoring any
+/// outer capture on exit, and return `(result, captured_lines)`.
+pub(in crate::executor) fn with_operand_subscript_diag_capture<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<String>) {
+    let saved = OPERAND_SUBSCRIPT_DIAG_CAPTURE.with(|slot| slot.borrow_mut().replace(Vec::new()));
+    let result = f();
+    let captured = OPERAND_SUBSCRIPT_DIAG_CAPTURE.with(|slot| {
+        let taken = slot.borrow_mut().take().unwrap_or_default();
+        *slot.borrow_mut() = saved;
+        taken
+    });
+    (result, captured)
 }
 
 /// Take (and clear) the evalerror record of the last evaluation.
@@ -599,7 +614,7 @@ pub(in crate::executor) fn plain_variable_subscript_index(
     let value = env_vars
         .get(resolved)
         .cloned()
-        .or_else(|| std::env::var(resolved).ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var(resolved))
         .unwrap_or_default();
     // GNU expr.c:271 subexpr on the variable's value: empty reads as 0
     // (variable_value -> evaluate_variable_text's trim-empty arm).
@@ -1782,7 +1797,11 @@ impl Executor {
         };
         // rubash#1202: an armed capture (test -v's subscript rewrite)
         // collects the line for the builtin's buffered, redirectable
-        // stderr; otherwise it goes to the raw process stderr as before.
+        // stderr. Uncaptured expansion-time diagnostics still write to fd 2
+        // as currently bound: GNU evalerror reports through internal_error
+        // (expr.c:1524-1535), whose stderr FILE writes to descriptor 2 after
+        // do_redirections/exec/group redirections have rebound it. A raw
+        // process-stderr write bypassed those bindings (rubash#4114).
         let captured = OPERAND_SUBSCRIPT_DIAG_CAPTURE.with(|slot| {
             if let Some(lines) = slot.borrow_mut().as_mut() {
                 lines.push(line.clone());
@@ -1792,9 +1811,7 @@ impl Executor {
             }
         });
         if !captured {
-            eprintln!("{line}");
-            use std::io::Write;
-            let _ = std::io::stderr().flush();
+            self.write_diagnostic_fd2(format!("{line}\n").as_bytes());
         }
     }
 
@@ -5986,7 +6003,7 @@ fn arith_parse_cache_exec_cmp_lt(
     let raw = env_vars
         .get(var)
         .cloned()
-        .or_else(|| std::env::var(var).ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var(var))
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw)?;
     Some(i128::from(current < bound))
@@ -6005,7 +6022,7 @@ fn arith_parse_cache_exec_post_inc(
     let raw = env_vars
         .get(var)
         .cloned()
-        .or_else(|| std::env::var(var).ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var(var))
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw)?;
     let updated = current.wrapping_add(1) as i64 as i128;
@@ -6020,7 +6037,7 @@ fn arith_parse_cache_exec_post_inc(
         env_vars.attr_of("LC_ALL").array,
         env_vars.attr_of("LC_ALL").assoc,
     );
-    sync_shell_assignment_process_env(env_vars, var, &new_value);
+    sync_shell_assignment_session_env(env_vars, var, &new_value);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
     if var == "PATH" {
         crate::builtins::hash::flush_command_hash_table(env_vars);
@@ -6029,11 +6046,12 @@ fn arith_parse_cache_exec_post_inc(
 }
 
 /// Whether a cached-shape variable is currently unbound (no shell entry and
-/// no process-environment entry). An unbound read takes the slow path so the
+/// no session-environment entry). An unbound read takes the slow path so the
 /// nounset trap and the exact slow binding creation stay intact; the cache
 /// entry is kept (never evicted on this hit-fallback).
 fn arith_parse_cache_is_unbound(env_vars: &crate::shell::var_table::VarTable, var: &str) -> bool {
-    env_vars.get(var).is_none() && std::env::var(var).is_err()
+    env_vars.get(var).is_none()
+        && crate::executor::session_env::active_session_env_var(var).is_none()
 }
 
 fn arith_parse_cache_exec_add_assign(
@@ -6064,7 +6082,7 @@ fn arith_parse_cache_exec_add_assign(
             let raw = env_vars
                 .get(var)
                 .cloned()
-                .or_else(|| std::env::var(var).ok())
+                .or_else(|| crate::executor::session_env::active_session_env_var(var))
                 .unwrap_or_default();
             arith_parse_cache_plain_load(&raw)?
         }
@@ -6072,7 +6090,7 @@ fn arith_parse_cache_exec_add_assign(
     let raw_dst = env_vars
         .get(dst)
         .cloned()
-        .or_else(|| std::env::var(dst).ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var(dst))
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw_dst)?;
     let updated = current.wrapping_add(addend) as i64 as i128;
@@ -6087,7 +6105,7 @@ fn arith_parse_cache_exec_add_assign(
         env_vars.attr_of("LC_ALL").array,
         env_vars.attr_of("LC_ALL").assoc,
     );
-    sync_shell_assignment_process_env(env_vars, dst, &new_value);
+    sync_shell_assignment_session_env(env_vars, dst, &new_value);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
     if dst == "PATH" {
         crate::builtins::hash::flush_command_hash_table(env_vars);

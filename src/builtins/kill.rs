@@ -2,13 +2,20 @@
 //!
 //! GNU Bash source ownership:
 // - builtins/kill.def
+//!
+//! The builtin's own face only: the option loop, the listing, and the
+//! diagnostics. Signal resolution (`signals::table`: decode_signal,
+//! valid_number, the pid operand check) and delivery
+//! (`signals::delivery::kill_pid`, GNU jobs.c:3961) live in the shared
+//! `crate::signals` runtime, which crate-internal callers address
+//! directly (rubash#4205). The glob re-export below is kept only as the
+//! historical public path (`rubash::builtins::kill::...`, e.g. the CLI's
+//! `apply_async_child_entry_ignores`).
 
 use crate::platform::Platform;
-#[cfg(unix)]
-use crate::signals::delivery::signal_process_group;
-use crate::signals::delivery::{deliver_rubash_signal, signal_process};
+use crate::signals::delivery::{kill_pid, KillPidVerdict};
 use crate::signals::table::{
-    decode_signal_name_for_platform, decode_signal_spec_for_platform, is_trap_pseudo_signal,
+    decode_signal_name_for_platform, decode_signal_spec_for_platform, parse_pid_operand,
     signal_name_for_platform, valid_number,
 };
 use std::io::{self, Write};
@@ -190,7 +197,7 @@ where
             continue;
         }
 
-        let Some(pid) = parse_pid(operand) else {
+        let Some(pid) = parse_pid_operand(operand) else {
             // GNU builtins/common.c:236 sh_badpid: "`%s': not a pid or
             // valid job spec"
             writeln!(
@@ -201,145 +208,10 @@ where
             continue;
         };
 
-        // Negative pid → Unix process group (GNU kill.def:194-216
-        // kill_pid: a valid negative number is delivered through
-        // kill(2) as-is — the negative value IS the group addressing —
-        // and a failure reports `({pid}) - {strerror}` and moves
-        // any_failed, exactly like a positive pid). Windows has no such
-        // target, so the silent skip stays there (signal 0 probes of
-        // the current group are handled above). rubash#1631.
-        if pid < 0 {
-            #[cfg(unix)]
-            if is_trap_pseudo_signal(signal) {
-                // rubash#2926: kill.def:194-216 — the kernel decides:
-                // ESRCH (dead group) beats EINVAL (live group, bad
-                // signal). Probe with signal 0 (which never EINVALs)
-                // and report the probe's verdict, not a delivery.
-                match signal_process_group(pid, 0) {
-                    Ok(()) => {
-                        writeln!(
-                            stderr,
-                            "{}kill: {sigspec}: invalid signal specification",
-                            diagnostic_prefix()
-                        )?;
-                    }
-                    Err(message) => {
-                        writeln!(stderr, "{}kill: ({pid}) - {message}", diagnostic_prefix())?;
-                    }
-                }
-                any_failed = true;
-            } else {
-                match signal_process_group(pid, signal) {
-                    Ok(()) => any_succeeded = true,
-                    Err(message) => {
-                        writeln!(stderr, "{}kill: ({pid}) - {message}", diagnostic_prefix())?;
-                        any_failed = true;
-                    }
-                }
-            }
-            continue;
-        }
-
-        let pid = pid as u32;
-
-        // Bash treats pid 0 as the current process group. Windows does not
-        // expose that target through OpenProcess, but signal 0 is only an
-        // existence probe, so the shell can answer it from its own group
-        // context without attempting to terminate a process.
-        if pid == 0 && signal == 0 {
-            any_succeeded = true;
-            continue;
-        }
-
-        // rubash#1654: a delivery addressed to the shell's own pid
-        // from inside a flat subshell layer (ancestor route armed) is
-        // judged by the top-level layer that OWNS the pid, not by the
-        // subshell layer's just-reprogrammed kernel disposition —
-        // queue it for the depth-0 boundary dispatch instead of
-        // raising it into the child's SIG_IGN / handler. Signal 0
-        // probes and non-adjudicable signals (SIGKILL, stop class)
-        // keep the raw path.
-        #[cfg(unix)]
-        if pid == std::process::id()
-            && signal != 0
-            && ancestor_route_active()
-            && boundary_adjudicable_signal(signal)
-        {
-            queue_ancestor_signal(signal);
-            any_succeeded = true;
-            continue;
-        }
-
-        // rubash#2236: a delivery addressed to the process's own pid
-        // from inside an in-process child shell (direct-child route
-        // armed) is addressed to the CHILD — GNU's child is a separate
-        // process whose $$ is its own pid, so the kill can only kill
-        // the child. It joins the ancestor lane (ANCESTOR_SIGNALS):
-        // that lane's contract is exactly the child's — no kernel
-        // disposition judges it (the stale-handler check in
-        // run_pending_signal_traps does not apply), the boundary
-        // dispatch adjudicates it against the then-current (child)
-        // trap table, and an untrapped verdict ends only the child's
-        // run. The plain self-signal queue would be wrong here: its
-        // entries carry the stale check, and an untrapped signal has
-        // no kernel handler installed by design (#226), so the
-        // delivery would be dropped instead of adjudicated. Raising
-        // it into the hosting process instead killed the outer shell
-        // with the child's signal.
-        #[cfg(unix)]
-        if pid == std::process::id()
-            && signal != 0
-            && direct_child_route_active()
-            && boundary_adjudicable_signal(signal)
-        {
-            queue_ancestor_signal(signal);
-            any_succeeded = true;
-            continue;
-        }
-
-        // rubash#2926: a trap pseudo-signal (65/66/67) must never be
-        // delivered — kill(2) rejects it with EINVAL — and it must
-        // never reach the mailbox path either. Adjudicate by the
-        // kernel's order (kill.def:194-216): a dead pid reports
-        // "No such process" (ESRCH first); a live pid reports the
-        // invalid signal specification. process_exists probes with
-        // signal 0, which never EINVALs.
-        if is_trap_pseudo_signal(signal) {
-            if process_exists(pid) {
-                writeln!(
-                    stderr,
-                    "{}kill: {sigspec}: invalid signal specification",
-                    diagnostic_prefix()
-                )?;
-            } else {
-                writeln!(
-                    stderr,
-                    "{}kill: ({pid}) - No such process",
-                    diagnostic_prefix()
-                )?;
-            }
-            any_failed = true;
-            continue;
-        }
-
-        match deliver_rubash_signal(pid, signal) {
-            Ok(true) => {
-                any_succeeded = true;
-                continue;
-            }
-            Ok(false) => {}
-            Err(error) => {
-                writeln!(stderr, "{}kill: ({pid}) - {error}", diagnostic_prefix())?;
-                any_failed = true;
-                continue;
-            }
-        }
-
-        if let Err(message) = signal_process(pid, signal) {
-            writeln!(stderr, "{}kill: ({pid}) - {message}", diagnostic_prefix())?;
-            any_failed = true;
-        } else {
-            any_succeeded = true;
+        match report_kill_pid(pid, signal, sigspec, stderr)? {
+            KillCounter::Succeeded => any_succeeded = true,
+            KillCounter::Failed => any_failed = true,
+            KillCounter::Untouched => {}
         }
     }
 
@@ -348,6 +220,87 @@ where
     } else {
         i32::from(!any_succeeded)
     })
+}
+
+/// The kill.def:87-268 counter one delivery attempt moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KillCounter {
+    /// `any_succeeded++`.
+    Succeeded,
+    /// `any_failed++`.
+    Failed,
+    /// Neither (an operand with no delivery target on this platform).
+    Untouched,
+}
+
+/// GNU kill.def:196-207: one jobs.c:3961 kill_pid attempt
+/// (`signals::delivery::kill_pid`) and the diagnostic its failure
+/// leaves — sh_invalidsig(sigspec) for EINVAL, kill_error's
+/// `(pid) - <strerror>` for every other errno.
+fn report_kill_pid<E>(
+    pid: i32,
+    signal: i32,
+    sigspec: &str,
+    stderr: &mut E,
+) -> io::Result<KillCounter>
+where
+    E: Write,
+{
+    Ok(match kill_pid(pid, signal) {
+        KillPidVerdict::Delivered => KillCounter::Succeeded,
+        KillPidVerdict::Unaddressable => KillCounter::Untouched,
+        KillPidVerdict::InvalidSignal => {
+            writeln!(
+                stderr,
+                "{}kill: {sigspec}: invalid signal specification",
+                diagnostic_prefix()
+            )?;
+            KillCounter::Failed
+        }
+        KillPidVerdict::Failed(message) => {
+            writeln!(stderr, "{}kill: ({pid}) - {message}", diagnostic_prefix())?;
+            KillCounter::Failed
+        }
+    })
+}
+
+/// `kill -<signal> <operand>` for one operand, through the builtin's own
+/// decode, operand and diagnostic rules — the single delivery the
+/// executor's tracked-job paths need (a job member of a walked pipeline,
+/// a signed process-group operand, a tracked pid; executor
+/// limit_builtins.rs). Those paths used to re-enter the whole builtin
+/// with synthesized argv (`["-15", "1234"]`) to deliver a signal they had
+/// already decoded; this is exactly that call's behavior without the
+/// argv round trip (rubash#4205): the numeric spec's decode check
+/// (kill.def:160 decode_signal -> sh_invalidsig), the signal-0 group
+/// probe arm, the pid operand check (kill.def:192 valid_number) and the
+/// kill_pid diagnostics, byte-identical. Returns whether the delivery
+/// succeeded — the builtin's exit status 0 in its default mode.
+pub(crate) fn kill_single_operand<E>(operand: &str, signal: i32, stderr: &mut E) -> io::Result<bool>
+where
+    E: Write,
+{
+    let sigspec = signal.to_string();
+    let Some(signal) = decode_signal_spec_for_platform(&sigspec, false, Platform::host()) else {
+        writeln!(
+            stderr,
+            "{}kill: {sigspec}: invalid signal specification",
+            diagnostic_prefix()
+        )?;
+        return Ok(false);
+    };
+    if signal == 0 && matches!(operand, "-1" | "0") {
+        return Ok(true);
+    }
+    let Some(pid) = parse_pid_operand(operand) else {
+        writeln!(
+            stderr,
+            "{}kill: `{operand}': not a pid or valid job spec",
+            diagnostic_prefix()
+        )?;
+        return Ok(false);
+    };
+    Ok(report_kill_pid(pid, signal, &sigspec, stderr)? == KillCounter::Succeeded)
 }
 
 fn write_kill_usage<E>(stderr: &mut E) -> io::Result<()>
@@ -424,17 +377,6 @@ where
     Ok(status)
 }
 
-/// rubash#2927: GNU kill.def:194 routes pid operands through
-/// general.c valid_number (strtoimax, base 10 — leading whitespace,
-/// optional sign, digits, trailing whitespace, whole word consumed)
-/// and then requires the value to fit pid_t. `value.parse::<i32>()`
-/// rejected every whitespace-padded operand; route through the
-/// file's existing valid_number port (i64) plus the pid_t range
-/// check instead.
-fn parse_pid(value: &str) -> Option<i32> {
-    valid_number(value).and_then(|number| i32::try_from(number).ok())
-}
-
 fn write_signal_list<W>(platform: Platform, stdout: &mut W) -> io::Result<()>
 where
     W: Write,
@@ -484,7 +426,7 @@ fn diagnostic_prefix() -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791): the old fallback's "rubash: " literal named
     // every renamed shell "rubash" whenever one arm was missing.
-    crate::builtins::prefix::diagnostic_prefix(&|key: &str| std::env::var(key).ok())
+    crate::builtins::prefix::diagnostic_prefix(&crate::builtins::prefix::session_carrier)
 }
 
 #[cfg(test)]
@@ -581,6 +523,65 @@ mod posix_sigspec_tests {
             assert_eq!(signal_number_from_spec(spec), None, "{spec}");
             assert!(!sigspec_accepted(spec, false), "{spec}");
         }
+    }
+
+    /// rubash#4205: the executor's tracked-job deliveries go through
+    /// `kill_single_operand` instead of re-entering the builtin with
+    /// synthesized argv; every face of that old call must be kept — the
+    /// numeric spec's decode check, the signal-0 group probe arm, the
+    /// pid operand check, and the kill_pid diagnostics. A pid past every
+    /// live pid (2147483646) is the deterministic dead target on both
+    /// platforms (ESRCH / OpenProcess ERROR_INVALID_PARAMETER).
+    #[test]
+    fn single_operand_matches_the_synthesized_builtin_call() {
+        const DEAD: &str = "2147483646";
+        let run = |operand: &str, signal: i32| {
+            let mut stderr = Vec::new();
+            let delivered =
+                kill_single_operand(operand, signal, &mut stderr).expect("write to a Vec");
+            let mut via_builtin = Vec::new();
+            let status = execute_with_io(
+                &[format!("-{signal}"), operand.to_string()],
+                &mut std::io::sink(),
+                &mut via_builtin,
+            )
+            .expect("write to a Vec");
+            assert_eq!(
+                delivered,
+                status == 0,
+                "{operand}/{signal}: verdict must match the builtin's status"
+            );
+            assert_eq!(
+                stderr, via_builtin,
+                "{operand}/{signal}: diagnostics must match the builtin's"
+            );
+            (delivered, String::from_utf8(stderr).expect("utf-8"))
+        };
+        // The signal-0 group probes and the current-group pid 0.
+        assert_eq!(run("0", 0), (true, String::new()));
+        assert_eq!(run("-1", 0), (true, String::new()));
+        // A dead pid: kill_error's `(pid) - strerror`.
+        let (delivered, text) = run(DEAD, 0);
+        assert!(!delivered);
+        assert!(
+            text.ends_with(&format!("kill: ({DEAD}) - No such process\n")),
+            "{text:?}"
+        );
+        // A trap pseudo-signal number is not a decodable spec here
+        // (kill -66 is sh_invalidsig before any delivery).
+        let (delivered, text) = run(DEAD, 66);
+        assert!(!delivered);
+        assert!(
+            text.ends_with("kill: 66: invalid signal specification\n"),
+            "{text:?}"
+        );
+        // Outside pid_t: sh_badpid.
+        let (delivered, text) = run("99999999999", 15);
+        assert!(!delivered);
+        assert!(
+            text.ends_with("kill: `99999999999': not a pid or valid job spec\n"),
+            "{text:?}"
+        );
     }
 
     /// POSIX mode drops DSIG_SIGPREFIX: prefixed spellings fold case for

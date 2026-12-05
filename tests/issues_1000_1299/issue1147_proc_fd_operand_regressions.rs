@@ -21,7 +21,7 @@
 
 #![cfg(windows)]
 
-mod common;
+use super::common;
 
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::Duration;

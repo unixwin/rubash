@@ -2,6 +2,8 @@ mod common;
 #[path = "issues_4200_4299/issue4200_compound_mixed_quote_elements.rs"]
 mod issue4200_compound_mixed_quote_elements;
 
+#[path = "issues_4200_4299/issue4201_walker_escape_pair_regressions.rs"]
+mod issue4201_walker_escape_pair_regressions;
 #[path = "issues_4200_4299/issue4227_case_syntax_error_token.rs"]
 mod issue4227_case_syntax_error_token;
 #[path = "issues_4200_4299/issue4247_fc_sole_current_entry.rs"]
@@ -56,3 +58,12 @@ pub mod issue4346_quoted_comsub_single_quoted_extglob;
 
 #[path = "issues_4200_4299/issue4307_compound_redir_exec_close.rs"]
 pub mod issue4307_compound_redir_exec_close;
+
+#[path = "issues_4200_4299/issue4305_pipeline_stage_word_memo.rs"]
+pub mod issue4305_pipeline_stage_word_memo;
+
+#[path = "issues_4200_4299/issue4366_tr_pipeline_quoted_set_ctlesc.rs"]
+pub mod issue4366_tr_pipeline_quoted_set_ctlesc;
+
+#[path = "issues_4200_4299/issue4284_cross_line_compound_assign_recovery.rs"]
+pub mod issue4284_cross_line_compound_assign_recovery;

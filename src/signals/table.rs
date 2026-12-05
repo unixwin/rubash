@@ -175,6 +175,17 @@ pub(crate) fn valid_number(value: &str) -> Option<i64> {
     trimmed.parse::<i64>().ok()
 }
 
+/// GNU kill.def:192 pid-operand resolution: general.c valid_number
+/// (strtoimax, base 10 — leading whitespace, optional sign, digits,
+/// trailing whitespace, whole word consumed), then the pid_t range
+/// check (`pid_value == (pid_t)pid_value`). rubash#2927:
+/// `value.parse::<i32>()` rejected every whitespace-padded operand.
+/// Shared by the kill builtin's operand loop and its single-operand
+/// face for the executor's tracked-job deliveries (rubash#4205).
+pub(crate) fn parse_pid_operand(value: &str) -> Option<i32> {
+    valid_number(value).and_then(|number| i32::try_from(number).ok())
+}
+
 /// The `SIG` prefix of a signal spec, folded case-insensitively (GNU
 /// trap.c:236 decode_signal compares with strcasecmp under DSIG_NOCASE,
 /// which kill.def:103 sets unconditionally).
@@ -302,6 +313,26 @@ fn signal_number_for_platform(platform: Platform, name: &str) -> Option<&'static
     // GNU trap.c decode_signal with DSIG_NOCASE (kill.def:103 sets it
     // unconditionally): signal names fold case (rubash#1367 #1385 #1386).
     platform.signal_number_str_for_bare_name(name)
+}
+
+#[cfg(test)]
+mod pid_operand_tests {
+    use super::parse_pid_operand;
+
+    /// kill.def:192: valid_number (whitespace-padded, signed, whole
+    /// word) and the pid_t range (rubash#2927).
+    #[test]
+    fn pid_operands_follow_valid_number_and_the_pid_t_range() {
+        assert_eq!(parse_pid_operand("42"), Some(42));
+        assert_eq!(parse_pid_operand(" 42 "), Some(42));
+        assert_eq!(parse_pid_operand("+7"), Some(7));
+        assert_eq!(parse_pid_operand("-15"), Some(-15));
+        assert_eq!(parse_pid_operand("2147483647"), Some(i32::MAX));
+        assert_eq!(parse_pid_operand("2147483648"), None);
+        assert_eq!(parse_pid_operand("4x"), None);
+        assert_eq!(parse_pid_operand(""), None);
+        assert_eq!(parse_pid_operand("%1"), None);
+    }
 }
 
 /// Compile-time-table guards: the mksignames.c contract (support/signames.c

@@ -154,7 +154,7 @@ impl Executor {
         // expansion, no re-scan of results — subst.c:11063
         // expand_subscript_string -> expand_string) and resolve the one read
         // through dynamic_parameter_value -> shell_variable_value ->
-        // exact_case_env_var, so splicing that value in directly is
+        // session_env_var_exact, so splicing that value in directly is
         // byte-identical while skipping the mask allocation, the walker
         // frame, the tail marker-strip copies and the tilde re-check.
         // Whitelist admission (rubash#117): doubt falls through to the slow
@@ -288,7 +288,7 @@ impl Executor {
         }
         let value = self
             .shell_variable_value(name)
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+            .or_else(|| self.session_env_var_exact(name))
             .unwrap_or_default();
         // A value carrying sentinel bytes would be transformed by the
         // walker's tail restores (DATA_BACKSLASH, PARAM_NAME_END_MARKER)

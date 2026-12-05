@@ -3538,6 +3538,12 @@ impl Executor {
     /// fd 1's destination (`2>&1`), and the process stderr. Raw `eprintln!`
     /// at those call sites bypassed every enclosing redirect (rubash#167).
     pub(in crate::executor) fn write_diagnostic_fd2(&self, output: &[u8]) {
+        // A concurrent-pipeline admission expansion is speculative: GNU's
+        // one real element expansion happens later, so diagnostics raised
+        // while classifying the stage must not print early or twice.
+        if super::pipeline_exec::speculative_expansion_active() {
+            return;
+        }
         if self.fd_table.is_closed(2) {
             return;
         }
@@ -5497,24 +5503,48 @@ pub(in crate::executor) fn probe_output_redirect_file(
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
     }
-    #[cfg(any(unix, windows))]
-    {
-        let output_target = executor.redirect_output_path_target(target);
-        // rubash#3372: the FIFO stat resolves the node's own recorded
-        // transport spelling, like the create open below
-        // (create_redirect_output_for) — a same-string sibling must
-        // not steer this entry onto the wrong file.
-        let path = executor.session_path(match redirect {
-            Some(redirect) => {
-                executor.redirect_target_filesystem_path_for(redirect, &output_target)
+    // rubash#4325: classify ONCE, ahead of the FIFO battery. Only a
+    // filesystem-node class can name a filesystem FIFO: the registry
+    // device classes (null / zero / full / entropy) and the synthetic
+    // /proc and link spellings are opened through their device faces
+    // by create_redirect_output_for below, never as filesystem names,
+    // and this probe discards its File for every non-Filesystem class
+    // anyway (see the `!Filesystem` arm). GNU redir.c redir_open
+    // (redir.c:949) stats nothing outside noclobber, so the statx this
+    // walk spent per redirected command was pure overhead: `:
+    // >/dev/null` issued one statx("/dev/null") per iteration that no
+    // branch consumed. FdAlias keeps the battery — /dev/fd/N and
+    // /proc/self/fd/N resolve to the named descriptor, whose st_mode
+    // IS S_IFIFO for a pipe, so that stat is a real classification,
+    // not a device probe. The gate is the class whitelist, not a new
+    // symptom check: the same predicate the File-retention decision
+    // below already asked, asked first and reused.
+    let class = crate::special_paths::classify_special_path(target);
+    let filesystem_node = matches!(
+        class,
+        crate::special_paths::SpecialPathClass::Filesystem
+            | crate::special_paths::SpecialPathClass::FdAlias(_)
+    );
+    if filesystem_node {
+        #[cfg(any(unix, windows))]
+        {
+            let output_target = executor.redirect_output_path_target(target);
+            // rubash#3372: the FIFO stat resolves the node's own recorded
+            // transport spelling, like the create open below
+            // (create_redirect_output_for) — a same-string sibling must
+            // not steer this entry onto the wrong file.
+            let path = executor.session_path(match redirect {
+                Some(redirect) => {
+                    executor.redirect_target_filesystem_path_for(redirect, &output_target)
+                }
+                None => shell_path_to_windows(&output_target, &executor.shell_state.env_vars),
+            });
+            if redirect_path_is_fifo(&path) {
+                if let Some(error) = redirect_fifo_access_error(&path, true) {
+                    return Err(crate::posix_errors::path_error(target, error));
+                }
+                return Ok(None);
             }
-            None => shell_path_to_windows(&output_target, &executor.shell_state.env_vars),
-        });
-        if redirect_path_is_fifo(&path) {
-            if let Some(error) = redirect_fifo_access_error(&path, true) {
-                return Err(crate::posix_errors::path_error(target, error));
-            }
-            return Ok(None);
         }
     }
     // rubash#3286: the joined-path FIFO check above misses from a
@@ -5526,10 +5556,7 @@ pub(in crate::executor) fn probe_output_redirect_file(
     if let Some(verdict) = output_fifo_validation_via_anchor(executor, redirect, target) {
         return verdict.map(|_| None);
     }
-    if !matches!(
-        crate::special_paths::classify_special_path(target),
-        crate::special_paths::SpecialPathClass::Filesystem
-    ) {
+    if !matches!(class, crate::special_paths::SpecialPathClass::Filesystem) {
         // Special class: run the create for its error surfacing
         // (a 0444-class synthetic /proc still refuses EACCES here)
         // but keep no File — the bind re-opens the class itself.
@@ -5564,17 +5591,30 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
     }
-    #[cfg(any(unix, windows))]
-    {
-        let path = executor.session_path(match redirect {
-            Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
-            None => shell_path_to_windows(target, &executor.shell_state.env_vars),
-        });
-        if redirect_path_is_fifo(&path) {
-            if let Some(error) = redirect_fifo_access_error(&path, true) {
-                return Err(crate::posix_errors::path_error(target, error));
+    // rubash#4325: the output probe's class gate (see the twin above) —
+    // only a filesystem-node class can name a filesystem FIFO; device,
+    // synthetic /proc and synthetic-link spellings carry no FIFO. The
+    // append open below classifies through the registry either way, so
+    // the stat this walk skipped is pure syscall removal.
+    let class = crate::special_paths::classify_special_path(target);
+    let filesystem_node = matches!(
+        class,
+        crate::special_paths::SpecialPathClass::Filesystem
+            | crate::special_paths::SpecialPathClass::FdAlias(_)
+    );
+    if filesystem_node {
+        #[cfg(any(unix, windows))]
+        {
+            let path = executor.session_path(match redirect {
+                Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
+                None => shell_path_to_windows(target, &executor.shell_state.env_vars),
+            });
+            if redirect_path_is_fifo(&path) {
+                if let Some(error) = redirect_fifo_access_error(&path, true) {
+                    return Err(crate::posix_errors::path_error(target, error));
+                }
+                return Ok(None);
             }
-            return Ok(None);
         }
     }
     // rubash#3286: same deleted-cwd miss as probe_output_redirect —
@@ -5583,10 +5623,7 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
     if let Some(verdict) = output_fifo_validation_via_anchor(executor, redirect, target) {
         return verdict.map(|_| None);
     }
-    if !matches!(
-        crate::special_paths::classify_special_path(target),
-        crate::special_paths::SpecialPathClass::Filesystem
-    ) {
+    if !matches!(class, crate::special_paths::SpecialPathClass::Filesystem) {
         return executor
             .open_append_target_for(redirect, target)
             .map(|_| None)
@@ -5624,7 +5661,7 @@ pub(in crate::executor) fn feed_child_stdin(
     payload: &[u8],
 ) -> Result<(), ExecuteError> {
     #[cfg(unix)]
-    let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+    let _sigpipe_block = crate::signals::sigpipe_block_guard();
     match stdin.write_all(payload) {
         Ok(()) => Ok(()),
         Err(error) if is_broken_pipe_error(&error) => Ok(()),

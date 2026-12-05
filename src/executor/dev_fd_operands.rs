@@ -24,6 +24,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(windows)]
+use std::sync::{atomic::AtomicBool, Arc};
 
 use super::fd_table::{FdReadEndpoint, FdWriteEndpoint, FileFd};
 use super::Executor;
@@ -101,6 +103,13 @@ enum DevOperandFlush {
 #[derive(Default)]
 pub(in crate::executor) struct DevOperandMaterialization {
     temps: Vec<PathBuf>,
+    /// Windows procsub FIFO pump ownership. Each pump carries a
+    /// cancellation token tied to this materialization's lifetime; Drop
+    /// cancels and reclaims the helper instead of leaving a thread parked
+    /// in a FIFO write-open forever when no marker-aware consumer arrives
+    /// (rubash#4211).
+    #[cfg(windows)]
+    procsub_fifo_pumps: Vec<ProcsubFifoPump>,
     /// Snapshot directories (the fd-directory operand, niubash#1147):
     /// removed recursively when the record drops, like the temps.
     dirs: Vec<PathBuf>,
@@ -128,6 +137,10 @@ pub(in crate::executor) struct DevOperandMaterialization {
 
 impl Drop for DevOperandMaterialization {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        for pump in self.procsub_fifo_pumps.drain(..) {
+            pump.cancel_and_reclaim(std::time::Duration::from_millis(250));
+        }
         // rubash#2602: the deferred finish runs first (its flush writes
         // land in the owned handles below before they close), then the
         // unconditional cleanup — the same division the explicit
@@ -636,12 +649,105 @@ fn procsub_operand_delivery(
 /// cannot race its reads. Closing the writer client is the child's EOF;
 /// a consumer gone early (GNU's SIGPIPE shape, `head -1`) fails the
 /// pump's writes and tears the pump down, which breaks the producer's
-/// pipe the same way. If no marker-aware reader ever opens the path, the
-/// pump parks in the write open and the producer parks on its full pipe
-/// — the same running-producer shape GNU leaves behind for an
-/// unconsumed substitution; nothing in the parent blocks on either. The
-/// marker file itself is removed with the materialization record (after
-/// the child exits, like every operand temp).
+/// pipe the same way. If no marker-aware reader opens the path while the
+/// materialization is live, the pump parks in the write open and the
+/// producer parks on its full pipe — the running-producer shape GNU leaves
+/// behind for an unconsumed substitution; nothing in the parent blocks on
+/// either. The materialization record owns the pump, though: dropping the
+/// record signals cancellation and reclaims the helper, so an embedded
+/// host cannot accumulate a thread parked in that open forever
+/// (rubash#4211). The marker file itself is removed with the record
+/// (after the child exits, like every operand temp).
+#[cfg(windows)]
+struct ProcsubFifoPump {
+    cancel: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl ProcsubFifoPump {
+    /// Stop the pump and reclaim it when it observes cancellation. A pump
+    /// parked in the FIFO write-open polls the token every 10ms; the copy
+    /// loop checks it between chunks. If a kernel write is already blocked
+    /// on a live consumer, dropping the handle here detaches rather than
+    /// deadlocking shell cleanup — that shape means a consumer still owns
+    /// the rendezvous, so the write remains semantically live and exits
+    /// when that endpoint closes.
+    fn cancel_and_reclaim(mut self, timeout: std::time::Duration) -> bool {
+        self.cancel.store(true, Ordering::Release);
+        let Some(handle) = self.handle.take() else {
+            return true;
+        };
+        let deadline = std::time::Instant::now() + timeout;
+        while !handle.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+            true
+        } else {
+            false
+        }
+    }
+
+    #[cfg(test)]
+    fn is_finished(&self) -> bool {
+        self.handle
+            .as_ref()
+            .is_some_and(std::thread::JoinHandle::is_finished)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcsubFifoPump {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(windows)]
+fn spawn_procsub_fifo_pump(path: PathBuf, source: crate::fd::HANDLE) -> ProcsubFifoPump {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let open_cancel = Arc::clone(&cancel);
+    let copy_cancel = Arc::clone(&cancel);
+    let handle = std::thread::spawn(move || {
+        // Blocks until the child's reader creates the endpoint (and on
+        // ERROR_PIPE_BUSY waits its slice) — no parent-side thread is
+        // involved in that wait. The token is the materialization's close
+        // channel: without it a consumer that never arrives parked this
+        // helper forever (rubash#4211).
+        match crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&path, &|| {
+            open_cancel.load(Ordering::Acquire)
+        }) {
+            Ok(sink) => {
+                use std::os::windows::io::IntoRawHandle;
+                let sink = sink.into_raw_handle() as crate::fd::HANDLE;
+                loop {
+                    if copy_cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+                    match crate::fd::read_some(source, 65536) {
+                        Ok(chunk) if chunk.is_empty() => break,
+                        Ok(chunk) => {
+                            if crate::fd::write_all(sink, &chunk).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                crate::fd::close_handle(sink);
+            }
+            Err(_) => {}
+        }
+        crate::fd::close_handle(source);
+    });
+    ProcsubFifoPump {
+        cancel,
+        handle: Some(handle),
+    }
+}
+
 #[cfg(windows)]
 fn procsub_fifo_marker_operand(file: &FileFd, m: &mut DevOperandMaterialization) -> Option<String> {
     static SEQ: AtomicU32 = AtomicU32::new(0);
@@ -660,33 +766,8 @@ fn procsub_fifo_marker_operand(file: &FileFd, m: &mut DevOperandMaterialization)
             return None;
         }
     };
-    let pump_path = path.clone();
-    std::thread::spawn(move || {
-        // Blocks until the child's reader creates the endpoint (and on
-        // ERROR_PIPE_BUSY waits its slice) — no parent-side thread is
-        // involved in that wait, so a consumer that never arrives costs
-        // only this parked thread, never a shell stall.
-        match crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&pump_path, &|| false) {
-            Ok(sink) => {
-                use std::os::windows::io::IntoRawHandle;
-                let sink = sink.into_raw_handle() as crate::fd::HANDLE;
-                loop {
-                    match crate::fd::read_some(source, 65536) {
-                        Ok(chunk) if chunk.is_empty() => break,
-                        Ok(chunk) => {
-                            if crate::fd::write_all(sink, &chunk).is_err() {
-                                break;
-                            }
-                        }
-                        Err(_) => break,
-                    }
-                }
-                crate::fd::close_handle(sink);
-            }
-            Err(_) => {}
-        }
-        crate::fd::close_handle(source);
-    });
+    let pump = spawn_procsub_fifo_pump(path.clone(), source);
+    m.procsub_fifo_pumps.push(pump);
     m.temps.push(path.clone());
     Some(path.to_string_lossy().into_owned())
 }
@@ -849,7 +930,7 @@ impl Executor {
                     // the spawn comment); SIGPIPE is SIG_DFL process-wide
                     // since rubash#1333, so block it here.
                     #[cfg(unix)]
-                    crate::builtins::kill::block_sigpipe_on_this_thread();
+                    crate::signals::block_sigpipe_on_this_thread();
                     let _ = crate::fd::write_all(write_end, &buffered);
                     crate::fd::close_handle(write_end);
                 });
@@ -1702,6 +1783,56 @@ mod tests {
             drop(record);
             assert!(!dir.exists(), "record drop must remove the snapshot");
         }
+    }
+
+    /// rubash#4211: a procsub FIFO pump waiting for a consumer that never
+    /// opens the marker must not survive the materialization record. The
+    /// pump starts against a real marker with no reader, stays parked in
+    /// the write-open retry loop, and cancellation reclaims it in bounded
+    /// time instead of leaving a detached thread for the host's lifetime.
+    #[cfg(windows)]
+    #[test]
+    fn issue4211_procsub_fifo_pump_cancel_reclaims_unopened_pump() {
+        let path =
+            std::env::temp_dir().join(format!("rubash-issue4211-pump-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        crate::winuxcmd_fifo::create_winuxcmd_fifo(&path, false).expect("create fifo marker");
+        let (read_end, write_end) = crate::fd::create_capture_pipe().expect("create source pipe");
+        crate::fd::close_handle(write_end);
+        let pump = super::spawn_procsub_fifo_pump(path.clone(), read_end);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(
+            !pump.is_finished(),
+            "pump without a FIFO consumer must still be parked before cancellation"
+        );
+        assert!(
+            pump.cancel_and_reclaim(std::time::Duration::from_secs(2)),
+            "cancellation must reclaim the parked pump thread"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// rubash#4211: the materialization record is the pump's owner: dropping
+    /// the record signals the pump even when the caller never explicitly
+    /// finishes the operand record.
+    #[cfg(windows)]
+    #[test]
+    fn issue4211_materialization_drop_cancels_owned_fifo_pump() {
+        let path = std::env::temp_dir().join(format!(
+            "rubash-issue4211-owned-pump-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        crate::winuxcmd_fifo::create_winuxcmd_fifo(&path, false).expect("create fifo marker");
+        let (read_end, write_end) = crate::fd::create_capture_pipe().expect("create source pipe");
+        crate::fd::close_handle(write_end);
+        let pump = super::spawn_procsub_fifo_pump(path.clone(), read_end);
+        let cancel = std::sync::Arc::clone(&pump.cancel);
+        let mut record = super::DevOperandMaterialization::default();
+        record.procsub_fifo_pumps.push(pump);
+        drop(record);
+        assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+        let _ = std::fs::remove_file(path);
     }
 
     /// rubash#2225: the delivery gate's safe direction holds on every

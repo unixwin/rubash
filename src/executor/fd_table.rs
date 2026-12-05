@@ -298,7 +298,11 @@ impl FileFd {
             if n < 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            n
+            if unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } > 64 {
+                crate::fd::move_to_high_fd(n)
+            } else {
+                n
+            }
         };
         #[cfg(windows)]
         let handle = crate::fd::duplicate_handle(self.handle)?;
@@ -1181,6 +1185,12 @@ impl FdTable {
         }
         if unsafe { libc::dup2(raw, target) } < 0 {
             return None;
+        }
+        let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
         }
         Some(target)
     }

@@ -24,13 +24,24 @@ fn test_dir(tag: &str) -> PathBuf {
 fn run_script_file(dir: &Path, name: &str, body: &str) -> (String, String, Option<i32>) {
     let script = dir.join(name);
     std::fs::write(&script, body).expect("write script");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
-        .arg(&script)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubash"));
+    cmd.arg(&script)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn rubash");
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            cmd.pre_exec(|| {
+                for fd in 3..256 {
+                    libc::close(fd);
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd.spawn().expect("spawn rubash");
     let mut out = child.stdout.take().expect("stdout pipe");
     let mut err = child.stderr.take().expect("stderr pipe");
     let out_thread = std::thread::spawn(move || {

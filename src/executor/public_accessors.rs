@@ -1206,7 +1206,7 @@ impl Executor {
     /// console hooks as the surface hosts consume; those hooks
     /// are the engine's internal plumbing from here on.
     pub fn inject_signal(&mut self, signal: i32) {
-        crate::builtins::kill::queue_self_signal(signal);
+        crate::signals::queue_self_signal(signal);
     }
 
     /// Tier A cooperative cancellation (RFC section 6.4): ask
@@ -1819,17 +1819,16 @@ impl Executor {
             _ => {}
         }
         if is_valid_process_env(name, &value) {
-            // G-03: a host-directed write is this lineage's mirror write
-            // and must be journaled exactly like remove_env's — set_env
-            // is called between runs, when no journal is on the stack,
-            // so without the push the write escaped the journal and
-            // leaked past Drop into every later Executor in the process
-            // (the __RUBASH_IS_C / __RUBASH_INTERACTIVE protocol markers
-            // are the observed case: a sibling session's markers became
-            // a later session's invocation context at Executor::new's
-            // process-env import).
-            let _journal = push_env_journal(&self.env_write_journal);
-            set_process_env(name, &value);
+            // G-03 / rubash#4205: a host-directed write is this lineage's
+            // own session-env write, exactly like remove_env's — set_env
+            // is called between runs, when another lineage may be the
+            // thread's ambient view, so it pushes this executor's view
+            // explicitly. (Before G-03 the write escaped to the process
+            // block and was imported by every later Executor in the
+            // process: the __RUBASH_IS_C / __RUBASH_INTERACTIVE protocol
+            // markers became a later session's invocation context.)
+            let _session_env_guard = push_session_env(&self.session_env);
+            set_session_env(name, &value);
         }
         // Keep the shell-variable view in sync with the environment mirror.
         // `shell_state.variables` is seeded from `env_vars` at `Executor::new`
@@ -1970,10 +1969,10 @@ impl Executor {
             "__RUBASH_LOGIN_SHELL" => self.shell_state.invocation_login = false,
             _ => {}
         }
-        // G-03: a host-directed removal is still this lineage's
-        // mirror write — journal it so Drop treats it like any other.
-        let _journal = push_env_journal(&self.env_write_journal);
-        mirror_env_remove(name);
+        // G-03 / rubash#4205: a host-directed removal is still this
+        // lineage's own session-env write — recorded in its view only.
+        let _session_env_guard = push_session_env(&self.session_env);
+        remove_session_env(name);
     }
 
     pub fn get_env(&self, name: &str) -> Option<&str> {
@@ -2207,6 +2206,8 @@ impl Executor {
         temporary_env: &[(String, String)],
     ) -> Result<i32, ExecuteError> {
         if EXECUTION_LOCK_DEPTH.with(|depth| depth.get() > 0) {
+            // rubash#4205: same attribution as execute_ast's nested arm.
+            let _session_env_guard = push_session_env(&self.session_env);
             return self.call_function_inner(name, args, temporary_env);
         }
 
@@ -2216,8 +2217,9 @@ impl Executor {
         // NOT restored, preserving the pre-G-02 observable shape.
         let original_cwd = self.shell_state.cwd.clone();
         EXECUTION_LOCK_DEPTH.with(|depth| depth.set(1));
-        // G-03: journal this call's mirror writes to this executor.
-        let _env_journal_guard = push_env_journal(&self.env_write_journal);
+        // G-03 / rubash#4205: attribute this call's session-env writes
+        // (and its free-function readers) to this executor's view.
+        let _session_env_guard = push_session_env(&self.session_env);
         let result = self.call_function_inner(name, args, temporary_env);
         EXECUTION_LOCK_DEPTH.with(|depth| depth.set(0));
         self.shell_state.cwd = original_cwd;
@@ -2428,30 +2430,34 @@ impl Executor {
         &mut self,
         saved_env: crate::shell::var_table::VarTable,
     ) {
+        // rubash#4205: the resync targets THIS executor's session view,
+        // whichever lineage the thread names (a no-op push inside its
+        // own runs).
+        let _session_env_guard = push_session_env(&self.session_env);
         let old_names: Vec<String> = self.shell_state.env_vars.keys().cloned().collect();
         for name in old_names {
             if !saved_env.contains_key(&name) {
-                // G-03: journal the removal as this lineage's write.
-                mirror_env_remove(&name);
+                // G-03: record the removal as this lineage's write.
+                remove_session_env(&name);
             }
         }
 
         for (name, value) in &saved_env {
-            // rubash#237 perf: every map mutation that reaches the process
-            // environment went through set_process_env/sync (they update
-            // both stores), so a variable whose current map value already
-            // equals the saved value never changed in the process env
-            // either — skip the setenv. A flat-subshell exit used to
-            // rewrite the whole environ (dozens of locked libc setenv
-            // calls) per pipeline stage, hundreds of thousands of times
-            // across ifs-posix.
+            // rubash#237 perf: every map mutation that reaches the session
+            // view went through set_session_env/sync (they update both
+            // stores), so a variable whose current map value already
+            // equals the saved value never changed in the view either —
+            // skip the write. A flat-subshell exit used to rewrite the
+            // whole environ (dozens of locked libc setenv calls) per
+            // pipeline stage, hundreds of thousands of times across
+            // ifs-posix.
             if self.shell_state.env_vars.get(name) == Some(value) {
                 continue;
             }
             if is_valid_process_env(name, value) {
-                set_process_env(name, value);
+                set_session_env(name, value);
             } else {
-                mirror_env_remove(name);
+                remove_session_env(name);
             }
         }
 
@@ -2944,9 +2950,15 @@ impl Executor {
             // (execute_cmd.c:295 SET_LINE_NUMBER writes the one global;
             // there is no per-builtin copy), so EVERY reader must see the
             // same value. The env_vars map is the canonical store, and the
-            // process-environment mirror is its second storage for the
+            // session environment view is its second storage for the
             // builtins whose execute signatures carry no env map (alias,
-            // help, kill, shift, shopt, setattr read std::env directly).
+            // help, kill, shift, shopt, setattr read it through
+            // builtins::prefix::session_carrier). rubash#4205: that second
+            // storage used to be the real process environment, where a
+            // sibling session on another thread stamped its own lines
+            // over ours; it is now this executor's own view, written
+            // directly (never via the thread's stack, which may name
+            // another lineage between runs).
             // rubash#2580: the mirror write used to be gated by a
             // 15-word whitelist matched on the RAW command words, so an
             // indirectly invoked builtin (`x=shift; $x 5`, host
@@ -2954,18 +2966,18 @@ impl Executor {
             // printed diagnostics with the wrong/absent line, while
             // `echo kill` stamped the mirror for no reason. Write BOTH
             // storages on every stamp instead (the #2564 COLUMNS
-            // both-storages shape): the OS write still only happens when
-            // the stamped value differs from the last one WE wrote — a
-            // loop body re-stamps the same line thousands of times. The
-            // gate compares against the last OS write, not the map value:
-            // ambient-line restores write the map directly, so a
-            // map-equality gate left the OS env stale (alias/declare
+            // both-storages shape): the view write still only happens
+            // when the stamped value differs from the last one WE wrote —
+            // a loop body re-stamps the same line thousands of times. The
+            // gate compares against the last view write, not the map
+            // value: ambient-line restores write the map directly, so a
+            // map-equality gate left the view stale (alias/declare
             // diagnostics reported an earlier line).
             {
                 let rendered = line.to_string();
-                if self.line_env_os_value.borrow().as_deref() != Some(rendered.as_str()) {
-                    set_process_env("__RUBASH_CURRENT_LINE", &rendered);
-                    *self.line_env_os_value.borrow_mut() = Some(rendered);
+                if self.line_session_env_value.borrow().as_deref() != Some(rendered.as_str()) {
+                    self.record_session_env("__RUBASH_CURRENT_LINE", Some(&rendered));
+                    *self.line_session_env_value.borrow_mut() = Some(rendered);
                 }
             }
             // The FILE half of the same frame stamp (rubash#3035):
@@ -2987,7 +2999,7 @@ impl Executor {
     /// view — the same source `diagnostic_prolog` reads — but the
     /// builtins-layer diagnostics (the private `diagnostic_prefix`
     /// copies in test/ulimit/trap/cd/exec/...) only receive an env
-    /// map or the process env, and the stored BASH_SOURCE mirror
+    /// map or the session view, and the stored BASH_SOURCE mirror
     /// refreshes only at source-frame push/pop, never at function
     /// entry, so they cannot derive the frame file themselves. They
     /// used to pair the per-frame line with the top-level-only
@@ -3017,16 +3029,16 @@ impl Executor {
                         .env_vars
                         .insert("__RUBASH_CURRENT_FILE".to_string(), name.clone());
                 }
-                if self.file_env_os_value.borrow().as_deref() != Some(name.as_str()) {
-                    set_process_env("__RUBASH_CURRENT_FILE", &name);
-                    *self.file_env_os_value.borrow_mut() = Some(name);
+                if self.file_session_env_value.borrow().as_deref() != Some(name.as_str()) {
+                    self.record_session_env("__RUBASH_CURRENT_FILE", Some(&name));
+                    *self.file_session_env_value.borrow_mut() = Some(name);
                 }
             }
             None => {
                 self.shell_state.env_vars.remove("__RUBASH_CURRENT_FILE");
-                if self.file_env_os_value.borrow().is_some() {
-                    unset_process_env("__RUBASH_CURRENT_FILE");
-                    *self.file_env_os_value.borrow_mut() = None;
+                if self.file_session_env_value.borrow().is_some() {
+                    self.record_session_env("__RUBASH_CURRENT_FILE", None);
+                    *self.file_session_env_value.borrow_mut() = None;
                 }
             }
         }
@@ -4385,8 +4397,8 @@ impl Drop for Executor {
             // Wait for the async registration thread first — unregistering
             // before the marker write completes would leak the marker
             // (write lands after the remove).
-            crate::builtins::kill::join_signal_mailbox_registration();
-            crate::builtins::kill::unregister_signal_mailbox(std::process::id());
+            crate::signals::join_signal_mailbox_registration();
+            crate::signals::unregister_signal_mailbox(std::process::id());
         }
 
         // rubash#2179: outstanding output-procsub feeds complete here,
@@ -4397,10 +4409,9 @@ impl Drop for Executor {
         // `std::process::exit`, so the drain is not skipped for it.
         self.drain_procsub_feeds();
 
-        // startup21: the process-env restore models an in-process child
-        // leaving its parent's env untouched (rubash#182). The process-exit
-        // executor's process dies with this drop — nothing can observe its
-        // environment afterward — so the restore is skipped there.
+        // startup21: the process-exit executor's process dies with this
+        // drop — nothing can observe its process state afterward — so the
+        // restores below are skipped there.
         if self.is_process_exit_executor {
             return;
         }
@@ -4409,10 +4420,12 @@ impl Drop for Executor {
         // host's pre-session kernel dispositions. The process umask
         // returns to this executor's birth value when the process
         // still carries this session's own setting — a later writer
-        // (host or sibling session) is never overridden, the same
-        // conditional discipline as the env restore below.
+        // (host or sibling session) is never overridden (the G-03
+        // conditional discipline). rubash#4205: the environment needs
+        // no restore at all — this session's writes only ever reached
+        // its own session_env view, never the process block.
         if self.owns_session_process_state {
-            crate::builtins::kill::session_dispositions_release();
+            crate::signals::session_dispositions_release();
             if let (Some(birth), Some(set)) = (self.birth_process_umask, self.session_set_umask) {
                 if set != birth && crate::builtins::umask::snapshot_process_umask() == Some(set) {
                     #[cfg(unix)]
@@ -4422,53 +4435,6 @@ impl Drop for Executor {
                         libc::umask(birth as libc::mode_t);
                     }
                 }
-            }
-        }
-        // G-03: the restore is scoped to this executor lineage's own
-        // process-env mirror writes (env_write_journal). The pre-G-03
-        // restore rolled EVERY name back to the birth snapshot — including
-        // names a still-live sibling session wrote after this executor was
-        // born, so the first session to Drop silently un-wrote the other
-        // sessions' variables. A journaled key returns to its snapshot
-        // state only when the current process value still equals the
-        // journal's final written state (no other writer has touched it
-        // since); otherwise the live owner's value stands. A fork-time
-        // snapshot restore is not an assignment mirror, so the #916
-        // special-name gate in set_process_env must not apply here
-        // (rubash#917). TMPDIR keeps its pre-#916 exclusion (never
-        // mirrored, so leave it alone rather than restoring or removing).
-        let journal = self.env_write_journal.borrow();
-        // G-01: the whole compare-and-restore sequence is one
-        // process-state critical section — a sibling's funnel write
-        // must not interleave between the compare and the restore.
-        let _process_state = crate::executor::local_helpers::acquire_process_state();
-        for (name, final_state) in journal.iter() {
-            if name == "TMPDIR" {
-                continue;
-            }
-            let current = env::var_os(name).and_then(|value| value.into_string().ok());
-            if current.as_deref() != final_state.as_deref() {
-                continue;
-            }
-            // rubash#2178: the birth lookup goes through
-            // snapshot_birth_value — on Windows the snapshot's
-            // process-block spelling ("Path") and the journal's shell
-            // spelling ("PATH") name the same variable, and an
-            // exact-spelling miss here deleted the host's variable
-            // instead of restoring it.
-            match crate::executor::local_helpers::snapshot_birth_value(
-                &self.process_env_snapshot,
-                name,
-                cfg!(windows),
-            ) {
-                Some(value) => {
-                    if is_valid_process_env(name, value) {
-                        env::set_var(name, value);
-                    } else {
-                        env::remove_var(name);
-                    }
-                }
-                None => env::remove_var(name),
             }
         }
     }
