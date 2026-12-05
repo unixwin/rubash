@@ -3538,6 +3538,12 @@ impl Executor {
     /// fd 1's destination (`2>&1`), and the process stderr. Raw `eprintln!`
     /// at those call sites bypassed every enclosing redirect (rubash#167).
     pub(in crate::executor) fn write_diagnostic_fd2(&self, output: &[u8]) {
+        // A concurrent-pipeline admission expansion is speculative: GNU's
+        // one real element expansion happens later, so diagnostics raised
+        // while classifying the stage must not print early or twice.
+        if super::pipeline_exec::speculative_expansion_active() {
+            return;
+        }
         if self.fd_table.is_closed(2) {
             return;
         }
