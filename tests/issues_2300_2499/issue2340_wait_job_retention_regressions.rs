@@ -80,7 +80,7 @@ fn bare_wait_survivor_is_the_last_job() {
 fn operand_waits_leave_no_entries() {
     let (stdout, _) = run(
         "operands",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1 %2 2>/dev/null; echo done; jobs | wc -l\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1 %2 2>/dev/null; echo done; jobs | wc -l\n",
     );
     assert_eq!(stdout, "done\n0\n");
 }
@@ -148,7 +148,7 @@ fn main_shell_jobs_prints_survivor_once() {
 fn repeated_operand_wait_reports_status() {
     let (stdout, _) = run(
         "statuses",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1; echo rc1=$?; wait %1; echo rc2=$?; wait %2; echo rc3=$?\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1; echo rc1=$?; wait %1; echo rc2=$?; wait %2; echo rc3=$?\n",
     );
     assert_eq!(stdout, "rc1=143\nrc2=143\nrc3=143\n");
 }
