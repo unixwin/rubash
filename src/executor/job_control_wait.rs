@@ -172,16 +172,79 @@ impl Executor {
         }
     }
 
+    /// rubash#3467 (Windows only): open the console-stop window for a
+    /// stoppable foreground wait — `None` when the channel is not
+    /// live, in which case a console ^Z during the wait is dropped
+    /// (see `signals::console_stop`). The channel is live exactly
+    /// where GNU's waitchld reports stops for an interactive shell:
+    /// waitpid gets WUNTRACED only when `job_control &&
+    /// subshell_environment == 0` (jobs.c:4077), and the shell that
+    /// lets the terminal's ^Z reach its foreground job while ignoring
+    /// it itself is the interactive one (jobs.c:4949-4957). So:
+    /// interactive, the monitor option on, the top level of the
+    /// session, outside command substitution — the unix
+    /// `job_control_channel_active` gate minus its controlling-tty
+    /// term (a console has no terminal process group to hand over).
+    /// Without the monitor option GNU's foreground child would stop
+    /// unseen by a wait without WUNTRACED (jobs.c:2412-2419, the
+    /// "curious situation"); on Windows that would strand a suspended
+    /// process `fg` refuses to resume (fg_bg.def:66), so the request
+    /// is dropped instead. Owed: a flat `( … )` subshell's waits stay
+    /// outside the channel (GNU stops the whole subshell job; the
+    /// unix twin is rubash#2836 slice 4's subshell arm), and the
+    /// pipeline waits arm no window yet — a ^Z there is dropped,
+    /// never a kill.
+    #[cfg(not(unix))]
+    pub(in crate::executor) fn foreground_stop_window(
+        &self,
+    ) -> Option<crate::signals::console_stop::ForegroundStopWindow<'static>> {
+        let live = self.invocation_interactive()
+            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && !self.shell_state.in_command_substitution.get()
+            && self.shell_state.subshell_depth.get() == 0;
+        live.then(|| crate::signals::console_stop::console_stop_channel().arm())
+    }
+
+    /// rubash#3467 (Windows only): waitchld's stop bookkeeping for a
+    /// job whose member `pid` the console ^Z just suspended — the
+    /// mirror of the unix `wait_fg_child_job_control` Stopped branch
+    /// (jobs.c:4336-4343 set_job_status_and_cleanup): the member and
+    /// job go Stopped and the job becomes current (mark_stopped does
+    /// all three), J_FOREGROUND clears (the entry flips to a
+    /// background-listed job, which is what lets jobs/fg/bg/wait
+    /// resolve it from here on), and a SIGTSTP stop with loop_level >
+    /// 0 sets `breaking = loop_level` (rubash#2851), read across the
+    /// fork as `subshell_saved_loop_depth + live loop_depth`.
+    #[cfg(not(unix))]
+    pub(in crate::executor) fn windows_settle_stopped_job(&mut self, pid: u32, stop_signal: i32) {
+        self.shell_state
+            .job_table
+            .mark_stopped(pid, Some(stop_signal));
+        if let Some(job_id) = self.shell_state.job_table.job_id_for_pid(pid) {
+            if let Some(entry) = self.shell_state.job_table.jobs.get_mut(&job_id) {
+                entry.foreground = false;
+                entry.background = true;
+            }
+        }
+        if stop_signal == crate::builtins::kill::SIGTSTP_NUMBER {
+            let depth = self.shell_state.subshell_saved_loop_depth + self.shell_state.loop_depth;
+            if depth > 0 {
+                self.stopped_loop_breaking = depth;
+            }
+        }
+    }
+
     /// rubash#3467 (Windows only): the stop bookkeeping shared by the
-    /// two non-unix foreground-stop arms (the external-child wait and
-    /// the virtual sleep) — the mirror of the unix
+    /// two non-unix foreground-wait stop arms (the external-child wait
+    /// and the virtual sleep) — the mirror of the unix
     /// `wait_fg_child_job_control` / `wait_pipeline_job_control`
     /// Stopped branch (jobs.c:3243, 3385, 4057): register the job if
-    /// it is not one yet, flag it job-controlled so fg/bg accept it,
-    /// mark it Stopped (which also makes it current), flip it to
-    /// background, apply the SIGTSTP loop-breaking count (rubash#2851),
-    /// and print the stop notice. The caller parks the child's handle
-    /// in `background_children` after this returns (the unix arms park
+    /// it is not one yet, flag it job-controlled so fg/bg accept it
+    /// (the channel is live only with the monitor option on, so the
+    /// job was born under job control), settle the stop
+    /// ([`Self::windows_settle_stopped_job`]), and print the stop
+    /// notice. The caller parks the child's handle in
+    /// `background_children` after this returns (the unix arms park
     /// after the notice too) and reports 128 + the stop signal.
     #[cfg(not(unix))]
     pub(in crate::executor) fn windows_mark_fg_stopped(
@@ -200,24 +263,7 @@ impl Executor {
             );
         }
         self.shell_state.job_table.set_job_control(pid, true);
-        self.shell_state
-            .job_table
-            .mark_stopped(pid, Some(stop_signal));
-        if let Some(job_id) = self.shell_state.job_table.job_id_for_pid(pid) {
-            if let Some(entry) = self.shell_state.job_table.jobs.get_mut(&job_id) {
-                entry.foreground = false;
-                entry.background = true;
-            }
-        }
-        // rubash#2851: SIGTSTP with loop_level > 0 sets
-        // breaking = loop_level, read across the fork as
-        // `subshell_saved_loop_depth + live loop_depth`.
-        if stop_signal == crate::builtins::kill::SIGTSTP_NUMBER {
-            let depth = self.shell_state.subshell_saved_loop_depth + self.shell_state.loop_depth;
-            if depth > 0 {
-                self.stopped_loop_breaking = depth;
-            }
-        }
+        self.windows_settle_stopped_job(pid, stop_signal);
         // The stop notice prints here, as the wait completes
         // (jobs.c:3385) — see format_stopped_job_notice for why it
         // cannot ride the boundary flush. GNU jobs.c:4690-4691 prints
