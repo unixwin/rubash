@@ -4080,17 +4080,85 @@ pub fn inject_console_ctrl_c() {
     crate::signals::note_console_ctrl_c();
 }
 
-/// Tier B host hook (PLAN row 11, M-3): note a console Ctrl+Z the
-/// host's own input watch received, so the engine's in-process waits
-/// see the stop request (rubash#3467, companion to niubash#877).
+/// Tier B host hook (PLAN row 11, M-3): deliver a console Ctrl+Z the
+/// host's own input watch received (rubash#3467, companion to
+/// niubash#877). The keypress is the terminal's SIGTSTP, addressed to
+/// the foreground JOB, never to the shell: when a stoppable foreground
+/// wait is in progress — an external command, the emulated `sleep`,
+/// or `fg`'s wait, in an interactive session with the monitor option
+/// on, at the top level — its job stops (`[N]+  Stopped …`, `$?` 148,
+/// resumable with `fg`/`bg`); with no such wait the shell itself is in
+/// the foreground and the request is dropped, as GNU's interactive
+/// shell ignores SIGTSTP for itself. A TSTP trap is never consulted.
 /// This is the driver-layer face hosts consume; it delegates to the
-/// kill builtin's mailbox plumbing
-/// (`builtins::kill::note_console_ctrl_z`), which is internal from
-/// this row on. On Unix it is a no-op by design: the kernel delivers
-/// SIGTSTP to the foreground process group and waitpid reports the
-/// stop — there is no console keypress to forward.
-pub fn inject_console_ctrl_z() {
-    crate::signals::note_console_ctrl_z();
+/// signal runtime's internal hook (`crate::signals::note_console_ctrl_z`,
+/// formerly `builtins::kill::note_console_ctrl_z` before rubash#4205
+/// moved the signal runtime out of the kill builtin). On Unix it is a
+/// no-op by design: the kernel delivers SIGTSTP to the foreground
+/// process group and waitpid reports the stop — there is no console
+/// keypress to forward.
+///
+/// Returns whether the request was ACCEPTED: `true` when a stoppable
+/// foreground wait's window was open at call time, so the request
+/// landed on that wait's job; `false` when the shell itself held the
+/// terminal and the request was dropped (GNU's interactive-shell
+/// SIG_IGN). This is the synchronous half of the host's handshake
+/// (niubash#1139): the watch consumes the queued `0x1a` key record only
+/// on `true`, and leaves it queued on `false` for the re-offer. Unix
+/// always answers `false`, matching its no-op.
+pub fn inject_console_ctrl_z() -> bool {
+    crate::signals::note_console_ctrl_z()
+}
+
+/// niubash#1139: the driver face's contract, one level above
+/// `signals::console_stop`'s own tests — the answer the host's ^Z watch
+/// branches on must be exactly "was a foreground stop window open at
+/// call time". Drives the process-global channel, so the tests serialize
+/// and leave no window behind. Unix never arms a window (its foreground
+/// waits are waitpid WUNTRACED waits on real process groups), so the face
+/// answers false in both states there and only the counter-free channel
+/// invariant is checked.
+#[cfg(test)]
+mod console_ctrl_z_driver_tests {
+    use super::inject_console_ctrl_z;
+
+    static ARM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ARM_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// With no stoppable wait the shell itself holds the terminal: the
+    /// request is dropped, so the host must keep its key record queued.
+    #[test]
+    fn face_refuses_with_no_stoppable_wait_open() {
+        let _lock = lock();
+        assert!(
+            !inject_console_ctrl_z(),
+            "no stop window: the shell's SIG_IGN drops the ^Z"
+        );
+    }
+
+    /// Inside a stop window the request lands on that wait's job, so the
+    /// host consumes the record — and the window is left clean.
+    #[test]
+    fn face_accepts_inside_a_stop_window_and_refuses_after() {
+        let _lock = lock();
+        let accepted = {
+            let _window = crate::signals::console_stop::console_stop_channel().arm();
+            inject_console_ctrl_z()
+        };
+        #[cfg(unix)]
+        assert!(!accepted, "unix arms no window: the face stays inert");
+        #[cfg(not(unix))]
+        assert!(accepted, "an open stop window takes the request");
+        assert!(
+            !inject_console_ctrl_z(),
+            "the closed window must not leak acceptance to the next offer"
+        );
+    }
 }
 
 /// Tier B host hook (PLAN row 11, M-3): consume the background
