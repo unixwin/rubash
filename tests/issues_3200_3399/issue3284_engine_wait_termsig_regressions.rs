@@ -56,6 +56,19 @@ fn run_script_timed_with_stdin(
     body: &str,
     stdin: Stdio,
 ) -> (String, Option<i32>, Option<i32>, Duration) {
+    run_script_timed_gated(tag, body, stdin, None)
+}
+
+/// The one runner body. `exec_ready` turns on the pre-exec readiness gate
+/// for the exec pin (see [`wait_for_exec_image`]); every other pin passes
+/// `None` and keeps the plain wall-clock shape. There is deliberately no
+/// second copy of the spawn/poll/collect logic.
+fn run_script_timed_gated(
+    tag: &str,
+    body: &str,
+    stdin: Stdio,
+    exec_ready: Option<&str>,
+) -> (String, Option<i32>, Option<i32>, Duration) {
     let dir = std::env::temp_dir().join(format!("issue3284-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
@@ -73,6 +86,24 @@ fn run_script_timed_with_stdin(
     // Held open until the child exits (face-2 shape): the write end of
     // a piped stdin. For the inherited-stdin shape this is None.
     let _held_stdin = child.stdin.take();
+    // rubash#3284: when the pin asserts a POST-exec property, the harness
+    // itself delivers the signal once the replacement image is up. The
+    // gate is bounded and panics on exhaustion (see wait_for_exec_image),
+    // so a shell that never execs is a red, not a hang. The signal must
+    // come from HERE, not from a `sleep` in the script: a script-side
+    // killer races execve, and a script-side poller livelocks a starved
+    // box (measured: 12/12 timeouts at 4 CPUs).
+    if let Some(expected_comm) = exec_ready {
+        wait_for_exec_image(tag, child.id(), &path, expected_comm);
+        // Same pid, same process: SIGTERM to the exec'd image. The
+        // pin's signal-death assertion then holds by construction.
+        let killed = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status();
+        if !matches!(killed, Ok(status) if status.success()) {
+            panic!("{tag}: could not deliver SIGTERM to pid {}", child.id());
+        }
+    }
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     let mut stdout_pipe = child.stdout.take().expect("stdout pipe");
     std::thread::spawn(move || {
@@ -130,6 +161,73 @@ fn run_script_timed_with_stdin(
 /// 5s lifetime. 2.5s leaves ample room for a loaded box to deliver
 /// the background kill late, while an unfixed wait dies at ~5s.
 const PROMPT_DEATH: Duration = Duration::from_millis(8000);
+
+/// rubash#3284 (exec pin): the number of 10ms polls a pre-exec readiness
+/// gate may spend waiting for the replacement image. 500 = 5s, well
+/// inside the pin's 8s death budget and its 15s child, and generous for
+/// a loaded 4-vCPU runner where the shell must start, parse and execve.
+const EXEC_READY_POLLS: u32 = 500;
+const EXEC_READY_STEP: Duration = Duration::from_millis(10);
+
+/// Bounded readiness gate for a `… & …; exec /usr/bin/sleep N` body.
+///
+/// The exec pin asserts that the EXIT trap does NOT run, which is true
+/// only when the delivery lands AFTER the shell has replaced its image
+/// (execute_cmd.c:6126 shell_execve; a replaced image has no traps).
+/// A wall-clock killer cannot promise that: on a loaded runner the
+/// shell's startup, parse and execve can lose the race, the TERM then
+/// reaches the still-interpreting shell, and the trap runs correctly —
+/// GNU prints EXIT-TRAP for that same pre-execve delivery (probed
+/// against bash 5.3.20). So the trigger must wait for the replacement,
+/// not for a stopwatch.
+///
+/// `ps -o comm= -p PID` reports the executable's name for that pid, so
+/// the flip `rubash` -> `sleep` IS the execve. The poll is bounded and
+/// FAILS LOUDLY on exhaustion: a shell that never reached its exec is a
+/// real bug worth red, never a timeout worth retrying.
+fn wait_for_exec_image(tag: &str, pid: u32, script_path: &std::path::Path, expected_comm: &str) {
+    for _ in 0..EXEC_READY_POLLS {
+        // `execve` replaces the image in place, so the pid is stable
+        // and only its comm changes. An empty answer means the pid is
+        // gone: the shell died instead of replacing itself.
+        let ps = Command::new("ps")
+            .args(["-o", "comm=", "-p", &pid.to_string()])
+            .output();
+        let comm = match ps {
+            Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            Err(error) => panic!(
+                "{tag}: readiness probe could not run `ps` ({error}); \
+                     the pin cannot prove the exec'd child appeared"
+            ),
+        };
+        if comm == expected_comm {
+            return;
+        }
+        if comm.is_empty() {
+            panic!(
+                "{tag}: pid {pid} disappeared before the exec'd image \
+                     appeared; expected comm {expected_comm:?}. The shell \
+                     exited instead of replacing itself — see {script_path:?}"
+            );
+        }
+        std::thread::sleep(EXEC_READY_STEP);
+    }
+    panic!(
+        "{tag}: the exec'd child never appeared within {} ms (pid {pid} \
+         still reports comm {:?}, expected {expected_comm:?}) — the exec \
+         never completed; see {script_path:?}",
+        EXEC_READY_POLLS * EXEC_READY_STEP.as_millis() as u32,
+        {
+            let ps = Command::new("ps")
+                .args(["-o", "comm=", "-p", &pid.to_string()])
+                .output();
+            match ps {
+                Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+                Err(_) => "<ps failed>".to_string(),
+            }
+        }
+    );
+}
 
 fn assert_prompt_termsig_death(
     tag: &str,
@@ -263,9 +361,18 @@ fn issue3284_term_during_exec_wait_dies_promptly() {
     // rubash#3401 threaded the executor through the exec builtin's
     // simulated wait (run_external_exec_with_stdio now drains via
     // wait_fg_child_draining).
-    let (stdout, code, signal, elapsed) = run_script_timed(
+    let (stdout, code, signal, elapsed) = run_script_timed_gated(
         "term-exec",
-        "trap 'echo EXIT-TRAP' EXIT\nme=$$\n( sleep 1; kill -TERM \"$me\" ) &\nexec /usr/bin/sleep 15\necho unreachable\n",
+        // rubash#3284: no killer in the script. The harness waits for the
+        // replacement image and then signals the exec'd process itself
+        // (see run_script_timed_gated / wait_for_exec_image). A `sleep N`
+        // killer races execve — on a loaded runner the TERM reached the
+        // still-interpreting shell, whose EXIT trap correctly ran (GNU
+        // prints EXIT-TRAP for the same pre-execve delivery), so the old
+        // shape measured the scheduler rather than the shell.
+        "trap 'echo EXIT-TRAP' EXIT\nexec /usr/bin/sleep 15\necho unreachable\n",
+        Stdio::inherit(),
+        Some("sleep"),
     );
     assert_eq!(stdout, "", "term-exec: no EXIT trap after exec: {stdout:?}");
     assert_eq!(code, None, "term-exec: must die by signal: {code:?}");
