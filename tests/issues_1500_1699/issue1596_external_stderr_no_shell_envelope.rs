@@ -102,9 +102,17 @@ fn issue1596_cat_closed_stdin_stderr_redirected_is_bare() {
 
 #[test]
 fn issue1596_touch_diagnostic_is_bare() {
+    let direct = Command::new("touch")
+        .arg("--zzz-opt-1596")
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .output()
+        .expect("spawn touch directly");
+    let expected_stderr = String::from_utf8_lossy(&direct.stderr);
+    let expected_first = expected_stderr.lines().next().unwrap_or("");
     let run = run_script("touch --zzz-opt-1596\n");
     let first = run.stderr.lines().next().unwrap_or("");
-    assert_eq!(first, "touch: unrecognized option '--zzz-opt-1596'");
+    assert_eq!(first, expected_first);
     assert!(!run.stderr.contains("line 1:"), "stderr: {:?}", run.stderr);
     let _ = run.status;
 }
