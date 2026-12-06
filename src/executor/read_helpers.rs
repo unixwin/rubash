@@ -2386,6 +2386,24 @@ impl Executor {
         } else {
             unescape_read_backslashes(line)
         };
+        // rubash#4391: the exact bind skips IFS splitting, so it also
+        // skipped the split path's byte-domain normalization
+        // (read_split::byte_domain_value, rubash#2819): in a single-byte
+        // locale the byte transports serve one raw-byte marker per high
+        // byte, and the un-normalized record reached the variable as
+        // per-byte markers -- each then encoded as its own Latin-1 code
+        // point at the argv boundary, where GNU binds the record bytes
+        // (a valid UTF-8 sequence re-forms its character). Normalize
+        // through the same route, under the same gate as
+        // read_byte_domain (single-byte locale, non-ASCII involved);
+        // multibyte locales and pure-ASCII records are untouched.
+        let value = if !crate::locale::is_multi_byte_active()
+            && value.chars().any(|ch| !ch.is_ascii())
+        {
+            crate::executor::read_split::byte_domain_value(&value)
+        } else {
+            value
+        };
         let mut status = 0i32;
         for (index, name) in names.iter().enumerate() {
             let value = if index == 0 {
