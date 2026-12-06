@@ -27,13 +27,23 @@ pub const SIGCONT_NUMBER: i32 = 18;
 /// the platforms bash models (20 on Linux and Darwin/BSD); the
 /// non-unix value keeps the Windows file-mailbox wire format's Linux
 /// numbering by contract (see SIGNALS above). Used by the Windows
-/// foreground-stop arm (rubash#3467), which matches the 128+20
-/// verdict by number.
+/// foreground-stop arms (rubash#3467) for the stop they report
+/// (128+20, jobs.c:3220-3221).
 #[cfg(unix)]
 pub const SIGTSTP_NUMBER: i32 = libc::SIGTSTP;
 /// Non-unix (Windows mailbox wire format, Linux numbering by contract).
 #[cfg(not(unix))]
 pub const SIGTSTP_NUMBER: i32 = 20;
+
+/// Non-unix: whether a mailbox `signal` (Windows wire format, Linux
+/// numbering by contract) is in GNU's stop class — SIGTSTP 20,
+/// SIGTTIN 21, SIGTTOU 22, the three jobs.c:4954-4956
+/// initialize_job_signals ignores for an interactive shell. The unix
+/// twin is dispositions' kernel_is_stop_class.
+#[cfg(not(unix))]
+pub(crate) fn is_wire_stop_class(signal: i32) -> bool {
+    matches!(signal, 20..=22)
+}
 
 /// The platform's SIGQUIT number for dispatch paths that special-case the
 /// shell-policy ignore (sig.c:333 sets SIGQUIT to SIG_IGN in every shell,

@@ -72,29 +72,39 @@ pub(crate) fn note_console_ctrl_c() {
     }
 }
 
-/// Record a console `CTRL_Z` (the host's ^Z keypress) into this
-/// process's self-signal queue — the TSTP twin of
-/// [`note_console_ctrl_c`] (rubash#3467, companion to niubash#877).
+/// Deliver a console `CTRL_Z` (the host's ^Z keypress) — the stop
+/// face beside [`note_console_ctrl_c`] (rubash#3467, companion to
+/// niubash#877). Returns whether a stoppable foreground wait took it.
 ///
 /// The niubash host owns the console input on Windows: ^Z is a
 /// keypress, not a console control event, so no kernel delivery
 /// exists for it — the host's watch thread calls the driver face
-/// (`script_driver::inject_console_ctrl_z`) and this hook queues
-/// signal 20 the same way a mailbox SIGTSTP from another process
-/// would arrive. The foreground waits observe it through
-/// `observe_signals_while_blocked` and stop the job instead of
-/// ending it at 128+20; a trapped TSTP is re-queued there exactly
-/// like a trapped SIGINT, so the trap runs and the command is not
-/// stopped (GNU: a trapped SIGTSTP does not stop the shell).
+/// (`script_driver::inject_console_ctrl_z`). Unlike the ^C hook this
+/// does NOT queue a signal for the shell. A console ^Z is the
+/// terminal's SIGTSTP, which GNU addresses to the foreground job's
+/// process group, never to an interactive shell (jobs.c:2390/2400
+/// make_child hands the job its own group and the terminal;
+/// jobs.c:4949-4957 the shell ignores SIGTSTP for itself; the shell
+/// sees the stop only through waitchld's WUNTRACED report,
+/// jobs.c:4077). The self-signal queue is the shell's OWN signal
+/// queue, judged against its trap table — a ^Z routed there ended
+/// builtin loops and `wait` at 148, killed foreground pipelines, and
+/// let a TSTP trap keep a job from stopping. So the request goes to
+/// the console stop channel (`signals::console_stop`): the stoppable
+/// foreground wait in progress stops its job, and with none in
+/// progress the request is dropped — the shell's SIG_IGN.
 ///
-/// Unix: no-op — the kernel delivers SIGTSTP to the foreground
-/// process group itself and waitpid reports the stop; a second
-/// injection would double-dispatch.
-pub(crate) fn note_console_ctrl_z() {
+/// Unix: no-op (returns false) — the kernel delivers SIGTSTP to the
+/// foreground process group itself and waitpid reports the stop; a
+/// second injection would double-dispatch.
+pub(crate) fn note_console_ctrl_z() -> bool {
     #[cfg(not(unix))]
     {
-        // Linux mailbox wire format: SIGTSTP = 20.
-        queue_self_signal(20);
+        crate::signals::console_stop::console_stop_channel().request_stop()
+    }
+    #[cfg(unix)]
+    {
+        false
     }
 }
 
@@ -305,34 +315,52 @@ pub(crate) fn signal_process(pid: u32, signal: i32) -> Result<(), &'static str> 
             dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
             ..unsafe { std::mem::zeroed() }
         };
+        // A stop/continue acts on every thread of the process, but the
+        // snapshot is a moment in the past: a thread can exit between
+        // it and the OpenThread / SuspendThread below (process startup
+        // and teardown churn loader and worker threads). Such a thread
+        // has no state left to change, so it is skipped. Returning at
+        // it would leave the threads already visited suspended (or
+        // resumed) and the rest not — a mixed state no later single
+        // continue or stop can repair: a continue that stopped
+        // part-way left a stopped job's main thread suspended forever,
+        // and a retried stop suspended the first attempt's threads
+        // twice, so one continue no longer resumed them (rubash#3467's
+        // ^Z / fg cycle). The delivery fails only when no thread of
+        // the process could be changed.
         let mut found = false;
+        let mut changed = false;
+        let mut change_failed = false;
         let mut result = unsafe { Thread32First(snapshot, &mut entry) } != 0;
         while result {
             if entry.th32OwnerProcessID == pid {
                 found = true;
                 let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
-                if thread.is_null() {
-                    unsafe { CloseHandle(snapshot) };
-                    return Err("Cannot open process thread");
-                }
-                let failed = if signal == 18 {
-                    unsafe { ResumeThread(thread) == u32::MAX }
-                } else {
-                    unsafe { SuspendThread(thread) == u32::MAX }
-                };
-                unsafe { CloseHandle(thread) };
-                if failed {
-                    unsafe { CloseHandle(snapshot) };
-                    return Err("Failed to change process state");
+                if !thread.is_null() {
+                    let failed = if signal == 18 {
+                        unsafe { ResumeThread(thread) == u32::MAX }
+                    } else {
+                        unsafe { SuspendThread(thread) == u32::MAX }
+                    };
+                    unsafe { CloseHandle(thread) };
+                    if failed {
+                        change_failed = true;
+                    } else {
+                        changed = true;
+                    }
                 }
             }
             result = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
         }
         unsafe { CloseHandle(snapshot) };
-        return if found {
+        return if changed {
             Ok(())
-        } else {
+        } else if !found {
             Err("No such process")
+        } else if change_failed {
+            Err("Failed to change process state")
+        } else {
+            Err("Cannot open process thread")
         };
     }
 
