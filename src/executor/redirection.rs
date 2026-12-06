@@ -4777,11 +4777,21 @@ impl Executor {
         // up front — the first routing pass after a stage owns its
         // payloads, and a pass that declines or fails must not leak
         // them into a later stage's routing.
-        let dup_payloads = std::mem::take(&mut *self.stage_dup_channel_payloads.borrow_mut());
+        let dup_payloads = std::mem::take(
+            &mut *self
+                .pipeline_runtime
+                .stage_dup_channel_payloads
+                .borrow_mut(),
+        );
         // rubash#3324: same take-up-front rule for the stage's
         // ordered output chunks — a pass that declines or fails must
         // not leak them into a later stage's routing.
-        let ordered_chunks = std::mem::take(&mut *self.pipeline_stage_ordered_chunks.borrow_mut());
+        let ordered_chunks = std::mem::take(
+            &mut *self
+                .pipeline_runtime
+                .pipeline_stage_ordered_chunks
+                .borrow_mut(),
+        );
         if cmd.redirect_out.is_none()
             && cmd.append.is_none()
             && cmd.redirect_err.is_none()

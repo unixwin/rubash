@@ -112,7 +112,7 @@ impl Executor {
         ) {
             return None;
         }
-        let name = super::trap_exec::signal_trap_name(request.signal)?;
+        let name = super::trap_runtime::signal_trap_name(request.signal)?;
         if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name).is_some() {
             // Trapped (action) or explicitly ignored (empty action):
             // GNU would deliver to the layer and run its trap there;

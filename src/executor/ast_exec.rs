@@ -659,7 +659,7 @@ impl Executor {
                             self.fd_table = saved;
                         }
                         if let Some(saved) = subshell_timed_stdin.take() {
-                            self.timed_stdin = saved;
+                            self.read_runtime.timed_stdin = saved;
                         }
                         if let Some(saved) = saved_fork_collapse.take() {
                             self.subshell_fork_collapse.set(saved);
@@ -704,7 +704,7 @@ impl Executor {
                         self.fd_table = saved;
                     }
                     if let Some(saved) = subshell_timed_stdin.take() {
-                        self.timed_stdin = saved;
+                        self.read_runtime.timed_stdin = saved;
                     }
                     if let Some(saved) = saved_fork_collapse.take() {
                         self.subshell_fork_collapse.set(saved);
@@ -776,7 +776,7 @@ impl Executor {
                             self.fd_table = saved;
                         }
                         if let Some(saved) = subshell_timed_stdin.take() {
-                            self.timed_stdin = saved;
+                            self.read_runtime.timed_stdin = saved;
                         }
                         if let Some(saved) = saved_fork_collapse.take() {
                             self.subshell_fork_collapse.set(saved);
@@ -805,7 +805,7 @@ impl Executor {
                         self.fd_table = saved;
                     }
                     if let Some(saved) = subshell_timed_stdin.take() {
-                        self.timed_stdin = saved;
+                        self.read_runtime.timed_stdin = saved;
                     }
                     if let Some(saved) = saved_fork_collapse.take() {
                         self.subshell_fork_collapse.set(saved);
@@ -837,7 +837,7 @@ impl Executor {
                         self.fd_table = saved;
                     }
                     if let Some(saved) = subshell_timed_stdin.take() {
-                        self.timed_stdin = saved;
+                        self.read_runtime.timed_stdin = saved;
                     }
                     if let Some(saved) = saved_fork_collapse.take() {
                         self.subshell_fork_collapse.set(saved);
@@ -875,7 +875,7 @@ impl Executor {
                         self.fd_table = saved;
                     }
                     if let Some(saved) = subshell_timed_stdin.take() {
-                        self.timed_stdin = saved;
+                        self.read_runtime.timed_stdin = saved;
                     }
                     if let Some(saved) = saved_fork_collapse.take() {
                         self.subshell_fork_collapse.set(saved);
@@ -1125,7 +1125,7 @@ impl Executor {
                                 self.fd_table = saved;
                             }
                             if let Some(saved) = subshell_timed_stdin.take() {
-                                self.timed_stdin = saved;
+                                self.read_runtime.timed_stdin = saved;
                             }
                             if let Some(saved) = saved_fork_collapse.take() {
                                 self.subshell_fork_collapse.set(saved);
@@ -1459,7 +1459,7 @@ impl Executor {
                             self.fd_table = saved;
                         }
                         if let Some(saved) = subshell_timed_stdin.take() {
-                            self.timed_stdin = saved;
+                            self.read_runtime.timed_stdin = saved;
                         }
                         // No ERR adjudication here: GNU -n executes nothing,
                         // so no subshell completion status can exist to
@@ -1514,7 +1514,7 @@ impl Executor {
                 // table above restores the parent's at the boundary.
                 // Same step as the node-form entry in compound_exec.rs.
                 self.fd_table.close_coproc_endpoints_for_subshell();
-                subshell_timed_stdin = Some(self.timed_stdin.clone());
+                subshell_timed_stdin = Some(self.read_runtime.timed_stdin.clone());
                 // rubash#2851: bank the enclosing loop depth across
                 // the boundary (see the field doc on ShellState): the
                 // stop-unwind count is `saved + live`, and this
@@ -1621,7 +1621,7 @@ impl Executor {
                             // produced redirect input — the enclosing
                             // stream's production schedule does not
                             // describe it (restored at the boundary).
-                            self.timed_stdin = None;
+                            self.read_runtime.timed_stdin = None;
                             // rubash#1902: the same supersede as
                             // bind_command_fd0_input's mirror branch —
                             // the fed text is the region's own input
@@ -3025,7 +3025,7 @@ impl Executor {
                             self.fd_table = saved;
                         }
                         if let Some(saved) = subshell_timed_stdin.take() {
-                            self.timed_stdin = saved;
+                            self.read_runtime.timed_stdin = saved;
                         }
                         if let Some(saved) = saved_fork_collapse.take() {
                             self.subshell_fork_collapse.set(saved);
@@ -3193,7 +3193,7 @@ impl Executor {
                         self.fd_table = saved;
                     }
                     if let Some(saved) = subshell_timed_stdin.take() {
-                        self.timed_stdin = saved;
+                        self.read_runtime.timed_stdin = saved;
                     }
                     if let Some(saved) = saved_fork_collapse.take() {
                         self.subshell_fork_collapse.set(saved);

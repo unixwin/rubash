@@ -1919,7 +1919,7 @@ impl Executor {
             if signal == SIGINT || signal == SIGPIPE {
                 continue;
             }
-            let trapped = super::trap_exec::signal_trap_name(signal).is_some_and(|name| {
+            let trapped = super::trap_runtime::signal_trap_name(signal).is_some_and(|name| {
                 crate::builtins::trap::active_trap_action_ref(&self.shell_state.env_vars, &name)
                     .is_some()
             });
@@ -3158,7 +3158,7 @@ impl Executor {
             if signal == crate::signals::SIGCHLD_NUMBER && !posixly {
                 continue;
             }
-            let Some(name) = super::trap_exec::signal_trap_name(signal) else {
+            let Some(name) = super::trap_runtime::signal_trap_name(signal) else {
                 continue;
             };
             match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name) {

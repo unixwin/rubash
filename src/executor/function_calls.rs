@@ -626,9 +626,9 @@ impl Executor {
                 // keeps the stream's production schedule, re-based to
                 // the carve point; input staged from a redirect is
                 // locally produced and carries no schedule.
-                saved_timed_stdin = Some(self.timed_stdin.take());
+                saved_timed_stdin = Some(self.read_runtime.timed_stdin.take());
                 if stdin_carved_from_parent {
-                    self.timed_stdin = saved_timed_stdin
+                    self.read_runtime.timed_stdin = saved_timed_stdin
                         .as_ref()
                         .and_then(|saved| saved.as_ref())
                         .and_then(|timing| timing.borrow().shifted(parent_stdin_base))
@@ -1261,7 +1261,7 @@ impl Executor {
                 old_function_stdin,
             );
             if let Some(saved) = saved_timed_stdin {
-                self.timed_stdin = saved;
+                self.read_runtime.timed_stdin = saved;
             }
             if stdin_carved_from_parent {
                 // The child's FUNCTION_STDIN_OFFSET is its cursor into the
