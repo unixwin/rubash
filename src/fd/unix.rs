@@ -686,6 +686,141 @@ pub fn handle_to_file(h: HANDLE) -> std::fs::File {
     unsafe { std::fs::File::from_raw_fd(h) }
 }
 
+/// rubash#4211: the owned file object a redirect open produces. On
+/// Windows this is an enum keeping a Winsock SOCKET out of
+/// `std::fs::File` (whose Drop would run CloseHandle instead of
+/// closesocket); on Unix every descriptor retires through close(2),
+/// sockets and files alike, so the type is a thin File wrapper with
+/// the same surface the Windows side exposes.
+#[derive(Debug)]
+pub struct RedirectFile(pub std::fs::File);
+
+impl From<std::fs::File> for RedirectFile {
+    fn from(file: std::fs::File) -> Self {
+        Self(file)
+    }
+}
+
+impl From<std::net::TcpStream> for RedirectFile {
+    fn from(stream: std::net::TcpStream) -> Self {
+        Self(std::fs::File::from(std::os::fd::OwnedFd::from(stream)))
+    }
+}
+
+impl From<std::net::UdpSocket> for RedirectFile {
+    fn from(socket: std::net::UdpSocket) -> Self {
+        Self(std::fs::File::from(std::os::fd::OwnedFd::from(socket)))
+    }
+}
+
+impl RedirectFile {
+    /// Duplicate onto the same open file description (shared offset —
+    /// libc::dup semantics).
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        self.0.try_clone().map(Self)
+    }
+
+    /// The raw fd view of the object.
+    pub fn as_raw(&self) -> HANDLE {
+        use std::os::fd::AsRawFd;
+        self.0.as_raw_fd()
+    }
+
+    /// Consume the object and yield its raw fd.
+    pub fn into_raw(self) -> HANDLE {
+        use std::os::fd::IntoRawFd;
+        self.0.into_raw_fd()
+    }
+
+    /// Whether the object is a socket descriptor (fstat S_ISSOCK) —
+    /// the FileFd `is_socket` flag's unix answer. Both close and dup
+    /// are the same syscall on unix, so this is bookkeeping.
+    pub fn is_socket(&self) -> bool {
+        is_socket_handle(self.as_raw())
+    }
+
+    /// Write all bytes through the raw-fd write(2) loop.
+    pub fn write_all(&self, bytes: &[u8]) -> std::io::Result<()> {
+        write_all(self.as_raw(), bytes)
+    }
+
+    /// Child-stdio form at the `Command` boundary.
+    pub fn into_stdio(self) -> std::process::Stdio {
+        std::process::Stdio::from(self.0)
+    }
+
+    /// `Some` unconditionally — every unix redirect object is a File.
+    pub fn as_file(&self) -> Option<&std::fs::File> {
+        Some(&self.0)
+    }
+
+    /// Consume into `Some(File)` unconditionally.
+    pub fn into_file(self) -> Option<std::fs::File> {
+        Some(self.0)
+    }
+}
+
+impl std::io::Read for RedirectFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for RedirectFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl std::io::Seek for RedirectFile {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(pos)
+    }
+}
+
+impl From<RedirectFile> for std::process::Stdio {
+    fn from(file: RedirectFile) -> Self {
+        file.into_stdio()
+    }
+}
+
+/// Close a descriptor that is a socket (rubash#4211) — on unix the
+/// close(2) every handle takes; the name exists so shared code can
+/// spell the socket branch the way the Windows twin must.
+pub fn close_socket_handle(h: HANDLE) {
+    close_handle(h);
+}
+
+/// Duplicate a socket descriptor — libc::dup, the same call the file
+/// lane uses on unix.
+pub fn duplicate_socket_handle(h: HANDLE) -> std::io::Result<HANDLE> {
+    duplicate_handle(h)
+}
+
+/// Adopt a raw fd into a [`RedirectFile`] — the socket-safe twin of
+/// `handle_to_file`; on unix every descriptor adopts the same way.
+pub fn handle_to_redirect_file(h: HANDLE) -> RedirectFile {
+    RedirectFile(handle_to_file(h))
+}
+
+/// Adopt a raw SOCKET fd into a [`RedirectFile`] without the
+/// `is_socket_handle` probe — the caller already knows the fd is a
+/// socket (the FileFd `is_socket` flag). On unix every descriptor
+/// adopts the same way, so this is `handle_to_redirect_file` spelled
+/// for the socket branch (rubash#4211).
+pub fn socket_handle_to_redirect_file(h: HANDLE) -> RedirectFile {
+    RedirectFile(handle_to_file(h))
+}
+
+/// `write_file_all` twin for a redirect-target [`RedirectFile`].
+pub fn write_redirect_file_all(file: &RedirectFile, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes)
+}
+
 /// Anonymous pipe for background-job output capture (rubash#169); both ends
 /// CLOEXEC — per-child writers go through `duplicate_handle_inheritable`.
 pub fn create_capture_pipe() -> std::io::Result<(HANDLE, HANDLE)> {
@@ -780,20 +915,6 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     };
     buf.truncate(got as usize);
     Ok(buf)
-}
-
-/// Write all bytes to an opened redirect-target `File` through the
-/// raw-handle primitive (rubash#2102). A netopen target's File wraps a
-/// SOCKET handle: std's `File::write_all` reaches WriteFile on Windows,
-/// which rejects a socket with ERROR_INVALID_PARAMETER — every write
-/// failed `Invalid argument`, live peer or dead, and a dead peer never
-/// surfaced its real error. The primitive routes sockets through send
-/// (see windows_impl::is_socket_handle / rubash#1976), so a closed peer
-/// reports its genuine failure (the EPIPE/ECONNRESET family) through
-/// sh_chkwrite. On Unix the primitive is the same write(2) std issues.
-pub fn write_file_all(file: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::unix::io::AsRawFd;
-    write_all(file.as_raw_fd(), bytes)
 }
 
 pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
