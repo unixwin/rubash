@@ -382,7 +382,16 @@ fn issue3284_term_during_exec_wait_dies_promptly() {
         // prints EXIT-TRAP for the same pre-execve delivery), so the old
         // shape measured the scheduler rather than the shell.
         "trap 'echo EXIT-TRAP' EXIT\nexec /usr/bin/sleep 15\necho unreachable\n",
-        Stdio::inherit(),
+        // rubash#3284: stdin MUST be determinate here. The pin asserts a
+        // POST-execve property, and image replacement is declined when
+        // fd 0 is a pipe or closed (exec_image_replacement_applies: fd 0
+        // must be InheritedProcessStdin or a File). `Stdio::inherit()`
+        // hands the child whatever the TEST RUNNER's stdin is — a pipe
+        // under the census — so exec silently took the simulated path,
+        // comm never became "sleep", and the readiness gate correctly
+        // exhausted. /dev/null is a File-shaped fd 0: replacement applies,
+        // which is the shape this pin is about.
+        Stdio::null(),
         Some("sleep"),
     );
     assert_eq!(stdout, "", "term-exec: no EXIT trap after exec: {stdout:?}");
