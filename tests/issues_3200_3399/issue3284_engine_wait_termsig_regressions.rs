@@ -75,14 +75,35 @@ fn run_script_timed_gated(
     let path: PathBuf = dir.join("case.sh");
     fs::write(&path, body).expect("write script");
     let start = Instant::now();
-    let mut child: Child = Command::new(rubash_bin())
+    let mut command = Command::new(rubash_bin());
+    command
         .arg(&path)
         .env("LC_ALL", "C.UTF-8")
         .stdin(stdin)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn rubash");
+        .stderr(Stdio::piped());
+    // rubash#3284: the exec pin needs image replacement to APPLY, and the
+    // shell declines it when any fd above 2 is inherited
+    // (`exec_image_replacement_applies`: all(|(fd, _)| *fd <= 2 || closed)
+    // — a replacement image would silently carry descriptors the shell
+    // cannot vouch for). Test runners keep spare fds open, so the child
+    // inherited them, the shell simulated `exec`, comm stayed `rubash`,
+    // and the pin measured the simulation instead of the replacement.
+    // Close everything above 2 for the gated run so the pin sees the
+    // shape it is named for.
+    #[cfg(unix)]
+    if exec_ready.is_some() {
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            command.pre_exec(|| {
+                for fd in 3..1024 {
+                    libc::close(fd);
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child: Child = command.spawn().expect("spawn rubash");
     // Held open until the child exits (face-2 shape): the write end of
     // a piped stdin. For the inherited-stdin shape this is None.
     let _held_stdin = child.stdin.take();
