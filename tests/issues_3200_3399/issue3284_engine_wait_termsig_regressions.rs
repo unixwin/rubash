@@ -93,10 +93,18 @@ fn run_script_timed_gated(
     // come from HERE, not from a `sleep` in the script: a script-side
     // killer races execve, and a script-side poller livelocks a starved
     // box (measured: 12/12 timeouts at 4 CPUs).
+    //
+    // `elapsed` then measures DELIVERY -> death, not spawn -> death. The
+    // timing assertion's meaning is "the shell died promptly after the
+    // delivery"; folding in the shell's own startup would make it a
+    // measurement of the runner (startup is ~0.36s idle but 4-5s under
+    // load, while delivery -> death stays 2-8ms either way).
+    let mut elapsed_from = start;
     if let Some(expected_comm) = exec_ready {
         wait_for_exec_image(tag, child.id(), &path, expected_comm);
         // Same pid, same process: SIGTERM to the exec'd image. The
         // pin's signal-death assertion then holds by construction.
+        elapsed_from = Instant::now();
         let killed = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status();
@@ -137,7 +145,7 @@ fn run_script_timed_gated(
         }
         std::thread::sleep(Duration::from_millis(5));
     };
-    let elapsed = start.elapsed();
+    let elapsed = elapsed_from.elapsed();
     // The shell has died; its output is already written. Give the
     // reader a short settle to forward the final chunk, then stop
     // collecting — do NOT wait for pipe EOF, which an orphaned
@@ -162,11 +170,14 @@ fn run_script_timed_gated(
 /// the background kill late, while an unfixed wait dies at ~5s.
 const PROMPT_DEATH: Duration = Duration::from_millis(8000);
 
-/// rubash#3284 (exec pin): the number of 10ms polls a pre-exec readiness
-/// gate may spend waiting for the replacement image. 500 = 5s, well
-/// inside the pin's 8s death budget and its 15s child, and generous for
-/// a loaded 4-vCPU runner where the shell must start, parse and execve.
-const EXEC_READY_POLLS: u32 = 500;
+/// rubash#3284 (exec pin): the bound on the pre-exec readiness gate, as
+/// 10ms polls. The gate waits for the shell to reach its `exec` on a
+/// loaded runner, which is a STARTUP measurement, not a delivery one:
+/// measured 4.1-5.0s at 64 spinners on 4 CPUs (idle is ~0.36s), and the
+/// first census this ran on exhausted a 5s cap. 1500 = 15s, the child's
+/// own lifetime, so a shell that cannot exec inside its child's life is
+/// genuinely stuck. This bound does NOT feed the pin's timing assertion.
+const EXEC_READY_POLLS: u32 = 1500;
 const EXEC_READY_STEP: Duration = Duration::from_millis(10);
 
 /// Bounded readiness gate for a `… & …; exec /usr/bin/sleep N` body.
