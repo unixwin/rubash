@@ -54,6 +54,12 @@ jobs:
       - name: Check marker blind-consumer hygiene
         run: python3 scripts/check-marker-literals.py
 
+      # rubash#4207: the workspace split only works if the member graph has
+      # no backward edges. `--self-test` proves the gate itself fails on a
+      # forbidden edge before the real `cargo metadata` run judges this tree.
+      - name: Check workspace dependency direction
+        run: python3 scripts/check-workspace-deps.py --self-test && python3 scripts/check-workspace-deps.py
+
       # bashdb ships one branch per Bash version, and its configure
       # hard-rejects any other Bash (configure.ac: define(OK_BASH_VERS)
       # feeds the version case). The branch must accept the runner's

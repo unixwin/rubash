@@ -1671,7 +1671,7 @@ impl Executor {
                     return Ok(self.dead_member_stage_result(diagnostic, String::new(), 127));
                 }
                 if !is_closed_redirect_target(&target) && redirect_target_fd(&target).is_none() {
-                    if let Ok(mut file) =
+                    if let Ok(file) =
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)
                     {
                         let _ = file.write_all(diagnostic.as_bytes());
@@ -2437,7 +2437,7 @@ impl Executor {
                         // once and delivers the merged bytes. Plain
                         // files take the same session-anchored mapped
                         // append as before (rubash#1964).
-                        let mut file = self
+                        let file = self
                             .open_append_target(&path)
                             .map_err(ExecuteError::IoError)?;
                         file.write_all(&merged)?;
@@ -2723,6 +2723,9 @@ impl Executor {
             return Ok(None);
         };
         if command.pipe.is_none() || command.words.len() != 1 {
+            return Ok(None);
+        }
+        if self.shell_state.aliases.is_empty() {
             return Ok(None);
         }
 

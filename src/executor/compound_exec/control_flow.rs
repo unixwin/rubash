@@ -166,6 +166,354 @@ fn for_body_is_bare_colon(body: &[CommandNode]) -> Option<&CommandNode> {
     Some(command)
 }
 
+/// Which spelling a canonical while-counter condition uses. The spelling
+/// decides which runtime dispatch-shadowing gates admission must apply:
+/// `[[ ]]` and `(( ))` are compound forms, while `[`/`test` are builtins a
+/// function, alias, or `enable -n` can redirect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WhileCounterTestKind {
+    Arithmetic,
+    Conditional,
+    TestBracket,
+    TestBuiltin,
+}
+
+/// The right side of a canonical counter comparison. Decimal literals fold
+/// at parse time; a plain variable is read once during admission and then
+/// proved immutable for the skipped iterations because the body whitelist
+/// contains no write to anything except the counter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CounterBoundOperand {
+    Literal(i64),
+    Variable(String),
+}
+
+/// Canonical while-counter shape after both the syntax and runtime gates:
+/// `while <var test bound>; do <exactly one +1 increment>; done`. The fast
+/// forwarder leaves the counter at the value of its LAST successful test,
+/// then lets the ordinary slow loop execute that final iteration and the
+/// failing test. Intermediate iterations carry no user code, so their only
+/// observable product is the counter value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WhileCounterFastShape {
+    var: String,
+    initial: i64,
+    final_prebody: i64,
+    test_kind: WhileCounterTestKind,
+    uses_colon: bool,
+}
+
+fn counter_numeric_operator(operator: &str) -> Option<bool> {
+    match operator {
+        "-lt" => Some(false),
+        "-le" => Some(true),
+        _ => None,
+    }
+}
+
+fn counter_plain_var_operand(operand: &str, allow_bare: bool) -> Option<String> {
+    let name = if let Some(name) = operand.strip_prefix('$') {
+        // A quoted `"$name"` keeps the lexer's PARAM_NAME_END_MARKER at the
+        // quote boundary. The marker is transport metadata, not name text:
+        // expansion drops it before the test argv is built, and the value it
+        // protects is the same one scalar read this whitelist admits. Only a
+        // single terminal marker is canonical; a marker anywhere else is
+        // doubt and falls through the shell-name rejection below.
+        name.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+            .unwrap_or(name)
+    } else if allow_bare {
+        operand
+    } else {
+        return None;
+    };
+    if is_shell_name(name) && !name.starts_with('$') {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
+/// Parse a counter bound as either canonical decimal text or one plain
+/// variable reference. `allow_bare` is true for arithmetic contexts
+/// (`(( i < n ))`, `[[ $i -lt n ]]`), where a bare name is an arithmetic
+/// variable read, and false for test/[ argv, where only `$n` expands.
+fn counter_bound_operand(raw: &str, allow_bare: bool) -> Option<CounterBoundOperand> {
+    let trimmed = raw.trim();
+    if let Some(value) = crate::executor::arithmetic::arith_counter_canonical_decimal(trimmed) {
+        return Some(CounterBoundOperand::Literal(value));
+    }
+    let name = if let Some(name) = trimmed.strip_prefix('$') {
+        name.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+            .unwrap_or(name)
+    } else if allow_bare {
+        trimmed
+    } else {
+        return None;
+    };
+    if is_shell_name(name) && !name.starts_with('$') {
+        Some(CounterBoundOperand::Variable(name.to_string()))
+    } else {
+        None
+    }
+}
+
+/// Strict arithmetic comparison shape: exactly `name < bound` or
+/// `name <= bound` where the bound is ASCII decimal text or one plain
+/// arithmetic variable. This is a whitelist parser,
+/// not a lexer shortcut: every byte outside shell-name characters, decimal
+/// digits, blanks, `<` and `=` rejects the shape before the split.
+fn counter_parse_arith_compare(expression: &str) -> Option<(String, bool, CounterBoundOperand)> {
+    let trimmed = expression.trim();
+    if trimmed.is_empty()
+        || !trimmed.bytes().all(|byte| {
+            matches!(
+                byte,
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b' ' | b'\t' | b'<' | b'='
+            )
+        })
+        || trimmed.bytes().filter(|byte| *byte == b'<').count() != 1
+    {
+        return None;
+    }
+    let (left_raw, right_with_op) = trimmed.split_once('<')?;
+    let (inclusive, right_raw) = if let Some(right) = right_with_op.strip_prefix('=') {
+        (true, right)
+    } else {
+        (false, right_with_op)
+    };
+    if right_raw.contains(['<', '=']) {
+        return None;
+    }
+    let var = left_raw.trim();
+    if var.is_empty() || !is_shell_name(var) {
+        return None;
+    }
+    let bound = counter_bound_operand(right_raw, true)?;
+    Some((var.to_string(), inclusive, bound))
+}
+
+/// Exactly `name++` (GNU expr.c's old-value post-increment), with optional
+/// blanks around the operator. Everything else stays slow.
+fn counter_parse_postinc(expression: &str, var: &str) -> bool {
+    let Some(base) = expression.trim().strip_suffix("++") else {
+        return false;
+    };
+    base.trim_end() == var
+}
+
+/// Exactly `name+1` inside an arithmetic expansion, with optional blanks.
+/// Signed, octal-looking, chained and expression-valued forms are doubt.
+fn counter_parse_add_one(expression: &str, var: &str) -> bool {
+    let trimmed = expression.trim();
+    if trimmed.matches('+').count() != 1 || trimmed.contains("++") || trimmed.contains("+=") {
+        return false;
+    }
+    let Some((left, right)) = trimmed.split_once('+') else {
+        return false;
+    };
+    left.trim() == var && right.trim() == "1"
+}
+
+/// Channels and wrappers whose per-command handling the fast-forwarded
+/// iterations do not run. This predicate intentionally excludes the
+/// payload alternatives (`arithmetic_command`, `conditional_command`, ...);
+/// each shape-specific admission below allows exactly its own payload and
+/// rejects the others explicitly.
+fn counter_command_channels_empty(command: &CommandNode) -> bool {
+    command.process_substitutions.is_empty()
+        && command.extglob_patterns.is_empty()
+        && command.pathname_patterns.is_empty()
+        && command.redirects.is_empty()
+        && command.redirect_in.is_none()
+        && command.redirect_out.is_none()
+        && command.append.is_none()
+        && command.redirect_err.is_none()
+        && command.redirect_err_append.is_none()
+        && command.heredoc.is_none()
+        && command.heredoc_body.is_none()
+        && command.heredoc_delimiter.is_none()
+        && command.heredoc_redirects.is_empty()
+        && command.here_string.is_none()
+        && command.here_string_carrier.is_none()
+        && command.pipe.is_none()
+        && !command.background
+        && command.and_or.is_none()
+        && !command.inverted
+        && !command.subshell
+        && !command.subshell_end
+        && command.pipeline_command.is_none()
+        && command.and_or_list.is_none()
+        && command.time_command.is_none()
+        && command.background_command.is_none()
+        && command.inverted_command.is_none()
+}
+
+fn counter_compound_payloads_empty(command: &CommandNode) -> bool {
+    command.for_command.is_none()
+        && command.arithmetic_command.is_none()
+        && command.if_command.is_none()
+        && command.loop_command.is_none()
+        && command.conditional_command.is_none()
+        && command.subshell_command.is_none()
+        && command.case_command.is_none()
+        && command.select_command.is_none()
+        && command.function_command.is_none()
+        && command.brace_group.is_none()
+        && command.coproc_command.is_none()
+}
+
+/// Exactly one assignment-only command `name=$((name+1))` (spacing inside
+/// the arithmetic word may vary). The raw-RHS alignment check keeps
+/// synthetic or carrier-bearing nodes on the slow path; quoted forms that
+/// survived lexer quote removal still admit through the expanded value.
+fn counter_assignment_increment(command: &CommandNode, var: &str) -> bool {
+    if !(command.words.is_empty()
+        && command.assignments.len() == 1
+        && (command.assignment_raws.is_empty()
+            || (command.assignment_raws.len() == 1
+                && command.assignment_raws[0] == command.assignments[0].1))
+        && command.compound_assignments.is_empty()
+        && command.array_element_assignments.is_empty()
+        && counter_command_channels_empty(command)
+        && counter_compound_payloads_empty(command))
+    {
+        return false;
+    }
+    let (name, value) = &command.assignments[0];
+    if name != var {
+        return false;
+    }
+    let Some(inner) = value
+        .strip_prefix("$((")
+        .and_then(|rest| rest.strip_suffix("))"))
+    else {
+        return false;
+    };
+    counter_parse_add_one(inner, var)
+}
+
+fn counter_conditional_command_is_pure(command: &CommandNode) -> bool {
+    command.conditional_command.is_some()
+        && command.assignments.is_empty()
+        && command.assignment_raws.is_empty()
+        && command.compound_assignments.is_empty()
+        && command.array_element_assignments.is_empty()
+        && counter_command_channels_empty(command)
+        && command.for_command.is_none()
+        && command.arithmetic_command.is_none()
+        && command.if_command.is_none()
+        && command.loop_command.is_none()
+        && command.subshell_command.is_none()
+        && command.case_command.is_none()
+        && command.select_command.is_none()
+        && command.function_command.is_none()
+        && command.brace_group.is_none()
+        && command.coproc_command.is_none()
+}
+
+/// Parse one canonical counter condition command. `Some` carries the loop
+/// variable, whether the test is inclusive, its canonical bound and the
+/// dispatch spelling; `None` is doubt and the caller keeps the slow loop.
+fn counter_condition_shape(
+    command: &CommandNode,
+) -> Option<(String, bool, CounterBoundOperand, WhileCounterTestKind)> {
+    if let Some(arithmetic) = &command.arithmetic_command {
+        if !crate::executor::command_prepare::arithmetic_command_is_bare(command)
+            || command.conditional_command.is_some()
+        {
+            return None;
+        }
+        let (var, inclusive, bound) = counter_parse_arith_compare(&arithmetic.expression)?;
+        return Some((var, inclusive, bound, WhileCounterTestKind::Arithmetic));
+    }
+    if let Some(conditional) = &command.conditional_command {
+        if !counter_conditional_command_is_pure(command) {
+            return None;
+        }
+        let args: &[String] = if conditional.args.last().map(String::as_str) == Some("]]") {
+            &conditional.args[..conditional.args.len() - 1]
+        } else {
+            &conditional.args
+        };
+        let [left, operator, right] = args else {
+            return None;
+        };
+        let inclusive = counter_numeric_operator(operator)?;
+        let var = counter_plain_var_operand(left, true)?;
+        let bound = counter_bound_operand(right, true)?;
+        return Some((var, inclusive, bound, WhileCounterTestKind::Conditional));
+    }
+
+    let word = command.words.first().map(String::as_str)?;
+    if !matches!(word, "[" | "test")
+        || !crate::executor::command_execute::hot_test_command_is_fast(command)
+        || !counter_compound_payloads_empty(command)
+    {
+        return None;
+    }
+    let (bracket, operands) = if word == "[" {
+        if command.words.last().map(String::as_str) != Some("]") {
+            return None;
+        }
+        (true, &command.words[1..command.words.len() - 1])
+    } else {
+        (false, &command.words[1..])
+    };
+    let [left, operator, right] = operands else {
+        return None;
+    };
+    let inclusive = counter_numeric_operator(operator)?;
+    // Unlike [[ ]]'s arithmetic operands, test/[ argv are strings: a bare
+    // `i` is the letter i and fails integer conversion, so only the `$i`
+    // spelling is canonical here.
+    let var = counter_plain_var_operand(left, false)?;
+    let bound = counter_bound_operand(right, false)?;
+    Some((
+        var,
+        inclusive,
+        bound,
+        if bracket {
+            WhileCounterTestKind::TestBracket
+        } else {
+            WhileCounterTestKind::TestBuiltin
+        },
+    ))
+}
+
+/// Body whitelist: any number of bare `:` commands plus EXACTLY one net
+/// +1 write to the counter, either `((name++))` or `name=$((name+1))`.
+/// The final iteration is executed by the slow loop, so command ordering,
+/// final status, `_` and line stamps need no replication here; intermediate
+/// iterations differ only in the deterministic counter value.
+fn counter_body_shape(body: &[CommandNode], var: &str) -> Option<bool> {
+    let mut increments = 0usize;
+    let mut uses_colon = false;
+    for command in body {
+        if crate::executor::command_prepare::bare_colon_command_is_fast(command)
+            && counter_compound_payloads_empty(command)
+        {
+            uses_colon = true;
+            continue;
+        }
+        if let Some(arithmetic) = &command.arithmetic_command {
+            if !crate::executor::command_prepare::arithmetic_command_is_bare(command)
+                || command.conditional_command.is_some()
+                || !counter_parse_postinc(&arithmetic.expression, var)
+            {
+                return None;
+            }
+            increments += 1;
+            continue;
+        }
+        if counter_assignment_increment(command, var) {
+            increments += 1;
+            continue;
+        }
+        return None;
+    }
+    (increments == 1).then_some(uses_colon)
+}
+
 /// True when the compound statement's own CommandNode carries any redirect,/// heredoc, here-string, or structured process substitution — i.e. when the
 /// clone-and-apply machinery in the `*_with_redirects` wrappers has work to
 /// do. Mirrors every field consulted by materialize_compound_output_
@@ -499,6 +847,117 @@ mod arith_counter_fast_loop_tests {
             assert_eq!(fast_code, slow_code, "exit of {body:?}");
             assert_eq!(fast_state, slow_state, "state of {body:?}");
             assert_eq!(fast_code, 0, "loop must end 0: {body:?}");
+            let final_i = fast_state
+                .iter()
+                .find(|(key, _)| key == "i")
+                .map(|(_, value)| value.as_str());
+            assert_eq!(final_i, Some(expected_i), "final i of {body:?}");
+        }
+    }
+
+    fn parsed_loop(script: &str) -> crate::parser::LoopCommand {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        ast.commands
+            .iter()
+            .find_map(|cmd| cmd.loop_command.as_ref())
+            .map(|loop_command| (**loop_command).clone())
+            .unwrap_or_else(|| panic!("no while loop in {script:?}"))
+    }
+
+    #[test]
+    fn while_counter_shapes_admit_canonical_forms() {
+        for (script, inclusive, bound) in [
+            ("while (( i < 50 )); do ((i++)); done", false, 50),
+            ("while (( i <= 50 )); do ((i++)); done", true, 50),
+            ("while [[ $i -lt 50 ]]; do i=$((i+1)); done", false, 50),
+            ("while [[ i -le 50 ]]; do i=$((i + 1)); done", true, 50),
+            ("while [ $i -lt 50 ]; do :; i=$((i+1)); done", false, 50),
+            ("while [ \"$i\" -lt 50 ]; do :; i=$((i+1)); done", false, 50),
+            ("while [ $i -le 50 ]; do :; i=$((i+1)); done", true, 50),
+            ("while test $i -lt 50; do i=$((i+1)); done", false, 50),
+            ("while (( i < n )); do ((i++)); done", false, 50),
+            ("while [[ $i -lt $n ]]; do i=$((i+1)); done", false, 50),
+            ("while [[ i -le n ]]; do i=$((i+1)); done", true, 50),
+            ("while [ $i -lt $n ]; do :; i=$((i+1)); done", false, 50),
+        ] {
+            let loop_command = parsed_loop(script);
+            let mut executor = Executor::new();
+            executor.set_env("i", "0");
+            executor.set_env("n", "50");
+            let shape = executor
+                .while_counter_fast_shape(&loop_command, &loop_command.body)
+                .unwrap_or_else(|| panic!("canonical while shape rejected: {script:?}"));
+            assert_eq!(shape.var, "i");
+            assert_eq!(shape.initial, 0);
+            assert_eq!(
+                shape.final_prebody,
+                bound - i64::from(!inclusive),
+                "{script:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn while_counter_shapes_reject_doubt() {
+        for script in [
+            // Other operators, non-canonical constants and updates.
+            "while (( i < 050 )); do ((i++)); done",
+            "while (( i != 50 )); do ((i++)); done",
+            "while (( i < n )); do ((i++)); done",
+            "until (( i < 50 )); do ((i++)); done",
+            "while (( i < 50 )); do ((i+=1)); done",
+            "while (( i < 50 )); do ((j++)); done",
+            // Anything beyond bare `:` plus exactly one counter increment.
+            "while [ $i -lt 50 ]; do i=$((i+1)); i=$((i+1)); done",
+            "while [ $i -lt 50 ]; do echo x; i=$((i+1)); done",
+            "while [ $i -lt 50 ]; do break; i=$((i+1)); done",
+            "while [ $i -lt 50 ]; do : x; i=$((i+1)); done",
+            "while [ $i -lt 50 ]; do :; done",
+            // Redirections/wrappers keep the full command machinery live.
+            "while [ $i -lt 50 ] 2>/dev/null; do i=$((i+1)); done",
+            "while [ $i -lt 50 ]; do i=$((i+1)) >/dev/null; done",
+            "while ! [ $i -lt 50 ]; do i=$((i+1)); done",
+        ] {
+            let loop_command = parsed_loop(script);
+            let mut executor = Executor::new();
+            executor.set_env("i", "0");
+            assert!(
+                executor
+                    .while_counter_fast_shape(&loop_command, &loop_command.body)
+                    .is_none(),
+                "admitted doubt {script:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn while_fast_and_slow_loops_agree() {
+        for (body, expected_i) in [
+            ("i=0; while (( i < 50 )); do ((i++)); done", "50"),
+            ("i=1; while (( i <= 50 )); do ((i++)); done", "51"),
+            ("i=0; while [[ $i -lt 50 ]]; do i=$((i+1)); done", "50"),
+            ("i=0; while [[ $i -le 50 ]]; do :; i=$((i+1)); done", "51"),
+            ("i=0; while [ $i -lt 50 ]; do :; i=$((i+1)); done", "50"),
+            ("i=0; while [ \"$i\" -lt 50 ]; do :; i=$((i+1)); done", "50"),
+            ("i=1; while [ $i -le 50 ]; do :; i=$((i+1)); done", "51"),
+            ("i=0; while test $i -lt 50; do i=$((i+1)); done", "50"),
+            ("i=0; n=50; while (( i < n )); do ((i++)); done", "50"),
+            (
+                "i=0; n=50; while [[ $i -lt $n ]]; do i=$((i+1)); done",
+                "50",
+            ),
+            (
+                "i=0; n=50; while [ $i -lt $n ]; do :; i=$((i+1)); done",
+                "50",
+            ),
+        ] {
+            let fast_script = format!(": PIVOT; {body}");
+            let (fast_code, fast_state) = run_and_snapshot(&fast_script);
+            let slow_script = format!("trap 'true' WINCH; : PIVOT; {body}");
+            let (slow_code, slow_state) = run_and_snapshot(&slow_script);
+            assert_eq!(fast_code, slow_code, "exit of {body:?}");
+            assert_eq!(fast_state, slow_state, "state of {body:?}");
             let final_i = fast_state
                 .iter()
                 .find(|(key, _)| key == "i")
@@ -956,6 +1415,9 @@ impl Executor {
         let Some(command) = commands.get(index) else {
             return Ok(None);
         };
+        if command.words.first().map(String::as_str) != Some("time") {
+            return Ok(None);
+        }
         // rubash#1355: an assignment prefix makes `time` a plain command
         // name (GNU parse.y), never the timing keyword.
         if !command.assignments.is_empty()
@@ -1396,6 +1858,244 @@ impl Executor {
         Ok(())
     }
 
+    /// Whether a builtin spelling the fast-forwarded shape uses is still
+    /// the builtin. Function and alias shadows are user code (the skipped
+    /// iterations would have run it), and a disabled builtin dispatches
+    /// externally; all three are doubt. Alias expansion timing differs
+    /// between GNU's reader and this port, so the alias check is applied
+    /// unconditionally — conservative, never semantic.
+    fn counter_builtin_dispatch_clear(&self, name: &str) -> bool {
+        !self.shell_state.functions.contains_key(name)
+            && !self.shell_state.aliases.contains_key(name)
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, name)
+    }
+
+    /// Syntax-plus-state admission for the while-counter fast forwarder.
+    /// The syntax half admits only canonical `<`/`-lt` (exclusive) or
+    /// `<=`/`-le` (inclusive) tests over one plain variable and a decimal
+    /// or immutable plain-variable bound, plus a body with exactly one net
+    /// +1 write and otherwise only
+    /// bare `:`. The state half proves every skipped per-iteration probe
+    /// unobservable: no trace/debug/trap/jobs/errexit, no shadowed builtin,
+    /// no outstanding arithmetic write or locale event, and a canonical
+    /// decimal binding with no attribute that can retarget, transform or
+    /// reject the write. GNU execute_while_or_until (execute_cmd.c:3801)
+    /// reuses the parsed condition/body nodes; skipping only deterministic
+    /// iterations preserves that evaluation order's one externally visible
+    /// product, then the ordinary loop resumes for the final iteration.
+    fn while_counter_fast_shape(
+        &self,
+        loop_command: &LoopCommand,
+        body: &[CommandNode],
+    ) -> Option<WhileCounterFastShape> {
+        if loop_command.until {
+            return None;
+        }
+        let [condition_command] = loop_command.condition.as_slice() else {
+            return None;
+        };
+        let (var, inclusive, bound_operand, test_kind) =
+            counter_condition_shape(condition_command)?;
+        let uses_colon = counter_body_shape(body, &var)?;
+
+        let bound = match &bound_operand {
+            CounterBoundOperand::Literal(bound) => *bound,
+            CounterBoundOperand::Variable(bound_var) => {
+                // A variable bound is constant-folded once, not per iteration.
+                // This is sound only because the body whitelist writes nothing
+                // except the distinct counter, and the runtime gates exclude
+                // traps/jobs/functions that could mutate it as a side effect.
+                if bound_var == &var
+                    || crate::executor::arithmetic::arith_counter_var_doubtful(
+                        &self.shell_state.env_vars,
+                        bound_var,
+                    )
+                {
+                    return None;
+                }
+                let bound_attrs = self.shell_state.env_vars.attr_of(bound_var);
+                if bound_attrs.readonly
+                    || bound_attrs.integer
+                    || bound_attrs.uppercase
+                    || bound_attrs.lowercase
+                    || bound_attrs.nameref
+                    || bound_attrs.array
+                    || bound_attrs.assoc
+                    || bound_attrs.trace
+                    || bound_attrs.declared_unset
+                {
+                    return None;
+                }
+                let bound_text = self.shell_state.env_vars.get(bound_var)?;
+                if let Some(variable) = self.shell_state.variables.get(bound_var) {
+                    if variable.readonly
+                        || variable.integer
+                        || variable.nameref.is_some()
+                        || variable.uppercase
+                        || variable.lowercase
+                        || variable.exported != bound_attrs.exported
+                    {
+                        return None;
+                    }
+                    if !matches!(&variable.value, crate::shell::ShellValue::Scalar(value) if value == bound_text)
+                    {
+                        return None;
+                    }
+                }
+                crate::executor::arithmetic::arith_counter_canonical_decimal(bound_text)?
+            }
+        };
+
+        if crate::executor::arithmetic::arith_counter_var_doubtful(&self.shell_state.env_vars, &var)
+            || var == "LANG"
+            || var.starts_with("LC_")
+        {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(&var);
+        if attrs.readonly
+            || attrs.integer
+            || attrs.uppercase
+            || attrs.lowercase
+            || attrs.nameref
+            || attrs.array
+            || attrs.assoc
+            || attrs.trace
+            || attrs.declared_unset
+        {
+            return None;
+        }
+        let initial_text = self.shell_state.env_vars.get(&var)?;
+        let initial = crate::executor::arithmetic::arith_counter_canonical_decimal(initial_text)?;
+        if let Some(variable) = self.shell_state.variables.get(&var) {
+            if variable.readonly
+                || variable.integer
+                || variable.nameref.is_some()
+                || variable.uppercase
+                || variable.lowercase
+                || variable.exported != attrs.exported
+            {
+                return None;
+            }
+            if !matches!(&variable.value, crate::shell::ShellValue::Scalar(value) if value == initial_text)
+            {
+                return None;
+            }
+        }
+        if !crate::executor::arithmetic::arith_write_log_is_empty()
+            || !crate::executor::arithmetic::arith_locale_bind_log_is_empty()
+        {
+            return None;
+        }
+        if self.arith_counter_trap_installed() || self.debugger_session_here() {
+            return None;
+        }
+        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "verbose")
+            || crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug")
+            || crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "functrace")
+            || self.errexit_enabled()
+        {
+            return None;
+        }
+        match test_kind {
+            WhileCounterTestKind::TestBracket => {
+                if !self.counter_builtin_dispatch_clear("[") {
+                    return None;
+                }
+            }
+            WhileCounterTestKind::TestBuiltin => {
+                if !self.counter_builtin_dispatch_clear("test") {
+                    return None;
+                }
+            }
+            WhileCounterTestKind::Arithmetic | WhileCounterTestKind::Conditional => {}
+        }
+        if uses_colon && !self.counter_builtin_dispatch_clear(":") {
+            return None;
+        }
+        if !self.shell_state.job_table.jobs.is_empty() || !self.background_children.is_empty() {
+            return None;
+        }
+
+        // The value of the LAST successful test: bound-1 for `<`/`-lt`,
+        // bound itself for `<=`/`-le`. When the initial value already
+        // exceeds it the loop is zero-trip; no work is fast-forwarded and
+        // the ordinary loop keeps the exact single failing-test cost.
+        let final_prebody = if inclusive {
+            bound
+        } else {
+            bound.checked_sub(1)?
+        };
+        if final_prebody < initial {
+            return None;
+        }
+        Some(WhileCounterFastShape {
+            var,
+            initial,
+            final_prebody,
+            test_kind,
+            uses_colon,
+        })
+    }
+
+    /// Fast-forward the admitted counter to its final successful test and
+    /// return true when the ordinary loop must still run (it always must:
+    /// that loop executes the final body and failing test, preserving the
+    /// exact end-state). Only one write is needed because admission proves
+    /// no intermediate reader exists. The write pipeline is the same one
+    /// the arithmetic PostInc cache uses (mirror insert, write record,
+    /// process-env mirror, PATH hash invalidation and typed-cell sync), so
+    /// the final slow iteration starts from byte-identical variable state.
+    fn fast_forward_while_counter(&mut self, shape: &WhileCounterFastShape) {
+        if shape.initial == shape.final_prebody {
+            return;
+        }
+        let new_value = shape.final_prebody.to_string();
+        let old_value = Some(shape.initial.to_string());
+        self.shell_state
+            .env_vars
+            .insert(shape.var.clone(), new_value.clone());
+        crate::executor::arithmetic::record_arith_write(&shape.var, old_value);
+        crate::executor::arithmetic::record_arith_locale_bind(
+            &shape.var,
+            &new_value,
+            self.shell_state
+                .env_vars
+                .get("LC_ALL")
+                .map(String::as_str)
+                .unwrap_or(""),
+            self.shell_state.env_vars.attr_of("LC_ALL").array,
+            self.shell_state.env_vars.attr_of("LC_ALL").assoc,
+        );
+        crate::executor::sync_shell_assignment_session_env(
+            &self.shell_state.env_vars,
+            &shape.var,
+            &new_value,
+        );
+        if shape.var == "PATH" {
+            crate::builtins::hash::flush_command_hash_table(&mut self.shell_state.env_vars);
+        }
+        crate::executor::arithmetic::sync_arith_writes(self);
+    }
+
+    /// Try the while-counter fast forward. False means doubt (or a
+    /// zero-trip loop) and the slow loop runs unchanged from its original
+    /// state; true means the counter now holds the last successful-test
+    /// value, so the same slow loop naturally performs exactly one final
+    /// iteration before its failing test.
+    fn try_fast_forward_while_counter(
+        &mut self,
+        loop_command: &LoopCommand,
+        body: &[CommandNode],
+    ) -> bool {
+        let Some(shape) = self.while_counter_fast_shape(loop_command, body) else {
+            return false;
+        };
+        self.fast_forward_while_counter(&shape);
+        true
+    }
+
     /// Admission probe for the canonical-counter fast loop: `Some` admits,
     /// `None` is doubt and the caller runs the slow loop unchanged.
     /// Whitelist only (rubash#117): the counter shapes
@@ -1782,6 +2482,14 @@ impl Executor {
             crate::builtins::source::normalize_inline_compound_commands(loop_command.body.clone())
         });
         let body: &[CommandNode] = body_owned.as_deref().unwrap_or(&loop_command.body);
+
+        // Canonical-counter fast forward (rubash#3232): for a provably
+        // deterministic `while` counter loop, advance the counter directly
+        // to its final successful test. The ordinary loop below then runs
+        // that final body and the failing test unchanged, preserving the
+        // exact visible end-state while skipping only iterations no user
+        // code could observe. Doubt leaves the state untouched.
+        self.try_fast_forward_while_counter(loop_command, body);
 
         loop {
             // GNU execute_cmd.c:3801 (execute_while_or_until) increments

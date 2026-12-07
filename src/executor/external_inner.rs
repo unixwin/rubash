@@ -2355,6 +2355,10 @@ impl Executor {
             // note left a dead coproc's <name>/<name>_PID bound across
             // a real spawned command on Windows (rubash#3948).
             self.note_foreground_wait();
+            // rubash#3467: this wait is the foreground job's — the one
+            // a console ^Z addresses (jobs.c:2400 give_terminal_to);
+            // see foreground_stop_window for when the channel is live.
+            let stop_window = self.foreground_stop_window();
             const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
             loop {
                 if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
@@ -2372,17 +2376,6 @@ impl Executor {
                     return Ok(status);
                 }
                 if let Err(error) = self.observe_signals_while_blocked() {
-                    // rubash#3467: an untrapped TSTP (128+20) stops the
-                    // foreground job instead of ending it — the Windows
-                    // Stopped arm. Any other untrapped delivery keeps
-                    // the pre-existing kill-the-child unwind below.
-                    if let ExecuteError::ExitCode(code) = error {
-                        if code == 128 + crate::signals::SIGTSTP_NUMBER {
-                            if let Some(stopped) = self.windows_stop_fg_child(child, command) {
-                                return Ok(stopped);
-                            }
-                        }
-                    }
                     // Untrapped SIGINT (console CTRL_C via note_console_ctrl_c,
                     // or a mailbox delivery) aborts the wait. Reap the child so
                     // it does not linger when the console event did not kill it.
@@ -2390,6 +2383,20 @@ impl Executor {
                     let _ = child.wait();
                     super::read_helpers::note_reaped_child_cpu(child);
                     return Err(error);
+                }
+                // rubash#3467: the console ^Z reached this job — the
+                // stop waitchld's WUNTRACED report delivers
+                // (jobs.c:4077). A stop that could not land (the child
+                // finished in the race, or the suspend failed) leaves
+                // the wait running: the ^Z is lost like a stop the
+                // terminal never delivered, and the next slice reaps.
+                if stop_window
+                    .as_ref()
+                    .is_some_and(|window| window.take_request())
+                {
+                    if let Some(status) = self.windows_stop_fg_child(child, command) {
+                        return Ok(status);
+                    }
                 }
             }
         }
@@ -2491,64 +2498,54 @@ impl Executor {
         }
     }
 
-    /// rubash#3467 (Windows only): stop a foreground external child
-    /// whose wait just observed an untrapped TSTP — the non-unix twin
-    /// of the unix wait's WUNTRACED stop report. Suspends the child
-    /// (kill.rs Windows `signal_process` STOP path), drops the
-    /// death/discard records `observe_signals_while_blocked` attached
-    /// to the delivery (a stop is neither a death nor a list discard:
-    /// GNU continues the list after the stop, jobs.c:3243 — verified
-    /// against bash 5.2 in a pty: `sleep 5; echo CONTINUED` + ^Z
-    /// prints the stop notice and still runs CONTINUED), parks a
-    /// duplicated handle in `background_children` (the caller's `Child`
-    /// is dropped when the wait returns), and applies the shared stop
-    /// bookkeeping. Returns the stopped status (128+20) on success.
-    /// Returns `None` when the stop could not materialize — the child
-    /// already finished (its natural status is returned instead) or
-    /// the suspend/duplicate failed — and the caller falls back to the
-    /// pre-existing kill-the-child unwind.
+    /// rubash#3467 (Windows only): stop the foreground external child
+    /// the console ^Z addressed — the non-unix twin of the unix wait's
+    /// WUNTRACED stop report. Suspends the child (the kill builtin's
+    /// Windows `signal_process` STOP path), parks a duplicated handle
+    /// in `background_children` (the caller's `Child` is dropped when
+    /// the wait returns), and applies the shared stop bookkeeping. A
+    /// stop is neither a death nor a list discard: GNU continues the
+    /// list after it (jobs.c:3243 — verified against bash 5.2 in a
+    /// pty: `sleep 5; echo CONTINUED` + ^Z prints the stop notice and
+    /// still runs CONTINUED), so the stopped status is a plain 128+20
+    /// (jobs.c:3220-3221). Returns that status on success, the child's
+    /// natural status when it finished before the suspend could land,
+    /// and `None` when the stop could not materialize at all (the
+    /// handle could not be duplicated, or the suspend failed on a live
+    /// child) — the caller then keeps waiting, the child untouched.
     #[cfg(not(unix))]
     fn windows_stop_fg_child(
         &mut self,
         child: &mut std::process::Child,
         command: &str,
     ) -> Option<std::process::ExitStatus> {
-        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle};
         use std::os::windows::process::ExitStatusExt;
         let stop = crate::signals::SIGTSTP_NUMBER;
         let pid = child.id();
-        if crate::signals::send_signal(pid, stop).is_err() {
-            // The child may have finished in the race between the
-            // last slice poll and the suspend: a finished child
-            // reports its natural status, not a stop.
-            if let Ok(Some(status)) = child.try_wait() {
-                return Some(status);
-            }
-            return None;
-        }
-        // observe() classified the delivery as a death + (interactive)
-        // discard before returning it; a stop is neither — drop both
-        // records so no death notice prints and the list continues.
-        let _ = crate::signals::take_adjudicated_signal_death();
-        self.take_signal_discard_pending();
-        // Duplicate the handle before the caller drops `child`: the
-        // duplicate keeps the suspended process waitable for fg/bg/wait.
-        let parked = crate::fd::duplicate_handle(child.as_raw_handle() as crate::fd::HANDLE)
-            .ok()
-            .map(|raw| {
-                use std::os::windows::io::FromRawHandle;
-                let owned = unsafe {
-                    std::os::windows::io::OwnedHandle::from_raw_handle(
-                        raw as std::os::windows::io::RawHandle,
-                    )
-                };
-                crate::fd::SpawnedChild::from_owned_handle(owned, pid)
-            });
-        let Some(parked) = parked else {
-            return None;
+        // Duplicate the handle BEFORE suspending: the duplicate keeps
+        // the suspended process waitable for fg/bg/wait after the
+        // caller drops `child`, and failing to get one must leave the
+        // child running — a suspended child nobody can resume would
+        // wedge this very wait.
+        let raw = crate::fd::duplicate_handle(child.as_raw_handle() as crate::fd::HANDLE).ok()?;
+        let owned = unsafe {
+            std::os::windows::io::OwnedHandle::from_raw_handle(
+                raw as std::os::windows::io::RawHandle,
+            )
         };
+        if crate::signals::send_signal(pid, stop).is_err() {
+            // No thread changed state (the Windows STOP path fails
+            // only then): the child most likely finished in the race
+            // between the last slice poll and the suspend, and a
+            // finished child reports its natural status, not a stop.
+            // Otherwise it keeps running. `owned` closes the duplicate
+            // either way.
+            return child.try_wait().ok().flatten();
+        }
         self.windows_mark_fg_stopped(pid, command, stop);
-        self.background_children.insert(pid, parked);
+        self.background_children
+            .insert(pid, crate::fd::SpawnedChild::from_owned_handle(owned, pid));
         Some(std::process::ExitStatus::from_raw((128 + stop) as u32))
     }
 
@@ -4373,16 +4370,7 @@ impl Executor {
                         redirect.append,
                         redirect.clobber,
                     ) {
-                        #[cfg(windows)]
-                        let raw = {
-                            use std::os::windows::io::AsRawHandle;
-                            file.as_raw_handle() as crate::fd::HANDLE
-                        };
-                        #[cfg(unix)]
-                        let raw = {
-                            use std::os::unix::io::AsRawFd;
-                            file.as_raw_fd()
-                        };
+                        let raw = file.as_raw();
                         self.stamp_child_fd_handle(
                             &mut process,
                             &mut command_fd_pins,
@@ -4396,7 +4384,7 @@ impl Executor {
                         if let Ok(clone) = file.try_clone() {
                             walk_opened.insert(
                                 fd,
-                                crate::executor::fd_table::FileFd::from_file(clone, path),
+                                crate::executor::fd_table::FileFd::from_redirect_file(clone, path),
                             );
                         }
                     }
@@ -4563,7 +4551,7 @@ impl Executor {
             // classified readwrite open (the same ladder the builtin
             // faces probe `<>` with).
             let readwrite = redirect.kind == crate::parser::RedirectKind::ReadWrite;
-            let mut opened_file: Option<std::fs::File> = None;
+            let mut opened_file: Option<crate::fd::RedirectFile> = None;
             let raw = if let Some(file) = &stashed {
                 file.handle
             } else {
@@ -4572,6 +4560,7 @@ impl Executor {
                         open_redirect_append(&self.session_path(
                             self.redirect_target_filesystem_path_for(redirect, &target),
                         ))
+                        .map(crate::fd::RedirectFile::from)
                     } else {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)
                             .map_err(|error| crate::posix_errors::path_error(&target, error))
@@ -4584,16 +4573,7 @@ impl Executor {
                 let Ok(file) = opened else {
                     continue;
                 };
-                #[cfg(windows)]
-                let raw = {
-                    use std::os::windows::io::AsRawHandle;
-                    file.as_raw_handle() as crate::fd::HANDLE
-                };
-                #[cfg(unix)]
-                let raw = {
-                    use std::os::unix::io::AsRawFd;
-                    file.as_raw_fd()
-                };
+                let raw = file.as_raw();
                 opened_file = Some(file);
                 raw
             };
@@ -4633,7 +4613,10 @@ impl Executor {
             let walk_file = match (&stashed, &opened_file) {
                 (Some(file), _) => Some(file.clone()),
                 (None, Some(file)) => file.try_clone().ok().map(|clone| {
-                    crate::executor::fd_table::FileFd::from_file(clone, target.clone().into())
+                    crate::executor::fd_table::FileFd::from_redirect_file(
+                        clone,
+                        target.clone().into(),
+                    )
                 }),
                 (None, None) => None,
             };
@@ -4926,16 +4909,7 @@ impl Executor {
         let Ok(file) = self.open_input_redirect(&carrier) else {
             return;
         };
-        #[cfg(windows)]
-        let raw = {
-            use std::os::windows::io::AsRawHandle;
-            file.as_raw_handle() as crate::fd::HANDLE
-        };
-        #[cfg(unix)]
-        let raw = {
-            use std::os::unix::io::AsRawFd;
-            file.as_raw_fd()
-        };
+        let raw = file.as_raw();
         self.stamp_child_fd_handle(
             process,
             command_fd_pins,
@@ -5425,7 +5399,6 @@ impl Executor {
     ) -> std::io::Result<u32> {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::io::AsRawFd;
 
         // ---- Parent-side preparation (may allocate; runs BEFORE fork) ----
         let mut argv_c: Vec<CString> = Vec::with_capacity(argv.len());
@@ -5481,7 +5454,7 @@ impl Executor {
                     stdio_null[index] = true;
                 }
                 super::compound_exec::BackgroundStdio::File(file) => {
-                    let dup = unsafe { libc::dup(file.as_raw_fd()) };
+                    let dup = unsafe { libc::dup(file.as_raw()) };
                     if dup < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
