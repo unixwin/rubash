@@ -3748,8 +3748,7 @@ impl Executor {
     /// fixture's line). Falls back to the script name when the
     /// composed view has no usable frame (the -c face).
     fn current_error_file_name(&self) -> Option<String> {
-        self.dynamic_stack_array_values("BASH_SOURCE")
-            .and_then(|view| view.into_iter().next())
+        self.bash_source_first_value()
             .filter(|name| !name.is_empty())
             .or_else(|| {
                 self.shell_state
