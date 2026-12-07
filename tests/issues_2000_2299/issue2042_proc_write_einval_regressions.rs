@@ -74,7 +74,10 @@ fn issue2042_bound_fd_write_fails_einval_read_serves_snapshot() {
     if host_proc_open_denies_write() {
         assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
-        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
+        assert!(
+            stdout.contains("wrc=1"),
+            "stdout: {stdout} stderr: {stderr}"
+        );
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
@@ -93,7 +96,10 @@ fn issue2042_exec_output_bind_fails_einval_no_phantom_file() {
     if host_proc_open_denies_write() {
         assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
-        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
+        assert!(
+            stdout.contains("wrc=1"),
+            "stdout: {stdout} stderr: {stderr}"
+        );
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
@@ -112,7 +118,10 @@ fn issue2042_dup_of_the_binding_keeps_the_class() {
     if host_proc_open_denies_write() {
         assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
-        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
+        assert!(
+            stdout.contains("wrc=1"),
+            "stdout: {stdout} stderr: {stderr}"
+        );
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
