@@ -2516,13 +2516,22 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                 }
             }
             '\\' => {
+                if pending_name {
+                    out.push(PARAM_NAME_END_MARKER);
+                }
                 pending_name = false;
                 let Some(escaped) = chars.next() else {
                     out.push(ch);
                     continue;
                 };
-                if escaped == '\'' {
+                if escaped == '$' {
+                    out.push(DATA_DOLLAR);
+                } else if escaped == '\'' {
                     out.push(crate::executor::markers::DATA_SQUOTE);
+                } else if escaped == '"' {
+                    out.push(crate::executor::markers::DATA_DQUOTE);
+                } else if escaped == '\\' {
+                    out.push(crate::executor::markers::DATA_BACKSLASH);
                 } else if escaped == '`' {
                     out.push(crate::executor::markers::DATA_BACKTICK);
                 } else {
