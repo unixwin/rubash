@@ -5,6 +5,23 @@ use crate::executor::command_substitution_values::{
 };
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
+/// The name of a whole word that is exactly one unbraced `$name`
+/// (after the same quote/storage-prefix normalization
+/// `unbraced_nameref_at_word_values` applies), or None for every other
+/// shape. Pure text: no store consultation.
+fn whole_word_unbraced_parameter_name(word: &str) -> Option<&str> {
+    let core = word
+        .strip_prefix('"')
+        .and_then(|word| word.strip_suffix('"'))
+        .unwrap_or(word);
+    let core = core.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(core);
+    let name = core.strip_prefix('$')?;
+    if name.starts_with('{') || !is_shell_name(name) {
+        return None;
+    }
+    Some(name)
+}
+
 fn materialize_expanded_command_word(word: &str) -> String {
     // rubash#237 perf: when no carrier-family byte is present, every marker
     // replace below (CTLESC, carriers, protected/data backslash, ANSI-C
@@ -2897,10 +2914,29 @@ impl Executor {
         // operand joins instead (PF_ASSIGNRHS). Checked BEFORE the
         // simple-substitution fragment fast path, which would otherwise
         // splice the joined cell into one word.
-        if !assignment_builtin_receives_assignment_word(cmd, index, word) {
-            if let Some(values) = self.unbraced_nameref_at_word_values(word) {
-                return values;
-            }
+        // rubash#4324 C1: a whole word that is exactly one unbraced
+        // `$name` resolves its nameref chain ONCE here; both
+        // unbraced-nameref admission points below derive their verdict
+        // from this resolution, and the positional-at segmenter gate
+        // reuses it too. Every arm between the two admission points
+        // either returns or declines without committing state
+        // (declined probes truncate their arithmetic events,
+        // rubash#3296), so a second resolution could only repeat the
+        // verdict. (The declaration-builtin gate keeps the word-list
+        // claim off assignment operands; the resolution itself is a
+        // pure read either way.)
+        let word_nameref_target = whole_word_unbraced_parameter_name(word)
+            .and_then(|name| self.nameref_target_name(name));
+        let unbraced_nameref_at_values =
+            if assignment_builtin_receives_assignment_word(cmd, index, word) {
+                None
+            } else {
+                word_nameref_target
+                    .as_deref()
+                    .and_then(|target| self.unbraced_nameref_at_values_for_target(target))
+            };
+        if let Some(values) = &unbraced_nameref_at_values {
+            return values.clone();
         }
         if let Some(raw) = raw {
             // Whitelist admission (rubash#117 discipline): the fragment
@@ -3081,11 +3117,30 @@ impl Executor {
             // quoted_dollar_at (the `*' arm requires quoted == 0), and a
             // declaration-builtin assignment operand joins instead
             // (PF_ASSIGNRHS, the declare_assignment_word gate above).
-            if let Some(values) = self.unbraced_nameref_at_word_values(word) {
-                return values;
+            if let Some(values) = &unbraced_nameref_at_values {
+                return values.clone();
             }
         }
         if let Some(values) = if declare_assignment_word {
+            None
+        } else if whole_word_unbraced_parameter_name(word).is_some()
+            && !word_nameref_target.as_deref().is_some_and(|target| {
+                target
+                    .strip_suffix("[@]")
+                    .or_else(|| target.strip_suffix("[*]"))
+                    .is_some_and(is_shell_name)
+            })
+        {
+            // rubash#4324 C1: for a whole word that is exactly one
+            // unbraced `$name`, the positional-at segmenter's only
+            // possible claim is its nameref-array arm, keyed on the
+            // chained resolution already computed above — an `[@]`
+            // target claimed there and returned, and a `[*]` target
+            // (the one shape left to the segmenter) is excluded here.
+            // Its remaining arms all require quotes, braces, or a
+            // literal `@`/`*` token, and its cooked-word fallback
+            // claims braced bodies only, so for this word shape the
+            // call provably returns None.
             None
         } else {
             self.quoted_positional_at_word_values_with_raw(word, raw, cmd.word_kinds.get(index))
