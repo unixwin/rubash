@@ -48,7 +48,10 @@ fn expected_write_error() -> String {
         .output()
         .expect("spawn /bin/echo");
     let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    assert!(!err.is_empty(), "direct /bin/echo >/dev/full wrote no stderr");
+    assert!(
+        !err.is_empty(),
+        "direct /bin/echo >/dev/full wrote no stderr"
+    );
     err
 }
 
