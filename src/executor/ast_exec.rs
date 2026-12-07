@@ -1589,6 +1589,27 @@ impl Executor {
                             &commands[index..=close_index],
                         )
                     });
+                // execute_cmd.c:1799-1806: a single-simple-command body
+                // runs in this subshell process under CMD_NO_FORK; a
+                // multi-command body forks its members, whose notices
+                // name their own text. Reverted by the boundary restore.
+                let body_no_fork = match command.subshell_command.as_deref() {
+                    Some(subshell) => {
+                        crate::executor::command_text::subshell_body_runs_in_parens_process(
+                            &subshell.body,
+                        )
+                    }
+                    None => {
+                        let close_index = (index..commands.len())
+                            .find(|candidate| commands[*candidate].subshell_end)
+                            .unwrap_or(index);
+                        close_index == index
+                            && crate::executor::command_text::subshell_body_runs_in_parens_process(
+                                &commands[index..=close_index],
+                            )
+                    }
+                };
+                self.shell_state.subshell_body_no_fork.set(body_no_fork);
                 // rubash#1115: the forked child reseeds RANDOM
                 // (variables.c:1418-1423 get_random_number); the saved
                 // parent state above keeps the parent's sequence intact.
