@@ -25,13 +25,19 @@ pub(in crate::executor) fn is_shell_keyword(word: &str) -> bool {
     )
 }
 
-/// Names rubash treats as real shell builtins. Kept sorted; see
-/// `docs/builtins.md` for the authoritative inventory (the doc-sync test
-/// below fails when this table and the doc drift apart).
+/// The canonical, sorted list of shell builtin command names. Host completion
+/// (and the `compgen -b` action) read builtins from here instead of
+/// hardcoding their own copy, so the lists never drift when builtins change.
 ///
-/// Not listed here on purpose: the fast-path names `sleep`, `dirname`,
-/// `basename` and the hidden identity/console tools `uname`, `arch`,
-/// `stty` — they are not builtins, so the builtin-table faces
+/// Stage-2 ④ Phase 0: the member set is derived from the declaration
+/// table (`BUILTIN_TABLE`, `builtin_table.rs`), which is the single
+/// builtin-name list in the tree. `docs/builtins.md` carries the
+/// human-readable inventory and the doc-sync tests below fail when it
+/// and the table drift apart.
+///
+/// Not present in the table on purpose: the fast-path names `sleep`,
+/// `dirname`, `basename` and the hidden identity/console tools `uname`,
+/// `arch`, `stty` — they are not builtins, so the builtin-table faces
 /// (compgen -b, enable) exclude them exactly as GNU's table excludes
 /// them; since #2036 S2 the describe faces (type / command -v)
 /// disclose their in-process claims explicitly instead of reporting
@@ -39,94 +45,15 @@ pub(in crate::executor) fn is_shell_keyword(word: &str) -> bool {
 /// GNU has no `env` builtin, so it is an emulated external command
 /// (docs/builtins.md §3), not a builtin — its in-process
 /// implementation answers the simple-command face only.
-#[cfg(test)]
-const BUILTIN_NAMES: &[&str] = &[
-    ".",
-    ":",
-    "[",
-    "alias",
-    "bg",
-    "bind",
-    "break",
-    "builtin",
-    "caller",
-    "cd",
-    "command",
-    "compgen",
-    "complete",
-    "compopt",
-    "continue",
-    "declare",
-    "dirs",
-    "disown",
-    "echo",
-    "enable",
-    "eval",
-    "exec",
-    "exit",
-    "export",
-    "false",
-    "fc",
-    "fg",
-    "getopts",
-    "hash",
-    "help",
-    "history",
-    "jobs",
-    "kill",
-    "let",
-    "local",
-    "logout",
-    "mapfile",
-    "popd",
-    "printf",
-    "pushd",
-    "pwd",
-    "read",
-    "readarray",
-    "readonly",
-    "return",
-    "set",
-    "shift",
-    "shopt",
-    "source",
-    "suspend",
-    "test",
-    "times",
-    "trap",
-    "true",
-    "type",
-    "typeset",
-    "ulimit",
-    "umask",
-    "unalias",
-    "unset",
-    "wait",
-];
-
-/// The canonical, sorted list of shell builtin command names. Host completion
-/// (and the `compgen -b` action) read builtins from here instead of
-/// hardcoding their own copy, so the lists never drift when builtins change.
-///
-/// Stage-2 ④ Phase 0: the member set is derived from the
-/// declaration table (`BUILTIN_TABLE`); `BUILTIN_NAMES` stays as the
-/// doc-sync anchor and the pinned oracle for the table tests.
 pub fn builtin_names() -> &'static [&'static str] {
     super::builtin_table::table_builtin_names()
 }
-
-/// Test-only access to the hand-written name list, so the table
-/// tests pin the derivation against the oracle, not against itself.
-#[cfg(test)]
-pub(crate) const BUILTIN_NAMES_FOR_TEST: &[&str] = BUILTIN_NAMES;
 
 pub(in crate::executor) fn is_shell_builtin_name(name: &str) -> bool {
     // The compiled table plus process-global `enable -f` builtins.  GNU
     // keeps both in shell_builtins, so tempenv binding and command
     // resolution treat a loadable builtin exactly like a static one.
-    // Stage-2 ④ Phase 2: the static half reads the DERIVED table (D1);
-    // `BUILTIN_NAMES` stays as the doc-sync/test oracle (Phase 6
-    // deletes it).
+    // Stage-2 ④ Phase 2: the static half reads the DERIVED table (D1).
     super::builtin_table::is_table_builtin_name(name) || crate::builtins::dynamic::is_loaded(name)
 }
 
@@ -222,18 +149,18 @@ mod builtin_doc_sync {
     #[test]
     fn builtin_names_table_is_sorted() {
         // binary_search correctness depends on sortedness.
-        assert!(BUILTIN_NAMES.windows(2).all(|w| w[0] < w[1]));
+        assert!(builtin_names().windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
     fn doc_builtin_list_matches_whitelist() {
         let mut doc_names = machine_list("builtins-list");
         doc_names.sort();
-        let mut table: Vec<String> = BUILTIN_NAMES.iter().map(|s| s.to_string()).collect();
+        let mut table: Vec<String> = builtin_names().iter().map(|s| s.to_string()).collect();
         table.sort();
         assert_eq!(
             table, doc_names,
-            "docs/builtins.md builtins-list is out of sync with BUILTIN_NAMES in builtin_names.rs"
+            "docs/builtins.md builtins-list is out of sync with BUILTIN_TABLE in builtin_table.rs"
         );
     }
 
@@ -241,8 +168,8 @@ mod builtin_doc_sync {
     fn all_gnu_bash_builtins_are_recognized() {
         for name in BASH_61 {
             assert!(
-                BUILTIN_NAMES.contains(name),
-                "GNU bash builtin `{name}` is missing from BUILTIN_NAMES"
+                builtin_names().contains(name),
+                "GNU bash builtin `{name}` is missing from the builtin table"
             );
         }
     }
@@ -251,8 +178,9 @@ mod builtin_doc_sync {
     fn doc_fastpath_list_matches_hidden_builtins() {
         for name in machine_list("fastpath-list") {
             assert!(
-                !BUILTIN_NAMES.contains(&name.as_str()),
-                "`{name}` is listed as fast-path in docs/builtins.md but also present in BUILTIN_NAMES; \
+                !builtin_names().contains(&name.as_str()),
+                "`{name}` is listed as fast-path in docs/builtins.md but also present in the \
+                 builtin table; \
                  fast-path names must stay out of the whitelist because they are not builtins — \
                  the builtin-table faces (compgen -b, enable) must not list them (matching GNU's \
                  table); their in-process claims are disclosed by the describe faces instead \
