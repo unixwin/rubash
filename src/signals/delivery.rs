@@ -772,12 +772,17 @@ pub(crate) fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
             .store(std::process::id(), std::sync::atomic::Ordering::Release);
         // rubash#2626: a wrapper-role process proxies individually
         // addressed signals to its foreground pipeline (see
-        // WRAPPER_RELAY_SIGNALS). Installed here, at role-arming
-        // time, because this is the one moment the process is
-        // still single-threaded with its entry dispositions
-        // untouched — the saved-disposition table the relay falls
-        // back to is only meaningful if captured now.
-        wrapper_relay_install_once();
+        // WRAPPER_RELAY_SIGNALS). The relay installs lazily at the
+        // first relay-target publication (WrapperRelayTargetGuard),
+        // NOT here: an install at role-arming time interposed the
+        // relay handler for the whole of the body's early life —
+        // before the executor exists and before the trap table's
+        // reset reconcile — so a `kill -USR1 $BASHPID` in the body's
+        // first commands landed on the recording handler instead of
+        // the (reset-listed) default disposition and the death was
+        // deferred past subsequent commands by the relay thread's
+        // asynchronous re-raise. A wrapper that never supervises a
+        // foreground command never needs the relay at all.
     }
 }
 
@@ -820,21 +825,33 @@ pub fn background_wrapper_role_armed() -> bool {
 /// the parent shell's job therefore persists and reports exactly
 /// as GNU's does.
 ///
-/// Mechanics, mirroring the fatal set's model in kernel_signals:
-/// at role-arming time (once, from
-/// `consume_background_wrapper_handshake`, before any other thread
-/// exists) the pre-existing disposition of each relay signal is
-/// saved and a minimal recording handler is installed; the handler
-/// only writes the signal number to a self-pipe (async-signal-safe),
-/// and a dedicated thread performs the delivery decision:
+/// Mechanics (rewritten for the self-signal death-position race):
+/// the relay installs lazily, at the FIRST relay-target publication
+/// (WrapperRelayTargetGuard::publish) — never at role-arming time.
+/// The pre-existing disposition of each relay signal is saved at
+/// that install, and a minimal handler is put in place which
+/// performs the delivery decision SYNCHRONOUSLY, inside the signal
+/// handler itself:
 ///   * the installed disposition is no longer the relay handler
-///     (a trap reconcile replaced it, or a reset restored the
-///     default): re-raise once — the live owner (engine handler,
-///     SIG_DFL, SIG_IGN) disposes of the delivery;
-///   * a relay target is published: forward the signal to it;
-///   * otherwise restore the saved disposition and re-raise, so
-///     an untrapped delivery still kills the wrapper BY the
-///     signal and an entry-ignored one is still swallowed.
+///     (a trap reconcile replaced it, a reset restored the default,
+///     or the handler was reached through the engine trampoline's
+///     chain): return immediately — the live owner disposes of the
+///     delivery. This in-handler check also caps the re-raise
+///     recursion below at depth one.
+///   * a relay target is published: forward the signal to it and
+///     return, as if the delivery had been addressed to that stage;
+///   * otherwise restore the saved disposition and re-raise — still
+///     inside the handler. Because the signal is auto-blocked for
+///     the handler's duration, the re-raised copy pends until the
+///     handler returns and is then delivered under the restored
+///     disposition at the handler's own frame: an untrapped delivery
+///     kills the wrapper BY the signal at the exact instruction the
+///     original delivery interrupted (an entry-ignored one is
+///     swallowed the same way). Death never drifts past subsequent
+///     commands — the asynchronous relay-thread re-raise this
+///     replaces could wake after the body had run on into the next
+///     commands, which is what made `kill -USR1 $BASHPID` in an
+///     async body's first commands print output it must never reach.
 /// A trap installed by the wrapper's own body therefore keeps
 /// priority over the proxy (the reconcile replaces the relay
 /// handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
@@ -884,15 +901,13 @@ static WRAPPER_RELAY_PREV: [std::sync::atomic::AtomicU64; 32] =
 static WRAPPER_RELAY_PREV_FLAGS: [std::sync::atomic::AtomicU64; 32] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 
-/// Write end of the relay self-pipe; -1 until installed. The fd is
-/// O_CLOEXEC, so no spawned child inherits it across exec.
-#[cfg(unix)]
-static WRAPPER_RELAY_PIPE_WR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
 /// RAII publication of the relay target: the executor's pipeline
 /// wait holds one of these for exactly the span in which the
 /// wrapper supervises that pipeline. Inert outside wrapper-role
-/// processes (and off unix).
+/// processes (and off unix). The FIRST publication in a wrapper
+/// process installs the relay itself — see the mechanics comment
+/// on WRAPPER_RELAY_SIGNALS for why the install must not happen
+/// at role-arming time.
 pub struct WrapperRelayTargetGuard {
     #[cfg(unix)]
     pid: u32,
@@ -903,6 +918,10 @@ impl WrapperRelayTargetGuard {
         #[cfg(unix)]
         {
             if pid != 0 && background_wrapper_role_armed() {
+                // The install must precede the target store: a
+                // publication whose relay is not yet installed
+                // cannot forward, so the store is the last step.
+                wrapper_relay_install_once();
                 WRAPPER_RELAY_TARGET.store(pid, std::sync::atomic::Ordering::Release);
                 return Self { pid };
             }
@@ -932,134 +951,36 @@ impl Drop for WrapperRelayTargetGuard {
     }
 }
 
-/// The recording handler: async-signal-safe by construction — one
-/// non-blocking write of the signal number to the relay pipe.
+/// The relay handler: async-signal-safe by construction — every
+/// operation is a sigaction query/restore, a kill(2), or a
+/// raise(2)/atomic load, all of them on POSIX's async-signal-safe
+/// list (or pure CPU). The whole delivery decision happens here,
+/// synchronously, so the death position of an untrapped delivery
+/// never drifts past the interrupted frame:
+///   * disposition moved away from us (trap reconcile, reset, or
+///     the engine trampoline chained INTO this handler): do nothing,
+///     the live owner disposes of the delivery;
+///   * a relay target is published: forward and return, mimicking
+///     GNU's un-interposed last stage;
+///   * otherwise restore the saved disposition and re-raise. The
+///     signal is auto-blocked for the handler's duration (no
+///     SA_NODEFER), so the re-raised copy pends until the handler
+///     returns and is then delivered under the RESTORED disposition
+///     at this frame — death lands exactly where the original
+///     delivery interrupted, never after later commands. The
+///     in-handler disposition check caps recursion when the saved
+///     disposition is the engine trampoline (chains back into us):
+///     the inner entry sees a foreign owner and returns, so the
+///     trap effect records exactly once.
 #[cfg(unix)]
 extern "C" fn wrapper_relay_handler(sig: libc::c_int) {
-    let fd = WRAPPER_RELAY_PIPE_WR.load(std::sync::atomic::Ordering::Relaxed);
-    if fd >= 0 {
-        let byte = sig as u8;
-        unsafe {
-            libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wrapper_relay_install() {
     use std::sync::atomic::Ordering;
-    let mut fds: [libc::c_int; 2] = [0; 2];
-    // libc::pipe2 is glibc/musl-only; Darwin exposes pipe + fcntl
-    // instead (same pattern as fd/unix.rs create_capture_pipe).
-    #[cfg(target_os = "linux")]
-    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-    #[cfg(not(target_os = "linux"))]
-    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if rc != 0 {
+    if sig < 0 || sig as usize >= 32 {
         return;
     }
-    #[cfg(not(target_os = "linux"))]
-    for fd in fds {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags >= 0 {
-            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-        }
-    }
-    let (read_end, write_end) = (fds[0], fds[1]);
-    // rubash#3917: keep the relay pipe out of the user range (see
-    // create_capture_pipe) — a persistent `exec N>file` now dup2's
-    // onto its kernel number, and a relay pipe sitting on a low
-    // number would be the descriptor it displaces.
-    let read_end = crate::fd::move_to_high_fd(read_end);
-    let write_end = crate::fd::move_to_high_fd(write_end);
-    // The handler's write must never block on a full pipe.
-    unsafe {
-        let flags = libc::fcntl(write_end, libc::F_GETFL);
-        if flags >= 0 {
-            libc::fcntl(write_end, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        }
-    }
-    WRAPPER_RELAY_PIPE_WR.store(write_end, Ordering::Release);
-    for &sig in WRAPPER_RELAY_SIGNALS {
-        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-        unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
-        WRAPPER_RELAY_PREV[sig as usize].store(current.sa_sigaction as u64, Ordering::Relaxed);
-        WRAPPER_RELAY_PREV_FLAGS[sig as usize]
-            .store(current.sa_flags as i64 as u64, Ordering::Relaxed);
-        let action = libc::sigaction {
-            sa_sigaction: wrapper_relay_handler as *const () as usize,
-            // SA_RESTART: the wrapper's own blocking waits (its
-            // pipeline reap loop) must resume after a delivery the
-            // relay thread will dispose of.
-            sa_flags: libc::SA_RESTART,
-            sa_mask: unsafe { std::mem::zeroed() },
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            sa_restorer: None,
-        };
-        unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) };
-    }
-    std::thread::spawn(move || wrapper_relay_loop(read_end));
-}
-
-/// Once-only install, called when the wrapper role arms. Never in
-/// the lib's own unit-test process (cfg!(test)): arming a role
-/// there is a bookkeeping exercise, and a test process must not
-/// grow live handlers or a relay thread.
-#[cfg(unix)]
-fn wrapper_relay_install_once() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    if cfg!(test) {
-        return;
-    }
-    ONCE.call_once(wrapper_relay_install);
-}
-
-#[cfg(unix)]
-fn wrapper_relay_loop(read_end: libc::c_int) {
-    let mut buffer = [0u8; 128];
-    loop {
-        let count = unsafe {
-            libc::read(
-                read_end,
-                buffer.as_mut_ptr() as *mut libc::c_void,
-                buffer.len(),
-            )
-        };
-        if count <= 0 {
-            // The write end lives in a static for the process
-            // lifetime, so EOF is not expected; treat any failure
-            // as transient and keep the relay alive.
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            continue;
-        }
-        for &byte in &buffer[..count as usize] {
-            wrapper_relay_deliver(byte as libc::c_int);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wrapper_relay_deliver(sig: libc::c_int) {
-    use std::sync::atomic::Ordering;
     let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-    unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
+    unsafe { libc::sigaction(sig, std::ptr::null(), &mut current) };
     if current.sa_sigaction != wrapper_relay_handler as *const () as usize {
-        // The disposition moved after this delivery was recorded.
-        // The byte exists at all only because our handler ran, and
-        // when the engine's registry trampoline owns the signal it
-        // CHAINS to the previously installed handler — us — after
-        // recording the delivery itself. Re-raising here would
-        // re-enter the trampoline, record the same delivery again,
-        // chain to us again, and loop without bound (measured: one
-        // `kill -TERM $!` against a trapping wrapper body echoed
-        // its trap action ~200 times). The live owner has already
-        // recorded this delivery through its own path, so the
-        // relay's copy is a duplicate: drop it. The residual race —
-        // a delivery that reached our handler in the instant before
-        // a flip and is dropped here instead of handed over — is
-        // confined to the reconcile window itself, where GNU's own
-        // answer depends on the same coin flip (the signal raced
-        // the trap's installation).
         return;
     }
     let target = WRAPPER_RELAY_TARGET.load(Ordering::Acquire);
@@ -1067,11 +988,11 @@ fn wrapper_relay_deliver(sig: libc::c_int) {
         unsafe { libc::kill(target as libc::pid_t, sig) };
         return;
     }
-    // No pipeline to proxy for: restore the disposition saved at
-    // install time and re-raise, reproducing it exactly (the
-    // fatal set's die-on-delivery model, generalized to whatever
-    // was there — default, ignore, or a foreign handler, which
-    // the re-raise then invokes with the real delivery info).
+    // No pipeline to proxy for: the delivery must reproduce the
+    // saved disposition exactly — restore it and re-raise here.
+    // If the restore fails there is no safe recursion boundary
+    // left; swallowing is the lesser evil (SIGKILL-style signals
+    // are not in the relay set, so this cannot strand death).
     let prev = WRAPPER_RELAY_PREV[sig as usize].load(Ordering::Relaxed) as usize;
     let prev_flags = WRAPPER_RELAY_PREV_FLAGS[sig as usize].load(Ordering::Relaxed) as i32;
     let action = libc::sigaction {
@@ -1081,14 +1002,60 @@ fn wrapper_relay_deliver(sig: libc::c_int) {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         sa_restorer: None,
     };
-    unsafe {
-        libc::sigaction(sig, &action, std::ptr::null_mut());
-        libc::raise(sig);
+    if unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) } == 0 {
+        unsafe { libc::raise(sig) };
     }
-    // If the restored disposition swallowed the delivery (SIG_IGN
+    // If the restored disposition swallowed the delivery (SIG_IGN,
     // or a handler that returned), the relay handler is gone for
     // this signal and the relay has disengaged for it — the same
     // end state a plain disposition flip would have produced.
+}
+
+#[cfg(unix)]
+fn wrapper_relay_install() {
+    use std::sync::atomic::Ordering;
+    for &sig in WRAPPER_RELAY_SIGNALS {
+        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+        unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
+        // Never interpose on a signal that already has a NON-DEFAULT
+        // catcher installed: the engine trampoline records and
+        // adjudicates its own deliveries, and chaining back into the
+        // relay would double-record. The relay's pass-through needs
+        // no handler at all for those — the existing owner already
+        // disposes of every delivery synchronously.
+        if current.sa_sigaction != libc::SIG_DFL && current.sa_sigaction != libc::SIG_IGN {
+            continue;
+        }
+        WRAPPER_RELAY_PREV[sig as usize].store(current.sa_sigaction as u64, Ordering::Relaxed);
+        WRAPPER_RELAY_PREV_FLAGS[sig as usize]
+            .store(current.sa_flags as i64 as u64, Ordering::Relaxed);
+        let action = libc::sigaction {
+            sa_sigaction: wrapper_relay_handler as *const () as usize,
+            // SA_RESTART: the wrapper's own blocking waits (its
+            // pipeline reap loop) must resume after a delivery the
+            // relay forwards.
+            sa_flags: libc::SA_RESTART,
+            sa_mask: unsafe { std::mem::zeroed() },
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            sa_restorer: None,
+        };
+        unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) };
+    }
+}
+
+/// Once-only install, called lazily from the first relay-target
+/// publication (never at role-arming time — see
+/// consume_background_wrapper_handshake). Never in the lib's own
+/// unit-test process (cfg!(test)): arming a role there is a
+/// bookkeeping exercise, and a test process must not grow live
+/// handlers.
+#[cfg(unix)]
+fn wrapper_relay_install_once() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if cfg!(test) {
+        return;
+    }
+    ONCE.call_once(wrapper_relay_install);
 }
 
 /// rubash#1035: environment key marking a `rubash -c` respawn as an
