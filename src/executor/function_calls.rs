@@ -1759,7 +1759,7 @@ impl Executor {
             // rubash#2249: a connected socket is one descriptor in both
             // directions (redir.c netopen), so a `<>` net call binds
             // the same FileFd as fd 0's write endpoint too.
-            let file_fd = FileFd::from_file(file, target.clone().into());
+            let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             let env = if readwrite {
                 // rubash#3655: one O_RDWR description — a single
                 // open_readwrite install, not an input bind followed

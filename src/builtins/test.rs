@@ -1037,7 +1037,7 @@ fn apply_arith_op(op: &str, left: i64, right: i64) -> bool {
 /// `Some` only when `op` is an integer comparison and both sides are
 /// canonical pure decimals; `None` (unknown op or non-canonical side)
 /// falls through to the full parser with identical semantics.
-fn fast_arith_three(left: &str, op: &str, right: &str) -> Option<bool> {
+pub(crate) fn fast_arith_three(left: &str, op: &str, right: &str) -> Option<bool> {
     if !matches!(op, "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge") {
         return None;
     }

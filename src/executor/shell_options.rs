@@ -171,14 +171,20 @@ pub(in crate::executor) fn fill_random_bytes(buffer: &mut [u8]) -> io::Result<()
 }
 
 impl Executor {
-    pub(in crate::executor) fn open_input_redirect(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn open_input_redirect(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         self.open_input_redirect_impl(target, true)
     }
 
     /// Redirect-open validity probe (GNU redir.c open_redir_file: the open
     /// itself never reads). A registered `<(cmd)` path must not be drained
     /// by a probe — the consumer (read/cat/child stdin) does that.
-    pub(in crate::executor) fn probe_input_redirect(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn probe_input_redirect(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         self.open_input_redirect_impl(target, false)
     }
 
@@ -249,21 +255,27 @@ impl Executor {
     pub(in crate::executor) fn probe_input_redirect_readwrite(
         &self,
         target: &str,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         use crate::special_paths::SpecialPathClass;
         match crate::special_paths::classify_special_path(target) {
             SpecialPathClass::NetRedirect => return self.open_net_redirect_raw(target),
             // rubash#1898: the devices — <> on /dev/zero reads zeros
             // and discards writes; <> on /dev/full reads zeros (the
             // probe's File is dropped by every caller).
-            SpecialPathClass::ZeroDevice => return Self::zero_device_file(&target),
+            SpecialPathClass::ZeroDevice => {
+                return Self::zero_device_file(&target).map(crate::fd::RedirectFile::from);
+            }
             // rubash#3985: the probe open is the device itself
             // (O_RDWR, r_input_output) where the platform has it.
-            SpecialPathClass::FullDevice => return Self::full_device_open(false, true),
+            SpecialPathClass::FullDevice => {
+                return Self::full_device_open(false, true).map(crate::fd::RedirectFile::from);
+            }
             // niubash#758: <> on an entropy device reads the CSPRNG
             // stream and discards writes (the probe's File is dropped
             // by every caller, exactly like the zero arm above).
-            SpecialPathClass::RandomDevice => return Self::random_device_file(&target),
+            SpecialPathClass::RandomDevice => {
+                return Self::random_device_file(&target).map(crate::fd::RedirectFile::from);
+            }
             SpecialPathClass::FdAlias(fd) => {
                 if super::redirection::dup_source_fd_open(
                     &self.fd_table,
@@ -288,7 +300,10 @@ impl Executor {
                             "Permission denied",
                         ));
                     }
-                    Some(true) => return Self::synthetic_proc_write_sink(false),
+                    Some(true) => {
+                        return Self::synthetic_proc_write_sink(false)
+                            .map(crate::fd::RedirectFile::from);
+                    }
                     None => {}
                 }
             }
@@ -302,7 +317,11 @@ impl Executor {
                     )
                 } {
                     Some(link) => {
-                        return OpenOptions::new().read(true).write(true).open(&link.native);
+                        return OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(&link.native)
+                            .map(crate::fd::RedirectFile::from);
                     }
                     None => {
                         return Err(io::Error::new(
@@ -320,7 +339,7 @@ impl Executor {
         // splits it into CONIN$/CONOUT$ (FileFd::open_readwrite_pair),
         // so probe the console's input half.
         if is_con_device_path(&path) {
-            return File::open("CONIN$");
+            return File::open("CONIN$").map(crate::fd::RedirectFile::from);
         }
         // rubash#3268: the `<>` open is a shell-process redirect open
         // like the input face — same anchor rule for a relative
@@ -334,7 +353,7 @@ impl Executor {
                 if let Some(result) =
                     self.open_via_cwd_anchor(&operand, libc::O_RDWR | libc::O_CREAT, 0o666)
                 {
-                    return result;
+                    return result.map(crate::fd::RedirectFile::from);
                 }
             }
         }
@@ -343,6 +362,7 @@ impl Executor {
             .write(true)
             .create(true)
             .open(&path)
+            .map(crate::fd::RedirectFile::from)
     }
 
     /// rubash#3268: the validation-probe face of the cwd anchor. The
@@ -399,17 +419,23 @@ impl Executor {
     /// Formatted variant: the returned error already carries the
     /// `<target>: <strerror>` shape (posix_errors::path_error), matching
     /// the other open paths in this module.
-    pub(in crate::executor) fn open_net_redirect(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn open_net_redirect(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         self.open_net_redirect_raw(target)
             .map_err(|e| crate::posix_errors::path_error(target, e))
     }
 
     /// Raw variant for callers that apply posix_errors::path_error
     /// themselves (e.g. set_fd_readwrite_file's `<>` path).
-    pub(in crate::executor) fn open_net_redirect_raw(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn open_net_redirect_raw(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         match self.connect_net_stream(target)? {
-            NetStream::Tcp(stream) => Ok(tcp_stream_file(stream)),
-            NetStream::Udp(socket) => Ok(udp_socket_file(socket)),
+            NetStream::Tcp(stream) => Ok(crate::fd::RedirectFile::from(stream)),
+            NetStream::Udp(socket) => Ok(crate::fd::RedirectFile::from(socket)),
         }
     }
 
@@ -495,14 +521,13 @@ impl Executor {
     }
 
     /// Parse and connect a net redirect target, returning the
-    /// endpoint in its native socket form. The File form
-    /// (open_net_redirect_raw) adopts the SOCKET as a raw handle for
-    /// the fd machinery, but std File reads on an adopted overlapped
-    /// socket fail on Windows (ERROR_INVALID_PARAMETER), so byte
-    /// consumers read through this socket form, whose reads go
-    /// through WSARecv/recv. The diagnostic pre-lines (service-name
-    /// failure, refused connect; rubash#1237) are emitted here so
-    /// both forms report identically.
+    /// endpoint in its native socket form. The RedirectFile form
+    /// (open_net_redirect_raw) keeps the SOCKET in an OwnedSocket for
+    /// the fd machinery, and byte consumers read through this socket
+    /// form, whose reads go through WSARecv/recv. The diagnostic
+    /// pre-lines (service-name failure, refused connect;
+    /// rubash#1237) are emitted here so both forms report
+    /// identically.
     pub(in crate::executor) fn connect_net_stream(&self, target: &str) -> io::Result<NetStream> {
         let (udp, addrs) = self.resolve_net_target(target)?;
         if udp {
@@ -550,7 +575,7 @@ impl Executor {
     /// open result for every other special class. Constructing each
     /// class's endpoint lives here exactly once; open points keep
     /// only their semantic pre-steps.
-    fn open_classified_input(&self, target: &str) -> Option<io::Result<File>> {
+    fn open_classified_input(&self, target: &str) -> Option<io::Result<crate::fd::RedirectFile>> {
         // rubash#1026: /dev/tcp|udp targets connect a socket, never a
         // filesystem open (see open_net_redirect).
         if crate::special_paths::is_net_redirect_target(target) {
@@ -562,6 +587,7 @@ impl Executor {
                     "/dev/null",
                     &self.shell_state.env_vars,
                 ))
+                .map(crate::fd::RedirectFile::from)
                 .map_err(|e| crate::posix_errors::path_error(target, e)),
             );
         }
@@ -573,14 +599,14 @@ impl Executor {
         if crate::special_paths::is_zero_device(target)
             || crate::special_paths::is_full_device(target)
         {
-            return Some(Self::zero_device_file(&target));
+            return Some(Self::zero_device_file(&target).map(crate::fd::RedirectFile::from));
         }
         // niubash#758: the entropy devices read as an unbounded
         // CSPRNG stream — the pump-fed random source (a real handle,
         // like the zero source). On Unix the construction is
         // equivalent to opening the real device.
         if crate::special_paths::is_random_device(target) {
-            return Some(Self::random_device_file(&target));
+            return Some(Self::random_device_file(&target).map(crate::fd::RedirectFile::from));
         }
         // GNU redir.c resolves /dev/std*, /dev/fd/N, /proc/self/fd/N through
         // the OS fd-alias layer — an open of fd N's target, not a
@@ -617,13 +643,18 @@ impl Executor {
             let (cwd_forms, root_forms) = self.proc_link_forms();
             crate::special_paths::synthetic_link_target(target, Some(&cwd_forms), Some(&root_forms))
         } {
-            return Some(open_redirect_input_file(std::path::Path::new(&link.native)));
+            return Some(
+                open_redirect_input_file(std::path::Path::new(&link.native))
+                    .map(crate::fd::RedirectFile::from),
+            );
         }
         // Q11 /proc P1 (docs/proc-vfs-plan.md hook B): synthetic /proc files
         // serve as a pre-filled pipe converted to a File; reads hit EOF at
         // content end, matching procfs static-snapshot semantics.
         if let Some(content) = crate::special_paths::synthetic_proc_content(target) {
-            return Some(Self::synthetic_content_file(target, &content));
+            return Some(
+                Self::synthetic_content_file(target, &content).map(crate::fd::RedirectFile::from),
+            );
         }
         None
     }
@@ -793,7 +824,11 @@ impl Executor {
         Ok(unsafe { File::from_raw_handle(handle) })
     }
 
-    fn open_input_redirect_impl(&self, target: &str, consume: bool) -> io::Result<File> {
+    fn open_input_redirect_impl(
+        &self,
+        target: &str,
+        consume: bool,
+    ) -> io::Result<crate::fd::RedirectFile> {
         // rubash#1950: a probe (consume == false) must not open a net
         // target either — the classified ladder would CONNECT, a real
         // connection the probe drops unread: it eats the peer's
@@ -810,7 +845,8 @@ impl Executor {
             return File::open(shell_path_to_windows(
                 "/dev/null",
                 &self.shell_state.env_vars,
-            ));
+            ))
+            .map(crate::fd::RedirectFile::from);
         }
         if let Some(opened) = self.open_classified_input(target) {
             return opened;
@@ -845,7 +881,9 @@ impl Executor {
                     .procsub_adhoc_carriers
                     .borrow_mut()
                     .push(path.clone());
-                return File::open(&path).map_err(|e| crate::posix_errors::path_error(target, e));
+                return File::open(&path)
+                    .map(crate::fd::RedirectFile::from)
+                    .map_err(|e| crate::posix_errors::path_error(target, e));
             }
         }
         // rubash#1820: a probe (consume == false) must not open a FIFO.
@@ -862,7 +900,9 @@ impl Executor {
             if let Some(error) = redirect_fifo_access_error(&win_path, false) {
                 return Err(crate::posix_errors::path_error(target, error));
             }
-            return File::open("/dev/null").map_err(|e| crate::posix_errors::path_error(target, e));
+            return File::open("/dev/null")
+                .map(crate::fd::RedirectFile::from)
+                .map_err(|e| crate::posix_errors::path_error(target, e));
         }
         // rubash#1903: the one real open of a WinuxCmd fifo marker is
         // the read side of the named-pipe rendezvous (it blocks until
@@ -878,6 +918,7 @@ impl Executor {
             return crate::winuxcmd_fifo::open_winuxcmd_fifo_read(&win_path, &|| {
                 crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
             })
+            .map(crate::fd::RedirectFile::from)
             .map_err(|e| crate::posix_errors::path_error(target, e));
         }
         // rubash#3268: the plain-filesystem fallthrough opens the
@@ -895,11 +936,15 @@ impl Executor {
             let fs_operand = self.redirect_target_filesystem_path(target);
             if fs_operand.is_relative() {
                 if let Some(result) = self.open_input_redirect_via_anchor(&fs_operand, consume) {
-                    return result.map_err(|e| crate::posix_errors::path_error(target, e));
+                    return result
+                        .map(crate::fd::RedirectFile::from)
+                        .map_err(|e| crate::posix_errors::path_error(target, e));
                 }
             }
         }
-        open_redirect_input_file(&win_path).map_err(|e| crate::posix_errors::path_error(target, e))
+        open_redirect_input_file(&win_path)
+            .map(crate::fd::RedirectFile::from)
+            .map_err(|e| crate::posix_errors::path_error(target, e))
     }
 
     /// rubash#2256: the path an open of fd `fd`'s alias spelling
@@ -1144,10 +1189,14 @@ impl Executor {
     /// `read -u N` still reads it.
     pub(in crate::executor) fn fd_alias_spelling_open_error(&self, fd: u32) -> Option<io::Error> {
         let socket = match self.fd_table.read_endpoint(fd) {
-            Some(FdReadEndpoint::File(file)) => crate::fd::is_socket_handle(file.handle),
+            Some(FdReadEndpoint::File(file)) => {
+                file.is_socket || crate::fd::is_socket_handle(file.handle)
+            }
             _ => false,
         } || match self.fd_table.write_endpoint(fd) {
-            Some(FdWriteEndpoint::File(file)) => crate::fd::is_socket_handle(file.handle),
+            Some(FdWriteEndpoint::File(file)) => {
+                file.is_socket || crate::fd::is_socket_handle(file.handle)
+            }
             _ => false,
         };
         socket.then(enxio_error)
@@ -1183,7 +1232,7 @@ impl Executor {
         &self,
         fd: u32,
         target: &str,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         // rubash#2276: a socket endpoint's spelling-open fails ENXIO
         // before any serve — the dup/stream fallback below is the
         // pipe rule, not the socket rule. (Descriptor-dup faces —
@@ -1196,7 +1245,7 @@ impl Executor {
         }
         if let Some(path) = self.fd_alias_reopen_path(fd) {
             if let Ok(file) = File::open(&path) {
-                return Ok(file);
+                return Ok(crate::fd::RedirectFile::from(file));
             }
         }
         // rubash#3792: the #1963 alias fallback moved here from the
@@ -1214,13 +1263,15 @@ impl Executor {
             match self.fd_table.write_endpoint(fd) {
                 Some(FdWriteEndpoint::File(file)) => {
                     return File::open(&file.path)
+                        .map(crate::fd::RedirectFile::from)
                         .map_err(|e| crate::posix_errors::path_error(target, e));
                 }
                 Some(_) => {
                     return File::open(shell_path_to_windows(
                         "/dev/null",
                         &self.shell_state.env_vars,
-                    ));
+                    ))
+                    .map(crate::fd::RedirectFile::from);
                 }
                 None => {
                     return Err(io::Error::new(
@@ -1244,12 +1295,12 @@ impl Executor {
         &self,
         fd: u32,
         target: &str,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         match self.fd_table.read_endpoint(fd) {
             // DuplicateHandle shares the kernel file object: the child sees
             // the fd at its current offset (POSIX open file description).
-            Some(FdReadEndpoint::File(file_fd)) => crate::fd::duplicate_handle(file_fd.handle)
-                .map(crate::fd::handle_to_file)
+            Some(FdReadEndpoint::File(file_fd)) => file_fd
+                .duplicate_redirect_file()
                 .map_err(|e| crate::posix_errors::path_error(&file_fd.path.to_string_lossy(), e)),
             // rubash#1659: a coproc pipe read end is handle-backed
             // exactly like a file (its FileFd carries the pipe
@@ -1260,13 +1311,9 @@ impl Executor {
             // string channel failed and fell through to reading
             // inherited process stdin (a hang on a held-open
             // pipe, or 0 lines on /dev/null).
-            Some(FdReadEndpoint::CoprocStdout { fd: file_fd, .. }) => {
-                crate::fd::duplicate_handle(file_fd.handle)
-                    .map(crate::fd::handle_to_file)
-                    .map_err(|e| {
-                        crate::posix_errors::path_error(&file_fd.path.to_string_lossy(), e)
-                    })
-            }
+            Some(FdReadEndpoint::CoprocStdout { fd: file_fd, .. }) => file_fd
+                .duplicate_redirect_file()
+                .map_err(|e| crate::posix_errors::path_error(&file_fd.path.to_string_lossy(), e)),
             Some(FdReadEndpoint::Text(_)) | Some(FdReadEndpoint::ProcessSubstitution(_)) => {
                 let bytes = self
                     .virtual_fd_stdin_remaining_bytes(fd)
@@ -1288,10 +1335,10 @@ impl Executor {
                     .procsub_adhoc_carriers
                     .borrow_mut()
                     .push(path.clone());
-                File::open(&path)
+                File::open(&path).map(crate::fd::RedirectFile::from)
             }
             Some(FdReadEndpoint::InheritedProcessStdin) => {
-                super::inherited_stdin::duplicate_process_stdin()
+                super::inherited_stdin::duplicate_process_stdin().map(crate::fd::RedirectFile::from)
             }
             _ => {
                 // rubash#3792: no read endpoint — the descriptor is
@@ -1336,7 +1383,7 @@ impl Executor {
     ) -> io::Result<Vec<u8>> {
         #[cfg(windows)]
         if let Some(FdReadEndpoint::File(file_fd)) = self.fd_table.read_endpoint(fd) {
-            if crate::fd::is_socket_handle(file_fd.handle) {
+            if file_fd.is_socket || crate::fd::is_socket_handle(file_fd.handle) {
                 let mut out = Vec::new();
                 loop {
                     match crate::fd::read_some(file_fd.handle, 8192) {
@@ -2522,7 +2569,7 @@ impl Executor {
         &self,
         target: &str,
         clobber: bool,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         self.create_redirect_output_for(None, target, clobber)
     }
 
@@ -2534,7 +2581,7 @@ impl Executor {
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
         clobber: bool,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         // rubash#1026: /dev/tcp|udp targets connect a socket (see
         // open_net_redirect); noclobber has no meaning for them.
         if crate::special_paths::is_net_redirect_target(target) {
@@ -2547,6 +2594,7 @@ impl Executor {
                     "/dev/null",
                     &self.shell_state.env_vars,
                 ))
+                .map(crate::fd::RedirectFile::from)
                 .map_err(|e| crate::posix_errors::path_error(target, e));
         }
         // rubash#1898: /dev/zero discards writes exactly like the
@@ -2556,10 +2604,13 @@ impl Executor {
         if crate::special_paths::is_zero_device(target)
             || crate::special_paths::is_random_device(target)
         {
-            return OpenOptions::new().write(true).open(shell_path_to_windows(
-                "/dev/null",
-                &self.shell_state.env_vars,
-            ));
+            return OpenOptions::new()
+                .write(true)
+                .open(shell_path_to_windows(
+                    "/dev/null",
+                    &self.shell_state.env_vars,
+                ))
+                .map(crate::fd::RedirectFile::from);
         }
         // rubash#1898: /dev/full ACCEPTS the open — GNU fails only
         // the write (ENOSPC). The direct builtin faces route their
@@ -2571,7 +2622,7 @@ impl Executor {
         // its writes fail ENOSPC like GNU's; the absorbed-writes
         // sink remains only where no device backs the spelling.
         if crate::special_paths::is_full_device(target) {
-            return Self::full_device_open(false, false);
+            return Self::full_device_open(false, false).map(crate::fd::RedirectFile::from);
         }
         // rubash#1935: synthetic /proc content has no filesystem file
         // behind the mapped path — without this step `> /proc/...`
@@ -2587,7 +2638,7 @@ impl Executor {
                     io::Error::new(io::ErrorKind::PermissionDenied, "Permission denied"),
                 ));
             }
-            return Self::synthetic_proc_write_sink(false);
+            return Self::synthetic_proc_write_sink(false).map(crate::fd::RedirectFile::from);
         }
         // rubash#1963: an fd-alias spelling is an open of fd N's
         // open file description (redir.c redir_open over the /dev/fd
@@ -2615,12 +2666,13 @@ impl Executor {
             }
             return match self.open_output_fd_append(target) {
                 Ok(file) => Ok(file),
-                Err(error) if error.kind() == io::ErrorKind::Unsupported => {
-                    OpenOptions::new().write(true).open(shell_path_to_windows(
+                Err(error) if error.kind() == io::ErrorKind::Unsupported => OpenOptions::new()
+                    .write(true)
+                    .open(shell_path_to_windows(
                         "/dev/null",
                         &self.shell_state.env_vars,
                     ))
-                }
+                    .map(crate::fd::RedirectFile::from),
                 Err(error) => Err(error),
             };
         }
@@ -2647,7 +2699,7 @@ impl Executor {
                         libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
                         0o666,
                     ) {
-                        return result.map_err(|e| {
+                        return result.map(crate::fd::RedirectFile::from).map_err(|e| {
                             if e.kind() == io::ErrorKind::AlreadyExists {
                                 io::Error::new(
                                     io::ErrorKind::AlreadyExists,
@@ -2667,6 +2719,7 @@ impl Executor {
                 .write(true)
                 .create_new(true)
                 .open(path)
+                .map(crate::fd::RedirectFile::from)
                 .map_err(|e| {
                     if e.kind() == io::ErrorKind::AlreadyExists {
                         io::Error::new(
@@ -2690,6 +2743,7 @@ impl Executor {
             return crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&path, &|| {
                 crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
             })
+            .map(crate::fd::RedirectFile::from)
             .map_err(|e| crate::posix_errors::path_error(&target, e));
         }
         if crate::executor::execution_misc::is_dos_device_path(&path) {
@@ -2703,6 +2757,7 @@ impl Executor {
             return OpenOptions::new()
                 .write(true)
                 .open(path)
+                .map(crate::fd::RedirectFile::from)
                 .map_err(|e| crate::posix_errors::path_error(&target, e));
         }
         // rubash#3268/#3286: the plain create is a shell-process
@@ -2726,11 +2781,15 @@ impl Executor {
                     libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
                     0o666,
                 ) {
-                    return result.map_err(|e| crate::posix_errors::path_error(&target, e));
+                    return result
+                        .map(crate::fd::RedirectFile::from)
+                        .map_err(|e| crate::posix_errors::path_error(&target, e));
                 }
             }
         }
-        File::create(path).map_err(|e| crate::posix_errors::path_error(&target, e))
+        File::create(path)
+            .map(crate::fd::RedirectFile::from)
+            .map_err(|e| crate::posix_errors::path_error(&target, e))
     }
 
     /// [`Self::create_redirect_output_prepared`] with the redirect
@@ -2741,7 +2800,7 @@ impl Executor {
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
         clobber: bool,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         match self.create_redirect_output_prepared_open_for(redirect, target, clobber)? {
             Some(file) => Ok(file),
             // The carve-out stand-ins are all inert — every caller of
@@ -2763,7 +2822,7 @@ impl Executor {
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
         clobber: bool,
-    ) -> io::Result<Option<File>> {
+    ) -> io::Result<Option<crate::fd::RedirectFile>> {
         // rubash#1967: on a net target the prepare phase's connect is
         // the same phantom as the FIFO's prepare open below — dropped
         // unused while the bind phase connects again. Validate by
@@ -2827,14 +2886,14 @@ impl Executor {
     /// The inert File the prepared-phase carve-outs (net / FIFO)
     /// substitute for a real open — every caller drops it, so one
     /// platform null device serves all of them.
-    fn inert_prepared_stand_in() -> io::Result<File> {
+    fn inert_prepared_stand_in() -> io::Result<crate::fd::RedirectFile> {
         #[cfg(windows)]
         {
-            File::open("NUL")
+            File::open("NUL").map(crate::fd::RedirectFile::from)
         }
         #[cfg(not(windows))]
         {
-            File::open("/dev/null")
+            File::open("/dev/null").map(crate::fd::RedirectFile::from)
         }
     }
 
@@ -2873,7 +2932,7 @@ impl Executor {
         cmd: &crate::parser::CommandNode,
         redirect: &crate::parser::Redirect,
         target: &str,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) {
         if !matches!(
             crate::special_paths::classify_special_path(target),
@@ -2885,7 +2944,7 @@ impl Executor {
             &self.redirect_output_path_target(target),
             &self.shell_state.env_vars,
         ));
-        let file_fd = crate::executor::fd_table::FileFd::from_file(file, path.into());
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path.into());
         let position = self.redirect_list_position(cmd, redirect);
         self.store_pending_preopened(position, target, file_fd);
     }
@@ -2957,7 +3016,10 @@ impl Executor {
         }
     }
 
-    pub(in crate::executor) fn open_output_fd_append(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn open_output_fd_append(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         let fd = redirect_target_fd(target)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "bad file descriptor"))?;
         if self.fd_table.is_closed(fd) {
@@ -2974,7 +3036,7 @@ impl Executor {
         // the shared file offset (POSIX open file description) instead of
         // reopening the path at offset 0.
         if let FdWriteEndpoint::File(file_fd) = endpoint {
-            return crate::fd::duplicate_handle(file_fd.handle).map(crate::fd::handle_to_file);
+            return file_fd.duplicate_redirect_file();
         }
         let path = match endpoint {
             FdWriteEndpoint::ProcessSubstitution { path, .. } => path,
@@ -2999,13 +3061,13 @@ impl Executor {
                 // absorbed sink remains only where no device backs
                 // the spelling (the bound write faces themselves
                 // carry the exact ENOSPC shape there).
-                return Self::full_device_open(true, false);
+                return Self::full_device_open(true, false).map(crate::fd::RedirectFile::from);
             }
             FdWriteEndpoint::ProcContentWrite => {
                 // rubash#2042: an append-dup of a 0644-class synthetic
                 // /proc binding — same deep edge, same absorbed sink;
                 // the bound write faces carry the exact EINVAL shape.
-                return Self::synthetic_proc_write_sink(true);
+                return Self::synthetic_proc_write_sink(true).map(crate::fd::RedirectFile::from);
             }
             FdWriteEndpoint::PipeChannel(_) => {
                 // rubash#2385: an append-dup of a complementary
@@ -3013,7 +3075,7 @@ impl Executor {
                 // queue, so the append lands on the absorbed sink (a
                 // deep edge; the bound write faces themselves append
                 // to the queue exactly).
-                return Self::synthetic_proc_write_sink(true);
+                return Self::synthetic_proc_write_sink(true).map(crate::fd::RedirectFile::from);
             }
             FdWriteEndpoint::File(_) => unreachable!("handled above"),
         };
@@ -3024,9 +3086,14 @@ impl Executor {
                 .open(shell_path_to_windows(
                     "/dev/null",
                     &self.shell_state.env_vars,
-                ));
+                ))
+                .map(crate::fd::RedirectFile::from);
         }
-        OpenOptions::new().create(true).append(true).open(path)
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map(crate::fd::RedirectFile::from)
     }
 
     /// The one append opener every face asks (rubash#1964). GNU
@@ -3042,7 +3109,10 @@ impl Executor {
     /// would have connected. Classify first; only plain filesystem
     /// spellings reach the mapped append open. Errors are raw:
     /// callers apply posix_errors::path_error.
-    pub(in crate::executor) fn open_append_target(&self, target: &str) -> io::Result<File> {
+    pub(in crate::executor) fn open_append_target(
+        &self,
+        target: &str,
+    ) -> io::Result<crate::fd::RedirectFile> {
         self.open_append_target_for(None, target)
     }
 
@@ -3056,7 +3126,7 @@ impl Executor {
         &self,
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         use crate::special_paths::SpecialPathClass;
         let fs_path = |target: &str| match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, target),
@@ -3064,41 +3134,40 @@ impl Executor {
         };
         match crate::special_paths::classify_special_path(target) {
             SpecialPathClass::NetRedirect => self.open_net_redirect_raw(target),
-            SpecialPathClass::NullDevice => {
-                OpenOptions::new()
-                    .write(true)
-                    .append(true)
-                    .open(shell_path_to_windows(
-                        "/dev/null",
-                        &self.shell_state.env_vars,
-                    ))
-            }
+            SpecialPathClass::NullDevice => OpenOptions::new()
+                .write(true)
+                .append(true)
+                .open(shell_path_to_windows(
+                    "/dev/null",
+                    &self.shell_state.env_vars,
+                ))
+                .map(crate::fd::RedirectFile::from),
             // rubash#1898: /dev/zero appends discard like the null
             // device; /dev/full appends open the device itself
             // where the platform has it (rubash#3985 — the open
             // succeeds, GNU fails only the write; the direct
             // builtin faces own that shape via OutputTarget).
-            SpecialPathClass::ZeroDevice => {
-                OpenOptions::new()
-                    .write(true)
-                    .append(true)
-                    .open(shell_path_to_windows(
-                        "/dev/null",
-                        &self.shell_state.env_vars,
-                    ))
-            }
+            SpecialPathClass::ZeroDevice => OpenOptions::new()
+                .write(true)
+                .append(true)
+                .open(shell_path_to_windows(
+                    "/dev/null",
+                    &self.shell_state.env_vars,
+                ))
+                .map(crate::fd::RedirectFile::from),
             // niubash#758: entropy-device appends discard like the
             // null device — the write side of every random face.
-            SpecialPathClass::RandomDevice => {
-                OpenOptions::new()
-                    .write(true)
-                    .append(true)
-                    .open(shell_path_to_windows(
-                        "/dev/null",
-                        &self.shell_state.env_vars,
-                    ))
+            SpecialPathClass::RandomDevice => OpenOptions::new()
+                .write(true)
+                .append(true)
+                .open(shell_path_to_windows(
+                    "/dev/null",
+                    &self.shell_state.env_vars,
+                ))
+                .map(crate::fd::RedirectFile::from),
+            SpecialPathClass::FullDevice => {
+                Self::full_device_open(true, false).map(crate::fd::RedirectFile::from)
             }
-            SpecialPathClass::FullDevice => Self::full_device_open(true, false),
             SpecialPathClass::FdAlias(fd) => {
                 if !super::redirection::dup_source_fd_open(
                     &self.fd_table,
@@ -3121,6 +3190,7 @@ impl Executor {
                         crate::executor::execution_misc::open_redirect_append(
                             &self.session_path(fs_path(target)),
                         )
+                        .map(crate::fd::RedirectFile::from)
                     }
                     Err(error) => Err(error),
                 }
@@ -3131,10 +3201,13 @@ impl Executor {
                         io::ErrorKind::PermissionDenied,
                         "Permission denied",
                     )),
-                    Some(true) => Self::synthetic_proc_write_sink(true),
+                    Some(true) => {
+                        Self::synthetic_proc_write_sink(true).map(crate::fd::RedirectFile::from)
+                    }
                     None => crate::executor::execution_misc::open_redirect_append(
                         &self.session_path(fs_path(target)),
-                    ),
+                    )
+                    .map(crate::fd::RedirectFile::from),
                 }
             }
             SpecialPathClass::SyntheticLink => {
@@ -3148,7 +3221,8 @@ impl Executor {
                 } {
                     Some(link) => crate::executor::execution_misc::open_redirect_append(
                         &std::path::PathBuf::from(&link.native),
-                    ),
+                    )
+                    .map(crate::fd::RedirectFile::from),
                     None => Err(io::Error::new(
                         io::ErrorKind::NotFound,
                         "No such file or directory",
@@ -3172,13 +3246,14 @@ impl Executor {
                             libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND,
                             0o666,
                         ) {
-                            return result;
+                            return result.map(crate::fd::RedirectFile::from);
                         }
                     }
                 }
                 crate::executor::execution_misc::open_redirect_append(
                     &self.session_path(fs_path(target)),
                 )
+                .map(crate::fd::RedirectFile::from)
             }
         }
     }
@@ -3407,7 +3482,7 @@ impl Executor {
         target: &str,
         append: bool,
         clobber: bool,
-    ) -> io::Result<File> {
+    ) -> io::Result<crate::fd::RedirectFile> {
         let mut options = OpenOptions::new();
         options.write(true);
         if append {
@@ -3420,16 +3495,19 @@ impl Executor {
         } else {
             options.create(true).truncate(true);
         }
-        options.open(path).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("{target}: cannot overwrite existing file"),
-                )
-            } else {
-                crate::posix_errors::path_error(target, e)
-            }
-        })
+        options
+            .open(path)
+            .map(crate::fd::RedirectFile::from)
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        format!("{target}: cannot overwrite existing file"),
+                    )
+                } else {
+                    crate::posix_errors::path_error(target, e)
+                }
+            })
     }
 
     /// rubash#2329: the positional form of
@@ -3446,7 +3524,7 @@ impl Executor {
         target: &str,
         append: bool,
         clobber: bool,
-    ) -> Option<io::Result<File>> {
+    ) -> Option<io::Result<crate::fd::RedirectFile>> {
         if redirect_target_is_dup_spelling(target) {
             return None;
         }
@@ -5490,7 +5568,7 @@ pub(in crate::executor) fn probe_output_redirect_file(
     redirect: Option<&crate::parser::Redirect>,
     target: &str,
     clobber: bool,
-) -> std::io::Result<Option<std::fs::File>> {
+) -> std::io::Result<Option<crate::fd::RedirectFile>> {
     // rubash#1967: a net target's probe must not connect — the probe
     // connection is dropped unwritten while the bind's own open
     // connects again, so the peer sees two connections where GNU's
@@ -5503,24 +5581,48 @@ pub(in crate::executor) fn probe_output_redirect_file(
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
     }
-    #[cfg(any(unix, windows))]
-    {
-        let output_target = executor.redirect_output_path_target(target);
-        // rubash#3372: the FIFO stat resolves the node's own recorded
-        // transport spelling, like the create open below
-        // (create_redirect_output_for) — a same-string sibling must
-        // not steer this entry onto the wrong file.
-        let path = executor.session_path(match redirect {
-            Some(redirect) => {
-                executor.redirect_target_filesystem_path_for(redirect, &output_target)
+    // rubash#4325: classify ONCE, ahead of the FIFO battery. Only a
+    // filesystem-node class can name a filesystem FIFO: the registry
+    // device classes (null / zero / full / entropy) and the synthetic
+    // /proc and link spellings are opened through their device faces
+    // by create_redirect_output_for below, never as filesystem names,
+    // and this probe discards its File for every non-Filesystem class
+    // anyway (see the `!Filesystem` arm). GNU redir.c redir_open
+    // (redir.c:949) stats nothing outside noclobber, so the statx this
+    // walk spent per redirected command was pure overhead: `:
+    // >/dev/null` issued one statx("/dev/null") per iteration that no
+    // branch consumed. FdAlias keeps the battery — /dev/fd/N and
+    // /proc/self/fd/N resolve to the named descriptor, whose st_mode
+    // IS S_IFIFO for a pipe, so that stat is a real classification,
+    // not a device probe. The gate is the class whitelist, not a new
+    // symptom check: the same predicate the File-retention decision
+    // below already asked, asked first and reused.
+    let class = crate::special_paths::classify_special_path(target);
+    let filesystem_node = matches!(
+        class,
+        crate::special_paths::SpecialPathClass::Filesystem
+            | crate::special_paths::SpecialPathClass::FdAlias(_)
+    );
+    if filesystem_node {
+        #[cfg(any(unix, windows))]
+        {
+            let output_target = executor.redirect_output_path_target(target);
+            // rubash#3372: the FIFO stat resolves the node's own recorded
+            // transport spelling, like the create open below
+            // (create_redirect_output_for) — a same-string sibling must
+            // not steer this entry onto the wrong file.
+            let path = executor.session_path(match redirect {
+                Some(redirect) => {
+                    executor.redirect_target_filesystem_path_for(redirect, &output_target)
+                }
+                None => shell_path_to_windows(&output_target, &executor.shell_state.env_vars),
+            });
+            if redirect_path_is_fifo(&path) {
+                if let Some(error) = redirect_fifo_access_error(&path, true) {
+                    return Err(crate::posix_errors::path_error(target, error));
+                }
+                return Ok(None);
             }
-            None => shell_path_to_windows(&output_target, &executor.shell_state.env_vars),
-        });
-        if redirect_path_is_fifo(&path) {
-            if let Some(error) = redirect_fifo_access_error(&path, true) {
-                return Err(crate::posix_errors::path_error(target, error));
-            }
-            return Ok(None);
         }
     }
     // rubash#3286: the joined-path FIFO check above misses from a
@@ -5532,10 +5634,7 @@ pub(in crate::executor) fn probe_output_redirect_file(
     if let Some(verdict) = output_fifo_validation_via_anchor(executor, redirect, target) {
         return verdict.map(|_| None);
     }
-    if !matches!(
-        crate::special_paths::classify_special_path(target),
-        crate::special_paths::SpecialPathClass::Filesystem
-    ) {
+    if !matches!(class, crate::special_paths::SpecialPathClass::Filesystem) {
         // Special class: run the create for its error surfacing
         // (a 0444-class synthetic /proc still refuses EACCES here)
         // but keep no File — the bind re-opens the class itself.
@@ -5562,7 +5661,7 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
     executor: &Executor,
     redirect: Option<&crate::parser::Redirect>,
     target: &str,
-) -> std::io::Result<Option<std::fs::File>> {
+) -> std::io::Result<Option<crate::fd::RedirectFile>> {
     // rubash#1967: net arm of the same carve-out as probe_output_redirect.
     if crate::special_paths::is_net_redirect_target(target) {
         executor
@@ -5570,17 +5669,30 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
         return Ok(None);
     }
-    #[cfg(any(unix, windows))]
-    {
-        let path = executor.session_path(match redirect {
-            Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
-            None => shell_path_to_windows(target, &executor.shell_state.env_vars),
-        });
-        if redirect_path_is_fifo(&path) {
-            if let Some(error) = redirect_fifo_access_error(&path, true) {
-                return Err(crate::posix_errors::path_error(target, error));
+    // rubash#4325: the output probe's class gate (see the twin above) —
+    // only a filesystem-node class can name a filesystem FIFO; device,
+    // synthetic /proc and synthetic-link spellings carry no FIFO. The
+    // append open below classifies through the registry either way, so
+    // the stat this walk skipped is pure syscall removal.
+    let class = crate::special_paths::classify_special_path(target);
+    let filesystem_node = matches!(
+        class,
+        crate::special_paths::SpecialPathClass::Filesystem
+            | crate::special_paths::SpecialPathClass::FdAlias(_)
+    );
+    if filesystem_node {
+        #[cfg(any(unix, windows))]
+        {
+            let path = executor.session_path(match redirect {
+                Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
+                None => shell_path_to_windows(target, &executor.shell_state.env_vars),
+            });
+            if redirect_path_is_fifo(&path) {
+                if let Some(error) = redirect_fifo_access_error(&path, true) {
+                    return Err(crate::posix_errors::path_error(target, error));
+                }
+                return Ok(None);
             }
-            return Ok(None);
         }
     }
     // rubash#3286: same deleted-cwd miss as probe_output_redirect —
@@ -5589,10 +5701,7 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
     if let Some(verdict) = output_fifo_validation_via_anchor(executor, redirect, target) {
         return verdict.map(|_| None);
     }
-    if !matches!(
-        crate::special_paths::classify_special_path(target),
-        crate::special_paths::SpecialPathClass::Filesystem
-    ) {
+    if !matches!(class, crate::special_paths::SpecialPathClass::Filesystem) {
         return executor
             .open_append_target_for(redirect, target)
             .map(|_| None)
@@ -5880,34 +5989,4 @@ mod windows_raw_stdio {
 
         Ok(())
     }
-}
-
-/// Connected TCP stream as a std File (rubash#1026).
-#[cfg(unix)]
-fn tcp_stream_file(stream: std::net::TcpStream) -> File {
-    use std::os::unix::io::{FromRawFd, IntoRawFd};
-    unsafe { File::from_raw_fd(stream.into_raw_fd()) }
-}
-
-/// Connected TCP stream as a std File (rubash#1026).
-#[cfg(windows)]
-fn tcp_stream_file(stream: std::net::TcpStream) -> File {
-    // A SOCKET is a kernel handle: File adopts it through FromRawHandle
-    // (FromRawSocket is only implemented for the std socket types, not File).
-    use std::os::windows::io::{FromRawHandle, IntoRawSocket};
-    unsafe { File::from_raw_handle(stream.into_raw_socket() as _) }
-}
-
-/// Connected UDP socket as a std File (rubash#1026).
-#[cfg(unix)]
-fn udp_socket_file(socket: std::net::UdpSocket) -> File {
-    use std::os::unix::io::{FromRawFd, IntoRawFd};
-    unsafe { File::from_raw_fd(socket.into_raw_fd()) }
-}
-
-/// Connected UDP socket as a std File (rubash#1026).
-#[cfg(windows)]
-fn udp_socket_file(socket: std::net::UdpSocket) -> File {
-    use std::os::windows::io::{FromRawHandle, IntoRawSocket};
-    unsafe { File::from_raw_handle(socket.into_raw_socket() as _) }
 }
