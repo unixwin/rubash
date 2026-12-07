@@ -51,11 +51,7 @@ fn gnu_bash() -> Option<String> {
     None
 }
 
-fn run_script_with(
-    program: &str,
-    tag: &str,
-    body: &str,
-) -> (String, String, String, Option<i32>) {
+fn run_script_with(program: &str, tag: &str, body: &str) -> (String, String, String, Option<i32>) {
     let dir = scratch(tag);
     let script = dir.join("probe.sh");
     std::fs::write(&script, body).expect("write script");
@@ -173,8 +169,7 @@ fn issue1692_startup_environment_warns_for_lc_all_only() {
 fn issue1692_temporary_env_warns_only_when_it_binds() {
     // External command: the temp assignment never binds in the shell —
     // silent. Builtin: it binds — warns.
-    let body =
-        "LC_ALL=bogus_LOCALE /usr/bin/true\necho \"ext:$?\"\nLC_ALL=bogus_LOCALE echo hi\n";
+    let body = "LC_ALL=bogus_LOCALE /usr/bin/true\necho \"ext:$?\"\nLC_ALL=bogus_LOCALE echo hi\n";
     let (path, stdout, stderr, code) = run_script_with(BIN, "tempenv", body);
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "ext:0\nhi\n");
