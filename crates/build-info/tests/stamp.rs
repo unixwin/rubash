@@ -1,4 +1,4 @@
-//! Unit tests for build.rs's git stamp (rubash#827, recommendation 3).
+//! Unit tests for the git stamp (rubash#827, recommendation 3).
 //!
 //! #488's blind spot: the banner prints HEAD's hash, but a hash does not
 //! guarantee content — the v1.4.0 incident shipped a banner naming a commit
@@ -7,21 +7,16 @@
 //! state was compiled, so two different dirty trees can never print the same
 //! banner.
 //!
-//! build.rs is included directly (`#[path]`) so these tests exercise the
-//! exact code a build runs, against throwaway fixture repos.
-
-// The test crate only calls `revision_label_for_checkout`; everything else
-// in build.rs (main, the override path) is legitimately unused HERE while
-// very much used by the real build script, so the unused halves are allowed
-// at the module edge — NOT inside build.rs, where genuine dead code should
-// still fail the build.
-#[allow(dead_code)]
-#[path = "../build.rs"]
-mod build_rs;
+//! The stamp functions are the crate's public surface (`revision.rs` is
+//! included by both the library and `build.rs`), so these tests exercise the
+//! exact code a build runs, against throwaway fixture repos — no `#[path]`
+//! include of a build script.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use rubash_build_info::{dirty_suffix_for_checkout, revision_label_for_checkout};
 
 /// A throwaway git repo that cleans up after itself.
 struct FixtureRepo {
@@ -74,9 +69,9 @@ impl FixtureRepo {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    /// The stamp build.rs would bake into the banner for this tree.
+    /// The stamp a build would bake into the banner for this tree.
     fn stamp(&self) -> String {
-        build_rs::revision_label_for_checkout(&self.dir).expect("stamp the fixture repo")
+        revision_label_for_checkout(&self.dir).expect("stamp the fixture repo")
     }
 }
 
@@ -188,7 +183,7 @@ fn untracked_files_do_not_dirty_the_stamp() {
 
 #[test]
 fn the_dirty_suffix_is_exactly_the_stamps_dirty_half() {
-    // build_info.rs composes a pinned `RUBASH_BUILD_HASH` as
+    // rubash's build_info.rs composes a pinned `RUBASH_BUILD_HASH` as
     // `pin + RUBASH_GIT_DIRTY_SUFFIX`, so the suffix emitted for a dirty
     // tree must be exactly what the git stamp carries after the revision —
     // otherwise a pinned dirty build prints a different stamp than an
@@ -199,13 +194,13 @@ fn the_dirty_suffix_is_exactly_the_stamps_dirty_half() {
     let head = repo.head_short();
 
     assert_eq!(
-        build_rs::dirty_suffix_for_checkout(&repo.dir),
+        dirty_suffix_for_checkout(&repo.dir),
         "",
         "a clean tree must carry an empty dirty suffix"
     );
 
     repo.write("engine.txt", "committed content\nuncommitted edit\n");
-    let suffix = build_rs::dirty_suffix_for_checkout(&repo.dir);
+    let suffix = dirty_suffix_for_checkout(&repo.dir);
     assert!(
         suffix.starts_with("-dirty"),
         "the dirty suffix must carry the marker itself, got {suffix:?}"
@@ -218,14 +213,14 @@ fn the_dirty_suffix_is_exactly_the_stamps_dirty_half() {
 }
 
 /// The invalidation contract the #939 rework fixed: the stamp is only
-/// fresh because cargo's default whole-package rescan re-runs build.rs on
-/// every tracked-file edit. Emitting ANY `cargo:rerun-if-*` directive —
-/// `rerun-if-changed` OR `rerun-if-env-changed` — opts the script out of
-/// that scan and serves a stale stamp into a changed tree (the review
-/// blocker: `rerun-if-env-changed` alone reproduced the "clean hash,
-/// dirty content" incident shape). Cargo invalidation is not reachable
-/// from an in-process test, so guard the source: no `rerun-if` emission
-/// may ever reappear in build.rs.
+/// fresh because cargo's default whole-package rescan re-runs the crate's
+/// build script on every tracked-file edit. Emitting ANY `cargo:rerun-if-*`
+/// directive — `rerun-if-changed` OR `rerun-if-env-changed` — opts the
+/// script out of that scan and serves a stale stamp into a changed tree
+/// (the review blocker: `rerun-if-env-changed` alone reproduced the
+/// "clean hash, dirty content" incident shape). Cargo invalidation is not
+/// reachable from an in-process test, so guard the source: no `rerun-if`
+/// emission may ever reappear in the build script.
 #[test]
 fn build_rs_emits_no_rerun_if_directives() {
     let source = include_str!("../build.rs");
@@ -233,7 +228,7 @@ fn build_rs_emits_no_rerun_if_directives() {
     // `rerun-if` legitimately appear in comments explaining the contract.
     assert!(
         !source.contains("\"cargo:rerun-if") && !source.contains("\"cargo::rerun-if"),
-        "build.rs must never emit a rerun-if directive (see its header)"
+        "rubash-build-info's build.rs must never emit a rerun-if directive (see its header)"
     );
 }
 

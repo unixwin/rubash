@@ -1395,20 +1395,6 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// Write all bytes to an opened redirect-target `File` through the
-/// raw-handle primitive (rubash#2102). A netopen target's File wraps a
-/// SOCKET handle: std's `File::write_all` reaches WriteFile, which
-/// rejects a socket with ERROR_INVALID_PARAMETER — every write failed
-/// `Invalid argument`, live peer or dead, and a dead peer never
-/// surfaced its real error. The primitive routes sockets through send
-/// (see is_socket_handle / rubash#1976), so a closed peer reports its
-/// genuine failure (the WSAECONNRESET/EPIPE family) through
-/// sh_chkwrite. The File keeps owning the handle; this only borrows it.
-pub fn write_file_all(file: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    write_all(file.as_raw_handle() as HANDLE, bytes)
-}
-
 pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
     crate::fault_injection::maybe_inject_write_fault(None)?;
     // rubash#1976: send, not WriteFile, on a netopen endpoint (see
@@ -1555,6 +1541,239 @@ pub fn handle_to_file(h: HANDLE) -> std::fs::File {
     })
 }
 
+/// rubash#4211: the owned file object a redirect open produces. A
+/// `/dev/tcp|udp` target connects a Winsock `SOCKET`, and a SOCKET is
+/// NOT an OS file handle: wrapping it in `std::fs::File`
+/// (`File::from_raw_handle(socket as _)`) runs `CloseHandle` on drop
+/// instead of `closesocket`, violating the Winsock contract — under a
+/// non-IFS LSP (proxy/VPN/security driver) that leaks user-mode socket
+/// state or fails outright. This type keeps the socket in
+/// `OwnedSocket` (whose Drop IS `closesocket`, going through
+/// `WSADuplicateSocket`-aware std machinery for `try_clone`) and never
+/// wraps it in `File`. Plain files keep `File`; on Unix every
+/// descriptor retires through close(2) so the unix twin is a thin
+/// wrapper with the same surface.
+#[derive(Debug)]
+pub enum RedirectFile {
+    File(std::fs::File),
+    Socket(std::os::windows::io::OwnedSocket),
+}
+
+impl From<std::fs::File> for RedirectFile {
+    fn from(file: std::fs::File) -> Self {
+        Self::File(file)
+    }
+}
+
+impl From<std::net::TcpStream> for RedirectFile {
+    fn from(stream: std::net::TcpStream) -> Self {
+        Self::Socket(std::os::windows::io::OwnedSocket::from(stream))
+    }
+}
+
+impl From<std::net::UdpSocket> for RedirectFile {
+    fn from(socket: std::net::UdpSocket) -> Self {
+        Self::Socket(std::os::windows::io::OwnedSocket::from(socket))
+    }
+}
+
+impl From<std::os::windows::io::OwnedSocket> for RedirectFile {
+    fn from(socket: std::os::windows::io::OwnedSocket) -> Self {
+        Self::Socket(socket)
+    }
+}
+
+impl RedirectFile {
+    /// Duplicate onto the same kernel object (same open file
+    /// description — shared offset, GNU dup2 semantics). A socket
+    /// clones through `OwnedSocket::try_clone` (WSADuplicateSocket),
+    /// never DuplicateHandle.
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(match self {
+            Self::File(file) => Self::File(file.try_clone()?),
+            Self::Socket(socket) => Self::Socket(socket.try_clone()?),
+        })
+    }
+
+    /// The raw HANDLE view of the object (a SOCKET value for
+    /// `Socket`) — for the fd-table handle lanes, which dispatch on
+    /// `is_socket_handle` / the FileFd `is_socket` flag.
+    pub fn as_raw(&self) -> HANDLE {
+        use std::os::windows::io::{AsRawHandle, AsRawSocket};
+        match self {
+            Self::File(file) => file.as_raw_handle() as HANDLE,
+            Self::Socket(socket) => socket.as_raw_socket() as HANDLE,
+        }
+    }
+
+    /// Consume the object and yield its raw HANDLE (SOCKET value for
+    /// `Socket`). The receiver owns the close from here — pass it to
+    /// `close_socket_handle`/`handle_to_redirect_file`, never
+    /// `handle_to_file`.
+    pub fn into_raw(self) -> HANDLE {
+        use std::os::windows::io::{IntoRawHandle, IntoRawSocket};
+        match self {
+            Self::File(file) => file.into_raw_handle() as HANDLE,
+            Self::Socket(socket) => socket.into_raw_socket() as HANDLE,
+        }
+    }
+
+    /// Whether the object is a Winsock SOCKET — the `FileFd::is_socket`
+    /// flag and the close/dup dispatch consult this so the socket
+    /// primitives (`closesocket`, `try_clone_to_owned`) are used
+    /// instead of the file-handle ones.
+    pub fn is_socket(&self) -> bool {
+        matches!(self, Self::Socket(_))
+    }
+
+    /// Write all bytes — a socket sends through `send` (sockets reject
+    /// WriteFile with ERROR_INVALID_PARAMETER, rubash#1976); a file
+    /// takes the shared-offset WriteFile loop.
+    pub fn write_all(&self, bytes: &[u8]) -> std::io::Result<()> {
+        use std::os::windows::io::{AsRawHandle, AsRawSocket};
+        match self {
+            Self::File(file) => write_all(file.as_raw_handle() as HANDLE, bytes),
+            Self::Socket(socket) => socket_io(socket.as_raw_socket() as HANDLE, |stream| {
+                use std::io::Write as _;
+                stream.write_all(bytes)
+            }),
+        }
+    }
+
+    /// Child-stdio form at the `Command` boundary — the one place a
+    /// SOCKET legitimately crosses as a bare HANDLE value (the child
+    /// inherits the handle value; std's Stdio owns the parent-side
+    /// copy from here).
+    pub fn into_stdio(self) -> std::process::Stdio {
+        match self {
+            Self::File(file) => std::process::Stdio::from(file),
+            Self::Socket(socket) => {
+                use std::os::windows::io::{FromRawHandle, IntoRawSocket};
+                unsafe { std::process::Stdio::from_raw_handle(socket.into_raw_socket() as _) }
+            }
+        }
+    }
+
+    /// `Some` only for the plain-file variant — callers that truly
+    /// need a `std::fs::File` (never a socket).
+    pub fn as_file(&self) -> Option<&std::fs::File> {
+        match self {
+            Self::File(file) => Some(file),
+            Self::Socket(_) => None,
+        }
+    }
+
+    /// Consume into `Some(File)` only for the plain-file variant.
+    pub fn into_file(self) -> Option<std::fs::File> {
+        match self {
+            Self::File(file) => Some(file),
+            Self::Socket(_) => None,
+        }
+    }
+}
+
+impl std::io::Read for RedirectFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::windows::io::AsRawSocket;
+        match self {
+            Self::File(file) => file.read(buf),
+            Self::Socket(socket) => {
+                socket_io(socket.as_raw_socket() as HANDLE, |stream| stream.read(buf))
+            }
+        }
+    }
+}
+
+impl std::io::Write for RedirectFile {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        use std::os::windows::io::AsRawSocket;
+        match self {
+            Self::File(file) => file.write(buf),
+            Self::Socket(socket) => {
+                socket_io(socket.as_raw_socket() as HANDLE, |stream| stream.write(buf))
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::File(file) => file.flush(),
+            Self::Socket(_) => Ok(()),
+        }
+    }
+}
+
+impl std::io::Seek for RedirectFile {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        match self {
+            Self::File(file) => file.seek(pos),
+            Self::Socket(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "cannot seek a socket",
+            )),
+        }
+    }
+}
+
+impl From<RedirectFile> for std::process::Stdio {
+    fn from(file: RedirectFile) -> Self {
+        file.into_stdio()
+    }
+}
+
+/// Close a handle that is a Winsock SOCKET — `closesocket`, never
+/// `CloseHandle` (rubash#4211). Callers must know the handle is a
+/// socket (the FileFd `is_socket` flag, or a successful
+/// `is_socket_handle` probe).
+pub fn close_socket_handle(h: HANDLE) {
+    unsafe { closesocket(h as usize) };
+}
+
+/// Duplicate a SOCKET handle the Winsock way (rubash#4211):
+/// `OwnedSocket::try_clone` runs `WSADuplicateSocket` +
+/// `WSASocket`+`SetHandleInformation`, which is the only duplication
+/// that carries the provider's socket state — `DuplicateHandle` on a
+/// SOCKET is not a socket duplication under a layered provider.
+pub fn duplicate_socket_handle(h: HANDLE) -> std::io::Result<HANDLE> {
+    use std::os::windows::io::{BorrowedSocket, IntoRawSocket, RawSocket};
+    let borrowed = unsafe { BorrowedSocket::borrow_raw(h as RawSocket) };
+    borrowed
+        .try_clone_to_owned()
+        .map(|socket| socket.into_raw_socket() as HANDLE)
+}
+
+/// Adopt a raw HANDLE into a [`RedirectFile`]: a SOCKET goes into
+/// `OwnedSocket` (`closesocket` on drop), everything else into
+/// `File` — the socket-safe twin of `handle_to_file` (rubash#4211).
+pub fn handle_to_redirect_file(h: HANDLE) -> RedirectFile {
+    if is_socket_handle(h) {
+        use std::os::windows::io::{FromRawSocket, RawSocket};
+        RedirectFile::Socket(unsafe {
+            std::os::windows::io::OwnedSocket::from_raw_socket(h as RawSocket)
+        })
+    } else {
+        RedirectFile::File(handle_to_file(h))
+    }
+}
+
+/// Adopt a raw SOCKET handle into a [`RedirectFile`] without the
+/// `is_socket_handle` probe — the caller already knows the handle is a
+/// socket (the FileFd `is_socket` flag, set when the object was
+/// adopted). `OwnedSocket::from_raw_socket` takes ownership and runs
+/// `closesocket` on drop (rubash#4211).
+pub fn socket_handle_to_redirect_file(h: HANDLE) -> RedirectFile {
+    use std::os::windows::io::{FromRawSocket, RawSocket};
+    RedirectFile::Socket(unsafe {
+        std::os::windows::io::OwnedSocket::from_raw_socket(h as RawSocket)
+    })
+}
+
+/// `write_file_all` twin for a redirect-target [`RedirectFile`]: the
+/// socket arm sends through `send`, the file arm through `WriteFile`.
+pub fn write_redirect_file_all(file: &RedirectFile, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes)
+}
+
 /// `N>&M` dup that also marks the duplicate inheritable — a fresh handle we
 /// own, so the shared slot handle's inherit flag is never mutated (no
 /// cross-thread spawn race).
@@ -1580,6 +1799,9 @@ pub fn duplicate_handle_inheritable(h: HANDLE) -> std::io::Result<HANDLE> {
 /// Non-inheritable duplicate for parent-side staging holders (the
 /// Windows twin of `unix::duplicate_handle_cloexec`).
 pub fn duplicate_handle_cloexec(h: HANDLE) -> std::io::Result<HANDLE> {
+    if is_socket_handle(h) {
+        return duplicate_socket_handle(h);
+    }
     let mut target: HANDLE = 0;
     let ok = unsafe {
         dup_handle_raw(
@@ -2299,6 +2521,181 @@ mod tests {
         close_handle(h2);
         assert_eq!(unsafe { closesocket(h2 as usize) }, SOCKET_ERROR);
         assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn redirect_file_from_stream_marks_socket() {
+        use std::net::{TcpListener, TcpStream, UdpSocket};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+
+        let file = RedirectFile::from(client);
+        assert!(file.is_socket());
+        assert!(is_socket_handle(file.as_raw()));
+
+        let udp_client = UdpSocket::bind("127.0.0.1:0").unwrap();
+        udp_client.connect(addr).unwrap();
+        let udp = RedirectFile::from(udp_client);
+        assert!(udp.is_socket());
+    }
+
+    #[test]
+    fn redirect_file_from_fs_file_is_not_socket() {
+        let path = make_file("redirect-file.txt", PAYLOAD);
+        let file = RedirectFile::from(std::fs::File::open(&path).unwrap());
+        assert!(!file.is_socket());
+        assert!(file.as_file().is_some());
+        assert_eq!(file.into_file().map(|_| ()), Some(()));
+    }
+
+    #[test]
+    fn redirect_file_socket_drop_runs_closesocket() {
+        use std::net::{TcpListener, TcpStream, UdpSocket};
+        use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, SOCKET_ERROR, WSAENOTSOCK};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+
+        let file = RedirectFile::from(client);
+        let raw = file.as_raw();
+        drop(file);
+        // Dropping the socket variant must run closesocket: a second
+        // closesocket on the same value reports WSAENOTSOCK (the
+        // pre-#4211 File wrapper would have run CloseHandle instead,
+        // leaving the socket alive and this call succeeding).
+        assert_eq!(unsafe { closesocket(raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+
+        // The UdpSocket arm wraps the same OwnedSocket and drops the
+        // same way.
+        let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
+        udp.connect(addr).unwrap();
+        let udp_file = RedirectFile::from(udp);
+        let udp_raw = udp_file.as_raw();
+        drop(udp_file);
+        assert_eq!(unsafe { closesocket(udp_raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn redirect_file_try_clone_duplicates_socket() {
+        use std::net::{TcpListener, TcpStream};
+        use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, SOCKET_ERROR, WSAENOTSOCK};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+
+        let file = RedirectFile::from(client);
+        let dup = file.try_clone().unwrap();
+        assert!(dup.is_socket());
+        assert!(is_socket_handle(dup.as_raw()));
+        assert_ne!(dup.as_raw(), file.as_raw());
+
+        // Both owned duplicates close cleanly through closesocket.
+        let dup_raw = dup.as_raw();
+        let raw = file.as_raw();
+        drop(dup);
+        drop(file);
+        assert_eq!(unsafe { closesocket(dup_raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+        assert_eq!(unsafe { closesocket(raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn file_fd_socket_close_now_runs_closesocket() {
+        use std::net::{TcpListener, TcpStream};
+        use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, SOCKET_ERROR, WSAENOTSOCK};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(
+            RedirectFile::from(client),
+            std::path::PathBuf::from("/dev/tcp/127.0.0.1"),
+        );
+        assert!(file_fd.is_socket);
+
+        // duplicate_redirect_file runs the WSADuplicateSocket path;
+        // the result keeps the socket classification.
+        let dup = file_fd.duplicate_redirect_file().unwrap();
+        assert!(dup.is_socket());
+        assert!(is_socket_handle(dup.as_raw()));
+        drop(dup);
+
+        let raw = file_fd.handle;
+        file_fd.close_now();
+        assert_eq!(unsafe { closesocket(raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn file_fd_duplicate_preserves_socket_flag() {
+        use std::net::{TcpListener, TcpStream};
+        use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, SOCKET_ERROR, WSAENOTSOCK};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(
+            RedirectFile::from(client),
+            std::path::PathBuf::from("/dev/tcp/127.0.0.1"),
+        );
+        let dup = file_fd.duplicate().unwrap();
+        assert!(dup.is_socket);
+        assert!(is_socket_handle(dup.handle));
+        let dup_raw = dup.handle;
+        dup.close_now();
+        assert_eq!(unsafe { closesocket(dup_raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn handle_to_redirect_file_adopts_socket_as_socket() {
+        use std::net::{TcpListener, TcpStream};
+        use std::os::windows::io::IntoRawSocket;
+        use windows_sys::Win32::Networking::WinSock::{WSAGetLastError, SOCKET_ERROR, WSAENOTSOCK};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+        let raw = client.into_raw_socket() as HANDLE;
+
+        let file = handle_to_redirect_file(raw);
+        assert!(file.is_socket());
+        drop(file);
+        assert_eq!(unsafe { closesocket(raw as usize) }, SOCKET_ERROR);
+        assert_eq!(unsafe { WSAGetLastError() }, WSAENOTSOCK);
+    }
+
+    #[test]
+    fn redirect_file_write_all_sends_on_socket() {
+        use std::io::Read as _;
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (mut accepted, _) = listener.accept().unwrap();
+
+        let file = RedirectFile::from(client);
+        file.write_all(b"ping").unwrap();
+
+        let mut buf = [0u8; 16];
+        let n = accepted.read(&mut buf).unwrap();
+        assert_eq!(&buf[..n], b"ping");
     }
 }
 

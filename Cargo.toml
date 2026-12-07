@@ -2,6 +2,15 @@
 # Copyright 2024-2026 Rust-Shell Contributors
 # License: MIT
 
+# rubash#4207: the workspace table exists so build provenance can live in its
+# own package (`crates/build-info`) instead of inside the 435k-line shell
+# crate. Growing this list is a layering decision — the dependency-direction
+# gate (`scripts/check-workspace-deps.py`) pins both the members and their
+# allowed edges, so a new member cannot appear without editing that table.
+[workspace]
+members = ["crates/build-info"]
+resolver = "2"
+
 [package]
 name = "rubash"
 version = "1.5.3"
@@ -103,11 +112,13 @@ signal-hook = { version = "0.3", features = ["extended-siginfo"] }
 
 # rubash#827: build.rs stamps a `-dirty-<8 hex>` digest of the uncommitted
 # diff into the version banner (#488: a bare HEAD hash does not guarantee
-# content). The #[path]-included unit test (tests/build_rs_dirty.rs)
-# compiles build.rs into a test target, so sha2 must be a dev-dependency as
-# well as a build-dependency.
+# content). rubash#4207: the git queries and the digest moved to the
+# `rubash-build-info` workspace crate, so the *build script* no longer needs
+# `sha2` — it only re-emits the crate's two values. The test suite still
+# hashes in-process (tests/issues_2800_2999/issue2900_*), so sha2 stays a
+# dev-dependency.
 [build-dependencies]
-sha2 = "0.10"
+rubash-build-info = { path = "crates/build-info", version = "1.5.3" }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

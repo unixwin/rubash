@@ -1,6 +1,35 @@
 use super::*;
 use crate::executor::markers::{PARSE_ERROR_FIELD_SEP, STORAGE_WORD_PREFIX};
 
+pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
+    cmd.assignments.is_empty()
+        && cmd.compound_assignments.is_empty()
+        && cmd.array_element_assignments.is_empty()
+        && cmd.redirects.is_empty()
+        && cmd.redirect_in.is_none()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirect_err.is_none()
+        && cmd.redirect_err_append.is_none()
+        && cmd.heredoc.is_none()
+        && cmd.heredoc_body.is_none()
+        && cmd.heredoc_redirects.is_empty()
+        && cmd.here_string.is_none()
+        && cmd.here_string_carrier.is_none()
+        && cmd.process_substitutions.is_empty()
+        && !cmd.background
+        && cmd.pipe.is_none()
+        && cmd.pipeline_command.is_none()
+        && cmd.and_or.is_none()
+        && cmd.and_or_list.is_none()
+        && !cmd.inverted
+        && cmd.inverted_command.is_none()
+        && cmd.time_command.is_none()
+        && cmd.background_command.is_none()
+        && cmd.subshell_command.is_none()
+        && !cmd.subshell
+}
+
 /// Clears GNU execute_cmd.c's `this_command_name` when the simple command
 /// whose expansion installed it reaches `return_result` (execute_cmd.c:4952).
 /// The guard is created only after word expansion selects a non-empty command
@@ -862,7 +891,9 @@ impl Executor {
         // continue with the remaining command.
         let cmd = self.strip_invalid_env_assignment_prefixes(&cmd);
 
-        let dispatch_result = if let Some(result) = self.execute_function_command_invocation(&cmd) {
+        let dispatch_result = if let Some(result) = self.execute_hot_test_builtin_command(&cmd) {
+            result
+        } else if let Some(result) = self.execute_function_command_invocation(&cmd) {
             result
         } else if self
             .execute_assignment_or_comment_command(&cmd, original_words_had_command_substitution)?
@@ -981,6 +1012,44 @@ impl Executor {
             }
             other => other,
         }
+    }
+
+    fn execute_hot_test_builtin_command(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Option<Result<(), ExecuteError>> {
+        let word = cmd.words.first()?;
+        let bracket = match word.as_str() {
+            "[" => true,
+            "test" => false,
+            _ => return None,
+        };
+        if !hot_test_command_is_fast(cmd)
+            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
+            || self.shell_state.functions.contains_key(word)
+        {
+            return None;
+        }
+        self.note_simple_command_dispatch(word);
+        self.note_builtin_dispatch(Self::builtin_dispatch_class(word));
+        // rubash#815 profiler: this fast entry replaces the dispatch funnel
+        // that arms the tentative command frame in execute_prepared_command,
+        // yet still dispatches a confirmed builtin. Arm the same seam here so
+        // `[`/`test` stay visible (fixture demo.sh: `builtin:[` frames were
+        // missing, 12 of 21 builtin calls). Off path: one relaxed load.
+        let _profiler_command = super::profiler::enter_prepared_command(word);
+        self.special_builtin_failed.set(false);
+        *self.shell_state.expansion_command_name.borrow_mut() =
+            self.shell_state.this_command_name.borrow().clone();
+        *self.shell_state.this_command_name.borrow_mut() = Some(word.clone());
+        let result = self.execute_test_words(&cmd.words[1..], bracket, cmd);
+        if let Ok(status) = result {
+            self.exit_code = status;
+        }
+        self.update_underscore_parameter(cmd);
+        *self.shell_state.this_command_name.borrow_mut() = None;
+        Some(result.map(|_| ()))
     }
 
     /// rubash#2082: the gate behind the EX_REDIRFAIL conversions —

@@ -1262,18 +1262,34 @@ impl Executor {
         if name.starts_with('{') || !is_shell_name(name) {
             return None;
         }
-        if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
-            return None;
-        }
-        let cell = self.shell_state.env_vars.get(name)?;
-        let base = cell.strip_suffix("[@]")?;
+        // GNU chk_atstar inspects the cell of the LAST nameref in the
+        // chain (find_variable_last_nameref), so resolve the chain:
+        // nameref_target_name declines exactly where the first-cell
+        // read did (non-nameref, unresolved/circular/max-depth chain,
+        // final cell not an array reference), and a multi-hop chain to
+        // an `arr[@]' cell claims here with the same element list the
+        // quoted-positional-at segmenter would have produced for it.
+        let target = self.nameref_target_name(name)?;
+        self.unbraced_nameref_at_values_for_target(&target)
+    }
+
+    /// The word-list values for a resolved nameref target text, when
+    /// it is a valid `arr[@]' reference; the claim step of
+    /// `unbraced_nameref_at_word_values`, split out so a caller that
+    /// already resolved the chain (expand_command_word_inner,
+    /// rubash#4324 C1) can share the one resolution.
+    pub(in crate::executor) fn unbraced_nameref_at_values_for_target(
+        &self,
+        target: &str,
+    ) -> Option<Vec<String>> {
+        let base = target.strip_suffix("[@]")?;
         // GNU valid_array_reference: base must be a plain identifier (the
         // subscript is exactly `[@]' here), so the reference re-expands as
         // an array element list.
         if !is_shell_name(base) {
             return None;
         }
-        Some(self.indirect_target_values(cell))
+        Some(self.indirect_target_values(target))
     }
 
     pub(in crate::executor) fn array_at_word_values(&self, word: &str) -> Option<Vec<String>> {

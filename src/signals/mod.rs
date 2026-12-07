@@ -5,6 +5,7 @@
 //! It is crate-private: `builtins::kill` re-exports the existing public and
 //! crate-internal faces so established callers keep their paths unchanged.
 
+pub mod console_stop;
 pub mod delivery;
 pub mod dispositions;
 pub mod mailbox;

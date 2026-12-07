@@ -184,7 +184,7 @@ impl Executor {
         position: usize,
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) {
         let output_target = self.redirect_output_path_target(target);
         let path = self.session_path(match redirect {
@@ -194,7 +194,7 @@ impl Executor {
                 &self.shell_state.env_vars,
             ),
         });
-        let file_fd = crate::executor::fd_table::FileFd::from_file(file, path.into());
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path.into());
         self.store_pending_preopened(position, target, file_fd);
     }
 
@@ -644,7 +644,7 @@ impl Executor {
         // The bool marks a ReadWrite (`<>`) survivor: its socket
         // binds on both endpoints of the fd (redir.c r_input_output
         // is one O_RDWR descriptor).
-        let mut numbered: std::collections::HashMap<u32, (std::fs::File, String, bool)> =
+        let mut numbered: std::collections::HashMap<u32, (crate::fd::RedirectFile, String, bool)> =
             std::collections::HashMap::new();
         for redirect in &cmd.redirects {
             if redirect.fd_var.is_some() {
@@ -776,7 +776,7 @@ impl Executor {
         saved: &mut Vec<(u32, Option<crate::executor::fd_table::FdEntry>)>,
         fd: u32,
         target: &str,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
         readwrite: bool,
     ) -> Result<(), std::io::Error> {
         if !saved.iter().any(|(saved_fd, _)| *saved_fd == fd) {
@@ -790,7 +790,7 @@ impl Executor {
             // serves the already-bound endpoint.
             saved.push((fd, self.fd_table.saved_entry(fd)?));
         }
-        let file_fd = FileFd::from_file(file, target.into());
+        let file_fd = FileFd::from_redirect_file(file, target.into());
         if readwrite {
             // redir.c r_input_output: ONE open file description
             // serves both directions of the slot — the same FileFd
