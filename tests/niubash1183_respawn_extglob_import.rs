@@ -1,0 +1,119 @@
+//! niubash#1183: a function whose body uses extglob patterns must
+//! survive transport into the input process-substitution child.
+//!
+//! Since rubash#3250 the parser judges extglob legality at read time
+//! against the live parse gate (`PARSE_EXTENDED_GLOB`); a fresh process
+//! starts with the gate off, and `Executor::new` imports the
+//! transported `BASH_FUNC_*%%` definitions before any shopt state is
+//! applied. The input-procsub spawn (`spawn_input_process_substitution
+//! _child`) is the one fork-emulation birth whose functions ride those
+//! env entries (its sibling forms ride the respawn state channel or a
+//! source prelude), so its import rejected every extglob-bodied
+//! definition the parent had parsed legally — in the field, the
+//! bash-completion `_comp_*` family vanished at every niu startup
+//! whose prompt machinery built a `<(...)` child (first bad release:
+//! niubash 1.5.1, when the read-time gate landed). GNU's procsub child
+//! is a real fork: it inherits the parsed function and the parent's
+//! parser state wholesale and never re-parses.
+//!
+//! The fix seeds the parse gate from the transported
+//! `__RUBASH_SHOPT_STATE` for a validated internal respawn immediately
+//! before the import. Foreign births keep the default gate: GNU parses
+//! FUNCTION_IMPORT values before `initialize_bashopts` applies
+//! BASHOPTS and rejects extglob bodies there even when the environment
+//! carries `BASHOPTS=extglob` (verified against the GNU bash 5.3.20
+//! oracle) — that rejection is parity, and the control below pins it.
+
+use std::process::Command;
+
+fn run_rubash(script: &str) -> (String, String, Option<i32>) {
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg(script)
+        .env_remove("BASH_ENV")
+        .env_remove("WINUXSH_ROOT")
+        .output()
+        .expect("run rubash");
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        output.status.code(),
+    )
+}
+
+// One definition per line: each line is its own read unit, so the
+// `shopt` on line 1 has flipped the parent's gate before line 2 is
+// parsed (the read-execute cadence) — the plugin-loader contract.
+const DEFINE: &str =
+    "shopt -s extglob\n_comp_x() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }\n";
+
+/// The procsub transport is a process birth only on Windows
+/// (elsewhere the child is a real fork and inherits the parsed
+/// function directly), so the transport pins are Windows-gated.
+#[cfg(windows)]
+#[test]
+fn input_procsub_inherits_extglob_function_not_exported() {
+    // The field configuration: plugin-defined functions are not
+    // `export -f`ed; the procsub transport carries the whole table.
+    let (stdout, stderr, code) = run_rubash(&format!("{DEFINE}cat <(_comp_x a)"));
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "hit\n");
+    assert!(
+        !stderr.contains("error importing function definition"),
+        "stderr: {stderr}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn input_procsub_inherits_extglob_function_exported() {
+    let (stdout, stderr, code) =
+        run_rubash(&format!("{DEFINE}export -f _comp_x\ncat <(_comp_x a)"));
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "hit\n");
+    assert!(
+        !stderr.contains("error importing function definition"),
+        "stderr: {stderr}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn pipeline_stage_inherits_extglob_function() {
+    // Sibling respawn form (state channel): must keep working.
+    let (stdout, stderr, code) = run_rubash(&format!(
+        "{DEFINE}export -f _comp_x\n_comp_x a | cat; _comp_x z | cat"
+    ));
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "hit\nmiss\n");
+    assert!(
+        !stderr.contains("error importing function definition"),
+        "stderr: {stderr}"
+    );
+}
+
+/// Portable GNU-parity control: a foreign `BASH_FUNC_` birth carrying
+/// an extglob body must still be rejected — the child's parse gate is
+/// at its process default when the definition is imported.
+#[test]
+fn foreign_env_extglob_function_is_rejected() {
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg("_comp_x a")
+        .env(
+            "BASH_FUNC__comp_x%%",
+            "() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }",
+        )
+        .env_remove("BASH_ENV")
+        .env_remove("WINUXSH_ROOT")
+        .output()
+        .expect("run rubash");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(127), "stderr: {stderr}");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("error importing function definition for `_comp_x'"),
+        "stderr: {stderr}"
+    );
+}
