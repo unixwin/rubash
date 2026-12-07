@@ -1682,28 +1682,6 @@ impl Executor {
             // (execute_cmd.c:3668/3528), and brace-group, `time`, coproc, and
             // `&` bodies dispatch to inner command lists (or subshells whose
             // children reset the trap table, execute_cmd.c:1670).
-            let skips_debug_trap = command.function_command.is_some()
-                || command.if_command.is_some()
-                || command.loop_command.is_some()
-                || command.for_command.is_some()
-                || command.subshell_command.is_some()
-                // GNU fires the DEBUG trap once per executed simple command,
-                // never for the and/or list node itself (execute_cmd.c has no
-                // run_debug_trap call site in execute_connection_command);
-                // the folded list's members each fire through their own
-                // execute_ast below (dbg-support.tests:55/25 `[ $j -eq $n ]
-                // && j=i` fires once for `[ ...]`, twice only when `j=i` runs).
-                || command.and_or_list.is_some()
-                || command.inverted_command.is_some()
-                || command.pipeline_command.is_some()
-                || command.pipe.is_some()
-                || command.brace_group.is_some()
-                || command.case_command.is_some()
-                || command.select_command.is_some()
-                || command.time_command.is_some()
-                || command.coproc_command.is_some()
-                || command.background_command.is_some()
-                || command_is_time_prefixed_compound(command);
             let debug_trap_active = crate::builtins::trap::has_active_trap_action(
                 &self.shell_state.env_vars,
                 "DEBUG",
@@ -1726,6 +1704,13 @@ impl Executor {
             // session's scope is the attachment itself, not the
             // functrace inheritance the trap path checks.
             let session_here = self.debugger_session_here();
+            // The compound-node classification below only matters when a
+            // DEBUG action or debugger session can actually stop here. Keep
+            // it lazy: in the common untrapped hot loop the scan of every
+            // wrapper kind (including command_is_time_prefixed_compound) is
+            // pure dispatch overhead.
+            let debug_stop_possible =
+                (debug_trap_active && self.debug_trap_in_scope()) || session_here;
             // #682: a DEBUG fire (or debugger seam arrival) runs arbitrary
             // action commands that leave their own line stamps behind —
             // run_debug_trap does not restore __RUBASH_CURRENT_LINE — so the
@@ -1733,34 +1718,58 @@ impl Executor {
             // the action and must not be skipped by the stamped-by-caller
             // contract below.
             let mut line_stamp_dirty = false;
-            if !skips_debug_trap
-                && ((debug_trap_active && self.debug_trap_in_scope()) || session_here)
-                && !self.debug_trap_running
-            {
-                line_stamp_dirty = true;
-                // Bash exposes the about-to-run command's line via LINENO
-                // inside the DEBUG trap action (dbg-support2.tests).
-                self.set_current_line(command);
-                let command_text = crate::executor::command_text::bash_command_source_text(command);
-                // The main seam's kind comes from the node's own
-                // fields (150-c REPORT section 5, note 8).
-                let seam = if command.conditional_command.is_some() {
-                    crate::debugger::SeamKind::Conditional
-                } else if command.arithmetic_command.is_some() {
-                    crate::debugger::SeamKind::Arithmetic
-                } else {
-                    crate::debugger::SeamKind::SimpleCommand
-                };
-                if self.run_debug_trap(seam, &command_text)?.is_some() {
-                    // execute_cmd.c:4510: execute_simple_command returns
-                    // EXECUTION_SUCCESS for the skipped unit, and
-                    // execute_command_internal commits that as
-                    // last_command_exit_value (probe m1: after `false`, a
-                    // skipped `echo hi` leaves $? = 0).
-                    self.exit_code = 0;
-                    index += 1;
-                    close_subshell_region_if_ended!(command);
-                    continue;
+            if debug_stop_possible && !self.debug_trap_running {
+                let skips_debug_trap = command.function_command.is_some()
+                    || command.if_command.is_some()
+                    || command.loop_command.is_some()
+                    || command.for_command.is_some()
+                    || command.subshell_command.is_some()
+                    // GNU fires the DEBUG trap once per executed simple command,
+                    // never for the and/or list node itself (execute_cmd.c has no
+                    // run_debug_trap call site in execute_connection_command);
+                    // the folded list's members each fire through their own
+                    // execute_ast below (dbg-support.tests:55/25 `[ $j -eq $n ]
+                    // && j=i` fires once for `[ ...]`, twice only when `j=i` runs).
+                    || command.and_or_list.is_some()
+                    || command.inverted_command.is_some()
+                    || command.pipeline_command.is_some()
+                    || command.pipe.is_some()
+                    || command.brace_group.is_some()
+                    || command.case_command.is_some()
+                    || command.select_command.is_some()
+                    || command.time_command.is_some()
+                    || command.coproc_command.is_some()
+                    || command.background_command.is_some()
+                    || command_is_time_prefixed_compound(command);
+                // Compound nodes have no run_debug_trap call site in GNU
+                // execute_command_internal; their inner commands stop instead.
+                if !skips_debug_trap {
+                    line_stamp_dirty = true;
+                    // Bash exposes the about-to-run command's line via LINENO
+                    // inside the DEBUG trap action (dbg-support2.tests).
+                    self.set_current_line(command);
+                    let command_text =
+                        crate::executor::command_text::bash_command_source_text(command);
+                    // The main seam's kind comes from the node's own
+                    // fields (150-c REPORT section 5, note 8).
+                    let seam = if command.conditional_command.is_some() {
+                        crate::debugger::SeamKind::Conditional
+                    } else if command.arithmetic_command.is_some() {
+                        crate::debugger::SeamKind::Arithmetic
+                    } else {
+                        crate::debugger::SeamKind::SimpleCommand
+                    };
+                    if self.run_debug_trap(seam, &command_text)?.is_some() {
+                        // execute_cmd.c:4510: execute_simple_command returns
+                        // EXECUTION_SUCCESS for the skipped unit, and
+                        // execute_command_internal commits that as
+                        // last_command_exit_value (probe m1: after `false`, a
+                        // skipped `echo hi` leaves $? = 0).
+                        self.exit_code = 0;
+                        index += 1;
+                        close_subshell_region_if_ended!(command);
+                        continue;
+                    }
                 }
             }
 
