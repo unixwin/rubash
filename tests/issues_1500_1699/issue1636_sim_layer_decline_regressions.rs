@@ -544,16 +544,27 @@ fn issue1636_tty_extra_operand_is_a_usage_error() {
     let dir = scratch("tty-operand");
     // GNU: `tty junk` is a usage error (exit 2, `extra operand`
     // diagnostic); the emulation silently ignored the operand.
+    // Compare against the host `tty` binary directly so both GNU
+    // coreutils and uutils coreutils runners verify real delegation.
+    let direct = Command::new("tty")
+        .arg("junk")
+        .env("PATH", SYSTEM_PATH)
+        .output()
+        .expect("spawn tty directly");
+    let expected_status = direct.status.code().unwrap_or(-1);
+    let expected_stderr = String::from_utf8_lossy(&direct.stderr);
+    let expected_first = expected_stderr.lines().next().unwrap_or("");
     let out = run_in_dir(&dir, "tty junk", SYSTEM_PATH);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        out.status, 2,
+        out.status, expected_status,
         "stdout={:?} stderr={:?}",
         out.stdout, out.stderr
     );
     assert!(
-        out.stderr.contains("extra operand"),
-        "stderr={:?}",
+        !expected_first.is_empty() && out.stderr.contains(expected_first),
+        "expected_first={:?} stderr={:?}",
+        expected_first,
         out.stderr
     );
 }
