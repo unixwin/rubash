@@ -830,6 +830,34 @@ impl Executor {
             }
         }
 
+        // niubash#1183: a validated internal respawn is a fork
+        // emulation — GNU's fork inherits the parent's parser state
+        // wholesale and never re-parses a definition, so the import
+        // below must see the parent's parse-time extglob gate, which
+        // the transport carries as the serialized shopt state. Seed
+        // the gate from it before the import parses the transported
+        // definitions: since rubash#3250 the parser judges extglob
+        // legality at read time against the live gate, and a fresh
+        // process starts with the gate off, so definitions the parent
+        // parsed legally with extglob on (the bash-completion
+        // `_comp_*` family is the field case) were rejected here and
+        // the functions silently vanished from every respawned child.
+        // A foreign birth keeps the default gate: GNU parses the
+        // FUNCTION_IMPORT values before initialize_bashopts applies
+        // BASHOPTS, and rejects extglob bodies there even when the
+        // environment carries BASHOPTS=extglob (verified against the
+        // GNU bash 5.3.20 oracle) — that rejection is parity, not a
+        // bug, and stays.
+        if internal_respawn
+            && env_vars.get("__RUBASH_SHOPT_STATE").is_some_and(|state| {
+                state
+                    .split(crate::executor::markers::DATA_DOLLAR)
+                    .any(|entry| entry == "extglob")
+            })
+        {
+            crate::lexer::set_parse_extended_glob(true);
+        }
+
         let (mut imported_functions, imported_function_def_infos, failed_function_imports) =
             import_exported_functions_from_env(&env_vars);
         // GNU variables.c: an imported function keeps att_exported — it
