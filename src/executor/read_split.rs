@@ -119,7 +119,7 @@ fn byte_domain_text(text: &str) -> String {
 /// walk) let the lexer's carrier consumers claim them: 0x14 became `\`,
 /// 0x1f `$`, 0x11/0x13 vanished, and 0x1b stopped matching `$'\e'`
 /// patterns (rubash#3489, the bats junit formatter's ANSI strip).
-fn byte_domain_value(text: &str) -> String {
+pub(in crate::executor) fn byte_domain_value(text: &str) -> String {
     use crate::executor::substitution_metadata::{bytes_to_shell_text, shell_text_to_raw_bytes};
     bytes_to_shell_text(&shell_text_to_raw_bytes(text))
 }
