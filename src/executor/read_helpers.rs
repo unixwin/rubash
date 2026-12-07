@@ -2397,13 +2397,12 @@ impl Executor {
         // through the same route, under the same gate as
         // read_byte_domain (single-byte locale, non-ASCII involved);
         // multibyte locales and pure-ASCII records are untouched.
-        let value = if !crate::locale::is_multi_byte_active()
-            && value.chars().any(|ch| !ch.is_ascii())
-        {
-            crate::executor::read_split::byte_domain_value(&value)
-        } else {
-            value
-        };
+        let value =
+            if !crate::locale::is_multi_byte_active() && value.chars().any(|ch| !ch.is_ascii()) {
+                crate::executor::read_split::byte_domain_value(&value)
+            } else {
+                value
+            };
         let mut status = 0i32;
         for (index, name) in names.iter().enumerate() {
             let value = if index == 0 {
