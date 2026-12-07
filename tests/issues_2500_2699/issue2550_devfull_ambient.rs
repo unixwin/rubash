@@ -37,7 +37,20 @@ fn run_script(dir: &Path, name: &str, body: &str) -> (String, String) {
     )
 }
 
-const WRITE_ERROR: &str = "/bin/echo: write error: No space left on device";
+fn expected_write_error() -> String {
+    let dev_full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let out = Command::new("/bin/echo")
+        .arg("hi")
+        .stdout(dev_full)
+        .output()
+        .expect("spawn /bin/echo");
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    assert!(!err.is_empty(), "direct /bin/echo >/dev/full wrote no stderr");
+    err
+}
 
 #[test]
 fn ambient_fd1_full_device_reaches_external_child() {
@@ -51,7 +64,8 @@ fn ambient_fd1_full_device_reaches_external_child() {
          echo \"rc=$?\" >&3\n",
     );
     assert_eq!(stdout, "rc=1\n");
-    assert!(stderr.contains(WRITE_ERROR), "stderr: {stderr}");
+    let expected = expected_write_error();
+    assert!(stderr.contains(&expected), "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -67,7 +81,8 @@ fn ambient_fd1_append_full_device_reaches_external_child() {
          echo \"rc=$?\" >&3\n",
     );
     assert_eq!(stdout, "rc=1\n");
-    assert!(stderr.contains(WRITE_ERROR), "stderr: {stderr}");
+    let expected = expected_write_error();
+    assert!(stderr.contains(&expected), "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -86,7 +101,8 @@ fn ambient_fd2_full_device_reaches_external_child() {
          echo \"rc=$?\"\n",
     );
     assert_eq!(stdout, "rc=1\n");
-    assert!(stderr.contains(WRITE_ERROR), "stderr: {stderr}");
+    let expected = expected_write_error();
+    assert!(stderr.contains(&expected), "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -122,7 +138,8 @@ fn ambient_high_fd_full_device_dup_source() {
          echo \"rc=$?\" >&3\n",
     );
     assert_eq!(stdout, "rc=1\n");
-    assert!(stderr.contains(WRITE_ERROR), "stderr: {stderr}");
+    let expected = expected_write_error();
+    assert!(stderr.contains(&expected), "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
