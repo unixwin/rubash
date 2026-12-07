@@ -72,8 +72,9 @@ fn issue2042_bound_fd_write_fails_einval_read_serves_snapshot() {
         "exec 3<>{ENTRY}; head -1 <&3 > /dev/null; echo hi >&3; echo wrc=$?; head -1 <&3 | cut -c1-4"
     ));
     if host_proc_open_denies_write() {
-        assert_eq!(code, 1, "stderr: {stderr}");
+        assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
@@ -90,8 +91,9 @@ fn issue2042_exec_output_bind_fails_einval_no_phantom_file() {
         "cd \"$TMPDIR\"; cd - > /dev/null 2>&1; exec 3>{ENTRY}; echo x >&3; echo wrc=$?; test ! -e proc/self/status && echo nophantom"
     ));
     if host_proc_open_denies_write() {
-        assert_eq!(code, 1, "stderr: {stderr}");
+        assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
@@ -108,8 +110,9 @@ fn issue2042_dup_of_the_binding_keeps_the_class() {
         "exec 3>{ENTRY}; exec 4>&3; echo hi >&4; echo wrc=$?"
     ));
     if host_proc_open_denies_write() {
-        assert_eq!(code, 1, "stderr: {stderr}");
+        assert_eq!(code, 0, "stderr: {stderr}");
         assert!(stderr.contains("Permission denied"), "stderr: {stderr}");
+        assert!(stdout.contains("wrc=1"), "stdout: {stdout} stderr: {stderr}");
         return;
     }
     assert_eq!(code, 0, "stderr: {stderr}");
