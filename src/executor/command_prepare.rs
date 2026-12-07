@@ -7,7 +7,7 @@ use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
 /// The name of a whole word that is exactly one unbraced `$name`
 /// (after the same quote/storage-prefix normalization
-/// `unbraced_nameref_at_word_values` applies), or None for every other
+/// `unbraced_nameref_at_values_for_target` applies), or None for every other
 /// shape. Pure text: no store consultation.
 fn whole_word_unbraced_parameter_name(word: &str) -> Option<&str> {
     let core = word
