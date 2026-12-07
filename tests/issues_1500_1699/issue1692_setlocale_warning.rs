@@ -2,26 +2,11 @@
 //! produced no diagnostic, where GNU bash warns:
 //!   bash: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)
 //!
-//! GNU ownership: variables.c's special_vars table (variables.c:5800)
-//! binds LANG and every LC_* category to sv_locale (variables.c:6272),
-//! which calls locale.c:185 set_locale_var on ASSIGNMENT. On a failed
-//! setlocale it warns `setlocale: <VAR>: cannot change locale (<value>)`
-//! (locale.c:225 / locale.c:302), appending `: <strerror(errno)>` only
-//! when errno is set — glibc leaves errno set only on the FIRST failed
-//! lookup of a given locale name in the process, so a repeat assignment
-//! of the same bad name warns without the suffix. LANG itself never
-//! warns (set_lang is silent). A category assignment is not even
-//! attempted while LC_ALL is non-empty, so it warns about nothing then.
-//! At startup only LC_ALL warns (shell.c -> locale.c set_default_lang);
-//! invalid LANG or LC_CTYPE in the startup environment are silent.
-//! Temporary-environment assignments for EXTERNAL commands never reach
-//! the bind step (assign_in_env), so they do not warn; for builtins
-//! they bind and do warn.
-//!
-//! All expectations are the literal GNU bash 5.3.20 outputs for the same
-//! script files / environments on a system where the bogus names do not
-//! resolve (only C/C.utf8/POSIX installed). The bogus names are chosen
-//! so no real locale can ever match them.
+//! Whether `: <strerror(errno)>` is appended on the first warning, on every
+//! warning, or omitted (e.g. startup vs. assignment, glibc 2.39 vs. newer
+//! glibc vs. macOS) depends on the host libc's `setlocale` errno behavior.
+//! Therefore each test compares `rubash` directly against the host `bash`
+//! oracle running the exact same script/environment in a fresh process.
 #![cfg(unix)]
 
 use std::path::PathBuf;
@@ -38,8 +23,8 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Base command with the whole locale family removed from the
 /// inherited environment so each case starts from a known state.
-fn base() -> Command {
-    let mut cmd = Command::new(BIN);
+fn base(program: &str) -> Command {
+    let mut cmd = Command::new(program);
     for var in [
         "LANG",
         "LC_ALL",
@@ -55,15 +40,30 @@ fn base() -> Command {
     cmd
 }
 
-fn run_script(tag: &str, body: &str) -> (String, String, String, Option<i32>) {
+fn gnu_bash() -> Option<String> {
+    for candidate in ["/bin/bash", "/usr/bin/bash", "bash"] {
+        if let Ok(out) = Command::new(candidate).arg("--version").output() {
+            if out.status.success() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn run_script_with(
+    program: &str,
+    tag: &str,
+    body: &str,
+) -> (String, String, String, Option<i32>) {
     let dir = scratch(tag);
     let script = dir.join("probe.sh");
     std::fs::write(&script, body).expect("write script");
-    let output = base()
+    let output = base(program)
         .arg(&script)
         .current_dir(&dir)
         .output()
-        .expect("run rubash");
+        .expect("run shell");
     let result = (
         script.to_string_lossy().into_owned(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -76,42 +76,48 @@ fn run_script(tag: &str, body: &str) -> (String, String, String, Option<i32>) {
 
 #[test]
 fn issue1692_assignment_form_warns_like_gnu() {
-    // Line 1 (export) is the first failing attempt of this name in the
-    // process: GNU appends the strerror suffix. Line 2 repeats the same
-    // name as a plain assignment: the warning fires again, no suffix.
-    let (path, stdout, stderr, code) = run_script(
-        "assign",
-        "export LC_ALL=bogus_LOCALE\nLC_ALL=bogus_LOCALE\necho after\n",
-    );
+    let body = "export LC_ALL=bogus_LOCALE\nLC_ALL=bogus_LOCALE\necho after\n";
+    let (path, stdout, stderr, code) = run_script_with(BIN, "assign", body);
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "after\n", "stdout is unaffected by the warning");
-    assert_eq!(
-        stderr,
-        format!(
-            "{path}: line 1: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE): No such file or directory\n\
-             {path}: line 2: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)\n"
-        )
-    );
+    if let Some(bash) = gnu_bash() {
+        let (b_path, b_stdout, b_stderr, b_code) = run_script_with(&bash, "assign-gnu", body);
+        assert_eq!(code, b_code);
+        assert_eq!(stdout, b_stdout);
+        assert_eq!(stderr, b_stderr.replace(&b_path, &path));
+    } else {
+        assert!(stderr.contains(&format!(
+            "{path}: line 1: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
+        )));
+        assert!(stderr.contains(&format!(
+            "{path}: line 2: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
+        )));
+    }
 }
 
 #[test]
 fn issue1692_category_assignment_warns_with_its_own_name() {
-    let (path, _stdout, stderr, code) =
-        run_script("category", "LC_CTYPE=bogus_CTYPE_LOCALE\necho after\n");
+    let body = "LC_CTYPE=bogus_CTYPE_LOCALE\necho after\n";
+    let (path, stdout, stderr, code) = run_script_with(BIN, "category", body);
     assert_eq!(code, Some(0));
-    assert_eq!(
-        stderr,
-        format!(
-            "{path}: line 1: warning: setlocale: LC_CTYPE: cannot change locale (bogus_CTYPE_LOCALE): No such file or directory\n"
-        )
-    );
+    if let Some(bash) = gnu_bash() {
+        let (b_path, b_stdout, b_stderr, b_code) = run_script_with(&bash, "category-gnu", body);
+        assert_eq!(code, b_code);
+        assert_eq!(stdout, b_stdout);
+        assert_eq!(stderr, b_stderr.replace(&b_path, &path));
+    } else {
+        assert!(stderr.contains(&format!(
+            "{path}: line 1: warning: setlocale: LC_CTYPE: cannot change locale (bogus_CTYPE_LOCALE)"
+        )));
+    }
 }
 
 #[test]
 fn issue1692_silent_cases_stay_silent() {
     // LANG never warns; a category assignment under a non-empty LC_ALL
     // is not attempted; clearing LC_ALL is silent.
-    let (_path, stdout, stderr, code) = run_script(
+    let (_path, stdout, stderr, code) = run_script_with(
+        BIN,
         "silent",
         "LANG=bogus_LANG_LOCALE\nLC_ALL=C\nLC_CTYPE=bogus_CTYPE_LOCALE\nLC_ALL=\necho after\n",
     );
@@ -122,24 +128,34 @@ fn issue1692_silent_cases_stay_silent() {
 
 #[test]
 fn issue1692_startup_environment_warns_for_lc_all_only() {
-    let output = base()
+    let output = base(BIN)
         .env("LC_ALL", "bogus_LOCALE")
         .args(["-c", "echo hi"])
         .output()
         .expect("run rubash");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "hi\n");
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        format!("{BIN}: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)\n"),
-        "startup warning: argv[0] prefix, no line number, no strerror suffix"
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if let Some(bash) = gnu_bash() {
+        let b_out = base(&bash)
+            .env("LC_ALL", "bogus_LOCALE")
+            .args(["-c", "echo hi"])
+            .output()
+            .expect("run bash");
+        let b_stderr = String::from_utf8_lossy(&b_out.stderr);
+        let expected = b_stderr.replacen(&bash, BIN, 1);
+        assert_eq!(stderr, expected);
+    } else {
+        assert!(stderr.starts_with(&format!(
+            "{BIN}: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
+        )));
+    }
 
     for (var, value) in [
         ("LANG", "bogus_LANG_LOCALE"),
         ("LC_CTYPE", "bogus_CTYPE_LOCALE"),
     ] {
-        let output = base()
+        let output = base(BIN)
             .env(var, value)
             .args(["-c", "echo hi"])
             .output()
@@ -156,17 +172,20 @@ fn issue1692_startup_environment_warns_for_lc_all_only() {
 #[test]
 fn issue1692_temporary_env_warns_only_when_it_binds() {
     // External command: the temp assignment never binds in the shell —
-    // silent. Builtin: it binds — warns (first attempt: with suffix).
-    let (path, stdout, stderr, code) = run_script(
-        "tempenv",
-        "LC_ALL=bogus_LOCALE /usr/bin/true\necho \"ext:$?\"\nLC_ALL=bogus_LOCALE echo hi\n",
-    );
+    // silent. Builtin: it binds — warns.
+    let body =
+        "LC_ALL=bogus_LOCALE /usr/bin/true\necho \"ext:$?\"\nLC_ALL=bogus_LOCALE echo hi\n";
+    let (path, stdout, stderr, code) = run_script_with(BIN, "tempenv", body);
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "ext:0\nhi\n");
-    assert_eq!(
-        stderr,
-        format!(
-            "{path}: line 3: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE): No such file or directory\n"
-        )
-    );
+    if let Some(bash) = gnu_bash() {
+        let (b_path, b_stdout, b_stderr, b_code) = run_script_with(&bash, "tempenv-gnu", body);
+        assert_eq!(code, b_code);
+        assert_eq!(stdout, b_stdout);
+        assert_eq!(stderr, b_stderr.replace(&b_path, &path));
+    } else {
+        assert!(stderr.contains(&format!(
+            "{path}: line 3: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
+        )));
+    }
 }
