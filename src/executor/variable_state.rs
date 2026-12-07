@@ -85,12 +85,51 @@ impl Executor {
     /// input-stream level (comsub_body_alias_splice / expand_group_aliases).
     /// Returns the previous marker for resume_alias_streamed.
     pub(crate) fn mark_alias_streamed(&mut self) -> Option<String> {
+        // rubash#4324 C4: the nested streamed-call hot case writes "1"
+        // over a live "1" — a state-identical rewrite. Skip the insert
+        // and its key String allocation; keep the mirror-write note so
+        // the write stream the freshness protocol observes is exactly
+        // the one VarTable::insert would have produced (for this
+        // never-tracked housekeeping key the note is itself a no-op).
+        // The guard re-reads the LIVE value: __RUBASH_ALIAS_STREAMED is
+        // a user-assignable name, so nothing is assumed about it.
+        // Returns what insert would have returned: the old value.
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == Some("1")
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return Some("1".to_string());
+        }
         self.shell_state
             .env_vars
             .insert("__RUBASH_ALIAS_STREAMED".to_string(), "1".to_string())
     }
 
     pub(crate) fn resume_alias_streamed(&mut self, saved: Option<String>) {
+        // rubash#4324 C4: skip the restore write when the live marker
+        // already equals the saved one (common nested streamed case).
+        // Compared against the CURRENT value, so a body that changed
+        // the marker still gets the exact restore below; the mirror
+        // note is kept for the same write-stream reason as in
+        // mark_alias_streamed (VarTable::remove notes too).
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == saved.as_deref()
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return;
+        }
         match saved {
             Some(value) => {
                 self.shell_state
