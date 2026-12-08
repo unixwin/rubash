@@ -20,45 +20,31 @@ fn run_rubash(script: &str) -> (i32, String, String) {
 #[test]
 fn issue4418_printf_v_indexed_element_visible_to_length_under_nounset() {
     let script = concat!(
-        "set -u
-",
-        "f() { local w; printf -v "w[0]" %s ab; echo "[${w[0]}] len=${#w[0]}"; }
-",
-        "f
-",
+        "set -u\n",
+        "f() { local w; printf -v \"w[0]\" %s ab; echo \"[${w[0]}] len=${#w[0]}\"; }\n",
+        "f\n",
     );
     let (code, stdout, stderr) = run_rubash(script);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stderr, "");
-    assert_eq!(stdout, "[ab] len=2
-");
+    assert_eq!(stdout, "[ab] len=2\n");
 }
 
 #[test]
 fn issue4418_printf_v_assoc_and_scalar_clear_declared_unset_under_nounset() {
     let script = concat!(
-        "set -u
-",
-        "f() {
-",
-        "  local -A a
-",
-        "  printf -v "a[k]" %s xyz
-",
-        "  local s
-",
-        "  printf -v s %s hi
-",
-        "  echo "${a[k]}:${#a[k]}:${s}:${#s}"
-",
-        "}
-",
-        "f
-",
+        "set -u\n",
+        "f() {\n",
+        "  local -A a\n",
+        "  printf -v \"a[k]\" %s xyz\n",
+        "  local s\n",
+        "  printf -v s %s hi\n",
+        "  echo \"${a[k]}:${#a[k]}:${s}:${#s}\"\n",
+        "}\n",
+        "f\n",
     );
     let (code, stdout, stderr) = run_rubash(script);
     assert_eq!(code, 0, "stderr: {stderr}");
     assert_eq!(stderr, "");
-    assert_eq!(stdout, "xyz:3:hi:2
-");
+    assert_eq!(stdout, "xyz:3:hi:2\n");
 }
