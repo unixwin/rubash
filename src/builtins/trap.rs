@@ -300,22 +300,37 @@ pub(crate) fn get_trap_action(env_vars: &HashMap<String, String>, signal: &str) 
     env_vars.get(&trap_key(signal)).cloned()
 }
 
-/// Allocation-light `get_trap_action` for per-call hot paths (function
-/// entry consults DEBUG and ERR on every call, rubash#1121): the reset
-/// membership test is a split-scan of the same `:`-joined TRAP_RESET
-/// value `reset_trap_signals` collects into a BTreeSet — identical
-/// semantics (a reset signal reads as unset), without building the set.
-pub(crate) fn get_trap_action_fast(
-    env_vars: &HashMap<String, String>,
+/// Borrowing, allocation-free form of the old `get_trap_action_fast`
+/// for the
+/// function-entry save triple (rubash#4324 C4): identical semantics —
+/// the reset-list membership test is the same split-scan, and EMPTY
+/// actions stay `Some("")` exactly like the cloning form. (Unlike
+/// `active_trap_action_ref`, whose empty-means-unset filter serves the
+/// per-firing dispatch and must NOT be applied to frame saves: a
+/// `trap '' DEBUG` frame save is observable state.) The key lookup
+/// goes through a stack buffer, the pattern `active_trap_action_ref`
+/// already uses, so an untrapped signal — the hot case — allocates
+/// nothing; callers clone only when an action exists.
+pub(crate) fn get_trap_action_fast_ref<'a>(
+    env_vars: &'a HashMap<String, String>,
     signal: &str,
-) -> Option<String> {
+) -> Option<&'a str> {
     if env_vars
         .get(TRAP_RESET)
         .is_some_and(|value| value.split(':').any(|reset| reset == signal))
     {
         return None;
     }
-    env_vars.get(&trap_key(signal)).cloned()
+    let mut key_buffer = [0u8; 32];
+    let prefix = TRAP_PREFIX.as_bytes();
+    if prefix.len() + signal.len() <= key_buffer.len() {
+        key_buffer[..prefix.len()].copy_from_slice(prefix);
+        key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
+        if let Ok(key) = std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]) {
+            return env_vars.get(key).map(String::as_str);
+        }
+    }
+    env_vars.get(&trap_key(signal)).map(String::as_str)
 }
 
 /// Borrowing, allocation-free `get_trap_action` for the per-firing trap
