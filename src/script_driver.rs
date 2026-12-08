@@ -7197,11 +7197,18 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
             // console to cooked mode before the command runs so children
             // see a line-discipline console (readline save_tty_state).
             con.enable();
-            con.write(&crate::console_readline::redraw_line(
-                &prompt_tail,
-                &st.buffer,
-                st.cursor,
-            ));
+            // rubash#4412: with an empty edit buffer this frame is
+            // only the prompt, which the eprint! above just displayed
+            // (the display readline() owns) — writing it again emits
+            // the prompt twice per cycle. A preloaded buffer
+            // (operate-and-get-next) still needs its first paint.
+            if !st.buffer.is_empty() {
+                con.write(&crate::console_readline::redraw_line(
+                    &prompt_tail,
+                    &st.buffer,
+                    st.cursor,
+                ));
+            }
             let mut operate_next: Option<Option<usize>> = None;
             let mut eof_now = false;
             'console_read: loop {
@@ -7292,7 +7299,19 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
         #[cfg(unix)]
         if stdin_is_tty && console.is_none() {
             if let Some(mut guard) = tty_guard.take() {
-                let mut prev_frame: Option<(String, usize)> = None;
+                // rubash#4412: the prompt is already on screen — the
+                // loop above rendered it with eprint!, the display
+                // readline() itself owns before rl_redisplay runs
+                // (lib/readline/readline.c; display.c's first repaint
+                // paints the edit line OVER that prompt, it does not
+                // emit the prompt again). Seed the repaint baseline
+                // with the displayed frame (prompt shown, empty buffer,
+                // cursor at its end) so the first tty_redraw emits no
+                // second prompt; a preloaded buffer
+                // (operate-and-get-next) still paints, as an append of
+                // the preloaded text, and per-key repaints diff
+                // against the true baseline.
+                let mut prev_frame: Option<(String, usize)> = Some((String::new(), 0));
                 tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
                 // The #1662 pre-dispatch, duplicated for this branch —
                 // INSIDE the raw-mode region: the guard is acquired
