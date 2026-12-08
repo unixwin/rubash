@@ -1,0 +1,4 @@
+mod oils_spec_arith_regressions;
+mod oils_spec_array_regressions;
+mod oils_spec_assoc_append_regressions;
+mod oils_spec_bracket_shift_regressions;
