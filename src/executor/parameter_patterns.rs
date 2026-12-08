@@ -795,12 +795,16 @@ impl Executor {
 
             // Quoted glob metacharacters remain pattern literals. Preserve the
             // escape for the parameter matcher instead of exposing a raw marker.
+            // rubash#4421: restore DATA_BACKTICK emitted by the embedded walker
+            // for escaped/single-quoted backticks in pattern words, matching
+            // GNU quote_string_for_globbing dropping CTLESC on non-glob chars.
             expanded
                 .replace(crate::executor::markers::CTLESC, "\\")
                 .replace(
                     crate::executor::markers::DATA_BACKSLASH,
                     crate::executor::markers::PATTERN_LITERAL_BACKSLASH_STR,
                 )
+                .replace(crate::executor::markers::DATA_BACKTICK, "`")
         })
     }
 
