@@ -2521,10 +2521,25 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                     out.push(ch);
                     continue;
                 };
-                if escaped == '\'' {
+                // Same escape table as the `$(`-assignment dequoter above:
+                // GNU read_token_word keeps `\` + char in the token with
+                // quoted=1 (parse.y:5366-5398, pass_next_character), and
+                // dequote_escapes (subst.c:4692) removes the escape only at
+                // execution -- the result is never rescanned for `$`, quote
+                // or backslash syntax. A bare `$` here let the assignment
+                // expander read `\$d` as `$d` (modernish shellquote.t:8
+                // died under `set -u`), and a bare `\\` let it re-read the
+                // stored escape pair.
+                if escaped == '$' {
+                    out.push(DATA_DOLLAR);
+                } else if escaped == '\'' {
                     out.push(crate::executor::markers::DATA_SQUOTE);
                 } else if escaped == '`' {
                     out.push(crate::executor::markers::DATA_BACKTICK);
+                } else if escaped == '"' {
+                    out.push(DATA_DQUOTE);
+                } else if escaped == '\\' {
+                    out.push(crate::executor::markers::DATA_BACKSLASH);
                 } else {
                     // rubash#3816: a backslash-escaped control byte is
                     // literal data — tag it as a raw-byte marker pair.

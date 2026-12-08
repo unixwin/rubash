@@ -484,6 +484,54 @@ fn completion_regex_forms_stay_one_word_with_data_carriers() {
     assert!(assignment.raw.ends_with("]'"));
 }
 
+/// modernish lib/modernish/tst/shellquote.t:8 (rubash#2902 eco ledger): the
+/// RHS `a\"${CCv}\$d...g\`...` contains a backtick, so dequoting goes through
+/// remove_shell_quotes_outside_backticks; a backslash-escaped `$` outside the
+/// backtick body must travel as the literal-dollar carrier. GNU keeps the
+/// backslash in the token (parse.y:5366-5398 read_token_word sets quoted and
+/// pass_next_character) and dequote_escapes (subst.c:4692) removes it without
+/// rescanning for expansion. A bare `$` here makes the executor expand `$d`,
+/// and the whole tst file dies under `set -u` with "d: unbound variable".
+#[test]
+fn assignment_backtick_word_keeps_escaped_dollar_literal() {
+    let tokens = tokenize("x=a\\$d\\`lit");
+    let assignment = tokens
+        .iter()
+        .find(|token| token.kind == TokenKind::Assignment)
+        .expect("assignment token");
+    assert!(
+        assignment.value.contains(DATA_DOLLAR),
+        "value {:?} must carry the protected dollar",
+        assignment.value
+    );
+    assert!(
+        !assignment.value.contains('$'),
+        "value {:?}",
+        assignment.value
+    );
+
+    // The same dequoter must keep the stored escape pair out of the
+    // expander's re-scan: `a\\b` stores `a\b` (DATA_BACKSLASH), not a bare
+    // `\` the executor eats together with the next character.
+    let tokens = tokenize("x=a\\\\b\\`lit");
+    let assignment = tokens
+        .iter()
+        .find(|token| token.kind == TokenKind::Assignment)
+        .expect("assignment token");
+    assert!(
+        assignment
+            .value
+            .contains(crate::executor::markers::DATA_BACKSLASH),
+        "value {:?} must carry the protected backslash",
+        assignment.value
+    );
+    assert!(
+        !assignment.value.contains('\\'),
+        "value {:?}",
+        assignment.value
+    );
+}
+
 // ---------------------------------------------------------------------------
 // rubash#155 / #130: brace-group join fast path
 // ---------------------------------------------------------------------------
