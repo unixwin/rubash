@@ -441,8 +441,24 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         // evaluated.
                         rest = copy_dollar_bracket_verbatim_cursor(&mut out, rest);
                     }
+                    Some(&b @ (b'?' | b'$' | b'!' | b'#' | b'-' | b'@' | b'*' | b'0'..=b'9')) => {
+                        // GNU parse.y:5614-5626 read_token_word: `$` plus a
+                        // single-character special parameter — `$$`
+                        // included — is consumed as ONE token. Without this
+                        // arm the walk pushed the first `$` and re-entered
+                        // at the second, so `$$'bar'` cooked to `$bar`: the
+                        // `'bar'` ANSI-C span (handled as a fresh unit below)
+                        // glued onto the surviving `$` and the expander read
+                        // the variable `bar` (`set -u` in modernish
+                        // shellquote.t:91 aborted the suite with
+                        // `bar: unbound variable`).
+                        pending_name = false;
+                        out.push('$');
+                        out.push(char::from(b));
+                        rest = &rest[2..];
+                    }
                     next => {
-                        // `$` with none of the four special followers: the
+                        // `$` with none of the special followers: the
                         // original falls to the `_` arm, which arms
                         // pending_name iff the next char is a name start.
                         pending_name = next.is_some_and(|&b| q22_name_start_byte(b));
@@ -2440,6 +2456,21 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                 let seg_out_start = out.chars().count();
                 if remove_double_quoted_into(&mut out, &mut chars, true, false) {
                     reopen_doomed_segment(&mut out, seg_out_start);
+                }
+            }
+            '$' if matches!(
+                chars.peek().copied(),
+                Some('?' | '$' | '!' | '#' | '-' | '@' | '*' | '0'..='9')
+            ) =>
+            {
+                // Same GNU arm as the unquoted walk (parse.y:5614-5626):
+                // `$$` is one special-parameter token, never a literal `$`
+                // followed by a fresh `$'...'` unit — the latter cooked
+                // `x=$$'bar'` to `$bar` and stored the variable's value.
+                pending_name = false;
+                out.push('$');
+                if let Some(param) = chars.next() {
+                    out.push(param);
                 }
             }
             '$' if chars.peek() == Some(&'{') => {

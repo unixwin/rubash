@@ -2351,6 +2351,24 @@ pub(in crate::executor) fn decode_double_quotes_in_quoted_parameter_word(
             index = cursor;
             continue;
         }
+        // GNU parse.y:5614-5626 read_token_word: `$` plus a one-character
+        // special parameter (the `$$` arm included) is consumed as ONE
+        // token, so the second `$` can never introduce a `$'...'` ANSI-C
+        // span. Without this arm the flat pre-decode turned the rhs
+        // `$$'bar'` of "${u:-$$'bar'}" into `$` + decoded `bar`, and the
+        // expansion walker then expanded variable `bar` (rubash#2902,
+        // shellquote.t:91 family).
+        if chars[index] == '$'
+            && matches!(
+                chars.get(index + 1),
+                Some('?' | '$' | '!' | '#' | '-' | '@' | '*' | '0'..='9')
+            )
+        {
+            output.push('$');
+            output.push(chars[index + 1]);
+            index += 2;
+            continue;
+        }
         if chars[index] == '$' && chars.get(index + 1) == Some(&'\'') && posix && !heredoc {
             output.push(DATA_DOLLAR);
             output.push(crate::executor::markers::DATA_SQUOTE);

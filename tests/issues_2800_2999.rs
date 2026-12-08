@@ -88,6 +88,8 @@ mod issue2897_subshell_wait_isolation_regressions;
 mod issue2898_wait_pid_range_regressions;
 #[path = "issues_2800_2999/issue2900_bash_completion_chain.rs"]
 mod issue2900_bash_completion_chain;
+#[path = "issues_2800_2999/issue2902_double_dollar_ansi_c_word.rs"]
+mod issue2902_double_dollar_ansi_c_word;
 #[path = "issues_2800_2999/issue2905_ecosuite_mvdan_fixtures.rs"]
 mod issue2905_ecosuite_mvdan_fixtures;
 #[path = "issues_2800_2999/issue2906_mvdan_pinned_snippets.rs"]
