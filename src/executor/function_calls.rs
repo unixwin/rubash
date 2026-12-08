@@ -768,7 +768,7 @@ impl Executor {
         // `trap -- '' DEBUG` inside the function (rubash#4411).
         let saved_debug_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "DEBUG")
-                    .filter(|action| !action.is_empty())
+                .filter(|action| !action.is_empty())
                 .map(str::to_string);
         if saved_debug_action.is_some() && !function_traced {
             crate::builtins::trap::clear_debug_trap(&mut self.shell_state.env_vars);
@@ -781,7 +781,7 @@ impl Executor {
         let errtrace = self.shell_state.env_vars.shell_option_enabled("errtrace");
         let saved_err_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "ERR")
-                    .filter(|action| !action.is_empty())
+                .filter(|action| !action.is_empty())
                 .map(str::to_string);
         if saved_err_action.is_some() && !errtrace {
             crate::builtins::trap::clear_error_trap(&mut self.shell_state.env_vars);
@@ -798,7 +798,7 @@ impl Executor {
         // every function call.
         let saved_return_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "RETURN")
-                    .filter(|action| !action.is_empty())
+                .filter(|action| !action.is_empty())
                 .map(str::to_string);
         let return_trap_removed =
             saved_return_action.is_some() && (!function_traced || self.debug_trap_running);
