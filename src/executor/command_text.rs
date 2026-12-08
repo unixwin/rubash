@@ -308,6 +308,21 @@ pub(in crate::executor) fn simple_command_first_word_end_line(cmd: &CommandNode)
     }
 }
 
+/// execute_cmd.c:1799-1806 (execute_in_subshell): a user `( )` body
+/// that is one simple foreground command is marked CMD_NO_FORK, so a
+/// disk command execs in the subshell process itself
+/// (execute_cmd.c:5828-5834). Its signal death is therefore the parent
+/// table's whole-`( ... )` job; members of a multi-command body are
+/// forked and their notices name the bare member text (jobs.c:2172
+/// pretty_print_job -> print_pipeline). `body` is the region's command
+/// list.
+pub(in crate::executor) fn subshell_body_runs_in_parens_process(body: &[CommandNode]) -> bool {
+    let [node] = body else {
+        return false;
+    };
+    command_is_plain_simple(node) && !node.background
+}
+
 /// Whether `cmd` is a plain simple command — no compound payload and
 /// no wrapper payload (the exact predicate
 /// `simple_command_first_word_end_line` used inline before rubash#3299;
