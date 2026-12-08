@@ -768,8 +768,9 @@ impl Executor {
         // cleared on function entry and `trap -p DEBUG` still prints
         // `trap -- '' DEBUG` inside the function (rubash#4411).
         let saved_debug_action =
-            crate::builtins::trap::get_trap_action_fast(&self.shell_state.env_vars, "DEBUG")
-                .filter(|action| !action.is_empty());
+            crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "DEBUG")
+                .filter(|action| !action.is_empty())
+                .map(str::to_string);
         if saved_debug_action.is_some() && !function_traced {
             crate::builtins::trap::clear_debug_trap(&mut self.shell_state.env_vars);
         }
@@ -781,8 +782,9 @@ impl Executor {
         let errtrace =
             crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errtrace");
         let saved_err_action =
-            crate::builtins::trap::get_trap_action_fast(&self.shell_state.env_vars, "ERR")
-                .filter(|action| !action.is_empty());
+            crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "ERR")
+                .filter(|action| !action.is_empty())
+                .map(str::to_string);
         if saved_err_action.is_some() && !errtrace {
             crate::builtins::trap::clear_error_trap(&mut self.shell_state.env_vars);
         }
@@ -797,8 +799,9 @@ impl Executor {
         // (same reset-list verdict) without building the reset BTreeSet on
         // every function call.
         let saved_return_action =
-            crate::builtins::trap::get_trap_action_fast(&self.shell_state.env_vars, "RETURN")
-                .filter(|action| !action.is_empty());
+            crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "RETURN")
+                .filter(|action| !action.is_empty())
+                .map(str::to_string);
         let return_trap_removed =
             saved_return_action.is_some() && (!function_traced || self.debug_trap_running);
         if return_trap_removed {
@@ -967,10 +970,15 @@ impl Executor {
         // so lift the ambient streamed marker for its duration; any
         // other body was already expanded by its reader, so pin the
         // marker for its duration instead (see the else arm below).
-        let body_unstreamed =
-            marked_env_names(&self.shell_state.env_vars, UNSTREAMED_FUNCTION_BODIES)
-                .iter()
-                .any(|marked| marked == name);
+        // rubash#4324 C4: is_marked answers the same membership question
+        // allocation-free — UNSTREAMED_FUNCTION_BODIES is not one of the
+        // ten attribute keys, so both paths resolve to the serialized
+        // string split (VarTable::string_is_marked); marked_env_names
+        // built a Vec<String> of every unstreamed name per call.
+        let body_unstreamed = self
+            .shell_state
+            .env_vars
+            .is_marked(UNSTREAMED_FUNCTION_BODIES, name);
         let saved_alias_streamed = if body_unstreamed {
             self.suspend_alias_streamed()
         } else {

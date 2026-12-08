@@ -101,6 +101,41 @@ fn fg_subshell_member_death_names_whichever_member_is_running() {
     );
 }
 
+/// The background form: the `( )` itself is an asynchronous job,
+/// but the killed process is a non-final member running in the
+/// subshell's foreground. GNU's inner shell reports that member's
+/// own command text; the asynchronous subshell then finishes
+/// normally, so the parent prints no whole-job notice.
+#[test]
+fn bg_subshell_member_death_names_the_member_command() {
+    let (stdout, stderr) = run(
+        "bgmember",
+        "rm -f member.pid\n\
+         ( sh -c 'echo $$ > member.pid; exec sleep 5'; echo inner-done ) &\n\
+         subshell_pid=$!\n\
+         for i in 1 2 3 4 5 6 7 8 9 10; do\n\
+           test -s member.pid && break\n\
+           sleep 0.05\n\
+         done\n\
+         member_pid=$(cat member.pid)\n\
+         kill -KILL \"$member_pid\"\n\
+         wait \"$subshell_pid\"\n\
+         echo \"wait-rc=$?\"\n\
+         rm -f member.pid\n",
+    );
+    assert_eq!(stdout, "inner-done\nwait-rc=0\n", "stderr: {stderr}");
+    assert_eq!(
+        stderr.matches("Killed").count(),
+        1,
+        "exactly one member death notice; stderr: {stderr}"
+    );
+    assert_eq!(
+        notice_text(&stderr, "Killed"),
+        "sh -c 'echo $$ > member.pid; exec sleep 5'",
+        "stderr: {stderr}"
+    );
+}
+
 /// Control (the shape-split's other half): with `exec`, the
 /// subshell process BECOMES dd, so the dying process is the
 /// subshell job itself and GNU names the whole subshell text.
@@ -117,6 +152,41 @@ fn fg_subshell_exec_death_names_the_whole_subshell_text() {
     assert_eq!(
         notice_text(&stderr, "File size limit exceeded"),
         "( ulimit -f 0; exec dd if=/dev/zero of=big bs=1024 count=100 2> /dev/null )",
+        "stderr: {stderr}"
+    );
+}
+
+/// A single-simple-command body still runs in the subshell process
+/// when it carries a process substitution, so its death is the
+/// parent's whole-`( ... )` job (GNU execute_cmd.c:1799-1806).
+#[test]
+fn single_member_procsub_redirect_death_names_the_whole_subshell_text() {
+    let (stdout, stderr) = run(
+        "procsub",
+        "ulimit -f 1\n\
+         ( dd if=/dev/zero of=big bs=1024 count=4 > >(cat >/dev/null) )\n",
+    );
+    assert_eq!(stdout, "", "stderr: {stderr}");
+    assert_eq!(
+        notice_text(&stderr, "File size limit exceeded"),
+        "( dd if=/dev/zero of=big bs=1024 count=4 > >(cat > /dev/null) )",
+        "stderr: {stderr}"
+    );
+}
+
+/// Same no-fork classification with an ordinary stderr redirect
+/// beside the process substitution.
+#[test]
+fn single_member_stderr_and_procsub_redirect_death_names_the_whole_subshell_text() {
+    let (stdout, stderr) = run(
+        "procsub-stderr",
+        "ulimit -f 1\n\
+         ( dd if=/dev/zero of=big bs=1024 count=4 2>/dev/null > >(cat >/dev/null) )\n",
+    );
+    assert_eq!(stdout, "", "stderr: {stderr}");
+    assert_eq!(
+        notice_text(&stderr, "File size limit exceeded"),
+        "( dd if=/dev/zero of=big bs=1024 count=4 2> /dev/null > >(cat > /dev/null) )",
         "stderr: {stderr}"
     );
 }
