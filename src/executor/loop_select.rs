@@ -33,17 +33,19 @@ impl Executor {
         // FORCE_EOF class as in a simple command's words — the loop
         // never runs and the noninteractive shell exits (rubash#1130).
         // The simple-command pre-scan never sees these words, so scan
-        // them here (raw text when the lexer kept it).
+        // them here. rubash#4416: scan the COOKED word (the value the
+        // expansion pipeline consumes); the raw spelling is display
+        // context only, or `'$x'`/`\$x` would adjudicate as live
+        // references under set -u.
         if !for_command.default_positional {
             for (index, word) in for_command.words.iter().enumerate() {
-                let scan_text = for_command
+                let raw = for_command
                     .word_metadata
                     .get(index)
                     .map(|metadata| metadata.raw.as_str())
-                    .filter(|raw| !raw.is_empty())
-                    .unwrap_or(word.as_str());
-                if let Some(error) = self
-                    .parameter_expansion_error_in_word_isolated_with_raw(scan_text, Some(scan_text))
+                    .filter(|raw| !raw.is_empty());
+                if let Some(error) =
+                    self.parameter_expansion_error_in_word_isolated_with_raw(word, raw)
                 {
                     return self.raise_word_expansion_error(error);
                 }

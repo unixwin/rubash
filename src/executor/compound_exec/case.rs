@@ -874,13 +874,15 @@ impl Executor {
         // class before any clause is tested (rubash#1130) — the
         // simple-command pre-scan never sees the subject.
         {
-            let scan_text = if case_command.word_metadata.raw.is_empty() {
-                case_command.word.as_str()
-            } else {
-                case_command.word_metadata.raw.as_str()
-            };
+            // rubash#4416: the scan adjudicates the COOKED word — the
+            // lexer's quote/escape carriers — exactly like a
+            // simple-command word; the raw spelling is display context
+            // only. Scanning the raw source made `'$x'` and `\$x` live
+            // references and raised a false nounset FATAL under set -u.
+            let raw = (!case_command.word_metadata.raw.is_empty())
+                .then_some(case_command.word_metadata.raw.as_str());
             if let Some(error) =
-                self.parameter_expansion_error_in_word_isolated_with_raw(scan_text, Some(scan_text))
+                self.parameter_expansion_error_in_word_isolated_with_raw(&case_command.word, raw)
             {
                 return self.raise_word_expansion_error(error);
             }
@@ -982,9 +984,27 @@ impl Executor {
                     }
                     if pattern.text.contains('$') || pattern.text.contains('`') {
                         let raw = (!pattern.raw_text.is_empty()).then_some(pattern.raw_text.as_str());
-                        self.apply_parameter_assignment_expansions_in_word(&pattern.text);
+                        // rubash#4416: for an unquoted escaped pattern the
+                        // parser keeps the raw spelling (`{\$bar}`) so the
+                        // matcher can honor its escapes; the nounset scan
+                        // must judge the COOKED word instead — the dialect
+                        // every other pre-scan consumes — or `\$bar`
+                        // adjudicates as a live `$bar`. When the raw token
+                        // carried quotes the parser already stored the
+                        // cooked value, so only the escaped-only spelling
+                        // needs cooking.
+                        let scan_text = if pattern
+                            .raw_text
+                            .chars()
+                            .any(|ch| matches!(ch, '\'' | '"'))
+                        {
+                            pattern.text.clone()
+                        } else {
+                            crate::lexer::remove_shell_quotes(&pattern.text)
+                        };
+                        self.apply_parameter_assignment_expansions_in_word(&scan_text);
                         pattern_error = self
-                            .parameter_expansion_error_in_word_isolated_with_raw(&pattern.text, raw);
+                            .parameter_expansion_error_in_word_isolated_with_raw(&scan_text, raw);
                         if pattern_error.is_some() {
                             return true;
                         }

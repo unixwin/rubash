@@ -1988,9 +1988,14 @@ impl Executor {
             let trimmed = word.trim_start();
             let no_expansion = trimmed.starts_with('\'') || trimmed.starts_with("$'");
             if !no_expansion {
-                if let Some(error) = self
-                    .parameter_expansion_error_in_word_isolated_with_raw(word, Some(word.as_str()))
-                {
+                // rubash#4416: the body is source spelling; scan its
+                // COOKED equivalent (the raw text stays display context)
+                // so `\$name` never adjudicates as a live reference.
+                let cooked = crate::lexer::remove_shell_quotes(word);
+                if let Some(error) = self.parameter_expansion_error_in_word_isolated_with_raw(
+                    &cooked,
+                    Some(word.as_str()),
+                ) {
                     return Some(error);
                 }
             }
