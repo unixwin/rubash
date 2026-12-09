@@ -2075,17 +2075,11 @@ impl Executor {
             // through shell_pwd_display_path -- the one display exit
             // every PWD producer shares -- so the pushed entry
             // composes with $PWD in a single path domain.
-            let path = crate::executor::path::anchored_file_operand(
-                &source,
-                &self.shell_state.env_vars,
-            );
+            let path =
+                crate::executor::path::anchored_file_operand(&source, &self.shell_state.env_vars);
             std::fs::canonicalize(path)
                 .ok()
-                .map(|path| {
-                    crate::executor::path::shell_pwd_display_path(
-                        &path.to_string_lossy(),
-                    )
-                })
+                .map(|path| crate::executor::path::shell_pwd_display_path(&path.to_string_lossy()))
                 .unwrap_or(source)
         } else {
             source

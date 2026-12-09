@@ -88,11 +88,7 @@ fn shell_domain_form(path: &std::path::Path) -> String {
         value
     };
     let bytes = value.as_bytes();
-    if bytes.len() >= 3
-        && bytes[1] == b':'
-        && bytes[2] == b'/'
-        && bytes[0].is_ascii_alphabetic()
-    {
+    if bytes.len() >= 3 && bytes[1] == b':' && bytes[2] == b'/' && bytes[0].is_ascii_alphabetic() {
         let drive = (bytes[0] as char).to_ascii_lowercase();
         format!("/{}/{}", drive, &value[3..])
     } else {
@@ -123,9 +119,7 @@ fn audit_b4_f01_bash_source_fullpath() {
     std::fs::write(dir.join("sub/s.sh"), "echo \"src=[${BASH_SOURCE[0]}]\"\n")
         .expect("write sourced");
     let main = dir.join("main.sh");
-    let canon = shell_domain_form(
-        &std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon"),
-    );
+    let canon = shell_domain_form(&std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon"));
 
     std::fs::write(&main, "shopt -s bash_source_fullpath\n. sub/s.sh\n").expect("write main");
     let output = Command::new(shell_bin())
@@ -147,9 +141,8 @@ fn audit_b4_f01_bash_source_fullpath() {
     // launch-directory shape above and fails this one.
     std::fs::write(&main, "shopt -s bash_source_fullpath\ncd sub\n. s.sh\n")
         .expect("write main cd");
-    let cd_canon = shell_domain_form(
-        &std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon cd"),
-    );
+    let cd_canon =
+        shell_domain_form(&std::fs::canonicalize(dir.join("sub/s.sh")).expect("canon cd"));
     let output = Command::new(shell_bin())
         .args(["--noprofile", "--norc"])
         .arg(&main)
