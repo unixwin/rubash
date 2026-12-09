@@ -1,0 +1,222 @@
+//! rubash#4444 — two divergences found by the modernish capability
+//! suite (builtin.t 029 and cap/BUG_ALIASPOSX.t, item 031):
+//!
+//! 1. Pathname expansion was suppressed for a whole WORD whenever
+//!    the raw word contained any quoted segment and the parser had
+//!    recorded no literal pattern (`raw_word_suppresses_pathname_
+//!    expansion`). GNU suppresses per CHARACTER: in
+//!    `"$dir"/$pat` only the quoted characters are literal, and a
+//!    pattern arriving from an unquoted expansion in the same word
+//!    still globs. modernish's countfiles() builds exactly this
+//!    shape, so `command set --` received the literal pattern and
+//!    029 reported a wrong $#.
+//!
+//! 2. A temporary (prefix) bind of POSIXLY_CORRECT ran the
+//!    posix_initialize walk on the restore side too, resetting the
+//!    derived options (expand_aliases to the interactive default,
+//!    shift_verbose off, the sticky-on options on). GNU's temporary
+//!    environment reinstalls the saved state whole: the episode is
+//!    transparent for the five posix_vars options, while the plain
+//!    bind/unbind funnels (direct assignment, unset, `local`,
+//!    `set -o posix`) keep the walk semantics. This is the old
+//!    bash 4.2-5.0 BUG_ALIASPOSX, fixed in GNU by 5.3.20 — the
+//!    oracle for every expectation below.
+
+use std::process::Command;
+
+fn run(script: &str, cwd: Option<&std::path::Path>) -> (String, String, Option<i32>) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubash"));
+    cmd.arg("-c").arg(script).env("LC_ALL", "C.UTF-8");
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let output = cmd.output().expect("run rubash");
+    (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        output.status.code(),
+    )
+}
+
+fn expect(script: &str, want: &str) {
+    let (stdout, stderr, code) = run(script, None);
+    assert_eq!(stderr, "", "stderr: {stderr:?} script: {script}");
+    assert_eq!(code, Some(0), "script: {script}");
+    assert_eq!(stdout, want, "script: {script}");
+}
+
+fn glob_fixture() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rubash_issue4444_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create glob fixture");
+    for name in ["a.mm", "b.mm", "c.txt"] {
+        std::fs::write(dir.join(name), "").expect("write glob fixture");
+    }
+    dir
+}
+
+fn expect_in_fixture(script: &str, want: &str) {
+    let dir = glob_fixture();
+    let (stdout, stderr, code) = run(script, Some(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(stderr, "", "stderr: {stderr:?} script: {script}");
+    assert_eq!(code, Some(0), "script: {script}");
+    assert_eq!(stdout, want, "script: {script}");
+}
+
+/// The modernish countfiles shape: quoted directory variable, slash,
+/// pattern from an unquoted variable expansion.
+#[test]
+fn quoted_dir_variable_pattern_globs() {
+    expect_in_fixture(
+        r#"D=.; pat='*.mm'; set -- "$D"/$pat; printf '%s %s\n' "$#" "$1""#,
+        "2 ./a.mm\n",
+    );
+}
+
+/// Pattern supplied by an unquoted command substitution after a
+/// quoted segment.
+#[test]
+fn quoted_dir_cmdsubst_pattern_globs() {
+    expect_in_fixture(
+        r#"D=.; set -- "$D"/$(echo '*.mm'); printf '%s\n' "$#""#,
+        "2\n",
+    );
+}
+
+/// Pattern supplied by a parameter-expansion default after a quoted
+/// segment.
+#[test]
+fn quoted_dir_param_default_pattern_globs() {
+    expect_in_fixture(
+        r#"D=.; set -- "$D"/${undef:-*.mm}; printf '%s\n' "$#""#,
+        "2\n",
+    );
+}
+
+/// Old-style substitution in the same position.
+#[test]
+fn quoted_dir_backtick_pattern_globs() {
+    expect_in_fixture(
+        "D=.; set -- \"$D\"/`echo '*.mm'`; printf '%s\\n' \"$#\"",
+        "2\n",
+    );
+}
+
+/// The quoted segment may also sit mid-word (here: the slash).
+#[test]
+fn mid_word_quoted_segment_pattern_globs() {
+    expect_in_fixture(
+        r#"D=.; pat='*.mm'; set -- $D"/"$pat; printf '%s\n' "$#""#,
+        "2\n",
+    );
+}
+
+/// Control: a fully quoted pattern stays literal even with matches
+/// in the working directory.
+#[test]
+fn fully_quoted_pattern_stays_literal() {
+    expect_in_fixture(
+        r#"pat='*.mm'; set -- "$pat"; printf '%s %s\n' "$#" "$1""#,
+        "1 *.mm\n",
+    );
+}
+
+/// Control: quoted directory AND quoted pattern in one word.
+#[test]
+fn quoted_dir_and_pattern_stay_literal() {
+    expect_in_fixture(
+        r#"D=.; pat='*.mm'; set -- "$D/$pat"; printf '%s %s\n' "$#" "$1""#,
+        "1 ./*.mm\n",
+    );
+}
+
+/// Control: single-quoted pattern with an empty unquoted expansion
+/// appended — no unquoted pattern characters, no glob.
+#[test]
+fn sq_pattern_with_empty_expansion_stays_literal() {
+    expect_in_fixture(r#"set -- '*.mm'$e; printf '%s %s\n' "$#" "$1""#, "1 *.mm\n");
+}
+
+/// Control: a pattern from an expansion that matches nothing leaves
+/// the word untouched (nullglob off).
+#[test]
+fn expansion_pattern_without_match_stays_literal() {
+    expect_in_fixture(
+        r#"D=.; pat='*.zzz'; set -- "$D"/$pat; printf '%s %s\n' "$#" "$1""#,
+        "1 ./*.zzz\n",
+    );
+}
+
+/// Guard for the bounded carve-out: a quoted default inside an
+/// unquoted `${...}` is literal in GNU even though the expansion
+/// itself is unquoted — quoted spans inside the body keep the
+/// whole-word suppression. (The bare `${undef:-'*.mm'}` word never
+/// enters this predicate — raw_word_is_quoted skips brace bodies
+/// by design — and globs on master too; that is a separate,
+/// pre-existing expansion-stage divergence.)
+#[test]
+fn quoted_default_inside_expansion_stays_literal() {
+    expect_in_fixture(
+        r#"D=.; set -- "$D"/${undef:-'*.mm'}; printf '%s %s\n' "$#" "$1""#,
+        "1 ./*.mm\n",
+    );
+}
+
+/// The BUG_ALIASPOSX construction itself: aliases must still expand
+/// in an eval after a temporary POSIXLY_CORRECT prefix assignment.
+#[test]
+fn temp_posixly_correct_keeps_alias_expansion() {
+    expect(
+        "shopt -s expand_aliases; alias hi='echo ALIAS_OK'; POSIXLY_CORRECT=y command :; eval hi",
+        "ALIAS_OK\n",
+    );
+}
+
+/// The whole derived-option set is restored to its pre-command
+/// values by a temporary POSIXLY_CORRECT episode.
+#[test]
+fn temp_posixly_correct_restores_derived_options() {
+    expect(
+        "shopt -s expand_aliases; shopt -u interactive_comments; shopt -s shift_verbose; \
+         POSIXLY_CORRECT=y command :; shopt expand_aliases interactive_comments shift_verbose; echo END",
+        "expand_aliases      \ton\ninteractive_comments\toff\nshift_verbose       \ton\nEND\n",
+    );
+}
+
+/// During the temporary command, posix mode and the derived options
+/// really are on (the walk fires on the bind side).
+#[test]
+fn temp_posixly_correct_enables_posix_during_command() {
+    expect(
+        "shopt -u expand_aliases; \
+         f() { case :$SHELLOPTS: in *:posix:*) echo MODE_ON;; *) echo MODE_OFF;; esac; \
+               shopt -q expand_aliases && echo EA_ON || echo EA_OFF; }; \
+         POSIXLY_CORRECT=y f; \
+         case :$SHELLOPTS: in *:posix:*) echo AFTER_ON;; *) echo AFTER_OFF;; esac",
+        "MODE_ON\nEA_ON\nAFTER_OFF\n",
+    );
+}
+
+/// Guard: the non-temporary funnels keep the GNU walk semantics —
+/// an explicit `set -o posix` / `set +o posix` round trip still
+/// resets expand_aliases to the interactive default (oracle P4).
+#[test]
+fn set_o_posix_round_trip_still_resets_expand_aliases() {
+    expect(
+        "shopt -s expand_aliases; set -o posix; set +o posix; \
+         shopt -q expand_aliases && echo EA_ON || echo EA_OFF",
+        "EA_OFF\n",
+    );
+}
+
+/// Guard: a function-local POSIXLY_CORRECT episode also keeps the
+/// walk semantics (oracle P22).
+#[test]
+fn local_posixly_correct_still_resets_expand_aliases() {
+    expect(
+        "f() { local POSIXLY_CORRECT=y; }; shopt -s expand_aliases; f; \
+         shopt -q expand_aliases && echo EA_ON || echo EA_OFF",
+        "EA_OFF\n",
+    );
+}

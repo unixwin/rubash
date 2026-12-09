@@ -721,6 +721,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_PIPESTATUS_STATE - PIPESTATUS array state for respawned children
 // EXACT __RUBASH_POSITIONAL_PARAMS - state key (positional params) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_POSIX_MODE - state key (posix mode) - serialized across the respawn/subshell boundary; see the owning subsystem
+// EXACT __RUBASH_POSIX_TEMPENV_OPTIONS - pre-command snapshot of the posix-derived options for a temporary POSIXLY_CORRECT bind, reinstalled by the tempenv restore (rubash#4444)
 // EXACT __RUBASH_POSIX_TOOLS_DIR - state key (posix tools dir) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_READONLY_FUNCTIONS - state key (readonly functions) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_READONLY_VARS - serialized variable-name set (readonly) for child/subshell state transfer
