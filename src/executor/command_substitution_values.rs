@@ -1,3 +1,4 @@
+use std::hash::BuildHasher;
 use super::command_registry::{comsub_front_slot, ComsubFrontSlot};
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
@@ -1143,6 +1144,7 @@ impl Executor {
             let backing_dups = delivery.backing_dups.clone();
             if !delivery.is_empty() {
                 use std::os::unix::process::CommandExt;
+use std::hash::BuildHasher;
                 // SAFETY: same contract as attach_ambient_fd_pins —
                 // the closure runs only in the forked child before
                 // exec and only dup2/closes raw descriptors and opens
@@ -1619,8 +1621,8 @@ enum QuotedPositionalAtSegment {
 /// `${!name}` where `name` holds `arr[@]`/`arr[*]`: the indirect expansion
 /// is the referenced array's element list (subst.c param_expand indirect
 /// name -> array_at), not the literal text. Returns (array_name, is_star).
-fn indirect_array_target(
-    env_vars: &std::collections::HashMap<String, String>,
+fn indirect_array_target<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
     name: &str,
 ) -> Option<(String, bool)> {
     if !is_shell_name(name) {
@@ -1764,9 +1766,9 @@ fn at_slice_rest_admitted(rest: &str) -> bool {
     true
 }
 
-fn quoted_positional_at_segments(
+fn quoted_positional_at_segments<S: BuildHasher>(
     raw: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
     let chars = raw.chars().collect::<Vec<_>>();
@@ -2206,9 +2208,9 @@ fn quoted_positional_at_segments(
 /// (the caller leaves the span as ordinary text) or when the body contains
 /// anything this narrow path must not guess at: other `${...}` operator
 /// forms, backticks, or backslash escapes.
-fn quoted_body_positional_at_segments(
+fn quoted_body_positional_at_segments<S: BuildHasher>(
     body: &[char],
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
     // rubash#4273: a quoted `$*` is claimed as a PositionalStar segment

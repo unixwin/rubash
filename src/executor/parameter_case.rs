@@ -1,6 +1,7 @@
+use std::hash::BuildHasher;
 use super::*;
 
-pub(in crate::executor) fn prompt_username(_env_vars: &HashMap<String, String>) -> String {
+pub(in crate::executor) fn prompt_username<S: BuildHasher>(_env_vars: &HashMap<String, String, S>) -> String {
     // GNU parse.y:6542-6551 (decode_prompt_string `case 'u'`): the prompt
     // renders current_user.user_name, which get_current_user_info
     // (shell.c:1877-1915) fills ONCE per process from
@@ -58,8 +59,8 @@ fn os_account_user_name() -> String {
     }
 }
 
-pub(in crate::executor) fn prompt_hostname(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn prompt_hostname<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     full: bool,
 ) -> String {
     let hostname = env_vars

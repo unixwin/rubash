@@ -4,6 +4,7 @@
 //! - builtins/printf.def (`printf_builtin`)
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 use crate::shell::VariableStore;
@@ -351,7 +352,7 @@ where
 /// GNU printf.c diagnostics go through builtin_error -> error_prolog, which
 /// prefixes `./script: line N:` when running a script file and falls back to
 /// the shell name without script context (mirrors builtins/trap.rs).
-fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
+fn diagnostic_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791): the old fallback's "rubash: " literal named
     // every renamed shell "rubash" whenever one arm was missing.
@@ -361,7 +362,7 @@ fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
 /// GNU variables.c assign_readonly via bind_variable (printf.def -v):
 /// the bare `name: readonly variable` is report_error family and honors
 /// gnu_errfmt (rubash#1038).
-fn readonly_error_prefix(env_vars: &HashMap<String, String>) -> String {
+fn readonly_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791), gnu_errfmt arm included.
     crate::builtins::prefix::readonly_error_prefix(

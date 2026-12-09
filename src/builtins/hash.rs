@@ -9,6 +9,7 @@ use crate::executor::builtin_table::BuiltinRow;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 const EXECUTION_SUCCESS: i32 = 0;
@@ -492,13 +493,13 @@ pub(crate) fn remove_hashed_path(env_vars: &mut VarTable, name: &str) {
 /// arm: `./NAME` (or `./<stored path>`) wins whenever that dotted form is
 /// executable (rubash#3551), and a stored `.`-leading path that resolves
 /// to `.` itself unexecutably counts as not found (rubash#1361).
-pub(crate) fn hashed_path(env_vars: &HashMap<String, String>, name: &str) -> Option<String> {
+pub(crate) fn hashed_path<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> Option<String> {
     let name = crate::executor::substitution_metadata::fold_literal_char_escapes(name);
     let (path, _, _, chkdot) = hash_table(env_vars).remove(name.as_str())?;
     phash_search_serve(name.as_str(), &path, chkdot, env_vars)
 }
 
-pub(crate) fn hashed_entries(env_vars: &HashMap<String, String>) -> Vec<(String, String)> {
+pub(crate) fn hashed_entries<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<(String, String)> {
     let mut entries: Vec<_> = hash_table(env_vars)
         .into_iter()
         .map(|(name, (path, _, _, _))| (name, path))
@@ -515,7 +516,7 @@ pub(crate) fn hashed_entries(env_vars: &HashMap<String, String>) -> Vec<(String,
 /// of them: no entry, or an entry phash_search refuses (see
 /// [`phash_search_serve`]); the table entry itself is kept, as GNU
 /// keeps it (rubash#3359).
-pub(crate) fn phash_search(env_vars: &HashMap<String, String>, name: &str) -> Option<String> {
+pub(crate) fn phash_search<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> Option<String> {
     hashed_path(env_vars, name)
 }
 
@@ -528,11 +529,11 @@ pub(crate) fn phash_search(env_vars: &HashMap<String, String>, name: &str) -> Op
 /// `.`-leading stored path resolving to `.` unexecutably is not found
 /// (hashcmd.c:176-187 same_file); anything else keeps the stored path
 /// verbatim.
-fn phash_search_serve(
+fn phash_search_serve<S: BuildHasher>(
     name: &str,
     path: &str,
     chkdot: bool,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<String> {
     use crate::executor::path::anchor_at_session_cwd;
     use std::path::PathBuf;
@@ -603,7 +604,7 @@ fn next_hash_seq(table: &HashMap<String, (String, u32, u64, bool)>) -> u64 {
     table.values().map(|(_, _, seq, _)| *seq).max().unwrap_or(0) + 1
 }
 
-fn hash_table(env_vars: &HashMap<String, String>) -> HashMap<String, (String, u32, u64, bool)> {
+fn hash_table<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> HashMap<String, (String, u32, u64, bool)> {
     env_vars
         .get(HASH_TABLE)
         .map(|value| {

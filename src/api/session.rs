@@ -11,6 +11,7 @@
 //! the shipped hosts drive.
 
 use std::cell::RefCell;
+use std::hash::BuildHasher;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -1131,7 +1132,7 @@ impl Session {
     /// delegate to the one resolver in `executor::path`, so
     /// the contract and the tier-C form cannot disagree
     /// about a spelling.
-    pub fn resolve_shell_path_from_env(path: &str, env_vars: &HashMap<String, String>) -> PathBuf {
+    pub fn resolve_shell_path_from_env<S: BuildHasher>(path: &str, env_vars: &HashMap<String, String, S>) -> PathBuf {
         Executor::resolve_shell_path_from_env(path, env_vars)
     }
 
@@ -1142,9 +1143,9 @@ impl Session {
     /// delegating to the same `executor::path` function —
     /// logical command directories resolve to their real
     /// backing directory below the configured shell root.
-    pub fn resolve_shell_path_process_entries_from_env(
+    pub fn resolve_shell_path_process_entries_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
     ) -> Vec<PathBuf> {
         Executor::resolve_shell_path_process_entries_from_env(path, env_vars)
     }

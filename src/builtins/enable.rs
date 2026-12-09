@@ -9,6 +9,7 @@ use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -250,7 +251,7 @@ pub fn set_disabled(env_vars: &mut VarTable, name: &str, disabled: bool) {
     dynamic::set_enabled(name, !disabled);
 }
 
-pub fn is_disabled(env_vars: &HashMap<String, String>, name: &str) -> bool {
+pub fn is_disabled<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> bool {
     disabled_builtins(env_vars)
         .iter()
         .any(|disabled| disabled == name)
@@ -268,7 +269,7 @@ pub fn is_disabled(env_vars: &HashMap<String, String>, name: &str) -> bool {
 /// older shell in the colon-joined form reads as one inert name that
 /// matches no builtin; the carrier is rubash-internal and is rewritten
 /// on the first `enable` change.)
-pub(crate) fn disabled_builtins(env_vars: &HashMap<String, String>) -> Vec<String> {
+pub(crate) fn disabled_builtins<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
     env_vars
         .get(DISABLED_BUILTINS)
         .map(|value| {

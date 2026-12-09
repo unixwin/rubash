@@ -9,6 +9,7 @@
 //! exactly like a spawned rubash.exe would not.
 
 use std::borrow::Cow;
+use std::hash::BuildHasher;
 use std::cell::RefCell;
 use std::fs;
 use std::io;
@@ -8444,10 +8445,10 @@ fn common_prefix(items: &[String]) -> String {
 /// path_isdir, following links) — the stat is only meaningful for
 /// filename-flavored attempts, whose candidates' text is a path
 /// relative to the shell's working directory.
-fn candidate_is_directory(
+fn candidate_is_directory<S: BuildHasher>(
     candidate: &crate::api::capabilities::Candidate,
     policy: &crate::api::capabilities::CompletionPolicy,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> bool {
     use crate::api::capabilities::CandidateKind;
     if candidate.kind == Some(CandidateKind::Directory) {

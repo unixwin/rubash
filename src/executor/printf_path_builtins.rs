@@ -1,3 +1,4 @@
+use std::hash::BuildHasher;
 use super::*;
 
 impl Executor {
@@ -810,10 +811,10 @@ impl std::io::Write for CdErrSink<'_> {
     }
 }
 
-fn open_cd_redirect_file(
+fn open_cd_redirect_file<S: BuildHasher>(
     target: &str,
     append: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &std::path::Path,
 ) -> std::io::Result<File> {
     // G-02: relative targets anchor at the session cwd.

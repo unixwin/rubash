@@ -1,3 +1,4 @@
+use std::hash::BuildHasher;
 use super::*;
 
 /// How one `BASH_FUNC_*%%` entry's import failed, split the way GNU
@@ -22,8 +23,8 @@ pub(in crate::executor) enum ImportedFunctionFailure {
     IgnoredAttempt { name: String },
 }
 
-pub(in crate::executor) fn import_exported_functions_from_env(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn import_exported_functions_from_env<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
 ) -> (
     HashMap<String, FunctionBody>,
     HashMap<String, crate::executor::FunctionDefInfo>,

@@ -1,3 +1,4 @@
+use std::hash::BuildHasher;
 use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
@@ -1850,9 +1851,9 @@ impl Executor {
     }
 }
 
-fn direct_windows_shell_script_path(
+fn direct_windows_shell_script_path<S: BuildHasher>(
     command_name: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Option<std::path::PathBuf> {
     if !cfg!(windows) {
         return None;

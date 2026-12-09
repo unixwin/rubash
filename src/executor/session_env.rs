@@ -49,6 +49,7 @@
 //! startup consumers that run before any Session exists.
 
 use std::cell::RefCell;
+use std::hash::BuildHasher;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
@@ -276,7 +277,7 @@ impl SessionEnvOverlay {
 }
 
 /// A private block's `std::env::var`-semantics lookup.
-fn block_var(block: &HashMap<String, String>, name: &str) -> Option<String> {
+fn block_var<S: BuildHasher>(block: &HashMap<String, String, S>, name: &str) -> Option<String> {
     if let Some(value) = block.get(name) {
         return Some(value.clone());
     }

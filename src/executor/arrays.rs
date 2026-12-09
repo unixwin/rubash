@@ -27,6 +27,7 @@ pub(crate) use storage::{
 };
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 
 use super::assignment_expansion::decode_compound_expansion_carriers;
 use super::{
@@ -876,9 +877,9 @@ pub(super) fn word_is_unquoted_array_list_expansion(word: &str) -> bool {
 /// previous hand-rolled `read_dir(".")` matcher returned `None` on no
 /// match, so callers stored the literal pattern and nullglob could never
 /// empty a list (niubash #121).
-pub(super) fn pathname_expand_array_token(
+pub(super) fn pathname_expand_array_token<S: BuildHasher>(
     token: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &std::path::Path,
 ) -> crate::executor::glob::PathnameExpansion {
     crate::executor::glob::pathname_expand_word(token, env_vars, cwd, &[])
