@@ -143,7 +143,9 @@ pub(in crate::executor) fn materialize_proc_operands(
             else {
                 return arg.clone();
             };
-            let name = proc_operand_name(value).expect("splitter checked the value");
+            let Some(name) = proc_operand_name(value) else {
+                return arg.clone();
+            };
             // A fresh snapshot at the spawn boundary — the generator
             // answers a new snapshot per call, matching the procfs
             // contract that content is generated when read; the read
