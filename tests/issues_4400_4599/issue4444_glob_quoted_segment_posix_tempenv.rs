@@ -138,6 +138,51 @@ fn sq_pattern_with_empty_expansion_stays_literal() {
     expect_in_fixture(r#"set -- '*.mm'$e; printf '%s %s\n' "$#" "$1""#, "1 *.mm\n");
 }
 
+/// CodeRabbit follow-up on the admission clause: a pattern arriving
+/// from a QUOTED expansion's VALUE is quoted data in GNU (the result
+/// of `"$q"` is spliced through add_quoted_string), so an unquoted
+/// expansion elsewhere in the word must not expose it to the glob
+/// pass — `"$q"$e` stays ONE literal argument even with matches in
+/// the working directory.
+#[test]
+fn quoted_value_pattern_with_empty_expansion_stays_literal() {
+    expect_in_fixture(
+        r#"q='*.mm'; e=; set -- "$q"$e; printf '%s %s\n' "$#" "$1""#,
+        "1 *.mm\n",
+    );
+}
+
+/// Same, with a non-empty unquoted expansion appended: the merged
+/// word `*.mmX` is still one literal argument (the fixture carries
+/// a `z.mmX` the pattern would match if it ever went live).
+#[test]
+fn quoted_value_pattern_with_unquoted_expansion_stays_literal() {
+    let dir = std::env::temp_dir().join(format!("rubash_issue4444_qv_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create qv fixture");
+    for name in ["a.mm", "z.mmX"] {
+        std::fs::write(dir.join(name), "").expect("write qv fixture");
+    }
+    let (stdout, stderr, code) = run(
+        r#"q='*.mm'; e=X; set -- "$q"$e; printf '%s %s\n' "$#" "$1""#,
+        Some(&dir),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(stderr, "", "stderr: {stderr:?}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "1 *.mmX\n");
+}
+
+/// Same, with the quoted site a command substitution: its result is
+/// quoted data too.
+#[test]
+fn quoted_comsub_pattern_with_empty_expansion_stays_literal() {
+    expect_in_fixture(
+        r#"e=; set -- "$(echo '*.mm')"$e; printf '%s %s\n' "$#" "$1""#,
+        "1 *.mm\n",
+    );
+}
+
 /// Control: a pattern from an expansion that matches nothing leaves
 /// the word untouched (nullglob off).
 #[test]

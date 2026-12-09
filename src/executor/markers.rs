@@ -1236,6 +1236,56 @@ pub(crate) fn protect_ifs_chars_in_span(output: &mut String, start: usize, ifs: 
     output.push_str(&protected);
 }
 
+/// Glob-protect `text`, the pathname-expansion half of GNU's
+/// quote_string (subst.c:4773): every glob-significant character —
+/// `* ? [ ] - @ + !`, the set the lexer's quote removal CTLESC-marks
+/// in quoted literal spans (lexer/quotes.rs) — is preceded by
+/// CTLESC, the glob layer's data mark. Used for text GNU adds
+/// through add_quoted_string (subst.c:11862): a QUOTED expansion
+/// site's result is quoted data, so it must not pathname-expand
+/// even when another segment of its word is glob-active
+/// (rubash#4444 follow-up: `q='*.mm'; set -- "$q"$e` must stay one
+/// literal argument). A character already spoken for keeps exactly
+/// one mark: one preceded by CTLESC is already protected, one
+/// preceded by IFS_GLUE is the splitter's (the protect_tilde_prefix
+/// precedent), and one preceded by LITERAL_CHAR_ESCAPE is the
+/// payload half of an escaped literal pair, which a new mark would
+/// split.
+pub(crate) fn protect_glob_chars(text: &str) -> String {
+    if !text.contains(['*', '?', '[', ']', '-', '@', '+', '!']) {
+        return text.to_string();
+    }
+    let mut output = String::with_capacity(text.len() + 4);
+    let mut prev: Option<char> = None;
+    for ch in text.chars() {
+        if matches!(ch, '*' | '?' | '[' | ']' | '-' | '@' | '+' | '!')
+            && !matches!(
+                prev,
+                Some(CTLESC) | Some(IFS_GLUE) | Some(LITERAL_CHAR_ESCAPE)
+            )
+        {
+            output.push(CTLESC);
+        }
+        output.push(ch);
+        prev = Some(ch);
+    }
+    output
+}
+
+/// [`protect_glob_chars`] over the tail span of an assembled word
+/// (`output[start..]`): one expansion arm's result span, protected
+/// after the arm spliced it — the glob twin of
+/// [`protect_ifs_chars_in_span`], applied alongside it at every
+/// quoted-site close.
+pub(crate) fn protect_glob_chars_in_span(output: &mut String, start: usize) {
+    if start >= output.len() {
+        return;
+    }
+    let span = output.split_off(start);
+    let protected = protect_glob_chars(&span);
+    output.push_str(&protected);
+}
+
 /// Remove CTLESC (\x11) sentinels the lexer inserts before quoted glob
 /// metacharacters: the \x11 is a marker, the following character is the
 /// data it protects. This is the storage-side half of GNU dequote_string
