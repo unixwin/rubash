@@ -2453,8 +2453,7 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         if pattern.is_ascii() && candidate.is_ascii() {
             pattern.eq_ignore_ascii_case(&candidate)
         } else {
-            crate::locale::simple_case_lower(pattern)
-                == crate::locale::simple_case_lower(candidate)
+            crate::locale::simple_case_lower(pattern) == crate::locale::simple_case_lower(candidate)
         }
     } else {
         pattern == candidate
