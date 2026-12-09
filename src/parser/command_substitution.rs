@@ -483,7 +483,10 @@ fn dollar_command_substitution(
         if case_close_candidate
             && ((region_before && !content_before)
                 || (word_before == "in" && stage_before == 2)
-                || (case_in_stage == 2 && !region_before && !word_before.is_empty())
+                || (case_in_stage == 2
+                    && !region_before
+                    && !word_before.is_empty()
+                    && case_body_paren_depth == 0)
                 || case_in_completed_empty)
         {
             let text = chars[start..=index].iter().collect();
@@ -945,7 +948,18 @@ fn update_command_substitution_reserved_word_depth(
             return true;
         }
         // Even a non-boundary word ends the empty-case window.
-        if !completing_after_case {
+        // rubash#4440: stage 2 is exempt. A case SUBJECT is one word
+        // token, but the scanner meets it as several fragments
+        // whenever it carries an operator expansion or adjacent
+        // expansions (`${a+b}`, `${a}${b}`, `x${a-b}`): the first
+        // fragment's flush rides completing_after_case into stage
+        // 2, and the remaining fragments flush here, glued
+        // (word_boundary false), as continuations of the SAME
+        // token. Resetting the stage on them loses the preamble, so
+        // `in` never arms the pattern region and the first pattern
+        // `)` closes the substitution early, stranding the
+        // clause's `;;` outside it.
+        if !completing_after_case && *case_in_stage != 2 {
             *case_in_stage = 0;
         }
         return false;
@@ -1280,6 +1294,31 @@ mod case_reclassification_tests {
             "$(case $(case q in q) echo qq;; esac) in qq) echo n;; esac)",
             "$(if $(echo true); then echo ok; fi)",
             "$(for i in $(echo a b); do echo x; done)",
+        ] {
+            let inner = &w[2..w.len() - 1];
+            assert_eq!(extract(w).as_deref(), Some(inner), "input: {w}");
+        }
+    }
+
+    /// rubash#4440: a case subject built from an operator expansion
+    /// or adjacent expansions is ONE word token that completes in
+    /// several fragments (`${a+b}`, `${a}${b}`, `x${a-b}`). The
+    /// first fragment's completion rides completing_after_case into
+    /// stage 2 (awaiting `in`); the remaining fragments must not
+    /// reset the stage, or `in` never arms the pattern region, the
+    /// first pattern `)` truncates the body at the subject, and the
+    /// stranded clause `;;` fails the re-parse when an exported
+    /// function carrying this shape (modernish's `mktemp`) is
+    /// imported by a child shell.
+    #[test]
+    fn keeps_comsub_case_subject_with_expansion_fragments() {
+        for w in [
+            "$(case ${a+b} in d) echo hi;; esac)",
+            "$(case ${a-b} in d) echo hi;; esac)",
+            "$(case ${a:+b} in *) echo ok;; esac)",
+            "$(case ${a}${b} in d) echo hi;; esac)",
+            "$(case ${a+b}${c+d} in d) echo hi;; esac)",
+            "$(case x${a+b} in d) echo hi;; esac)",
         ] {
             let inner = &w[2..w.len() - 1];
             assert_eq!(extract(w).as_deref(), Some(inner), "input: {w}");
