@@ -9,6 +9,26 @@
 //! this helper is the single place a future NTSTATUS -> signal mapping
 //! would land.
 
+/// MSYS2/Cygwin runtime encodes a child's `SIGPIPE` termination as `13 << 8`
+/// (`3328`, `0x0D00`) in the Win32 exit code when reaped by a non-Cygwin parent
+/// (rubash#4478). Decode that wait-status code to the POSIX shell convention
+/// `128 + SIGPIPE` (`141`), leaving all normal exit codes and unrelated Win32
+/// status codes intact.
+#[cfg(any(not(unix), test))]
+const MSYS_SIGPIPE_EXIT_CODE: i32 = 13 << 8;
+
+#[cfg(any(not(unix), test))]
+const POSIX_SIGPIPE_EXIT_STATUS: i32 = 128 + 13;
+
+#[cfg(any(not(unix), test))]
+pub(crate) fn decode_windows_exit_code(code: i32) -> i32 {
+    if code == MSYS_SIGPIPE_EXIT_CODE {
+        POSIX_SIGPIPE_EXIT_STATUS
+    } else {
+        code
+    }
+}
+
 pub(crate) fn process_exit_status(status: &std::process::ExitStatus) -> i32 {
     #[cfg(unix)]
     {
@@ -16,8 +36,12 @@ pub(crate) fn process_exit_status(status: &std::process::ExitStatus) -> i32 {
         if let Some(signal) = status.signal() {
             return 128 + signal;
         }
+        status.code().unwrap_or(1)
     }
-    status.code().unwrap_or(1)
+    #[cfg(not(unix))]
+    {
+        decode_windows_exit_code(status.code().unwrap_or(1))
+    }
 }
 
 /// WTERMSIG of a reaped child, or None when it exited normally. This is the
@@ -73,7 +97,7 @@ pub(crate) fn exit_code_signal(status: &std::process::ExitStatus) -> Option<i32>
     }
     #[cfg(not(unix))]
     {
-        let code = status.code()?;
+        let code = decode_windows_exit_code(status.code()?);
         if code > 128 {
             Some(code - 128)
         } else {
@@ -104,5 +128,25 @@ mod tests {
     fn exited_child_reports_its_code() {
         let status = run_sh("exit 42");
         assert_eq!(process_exit_status(&status), 42);
+    }
+}
+
+#[cfg(test)]
+mod windows_decode_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_msys_sigpipe_wait_status_to_141() {
+        assert_eq!(decode_windows_exit_code(13 << 8), 141);
+        assert_eq!(decode_windows_exit_code(3328), 141);
+    }
+
+    #[test]
+    fn preserves_normal_and_unrelated_exit_codes() {
+        for code in [0, 1, 2, 42, 126, 127, 130, 137, 141, 143, 255, 256] {
+            assert_eq!(decode_windows_exit_code(code), code);
+        }
+        let ctrl_c_ntstatus = 0xC000_013A_u32 as i32;
+        assert_eq!(decode_windows_exit_code(ctrl_c_ntstatus), ctrl_c_ntstatus);
     }
 }
