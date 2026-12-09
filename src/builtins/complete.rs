@@ -2280,7 +2280,17 @@ where
     // matcher when the extglob shell option is on.
     let extglob = crate::builtins::shopt::option_enabled(env_vars, "extglob");
 
-    let dequoted_word = glob_unescape_word(&dequote_completion_word(parsed.word()));
+    // The unescape pass belongs to the filename generator
+    // alone: every other generator (notably -W) matches the
+    // dequoted word literally, as GNU does — unescaping there
+    // rewrites `a\b` to `ab` and wordlist candidates
+    // false-match (rubash#2905 rework).
+    let dequoted = dequote_completion_word(parsed.word());
+    let dequoted_word = if parsed.actions & CA_FILE != 0 {
+        glob_unescape_word(&dequoted)
+    } else {
+        dequoted
+    };
     let mut candidates = apply_completion_actions(
         parsed.actions,
         &dequoted_word,
