@@ -8,3 +8,6 @@ mod issue4421_pattern_escaped_backtick;
 
 #[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
 mod issue4419_quoted_at_slice;
+
+#[path = "issues_4400_4599/issue4460_globignore_fastpath_regressions.rs"]
+mod issue4460_globignore_fastpath_regressions;

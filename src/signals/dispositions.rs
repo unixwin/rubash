@@ -1497,15 +1497,9 @@ fn trap_entry_is_armed(env_vars: &std::collections::HashMap<String, String>, key
     }
 }
 
-/// Map the executor's trap table onto the kernel dispositions (unix arm of
-/// rubash#226). Mirrors GNU's per-signal rules: `trap 'action' SIG` installs
-/// the handler (sig.c:830, sa_flags=0), `trap '' SIG` sets SIG_IGN, no trap
-/// restores the entry disposition (SIG_DFL for a plain script). Called from
-/// the `trap` builtin's mutation paths and the command-boundary poll so the
-/// kernel state can never lag the trap table by more than one command.
-#[cfg(unix)]
 /// Fast `VarTable` entry point: skips the 50-key `__RUBASH_TRAP_*` scan
 /// whenever no `__RUBASH_TRAP_*` entries exist in the table.
+#[cfg(unix)]
 pub fn reconcile_kernel_trap_dispositions_table(env_vars: &crate::shell::var_table::VarTable) {
     if !env_vars.has_trap_keys()
         && !env_vars.is_interactive_flag()
@@ -1518,6 +1512,13 @@ pub fn reconcile_kernel_trap_dispositions_table(env_vars: &crate::shell::var_tab
     reconcile_kernel_trap_dispositions(env_vars);
 }
 
+/// Map the executor's trap table onto the kernel dispositions (unix arm of
+/// rubash#226). Mirrors GNU's per-signal rules: `trap 'action' SIG` installs
+/// the handler (sig.c:830, sa_flags=0), `trap '' SIG` sets SIG_IGN, no trap
+/// restores the entry disposition (SIG_DFL for a plain script). Called from
+/// the `trap` builtin's mutation paths and the command-boundary poll so the
+/// kernel state can never lag the trap table by more than one command.
+#[cfg(unix)]
 pub fn reconcile_kernel_trap_dispositions(env_vars: &std::collections::HashMap<String, String>) {
     use kernel_signals::Disposition;
     // Steady-state fast path (rubash#437). The overwhelming majority of

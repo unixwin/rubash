@@ -689,6 +689,7 @@ impl Executor {
                         | "POSIXLY_CORRECT"
                         | "BASH_XTRACEFD"
                         | "BASH_ARGV0"
+                        | "GLOBIGNORE"
                 )
             {
                 return false;

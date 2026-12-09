@@ -2656,7 +2656,14 @@ impl Executor {
     ///   arrays (BASHPID, BASH_SUBSHELL, FUNCNAME, LINENO, BASH_COMMAND,
     ///   BASH_ARGC / BASH_ARGV, BASH_LINENO, BASH_SOURCE, PIPESTATUS),
     ///   and the sv_ignoreeof option sync (IGNOREEOF / ignoreeof,
-    ///   variables.c:6205). OPTIND is deliberately NOT in it: GNU
+    ///   variables.c:6205). GLOBIGNORE is the one funnel-side name in
+    ///   the registry: its sv_globignore dotglob sync (variables.c:5778)
+    ///   runs in apply_shell_assignment AFTER the inner call, so a bind
+    ///   performed here would still see the hook on the inner path —
+    ///   but this lane's other caller (command_prepare's
+    ///   bare-assignment fast path) never runs the funnel, so the name
+    ///   is refused here to keep every bind of it on a hook-running
+    ///   path. OPTIND is deliberately NOT in it: GNU
     ///   creates OPTIND with att_integer (`declare -i OPTIND="1"`),
     ///   so it reaches this lane through the integer-literal shape
     ///   above, not as a plain name — its only inner act beyond the
@@ -2720,6 +2727,7 @@ impl Executor {
                     | "BASH_LINENO"
                     | "BASH_SOURCE"
                     | "PIPESTATUS"
+                    | "GLOBIGNORE"
             )
             || shell_assignment_needs_session_env(base)
             || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
