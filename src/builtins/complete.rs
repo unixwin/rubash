@@ -2619,6 +2619,12 @@ fn path_completion_base(word: &str) -> (&str, &str) {
     if separator_index == 0 {
         return (&word[..1], &word[..1]);
     }
+    if separator_index == 2
+        && word.as_bytes()[0].is_ascii_alphabetic()
+        && word.as_bytes()[1] == b':'
+    {
+        return (&word[..=separator_index], &word[..=separator_index]);
+    }
     (&word[..separator_index], &word[..=separator_index])
 }
 
