@@ -552,6 +552,13 @@ fn assign_printf_output(
         // the raw output text, so only the stored spelling is
         // converted here.
         env_vars.insert(name.to_string(), printf_output_to_storage(&output));
+        // rubash#2905: binding a value retires the declared-unset
+        // bit (the state_views bind discipline) — printf -v was the
+        // one bind path that left it set, so a `local x` filled by a
+        // callee's printf -v still read as unbound to the nounset
+        // length forms (${#x[@]} died in _comp__reassemble_words'
+        // callers all over bash-completion).
+        env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
         // rubash#1551 sv_path: binding a nameref cell named PATH is a
         // PATH bind (variables.c:5819/5919 -> phash_flush).
         if name == "PATH" {
@@ -632,6 +639,9 @@ fn assign_printf_output(
             )?;
             return Ok(Some(1));
         }
+        // rubash#2905: the element bind retires the base's
+        // declared-unset bit, like every other bind path.
+        env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, base);
         note_printf_locale_bind(env_vars, operand, stderr)?;
         return Ok(None);
     }
@@ -644,6 +654,8 @@ fn assign_printf_output(
         let _ = store.set_scalar(name, output.clone());
     }
     env_vars.insert(name.to_string(), output);
+    // rubash#2905: the scalar bind retires the declared-unset bit.
+    env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
     // a printf -v bind of PATH is a bind.
     if name == "PATH" {
