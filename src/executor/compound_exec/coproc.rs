@@ -2049,18 +2049,22 @@ impl Executor {
                                 CoprocFdSpec::File(file),
                                 &mut displaced_writer,
                             );
-                            out_path = Some(self.session_path(shell_path_to_windows(
-                                &target,
-                                &self.shell_state.env_vars,
-                            )));
+                            out_path = Some(self.session_path(
+                                crate::executor::path::shell_path_to_windows_for_write(
+                                    &target,
+                                    &self.shell_state.env_vars,
+                                ),
+                            ));
                         }
                         2 => {
                             err_spec = CoprocFdSpec::File(file);
                             err_touched = true;
-                            err_path = Some(self.session_path(shell_path_to_windows(
-                                &target,
-                                &self.shell_state.env_vars,
-                            )));
+                            err_path = Some(self.session_path(
+                                crate::executor::path::shell_path_to_windows_for_write(
+                                    &target,
+                                    &self.shell_state.env_vars,
+                                ),
+                            ));
                         }
                         _ => {
                             // rubash#2200: the file was already
@@ -2072,10 +2076,12 @@ impl Executor {
                                 CoprocFdBinding::File {
                                     file: FileFd::from_redirect_file(
                                         file,
-                                        self.session_path(shell_path_to_windows(
-                                            &target,
-                                            &self.shell_state.env_vars,
-                                        )),
+                                        self.session_path(
+                                            crate::executor::path::shell_path_to_windows_for_write(
+                                                &target,
+                                                &self.shell_state.env_vars,
+                                            ),
+                                        ),
                                     ),
                                     read: false,
                                     write: true,
@@ -2086,7 +2092,7 @@ impl Executor {
                 }
                 crate::parser::RedirectKind::Append => {
                     let session_target =
-                        self.session_path(self.redirect_target_filesystem_path(&target));
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     let Some(file) = coproc_open_or_report(
                         open_redirect_append(&session_target).map(crate::fd::RedirectFile::from),
                         &err_spec,
@@ -2160,7 +2166,7 @@ impl Executor {
                 }
                 crate::parser::RedirectKind::CombinedAppend => {
                     let session_target =
-                        self.session_path(self.redirect_target_filesystem_path(&target));
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     let Some(file) = coproc_open_or_report(
                         open_redirect_append(&session_target).map(crate::fd::RedirectFile::from),
                         &err_spec,
@@ -2391,8 +2397,12 @@ impl Executor {
                         );
                         err_spec = CoprocFdSpec::File(shared);
                         err_touched = true;
-                        let session_target = self
-                            .session_path(shell_path_to_windows(path, &self.shell_state.env_vars));
+                        let session_target = self.session_path(
+                            crate::executor::path::shell_path_to_windows_for_write(
+                                path,
+                                &self.shell_state.env_vars,
+                            ),
+                        );
                         out_path = Some(session_target.clone());
                         err_path = Some(session_target);
                     } else {
@@ -2541,10 +2551,12 @@ impl Executor {
                     if fd >= 3 {
                         // rubash#2200: a numbered read-write
                         // redirect binds both directions.
-                        let session_target = self.session_path(shell_path_to_windows(
-                            &target,
-                            &self.shell_state.env_vars,
-                        ));
+                        let session_target = self.session_path(
+                            crate::executor::path::shell_path_to_windows_for_write(
+                                &target,
+                                &self.shell_state.env_vars,
+                            ),
+                        );
                         let Some(file) = coproc_open_or_report(
                             std::fs::OpenOptions::new()
                                 .read(true)

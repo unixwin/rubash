@@ -4586,8 +4586,37 @@ fn unix_bin_basename(name: &str) -> Option<&str> {
         .filter(|base| !base.is_empty())
 }
 
+/// Whether a funnel resolution names an existing file to open
+/// (Read) or the place a file is created/updated (Write). The
+/// dual-layer /etc machine fallback is a Read affordance only:
+/// a Write resolution always lands on the user layer, so a
+/// redirect can never create or truncate a file in the read-only
+/// machine layer (niubash#1144).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShellPathIntent {
+    Read,
+    Write,
+}
+
 pub(crate) fn shell_path_to_windows(path: &str, env_vars: &HashMap<String, String>) -> PathBuf {
-    let mapped = shell_path_to_windows_inner(path, env_vars);
+    shell_path_to_windows_with_intent(path, env_vars, ShellPathIntent::Read)
+}
+
+/// The write-intent form of [`shell_path_to_windows`]: identical
+/// mapping, except the /etc machine-layer fallback never applies.
+pub(crate) fn shell_path_to_windows_for_write(
+    path: &str,
+    env_vars: &HashMap<String, String>,
+) -> PathBuf {
+    shell_path_to_windows_with_intent(path, env_vars, ShellPathIntent::Write)
+}
+
+pub(crate) fn shell_path_to_windows_with_intent(
+    path: &str,
+    env_vars: &HashMap<String, String>,
+    intent: ShellPathIntent,
+) -> PathBuf {
+    let mapped = shell_path_to_windows_inner(path, env_vars, intent);
     if cfg!(windows) {
         map_ntfs_colon_components(mapped)
     } else {
@@ -4685,7 +4714,11 @@ fn map_ntfs_colon_components(path: PathBuf) -> PathBuf {
     ))
 }
 
-fn shell_path_to_windows_inner(path: &str, env_vars: &HashMap<String, String>) -> PathBuf {
+fn shell_path_to_windows_inner(
+    path: &str,
+    env_vars: &HashMap<String, String>,
+    intent: ShellPathIntent,
+) -> PathBuf {
     // On Windows, a single leading backslash indicates a UNC path whose
     // prefix was consumed by shell backslash escaping.  For example, the
     // user types `cd \\DFDB-A1`, bash escaping reduces `\\` to `\`, and
@@ -4940,10 +4973,15 @@ fn shell_path_to_windows_inner(path: &str, env_vars: &HashMap<String, String>) -
             // layer is configured, an /etc path that the user layer
             // lacks resolves to the machine layer's file instead.
             // The gate is existence on both sides, so a path missing
-            // in both layers keeps the user-layer mapping (creation
-            // and writes stay on the user layer), and nothing outside
-            // /etc is ever redirected.
-            if normalized == "/etc" || normalized.starts_with("/etc/") {
+            // in both layers keeps the user-layer mapping, and
+            // nothing outside /etc is ever redirected. The fallback
+            // is READ-ONLY: a write-intent resolution (redirect and
+            // creation targets) skips it entirely, so creating or
+            // truncating a machine-only /etc path lands on the user
+            // layer instead of touching the shared install tree.
+            if intent == ShellPathIntent::Read
+                && (normalized == "/etc" || normalized.starts_with("/etc/"))
+            {
                 if let Some(machine_root) = configured_machine_shell_root(env_vars) {
                     if !mapped.exists() {
                         if let Some(machine_mapped) = map_logical_path(&normalized, &machine_root) {
@@ -5121,7 +5159,8 @@ fn configured_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> 
 
 /// The read-only machine layer of a dual-layer install (niubash#1144):
 /// backs the per-file /etc fallback in shell_path_to_windows. It is
-/// never a write target.
+/// never a write target: the fallback fires only for read-intent
+/// resolutions (see ShellPathIntent).
 fn configured_machine_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> {
     configured_root_from_names(env_vars, &["__RUBASH_MACHINE_SHELL_ROOT"])
 }
@@ -6248,6 +6287,27 @@ mod tests {
         assert_eq!(
             shell_path_to_windows("/etc/newfile", &env_vars),
             user_root.join("etc").join("newfile")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn etc_fallback_write_intent_never_leaves_user_layer() {
+        // The fallback is a read affordance. A write-intent
+        // resolution of a machine-only /etc path must name the
+        // user-layer location, so a redirect creates its override
+        // there instead of truncating the shared machine file.
+        let (base, user_root, machine_root, env_vars) = etc_fallback_roots("write-intent");
+        std::fs::write(machine_root.join("etc").join("profile"), b"# machine\n").unwrap();
+        assert_eq!(
+            shell_path_to_windows_for_write("/etc/profile", &env_vars),
+            user_root.join("etc").join("profile")
+        );
+        // ...while the read-intent resolution of the same path
+        // still falls back (the intents disagree exactly here).
+        assert_eq!(
+            shell_path_to_windows("/etc/profile", &env_vars),
+            machine_root.join("etc").join("profile")
         );
         let _ = std::fs::remove_dir_all(&base);
     }

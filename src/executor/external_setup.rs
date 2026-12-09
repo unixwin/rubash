@@ -991,7 +991,13 @@ impl Executor {
                         return self
                             .endpoint_as_own_input_binding(fd, ambient_fd, endpoint, &target);
                     }
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path = self.session_path(
+                        if entry.kind == crate::parser::RedirectKind::ReadWrite {
+                            self.redirect_target_filesystem_path_for_write(&target)
+                        } else {
+                            self.redirect_target_filesystem_path(&target)
+                        },
+                    );
                     let opened = if entry.kind == crate::parser::RedirectKind::ReadWrite {
                         std::fs::OpenOptions::new()
                             .read(true)
@@ -1398,7 +1404,8 @@ impl Executor {
                 // walk).
                 self.open_net_redirect(&target)?
             } else if redirect.append {
-                let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                let path =
+                    self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                 // niubash#519: CON has no read+write handle; a child's fd 0
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
