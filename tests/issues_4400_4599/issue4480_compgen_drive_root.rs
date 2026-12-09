@@ -20,7 +20,9 @@ fn issue4480_compgen_file_completes_drive_root_prefix() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
         assert!(
-            stdout.lines().any(|line| line.eq_ignore_ascii_case("C:/Windows")),
+            stdout
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("C:/Windows")),
             "expected C:/Windows in compgen -f C:/Win output, got: {stdout}"
         );
     }
