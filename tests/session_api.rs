@@ -1041,7 +1041,7 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
                     assert_eq!(unset_outcome.status, 0);
                     assert_eq!(session.variables().resolved_value(SHARED_KEY), None);
                 }
-                session.close().expect("session close");
+                assert_eq!(session.close(), 0);
             }));
         }
 
