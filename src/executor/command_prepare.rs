@@ -9107,8 +9107,14 @@ mod command_word_materialization_tests {
                 "raw={raw}"
             );
         }
-        assert!(super::raw_word_is_partially_quoted(Some("$(printf '')\"\"")));
-        assert!(super::raw_word_is_partially_quoted(Some("$(printf \"\")\"\"")));
-        assert!(super::raw_word_is_partially_quoted(Some("$(echo `true`)\"\"")));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf '')\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf \"\")\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(echo `true`)\"\""
+        )));
     }
 }
