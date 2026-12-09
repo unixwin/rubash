@@ -5,3 +5,6 @@
 
 #[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]
 mod issue4421_pattern_escaped_backtick;
+
+#[path = "issues_4400_4599/issue4441_posparam_at_in_braced_op.rs"]
+mod issue4441_posparam_at_in_braced_op;

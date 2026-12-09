@@ -999,7 +999,10 @@ impl Executor {
                                     element,
                                     protect_results || protect_data,
                                 );
-                                if quoted_at || (ifs_is_null && !no_split) {
+                                // rubash#4441: here-document text is
+                                // final — never mark element whitespace
+                                // (see the mut walker note).
+                                if (quoted_at || (ifs_is_null && !no_split)) && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -1088,7 +1091,9 @@ impl Executor {
                                 // is protected only under a set-null IFS on
                                 // the dollar_at path; dollar_star returns
                                 // the elements verbatim.
-                                if ifs_is_null && !no_split {
+                                // rubash#4441: here-document exemption
+                                // as in the `@` arm above.
+                                if ifs_is_null && !no_split && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )

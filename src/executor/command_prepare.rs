@@ -4408,7 +4408,18 @@ impl Executor {
         // word are literal for quote-state purposes. Preserve that context
         // when expanding an alternate fragment instead of reparsing it as an
         // independent command (which incorrectly suppresses $name in '...').
+        // A fragment carrying a `$@`/`$*`-class list is exempt: its fields
+        // are positional boundaries, not scalar text, so it must go through
+        // the reparse path in every mode — the scalar shortcut joins the
+        // list into one field (and leaks the whitespace-protection glue),
+        // while GNU keeps one field per element for `${param+"$@"}` under
+        // `set -o posix` exactly as in default mode (rubash#4441).
         if self.posix_mode_enabled()
+            && !fragment.contains("$@")
+            && !fragment.contains("${@")
+            && !fragment.contains("$*")
+            && !fragment.contains("${*")
+            && !alternate_contains_braced_at_list_reference(fragment)
             && fragment.starts_with('\"')
             && fragment.ends_with('\"')
             && fragment.len() >= 2
