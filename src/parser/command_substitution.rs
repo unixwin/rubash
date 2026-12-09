@@ -301,6 +301,36 @@ fn dollar_command_substitution(
                 continue;
             }
         }
+        // rubash#4442: a `${...}` parameter expansion is likewise
+        // one word unit (parse_matched_pair): its interior
+        // operators (`+`, `-`, `:`, `/`, ...) must never reach the
+        // case word machine as word completions -- `$(case
+        // ${A+d}${B+F} in d) ...` completed a "word" at the `+`
+        // inside the first expansion, and that second completion
+        // zeroed the case stage before `in` arrived, so the
+        // pattern region never armed and the pattern's `)` was
+        // misread as the end of the substitution. The funsub
+        // spellings (`${ `, `${|`) are NOT parameter expansions;
+        // the match arm below owns them via skip_funsub_body.
+        if ch == '$'
+            && !single
+            && chars.get(index + 1) == Some(&'{')
+            && !matches!(chars.get(index + 2), Some(' ' | '\t' | '\n' | '|'))
+        {
+            let (end, _, closed) = crate::lexer::skip_braced_unit_scan(chars, index + 1);
+            if closed {
+                index = end;
+                if !double {
+                    word.push('\u{1}');
+                    if case_depth > 0 && case_pattern_region {
+                        case_pattern_content = true;
+                        case_in_completed_empty = false;
+                    }
+                }
+                token_boundary = false;
+                continue;
+            }
+        }
         // Heredoc bodies are opaque to command-substitution delimiter matching.
         if ch == '<' && !single && !double && chars.get(index + 1) == Some(&'<') {
             if let Some((next_index, header_close)) =
@@ -803,6 +833,24 @@ fn update_command_substitution_case_depth(
     if single || double {
         word.clear();
         *word_boundary = false;
+        return;
+    }
+
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
         return;
     }
 
