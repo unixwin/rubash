@@ -96,8 +96,7 @@ fn issue4447_declare_array_out_of_range_negative_length_stores_no_elements() {
 fn issue4447_local_at_out_of_range_negative_length_stores_no_elements() {
     // Inside the function the positional list is empty, so offset 2
     // resolves out of range: GNU stores zero elements, no error.
-    let (stdout, stderr, code) =
-        rubash("f() { local -a y=(\"${@:2:-1}\"); declare -p y; }\nf");
+    let (stdout, stderr, code) = rubash("f() { local -a y=(\"${@:2:-1}\"); declare -p y; }\nf");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "declare -a y=()\n");
     assert_eq!(stderr, "");
@@ -129,7 +128,8 @@ fn issue4447_declare_scalar_empty_slice_stays_one_element() {
 
 #[test]
 fn issue4447_declare_in_range_slice_still_fans_out() {
-    let (stdout, _, code) = rubash("arr=(aa bb cc dd)\ndeclare -a y=(\"${arr[@]:1:2}\")\ndeclare -p y");
+    let (stdout, _, code) =
+        rubash("arr=(aa bb cc dd)\ndeclare -a y=(\"${arr[@]:1:2}\")\ndeclare -p y");
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "declare -a y=([0]=\"bb\" [1]=\"cc\")\n");
 }
