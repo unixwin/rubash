@@ -1,6 +1,7 @@
 use super::super::pattern_contains_glob;
 use super::pattern::{
-    case_pattern_matches, case_pattern_matches_nocase, sides_need_byte_char_matching,
+    case_pattern_matches, case_pattern_matches_nocase, eq_ignore_case_locale,
+    sides_need_byte_char_matching,
 };
 
 pub(in crate::executor) fn is_conditional_file_unary(op: &str) -> bool {
@@ -247,7 +248,7 @@ pub(in crate::executor) fn conditional_pattern_or_string_matches(
             case_pattern_matches(right, left)
         }
     } else if nocase {
-        left.eq_ignore_ascii_case(right)
+        eq_ignore_case_locale(left, right)
     } else {
         left == right
     }

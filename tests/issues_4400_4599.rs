@@ -11,3 +11,6 @@ mod issue4419_quoted_at_slice;
 
 #[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
 mod issue4447_negative_length_declare_slice;
+
+#[path = "issues_4400_4599/issue4483_nocase_nonascii_folding.rs"]
+mod issue4483_nocase_nonascii_folding;

@@ -957,6 +957,8 @@ impl Executor {
                     } else {
                         extglob_case_pattern_matches(&right_pattern, &left)
                     }
+                } else if nocasematch {
+                    crate::executor::conditional::case_pattern_matches_nocase(&right_pattern, &left)
                 } else {
                     crate::executor::conditional::case_pattern_matches(&right_pattern, &left)
                 };
@@ -985,6 +987,8 @@ impl Executor {
                     } else {
                         extglob_case_pattern_matches(&right_pattern, &left)
                     }
+                } else if nocasematch {
+                    crate::executor::conditional::case_pattern_matches_nocase(&right_pattern, &left)
                 } else {
                     crate::executor::conditional::case_pattern_matches(&right_pattern, &left)
                 };
