@@ -1330,7 +1330,7 @@ pub(crate) fn read_next_source_group(
     // rubash#1961: the feeder now runs in BOTH arms. The alias-live arm
     // feeds it the streaming expansion's committed output (below), the
     // non-alias arm the raw lines as before.
-    let mut scan = Some(crate::lexer::GroupScanFeeder::new(posix));
+    let mut scan = crate::lexer::GroupScanFeeder::new(posix);
     // The alias-live arm's streaming expander, with the same lookup
     // expand_group_aliases builds (the table cannot change mid-gather:
     // nothing executes between the gather's lines).
@@ -1452,7 +1452,7 @@ pub(crate) fn read_next_source_group(
         }
         group.push((text.to_string(), is_body));
         pending.push_str(raw);
-        if aliases_live {
+        if let Some(scanner) = alias_scan.as_mut() {
             // rubash#1961: advance the streaming expander by this raw
             // line and feed whatever output it commits to the same
             // machines the non-alias arm feeds raw lines to. The
@@ -1460,7 +1460,6 @@ pub(crate) fn read_next_source_group(
             // text here; `pending` above stays the raw group text.
             // Committed output is append-only, so the battery's
             // checkpoints stay valid, exactly as in the raw arm.
-            let scanner = alias_scan.as_mut().expect("alias arm scanner");
             scanner.push_line(raw);
             let delta = scanner.take_committed();
             if !delta.is_empty() {
@@ -1476,9 +1475,7 @@ pub(crate) fn read_next_source_group(
                 while let Some(rel) = expanded_tail[cursor..].find('\n') {
                     let nl = cursor + rel;
                     expanded_fed_len += nl + 1 - cursor;
-                    scan.as_mut()
-                        .expect("feeder")
-                        .push_line(&expanded_tail[cursor..nl], expanded_fed_len);
+                    scan.push_line(&expanded_tail[cursor..nl], expanded_fed_len);
                     cursor = nl + 1;
                 }
                 expanded_tail.drain(..cursor);
@@ -1491,15 +1488,11 @@ pub(crate) fn read_next_source_group(
                 // arm's final push_line.
                 expanded_fed_len += expanded_tail.len();
                 let piece = std::mem::take(&mut expanded_tail);
-                scan.as_mut()
-                    .expect("feeder")
-                    .push_line(&piece, expanded_fed_len);
+                scan.push_line(&piece, expanded_fed_len);
             }
         } else {
             text_scans.push_raw_line(raw);
-            if let Some(scan) = scan.as_mut() {
-                scan.push_line(text, pending.len());
-            }
+            scan.push_line(text, pending.len());
         }
         if pending_heredocs.is_empty() && (!saw_heredoc || paren_depth <= 0) {
             // rubash#1961 parked-candidate verdicts. While the
@@ -1537,62 +1530,57 @@ pub(crate) fn read_next_source_group(
             //    large group costs seconds). A speculative break
             //    earns no certification: the real feeder never
             //    lexed the tail.
-            let scanner_parked = alias_scan.as_ref().is_some_and(|scanner| scanner.parked());
-            if scanner_parked
-                && *index < raw_lines.len()
-                && !alias_scan.as_ref().expect("scanner").park_needs_batch()
-            {
-                // Trivial park: batch verdict is "needs more" by
-                // construction — the group simply stays open.
-                park_shadow = None;
-                continue;
-            }
-            if scanner_parked && *index < raw_lines.len() {
-                // Unit park, not the final line: the speculative
-                // verdict, computed over the ParkShadow's
-                // incrementally advanced clones of the machines.
-                // Inside the shadow's refresh window the standing
-                // "needs more" verdict is reused as-is.
-                if let Some(shadow) = &park_shadow {
-                    if shadow.base_pending_len == expanded_pending.len()
-                        && shadow.base_fed_len == expanded_fed_len
-                        && pending.len() < shadow.next_refresh_at
-                    {
-                        continue;
+            if let Some(parked_scanner) = alias_scan.as_ref().filter(|scanner| scanner.parked()) {
+                if *index < raw_lines.len() && !parked_scanner.park_needs_batch() {
+                    // Trivial park: batch verdict is "needs more" by
+                    // construction — the group simply stays open.
+                    park_shadow = None;
+                    continue;
+                }
+                if *index < raw_lines.len() {
+                    // Unit park, not the final line: the speculative
+                    // verdict, computed over the ParkShadow's
+                    // incrementally advanced clones of the machines.
+                    // Inside the shadow's refresh window the standing
+                    // "needs more" verdict is reused as-is.
+                    if let Some(shadow) = &park_shadow {
+                        if shadow.base_pending_len == expanded_pending.len()
+                            && shadow.base_fed_len == expanded_fed_len
+                            && pending.len() < shadow.next_refresh_at
+                        {
+                            continue;
+                        }
                     }
+                    let spec_scanner = parked_scanner.clone();
+                    let spec_delta = spec_scanner.finish();
+                    let shadow = match park_shadow.as_mut() {
+                        Some(sh) if sh.matches(&expanded_pending, expanded_fed_len, &spec_delta) => {
+                            sh
+                        }
+                        _ => park_shadow.insert(ParkShadow::snapshot(
+                            &scan,
+                            &text_scans,
+                            &expanded_pending,
+                            &expanded_tail,
+                            expanded_fed_len,
+                        )),
+                    };
+                    shadow.advance(&spec_delta);
+                    let needs_more = shadow.needs_more(group_has_body);
+                    shadow.next_refresh_at = pending.len() + 1024;
+                    if !needs_more {
+                        broke_complete = true;
+                        break;
+                    }
+                    continue;
                 }
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
-                let spec_delta = spec_scanner.finish();
-                if park_shadow
-                    .as_ref()
-                    .is_none_or(|sh| !sh.matches(&expanded_pending, expanded_fed_len, &spec_delta))
-                {
-                    park_shadow = Some(ParkShadow::snapshot(
-                        scan.as_ref().expect("feeder"),
-                        &text_scans,
-                        &expanded_pending,
-                        &expanded_tail,
-                        expanded_fed_len,
-                    ));
-                }
-                let shadow = park_shadow.as_mut().expect("shadow");
-                shadow.advance(&spec_delta);
-                let needs_more = shadow.needs_more(group_has_body);
-                shadow.next_refresh_at = pending.len() + 1024;
-                if !needs_more {
-                    broke_complete = true;
-                    break;
-                }
-                continue;
-            }
-            if scanner_parked {
                 // Final line of the input with the expander still
                 // parked: if a ParkShadow is live and the final
                 // speculative expansion still extends it, finish the
                 // verdict on the shadow (feeding its buffered
                 // partial piece as the final line) instead of
                 // re-feeding the whole tail into fresh clones.
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
+                let spec_scanner = parked_scanner.clone();
                 let spec_delta = spec_scanner.finish();
                 if let Some(mut shadow) = park_shadow.take() {
                     if shadow.base_pending_len == expanded_pending.len()
@@ -1612,7 +1600,7 @@ pub(crate) fn read_next_source_group(
                         continue;
                     }
                 }
-                let mut spec_scan = scan.as_ref().expect("feeder").clone();
+                let mut spec_scan = scan.clone();
                 let mut spec_scans = text_scans.clone();
                 // The speculative feeder input is everything the
                 // real feeder has not consumed yet: the committed
@@ -1677,7 +1665,6 @@ pub(crate) fn read_next_source_group(
                 // text, the battery's duplicate quotes/comsub machines can
                 // take the answer instead of re-advancing (see
                 // GroupScanFeeder::gates_prove_quotes_comsub_closed).
-                let scan = scan.as_ref().expect("feeder");
                 let skip_quote_comsub = !group_has_body && scan.gates_prove_quotes_comsub_closed();
                 // rubash#1961: the battery's mirror is the raw pending
                 // in the non-alias arm and the committed expansion in
@@ -1711,23 +1698,21 @@ pub(crate) fn read_next_source_group(
         known_incomplete: !broke_complete,
         entry_extended_glob,
     };
-    let feeder_tokens = match scan {
-        Some(mut scan)
-            if broke_complete
-                && !scan.extglob_toggled()
-                && (!aliases_live || alias_machines_break) =>
-        {
-            if aliases_live {
-                // The machines' break certifies the committed
-                // expansion: unparked committed output IS the batch
-                // expansion of `pending` (AliasStreamScanner's
-                // contract), so hand it back for the caller's
-                // byte-compare (GroupGatherInfo::certified_expanded).
-                info.certified_expanded = Some(expanded_pending);
-            }
-            Some(scan.finish())
+    let feeder_tokens = if broke_complete
+        && !scan.extglob_toggled()
+        && (!aliases_live || alias_machines_break)
+    {
+        if aliases_live {
+            // The machines' break certifies the committed
+            // expansion: unparked committed output IS the batch
+            // expansion of `pending` (AliasStreamScanner's
+            // contract), so hand it back for the caller's
+            // byte-compare (GroupGatherInfo::certified_expanded).
+            info.certified_expanded = Some(expanded_pending);
         }
-        _ => None,
+        Some(scan.finish())
+    } else {
+        None
     };
     Some((pending, start_line, group, feeder_tokens, info))
 }
@@ -9283,9 +9268,10 @@ impl UnixTtyEditGuard {
             if !self.pending.is_empty() {
                 match std::str::from_utf8(&self.pending) {
                     Ok(text) => {
-                        let c = text.chars().next().expect("nonempty pending");
-                        self.pending.drain(..c.len_utf8());
-                        return Ok(Some(c));
+                        if let Some(c) = text.chars().next() {
+                            self.pending.drain(..c.len_utf8());
+                            return Ok(Some(c));
+                        }
                     }
                     Err(err) if err.error_len().is_some() => {
                         // Not valid UTF-8: deliver the byte as its own
