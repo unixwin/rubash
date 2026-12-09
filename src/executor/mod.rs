@@ -2705,6 +2705,13 @@ pub struct Executor {
     /// around the stage call; never set for a stage whose own redirects
     /// claim fd 2, nor while an enclosing stderr capture is armed.
     pipeline_stage_stderr_live: bool,
+    /// rubash#4445: set by the pipeline driver for a stage whose
+    /// downstream stage never reads its stdin (`... | true`): the
+    /// stage's output pipe is reader-less, so the stage funnels arm
+    /// the capture's dead-pipe byte budget (shell_options) and the
+    /// producer's writes fail with EPIPE once the pipe capacity is
+    /// exhausted, as under GNU (BUG_PUTIOERR).
+    pipeline_stage_dead_pipe: bool,
     /// rubash#2693: the just-finished stage's stdin feed ended on a
     /// broken pipe — the consumer closed the inter-member pipe early.
     /// In GNU the feed's bytes are the PREVIOUS element's own writes:

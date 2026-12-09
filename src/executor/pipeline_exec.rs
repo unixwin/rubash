@@ -2301,6 +2301,14 @@ impl Executor {
             // clear.
             let saved_stderr_live = self.pipeline_stage_stderr_live;
             self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(stage);
+            // rubash#4445: a stage whose downstream stage never reads
+            // its stdin writes into a reader-less pipe — mark it so
+            // the stage funnel arms the dead-pipe capture budget.
+            let saved_dead_pipe = self.pipeline_stage_dead_pipe;
+            self.pipeline_stage_dead_pipe = !last_stage
+                && commands
+                    .get(stage_index + 1)
+                    .is_some_and(|next| self.pipeline_stage_never_reads_stdin(next));
             // Sandwich form: capture the dispatch result with no `?`
             // between the set above and the unconditional restore
             // below; only then propagate or handle it.
@@ -2366,6 +2374,7 @@ impl Executor {
                     })
                 })();
             self.pipeline_stage_stderr_live = saved_stderr_live;
+            self.pipeline_stage_dead_pipe = saved_dead_pipe;
             let Some((mut next_input, mut next_stderr, mut next_status)) = dispatch_result? else {
                 super::shell_options::end_capture_timing();
                 self.timed_stdin = entry_timed_stdin.clone();
@@ -3204,6 +3213,25 @@ impl Executor {
             return false;
         }
         self.function_name_for_command_word(word.as_str()).is_some()
+    }
+
+    /// rubash#4445: true when this stage provably never reads its
+    /// stdin — a plain call of a builtin whose handler consumes no
+    /// input (`true`, `false`, `:`, `echo`, `printf`, `pwd`). GNU
+    /// forks such a consumer, which exits without reading, so the
+    /// producer's pipe is reader-less and its writes fail once the
+    /// pipe capacity is written (BUG_PUTIOERR). Functions (which
+    /// may shadow these names), compound stages and externals keep
+    /// the buffered model.
+    fn pipeline_stage_never_reads_stdin(&self, command: &CommandNode) -> bool {
+        if command_is_compound_pipeline_stage(command) {
+            return false;
+        }
+        let Some(name) = command.words.first() else {
+            return false;
+        };
+        matches!(name.as_str(), "true" | "false" | ":" | "echo" | "printf" | "pwd")
+            && !self.command_first_word_is_function(command)
     }
 
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {

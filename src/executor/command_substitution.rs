@@ -2540,6 +2540,7 @@ impl Executor {
             pipeline_stdout_stream: None,
             pipeline_stdin_stream: None,
             pipeline_stage_stderr_live: false,
+            pipeline_stage_dead_pipe: false,
             pipeline_stage_feed_sigpipe: Cell::new(false),
             pipeline_stage_spawn_dead: Cell::new(false),
             external_stdio_outcome: None,

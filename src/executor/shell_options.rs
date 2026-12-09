@@ -3583,6 +3583,24 @@ impl Executor {
         )
     }
 
+    /// rubash#4445: whether a broken pipe met at an in-process fork
+    /// boundary is the forked element's SIGPIPE death rather than a
+    /// per-command write failure. The boundary is a fork-copy
+    /// executor (`!owns_process_image`: pipeline-stage and comsub
+    /// clones) or an emulated-child region on the shared executor
+    /// (`emulated_child_depth`). The disposition rule matches the
+    /// respawned child above: GNU resets caught handlers in the
+    /// forked element (a trapped PIPE dies too) but preserves an
+    /// ignored disposition, which keeps the failure a diagnostic
+    /// plus status 1 on the one builtin.
+    pub(in crate::executor) fn fork_child_broken_pipe_dies(&self) -> bool {
+        (!self.owns_process_image || self.emulated_child_depth.get() > 0)
+            && !matches!(
+                crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE"),
+                Some(action) if action.is_empty()
+            )
+    }
+
     pub(in crate::executor) fn write_default_stdout(
         &mut self,
         output: &[u8],
@@ -3728,8 +3746,15 @@ impl Executor {
                         if stdout_capture_active() {
                             stdout_capture_write_mapped(output)?;
                         } else if let Some(capture) = &mut self.stdout_capture {
-                            capture.write_all(output)?;
-                            capture_timing_note_field(output, capture.len());
+                            // rubash#4445: the field capture obeys the
+                            // frame's dead-pipe budget like the
+                            // thread-local one.
+                            let take = stdout_capture_budget_take(output.len());
+                            capture.extend_from_slice(&output[..take]);
+                            capture_timing_note_field(&output[..take], capture.len());
+                            if take < output.len() {
+                                return Err(dead_pipe_error().into());
+                            }
                         } else {
                             write_stdout_bytes(output)?;
                         }
@@ -5066,6 +5091,18 @@ thread_local! {
     /// `STDOUT_CAPTURE_PARKED`).
     static STDOUT_STREAM_PARKED: std::cell::RefCell<Vec<Option<crate::fd::HANDLE>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// rubash#4445: the active capture frame's dead-pipe byte budget.
+    /// Armed by a pipeline stage funnel when the downstream stage
+    /// never reads its stdin: the frame then models a reader-less
+    /// pipe, so appends fail with a broken pipe once the budget —
+    /// the OS pipe capacity — is exhausted (GNU BUG_PUTIOERR
+    /// semantics). Nested frames park it like the stream target.
+    static STDOUT_CAPTURE_BUDGET: std::cell::RefCell<Option<usize>> =
+        const { std::cell::RefCell::new(None) };
+    /// The enclosing frames' budgets, parked by `begin_stdout_capture`
+    /// and restored by `restore_stdout_capture`.
+    static STDOUT_CAPTURE_BUDGET_PARKED: std::cell::RefCell<Vec<Option<usize>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     /// rubash#1141: the armed production-timing recorder (timed_input.rs)
     /// for the producer currently executing on this thread — a pipeline
     /// stage or a process-substitution body. Capture appends note their
@@ -5141,6 +5178,43 @@ pub(in crate::executor) fn active_capture_stream() -> Option<crate::fd::HANDLE> 
 /// (inner pipeline stages, substitutions) keeps capturing.
 pub(in crate::executor) fn set_capture_stream(stream: Option<crate::fd::HANDLE>) {
     STDOUT_CAPTURE_STREAM.with(|slot| *slot.borrow_mut() = stream);
+}
+
+/// rubash#4445: byte capacity of the pipe a dead-pipe capture frame
+/// models — the Linux default pipe capacity (16 pages). The
+/// modernish BUG_PUTIOERR probe writes ~67,000 bytes, just past it.
+pub(in crate::executor) const DEAD_PIPE_CAPACITY: usize = 65536;
+
+/// rubash#4445: arm (or clear) the active capture frame's dead-pipe
+/// byte budget. Called by the pipeline stage funnels when the
+/// driver marked the stage's downstream as never reading stdin.
+pub(in crate::executor) fn set_stdout_capture_budget(budget: Option<usize>) {
+    STDOUT_CAPTURE_BUDGET.with(|slot| *slot.borrow_mut() = budget);
+}
+
+/// rubash#4445: how many of the next `len` capture bytes fit the
+/// active frame's dead-pipe budget (all of them when no budget is
+/// armed). Consumes the budget for the returned count; the caller
+/// appends that prefix and fails the write as a broken pipe when
+/// it is short — the reader-less pipe is full.
+fn stdout_capture_budget_take(len: usize) -> usize {
+    STDOUT_CAPTURE_BUDGET.with(|budget| {
+        let mut budget = budget.borrow_mut();
+        match &mut *budget {
+            Some(remaining) => {
+                let take = (*remaining).min(len);
+                *remaining -= take;
+                take
+            }
+            None => len,
+        }
+    })
+}
+
+/// rubash#4445: the io error a dead-pipe capture write fails with
+/// once its budget is exhausted.
+fn dead_pipe_error() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Broken pipe")
 }
 
 /// Background-output capture pipe for async children spawned while a stdout
@@ -5303,6 +5377,10 @@ pub(in crate::executor) fn stdout_capture_write(output: &[u8]) -> io::Result<()>
     if let Some(stream) = active_capture_stream() {
         return write_capture_stream(stream, output);
     }
+    // rubash#4445: a frame modeling a reader-less pipe accepts only
+    // its remaining budget; the excess write fails as a broken pipe.
+    let take = stdout_capture_budget_take(output.len());
+    let fitted = &output[..take];
     STDOUT_CAPTURE.with(|capture| {
         if let Some(buffer) = capture.borrow_mut().as_mut() {
             // rubash#4189: bytes a background writer (a `<(...)`
@@ -5326,11 +5404,15 @@ pub(in crate::executor) fn stdout_capture_write(output: &[u8]) -> io::Result<()>
                     capture_timing_note_thread(&drained, buffer.len());
                 }
             }
-            buffer.write_all(output)?;
-            capture_timing_note_thread(output, buffer.len());
+            buffer.write_all(fitted)?;
+            capture_timing_note_thread(fitted, buffer.len());
         }
-        Ok(())
-    })
+        Ok::<(), std::io::Error>(())
+    })?;
+    if take < output.len() {
+        return Err(dead_pipe_error());
+    }
+    Ok(())
 }
 
 /// `stdout_capture_write` with the SIGPIPE shape restored for
@@ -5796,6 +5878,11 @@ pub(in crate::executor) fn begin_stdout_capture() -> Option<Vec<u8>> {
     // back in `restore_stdout_capture`.
     let enclosing_stream = STDOUT_CAPTURE_STREAM.with(|slot| slot.borrow_mut().take());
     STDOUT_STREAM_PARKED.with(|parked| parked.borrow_mut().push(enclosing_stream));
+    // rubash#4445: a nested capture frame is not the pipe either —
+    // park the enclosing frame's dead-pipe budget alongside its
+    // stream target.
+    let enclosing_budget = STDOUT_CAPTURE_BUDGET.with(|slot| slot.borrow_mut().take());
+    STDOUT_CAPTURE_BUDGET_PARKED.with(|parked| parked.borrow_mut().push(enclosing_budget));
     previous
 }
 
@@ -5846,6 +5933,12 @@ pub(in crate::executor) fn restore_stdout_capture(previous: Option<Vec<u8>>) {
         .with(|parked| parked.borrow_mut().pop())
         .flatten();
     STDOUT_CAPTURE_STREAM.with(|slot| *slot.borrow_mut() = enclosing_stream);
+    // rubash#4445: reinstate the enclosing frame's dead-pipe budget
+    // (parallel to the stream target above).
+    let enclosing_budget = STDOUT_CAPTURE_BUDGET_PARKED
+        .with(|parked| parked.borrow_mut().pop())
+        .flatten();
+    STDOUT_CAPTURE_BUDGET.with(|slot| *slot.borrow_mut() = enclosing_budget);
 }
 
 /// Runs `body` under a fresh thread-local stdout capture and returns the

@@ -457,6 +457,16 @@ impl Executor {
                 .subshell_element_root_depth
                 .set(Some(subshell.shell_state.subshell_depth.get()));
         }
+        // rubash#4445: a downstream stage that never reads its stdin
+        // leaves this stage's pipe reader-less — arm the capture's
+        // dead-pipe budget so the body's writes fail with EPIPE
+        // once the pipe capacity is written (BUG_PUTIOERR). Only a
+        // begun capture frame can carry the budget.
+        if saved_capture.is_some() && self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(Some(
+                crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+            ));
+        }
         let result = if command.brace_group.is_some() {
             subshell.execute_brace_group_pipeline(command).map(|_| ())
         } else {
@@ -492,6 +502,9 @@ impl Executor {
         // leaves nothing for this second run.
         let body_status = subshell.last_exit_code();
         let trap_result = subshell.run_exit_trap_for_status(body_status);
+        if saved_capture.is_some() && self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(None);
+        }
         // rubash#1605: a streamed final stage installed no thread capture
         // (saved_capture is None); its bytes already went to the live
         // stdout, so there is nothing to take or restore.
@@ -1281,6 +1294,14 @@ impl Executor {
         // element — cancel the stage-level tentative frame so the element is
         // not recorded twice.
         super::profiler::cancel_pending_dispatch();
+        // rubash#4445: same dead-pipe arming as the compound funnel —
+        // a downstream stage that never reads its stdin leaves this
+        // builtin's pipe reader-less past the pipe capacity.
+        if self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(Some(
+                crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+            ));
+        }
         let result = subshell.execute_command(&call);
         // GNU execute_cmd.c:1761-1763 (execute_in_subshell): the element's
         // exit runs the subshell's EXIT trap (rubash#1104 family: `trap
@@ -1302,6 +1323,9 @@ impl Executor {
             subshell.last_exit_code()
         };
         let trap_result = subshell.run_exit_trap_for_status(body_status);
+        if self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(None);
+        }
         let output = crate::executor::shell_options::take_stdout_capture();
         let stderr = subshell.stderr_capture.take().unwrap_or_default();
 
