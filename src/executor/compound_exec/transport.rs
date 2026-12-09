@@ -57,6 +57,10 @@ pub(in crate::executor) fn rubash_spawn_inherited_state(key: &str) -> bool {
         "__RUBASH_SHOPT_CHECKHASH",
         "__RUBASH_COMPATIBLE_SHELL_PATH",
         "__RUBASH_SHELL_ROOT",
+        // niubash#1144: the machine layer root is fork-inherited
+        // state like the shell root — a respawned background child
+        // must keep the /etc fallback.
+        "__RUBASH_MACHINE_SHELL_ROOT",
         "__RUBASH_TEMP_PATH",
     ];
     key.starts_with("__RUBASH_SETOPT_") || KEYS.contains(&key)
@@ -828,5 +832,19 @@ mod expansion_probe_guard_tests {
             assert!(flag.get());
         }
         assert!(flag.get());
+    }
+}
+
+#[cfg(test)]
+mod spawn_inherited_state_tests {
+    //! niubash#1144 (rubash PR #4458): the machine layer root is
+    //! fork-inherited state exactly like the user-layer shell root —
+    //! a respawned background child must keep the /etc fallback.
+    use super::rubash_spawn_inherited_state;
+
+    #[test]
+    fn machine_shell_root_survives_respawn() {
+        assert!(rubash_spawn_inherited_state("__RUBASH_MACHINE_SHELL_ROOT"));
+        assert!(rubash_spawn_inherited_state("__RUBASH_SHELL_ROOT"));
     }
 }

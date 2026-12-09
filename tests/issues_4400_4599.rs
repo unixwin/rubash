@@ -6,5 +6,11 @@
 #[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]
 mod issue4421_pattern_escaped_backtick;
 
+#[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
+mod issue4419_quoted_at_slice;
+
 #[path = "issues_4400_4599/issue4445_putioerr_write_error.rs"]
 mod issue4445_putioerr_write_error;
+
+#[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
+mod issue4447_negative_length_declare_slice;

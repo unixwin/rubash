@@ -333,7 +333,13 @@ impl Executor {
             }
             SpecialPathClass::NullDevice | SpecialPathClass::Filesystem => {}
         }
-        let path = self.session_path(shell_path_to_windows(target, &self.shell_state.env_vars));
+        // The `<>` open creates (O_RDWR|O_CREAT): write intent, so
+        // a machine-only /etc target is created on the user layer
+        // instead of opening the shared machine file (niubash#1144).
+        let path = self.session_path(crate::executor::path::shell_path_to_windows_for_write(
+            target,
+            &self.shell_state.env_vars,
+        ));
         // niubash#519: CON has no read+write handle (GENERIC_READ|
         // GENERIC_WRITE -> ERROR_INVALID_PARAMETER); the real `<>` bind
         // splits it into CONIN$/CONOUT$ (FileFd::open_readwrite_pair),
@@ -348,7 +354,10 @@ impl Executor {
         // carve-out is owed here).
         #[cfg(unix)]
         {
-            let operand = shell_path_to_windows(target, &self.shell_state.env_vars);
+            let operand = crate::executor::path::shell_path_to_windows_for_write(
+                target,
+                &self.shell_state.env_vars,
+            );
             if operand.is_relative() {
                 if let Some(result) =
                     self.open_via_cwd_anchor(&operand, libc::O_RDWR | libc::O_CREAT, 0o666)
@@ -2314,7 +2323,10 @@ impl Executor {
                 &self.shell_state.env_vars,
             ))
         } else {
-            self.session_path(shell_path_to_windows(target, &self.shell_state.env_vars))
+            self.session_path(crate::executor::path::shell_path_to_windows_for_write(
+                target,
+                &self.shell_state.env_vars,
+            ))
         };
         FdFactMark::Target(native.to_string_lossy().into_owned())
     }
@@ -2506,7 +2518,36 @@ impl Executor {
         &self,
         target: &str,
     ) -> std::path::PathBuf {
-        let normalized = shell_path_to_windows(target, &self.shell_state.env_vars);
+        self.redirect_target_filesystem_path_with_intent(
+            target,
+            crate::executor::path::ShellPathIntent::Read,
+        )
+    }
+
+    /// Write-intent form of [`Self::redirect_target_filesystem_path`]
+    /// for output/creation target resolution: the /etc machine-layer
+    /// fallback never applies, so the target lands on the user layer
+    /// (niubash#1144).
+    pub(in crate::executor) fn redirect_target_filesystem_path_for_write(
+        &self,
+        target: &str,
+    ) -> std::path::PathBuf {
+        self.redirect_target_filesystem_path_with_intent(
+            target,
+            crate::executor::path::ShellPathIntent::Write,
+        )
+    }
+
+    fn redirect_target_filesystem_path_with_intent(
+        &self,
+        target: &str,
+        intent: crate::executor::path::ShellPathIntent,
+    ) -> std::path::PathBuf {
+        let normalized = crate::executor::path::shell_path_to_windows_with_intent(
+            target,
+            &self.shell_state.env_vars,
+            intent,
+        );
         let spelling = self
             .redirect_target_transport_spellings
             .borrow()
@@ -2538,7 +2579,20 @@ impl Executor {
             .borrow()
             .get(&key)
             .cloned();
-        let normalized = shell_path_to_windows(target, &self.shell_state.env_vars);
+        // Only a plain input redirect resolves with read intent;
+        // every other kind (output, append, clobber, combined, and
+        // <> — which creates) names a write target and must land on
+        // the user layer, never in the machine layer (niubash#1144).
+        let intent = if redirect.kind == crate::parser::RedirectKind::Input {
+            crate::executor::path::ShellPathIntent::Read
+        } else {
+            crate::executor::path::ShellPathIntent::Write
+        };
+        let normalized = crate::executor::path::shell_path_to_windows_with_intent(
+            target,
+            &self.shell_state.env_vars,
+            intent,
+        );
         match spelling {
             Some(spelling) => Self::transport_spelling_path(&spelling, &normalized),
             None => normalized,
@@ -2679,7 +2733,7 @@ impl Executor {
         let target = self.redirect_output_path_target(target);
         let fs_path = match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, &target),
-            None => self.redirect_target_filesystem_path(&target),
+            None => self.redirect_target_filesystem_path_for_write(&target),
         };
         let path = self.session_path(fs_path.clone());
         if !clobber
@@ -2852,7 +2906,10 @@ impl Executor {
                 Some(redirect) => {
                     self.redirect_target_filesystem_path_for(redirect, &output_target)
                 }
-                None => shell_path_to_windows(&output_target, &self.shell_state.env_vars),
+                None => crate::executor::path::shell_path_to_windows_for_write(
+                    &output_target,
+                    &self.shell_state.env_vars,
+                ),
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {
@@ -2940,7 +2997,7 @@ impl Executor {
         ) {
             return;
         }
-        let path = self.session_path(shell_path_to_windows(
+        let path = self.session_path(crate::executor::path::shell_path_to_windows_for_write(
             &self.redirect_output_path_target(target),
             &self.shell_state.env_vars,
         ));
@@ -3130,7 +3187,7 @@ impl Executor {
         use crate::special_paths::SpecialPathClass;
         let fs_path = |target: &str| match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, target),
-            None => self.redirect_target_filesystem_path(target),
+            None => self.redirect_target_filesystem_path_for_write(target),
         };
         match crate::special_paths::classify_special_path(target) {
             SpecialPathClass::NetRedirect => self.open_net_redirect_raw(target),
@@ -5605,7 +5662,7 @@ pub(in crate::executor) fn output_fifo_validation_via_anchor(
     {
         let fs_operand = match redirect {
             Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
-            None => executor.redirect_target_filesystem_path(target),
+            None => executor.redirect_target_filesystem_path_for_write(target),
         };
         if !fs_operand.is_relative() {
             return None;
@@ -5705,7 +5762,10 @@ pub(in crate::executor) fn probe_output_redirect_file(
                 Some(redirect) => {
                     executor.redirect_target_filesystem_path_for(redirect, &output_target)
                 }
-                None => shell_path_to_windows(&output_target, &executor.shell_state.env_vars),
+                None => crate::executor::path::shell_path_to_windows_for_write(
+                    &output_target,
+                    &executor.shell_state.env_vars,
+                ),
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {
@@ -5775,7 +5835,10 @@ pub(in crate::executor) fn probe_output_redirect_append_file(
         {
             let path = executor.session_path(match redirect {
                 Some(redirect) => executor.redirect_target_filesystem_path_for(redirect, target),
-                None => shell_path_to_windows(target, &executor.shell_state.env_vars),
+                None => crate::executor::path::shell_path_to_windows_for_write(
+                    target,
+                    &executor.shell_state.env_vars,
+                ),
             });
             if redirect_path_is_fifo(&path) {
                 if let Some(error) = redirect_fifo_access_error(&path, true) {

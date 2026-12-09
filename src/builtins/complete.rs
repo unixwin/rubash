@@ -1278,7 +1278,56 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
     let mut current_start = 0usize;
     let mut current_is_break_run = false;
     let mut in_token = false;
+    // rubash#2905: the split must honor escaping and quoting the
+    // way subst.c's split_at_delims does when building the word
+    // list: an escaped character is word content whatever it is
+    // (an escaped space does not separate), and a quoted span is
+    // part of the word around it, quote characters included in the
+    // token text (dequote owns their interpretation). The pre-fix
+    // scanner treated the space in `a\ b/` as a separator, so
+    // COMP_WORDS came out [f, a\, b/] with COMP_CWORD past the
+    // escaped word, and every completion over an escaped or quoted
+    // word computed the wrong current word.
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escape_next = false;
     for (off, c) in region.char_indices() {
+        if escape_next || in_single || in_double || c == '\\' || c == '\'' || c == '"' {
+            // Word content: flush any break run, start the word if
+            // needed, and take the character literally. Inside
+            // single quotes a backslash is literal and never sets
+            // escape_next (the in_single arm runs first).
+            if in_token && current_is_break_run {
+                tokens.push((current_start, off, std::mem::take(&mut current)));
+                in_token = false;
+            }
+            if !in_token {
+                current_start = off;
+                in_token = true;
+            }
+            current.push(c);
+            current_is_break_run = false;
+            if in_single {
+                if c == '\'' {
+                    in_single = false;
+                }
+            } else if escape_next {
+                escape_next = false;
+            } else if in_double {
+                if c == '\\' {
+                    escape_next = true;
+                } else if c == '"' {
+                    in_double = false;
+                }
+            } else if c == '\\' {
+                escape_next = true;
+            } else if c == '\'' {
+                in_single = true;
+            } else {
+                in_double = true;
+            }
+            continue;
+        }
         if c.is_whitespace() {
             if in_token {
                 tokens.push((current_start, off, std::mem::take(&mut current)));
@@ -1461,6 +1510,33 @@ pub(crate) fn split_for_completion(line: &str, cursor: usize, wordbreaks: &str) 
         segment_line,
         segment_point: sentinel,
     }
+}
+
+/// The byte span, in `line` coordinates, of the word a completion
+/// attempt at `cursor` edits: the token [`split_for_completion`]
+/// selects as the current word, as a `[start, end)` pair. An editor
+/// applying the attempt's candidates replaces `[start, cursor)` and
+/// preserves the rest of the line (including any token tail past the
+/// cursor). When the cursor sits in a whitespace gap or on an empty
+/// segment — the shapes where the split completes an inserted empty
+/// word — the span is the empty range at the cursor.
+pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) -> (usize, usize) {
+    let cursor = line.floor_char_boundary(cursor.min(line.len()));
+    let (seg_start, seg_end) = completion_segment_bounds(line, cursor);
+    let name_start = completion_name_start(line, seg_start, seg_end, cursor);
+    let list_start = if cursor >= name_start {
+        name_start
+    } else {
+        seg_start
+    };
+    let region = &line[list_start..seg_end];
+    let sentinel = cursor - list_start;
+    for (ts, te, _) in tokenize_completion_region(region, wordbreaks) {
+        if ts <= sentinel && sentinel <= te {
+            return (list_start + ts, list_start + te);
+        }
+    }
+    (cursor, cursor)
 }
 
 /// Which compspec governs a completion, if any (bashline.c
@@ -2142,6 +2218,35 @@ fn dequote_completion_word(word: &str) -> String {
     out
 }
 
+/// Resolve the backslash escapes in a compgen word the way the
+/// filename generator does (glob.c / complete.c match directory
+/// entries with a backslash quoting the next character — the
+/// escape is quoting, not name text). This is the contract
+/// bash-completion's _comp_quote_compgen quotes FOR: it hands
+/// compgen a word whose specials are backslash-quoted (a literal
+/// backslash itself doubled), and dequote_completion_word's
+/// pair pass leaves those escapes in the word
+/// (a\\\ b/ -> a\ b/). Matching that word literally against
+/// readdir names looked for a directory named `a\ b` and found
+/// nothing, so every filedir completion over a name needing
+/// quoting came back empty (rubash#2905). A trailing lone
+/// backslash has nothing to quote and stays.
+fn glob_unescape_word(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    let mut chars = word.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some(next) => out.push(next),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn execute_compgen<E>(
     args: &[String],
     env_vars: &crate::shell::var_table::VarTable,
@@ -2175,7 +2280,17 @@ where
     // matcher when the extglob shell option is on.
     let extglob = crate::builtins::shopt::option_enabled(env_vars, "extglob");
 
-    let dequoted_word = dequote_completion_word(parsed.word());
+    // The unescape pass belongs to the filename generator
+    // alone: every other generator (notably -W) matches the
+    // dequoted word literally, as GNU does — unescaping there
+    // rewrites `a\b` to `ab` and wordlist candidates
+    // false-match (rubash#2905 rework).
+    let dequoted = dequote_completion_word(parsed.word());
+    let dequoted_word = if parsed.actions & CA_FILE != 0 {
+        glob_unescape_word(&dequoted)
+    } else {
+        dequoted
+    };
     let mut candidates = apply_completion_actions(
         parsed.actions,
         &dequoted_word,
