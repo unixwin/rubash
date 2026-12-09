@@ -5109,7 +5109,9 @@ impl Executor {
     /// delivered for the source slot, (2) the fd-0 replay for the
     /// command's own stdin binding, (3) the ambient fd table's
     /// endpoint at the source (a File endpoint stamps/pins
-    /// directly; a text snapshot rides a carrier), (4) a stdio
+    /// directly; a symbolic standard-stream endpoint is captured
+    /// from its process standard handle, rubash#4443; a text
+    /// snapshot rides a carrier), (4) a stdio
     /// source — pinned child-locally when no later entry rebinds
     /// the source slot (the wired slot then IS the at-position
     /// binding), or captured parent-side from the shell's ambient
@@ -5230,6 +5232,42 @@ impl Executor {
             );
             walk_opened.insert(fd, file);
             return;
+        }
+        // (3b) rubash#4443: a symbolic standard-stream endpoint at the
+        // source - an earlier `exec N>&1` / `N>&2` / `N<&0` bound the
+        // shell's own stdio description into the table with no FileFd
+        // behind it (FdWriteEndpoint::Stdout/Stderr,
+        // FdReadEndpoint::InheritedProcessStdin). The ambient delivery
+        // resolves the same endpoints through standard_backing
+        // (rubash#2212); this ladder skipped them, so a self-dup
+        // `8>&8` of an `exec 8>&2` binding - the modernish LOOP find
+        // generator's shape - delivered nothing and the child exec'd
+        // with the slot unbound (or, when the entry also carried a
+        // stale read endpoint, with that stale binding). Capture the
+        // backing descriptor parent-side, like step (4)'s rebound
+        // capture: pinning the raw 0/1/2 number would read the
+        // child's wired stdio slot at pre_exec time, which a list
+        // entry rebinding that slot would corrupt.
+        let standard_backing = if write {
+            self.fd_table
+                .write_endpoint(source_fd)
+                .and_then(|endpoint| endpoint.standard_backing())
+        } else {
+            self.fd_table
+                .read_endpoint(source_fd)
+                .and_then(|endpoint| endpoint.standard_backing())
+        };
+        if let Some((handle, _label)) = standard_backing {
+            #[cfg(unix)]
+            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                command_fd_pins.push((dup, fd));
+                parent_side_dups.push(dup);
+                fd_carriers.push((dup, fd));
+                numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
+                return;
+            }
+            #[cfg(not(unix))]
+            let _ = handle;
         }
         if !write && self.fd_table.input_snapshot(source_fd).is_some() {
             // A text endpoint (a heredoc body, a materialized
