@@ -633,7 +633,7 @@ impl Executor {
                 return None;
             }
             let nounset =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset");
+                self.shell_state.env_vars.shell_option_enabled("nounset");
             let failglob =
                 crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "failglob");
             for (index, word) in words.iter().enumerate() {
@@ -1340,7 +1340,7 @@ impl Executor {
             // control it leads its own process group like any other
             // async spawn (GNU jobs.c:2390 make_child).
             #[cfg(unix)]
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+            if self.shell_state.env_vars.shell_option_enabled("monitor") {
                 unsafe {
                     use std::os::unix::process::CommandExt as _;
                     child.pre_exec(crate::signals::child_pre_exec_setpgid);

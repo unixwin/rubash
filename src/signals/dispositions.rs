@@ -552,6 +552,39 @@ pub(in crate::signals) mod kernel_signals {
                 == baseline[1] & state_mask(1)
     }
 
+    /// Epoch over every kernel-side input the boundary reconcile's
+    /// verdict depends on (rubash#3232 plan item 3): the recorded
+    /// disposition words, the fatal set's state and previous-handler
+    /// words, the entry-ignore mask, the handler set, the SIGINT
+    /// revert flag, and the foreground-INT hold pair. Derived from the
+    /// live atomics rather than bumped at each mutation point, so no
+    /// kernel-side writer can be missed: if the epoch is unchanged
+    /// since the last reconcile AND the trap table is unchanged (its
+    /// VarTable generation), re-running the reconcile would recompute
+    /// the identical verdict — the reconcile is idempotent in its
+    /// inputs (the kernel applier skips sigaction traffic whose target
+    /// already matches) — so the boundary poll may skip it.
+    pub(in crate::signals) fn verdict_epoch() -> u64 {
+        fn mix(epoch: u64, value: u64) -> u64 {
+            (epoch ^ value).wrapping_mul(0x100_0000_01B3)
+        }
+        let mut epoch = 0xCBF2_9CE4_8422_2325u64;
+        epoch = mix(epoch, DISPOSITION_STATE[0].load(Ordering::Relaxed));
+        epoch = mix(epoch, DISPOSITION_STATE[1].load(Ordering::Relaxed));
+        for state in &FATAL_STATE {
+            epoch = mix(epoch, state.load(Ordering::Relaxed));
+        }
+        for state in &FATAL_PREV_HANDLER {
+            epoch = mix(epoch, state.load(Ordering::Relaxed));
+        }
+        epoch = mix(epoch, ENTRY_IGNORED.load(Ordering::Relaxed));
+        epoch = mix(epoch, HANDLER_SET.load(Ordering::Relaxed));
+        epoch = mix(epoch, SIGINT_REVERTED.load(Ordering::Relaxed) as u64);
+        epoch = mix(epoch, FG_INT_HOLD.load(Ordering::Relaxed) as u64);
+        epoch = mix(epoch, FG_INT_WAS_DEFAULT.load(Ordering::Relaxed) as u64);
+        epoch
+    }
+
     pub(in crate::signals) fn reconcile(dispositions: &[(i32, Disposition)]) {
         // rubash#1027: the signal_hook backend is installed lazily, on
         // the first Handler wish — before that, Ignore/Default wishes
@@ -1509,11 +1542,49 @@ fn trap_entry_is_armed<S: BuildHasher>(
 /// restores the entry disposition (SIG_DFL for a plain script). Called from
 /// the `trap` builtin's mutation paths and the command-boundary poll so the
 /// kernel state can never lag the trap table by more than one command.
+/// The last reconcile's gate key (rubash#3232 plan item 3):
+/// `(VarTable instance id, trap-table generation, kernel verdict
+/// epoch)`. Instance ids start at 1, so the zeroed initial record can
+/// never match a real table.
 #[cfg(unix)]
-pub fn reconcile_kernel_trap_dispositions<S: BuildHasher>(
-    env_vars: &std::collections::HashMap<String, String, S>,
-) {
+static LAST_RECONCILED: std::sync::Mutex<(u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0));
+
+/// Record a completed reconcile in the gate (rubash#3232). The epoch
+/// is re-read here, after the reconcile ran, because the reconcile
+/// itself mutates kernel state.
+#[cfg(unix)]
+fn record_reconciled(env_vars: &crate::shell::var_table::VarTable) {
+    if let Ok(mut last) = LAST_RECONCILED.lock() {
+        *last = (
+            env_vars.instance_id(),
+            env_vars.trap_generation(),
+            kernel_signals::verdict_epoch(),
+        );
+    }
+}
+
+#[cfg(unix)]
+pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::VarTable) {
     use kernel_signals::Disposition;
+    // Generation gate (rubash#3232): the reconcile is a pure function
+    // of the trap table plus the kernel-side inputs folded into
+    // verdict_epoch(). If both are unchanged since the last completed
+    // reconcile, the kernel already holds the verdict — skip the
+    // table scan/probes below entirely. The trap builtin's own
+    // mutation paths bump the table generation before calling here,
+    // so they never skip; the win is the per-command boundary poll,
+    // which profiling showed paying the full fast-path probe cost
+    // (101-318 samples/case) on every command.
+    let gate_key = (
+        env_vars.instance_id(),
+        env_vars.trap_generation(),
+        kernel_signals::verdict_epoch(),
+    );
+    if let Ok(last) = LAST_RECONCILED.lock() {
+        if *last == gate_key {
+            return;
+        }
+    }
     // Steady-state fast path (rubash#437). The overwhelming majority of
     // boundary polls run with no managed signal trapped at all, so every
     // disposition sits at the entry baseline (Default, or Ignore for
@@ -1583,6 +1654,7 @@ pub fn reconcile_kernel_trap_dispositions<S: BuildHasher>(
         // before TRAP_IGNORED), never from this record (rubash#1991,
         // rubash#2630).
         kernel_signals::clear_trap_ignored_all();
+        record_reconciled(env_vars);
         return;
     }
     // G-01: the slow path mutates process-wide kernel dispositions —
@@ -1754,6 +1826,7 @@ pub fn reconcile_kernel_trap_dispositions<S: BuildHasher>(
             fatal_want_rerouted("FPE", "__RUBASH_TRAP_SIGFPE"),
         ),
     ]);
+    record_reconciled(env_vars);
 }
 
 /// Whether an armed EXIT trap reroutes `sig` through the handler

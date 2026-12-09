@@ -601,7 +601,7 @@ impl Executor {
         // inside `while ... done <<EOF` inherits the heredoc, while a bare
         // `sleep 5 &` gets /dev/null.
         let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+            self.shell_state.env_vars.shell_option_enabled("monitor");
         let subshell_environment = self.shell_state.subshell_depth.get() > 0
             || self.shell_state.in_command_substitution.get();
         let mut stdio: [BackgroundStdio; 3] = [

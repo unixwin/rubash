@@ -1006,7 +1006,7 @@ impl Executor {
             // never runs). Without this the group's mirrors went straight
             // to create_redirect_output, materializing the file the
             // restricted shell must never create.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && compound_command_has_redirects(command)
             {
                 if let Some(message) = self.restricted_compound_redirect_error(command)? {
@@ -4124,7 +4124,7 @@ impl Executor {
         // must take the sequential stage path, where
         // restricted_command_error reports it and the remaining stages
         // still run against the (empty) pipe input.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
             && self
                 .restricted_command_error(command, &expanded_name)
                 .is_some()
@@ -6415,7 +6415,7 @@ impl Executor {
             // Same restricted-member bail-out as the first concurrent path:
             // refused members are reported (and the rest of the pipeline
             // keeps running) by the sequential stage executor.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && self
                     .restricted_command_error(command, &expanded_name)
                     .is_some()
@@ -7108,7 +7108,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn pipeline_exit_status(&self, statuses: &[i32]) -> i32 {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "pipefail") {
+        if self.shell_state.env_vars.shell_option_enabled("pipefail") {
             return statuses
                 .iter()
                 .rev()
@@ -9592,7 +9592,7 @@ impl Executor {
         command: &CommandNode,
         name: &str,
     ) -> Option<String> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         let slash = |value: &str| value.contains('/') || value.contains('\\');
@@ -9732,7 +9732,7 @@ impl Executor {
         // element never reaches the parent). Gate on the monitor option so
         // `set -m; shopt -s lastpipe` stays inert (rubash#1476).
         crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "lastpipe")
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && !self.shell_state.env_vars.shell_option_enabled("monitor")
     }
 
     /// rubash#1873: whether pipeline element 0's stdin is the shell's

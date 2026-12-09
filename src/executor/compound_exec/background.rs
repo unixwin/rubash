@@ -333,7 +333,7 @@ impl Executor {
                 &self.shell_state.env_vars,
             );
             let job_control =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+                self.shell_state.env_vars.shell_option_enabled("monitor");
             // rubash#2925: on unix the direct spawn is a raw fork, not
             // `Command::spawn` — the spawn's error-pipe sync blocks the
             // parent until the child execs, so the parent's kill always
@@ -599,7 +599,7 @@ impl Executor {
         // no ORIG_IGN merge — only the kernel ignore, which a later `trap`
         // overrides through the normal reconcile.
         #[cfg(unix)]
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if self.shell_state.env_vars.shell_option_enabled("monitor") {
             env_map.remove(crate::signals::ASYNC_CHILD_ENV_KEY);
         } else {
             env_map.insert(
@@ -1209,7 +1209,7 @@ impl Executor {
         }
         self.background_children.insert(pid, child);
         let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+            self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
             display_source.clone(),
@@ -1302,7 +1302,7 @@ impl Executor {
         // dispatch (execute_prepared_command -> restricted_command_error,
         // pipeline_exec.rs:3564). The wrapper keeps that rejection exactly
         // where it is today, so any `set -r` session never takes this path.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         // Only a bare simple command: any compound carrier, connector, or

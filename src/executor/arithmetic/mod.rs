@@ -1020,7 +1020,7 @@ impl Executor {
         if arithmetic_preexpansion_is_identity(expression.as_bytes())
             && arith_write_log_is_empty()
             && arith_locale_bind_log_is_empty()
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            && !self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             if let Some((Some(result), writes)) =
                 arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
@@ -1060,7 +1060,7 @@ impl Executor {
         // `let` operands arrive already expanded, so a `$name` there
         // is evalexp data ("operand expected", not nounset).
         if expand
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            && self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             if let Some(name) = first_unbound_dollar_read_arith(
                 expression,
@@ -1207,7 +1207,7 @@ impl Executor {
                 .as_ref()
                 .is_some_and(|shape| !shape.has_identifier);
         if !skip_nounset
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            && self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             // rubash#3199: a `$name` trapped inside a subscript during
             // the pre-expansion precedes every evalexp-time read (GNU
@@ -1632,7 +1632,7 @@ impl Executor {
         // expansion evaluators run. This is the write path's only
         // arithmetic-subscript entry (rubash#639); without it
         // `set -u; a[k]=v` silently stored.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: same S2 consultation as the command entry —
             // a trace recorded by an outer evaluation's subscript
             // pre-expansion precedes this entry's own reads, which the
@@ -1908,7 +1908,7 @@ impl Executor {
         // nounset scan point can see it (`echo $(( $undef ))` went
         // silent). Placed after the bad-substitution check so an
         // unterminated `${` still owns that verdict.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             if let Some(name) = first_unbound_dollar_read_arith(
                 expression,
                 &self.shell_state.env_vars,
@@ -1952,7 +1952,7 @@ impl Executor {
         };
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: same S2 consultation as the command entry;
             // evalexp-time reads trap in the evaluator (rubash#3496).
             if let Some(name) = take_arith_subscript_unbound() {

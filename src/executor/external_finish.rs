@@ -1686,7 +1686,7 @@ impl Executor {
             self,
             false,
             act_like_sh,
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix"),
+            self.shell_state.env_vars.shell_option_enabled("posix"),
         )?;
         let status = self.run_child_startup_file(&file);
         if self.take_exit_jump_pending() {

@@ -2762,7 +2762,7 @@ impl Executor {
         if self.debug_trap_running {
             return false;
         }
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "functrace")
+        self.shell_state.env_vars.shell_option_enabled("functrace")
     }
 
     /// GNU builtins/source.def:209-217 (source_builtin): snapshot the ENTRY
@@ -3815,7 +3815,7 @@ impl Executor {
     /// failure mode this issue is about.
     #[cfg(unix)]
     fn delivery_would_kill_virtual_child(&self, signal: i32) -> bool {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if self.shell_state.env_vars.shell_option_enabled("monitor") {
             return false;
         }
         let Some(sender) = crate::signals::last_delivery_sender_pid(signal) else {
@@ -10033,7 +10033,7 @@ impl Executor {
         }
         if (super::execution_misc::is_restricted_write_redirect(&redirect.kind)
             || dup_output_err_and_out)
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            && self.shell_state.env_vars.shell_option_enabled("restricted")
         {
             return Ok(true);
         }

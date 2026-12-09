@@ -1025,7 +1025,7 @@ impl Executor {
             _ => return None,
         };
         if !hot_test_command_is_fast(cmd)
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            || self.shell_state.env_vars.shell_option_enabled("xtrace")
             || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
             || self.shell_state.functions.contains_key(word)
         {
@@ -1725,7 +1725,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Option<CommandNode> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "keyword") {
+        if !self.shell_state.env_vars.shell_option_enabled("keyword") {
             return None;
         }
 

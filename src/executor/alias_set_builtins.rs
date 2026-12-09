@@ -139,7 +139,7 @@ impl Executor {
         // shell_options.rs already fired its own hook and would have made
         // the prior state read on), the FLAG_ON re-arm load runs.
         let history_prior =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "history");
+            self.shell_state.env_vars.shell_option_enabled("history");
         let mut o_writes: Vec<(String, bool)> = Vec::new();
         let dynamic_set_views = self.dynamic_set_views();
         let status = {
@@ -166,7 +166,7 @@ impl Executor {
             status?
         };
         if !history_prior
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "history")
+            && self.shell_state.env_vars.shell_option_enabled("history")
         {
             self.reload_history_file_on_rearm();
         }
@@ -286,7 +286,7 @@ impl Executor {
     /// reads HISTFILE into the list (only when no lines have been recorded
     /// yet and the file has not already been loaded).
     pub(in crate::executor) fn load_history_file_if_needed(&mut self) {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "history") {
+        if !self.shell_state.env_vars.shell_option_enabled("history") {
             return;
         }
         // builtins/set.def bash_set_history reaches load_history with
@@ -329,7 +329,7 @@ impl Executor {
     fn sync_job_control_after_fast_set(&mut self, args: &[String]) {
         if set_words_write_monitor(args) {
             let enabled =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+                self.shell_state.env_vars.shell_option_enabled("monitor");
             self.shell_state.job_control.set(enabled);
         }
     }
@@ -349,7 +349,7 @@ impl Executor {
         // so `set -- -a -b > f` would lose $@. Route every fast path
         // through the same redirect application the slow path uses;
         // with no redirects it is a proven no-op skip.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
             && cmd.words[1..]
                 .iter()
                 .any(|word| word.starts_with('+') && word[1..].chars().any(|flag| flag == 'r'))

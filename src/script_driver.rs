@@ -1281,7 +1281,7 @@ impl ParkShadow {
 /// it was read) and a `set +v` line still is (it was on) — execution
 /// never echoes (rubash#2773).
 pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
-    if !crate::builtins::set::shell_option_enabled(&executor.shell_state.env_vars, "verbose") {
+    if !executor.shell_state.env_vars.shell_option_enabled("verbose") {
         return;
     }
     use std::io::Write as _;

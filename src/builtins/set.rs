@@ -8,7 +8,8 @@ mod unset;
 
 pub(crate) use options::{
     is_flag_only_shell_option, is_shell_option, print_shell_option, print_shell_options,
-    print_shell_options_by_state, set_shell_option, shell_option_enabled, shell_option_names,
+    print_shell_options_by_state, set_shell_option, shell_option_bit, shell_option_bitmap,
+    shell_option_enabled, shell_option_names,
     shellopts_value, sync_posix_mode_from_variable, sync_shell_option_flag, SET_O_PRINT_WIDTH,
     SHOPT_O_PRINT_WIDTH,
 };

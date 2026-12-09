@@ -2876,7 +2876,7 @@ impl Executor {
                 "inherit_errexit",
             );
         let saved_errexit_opt =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit");
+            self.shell_state.env_vars.shell_option_enabled("errexit");
         if !inherit_errexit {
             crate::builtins::set::set_shell_option(
                 &mut self.shell_state.env_vars,

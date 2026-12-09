@@ -254,7 +254,7 @@ impl Executor {
             .map(|name| {
                 format!(
                     "{name}={}",
-                    crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+                    self.shell_state.env_vars.shell_option_enabled(name)
                         as u8
                 )
             })
@@ -299,7 +299,7 @@ impl Executor {
                 }
                 continue;
             }
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+            if self.shell_state.env_vars.shell_option_enabled(name)
                 == enabled
             {
                 continue;
