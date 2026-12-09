@@ -208,3 +208,7 @@ mod issue2987_respawn_conditional_word_quoting;
 mod issue2991_debug_trap_comsub_hang_regressions;
 #[path = "issues_2800_2999/issue2999_comsub_suffix_backslash_fold.rs"]
 mod issue2999_comsub_suffix_backslash_fold;
+#[path = "issues_2800_2999/issue2905_printf_v_declared_unset_regressions.rs"]
+mod issue2905_printf_v_declared_unset_regressions;
+#[path = "issues_2800_2999/issue2905_completion_split_escapes.rs"]
+mod issue2905_completion_split_escapes;
