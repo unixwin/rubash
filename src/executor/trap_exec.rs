@@ -942,7 +942,7 @@ impl Executor {
             return Ok(());
         }
         // G-02 session-cwd anchor (rubash#1887): see set_fd_readwrite_file.
-        let path = self.session_path(self.redirect_target_filesystem_path(&target));
+        let path = self.session_path(self.redirect_target_filesystem_path_for_write(&target));
         // rubash#3286: the bind's one real open (GNU redir.c:725
         // redir_open) goes through the anchor for a relative operand
         // in a deleted cwd — the joined path above is dead there, so
@@ -960,7 +960,7 @@ impl Executor {
         let mut anchor_file: Option<std::rc::Rc<FileFd>> = None;
         #[cfg(unix)]
         {
-            let fs_operand = self.redirect_target_filesystem_path(&target);
+            let fs_operand = self.redirect_target_filesystem_path_for_write(&target);
             if fs_operand.is_relative() {
                 let flags = libc::O_WRONLY
                     | libc::O_CREAT
@@ -8157,7 +8157,10 @@ impl Executor {
             // created and truncated the file (niubash#118: a fresh
             // create here erased earlier group output).
             if self.fd_table.dup_output(target_fd, current).is_err() {
-                let path = shell_path_to_windows(target, &self.shell_state.env_vars);
+                let path = crate::executor::path::shell_path_to_windows_for_write(
+                    target,
+                    &self.shell_state.env_vars,
+                );
                 if let Ok(file) = FileFd::open_write(path, true, false) {
                     self.fd_table.open_output(
                         target_fd,
@@ -11026,19 +11029,22 @@ impl Executor {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 }
                 crate::parser::RedirectKind::Append => {
-                    open_redirect_append(
-                        &self.session_path(shell_path_to_windows(
+                    open_redirect_append(&self.session_path(
+                        crate::executor::path::shell_path_to_windows_for_write(
                             &target,
                             &self.shell_state.env_vars,
-                        )),
-                    )?;
+                        ),
+                    ))?;
                 }
                 crate::parser::RedirectKind::ReadWrite => {
                     OpenOptions::new()
                         .create(true)
                         .read(true)
                         .write(true)
-                        .open(shell_path_to_windows(&target, &self.shell_state.env_vars))?;
+                        .open(crate::executor::path::shell_path_to_windows_for_write(
+                            &target,
+                            &self.shell_state.env_vars,
+                        ))?;
                 }
                 crate::parser::RedirectKind::Input => {
                     let _ = crate::executor::substitution_metadata::read_shell_input_file(
@@ -11379,7 +11385,12 @@ impl Executor {
 
                 // G-02 session-cwd anchor (rubash#1887): see
                 // set_fd_readwrite_file.
-                let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                let path =
+                    self.session_path(if redirect.kind == crate::parser::RedirectKind::ReadWrite {
+                        self.redirect_target_filesystem_path_for_write(&target)
+                    } else {
+                        self.redirect_target_filesystem_path(&target)
+                    });
                 let (read_file, write_file) =
                     if redirect.kind == crate::parser::RedirectKind::ReadWrite {
                         FileFd::open_readwrite_pair(path)
