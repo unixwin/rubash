@@ -3124,7 +3124,7 @@ impl Executor {
         // KERNEL, never through this queue. The boundary poll (and the trap
         // builtin's own mutation path) keeps the two in lockstep.
         #[cfg(unix)]
-        crate::signals::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
+        crate::signals::reconcile_kernel_trap_dispositions_table(&self.shell_state.env_vars);
 
         // rubash#1654: deliveries a flat subshell addressed to the
         // shell's own pid were queued for THIS layer's adjudication

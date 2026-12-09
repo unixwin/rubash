@@ -430,7 +430,7 @@ impl Executor {
         // such pre-scan at all (subst.c expands once, reporting inline),
         // so this keeps the pre-scan off words that cannot use it without
         // touching any arm's semantics.
-        if !word.as_bytes().contains(&b'$') {
+        if !word.contains("${") {
             return None;
         }
         // rubash#1597: the bad-array-subscript class is adjudicated by
@@ -1310,7 +1310,11 @@ impl Executor {
         // words and assignments left-to-right collecting comsub bodies,
         // and when the unbound hit comes, execute the collected prefix
         // bodies before reporting the fatal.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        let nounset = self
+            .shell_state
+            .env_vars
+            .hot_option_enabled(crate::shell::var_table::HotOption::Nounset);
+        if nounset {
             let mut prefix_comsubs: Vec<String> = Vec::new();
             let scan = |text: &str, prefix: &mut Vec<String>| {
                 let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(text);
@@ -1347,6 +1351,30 @@ impl Executor {
         // empty — otherwise a `:?` earlier in the list would see a
         // later fragment's bind.
         crate::executor::expand_braced_indices::scan_sim_clear();
+        // Fast exit: when `set -u` is off and no word or assignment carries
+        // both `$` and `{` (necessary for any `${...}` span, even after
+        // brace expansion), no word or assignment in this command can trigger
+        // a parameter expansion error in this scan.
+        let has_dollar_brace = cmd
+            .words
+            .iter()
+            .chain(cmd.assignment_values())
+            .any(|text| {
+                let bytes = text.as_bytes();
+                bytes.contains(&b'$') && bytes.contains(&b'{')
+            })
+            || cmd
+                .word_metadata
+                .iter()
+                .map(|m| m.raw.as_str())
+                .chain(cmd.assignment_raws.iter().map(String::as_str))
+                .any(|raw| {
+                    let bytes = raw.as_bytes();
+                    bytes.contains(&b'$') && bytes.contains(&b'{')
+                });
+        if !nounset && !has_dollar_brace {
+            return None;
+        }
         // rubash#4323: the fragment walk's per-body arithmetic
         // verdict exists only to record simulated binds for later
         // judgments of this same scan — `${...}` fragment verdicts,
@@ -1354,13 +1382,12 @@ impl Executor {
         // When neither can occur, the verdict's clone + evaluate +
         // diff is discarded work on every command that merely
         // contains a `$((...))`; skip it for the whole command.
-        let walk_records_arith_writes =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
-                || cmd
-                    .words
-                    .iter()
-                    .chain(cmd.assignment_values())
-                    .any(|text| text.contains("${"));
+        let walk_records_arith_writes = nounset
+            || cmd
+                .words
+                .iter()
+                .chain(cmd.assignment_values())
+                .any(|text| text.contains("${"));
         let mut seen_comsub = false;
         for (index, word) in cmd.words.iter().enumerate() {
             let raw = cmd
@@ -2839,7 +2866,10 @@ impl Executor {
             return (Some((name, "bad array subscript".to_string(), 2)), false);
         }
         if check_nounset
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            && self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Nounset)
         {
             // niubash#993 §1: the nounset walk records each `:=`/`=`
             // bind it passes so a later `$name`/`${name}` fragment

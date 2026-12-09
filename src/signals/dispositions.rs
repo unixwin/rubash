@@ -1504,6 +1504,20 @@ fn trap_entry_is_armed(env_vars: &std::collections::HashMap<String, String>, key
 /// the `trap` builtin's mutation paths and the command-boundary poll so the
 /// kernel state can never lag the trap table by more than one command.
 #[cfg(unix)]
+/// Fast `VarTable` entry point: skips the 50-key `__RUBASH_TRAP_*` scan
+/// whenever no `__RUBASH_TRAP_*` entries exist in the table.
+pub fn reconcile_kernel_trap_dispositions_table(env_vars: &crate::shell::var_table::VarTable) {
+    if !env_vars.has_trap_keys()
+        && !env_vars.is_interactive_flag()
+        && kernel_signals::at_baseline_state()
+        && kernel_signals::fatal_at_default()
+    {
+        kernel_signals::clear_trap_ignored_all();
+        return;
+    }
+    reconcile_kernel_trap_dispositions(env_vars);
+}
+
 pub fn reconcile_kernel_trap_dispositions(env_vars: &std::collections::HashMap<String, String>) {
     use kernel_signals::Disposition;
     // Steady-state fast path (rubash#437). The overwhelming majority of
