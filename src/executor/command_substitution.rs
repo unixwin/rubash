@@ -2257,8 +2257,6 @@ impl Executor {
             arithmetic_last_eval_input: std::cell::RefCell::new(String::new()),
             assignment_command_name: None,
             getopts_optind_arith_fatal: false,
-            defer_stage_time_report: false,
-            pending_stage_time_report: None,
             defer_list_time_report: false,
             pending_list_time_reports: Vec::new(),
             parameter_assignment_failure: Cell::new(false),
@@ -2448,16 +2446,6 @@ impl Executor {
             // expansion (same rule as last_command_substitution_status above).
             word_expansion_comsub_exit: Cell::new(None),
             comsub_stdin_writeback: Cell::new(None),
-            pipeline_stdin_consumed: Cell::new(None),
-            pipeline_stage_fds_pre_wired: std::cell::Cell::new(false),
-            stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),
-            pipeline_stage_ordered_chunks: std::cell::RefCell::new(None),
-            pipeline_final_stage: std::cell::Cell::new(false),
-            pipeline_stage_pre_traced: std::cell::Cell::new(false),
-            pipeline_stage_restricted_refused: std::cell::Cell::new(false),
-            pipeline_stage_bad_substitution_discarded: std::cell::Cell::new(false),
-            pipeline_stage_word_memo: std::cell::RefCell::new(None),
-            pipeline_stage_added_errexit_suppression: std::cell::Cell::new(false),
             last_heredoc_warning_source: RefCell::new(None),
             heredoc_admission_declined_source: RefCell::new(None),
             comsub_leading_newlines: Cell::new(0),
@@ -2514,22 +2502,15 @@ impl Executor {
             fd_var_pending_close_generation: 0,
             fd_var_close_restore: Vec::new(),
             deferred_varredir_closes: Vec::new(),
-            read_deadline: None,
-            read_timed_out: false,
-            read_interrupted_signal: None,
-            read_sigint_guard_armed: false,
-            read_eof_no_delimiter: false,
-            read_process_stdin_eof: false,
-            read_delim_word_byte: None,
-            read_edit_armed: false,
-            read_edit_initial_text: None,
-            read_edit_prompt: None,
             // rubash#1141: the fork copy reads the SAME staged input
             // stream as its parent (FUNCTION_STDIN crosses in the cloned
             // shell state), so its production timing crosses too — the
             // shared skipped-wait clock belongs to the stream, not to
             // either executor.
-            timed_stdin: self.timed_stdin.clone(),
+            read_runtime: ReadRuntimeState {
+                timed_stdin: self.read_runtime.timed_stdin.clone(),
+                ..ReadRuntimeState::default()
+            },
             stdout_capture: None,
             stderr_capture: None,
             // niubash#345: a command-substitution fork captures its stdout;
@@ -2537,11 +2518,7 @@ impl Executor {
             // target. The pipeline stage helpers (execute_compound/
             // function/builtin_pipeline_stage) opt in explicitly after this
             // boundary.
-            pipeline_stdout_stream: None,
-            pipeline_stdin_stream: None,
-            pipeline_stage_stderr_live: false,
-            pipeline_stage_feed_sigpipe: Cell::new(false),
-            pipeline_stage_spawn_dead: Cell::new(false),
+            pipeline_runtime: PipelineRuntimeState::default(),
             external_stdio_outcome: None,
             external_stdio_piped_fallback: false,
             host_external_command_handler: None,
