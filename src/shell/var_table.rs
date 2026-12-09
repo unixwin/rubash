@@ -121,6 +121,80 @@ impl VarAttrs {
     }
 }
 
+/// Hot `set -o` flags cached in a bitmask on `VarTable` so per-command /
+/// per-assignment / per-expansion checks avoid stack-formatting
+/// `"__RUBASH_SETOPT_<name>"` and hashing it in `values` on every iteration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HotOption {
+    Allexport,
+    Nounset,
+    Xtrace,
+    Noglob,
+    Errexit,
+    Keyword,
+    Verbose,
+    Braceexpand,
+    Posix,
+    Noexec,
+}
+
+impl HotOption {
+    pub(crate) const DEFAULT_MASK: u32 = Self::Braceexpand.bit();
+
+    #[inline]
+    pub(crate) const fn bit(self) -> u32 {
+        match self {
+            Self::Allexport => 1 << 0,
+            Self::Nounset => 1 << 1,
+            Self::Xtrace => 1 << 2,
+            Self::Noglob => 1 << 3,
+            Self::Errexit => 1 << 4,
+            Self::Keyword => 1 << 5,
+            Self::Verbose => 1 << 6,
+            Self::Braceexpand => 1 << 7,
+            Self::Posix => 1 << 8,
+            Self::Noexec => 1 << 9,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn default_enabled(self) -> bool {
+        matches!(self, Self::Braceexpand)
+    }
+
+    #[inline]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Allexport => "allexport",
+            Self::Nounset => "nounset",
+            Self::Xtrace => "xtrace",
+            Self::Noglob => "noglob",
+            Self::Errexit => "errexit",
+            Self::Keyword => "keyword",
+            Self::Verbose => "verbose",
+            Self::Braceexpand => "braceexpand",
+            Self::Posix => "posix",
+            Self::Noexec => "noexec",
+        }
+    }
+
+    fn from_key_suffix(suffix: &str) -> Option<Self> {
+        match suffix {
+            "allexport" => Some(Self::Allexport),
+            "nounset" => Some(Self::Nounset),
+            "xtrace" => Some(Self::Xtrace),
+            "noglob" => Some(Self::Noglob),
+            "errexit" => Some(Self::Errexit),
+            "keyword" => Some(Self::Keyword),
+            "verbose" => Some(Self::Verbose),
+            "braceexpand" => Some(Self::Braceexpand),
+            "posix" => Some(Self::Posix),
+            "noexec" => Some(Self::Noexec),
+            _ => None,
+        }
+    }
+}
+
 /// The ten attribute keys, in `VarAttrs` declaration order.
 pub(crate) const ATTR_KEYS: [&str; 10] = [
     EXPORTED_VARS,
@@ -143,10 +217,25 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
 /// choke-point methods below (`insert`/`remove`/`get_mut`/`entry`/`retain`),
 /// which call `note_mirror_write` so a write to a tracked name marks its
 /// typed cell stale. Attribute operations MUST use the methods below.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct VarTable {
     values: HashMap<String, String>,
     attrs: HashMap<String, VarAttrs>,
+    /// Bitmask of hot `set -o` flags (kept in sync by choke-point writes).
+    hot_options: u32,
+    /// True when `__RUBASH_CAPCASE_VARS` is non-empty in `values`.
+    has_capcase: bool,
+    /// True when `__RUBASH_UNSET_DYNAMIC_VARS` is non-empty in `values`.
+    has_unset_dynamic: bool,
+    /// Number of `__RUBASH_TRAP_*` entries currently in `values`.
+    trap_key_count: usize,
+    /// True when `__RUBASH_INTERACTIVE == "1"` in `values`.
+    interactive: bool,
+    /// True when `__RUBASH_DISABLED_BUILTINS` is non-empty in `values`.
+    has_disabled_builtins: bool,
+    /// Set if a `get_mut`/`entry` caller touched an internal `__RUBASH_*`
+    /// key directly; forces fallback to `values` until `resync_hot_caches`.
+    hot_cache_dirty: bool,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
     /// builtins write through this table but cannot reach the executor's
     /// structured store). Readers consult it before trusting a typed cell;
@@ -168,6 +257,27 @@ pub struct VarTable {
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
     synced_epoch: HashMap<String, u64>,
+}
+
+impl Default for VarTable {
+    fn default() -> Self {
+        Self {
+            values: HashMap::new(),
+            attrs: HashMap::new(),
+            hot_options: HotOption::DEFAULT_MASK,
+            has_capcase: false,
+            has_unset_dynamic: false,
+            trap_key_count: 0,
+            interactive: false,
+            has_disabled_builtins: false,
+            hot_cache_dirty: false,
+            array_cells_dirty: false,
+            tracked: HashSet::new(),
+            stale: HashSet::new(),
+            mirror_epoch: HashMap::new(),
+            synced_epoch: HashMap::new(),
+        }
+    }
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -192,14 +302,10 @@ impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
             values,
-            attrs: HashMap::new(),
-            array_cells_dirty: false,
-            tracked: HashSet::new(),
-            stale: HashSet::new(),
-            mirror_epoch: HashMap::new(),
-            synced_epoch: HashMap::new(),
+            ..VarTable::default()
         };
         table.import_attr_strings();
+        table.resync_hot_caches();
         table
     }
 }
@@ -219,8 +325,9 @@ impl VarTable {
     /// a no-op beyond this call (the global `array_cells_dirty` bit keeps
     /// its existing owners and semantics; P1b wires the sync helpers to
     /// the per-name protocol).
+    #[inline]
     pub(crate) fn note_mirror_write(&mut self, name: &str) {
-        if !self.tracked.contains(name) {
+        if self.tracked.is_empty() || !self.tracked.contains(name) {
             return;
         }
         self.stale.insert(name.to_string());
@@ -230,9 +337,149 @@ impl VarTable {
             .or_insert(1);
     }
 
+    #[inline]
+    fn note_hot_cache_insert(&mut self, key: &str, value: &str, was_present: bool) {
+        if !key.starts_with("__RUBASH_") || self.hot_cache_dirty {
+            return;
+        }
+        self.note_hot_cache_insert_slow(key, value, was_present);
+    }
+
+    fn note_hot_cache_insert_slow(&mut self, key: &str, value: &str, was_present: bool) {
+        if let Some(opt_name) = key.strip_prefix("__RUBASH_SETOPT_") {
+            if let Some(opt) = HotOption::from_key_suffix(opt_name) {
+                if value == "1" {
+                    self.hot_options |= opt.bit();
+                } else {
+                    self.hot_options &= !opt.bit();
+                }
+            }
+        } else if key.starts_with("__RUBASH_TRAP_") {
+            if !was_present {
+                self.trap_key_count = self.trap_key_count.saturating_add(1);
+            }
+        } else if key == crate::executor::types::CAPCASE_VARS {
+            self.has_capcase = !value.is_empty();
+        } else if key == crate::executor::types::UNSET_DYNAMIC_VARS {
+            self.has_unset_dynamic = !value.is_empty();
+        } else if key == "__RUBASH_INTERACTIVE" {
+            self.interactive = value == "1";
+        } else if key == "__RUBASH_DISABLED_BUILTINS" {
+            self.has_disabled_builtins = !value.is_empty();
+        }
+    }
+
+    #[inline]
+    fn note_hot_cache_remove(&mut self, key: &str) {
+        if !key.starts_with("__RUBASH_") || self.hot_cache_dirty {
+            return;
+        }
+        self.note_hot_cache_remove_slow(key);
+    }
+
+    fn note_hot_cache_remove_slow(&mut self, key: &str) {
+        if let Some(opt_name) = key.strip_prefix("__RUBASH_SETOPT_") {
+            if let Some(opt) = HotOption::from_key_suffix(opt_name) {
+                if opt.default_enabled() {
+                    self.hot_options |= opt.bit();
+                } else {
+                    self.hot_options &= !opt.bit();
+                }
+            }
+        } else if key.starts_with("__RUBASH_TRAP_") {
+            self.trap_key_count = self.trap_key_count.saturating_sub(1);
+        } else if key == crate::executor::types::CAPCASE_VARS {
+            self.has_capcase = false;
+        } else if key == crate::executor::types::UNSET_DYNAMIC_VARS {
+            self.has_unset_dynamic = false;
+        } else if key == "__RUBASH_INTERACTIVE" {
+            self.interactive = false;
+        } else if key == "__RUBASH_DISABLED_BUILTINS" {
+            self.has_disabled_builtins = false;
+        }
+    }
+
+    #[inline]
+    fn mark_hot_cache_dirty_if_internal(&mut self, key: &str) {
+        if key.starts_with("__RUBASH_")
+            && (key.starts_with("__RUBASH_SETOPT_")
+                || key.starts_with("__RUBASH_TRAP_")
+                || key == crate::executor::types::CAPCASE_VARS
+                || key == crate::executor::types::UNSET_DYNAMIC_VARS
+                || key == "__RUBASH_INTERACTIVE"
+                || key == "__RUBASH_DISABLED_BUILTINS")
+        {
+            self.hot_cache_dirty = true;
+        }
+    }
+
+    fn resync_hot_caches(&mut self) {
+        self.hot_options = HotOption::DEFAULT_MASK;
+        self.has_capcase = false;
+        self.has_unset_dynamic = false;
+        self.trap_key_count = 0;
+        self.interactive = false;
+        self.has_disabled_builtins = false;
+        self.hot_cache_dirty = false;
+        for (key, value) in &self.values {
+            if !key.starts_with("__RUBASH_") {
+                continue;
+            }
+            if let Some(opt_name) = key.strip_prefix("__RUBASH_SETOPT_") {
+                if let Some(opt) = HotOption::from_key_suffix(opt_name) {
+                    if value == "1" {
+                        self.hot_options |= opt.bit();
+                    } else {
+                        self.hot_options &= !opt.bit();
+                    }
+                }
+            } else if key.starts_with("__RUBASH_TRAP_") {
+                self.trap_key_count += 1;
+            } else if key == crate::executor::types::CAPCASE_VARS {
+                self.has_capcase = !value.is_empty();
+            } else if key == crate::executor::types::UNSET_DYNAMIC_VARS {
+                self.has_unset_dynamic = !value.is_empty();
+            } else if key == "__RUBASH_INTERACTIVE" {
+                self.interactive = value == "1";
+            } else if key == "__RUBASH_DISABLED_BUILTINS" {
+                self.has_disabled_builtins = !value.is_empty();
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn hot_option_enabled(&self, opt: HotOption) -> bool {
+        if !self.hot_cache_dirty {
+            return (self.hot_options & opt.bit()) != 0;
+        }
+        crate::builtins::set::shell_option_enabled(&self.values, opt.name())
+    }
+
+    #[inline]
+    pub(crate) fn has_trap_keys(&self) -> bool {
+        self.hot_cache_dirty || self.trap_key_count > 0
+    }
+
+    #[inline]
+    pub(crate) fn has_disabled_builtins(&self) -> bool {
+        self.hot_cache_dirty || self.has_disabled_builtins
+    }
+
+    #[inline]
+    pub(crate) fn is_interactive_flag(&self) -> bool {
+        if !self.hot_cache_dirty {
+            return self.interactive;
+        }
+        self.values.get("__RUBASH_INTERACTIVE").map(String::as_str) == Some("1")
+    }
+
     /// Mirror `HashMap::insert` through the choke-point.
     pub(crate) fn insert(&mut self, key: String, value: String) -> Option<String> {
         self.note_mirror_write(&key);
+        if !self.hot_cache_dirty && key.starts_with("__RUBASH_") {
+            let was_present = self.values.contains_key(&key);
+            self.note_hot_cache_insert_slow(&key, &value, was_present);
+        }
         self.values.insert(key, value)
     }
 
@@ -241,7 +488,11 @@ impl VarTable {
     /// but the read gates must not trust a cell with no mirror behind it).
     pub(crate) fn remove(&mut self, key: &str) -> Option<String> {
         self.note_mirror_write(key);
-        self.values.remove(key)
+        let prev = self.values.remove(key);
+        if prev.is_some() {
+            self.note_hot_cache_remove(key);
+        }
+        prev
     }
 
     /// Mirror `HashMap::get_mut` through the choke-point. Conservative:
@@ -249,6 +500,7 @@ impl VarTable {
     /// the name is marked at call time (all current call sites mutate).
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut String> {
         self.note_mirror_write(key);
+        self.mark_hot_cache_dirty_if_internal(key);
         self.values.get_mut(key)
     }
 
@@ -261,6 +513,7 @@ impl VarTable {
         key: String,
     ) -> std::collections::hash_map::Entry<'_, String, String> {
         self.note_mirror_write(&key);
+        self.mark_hot_cache_dirty_if_internal(&key);
         self.values.entry(key)
     }
 
@@ -276,6 +529,7 @@ impl VarTable {
     {
         if self.tracked.is_empty() {
             self.values.retain(f);
+            self.resync_hot_caches();
             return;
         }
         let maybe_touched: Vec<String> = self
@@ -288,6 +542,7 @@ impl VarTable {
         for name in maybe_touched {
             self.note_mirror_write(&name);
         }
+        self.resync_hot_caches();
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----
@@ -410,8 +665,17 @@ impl VarTable {
     /// hash lookup plus the ten-way key match only to fall through to
     /// the string scan anyway (rubash#4324 C2: the dispatch baseline
     /// pays ~5 such fall-through probes per command).
+    #[inline]
     pub(crate) fn is_marked(&self, key: &str, name: &str) -> bool {
         if VarAttrs::default().flag(key).is_none() {
+            if !self.hot_cache_dirty {
+                if key == crate::executor::types::CAPCASE_VARS && !self.has_capcase {
+                    return false;
+                }
+                if key == crate::executor::types::UNSET_DYNAMIC_VARS && !self.has_unset_dynamic {
+                    return false;
+                }
+            }
             return self.string_is_marked(key, name);
         }
         self.attr_of(name).flag(key).unwrap_or(false)
@@ -488,10 +752,13 @@ impl VarTable {
             .collect();
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            if self.values.remove(key).is_some() {
+                self.note_hot_cache_remove(key);
+            }
         } else {
-            self.values
-                .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            let joined = names.join(DATA_DOLLAR_STR);
+            let prev = self.values.insert(key.to_string(), joined);
+            self.note_hot_cache_insert(key, "1", prev.is_some());
         }
         if let Some(_) = VarAttrs::default().flag(key) {
             // Ten-key family: rebuild the structured bits. Clear the bit
@@ -568,7 +835,9 @@ impl VarTable {
     pub(crate) fn restore_attr_string(&mut self, key: &str, value: Option<String>) {
         let Some(value) = value else {
             self.note_mirror_write(key);
-            self.values.remove(key);
+            if self.values.remove(key).is_some() {
+                self.note_hot_cache_remove(key);
+            }
             if VarAttrs::default().flag(key).is_some() {
                 let flagged: Vec<String> = self
                     .attrs
@@ -634,8 +903,10 @@ impl VarTable {
         let mut names = self.string_marked_names(key);
         names.push(name.to_string());
         self.note_mirror_write(key);
-        self.values
+        let prev = self
+            .values
             .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+        self.note_hot_cache_insert(key, "1", prev.is_some());
     }
 
     fn string_remove(&mut self, key: &str, name: &str) {
@@ -651,10 +922,14 @@ impl VarTable {
         // removes the entry; no consumer distinguishes "" from absent).
         self.note_mirror_write(key);
         if names.is_empty() {
-            self.values.remove(key);
+            if self.values.remove(key).is_some() {
+                self.note_hot_cache_remove(key);
+            }
         } else {
-            self.values
+            let prev = self
+                .values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+            self.note_hot_cache_insert(key, "1", prev.is_some());
         }
     }
 }
@@ -860,5 +1135,44 @@ mod tests {
         assert!(t.cell_is_fresh("b"));
         t.untrack_cell("a");
         t.untrack_cell("b");
+    }
+
+    #[test]
+    fn hot_caches_track_options_traps_and_markers() {
+        let mut t = table();
+        assert!(t.hot_option_enabled(HotOption::Braceexpand));
+        assert!(!t.hot_option_enabled(HotOption::Nounset));
+        assert!(!t.has_trap_keys());
+        assert!(!t.has_disabled_builtins());
+        assert!(!t.is_interactive_flag());
+
+        // Line-stamp `get_mut` must NOT dirty hot caches.
+        t.insert("__RUBASH_CURRENT_LINE".to_string(), "1".to_string());
+        if let Some(slot) = t.get_mut("__RUBASH_CURRENT_LINE") {
+            *slot = "2".to_string();
+        }
+        assert!(!t.hot_cache_dirty);
+
+        t.insert("__RUBASH_SETOPT_nounset".to_string(), "1".to_string());
+        t.insert("__RUBASH_SETOPT_braceexpand".to_string(), "0".to_string());
+        assert!(t.hot_option_enabled(HotOption::Nounset));
+        assert!(!t.hot_option_enabled(HotOption::Braceexpand));
+
+        t.insert("__RUBASH_TRAP_EXIT".to_string(), "echo bye".to_string());
+        t.insert("__RUBASH_TRAP_SIGINT".to_string(), "echo int".to_string());
+        assert!(t.has_trap_keys());
+        t.remove("__RUBASH_TRAP_EXIT");
+        assert!(t.has_trap_keys());
+        t.remove("__RUBASH_TRAP_SIGINT");
+        assert!(!t.has_trap_keys());
+
+        t.mark_name(crate::executor::types::CAPCASE_VARS, "c");
+        assert!(t.is_marked(crate::executor::types::CAPCASE_VARS, "c"));
+        assert!(!t.is_marked(crate::executor::types::CAPCASE_VARS, "other"));
+        t.unmark_name(crate::executor::types::CAPCASE_VARS, "c");
+        assert!(!t.has_capcase);
+
+        t.retain(|k, _| k != "__RUBASH_SETOPT_nounset");
+        assert!(!t.hot_option_enabled(HotOption::Nounset));
     }
 }

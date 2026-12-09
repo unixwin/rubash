@@ -281,8 +281,12 @@ impl Executor {
         // full path; admission failure only costs speed (rubash#117).
         if bare_colon_command_is_fast(cmd)
             && self.shell_state.aliases.is_empty()
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
-            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
+            && !self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Xtrace)
+            && (!self.shell_state.env_vars.has_disabled_builtins()
+                || !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":"))
             && !self.shell_state.functions.contains_key(":")
         {
             return Some(self.execute_bare_colon_command(cmd));
@@ -665,6 +669,82 @@ impl Executor {
         }
     }
 
+    /// Zero-allocation fast path for bare plain-scalar assignment commands
+    /// (`x=hello`, `y=$x`, `y="$x"`): avoids parameter pre-scan, `String`
+    /// allocation on read, and post-assignment hook overhead when every binding
+    /// is a plain scalar without special side-effect names.
+    fn try_execute_fast_plain_scalar_assignments(&mut self, cmd: &CommandNode) -> bool {
+        use crate::executor::assignment_expansion::{
+            classify_fast_plain_scalar_rhs, FastPlainRhs,
+        };
+        for ((name, value), raw) in cmd.assignments.iter().zip(cmd.assignment_raws.iter()) {
+            if name.ends_with('+')
+                || name.contains('[')
+                || matches!(
+                    name.as_str(),
+                    "OPTIND"
+                        | "PIPESTATUS"
+                        | "BASH_COMPAT"
+                        | "PATH"
+                        | "POSIXLY_CORRECT"
+                        | "BASH_XTRACEFD"
+                        | "BASH_ARGV0"
+                )
+            {
+                return false;
+            }
+            if crate::lexer::raw_has_ansi_u_escape(raw)
+                || crate::lexer::raw_has_dolbrace_ansi_c(raw)
+            {
+                return false;
+            }
+            match classify_fast_plain_scalar_rhs(value, Some(raw.as_str())) {
+                Some(FastPlainRhs::Literal(lit)) => {
+                    if self.bind_marks_free_scalar(name, lit) != Some(true) {
+                        return false;
+                    }
+                }
+                Some(FastPlainRhs::Var(src_name)) => {
+                    let Some(resolved) = self.plain_scalar_value_ref(src_name) else {
+                        return false;
+                    };
+                    match resolved {
+                        None => {
+                            if self.bind_marks_free_scalar(name, "") != Some(true) {
+                                return false;
+                            }
+                        }
+                        Some(s) => {
+                            if s.contains([
+                                crate::executor::markers::IFS_GLUE,
+                                crate::executor::markers::ANSI_C_IFS_GUARD,
+                            ]) {
+                                return false;
+                            }
+                            if s.len() <= 128 {
+                                let mut buf = [0u8; 128];
+                                let len = s.len();
+                                buf[..len].copy_from_slice(s.as_bytes());
+                                // SAFETY: `s` is valid UTF-8 and we copied all `len` bytes.
+                                let copied = unsafe { std::str::from_utf8_unchecked(&buf[..len]) };
+                                if self.bind_marks_free_scalar(name, copied) != Some(true) {
+                                    return false;
+                                }
+                            } else {
+                                let owned = s.to_string();
+                                if self.bind_marks_free_scalar(name, &owned) != Some(true) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+                None => return false,
+            }
+        }
+        true
+    }
+
     pub(in crate::executor) fn execute_empty_words_command_inner(
         &mut self,
         cmd: &CommandNode,
@@ -672,6 +752,37 @@ impl Executor {
     ) -> Result<(), ExecuteError> {
         let _t = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_EMPTY);
         if command_has_no_effect(cmd) {
+            return Ok(());
+        }
+        if vanished_substitution_status.is_none()
+            && cmd.assignments.len() == 1
+            && cmd.assignment_raws.len() == 1
+            && cmd.words.is_empty()
+            && cmd.arithmetic_command.is_none()
+            && cmd.compound_assignments.is_empty()
+            && cmd.array_element_assignments.is_empty()
+            && cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.heredoc_redirects.is_empty()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.process_substitutions.is_empty()
+            && self.assignment_input_process_substitution_files.is_empty()
+            && self.assignment_output_process_substitutions.is_empty()
+            && !self.xtrace_enabled()
+            && !self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Nounset)
+            && self.try_execute_fast_plain_scalar_assignments(cmd)
+        {
+            self.exit_code = 0;
             return Ok(());
         }
         // rubash#2718: the reject gate used to run HERE, before the

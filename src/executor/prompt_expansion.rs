@@ -773,7 +773,9 @@ impl Executor {
         // a long-form `set +o errexit` left it behind and resurrected the
         // flag through the old `marker || attr` read. The option-table
         // entry is the single source (same for xtrace below).
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit")
+        self.shell_state
+            .env_vars
+            .hot_option_enabled(crate::shell::var_table::HotOption::Errexit)
     }
 
     pub(in crate::executor) fn errexit_is_active(&self) -> bool {
@@ -806,7 +808,10 @@ impl Executor {
         // The suspension counter is that flag flip; it also gates the
         // `$-` read below (rubash#1042).
         self.shell_state.xtrace_suspended.get() == 0
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            && self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Xtrace)
     }
 
     /// Expanded PS4 prefix for `set -x` tracing (Bash prints the expanded

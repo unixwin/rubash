@@ -388,6 +388,10 @@ impl Executor {
             return self.execute_time_ast_command(time_command);
         }
 
+        if let Some(result) = self.execute_bare_hot_test_command(cmd) {
+            return result;
+        }
+
         // Everything past the compound/time dispatch above is a simple
         // command. GNU execute_cmd.c:4952 clears this_command_name when ANY
         // simple command completes (the unwind protect at :4796 is discarded,
@@ -1014,6 +1018,186 @@ impl Executor {
         }
     }
 
+    /// Zero-allocation fast path for bare 1-3 arg `[ ... ]` / `test ...`
+    /// commands whose operands are fast-literals, quoted `""`, quoted `"$VAR"`,
+    /// or safe unquoted `$VAR` scalar reads. Bypasses `expand_command_words`,
+    /// `CommandNode` cloning, and `TestParser` while preserving `set -u`,
+    /// `set -x`, `set -k`, aliases, functions, disabled builtins, `$_`, and
+    /// `this_command_name` semantics; any doubt falls through unchanged.
+    fn execute_bare_hot_test_command(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Option<Result<(), ExecuteError>> {
+        let word0 = cmd.words.first()?;
+        let bracket = match word0.as_str() {
+            "[" => true,
+            "test" => false,
+            _ => return None,
+        };
+        let nwords = cmd.words.len();
+        let inner_end = if bracket {
+            if !(3..=5).contains(&nwords) || cmd.words[nwords - 1] != "]" {
+                return None;
+            }
+            nwords - 1
+        } else {
+            if !(2..=4).contains(&nwords) {
+                return None;
+            }
+            nwords
+        };
+        if cmd.word_metadata.len() != nwords
+            || cmd.word_metadata[0].raw != *word0
+            || !cmd.word_metadata[0].process_substitutions.is_empty()
+            || (bracket
+                && (cmd.word_metadata[nwords - 1].raw != "]"
+                    || !cmd.word_metadata[nwords - 1]
+                        .process_substitutions
+                        .is_empty()))
+            || !hot_test_command_is_fast(cmd)
+            || Self::command_has_expandable_structure(cmd)
+            || !self.shell_state.aliases.is_empty()
+            || self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Xtrace)
+            || self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Keyword)
+            || (self.shell_state.env_vars.has_disabled_builtins()
+                && crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word0))
+            || self.shell_state.functions.contains_key(word0)
+        {
+            return None;
+        }
+        let nounset = self
+            .shell_state
+            .env_vars
+            .hot_option_enabled(crate::shell::var_table::HotOption::Nounset);
+        let mut resolved = [""; 3];
+        let nargs = inner_end - 1;
+        for (slot, index) in (1..inner_end).enumerate() {
+            resolved[slot] = self.resolve_bare_test_operand(
+                &cmd.words[index],
+                &cmd.word_metadata[index],
+                nounset,
+            )?;
+        }
+        let passed =
+            crate::builtins::test::fast_test_eval(&resolved[..nargs], &self.shell_state.env_vars)?;
+        let mut last_buf = [0u8; 128];
+        let mut last_len = 0usize;
+        let mut last_owned: Option<String> = None;
+        if !bracket {
+            let last = resolved[nargs - 1];
+            if last.len() <= last_buf.len() {
+                last_len = last.len();
+                last_buf[..last_len].copy_from_slice(last.as_bytes());
+            } else {
+                last_owned = Some(last.to_string());
+            }
+        }
+        self.note_simple_command_dispatch(word0);
+        self.note_builtin_dispatch(Self::builtin_dispatch_class(word0));
+        let _profiler_command = super::profiler::enter_prepared_command(word0);
+        self.special_builtin_failed.set(false);
+        *self.shell_state.expansion_command_name.borrow_mut() =
+            self.shell_state.this_command_name.borrow().clone();
+        *self.shell_state.this_command_name.borrow_mut() = None;
+        self.exit_code = if passed { 0 } else { 1 };
+        if bracket {
+            self.bind_underscore("]");
+        } else if let Some(owned) = last_owned {
+            self.bind_underscore(&owned);
+        } else {
+            // SAFETY: `last` was valid UTF-8 and all `last_len` bytes were copied.
+            let copied = unsafe { std::str::from_utf8_unchecked(&last_buf[..last_len]) };
+            self.bind_underscore(copied);
+        }
+        Some(Ok(()))
+    }
+
+    fn resolve_bare_test_operand<'a>(
+        &'a self,
+        word: &'a str,
+        meta: &crate::parser::WordMetadata,
+        nounset: bool,
+    ) -> Option<&'a str> {
+        if !meta.process_substitutions.is_empty() {
+            return None;
+        }
+        if meta.raw == word
+            && (matches!(word, "!" | "!=")
+                || crate::executor::assignment_helpers::is_expand_fast_literal_word(word))
+        {
+            return Some(word);
+        }
+        // Quoted empty `""` / `''`:
+        if word.is_empty() && matches!(meta.raw.as_str(), "\"\"" | "\'\'") {
+            return Some("");
+        }
+        // Quoted `"$name"`:
+        if let Some(inner) = word.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER) {
+            let name = inner.strip_prefix('$')?;
+            if name.is_empty() || !is_shell_name(name) {
+                return None;
+            }
+            let raw_bytes = meta.raw.as_bytes();
+            if raw_bytes.first() != Some(&b'"')
+                || raw_bytes.last() != Some(&b'"')
+                || raw_bytes.len() != inner.len() + 2
+                || &meta.raw[1..meta.raw.len() - 1] != inner
+            {
+                return None;
+            }
+            let resolved = self.plain_scalar_value_ref(name)?;
+            return match resolved {
+                Some(s) => {
+                    if crate::executor::markers::contains_word_marker_bytes(s) {
+                        return None;
+                    }
+                    Some(s)
+                }
+                None => {
+                    if nounset {
+                        None
+                    } else {
+                        Some("")
+                    }
+                }
+            };
+        }
+        // Unquoted `$name`: only safe when set, non-empty, and free of IFS,
+        // glob metacharacters, and marker bytes (otherwise field splitting /
+        // globbing / vanishing could change the argument count or text).
+        if meta.raw == word {
+            let name = word.strip_prefix('$')?;
+            if name.is_empty() || !is_shell_name(name) {
+                return None;
+            }
+            let Some(Some(s)) = self.plain_scalar_value_ref(name) else {
+                return None;
+            };
+            let ifs_bytes = self
+                .shell_state
+                .env_vars
+                .get("IFS")
+                .map(String::as_bytes)
+                .unwrap_or(b" \t\n");
+            if s.is_empty()
+                || crate::executor::markers::contains_word_marker_bytes(s)
+                || s.as_bytes()
+                    .iter()
+                    .any(|&b| b == b'*' || b == b'?' || b == b'[' || ifs_bytes.contains(&b))
+            {
+                return None;
+            }
+            return Some(s);
+        }
+        None
+    }
+
     fn execute_hot_test_builtin_command(
         &mut self,
         cmd: &CommandNode,
@@ -1025,7 +1209,10 @@ impl Executor {
             _ => return None,
         };
         if !hot_test_command_is_fast(cmd)
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            || self
+                .shell_state
+                .env_vars
+                .hot_option_enabled(crate::shell::var_table::HotOption::Xtrace)
             || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
             || self.shell_state.functions.contains_key(word)
         {
