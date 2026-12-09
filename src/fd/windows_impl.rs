@@ -540,8 +540,8 @@ impl FdTable {
     /// end -- the procfs static-snapshot behavior -- and the HANDLE remains a
     /// real byte-stream handle for inheritable-child redirection.
     pub fn install_read_bytes(&mut self, slot: usize, content: &[u8]) -> Result<(), String> {
-        let handle = install_bytes_read_pipe(content)
-            .map_err(|err| format!("install_read_bytes: {err}"))?;
+        let handle =
+            install_bytes_read_pipe(content).map_err(|err| format!("install_read_bytes: {err}"))?;
         self.install(slot, handle)
     }
 
