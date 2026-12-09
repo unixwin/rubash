@@ -5172,15 +5172,22 @@ impl Executor {
         #[cfg(unix)]
         {
             use std::io::Write;
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .create(true)
                 .truncate(true)
+                // CWE-377: request owner-only at creation so the
+                // file never exists, even briefly, with the ambient
+                // 0666 & ~umask mode a bare create would give it.
+                .mode(0o600)
                 .open(path)?;
-            // The creation mode (fs::write's included) is masked by
-            // the session umask, so pin the bits with an explicit
-            // chmod on the open file instead.
+            // The creation mode is still masked by the session
+            // umask (umask 777 yields 000), and `.mode` does not
+            // apply to a pre-existing file, so pin the bits to
+            // exactly 0600 with an explicit chmod on the open file
+            // as well: creation mode keeps the window closed, the
+            // chmod guarantees the final bits.
             file.set_permissions(fs::Permissions::from_mode(0o600))?;
             file.write_all(bytes)
         }

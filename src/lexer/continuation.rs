@@ -3524,7 +3524,13 @@ pub(crate) fn comsub_residuals_advance(
             index += 1;
             continue;
         }
-        if ch == '\\' && !state.single {
+        // Inside the single-quoted region of a `${...}` word a
+        // backslash is literal text (GNU dolbrace quote state), not
+        // an escape: letting it set `escaped` ate the region's
+        // closing quote in "${a-'$(\'}", left parameter_single set,
+        // and the `}` gate below then refused to close the
+        // expansion (rubash#3605, found in the #4442 rework).
+        if ch == '\\' && !state.single && !state.parameter_single {
             state.escaped = true;
             state.comment_start = false;
             index += 1;
@@ -7624,17 +7630,27 @@ mod comsub_residual_incremental_tests {
         // logical line was never registered, so the line was cut
         // inside the substitution.
         use super::has_unclosed_command_substitution;
-        assert!(has_unclosed_command_substitution(
-            "x=${y//a/'${B}'}; z=$("
-        ));
+        assert!(has_unclosed_command_substitution("x=${y//a/'${B}'}; z=$("));
         assert!(!has_unclosed_command_substitution(
             "x=${y//a/'${B}'}; z=$(\necho hi\n); echo done"
         ));
-        assert_incremental_matches_full(&[
-            "x=${y//a/'${B}'}; z=$(",
-            "echo hi",
-            "); echo done",
-        ]);
+        assert_incremental_matches_full(&["x=${y//a/'${B}'}; z=$(", "echo hi", "); echo done"]);
+    }
+
+    #[test]
+    fn backslash_before_closing_quote_in_parameter_word_stays_literal() {
+        // rubash#3605 via the #4442 rework: inside the single-quoted
+        // region of a `${...}` word a backslash is literal text, so
+        // in "${a-'$(\'}" the quote after the backslash still closes
+        // the region and the `}` closes the expansion. Treating the
+        // backslash as an escape ate the closing quote, left
+        // parameter_single set, and the `}` gate then refused to
+        // close the expansion -- the line scanned as unclosed and
+        // the script died with a generic EOF error instead of
+        // running (and reporting the comsub EOF at expansion time).
+        use super::has_unclosed_command_substitution;
+        assert!(!has_unclosed_command_substitution("echo \"${a-'$(\\'}\""));
+        assert_incremental_matches_full(&["echo \"${a-'$(\\'}\""]);
     }
 
     #[test]
