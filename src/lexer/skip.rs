@@ -210,7 +210,7 @@ impl<'a> Lexer<'a> {
                 // parse.y:4519-4521), or inside a case already doomed
                 // by a pattern-position clause terminator.
                 ')' if (case_depth == 0
-                    || matches!(case_in_stage, 1 | 2)
+                    || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                     || (case_in_stage == 3 && !case_pattern_seen)
                     || (region_before && !content_before)
                     || (case_depth > 0
@@ -2536,7 +2536,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
             // parse.y:4519-4521), or inside a case already doomed
             // by a pattern-position clause terminator.
             ')' if (case_depth == 0
-                || matches!(case_in_stage, 1 | 2)
+                || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                 || (case_in_stage == 3 && !case_pattern_seen)
                 || (region_before && !content_before)
                 || (case_depth > 0

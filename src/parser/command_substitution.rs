@@ -483,7 +483,10 @@ fn dollar_command_substitution(
         if case_close_candidate
             && ((region_before && !content_before)
                 || (word_before == "in" && stage_before == 2)
-                || (case_in_stage == 2 && !region_before && !word_before.is_empty())
+                || (case_in_stage == 2
+                    && !region_before
+                    && !word_before.is_empty()
+                    && case_body_paren_depth == 0)
                 || case_in_completed_empty)
         {
             let text = chars[start..=index].iter().collect();
