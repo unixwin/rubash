@@ -129,6 +129,13 @@ pub(crate) struct FileFd {
     /// (rubash#1838).
     pub(crate) adopted: bool,
     pub(crate) path: PathBuf,
+    /// rubash#4211: `handle` is a Winsock SOCKET — the close/dup
+    /// primitives differ on Windows (`closesocket` /
+    /// `OwnedSocket::try_clone`, never `CloseHandle` /
+    /// `DuplicateHandle` on a socket under a non-IFS LSP). On unix
+    /// both spellings are the same syscall and the flag is pure
+    /// bookkeeping.
+    pub(crate) is_socket: bool,
 }
 
 impl FileFd {
@@ -139,6 +146,7 @@ impl FileFd {
                 closed: std::cell::Cell::new(false),
                 adopted: false,
                 path,
+                is_socket: false,
             })
         })
     }
@@ -160,6 +168,7 @@ impl FileFd {
             closed: std::cell::Cell::new(false),
             adopted: false,
             path,
+            is_socket: false,
         }))
     }
 
@@ -170,6 +179,7 @@ impl FileFd {
                 closed: std::cell::Cell::new(false),
                 adopted: false,
                 path,
+                is_socket: false,
             })
         })
     }
@@ -193,12 +203,14 @@ impl FileFd {
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path: path.clone(),
+                    is_socket: false,
                 }),
                 Rc::new(Self {
                     handle: write,
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path,
+                    is_socket: false,
                 }),
             ));
         }
@@ -228,21 +240,25 @@ impl FileFd {
     /// /dev/tcp|/dev/udp redirection, rubash#1026) as a FileFd whose
     /// `path` is the shell-level target name.
     pub(crate) fn from_file(file: std::fs::File, path: PathBuf) -> Rc<Self> {
-        #[cfg(unix)]
-        let handle = {
-            use std::os::unix::io::IntoRawFd;
-            file.into_raw_fd()
-        };
-        #[cfg(windows)]
-        let handle = {
-            use std::os::windows::io::IntoRawHandle;
-            file.into_raw_handle() as crate::fd::HANDLE
-        };
+        Self::from_redirect_file(crate::fd::RedirectFile::from(file), path)
+    }
+
+    /// rubash#4211: the RedirectFile twin of `from_file` — a
+    /// /dev/tcp|udp endpoint adopts as a SOCKET handle marked
+    /// `is_socket`, so close/dup route to `closesocket` /
+    /// `OwnedSocket::try_clone` instead of `CloseHandle` /
+    /// `DuplicateHandle` (the wrong primitives on a Winsock socket).
+    /// The FileFd owns the object from here: `into_raw` hands its
+    /// handle to the table's close discipline.
+    pub(crate) fn from_redirect_file(file: crate::fd::RedirectFile, path: PathBuf) -> Rc<Self> {
+        let is_socket = file.is_socket();
+        let handle = file.into_raw();
         Rc::new(Self {
             handle,
             closed: std::cell::Cell::new(false),
             adopted: false,
             path,
+            is_socket,
         })
     }
 
@@ -256,7 +272,14 @@ impl FileFd {
     /// descriptor number the kernel recycled is never clobbered.
     pub(crate) fn close_now(&self) {
         if !self.closed.replace(true) {
-            crate::fd::close_handle(self.handle);
+            // rubash#4211: a SOCKET retires through closesocket,
+            // never CloseHandle (Winsock contract; a non-IFS LSP
+            // leaks user-mode socket state on CloseHandle).
+            if self.is_socket {
+                crate::fd::close_socket_handle(self.handle);
+            } else {
+                crate::fd::close_handle(self.handle);
+            }
         }
     }
 
@@ -305,13 +328,42 @@ impl FileFd {
             }
         };
         #[cfg(windows)]
-        let handle = crate::fd::duplicate_handle(self.handle)?;
+        let handle = if self.is_socket {
+            // rubash#4211: WSADuplicateSocket (OwnedSocket::try_clone),
+            // not DuplicateHandle — a socket duplication must carry
+            // the provider's socket state.
+            crate::fd::duplicate_socket_handle(self.handle)?
+        } else {
+            crate::fd::duplicate_handle(self.handle)?
+        };
         Ok(Rc::new(Self {
             handle,
             closed: std::cell::Cell::new(false),
             adopted: false,
             path: self.path.clone(),
+            is_socket: self.is_socket,
         }))
+    }
+
+    /// rubash#4211: the RedirectFile twin of `duplicate` — a fresh
+    /// owned object on the same open description, socket-kind
+    /// preserved (a SOCKET duplicates through WSADuplicateSocket and
+    /// re-wraps as `RedirectFile::Socket`; a plain handle through
+    /// DuplicateHandle/dup into `RedirectFile::File`). Consumers are
+    /// the child-stdio and RedirectFile lanes that need the object,
+    /// not the table descriptor. The `is_socket` flag is trusted —
+    /// re-probing the duplicate would pay a `GetFileType` +
+    /// `GetNamedPipeInfo` round trip for an answer already known.
+    pub(crate) fn duplicate_redirect_file(&self) -> std::io::Result<crate::fd::RedirectFile> {
+        if self.is_socket {
+            Ok(crate::fd::socket_handle_to_redirect_file(
+                crate::fd::duplicate_socket_handle(self.handle)?,
+            ))
+        } else {
+            Ok(crate::fd::RedirectFile::from(crate::fd::handle_to_file(
+                crate::fd::duplicate_handle(self.handle)?,
+            )))
+        }
     }
 }
 
@@ -1037,6 +1089,7 @@ impl FdTable {
                         closed: std::cell::Cell::new(false),
                         adopted: true,
                         path: crate::fd::inherited_fd_path(0),
+                        is_socket: crate::fd::is_socket_handle(handle),
                     });
                     // rubash#3655: the adopted write arm joins the
                     // birth read arm on the SAME inherited
@@ -1067,6 +1120,7 @@ impl FdTable {
                     closed: std::cell::Cell::new(false),
                     adopted: true,
                     path: crate::fd::inherited_fd_path(fd),
+                    is_socket: crate::fd::is_socket_handle(handle),
                 });
                 if readable && writable {
                     // rubash#3655: one inherited description open in
@@ -1290,6 +1344,7 @@ impl FdTable {
                 closed: std::cell::Cell::new(victim.closed.get()),
                 adopted: true,
                 path: victim.path.clone(),
+                is_socket: victim.is_socket,
             });
             for entry in self.entries.values_mut() {
                 if let Some(FdReadEndpoint::File(f)) = &mut entry.read {
@@ -1437,6 +1492,7 @@ impl FdTable {
             closed: std::cell::Cell::new(false),
             adopted: false,
             path: file.path.clone(),
+            is_socket: file.is_socket,
         }))
     }
 
@@ -1752,6 +1808,7 @@ impl FdTable {
             closed: std::cell::Cell::new(false),
             adopted: false,
             path,
+            is_socket: crate::fd::is_socket_handle(fd as crate::fd::HANDLE),
         })
     }
 
@@ -2007,6 +2064,7 @@ impl FdTable {
                             closed: std::cell::Cell::new(false),
                             adopted: false,
                             path: file.path.clone(),
+                            is_socket: file.is_socket,
                         }))
                     }
                     None => FdReadEndpoint::File(file),
@@ -2023,6 +2081,7 @@ impl FdTable {
                                     closed: std::cell::Cell::new(false),
                                     adopted: false,
                                     path: file.path.clone(),
+                                    is_socket: file.is_socket,
                                 }),
                             }
                         }
@@ -2057,6 +2116,7 @@ impl FdTable {
                             closed: std::cell::Cell::new(false),
                             adopted: false,
                             path: file.path.clone(),
+                            is_socket: file.is_socket,
                         }))
                     }
                     None => FdWriteEndpoint::File(file),
@@ -2073,6 +2133,7 @@ impl FdTable {
                                     closed: std::cell::Cell::new(false),
                                     adopted: false,
                                     path: file.path.clone(),
+                                    is_socket: file.is_socket,
                                 }),
                             }
                         }
@@ -2238,6 +2299,7 @@ impl FdTable {
                             closed: std::cell::Cell::new(false),
                             adopted: false,
                             path: crate::fd::inherited_fd_path(std_fd),
+                            is_socket: crate::fd::is_socket_handle(handle),
                         })
                     })
                     .ok_or_else(std::io::Error::last_os_error)
@@ -2250,6 +2312,7 @@ impl FdTable {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: crate::fd::inherited_fd_path(std_fd),
+                        is_socket: crate::fd::is_socket_handle(handle),
                     })
                 })
             }

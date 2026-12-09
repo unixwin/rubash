@@ -147,7 +147,7 @@ impl Executor {
             // Raw error: every caller of this function applies
             // posix_errors::path_error itself.
             let file = self.open_net_redirect_raw(target)?;
-            let file_fd = FileFd::from_file(file, target.into());
+            let file_fd = FileFd::from_redirect_file(file, target.into());
             // rubash#3655: one O_RDWR description — a single
             // open_readwrite install, not an input bind followed by
             // an output bind (the second would retire the first).
@@ -199,7 +199,7 @@ impl Executor {
                 FdWriteEndpoint::FullDevice
             } else {
                 let write_file = self.create_redirect_output("/dev/null", true)?;
-                FdWriteEndpoint::File(FileFd::from_file(write_file, target.into()))
+                FdWriteEndpoint::File(FileFd::from_redirect_file(write_file, target.into()))
             };
             self.fd_table
                 .open_readwrite(fd, FdReadEndpoint::File(read_fd), write, dynamic);
@@ -380,7 +380,7 @@ impl Executor {
         // socket, not a filesystem path (redir.c netopen).
         if crate::special_paths::is_net_redirect_target(&target) {
             let file = self.open_net_redirect(&target)?;
-            let file_fd = FileFd::from_file(file, target.clone().into());
+            let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             self.fd_table
                 .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -406,7 +406,7 @@ impl Executor {
                     .open_output(fd, FdWriteEndpoint::FullDevice, dynamic);
             } else {
                 let file = self.create_redirect_output("/dev/null", true)?;
-                let file_fd = FileFd::from_file(file, target.clone().into());
+                let file_fd = FileFd::from_redirect_file(file, target.clone().into());
                 self.fd_table
                     .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             }
@@ -514,9 +514,9 @@ impl Executor {
         fd: u32,
         target: String,
         dynamic: bool,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_file(file, target.clone().into());
+        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));

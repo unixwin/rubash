@@ -405,11 +405,16 @@ impl VarTable {
 
     /// Membership query for any marker key. The ten attribute keys read
     /// the structured map (one lookup); other keys scan their list.
+    /// The key is classified FIRST (a flag test on a default VarAttrs,
+    /// no map access): a non-attribute key used to pay a full attr_of
+    /// hash lookup plus the ten-way key match only to fall through to
+    /// the string scan anyway (rubash#4324 C2: the dispatch baseline
+    /// pays ~5 such fall-through probes per command).
     pub(crate) fn is_marked(&self, key: &str, name: &str) -> bool {
-        if let Some(flag) = self.attr_of(name).flag(key) {
-            return flag;
+        if VarAttrs::default().flag(key).is_none() {
+            return self.string_is_marked(key, name);
         }
-        self.string_is_marked(key, name)
+        self.attr_of(name).flag(key).unwrap_or(false)
     }
 
     /// Append `name` to a marker list. For the ten attribute keys the

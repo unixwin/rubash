@@ -24,7 +24,7 @@ pub(in crate::executor) enum ExternalStdioSlot {
     RealStdoutSnapshot,
     /// A concrete open description: a redirect-opened file, a dup of an
     /// fd-table File endpoint, or a dup of a real stdio handle.
-    Handle(File),
+    Handle(crate::fd::RedirectFile),
     /// A file redirect onto fd>=3 (`3>g`): the child's binding is owned by
     /// the `__RUBASH_FD_*` env-key channel in spawn_external_process, which
     /// opens the file itself — the plan must NOT open it too (a second
@@ -175,7 +175,7 @@ fn full_device_stdio_slot() -> Option<ExternalStdioSlot> {
     #[cfg(unix)]
     {
         if let Ok(file) = OpenOptions::new().write(true).open("/dev/full") {
-            return Some(ExternalStdioSlot::Handle(file));
+            return Some(ExternalStdioSlot::Handle(file.into()));
         }
     }
     None
@@ -334,11 +334,10 @@ impl Executor {
     {
         let mut clone = std::collections::HashMap::with_capacity(map.len());
         for (position, file_fd) in map {
-            let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
-            let file = crate::fd::handle_to_file(dup);
+            let file = file_fd.duplicate_redirect_file().ok()?;
             clone.insert(
                 *position,
-                crate::executor::fd_table::FileFd::from_file(file, file_fd.path.clone()),
+                crate::executor::fd_table::FileFd::from_redirect_file(file, file_fd.path.clone()),
             );
         }
         Some(clone)
@@ -356,10 +355,9 @@ impl Executor {
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
         position: usize,
-    ) -> Option<File> {
+    ) -> Option<crate::fd::RedirectFile> {
         let file_fd = preopened.as_deref_mut()?.remove(&position)?;
-        let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
-        Some(crate::fd::handle_to_file(dup))
+        file_fd.duplicate_redirect_file().ok()
     }
 
     /// GNU redir.c r_close_this: `>&-` / `2>&-` (RedirectKind::CloseOutput,
@@ -661,8 +659,7 @@ impl Executor {
                     }
                 }
                 FdWriteEndpoint::File(file_fd) => {
-                    let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                    ExternalStdioSlot::Handle(crate::fd::handle_to_file(dup))
+                    ExternalStdioSlot::Handle(file_fd.duplicate_redirect_file()?)
                 }
                 // rubash#2550: a /dev/full binding resolves through
                 // the real device wherever the platform has one (see
@@ -1027,12 +1024,12 @@ impl Executor {
                 }
                 ExternalStdioSlot::LiveStderr => {
                     if is_fd1 {
-                        Some(Stdio::from(dup_process_handle(2)?))
+                        Some(dup_process_handle(2)?.into_stdio())
                     } else {
                         None
                     }
                 }
-                ExternalStdioSlot::RealStdoutSnapshot => Some(Stdio::from(dup_process_handle(1)?)),
+                ExternalStdioSlot::RealStdoutSnapshot => Some(dup_process_handle(1)?.into_stdio()),
                 ExternalStdioSlot::LiveStdout => {
                     if capture_active {
                         if capture_writer.is_none() {
@@ -1051,11 +1048,11 @@ impl Executor {
                     } else if is_fd1 {
                         None
                     } else {
-                        Some(Stdio::from(dup_process_handle(1)?))
+                        Some(dup_process_handle(1)?.into_stdio())
                     }
                 }
                 ExternalStdioSlot::Handle(file) => match file.try_clone() {
-                    Ok(clone) => Some(Stdio::from(clone)),
+                    Ok(clone) => Some(clone.into_stdio()),
                     Err(_) => return Ok(None),
                 },
             })
@@ -1124,13 +1121,12 @@ impl Executor {
         >,
         target: &str,
         redirect: &Redirect,
-    ) -> Result<Option<File>, ExecuteError> {
+    ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
         if let Some(file_fd) = preopened
             .as_deref_mut()
             .and_then(|opened| opened.remove(&position))
         {
-            let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-            return Ok(Some(crate::fd::handle_to_file(dup)));
+            return Ok(Some(file_fd.duplicate_redirect_file()?));
         }
         self.open_external_combined_target(target, redirect)
     }
@@ -1143,7 +1139,7 @@ impl Executor {
         &self,
         target: &str,
         redirect: &Redirect,
-    ) -> Result<Option<File>, ExecuteError> {
+    ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
         if is_null_device(target) {
             // A null target needs a plain writable handle. File::create's
             // truncate-bearing open shape does not apply to a device (and
@@ -1155,7 +1151,7 @@ impl Executor {
                 File::create("/dev/null")
             }
             .map_err(|e| crate::posix_errors::path_error(target, e))?;
-            return Ok(Some(null));
+            return Ok(Some(null.into()));
         }
         if redirect_target_fd(target).is_some() || dev_stdio_redirect_fd(target).is_some() {
             return Ok(None);
@@ -1175,7 +1171,7 @@ impl Executor {
         // open it directly; where that open fails, the sink contract
         // below stands.
         if let Some(file) = open_spawn_full_device(target, redirect.append) {
-            return Ok(Some(file));
+            return Ok(Some(file.into()));
         }
         let file = if redirect.append {
             // The append open error must carry the target word like every
@@ -1225,8 +1221,8 @@ impl Executor {
                         stdout_redirect.clobber,
                     )?,
                 };
-                process.stderr(Stdio::from(file.try_clone()?));
-                process.stdout(Stdio::from(file));
+                process.stderr(file.try_clone()?.into_stdio());
+                process.stdout(file.into_stdio());
                 return Ok(true);
             }
         }
@@ -1252,8 +1248,8 @@ impl Executor {
                         .open_append_target_for(Some(stdout_redirect), &stdout_target)
                         .map_err(|e| crate::posix_errors::path_error(&stdout_target, e))?,
                 };
-                process.stderr(Stdio::from(file.try_clone()?));
-                process.stdout(Stdio::from(file));
+                process.stderr(file.try_clone()?.into_stdio());
+                process.stdout(file.into_stdio());
                 return Ok(true);
             }
         }
@@ -1354,12 +1350,12 @@ impl Executor {
                     // rubash#2285: append form of the alias arm in
                     // apply_external_stdout_target — a fresh
                     // O_APPEND open of the resolved regular file.
-                    process.stdout(Stdio::from(opened?));
+                    process.stdout(opened?.into_stdio());
                 } else if self.apply_external_complementary_target(process, &target, false)? {
                     // rubash#2385: complementary-end target (see
                     // apply_external_stdout_target's arm).
                 } else if self.has_output_fd_target(&target) {
-                    process.stdout(Stdio::from(self.open_output_fd_append(&target)?));
+                    process.stdout(self.open_output_fd_append(&target)?.into_stdio());
                 } else if let Some(source) = self.writeless_dup_source(&target) {
                     // rubash#3941: append form of the write-less dup
                     // arm in apply_external_stdout_target.
@@ -1376,7 +1372,7 @@ impl Executor {
                             .open_append_target_for(Some(redirect), &target)
                             .map_err(|e| crate::posix_errors::path_error(&target, e))?,
                     };
-                    process.stdout(Stdio::from(file));
+                    process.stdout(file.into_stdio());
                 }
                 redirected = true;
             }
@@ -1392,8 +1388,8 @@ impl Executor {
                 process.stdout(Stdio::piped());
                 self.external_stdio_piped_fallback = true;
             } else if let Some(FdWriteEndpoint::File(file_fd)) = self.fd_table.write_endpoint(1) {
-                let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                process.stdout(Stdio::from(crate::fd::handle_to_file(dup)));
+                let file = file_fd.duplicate_redirect_file()?;
+                process.stdout(file.into_stdio());
             } else if self.stdout_capture.is_some()
                 || crate::executor::shell_options::stdout_capture_active()
             {
@@ -1442,12 +1438,11 @@ impl Executor {
         };
         match endpoint {
             FdWriteEndpoint::File(file_fd) => {
-                let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                let file = crate::fd::handle_to_file(dup);
+                let file = file_fd.duplicate_redirect_file()?;
                 if stderr {
-                    process.stderr(Stdio::from(file));
+                    process.stderr(file.into_stdio());
                 } else {
-                    process.stdout(Stdio::from(file));
+                    process.stdout(file.into_stdio());
                 }
             }
             FdWriteEndpoint::PipeChannel(_) => {
@@ -1537,12 +1532,12 @@ impl Executor {
             // arm); a read-bound source has no write endpoint, so
             // without this arm no branch fired and the child
             // inherited the real stdout.
-            process.stdout(Stdio::from(opened?));
+            process.stdout(opened?.into_stdio());
         } else if self.apply_external_complementary_target(process, target, false)? {
             // rubash#2385: the spelling names a pipe read end — the
             // child writes the pipe's other end (see the helper).
         } else if self.has_output_fd_target(target) {
-            process.stdout(Stdio::from(self.open_output_fd_append(target)?));
+            process.stdout(self.open_output_fd_append(target)?.into_stdio());
         } else if let Some(source) = self.writeless_dup_source(target) {
             // rubash#3941: write-less dup source — fail the redirect
             // instead of leaving the child on the ambient stdout.
@@ -1556,7 +1551,7 @@ impl Executor {
                 Some(file) => file,
                 None => self.create_redirect_output_for(redirect, target, clobber)?,
             };
-            process.stdout(Stdio::from(file));
+            process.stdout(file.into_stdio());
         }
         Ok(())
     }
@@ -1598,11 +1593,11 @@ impl Executor {
             ) {
                 // rubash#2285: fd-2 form of the alias arm in
                 // apply_external_stdout_target.
-                process.stderr(Stdio::from(opened?));
+                process.stderr(opened?.into_stdio());
             } else if self.apply_external_complementary_target(process, &target, true)? {
                 // rubash#2385: complementary-end target, fd-2 form.
             } else if self.has_output_fd_target(&target) {
-                process.stderr(Stdio::from(self.open_output_fd_append(&target)?));
+                process.stderr(self.open_output_fd_append(&target)?.into_stdio());
             } else if let Some(source) = self.writeless_dup_source(&target) {
                 // rubash#3941: fd-2 form of the write-less dup arm in
                 // apply_external_stdout_target.
@@ -1619,7 +1614,7 @@ impl Executor {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                     }
                 };
-                process.stderr(Stdio::from(file));
+                process.stderr(file.into_stdio());
             }
             redirected = true;
         }
@@ -1656,12 +1651,12 @@ impl Executor {
                 ) {
                     // rubash#2285: append form of the fd-2 alias arm
                     // above.
-                    process.stderr(Stdio::from(opened?));
+                    process.stderr(opened?.into_stdio());
                 } else if self.apply_external_complementary_target(process, &target, true)? {
                     // rubash#2385: complementary-end target, fd-2
                     // append form.
                 } else if self.has_output_fd_target(&target) {
-                    process.stderr(Stdio::from(self.open_output_fd_append(&target)?));
+                    process.stderr(self.open_output_fd_append(&target)?.into_stdio());
                 } else if let Some(source) = self.writeless_dup_source(&target) {
                     // rubash#3941: append form of the fd-2 write-less
                     // dup arm in apply_external_stdout_target.
@@ -1679,7 +1674,7 @@ impl Executor {
                             .open_append_target_for(Some(redirect), &target)
                             .map_err(|e| crate::posix_errors::path_error(&target, e))?,
                     };
-                    process.stderr(Stdio::from(file));
+                    process.stderr(file.into_stdio());
                 }
                 redirected = true;
             }
@@ -1695,8 +1690,8 @@ impl Executor {
                 process.stderr(Stdio::piped());
                 self.external_stdio_piped_fallback = true;
             } else if let Some(FdWriteEndpoint::File(file_fd)) = self.fd_table.write_endpoint(2) {
-                let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                process.stderr(Stdio::from(crate::fd::handle_to_file(dup)));
+                let file = file_fd.duplicate_redirect_file()?;
+                process.stderr(file.into_stdio());
             }
         }
 
@@ -1715,11 +1710,11 @@ impl Executor {
         };
         let dup = crate::fd::duplicate_handle_inheritable(pipe.handle)
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "coprocess input is closed"))?;
-        let writer = crate::fd::handle_to_file(dup);
+        let writer = crate::fd::handle_to_redirect_file(dup);
         if stdout {
-            process.stdout(Stdio::from(writer));
+            process.stdout(writer.into_stdio());
         } else {
-            process.stderr(Stdio::from(writer));
+            process.stderr(writer.into_stdio());
         }
         Ok(true)
     }
@@ -1797,7 +1792,7 @@ impl Executor {
 /// screen buffer / file object, shared file pointer, written live by the
 /// child (redir.c:1169-1170 dup2 semantics). Falls back to the null device
 /// when the process has no such handle (GUI-subsystem edge).
-pub(in crate::executor) fn dup_process_handle(fd: u32) -> std::io::Result<File> {
+pub(in crate::executor) fn dup_process_handle(fd: u32) -> std::io::Result<crate::fd::RedirectFile> {
     let handle = crate::fd::process_std_handle(fd);
     if handle == 0 || handle == -1 {
         // Plain write open for the null device (see
@@ -1807,10 +1802,11 @@ pub(in crate::executor) fn dup_process_handle(fd: u32) -> std::io::Result<File> 
             OpenOptions::new().write(true).open("NUL")
         } else {
             File::create("/dev/null")
-        };
+        }
+        .map(crate::fd::RedirectFile::from);
     }
     let dup = crate::fd::duplicate_handle(handle)?;
-    Ok(crate::fd::handle_to_file(dup))
+    Ok(crate::fd::handle_to_redirect_file(dup))
 }
 
 impl Executor {}

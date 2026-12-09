@@ -7,11 +7,12 @@
 use std::collections::BTreeMap;
 
 use super::{
-    is_marked_var, is_shell_name_char, is_shell_name_start, mark_env_name,
+    is_marked_var, is_shell_name, is_shell_name_char, is_shell_name_start, mark_env_name,
     parse_helpers::decode_ansi_c_escapes, ExecuteError, Executor, ARRAY_VARS, NAMEREF_VARS,
 };
 use crate::executor::arithmetic::{
     assoc_skip_substitution, assoc_subscript_end, eval_mutable_arith_value_with_random_flags,
+    plain_variable_subscript_index,
 };
 use crate::executor::arrays::{format_indexed_array_storage, sync_typed_indexed_array};
 use crate::parser::QuoteKind;
@@ -82,6 +83,21 @@ impl Executor {
         &mut self,
         command: &crate::parser::ConditionalCommand,
     ) -> i32 {
+        let numeric = match command.args.as_slice() {
+            [left, op, right, end] if end == "]]" && is_conditional_numeric_op(op) => {
+                Some((left, op, right))
+            }
+            [left, op, right] if is_conditional_numeric_op(op) => Some((left, op, right)),
+            _ => None,
+        };
+        if let Some((left, op, right)) = numeric {
+            if !self.xtrace_enabled()
+                && cond_fast_arith_operand(left, &self.shell_state.env_vars).is_some()
+                && cond_fast_arith_operand(right, &self.shell_state.env_vars).is_some()
+            {
+                return self.conditional_numeric_binary_status(left, op, right);
+            }
+        }
         // rubash#1915: publish the procsub spans the parser recorded
         // for this conditional's operands so the nounset scan points
         // below mask exactly those spans before judging a word (see
@@ -1967,10 +1983,15 @@ impl Executor {
         // only observable side effects are the xtrace line and the status.
         // Doubt (octal leading zero, sign, overflow, `$`/`[`/quote carriers)
         // -> None -> the full path below.
-        if let (Some(left_val), Some(right_val)) = (
-            cond_arith_decimal_literal(left),
-            cond_arith_decimal_literal(right),
-        ) {
+        let fast_values = if self.xtrace_enabled() {
+            (None, None)
+        } else {
+            (
+                cond_fast_arith_operand(left, &self.shell_state.env_vars),
+                cond_fast_arith_operand(right, &self.shell_state.env_vars),
+            )
+        };
+        if let (Some(left_val), Some(right_val)) = fast_values {
             // Mirror the per-eval boundary: a successful eval clears the
             // stale evalerror record and leaves no diagnostics.
             let _ = crate::executor::arithmetic::take_arith_eval_error();
@@ -2152,6 +2173,32 @@ fn cond_arith_decimal_literal(raw: &str) -> Option<i128> {
         return None;
     }
     raw.parse::<i64>().ok().map(|value| value as i128)
+}
+
+fn cond_fast_arith_operand(
+    raw: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i128> {
+    if let Some(value) = cond_arith_decimal_literal(raw) {
+        return Some(value);
+    }
+    let name = raw.strip_prefix('$').unwrap_or(raw);
+    // `"$name"` carries the lexer's terminal PARAM_NAME_END_MARKER (the
+    // quote boundary that ended the unbraced name). The marker is transport
+    // metadata expansion drops, not name text; a single trailing one keeps
+    // the same plain scalar read. Anything embedded still fails is_shell_name.
+    let name = name
+        .strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+        .unwrap_or(name);
+    if name != raw || is_shell_name(raw) {
+        // Conditional arithmetic compares intmax_t (test.c:357 arithcomp ->
+        // expr.c evalexp); the shared subscript helper deliberately parses
+        // i128 for array indices. Keep out-of-intmax text on the slow
+        // evaluator, whose decimal literal wraps exactly like GNU.
+        plain_variable_subscript_index(name, env_vars).filter(|value| *value <= i64::MAX as i128)
+    } else {
+        None
+    }
 }
 
 type ConditionalRegexCompileResult =
@@ -3530,6 +3577,40 @@ mod conditional_pattern_tests {
         assert!(executor.conditional_string_binary("ab", "==", "$x"));
         // ...and it does not match a literal-backslash word.
         assert!(!executor.conditional_string_binary("a\\b", "==", "$x"));
+    }
+}
+
+#[cfg(test)]
+mod conditional_numeric_fast_tests {
+    use crate::executor::Executor;
+
+    #[test]
+    fn plain_variable_operands_match_slow_arithmetic() {
+        let mut executor = Executor::new();
+        executor.set_env("cft_i", "5");
+        assert_eq!(
+            executor.conditional_numeric_binary_status("cft_i", "-lt", "50000"),
+            0
+        );
+        assert_eq!(
+            executor.conditional_numeric_binary_status("$cft_i", "-lt", "50000"),
+            0
+        );
+        assert_eq!(
+            executor.conditional_numeric_binary_status("$cft_i", "-gt", "50000"),
+            1
+        );
+
+        executor.set_env("cft_i", "010");
+        assert_eq!(
+            executor.conditional_numeric_binary_status("cft_i", "-eq", "8"),
+            0
+        );
+        executor.set_env("cft_i", "1+1");
+        assert_eq!(
+            executor.conditional_numeric_binary_status("$cft_i", "-eq", "2"),
+            0
+        );
     }
 }
 

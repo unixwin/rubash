@@ -135,11 +135,10 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         target: &str,
-    ) -> Option<File> {
+    ) -> Option<crate::fd::RedirectFile> {
         let position = self.output_entry_position(cmd, 1, target);
         let file_fd = self.take_pending_preopened(position, target)?;
-        let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
-        Some(crate::fd::handle_to_file(dup))
+        file_fd.duplicate_redirect_file().ok()
     }
 
     pub(in crate::executor) fn write_cat_output(
@@ -208,7 +207,7 @@ impl Executor {
                 redirect.clobber,
             ) {
                 let file = opened?;
-                crate::fd::write_file_all(&file, output)?;
+                crate::fd::write_redirect_file_all(&file, output)?;
                 return Ok(());
             }
             // /dev/std*, /dev/fd/N: resolve as a dup of the aliased fd's
@@ -226,7 +225,7 @@ impl Executor {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                 }
             };
-            crate::fd::write_file_all(&file, output)?;
+            crate::fd::write_redirect_file_all(&file, output)?;
         } else if let Some(redirect) = &cmd.append {
             let target = self.expand_redirect_target(redirect);
             // rubash#4301: an injected group redirect
@@ -254,7 +253,7 @@ impl Executor {
                 true,
             ) {
                 let file = opened?;
-                crate::fd::write_file_all(&file, output)?;
+                crate::fd::write_redirect_file_all(&file, output)?;
                 return Ok(());
             }
             if let Some(result) = self.write_dev_stdio_redirect_output(&target, output, true, true)
@@ -272,7 +271,7 @@ impl Executor {
                 Some(file) => file,
                 None => self.open_append_target_for(Some(redirect), &target)?,
             };
-            crate::fd::write_file_all(&file, output)?;
+            crate::fd::write_redirect_file_all(&file, output)?;
         } else {
             self.write_cat_default_stdout(cmd, output)?;
         }
@@ -290,7 +289,7 @@ impl Executor {
     pub(in crate::executor) fn open_cat_output_sink(
         &mut self,
         cmd: &CommandNode,
-    ) -> Result<Option<File>, ExecuteError> {
+    ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
         // rubash#3372: keep the node alongside the expanded target —
         // the sink's opens below resolve the node's own recorded
         // spelling, never the folded-string record (a sibling

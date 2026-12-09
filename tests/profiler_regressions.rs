@@ -132,6 +132,62 @@ fn profile_mode_is_byte_identical_to_profile_off() {
     }
 }
 
+/// The hot `[`/`test` and bare-`:` fast entries replace the simple-command
+/// dispatch funnel but still dispatch builtins; the profiler must observe
+/// each as a confirmed builtin frame and the run must stay byte-identical.
+#[test]
+fn fast_test_and_colon_builtins_stay_visible_to_the_profiler() {
+    let body = "[ 1 -eq 1 ]\ntest 1 -eq 1\n:\necho done\n";
+    let temp = TempScript::new("fast-builtins", body);
+    let (plain_out, plain_err, plain_rc) = run_rubash(&[&temp.script()], &temp.dir);
+    let collapsed_path = temp.dir.join("p.collapsed");
+    let argv = profile_argv(&temp.script(), &collapsed_path.to_string_lossy());
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let (prof_out, prof_err, prof_rc) = run_rubash(&argv, &temp.dir);
+    assert_eq!(plain_out, prof_out, "stdout diverged under --profile");
+    assert_eq!(plain_err, prof_err, "stderr diverged under --profile");
+    assert_eq!(plain_rc, prof_rc, "rc diverged under --profile");
+
+    let mut paths: Vec<String> = fs::read_to_string(&collapsed_path)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let (path, weight) = line.rsplit_once(' ').expect("collapsed line shape");
+            let weight: u64 = weight.parse().expect("collapsed weight is an integer");
+            assert!(weight > 0, "collapsed self-time weight must be positive");
+            path.to_string()
+        })
+        .collect();
+    paths.sort();
+    // Exactly the four top-level builtins over the main frame: one frame per
+    // fast-entry dispatch, no dropped or duplicated observer events.
+    assert_eq!(
+        paths,
+        vec![
+            "main",
+            "main;builtin::",
+            "main;builtin:[",
+            "main;builtin:echo",
+            "main;builtin:test",
+        ],
+        "fast builtin stack paths diverged"
+    );
+
+    // The text tree carries the same four frames with exact counts.
+    let report = fs::read_to_string(temp.dir.join("p.txt")).unwrap();
+    for counted in [
+        "builtin:: [1]",
+        "builtin:[ [1]",
+        "builtin:echo [1]",
+        "builtin:test [1]",
+    ] {
+        assert!(
+            report.contains(counted),
+            "missing tree line `{counted}`: {report}"
+        );
+    }
+}
+
 /// The unique collapsed-stack path set of a fixed script is deterministic.
 /// Same probe script as the committed fixture; the expected list below is
 /// the fixture's masked content spelled out for a readable failure diff.

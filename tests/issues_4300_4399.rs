@@ -21,3 +21,5 @@ mod issue4334_subscript_expansion_regressions;
 mod issue4338_let_fast_ticket_regressions;
 #[path = "issues_4300_4399/issue4350_child_env_construction_regressions.rs"]
 mod issue4350_child_env_construction_regressions;
+#[path = "issues_4300_4399/issue4391_read_exact_utf8_c_locale.rs"]
+mod issue4391_read_exact_utf8_c_locale;

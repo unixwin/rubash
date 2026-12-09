@@ -5,8 +5,6 @@ mod coproc;
 mod subshell;
 mod transport;
 
-use std::fs::File;
-
 /// Resolved stdio disposition for one of a background child's fds 0-2,
 /// tracking what GNU's do_redirections would leave the descriptor
 /// pointing at inside the forked subshell.
@@ -15,8 +13,8 @@ pub(in crate::executor) enum BackgroundStdio {
     Inherit,
     /// fd is /dev/null (async stdin default, `>&-`, `<&-`, `>/dev/null`).
     Null,
-    /// fd is an open file.
-    File(File),
+    /// fd is an open file (or a connected socket).
+    File(crate::fd::RedirectFile),
 }
 
 impl Clone for BackgroundStdio {

@@ -1237,7 +1237,7 @@ impl Executor {
                         .env_vars
                         .get(FUNCTION_STDIN_OFFSET)
                         .cloned();
-                    let file_fd = FileFd::from_file(file, target.into());
+                    let file_fd = FileFd::from_redirect_file(file, target.into());
                     self.fd_table
                         .open_input(0, FdReadEndpoint::File(file_fd), false);
                     self.shell_state.env_vars.remove(FUNCTION_STDIN);
@@ -1879,7 +1879,11 @@ impl Executor {
                 let file = self
                     .open_net_redirect_raw(&target)
                     .map_err(|e| crate::posix_errors::path_error(&target, e))?;
-                self.set_fd_input_file(fd, FileFd::from_file(file, target.clone().into()), true);
+                self.set_fd_input_file(
+                    fd,
+                    FileFd::from_redirect_file(file, target.clone().into()),
+                    true,
+                );
             } else {
                 // niubash#177: same operand resolution as
                 // open_input_redirect — a virtual-root input operand may
@@ -2427,9 +2431,7 @@ impl Executor {
                         None
                     };
                     let opened = match pending_fd {
-                        Some(file_fd) => Some(crate::fd::handle_to_file(
-                            crate::fd::duplicate_handle(file_fd.handle)?,
-                        )),
+                        Some(file_fd) => Some(file_fd.duplicate_redirect_file()?),
                         None => probed,
                     };
                     match opened {
@@ -2593,9 +2595,7 @@ impl Executor {
                         None
                     };
                     let opened = match pending_fd {
-                        Some(file_fd) => Some(crate::fd::handle_to_file(
-                            crate::fd::duplicate_handle(file_fd.handle)?,
-                        )),
+                        Some(file_fd) => Some(file_fd.duplicate_redirect_file()?),
                         None => probed,
                     };
                     // GNU redir.c do_redirection_internal: every `>file`

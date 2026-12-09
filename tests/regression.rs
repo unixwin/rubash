@@ -3703,6 +3703,14 @@ mod k1_batch2 {
     /// ~18s wall on a loaded 2-core box, so the run stays far inside
     /// the 60s harness cap while still clearing the 100ms threshold
     /// by over an order of magnitude on any runner.
+    ///
+    /// A second accumulator keeps this workload outside rubash#3232's
+    /// current `counter_body_shape` whitelist (one counter increment and
+    /// optional bare `:` commands). GNU executes the action each iteration
+    /// (execute_cmd.c:3796 execute_while_or_until, action call at :3835).
+    /// The sum checks the workload's result; the CPU threshold checks the
+    /// accounting. If future optimizations admit this body, choose a new
+    /// CPU-burning workload rather than weakening the accounting assertion.
     #[test]
     fn issue1776_time_children_cpu() {
         fn parse_time_ms(line: &str) -> Option<u64> {
@@ -3719,10 +3727,13 @@ mod k1_batch2 {
             )
         }
         let bin = env!("CARGO_BIN_EXE_rubash").replace('\\', "/");
-        let script =
-            format!("time \"{bin}\" -c 'x=0; while [ $x -lt 20000 ]; do x=$((x+1)); done'\n");
-        let (_stdout, stderr, code) = run("k1-1776", &script);
+        let script = format!(
+            "time \"{bin}\" -c 'x=0; sum=0; while [ $x -lt 20000 ]; do x=$((x+1)); sum=$((sum+x)); done; echo $sum'\n"
+        );
+        let (stdout, stderr, code) = run("k1-1776", &script);
         assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        // Every iteration ran: 1+2+...+20000.
+        assert_eq!(stdout, "200010000\n", "stderr:\n{stderr}");
         let user_line = stderr
             .lines()
             .find(|line| line.starts_with("user"))
@@ -3735,13 +3746,20 @@ mod k1_batch2 {
     }
     /// rubash#1212: `time` reports real CPU time (getrusage deltas), not
     /// a hard-coded user/sys of zero.
+    ///
+    /// Use the same two-accumulator workload as issue1776, outside the
+    /// current counter fast-forward whitelist, and check its result.
+    /// The 20,000-iteration body measured about 5.5s user time locally on
+    /// the debug binary; retaining the old 60,000 count with this heavier
+    /// body risks the 60s harness cap on a loaded runner.
     #[test]
     fn issue_1212_time_reports_cpu() {
-        let (_stdout, stderr, code) = run(
+        let (stdout, stderr, code) = run(
             "k1-1212",
-            "time ( x=0; while [ $x -lt 60000 ]; do x=$((x+1)); done )\n",
+            "time ( x=0; sum=0; while [ $x -lt 20000 ]; do x=$((x+1)); sum=$((sum+x)); done; echo $sum )\n",
         );
         assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "200010000\n", "stderr:\n{stderr}");
         let user_line = stderr
             .lines()
             .find(|line| line.starts_with("user"))

@@ -2501,7 +2501,7 @@ impl Executor {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                     }
                 };
-                crate::fd::write_file_all(&file, &output)?;
+                crate::fd::write_redirect_file_all(&file, &output)?;
                 self.exit_code = 0;
                 return Ok(true);
             }
@@ -2539,7 +2539,7 @@ impl Executor {
             // re-creating (truncating) the target via write_cat_output.
             let operand_count = operands.len();
             let mut operand_index = 0usize;
-            let mut procsub_sink: Option<File> = None;
+            let mut procsub_sink: Option<crate::fd::RedirectFile> = None;
             let mut procsub_streamed = false;
             for word in operands {
                 operand_index += 1;
@@ -2629,7 +2629,10 @@ impl Executor {
                             if !output.is_empty() {
                                 match procsub_sink.as_mut() {
                                     Some(sink_file) => {
-                                        crate::fd::write_file_all(sink_file, &filter(&output))?;
+                                        crate::fd::write_redirect_file_all(
+                                            sink_file,
+                                            &filter(&output),
+                                        )?;
                                     }
                                     None => {
                                         self.write_cat_output(cmd, &filter(&output))?;
@@ -2827,7 +2830,7 @@ impl Executor {
                     // remainder there — write_cat_output would
                     // re-create and truncate the target.
                     match procsub_sink.as_mut() {
-                        Some(sink_file) => crate::fd::write_file_all(sink_file, &output)?,
+                        Some(sink_file) => crate::fd::write_redirect_file_all(sink_file, &output)?,
                         None => self.write_cat_output(cmd, &output)?,
                     }
                 } else {
@@ -3147,7 +3150,7 @@ impl Executor {
             }
             wrote_any = true;
             match sink.as_mut() {
-                Some(file) => crate::fd::write_file_all(file, &buffer[..count])?,
+                Some(file) => crate::fd::write_redirect_file_all(file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
         }
@@ -3166,7 +3169,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         file: &FileFd,
-        sink: &mut Option<File>,
+        sink: &mut Option<crate::fd::RedirectFile>,
     ) -> Result<(), ExecuteError> {
         loop {
             let chunk = crate::fd::read_some(file.handle, 8192).map_err(ExecuteError::IoError)?;
@@ -3174,7 +3177,7 @@ impl Executor {
                 break;
             }
             match sink.as_mut() {
-                Some(sink_file) => crate::fd::write_file_all(sink_file, &chunk)?,
+                Some(sink_file) => crate::fd::write_redirect_file_all(sink_file, &chunk)?,
                 None => self.write_cat_output(cmd, &chunk)?,
             }
         }
@@ -3226,7 +3229,7 @@ impl Executor {
     fn stream_disciplined_cat_stdin(
         &mut self,
         cmd: &CommandNode,
-        sink: &mut Option<File>,
+        sink: &mut Option<crate::fd::RedirectFile>,
     ) -> Result<(), ExecuteError> {
         let handle = crate::fd::process_std_handle(0);
         let mut discipline = super::read_helpers::ConsoleLineDiscipline::new();
@@ -3242,7 +3245,7 @@ impl Executor {
             if !out.is_empty() {
                 let chunk = std::mem::take(&mut out);
                 match sink.as_mut() {
-                    Some(file) => crate::fd::write_file_all(file, &chunk)?,
+                    Some(file) => crate::fd::write_redirect_file_all(file, &chunk)?,
                     None => self.write_cat_output(cmd, &chunk)?,
                 }
             }
@@ -3299,7 +3302,7 @@ impl Executor {
             }
             wrote_any = true;
             match sink.as_mut() {
-                Some(file) => crate::fd::write_file_all(file, &buffer[..count])?,
+                Some(file) => crate::fd::write_redirect_file_all(file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
         }

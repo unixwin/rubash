@@ -81,6 +81,9 @@ pub(crate) struct BraceScanResume {
     /// tracker (rubash#222).
     pub(crate) word_start: bool,
     pub(crate) word_plain: bool,
+    /// Whether the word now accumulating can still be a `function'
+    /// definition NAME (see `SkipBraceScan::word_name`).
+    pub(crate) word_name: bool,
     pub(crate) close_word: String,
     /// `function NAME' definition chain of the same tracker (see
     /// `SkipBraceScan::function_chain`): 0 idle, 1 `function' seen, 2 its

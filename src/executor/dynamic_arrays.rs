@@ -1863,6 +1863,60 @@ impl Executor {
         Some(values)
     }
 
+    /// Element 0 of the composed BASH_SOURCE view - the only element
+    /// the per-command error-file stamp (current_error_file_name)
+    /// reads. The general view (dynamic_stack_array_values) clones
+    /// the whole source stack plus the fork-inherited sources on
+    /// every call, and the stamp runs on EVERY command dispatch
+    /// (rubash#4324 C2). Real frames only ever enter at index 0 and
+    /// the seed pop only ever removes the LAST entry, so element 0
+    /// is decided by the first one or two slots alone:
+    /// - two or more own frames: element 0 is the innermost frame;
+    /// - exactly one own frame: it is element 0 unless the seed pop
+    ///   removes it, in which case the innermost inherited source is;
+    /// - no own frames: the innermost inherited source, if any.
+    /// The nameref and UNSET_DYNAMIC_VARS gates are the same ones
+    /// the general view applies; a name that resolves AWAY from
+    /// BASH_SOURCE keeps the general path, which stays the single
+    /// implementation for every other shape.
+    pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
+        match self.nameref_resolution("BASH_SOURCE") {
+            NamerefResolution::Target(target) => {
+                if target != "BASH_SOURCE" {
+                    return self
+                        .dynamic_stack_array_values("BASH_SOURCE")
+                        .and_then(|view| view.into_iter().next());
+                }
+            }
+            NamerefResolution::Circular | NamerefResolution::MaxDepth => return None,
+            NamerefResolution::Unresolved | NamerefResolution::NotNameref => {}
+        }
+        if is_marked_var(
+            &self.shell_state.env_vars,
+            UNSET_DYNAMIC_VARS,
+            "BASH_SOURCE",
+        ) {
+            return None;
+        }
+        let stack = &self.shell_state.bash_source_stack;
+        let inherited = self.shell_state.inherited_fork_frames.as_ref();
+        match stack.len() {
+            2.. => stack.first().cloned(),
+            1 => {
+                let inherited_main = inherited.is_some_and(|frames| frames.has_main_frame);
+                if !self.has_script_main_frame()
+                    && !inherited_main
+                    && self.bash_source_bottom_is_seed(stack)
+                {
+                    inherited.and_then(|frames| frames.sources.first().cloned())
+                } else {
+                    stack.first().cloned()
+                }
+            }
+            _ => inherited.and_then(|frames| frames.sources.first().cloned()),
+        }
+    }
+
     /// The scalar an operator test fetches for a bare dynamic stack
     /// array name: element 0 of the composed view, or None when the
     /// view has no element 0. GNU subst.c:10131 (parameter_brace_expand)

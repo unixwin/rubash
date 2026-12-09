@@ -1568,13 +1568,19 @@ impl Executor {
     }
 
     /// Command text for a foreground child's signal-death notice
-    /// (rubash#229). GNU prints the job's `command` string — the pipeline
-    /// text as typed (jobs.c make_job stores the_printed_command), not a
-    /// re-quoted argv. __RUBASH_LAST_COMMAND holds exactly that source text
-    /// for the command currently executing (public_accessors
-    /// set_current_command); the expanded `cmd`'s words no longer match
-    /// their WordMetadata (the raw-vs-value filter fails and every word
-    /// falls into the single-quote fallback), so prefer it and keep
+    /// (rubash#229). GNU prints the dying process's own job-table command
+    /// (jobs.c:2172 pretty_print_job -> jobs.c:2112-2113 print_pipeline). A
+    /// member forked inside a multi-command `( )` is the subshell's own
+    /// job and names the bare member text; only when the body runs in the
+    /// parens process under CMD_NO_FORK (execute_cmd.c:1799-1806) is the
+    /// death the parent table's whole-`( ... )` job. Rubash runs the
+    /// region flat, so consult the entry-time classification instead of
+    /// wrapping every open subshell (rubash#2697).
+    /// __RUBASH_LAST_COMMAND holds the source text for the command
+    /// currently executing (public_accessors set_current_command); the
+    /// expanded `cmd`'s words no longer match their WordMetadata (the
+    /// raw-vs-value filter fails and every word falls into the
+    /// single-quote fallback), so prefer it and keep
     /// bash_command_source_text as the shape-preserving fallback.
     pub(crate) fn signal_notice_command_text(&self, cmd: &CommandNode) -> String {
         let text = if let Some(text) = self
@@ -1587,14 +1593,7 @@ impl Executor {
         } else {
             bash_command_source_text(cmd)
         };
-        // GNU's job for a `( ... )` is the subshell pipeline itself, so the
-        // notice prints `( <inner text> )` (jobs.c pretty_print_job wraps
-        // the subshell's stored command). Rubash runs the subshell flat, and
-        // the notice fires for the inner child — wrap when one is open. The
-        // single-pipeline subshell (the shape the notices occur in) matches
-        // byte-for-byte; a multi-command subshell reports its last member's
-        // text inside the parens.
-        if self.shell_state.subshell_depth.get() > 0 && !text.starts_with('(') {
+        if self.shell_state.subshell_body_no_fork.get() && cmd.subshell_command.is_none() {
             format!("( {text} )")
         } else {
             text
