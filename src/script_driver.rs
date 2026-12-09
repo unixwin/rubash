@@ -7859,6 +7859,32 @@ fn delete_char_at(st: &mut EditState) {
     }
 }
 
+/// Move the cursor one character backward (rl_backward_char).
+/// The cursor is a byte offset, but movement is by code point:
+/// landing inside a multibyte character makes every later slice
+/// of the buffer panic (redraw_line's buffer[..cursor],
+/// perform_completion's word slices, String::insert). The
+/// backward walk mirrors rubout_previous_char.
+fn move_cursor_backward(st: &mut EditState) {
+    if st.cursor > 0 {
+        st.cursor -= 1;
+        while !st.buffer.is_char_boundary(st.cursor) {
+            st.cursor -= 1;
+        }
+    }
+}
+
+/// Move the cursor one character forward (rl_forward_char);
+/// see move_cursor_backward for the boundary invariant.
+fn move_cursor_forward(st: &mut EditState) {
+    if st.cursor < st.buffer.len() {
+        st.cursor += 1;
+        while st.cursor < st.buffer.len() && !st.buffer.is_char_boundary(st.cursor) {
+            st.cursor += 1;
+        }
+    }
+}
+
 fn rubout_previous_char(st: &mut EditState) {
     if st.cursor > 0 {
         st.cursor -= 1;
@@ -7873,12 +7899,10 @@ fn rubout_previous_char(st: &mut EditState) {
 /// cooked byte-stream path and the raw console path share — see the
 /// per-arm GNU references inside).
 fn apply_edit_char(executor: &mut Executor, st: &mut EditState, c: char) -> EditOutcome {
-    if c != '\t' {
-        // Any key other than the completion key breaks the
-        // consecutive-TAB chain (see EditState::completion_tabbed).
-        st.completion_tabbed = false;
-    }
     if st.quoted_insert {
+        // A quoted-insert char is an edit: it breaks the
+        // consecutive-completion chain.
+        st.completion_tabbed = false;
         st.buffer.insert(st.cursor, c);
         st.cursor += c.len_utf8();
         st.quoted_insert = false;
@@ -8257,6 +8281,9 @@ fn run_bound_kind(
     use crate::shell::bind_registry::BindKind;
     match kind {
         BindKind::Execute { command } => {
+            // A fired binding is an intervening action: it breaks
+            // the consecutive-completion chain.
+            st.completion_tabbed = false;
             // bash_execute_unix_command's protocol, in the engine's
             // character offsets: the command sees the current buffer
             // and point, and its READLINE_LINE / READLINE_POINT writes
@@ -8294,7 +8321,17 @@ fn run_bound_kind(
             }
             EditOutcome::None
         }
-        BindKind::Function { name } => run_readline_function(executor, st, name, key),
+        BindKind::Function { name } => {
+            // The completion functions keep the chain; every
+            // other fired function breaks it.
+            if !matches!(
+                name.as_str(),
+                "complete" | "menu-complete" | "possible-completions"
+            ) {
+                st.completion_tabbed = false;
+            }
+            run_readline_function(executor, st, name, key)
+        }
         BindKind::Keymap { .. } => {
             // Unreachable: bind_table_for expands keymap-valued
             // entries into composed rows (and the target's fallback
@@ -8410,13 +8447,22 @@ fn common_prefix(items: &[String]) -> String {
 fn candidate_is_directory(
     candidate: &crate::api::capabilities::Candidate,
     policy: &crate::api::capabilities::CompletionPolicy,
+    env_vars: &std::collections::HashMap<String, String>,
 ) -> bool {
     use crate::api::capabilities::CandidateKind;
     if candidate.kind == Some(CandidateKind::Directory) {
         return true;
     }
     if policy.filename_completion_desired {
-        return std::fs::metadata(&candidate.text)
+        // The stat resolves against the shell's cwd, which in
+        // this engine is the session cwd (a state field), not
+        // the process cwd — anchor the candidate explicitly,
+        // the G-02 discipline the generators already follow.
+        let anchored = crate::executor::path::anchor_at_session_cwd(
+            crate::executor::path::shell_path_to_windows(&candidate.text, env_vars),
+            env_vars,
+        );
+        return std::fs::metadata(anchored)
             .map(|m| m.is_dir())
             .unwrap_or(false);
     }
@@ -8440,7 +8486,10 @@ fn quote_completion_insertion(
     if !policy.filename_quoting_desired && !policy.full_quoting_desired {
         return text.to_string();
     }
-    if !policy.filename_completion_desired && !policy.full_quoting_desired {
+    if !policy.filenames_intent
+        && !policy.filename_completion_desired
+        && !policy.full_quoting_desired
+    {
         return text.to_string();
     }
     let mut in_single = false;
@@ -8505,9 +8554,33 @@ fn quote_completion_insertion(
                     | '&'
                     | '{'
                     | '('
+                    | '\\'
+                    | '*'
+                    | '?'
+                    | '['
             ) {
                 out.push('\\');
             }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The display form of one match (display.c's fnprint): control
+/// characters print in caret notation (^G, ^J, ^?) instead of
+/// reaching the terminal raw, where they would ring bells, move
+/// the cursor, or inject line breaks into the repainted prompt.
+fn completion_display_form(text: &str) -> String {
+    if !text.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 4);
+    for c in text.chars() {
+        if c.is_control() {
+            out.push('^');
+            out.push(char::from_u32((c as u32) ^ 0x40).unwrap_or('?'));
+        } else {
             out.push(c);
         }
     }
@@ -8533,12 +8606,12 @@ fn format_completion_display(
         .map(|candidate| {
             let mut text = candidate.text.clone();
             if mark_directories
-                && candidate_is_directory(candidate, policy)
+                && candidate_is_directory(candidate, policy, executor.env_vars())
                 && !text.ends_with('/')
             {
                 text.push('/');
             }
-            text
+            completion_display_form(&text)
         })
         .collect();
     if policy.sort_matches {
@@ -8643,7 +8716,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
             buffer.push_str(&insertion);
             let mut cursor = word_start + insertion.len();
             if candidates.len() == 1 && !policy.suppress_append {
-                if candidate_is_directory(&candidates[0], &policy) {
+                if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
                     if !insertion.ends_with('/') {
                         buffer.push('/');
                         cursor += 1;
@@ -8867,6 +8940,16 @@ fn run_readline_function(
 /// bindings are consulted first (dispatch_edit_key); this is the
 /// fallback every unbound or unresolvable key reaches.
 fn apply_default_edit_char(executor: &mut Executor, st: &mut EditState, c: char) -> EditOutcome {
+    if c != '\t' {
+        // Any default-dispatched key other than the completion
+        // key breaks the consecutive-completion chain (see
+        // EditState::completion_tabbed). The reset lives here,
+        // not in apply_edit_char: chars parked toward a bound
+        // key sequence have not edited anything yet, and a
+        // `complete` bound to a non-TAB key must still see the
+        // chain intact on its second consecutive press.
+        st.completion_tabbed = false;
+    }
     // ESC-sequence stages (see EditState::esc_stage).
     match st.esc_stage {
         1 => {
@@ -8878,8 +8961,8 @@ fn apply_default_edit_char(executor: &mut Executor, st: &mut EditState, c: char)
             match c {
                 'A' => history_step_previous(executor, st),
                 'B' => history_step_next(executor, st),
-                'C' => st.cursor = (st.cursor + 1).min(st.buffer.len()),
-                'D' => st.cursor = st.cursor.saturating_sub(1),
+                'C' => move_cursor_forward(st),
+                'D' => move_cursor_backward(st),
                 _ => {}
             }
             return EditOutcome::None;
@@ -8943,11 +9026,11 @@ fn apply_default_edit_char(executor: &mut Executor, st: &mut EditState, c: char)
             EditOutcome::None
         }
         '\x02' => {
-            st.cursor = st.cursor.saturating_sub(1);
+            move_cursor_backward(st);
             EditOutcome::None
         }
         '\x06' => {
-            st.cursor = (st.cursor + 1).min(st.buffer.len());
+            move_cursor_forward(st);
             EditOutcome::None
         }
         '\x0b' => {
@@ -10991,6 +11074,112 @@ mod completion_wiring_tests {
         assert_eq!(st.buffer, "f ap");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f ap");
+        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+    }
+
+    /// rubash#2905 rework (CWE-78): with no governing compspec,
+    /// the filename fallback inserted candidates UNQUOTED, so a
+    /// file named `x;id;#` completed verbatim and Enter ran the
+    /// embedded command. Filename quoting keys off the attempt's
+    /// filename intent; the metacharacters take backslashes.
+    #[test]
+    fn tab_quotes_metachar_filename_without_compspec() {
+        let dir = std::env::temp_dir().join(format!(
+            "rubash2905-cwe78-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x;id;#"), "FILECONTENT").unwrap();
+        let mut executor = executor_with("");
+        run_source(
+            &mut executor,
+            &format!("cd {}", dir.display()),
+            false,
+        );
+        let mut st = state("cat x");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(st.buffer, "cat x\\;id\\;# ");
+    }
+
+    /// The -o noquote opt-out still wins over filename intent:
+    /// with -o filenames -o noquote the insertion stays raw.
+    #[test]
+    fn noquote_keeps_filename_insertion_raw() {
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=('a;b'); }; complete -F _f -o filenames -o noquote f",
+        );
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a;b ");
+    }
+
+    /// rubash#2905 rework: the directory stat for a kind-less
+    /// candidate resolves against the SESSION cwd, not the
+    /// process cwd (which in this test is the crate root, where
+    /// `thedir` does not exist).
+    #[test]
+    fn directory_stat_uses_session_cwd() {
+        let dir = std::env::temp_dir().join(format!(
+            "rubash2905-cwd-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("thedir")).unwrap();
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=(thedir); }; complete -F _f -o filenames f",
+        );
+        run_source(
+            &mut executor,
+            &format!("cd {}", dir.display()),
+            false,
+        );
+        let mut st = state("f t");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(st.buffer, "f thedir/");
+    }
+
+    /// rubash#2905 rework: cursor movement is by code point.
+    /// Byte-wise movement landed inside `é` and the next repaint
+    /// (or TAB) panicked on the non-boundary slice.
+    #[test]
+    fn cursor_moves_by_code_point_over_multibyte() {
+        let mut executor = executor_with("");
+        let mut st = state("f \u{e9}");
+        assert_eq!(st.cursor, 4);
+        // ESC [ D (Left)
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '[');
+        apply_edit_char(&mut executor, &mut st, 'D');
+        assert_eq!(st.cursor, 2);
+        // C-f / C-b are code-point moves too.
+        apply_edit_char(&mut executor, &mut st, '\x06');
+        assert_eq!(st.cursor, 4);
+        apply_edit_char(&mut executor, &mut st, '\x02');
+        assert_eq!(st.cursor, 2);
+        // Typing and TAB at the boundary-safe point must not panic.
+        apply_edit_char(&mut executor, &mut st, 'x');
+        assert_eq!(st.buffer, "f x\u{e9}");
+        apply_edit_char(&mut executor, &mut st, '\t');
+    }
+
+    /// rubash#2905 rework: `complete` bound to a non-TAB key
+    /// still lists on the second consecutive press — the chain
+    /// flag must survive the key sequence's introducer chars.
+    #[test]
+    fn bound_complete_key_lists_on_second_press() {
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10; bind '\"\\e?\": complete'",
+        );
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '?');
+        assert_eq!(st.buffer, "f ap");
+        assert!(st.completion_display.is_none());
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '?');
         assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
     }
 
