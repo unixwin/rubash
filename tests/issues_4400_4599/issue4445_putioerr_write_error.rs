@@ -69,7 +69,11 @@ fn loop_script(trap_line: &str) -> String {
 #[test]
 fn ignored_sigpipe_write_error_surfaces_per_command() {
     let (code, stdout, stderr) = run_stdin(&loop_script("trap '' PIPE"));
-    assert_eq!(code, Some(0), "script itself completes: {stdout:?} {stderr:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
     assert!(
         stdout.contains("AFTER_PS=1"),
         "producer element must exit 1 via the failed printf: {stdout:?}"
@@ -90,7 +94,11 @@ fn ignored_sigpipe_write_error_surfaces_per_command() {
 #[test]
 fn default_sigpipe_element_dies_141_silently() {
     let (code, stdout, stderr) = run_stdin(&loop_script(""));
-    assert_eq!(code, Some(0), "script itself completes: {stdout:?} {stderr:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
     assert!(
         stdout.contains("AFTER_PS=141"),
         "producer element must die 141: {stdout:?}"
@@ -118,7 +126,10 @@ fn small_writes_to_nonreading_consumer_still_succeed() {
     let (code, stdout, stderr) = run_stdin(script);
     assert_eq!(code, Some(0));
     assert!(stdout.contains("S1=0"), "echo status regressed: {stdout:?}");
-    assert!(stdout.contains("S2=0"), "printf status regressed: {stdout:?}");
+    assert!(
+        stdout.contains("S2=0"),
+        "printf status regressed: {stdout:?}"
+    );
     assert!(
         !stderr.contains("write error"),
         "spurious diagnostic: {stderr:?}"
@@ -141,7 +152,11 @@ fn streamed_write_error_continues_the_group_body() {
          {{ printf '%s\\n' \"$big\"; echo \"PRINTF_ST=$?\" >&2; }} | head -c 1 >/dev/null\n"
     );
     let (code, stdout, stderr) = run_stdin(&script);
-    assert_eq!(code, Some(0), "script itself completes: {stdout:?} {stderr:?}");
+    assert_eq!(
+        code,
+        Some(0),
+        "script itself completes: {stdout:?} {stderr:?}"
+    );
     assert!(
         stderr.contains("PRINTF_ST=1"),
         "group body must continue with the printf status 1: {stdout:?} {stderr:?}"

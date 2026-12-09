@@ -3230,8 +3230,10 @@ impl Executor {
         let Some(name) = command.words.first() else {
             return false;
         };
-        matches!(name.as_str(), "true" | "false" | ":" | "echo" | "printf" | "pwd")
-            && !self.command_first_word_is_function(command)
+        matches!(
+            name.as_str(),
+            "true" | "false" | ":" | "echo" | "printf" | "pwd"
+        ) && !self.command_first_word_is_function(command)
     }
 
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
