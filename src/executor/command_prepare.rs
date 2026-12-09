@@ -4413,16 +4413,18 @@ impl Executor {
         // the reparse path in every mode — the scalar shortcut joins the
         // list into one field (and leaks the whitespace-protection glue),
         // while GNU keeps one field per element for `${param+"$@"}` under
-        // `set -o posix` exactly as in default mode (rubash#4441).
+        // `set -o posix` exactly as in default mode (rubash#4441). The list
+        // test is hierarchy-aware (`quoted_alternate_body_has_list`): a
+        // `$@` nested inside a command substitution in the fragment
+        // belongs to that sub-expansion, not to the fragment itself, so
+        // `"${u-"$(printf '%s' "$@")"}"` stays on the shortcut and yields
+        // the single field `AB` (GNU 5.3.20, both modes).
         if self.posix_mode_enabled()
-            && !fragment.contains("$@")
-            && !fragment.contains("${@")
-            && !fragment.contains("$*")
-            && !fragment.contains("${*")
-            && !alternate_contains_braced_at_list_reference(fragment)
             && fragment.starts_with('\"')
             && fragment.ends_with('\"')
             && fragment.len() >= 2
+            && !quoted_alternate_body_has_list(&fragment[1..fragment.len() - 1])
+            && !alternate_contains_braced_at_list_reference(fragment)
         {
             let inner = &fragment[1..fragment.len() - 1];
             return vec![self.expand_embedded_parameters_mut_with_context(
@@ -8174,6 +8176,21 @@ fn segment_alternate_raw(raw: &str, squotes_literal: bool) -> Vec<AlternatePiece
                     index += 2;
                     continue;
                 }
+                // Inside a double-quoted span, `$(...)`, `${...}` and
+                // backtick bodies are opaque exactly as in the Unquoted
+                // scan below: a quote byte inside one does not close this
+                // span. Without the skip, the inner `\"` of
+                // `"$(printf '%s' "$@")"` closes the span early and the
+                // `$@` falls into an Unquoted piece, where it is
+                // list-expanded in the open (GNU: one field `AB`).
+                if quote == '"'
+                    && (chars[index] == '`'
+                        || (chars[index] == '$'
+                            && matches!(chars.get(index + 1), Some('(') | Some('{'))))
+                {
+                    index = balanced_alternate_span_end(&chars, index);
+                    continue;
+                }
                 if chars[index] == quote {
                     index += 1;
                     break;
@@ -8276,6 +8293,50 @@ fn unquoted_alternate_text_has_list(text: &str, squotes_literal: bool) -> bool {
                     return true;
                 } else if chars.get(index + 1) == Some(&'{') {
                     index = skip_raw_braced_parameter(&chars, index + 2);
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    false
+}
+
+/// Whether the body of a `"`-wrapped alternate fragment (the text
+/// between the outer quotes) carries a `$@`/`$*`-class list reference at
+/// its own top level. The body is double-quoted context: `'` is an
+/// ordinary character and a nested `"` span's content scans with this
+/// same rule, but `$(...)` and backtick bodies are opaque — a list token
+/// inside a command substitution belongs to that sub-expansion and
+/// expands correctly through the posix scalar shortcut. A `${...}` span
+/// is checked for the list forms at its opener (`${@...}`,
+/// `${name[@]}`) and its inner text is then scanned with the same rule,
+/// so an alternate nested inside it still counts (`"${w-$@}"` is a list
+/// alternate). Mirrors the span machinery of
+/// `unquoted_alternate_text_has_list`.
+fn quoted_alternate_body_has_list(body: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '$' if chars.get(index + 1) == Some(&'(') => {
+                index = skip_raw_command_substitution(&chars, index + 2);
+            }
+            '$' => {
+                if unquoted_list_token_end(&chars, index).is_some() {
+                    return true;
+                } else if chars.get(index + 1) == Some(&'{') {
+                    let end = skip_raw_braced_parameter(&chars, index + 2);
+                    if end > index + 2 {
+                        let inner: String = chars[index + 2..end - 1].iter().collect();
+                        if quoted_alternate_body_has_list(&inner) {
+                            return true;
+                        }
+                    }
+                    index = end;
                 } else {
                     index += 1;
                 }

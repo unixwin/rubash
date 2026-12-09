@@ -123,3 +123,49 @@ fn heredoc_at_empty_ifs_no_glue_leak() {
 fn heredoc_literal_control_byte_preserved() {
     expect("cat <<-EOF\npre\u{1c}post\nEOF", "pre\u{1c}post\n");
 }
+
+/// Bot-found on PR #4450 (adjudicated BOT-RIGHT): a `$@`/`$*` nested
+/// inside a command substitution in the alternate is not a list
+/// reference of the alternate itself. The posix exemption gate
+/// substring-matched `$@` anywhere in the fragment, and the alternate
+/// segmenter closed the quoted span at the comsub's inner quote, so
+/// the `$@` was list-expanded in the open and expansion died with an
+/// EOF error. GNU 5.3.20 yields the single field `AB`.
+#[test]
+fn posix_comsub_nested_at_in_alternate_stays_scalar() {
+    expect(
+        r#"set -o posix; set -- A B; printf '<%s>\n' "${u-"$(printf '%s' "$@")"}""#,
+        "<AB>\n",
+    );
+    expect(
+        r#"set -o posix; set -- A B; printf '<%s>\n' "${u-"$(printf '%s' "$*")"}""#,
+        "<A B>\n",
+    );
+}
+
+/// The segmenter half of the same flaw pre-exists in default mode (the
+/// alternate always routes through the segmenter there): the same
+/// construct must yield `AB` without posix mode too.
+#[test]
+fn comsub_nested_at_in_alternate_stays_scalar_default_mode() {
+    expect(
+        r#"set -- A B; printf '<%s>\n' "${u-"$(printf '%s' "$@")"}""#,
+        "<AB>\n",
+    );
+}
+
+/// Guards for the hierarchy-aware exemption: list references that are
+/// NOT inside a command substitution must still exempt the fragment —
+/// a nested braced alternate carrying `$@`, and a `$@` in a nested
+/// quoted span of the fragment body.
+#[test]
+fn posix_non_comsub_list_alternates_stay_exempt() {
+    expect(
+        r#"set -o posix; set -- A B; printf '<%s>\n' "${u-"${w-$@}"}""#,
+        "<A>\n<B>\n",
+    );
+    expect(
+        r#"set -o posix; set -- A B; printf '<%s>\n' "${u-"a "$@" b"}""#,
+        "<a A>\n<B b>\n",
+    );
+}
