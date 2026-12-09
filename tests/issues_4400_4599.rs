@@ -3,10 +3,10 @@
 //! issue in this range as a module here, not as a new top-level
 //! `tests/issueNNNN_*.rs` stem.
 
-#[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]
-mod issue4421_pattern_escaped_backtick;
 #[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
 mod issue4419_quoted_at_slice;
+#[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]
+mod issue4421_pattern_escaped_backtick;
 
 #[path = "issues_4400_4599/issue4441_posparam_at_in_braced_op.rs"]
 mod issue4441_posparam_at_in_braced_op;
