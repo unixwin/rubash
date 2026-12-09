@@ -1775,6 +1775,24 @@ pub(crate) fn update_command_substitution_case_depth(
         return;
     }
 
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
+        return;
+    }
+
     if ch == '_' || ch.is_ascii_alphanumeric() {
         if word.is_empty() {
             *current_word_boundary = *word_boundary;
@@ -2096,7 +2114,7 @@ pub(crate) fn skip_backtick_corrected(chars: &[char], mut index: usize) -> Optio
 /// scanned span, and whether the unit closed. Quote/escape/nesting handling
 /// is the walk's top-level `${` arm below (GNU parse.y:3877
 /// parse_matched_pair ('{', '}', P_FIRSTCLOSE|P_DOLBRACE)).
-pub(crate) fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
+pub fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
     let mut depth = 1usize;
     let mut scan = open + 1;
     let mut newlines = 0usize;

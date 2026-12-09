@@ -4041,6 +4041,25 @@ impl Executor {
             return Some(self.shell_variable_value(name).unwrap_or_default());
         }
         let body = whole_word_braced_parameter_body(unquoted)?;
+        // rubash#4447: a LIST slice body (`${@:off:len}`,
+        // `${arr[@]:off:len}`, ...) whose length text starts with `-`
+        // is misread by the word-operator probe below as a
+        // `${name-word}` expansion -- the `:-` it sees is the slice's
+        // length separator, not the default operator. When the body
+        // is a valid substring (the verdict parse succeeds), decline
+        // the single-value claim so the dedicated slice fan-out arms
+        // own the element: a valid out-of-range slice contributes
+        // ZERO elements, never one glued empty value. An invalid
+        // substring (in-range negative length) keeps today's path,
+        // whose expansion raises `substring expression < 0`.
+        if let Some((var_name, _, _)) = self.parse_parameter_substring(body) {
+            let is_list_form = matches!(var_name, "@" | "*")
+                || var_name.ends_with("[@]")
+                || var_name.ends_with("[*]");
+            if is_list_form {
+                return None;
+            }
+        }
         // Whole-word `${name:=word}` / `${name:-word}` / `${name=word}` /
         // `${name-word}` / `${name:?word}` / `${name?word}`: the operator
         // WORD is the expansion result, so it takes ONE expand_word pass —

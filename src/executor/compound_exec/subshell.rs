@@ -868,9 +868,9 @@ impl Executor {
                         // child; this redirect stays in its source.
                         continue;
                     } else {
-                        match open_redirect_append(
-                            &self.session_path(self.redirect_target_filesystem_path(&target)),
-                        ) {
+                        let append_path = self
+                            .session_path(self.redirect_target_filesystem_path_for_write(&target));
+                        match open_redirect_append(&append_path) {
                             Ok(file) => BackgroundStdio::File(file.into()),
                             Err(_) => continue,
                         }
@@ -878,7 +878,8 @@ impl Executor {
                 }
                 RedirectKind::ReadWrite => {
                     let target = self.expand_redirect_target(redirect);
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path =
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     // rubash#1862: keep the parent's hands off FIFO
                     // opens uniformly, even though `<>` itself would
                     // not block — the open belongs to the child.
