@@ -37,8 +37,7 @@ echo "EXEC_FOUND=$found"
 "#;
     let (code, stdout, stderr) = run_with_large_env(script);
     assert_eq!(code, Some(0), "stderr={stderr}");
-    assert_eq!(stdout, "EXEC_FOUND=1
-");
+    assert_eq!(stdout, "EXEC_FOUND=1\n");
 }
 
 #[test]
@@ -52,6 +51,5 @@ echo "REDIR_FOUND=$found"
 "#;
     let (code, stdout, stderr) = run_with_large_env(script);
     assert_eq!(code, Some(0), "stderr={stderr}");
-    assert_eq!(stdout, "REDIR_FOUND=1
-");
+    assert_eq!(stdout, "REDIR_FOUND=1\n");
 }
