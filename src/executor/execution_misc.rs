@@ -118,10 +118,14 @@ pub(crate) fn ansic_quote_with_markers(word: &str) -> String {
                 // emits a printable wide char verbatim under a UTF-8 locale).
                 match std::str::from_utf8(&bytes[index..]) {
                     Ok(text) => {
-                        let ch = text.chars().next().unwrap();
-                        if !ch.is_control() {
-                            out.push(ch);
-                            index += ch.len_utf8();
+                        if let Some(ch) = text.chars().next() {
+                            if !ch.is_control() {
+                                out.push(ch);
+                                index += ch.len_utf8();
+                            } else {
+                                push_octal_escape(&mut out, byte);
+                                index += 1;
+                            }
                         } else {
                             push_octal_escape(&mut out, byte);
                             index += 1;
@@ -130,17 +134,21 @@ pub(crate) fn ansic_quote_with_markers(word: &str) -> String {
                     Err(error) => {
                         let valid = error.valid_up_to();
                         if valid > 0 {
-                            let text = std::str::from_utf8(&bytes[index..index + valid]).unwrap();
-                            for ch in text.chars() {
-                                if !ch.is_control() {
-                                    out.push(ch);
-                                } else {
-                                    for b in ch.encode_utf8(&mut [0u8; 4]).as_bytes() {
-                                        push_octal_escape(&mut out, *b);
+                            if let Ok(text) = std::str::from_utf8(&bytes[index..index + valid]) {
+                                for ch in text.chars() {
+                                    if !ch.is_control() {
+                                        out.push(ch);
+                                    } else {
+                                        for b in ch.encode_utf8(&mut [0u8; 4]).as_bytes() {
+                                            push_octal_escape(&mut out, *b);
+                                        }
                                     }
                                 }
+                                index += valid;
+                            } else {
+                                push_octal_escape(&mut out, byte);
+                                index += 1;
                             }
-                            index += valid;
                         } else {
                             push_octal_escape(&mut out, byte);
                             index += 1;
@@ -606,20 +614,16 @@ pub(in crate::executor) fn preexpanded_stdin_body(body: &str) -> Option<&str> {
 /// (carriers, >=0x80 bytes) must stay encoded, so only the 0x05 pair is
 /// touched.
 pub(in crate::executor) fn decode_stdin_body_enq(text: &str) -> String {
-    if !text.contains(
-        char::from_u32(crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
-            .expect("sentinel is valid"),
-    ) {
+    let (Some(esc), Some(marker)) = (
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE),
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_FIRST + 0x05),
+    ) else {
+        return text.to_string();
+    };
+    if !text.contains(esc) {
         return text.to_string();
     }
-    let pair = [
-        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-            .expect("sentinel is valid"),
-        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_FIRST + 0x05)
-            .expect("marker char is valid"),
-    ]
-    .iter()
-    .collect::<String>();
+    let pair = [esc, marker].iter().collect::<String>();
     text.replace(&pair, crate::executor::markers::PREEXPANDED_STDIN_BODY_STR)
 }
 
@@ -643,7 +647,8 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
     // rubash#304). Without this the third `<` was taken as the first
     // delimiter byte and ` y` split into a bogus `<<` header.
     if chars.peek().copied() == Some('<') {
-        source.push(chars.next().expect("herestring third less-than"));
+        chars.next();
+        source.push('<');
         return;
     }
 
@@ -655,8 +660,11 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
         false
     };
 
-    while chars.peek().is_some_and(|ch| matches!(ch, ' ' | '\t')) {
-        let ch = chars.next().unwrap();
+    while let Some(&ch) = chars.peek() {
+        if !matches!(ch, ' ' | '\t') {
+            break;
+        }
+        chars.next();
         source.push(ch);
     }
 
@@ -680,11 +688,10 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
             // A backslash quotes the next delimiter byte (`<<\)` uses a
             // literal `)` delimiter); consume the escape pair as one unit.
             '\\' if !delimiter_single && !delimiter_double => {
-                let ch = chars.next().unwrap();
-                raw_delimiter.push(ch);
-                source.push(ch);
-                if let Some(escaped) = chars.peek().copied() {
-                    chars.next();
+                chars.next();
+                raw_delimiter.push('\\');
+                source.push('\\');
+                if let Some(escaped) = chars.next() {
                     raw_delimiter.push(escaped);
                     source.push(escaped);
                 }
@@ -692,9 +699,9 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
             }
             _ => {}
         }
-        let ch = chars.next().unwrap();
-        raw_delimiter.push(ch);
-        source.push(ch);
+        chars.next();
+        raw_delimiter.push(next);
+        source.push(next);
     }
     let mut delimiter = crate::lexer::dequote_heredoc_delimiter(&raw_delimiter);
     if strip_tabs {
@@ -1523,8 +1530,9 @@ pub(in crate::executor) fn substitution_result_visible_text(value: &str) -> Stri
                 Some(next) if is_payload(next as u32) => {
                     // Live raw-byte pair: bypass the char-level decode.
                     flush(&mut other, &mut visible);
+                    chars.next();
                     visible.push(ch);
-                    visible.push(chars.next().expect("payload char peeked"));
+                    visible.push(next);
                 }
                 _ => other.push(ch),
             }
