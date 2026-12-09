@@ -167,6 +167,173 @@ fn streamed_write_error_continues_the_group_body() {
     );
 }
 
+/// Classifier veto (item: `pipeline_stage_never_reads_stdin`): a
+/// stage whose argument expansion reads its stdin through
+/// `$(</dev/stdin)` is a real consumer — the producer's output
+/// must arrive whole, not truncated at the 65536 dead-pipe
+/// capacity. GNU delivers all 70000 bytes, last byte `x`.
+#[test]
+fn comsub_stdin_consumer_receives_full_producer_output() {
+    let script = "trap '' PIPE\n\
+                  rm -f saved.txt\n\
+                  { printf '%70000s' x; } | printf '%s' \"$(</dev/stdin)\" > saved.txt\n\
+                  s=$(cat saved.txt)\n\
+                  echo \"LEN=${#s} LAST=${s: -1}\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("LEN=70000 LAST=x"),
+        "consumer must receive the full producer output: {stdout:?} {stderr:?}"
+    );
+}
+
+/// Classifier veto: a here-string on the consumer stage
+/// disqualifies the name-based classification, so the dead-pipe
+/// budget is not armed and the producer completes (PP=0). The
+/// stage's `$(</dev/stdin)` still reads the pipe — GNU expands
+/// words before applying the command's own redirections — and
+/// receives it whole (LEN=70000, verified against the oracle).
+#[test]
+fn here_string_stage_vetoes_dead_pipe_classification() {
+    let script = "trap '' PIPE\n\
+                  rm -f saved.txt\n\
+                  { printf '%70000s' x; echo \"PP=$?\" >&2; } | printf '%s' \"$(</dev/stdin)\" <<< \"ignored\" > saved.txt\n\
+                  s=$(cat saved.txt)\n\
+                  echo \"LEN=${#s} LAST=${s: -1}\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("LEN=70000 LAST=x"),
+        "consumer must receive the full producer output: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("PP=0"),
+        "producer must not be truncated by a vetoed classification: {stdout:?} {stderr:?}"
+    );
+}
+
+/// Classifier veto: an assignment prefix whose raw text reads the
+/// pipe (`v=$(</dev/stdin) printf ...`) likewise disqualifies the
+/// name-based classification; the producer completes (PP=0).
+#[test]
+fn assignment_expansion_stage_vetoes_dead_pipe_classification() {
+    let script = "trap '' PIPE\n\
+                  { printf '%70000s' x; echo \"PP=$?\" >&2; } | v=$(</dev/stdin) printf '%s' 'ok'\n\
+                  echo \" DONE\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("ok DONE"),
+        "consumer output missing: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("PP=0"),
+        "producer must not be truncated by a vetoed classification: {stdout:?} {stderr:?}"
+    );
+}
+
+/// A PIPE trap installed inside the element itself is a caught
+/// disposition: the failing printf surfaces its write error with
+/// status 1, the trap action runs (CAUGHT), and the body continues
+/// (PST=1, AFTER) — the element exits 0. GNU oracle transcript
+/// (bash 5.3.20): write error, CAUGHT, PST=1, AFTER.
+#[test]
+fn locally_trapped_sigpipe_in_subshell_surfaces_and_dispatches() {
+    let script = "( trap 'echo CAUGHT >&2' PIPE; printf '%70000s' x; echo \"PST=$?\" >&2; echo AFTER >&2 ) | true\n\
+                  echo \"PS=${PIPESTATUS[0]}\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("PS=0"),
+        "element must complete normally: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+    assert!(stderr.contains("CAUGHT"), "trap not dispatched: {stderr:?}");
+    assert!(
+        stderr.contains("PST=1"),
+        "printf status must survive the trap: {stderr:?}"
+    );
+    assert!(stderr.contains("AFTER"), "body must continue: {stderr:?}");
+}
+
+/// Same caught-disposition rule for a brace-group element.
+#[test]
+fn locally_trapped_sigpipe_in_brace_group_surfaces_and_dispatches() {
+    let script = "{ trap 'echo CAUGHT >&2' PIPE; printf '%70000s' x; echo \"PST=$?\" >&2; echo AFTER >&2; } | true\n\
+                  echo \"PS=${PIPESTATUS[0]}\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("PS=0"),
+        "element must complete normally: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+    assert!(stderr.contains("CAUGHT"), "trap not dispatched: {stderr:?}");
+    assert!(
+        stderr.contains("PST=1"),
+        "printf status must survive the trap: {stderr:?}"
+    );
+    assert!(stderr.contains("AFTER"), "body must continue: {stderr:?}");
+}
+
+/// Same caught-disposition rule for a function element, and the
+/// locally installed trap must not leak into the parent shell.
+#[test]
+fn locally_trapped_sigpipe_in_function_surfaces_and_dispatches() {
+    let script = "f() { trap 'echo CAUGHT >&2' PIPE; printf '%70000s' x; echo \"PST=$?\" >&2; echo AFTER >&2; }\n\
+                  f | true\n\
+                  echo \"PS=${PIPESTATUS[0]}\"\n\
+                  trap -p PIPE\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("PS=0"),
+        "element must complete normally: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        !stdout.contains("trap --"),
+        "element-local trap leaked into the parent: {stdout:?}"
+    );
+    assert!(
+        stderr.contains("printf: write error: Broken pipe"),
+        "missing write-error diagnostic: {stderr:?}"
+    );
+    assert!(stderr.contains("CAUGHT"), "trap not dispatched: {stderr:?}");
+    assert!(
+        stderr.contains("PST=1"),
+        "printf status must survive the trap: {stderr:?}"
+    );
+    assert!(stderr.contains("AFTER"), "body must continue: {stderr:?}");
+}
+
+/// A PIPE trap inherited by a function element was reset at the
+/// fork boundary (GNU): the element dies silently with 141 — the
+/// parent's handler does not fire inside the element and the body
+/// does not continue.
+#[test]
+fn inherited_trapped_sigpipe_in_function_element_still_dies_141() {
+    let script = "f() { printf '%70000s' x; echo \"PST=$?\" >&2; echo AFTER >&2; }\n\
+                  trap 'echo PARENT >&2' PIPE\n\
+                  f | true\n\
+                  echo \"PS=${PIPESTATUS[0]}\"\n";
+    let (code, stdout, stderr) = run_stdin(script);
+    assert_eq!(code, Some(0), "script completes: {stdout:?} {stderr:?}");
+    assert!(
+        stdout.contains("PS=141"),
+        "element must die 141: {stdout:?} {stderr:?}"
+    );
+    assert!(
+        stderr.is_empty(),
+        "element must die silently (no parent trap, no continuation): {stderr:?}"
+    );
+}
+
 /// Guard: the /dev/full (ENOSPC) diagnostic arm is untouched.
 #[test]
 fn dev_full_diagnostic_arm_unchanged() {

@@ -3085,6 +3085,10 @@ impl Executor {
         let mut pass = 0u32;
         let mut fail: Option<(u32, Vec<u8>)> = None;
         let mut fail_emitted = false;
+        // rubash#4445: whether the recorded failure was a broken
+        // pipe — a trapped SIGPIPE dispatches once the diagnostic
+        // is emitted (see the pass-boundary fold below).
+        let mut fail_was_broken_pipe = false;
         // rubash#3851: the stream fds a write call actually reached.
         // This route only invokes write_to_fd for fds a chunk carried,
         // so a builtin whose log holds no fd-1/fd-2 payload (`printf ""`
@@ -3184,6 +3188,7 @@ impl Executor {
                                 )
                                 .into_bytes();
                                 fail = Some((pass, text));
+                                fail_was_broken_pipe = true;
                                 self.exit_code = 1;
                                 self.last_builtin_write_failed.set(true);
                             }
@@ -3204,6 +3209,8 @@ impl Executor {
                                 )
                                 .into_bytes();
                                 fail = Some((pass, text));
+                                fail_was_broken_pipe =
+                                    super::shell_options::is_broken_pipe_error(io_error);
                                 self.exit_code = 1;
                                 self.last_builtin_write_failed.set(true);
                             }
@@ -3222,6 +3229,9 @@ impl Executor {
                 let _ = state.write_to_fd(self, 2, text);
                 written_fds.insert(2);
             }
+        }
+        if fail_was_broken_pipe {
+            self.run_broken_pipe_trap()?;
         }
         // rubash#3851: GNU redir.c do_redirections (redir.c:237) opens
         // every redirect entry before the builtin runs — output or not
@@ -3297,12 +3307,13 @@ impl Executor {
             }
             Err(ExecuteError::BrokenPipe) if !state.foreign_drain => {
                 // rubash#4445: the write met a broken pipe but this
-                // is not the element's SIGPIPE death (SIGPIPE is
-                // ignored, per the arm above): GNU folds the failure
-                // into the builtin's status like any other write
-                // error (sh_chkwrite) — diagnostic plus exit 1. A
-                // broken diagnostic channel stays silent, and
-                // unchecked writers keep their exemption.
+                // is not the element's SIGPIPE death (the disposition
+                // is ignored or trapped, per the arm above): GNU
+                // folds the failure into the builtin's status like
+                // any other write error (sh_chkwrite) — diagnostic
+                // plus exit 1, and a trapped disposition dispatches
+                // its action. A broken diagnostic channel stays
+                // silent, and unchecked writers keep their exemption.
                 if fd == 2 || builtin_output_write_is_unchecked(cmd) {
                     return Ok(());
                 }
@@ -3314,6 +3325,7 @@ impl Executor {
                 let _ = state.write_to_fd(self, 2, text.as_bytes());
                 self.exit_code = 1;
                 self.last_builtin_write_failed.set(true);
+                self.run_broken_pipe_trap()?;
                 Ok(())
             }
             Err(error) if is_closed_output_error(&error) => {

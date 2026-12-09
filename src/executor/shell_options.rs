@@ -3577,10 +3577,13 @@ impl Executor {
         if !crate::executor::init::RESPAWNED_CHILD.load(std::sync::atomic::Ordering::Relaxed) {
             return false;
         }
-        !matches!(
-            crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE"),
-            Some(action) if action.is_empty()
-        )
+        // Die only on the default disposition: `get_trap_action`
+        // returns None for an untrapped signal and for one reset on
+        // the fork boundary (inherited caught traps arrive reset in
+        // the transported table). An ignored disposition (Some(""))
+        // and a locally installed handler (Some(non-empty)) both keep
+        // the failure a per-command write error.
+        crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE").is_none()
     }
 
     /// rubash#4445: whether a broken pipe met at an in-process fork
@@ -3589,16 +3592,21 @@ impl Executor {
     /// executor (`!owns_process_image`: pipeline-stage and comsub
     /// clones) or an emulated-child region on the shared executor
     /// (`emulated_child_depth`). The disposition rule matches the
-    /// respawned child above: GNU resets caught handlers in the
-    /// forked element (a trapped PIPE dies too) but preserves an
-    /// ignored disposition, which keeps the failure a diagnostic
-    /// plus status 1 on the one builtin.
+    /// respawned child above and keys on `get_trap_action`: GNU
+    /// resets caught handlers in the forked element, and the reset
+    /// bookkeeping (reset_for_subshell_child on clone entry,
+    /// mark_inherited_signal_traps_reset at the in-place stage
+    /// boundary) makes an inherited caught trap read as None — the
+    /// default disposition, which dies. Only dispositions the
+    /// element itself holds keep the failure a per-command write
+    /// error: an ignored disposition (Some(""), preserved across
+    /// the fork) and a locally installed handler (Some(non-empty),
+    /// which set_trap un-resets), where GNU surfaces the diagnostic
+    /// plus status 1 and dispatches the trap.
     pub(in crate::executor) fn fork_child_broken_pipe_dies(&self) -> bool {
         (!self.owns_process_image || self.emulated_child_depth.get() > 0)
-            && !matches!(
-                crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE"),
-                Some(action) if action.is_empty()
-            )
+            && crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE")
+                .is_none()
     }
 
     pub(in crate::executor) fn write_default_stdout(

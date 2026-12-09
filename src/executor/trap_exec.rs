@@ -4480,6 +4480,187 @@ impl Executor {
         Ok(())
     }
 
+    /// Run the SIGPIPE trap for a broken-pipe write failure that was
+    /// folded into a builtin's status (rubash#4445). GNU delivers
+    /// SIGPIPE to the trapped element during the failing write and
+    /// runs the action before the next command (trap.c
+    /// run_pending_traps); at an in-process fork boundary there is
+    /// no kernel delivery to dispatch, so the write-fold sites call
+    /// this once the failure is folded (diagnostic printed, status
+    /// 1 recorded). Only a locally held handler dispatches — the
+    /// boundary guard mirrors `fork_child_broken_pipe_dies`' fork
+    /// context, and `get_trap_action` already encodes the rest: an
+    /// untrapped or boundary-reset disposition reads as None (the
+    /// element's SIGPIPE death, which never reaches a fold) and an
+    /// ignored disposition is Some("") with no action to run. The
+    /// pre-trap `$?` is restored afterwards, matching
+    /// _run_trap_internal's save/restore of the exit value.
+    pub(crate) fn run_broken_pipe_trap(&mut self) -> Result<(), ExecuteError> {
+        if self.signal_trap_running {
+            return Ok(());
+        }
+        if self.owns_process_image && self.emulated_child_depth.get() == 0 {
+            return Ok(());
+        }
+        let Some(action) =
+            crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE")
+        else {
+            return Ok(());
+        };
+        if action.is_empty() {
+            return Ok(());
+        }
+        // SIGPIPE in the target numbering used process-wide (Linux
+        // wire format, as in the pending-signal queue).
+        let signal: i32 = 13;
+        let saved_exit = self.exit_code;
+        // The trap action's own commands complete through the
+        // dispatch funnel, which would consume the interrupted
+        // builtin's write-failure flag (and with it the status
+        // merge the caller's dispatch still owes). Preserve it
+        // across the action, like the exit value below.
+        let saved_write_failed = self.last_builtin_write_failed.get();
+        self.signal_trap_running = true;
+        let old_signal_status = self.shell_state.env_vars.insert(
+            "__RUBASH_SIGNAL_TRAP_STATUS".to_string(),
+            saved_exit.to_string(),
+        );
+        let old_signal_depth = self.shell_state.env_vars.insert(
+            "__RUBASH_SIGNAL_TRAP_DEPTH".to_string(),
+            self.shell_state.function_depth.to_string(),
+        );
+        let old_bash_trapsig = self.shell_state.env_vars.get("BASH_TRAPSIG").cloned();
+        self.shell_state
+            .env_vars
+            .insert("BASH_TRAPSIG".to_string(), signal.to_string());
+        let bash_trapsig_was_exported = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
+            .iter()
+            .any(|name| name == "BASH_TRAPSIG");
+        if !bash_trapsig_was_exported {
+            mark_env_name(
+                &mut self.shell_state.env_vars,
+                EXPORTED_VARS,
+                "BASH_TRAPSIG",
+            );
+        }
+        let old_trap_context = self
+            .shell_state
+            .env_vars
+            .insert("__RUBASH_TRAP_CONTEXT".to_string(), "trap".to_string());
+        let action_source: std::rc::Rc<str> = action.as_str().into();
+        let (posix_mode, extglob_gate, aliases_enabled, alias_generation) =
+            self.runtime_parse_state();
+        let cache_key = RuntimeParseCacheKey::trap(
+            &action,
+            0,
+            posix_mode,
+            extglob_gate,
+            aliases_enabled,
+            alias_generation,
+        );
+        let mut ast = match self.runtime_parse_lookup(&cache_key) {
+            Some(ast) => ast,
+            None => {
+                let tokens = crate::lexer::tokenize(&action);
+                let ast = crate::parser::parse_with_options(
+                    &tokens,
+                    crate::parser::ParseLoopOptions {
+                        source_text: Some(action_source.clone()),
+                        ..Default::default()
+                    },
+                );
+                self.runtime_parse_store(cache_key, &ast);
+                ast
+            }
+        };
+        let mut trap_eof_diag = None;
+        if let Some((prefix, close, report_line, word_pair)) =
+            trap_action_unclosed_eof(&action, &ast.commands, 1)
+        {
+            let tokens = crate::lexer::tokenize(&prefix);
+            ast = crate::parser::parse_with_options(
+                &tokens,
+                crate::parser::ParseLoopOptions {
+                    source_text: Some(prefix.as_str().into()),
+                    ..Default::default()
+                },
+            );
+            trap_eof_diag = Some((close, report_line, word_pair));
+        }
+        crate::script_driver::echo_verbose_input_lines(self, &action);
+        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        finish_trap_action_eof(self, trap_eof_diag, &mut result);
+        match old_trap_context {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_TRAP_CONTEXT".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("__RUBASH_TRAP_CONTEXT");
+            }
+        }
+        if !bash_trapsig_was_exported {
+            unmark_env_name(
+                &mut self.shell_state.env_vars,
+                EXPORTED_VARS,
+                "BASH_TRAPSIG",
+            );
+        }
+        match old_bash_trapsig {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("BASH_TRAPSIG".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("BASH_TRAPSIG");
+            }
+        }
+        match old_signal_depth {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_SIGNAL_TRAP_DEPTH".to_string(), value);
+            }
+            None => {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_SIGNAL_TRAP_DEPTH");
+            }
+        }
+        match old_signal_status {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_SIGNAL_TRAP_STATUS".to_string(), value);
+            }
+            None => {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_SIGNAL_TRAP_STATUS");
+            }
+        }
+        self.signal_trap_running = false;
+        self.last_builtin_write_failed.set(saved_write_failed);
+        let parse_error_raised = self.take_parse_error();
+        let parser_error_errexited = self.parser_error_errexited.take();
+        match result {
+            Err(ExecuteError::ExitCode(2)) if parse_error_raised && !parser_error_errexited => {
+                self.take_exit_jump_pending();
+                self.exit_code = saved_exit;
+            }
+            Ok(()) => self.exit_code = saved_exit,
+            Err(error @ ExecuteError::Return(_)) => return Err(error),
+            Err(ExecuteError::ExitCode(code)) if parser_error_errexited => {
+                return Err(self.errexit_exit(code));
+            }
+            Err(error @ ExecuteError::ExitCode(_)) => return Err(error),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
     pub(crate) fn run_function_return_trap(&mut self) -> Result<Option<i32>, ExecuteError> {
         // GNU execute_cmd.c:5295 (execute_function): while the DEBUG trap is
         // executing (signal_in_progress (DEBUG_TRAP)), a function does not

@@ -868,6 +868,15 @@ impl Executor {
         // rubash#1605: short of that fatal skip, a final stage whose fd 1
         // IS the shell's own stdout runs the body uncaptured (no
         // thread-local capture frame), exactly as in the compound stage.
+        // rubash#4445: same dead-pipe arming as the compound and
+        // builtin funnels — a downstream stage that never reads its
+        // stdin leaves this function's pipe reader-less past the
+        // pipe capacity, so the body's writes must fail with EPIPE
+        // instead of buffering without bound. The budget is set
+        // INSIDE the capture closure: begin_stdout_capture parks an
+        // enclosing frame's budget (a nested capture is not the
+        // pipe), so arming outside the frame would be parked away.
+        let arm_dead_pipe = self.pipeline_stage_dead_pipe;
         let (thread_captured, result) = if assignments_failed
             && (subshell.posix_assignment_failure_is_fatal() || subshell.evalerror_pending.get())
         {
@@ -881,7 +890,18 @@ impl Executor {
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
                 self.pipeline_stdout_stream,
-                || subshell.execute_function(&function_name, &args, &call),
+                || {
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(Some(
+                            crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+                        ));
+                    }
+                    let result = subshell.execute_function(&function_name, &args, &call);
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(None);
+                    }
+                    result
+                },
             )
         };
         if stage_call_has_varfd {
@@ -913,7 +933,18 @@ impl Executor {
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
                 self.pipeline_stdout_stream,
-                || subshell.run_exit_trap_for_status(body_status),
+                || {
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(Some(
+                            crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+                        ));
+                    }
+                    let result = subshell.run_exit_trap_for_status(body_status);
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(None);
+                    }
+                    result
+                },
             )
         };
         let mut output = subshell.stdout_capture.take().unwrap_or_default();
