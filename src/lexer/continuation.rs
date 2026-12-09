@@ -3650,7 +3650,17 @@ pub(crate) fn comsub_residuals_advance(
             index += 2;
             continue;
         }
-        if ch == '}' && state.parameter_depth > 0 {
+        // rubash#4442: a `}` inside the single-quoted region of a
+        // parameter expansion is quoted text, never the expansion's
+        // closer -- GNU parse_matched_pair scans `${...}` with its
+        // own quote state, exactly like dolbrace above. The nested
+        // expansion of the modernish idiom `${y//a/'${B}'}` carries
+        // such a `}`: counting it closed the OUTER expansion early,
+        // cleared parameter_single, and the region's closing `'`
+        // then toggled the OUTER single-quote flag, so a following
+        // `$(` was never registered and the logical line was cut
+        // inside the substitution (unexpected EOF matching `)'`).
+        if ch == '}' && state.parameter_depth > 0 && !state.parameter_single {
             state.parameter_depth = state.parameter_depth.saturating_sub(1);
             state.parameter_single = false;
             state.comment_start = false;
@@ -7602,6 +7612,29 @@ mod comsub_residual_incremental_tests {
         assert_incremental_matches_full(&["echo `date", "+%s` after"]);
         // $'...' spanning lines
         assert_incremental_matches_full(&["echo $'a\\n", "b'"]);
+    }
+
+    #[test]
+    fn quoted_nested_brace_in_parameter_expansion_keeps_comsub_open() {
+        // rubash#4442 (modernish process.t 004/008/009): the pattern
+        // substitution `${y//a/'${B}'}` carries a single-quoted nested
+        // expansion. Its `}` is quoted text inside the outer expansion
+        // and must not close it; when it did, the closing `'` leaked
+        // into the outer single-quote flag and a `$(` later on the same
+        // logical line was never registered, so the line was cut
+        // inside the substitution.
+        use super::has_unclosed_command_substitution;
+        assert!(has_unclosed_command_substitution(
+            "x=${y//a/'${B}'}; z=$("
+        ));
+        assert!(!has_unclosed_command_substitution(
+            "x=${y//a/'${B}'}; z=$(\necho hi\n); echo done"
+        ));
+        assert_incremental_matches_full(&[
+            "x=${y//a/'${B}'}; z=$(",
+            "echo hi",
+            "); echo done",
+        ]);
     }
 
     #[test]
