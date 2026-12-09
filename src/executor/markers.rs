@@ -708,6 +708,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_LOGICAL_CWD - state key (logical cwd) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_LOGIN_SHELL - state key (login shell) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_LOWERCASE_VARS - serialized variable-name set (lowercase) for child/subshell state transfer
+// EXACT __RUBASH_MACHINE_SHELL_ROOT - state key (machine shell root, dual-layer /etc fallback) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_NAMEREF_VARS - serialized variable-name set (nameref) for child/subshell state transfer
 // EXACT __RUBASH_NO_EDITING - state key (no editing) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_NO_PROFILE - state key (no profile) - serialized across the respawn/subshell boundary; see the owning subsystem

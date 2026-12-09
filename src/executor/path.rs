@@ -457,6 +457,7 @@ pub(crate) fn command_lookup_fingerprint(env_vars: &HashMap<String, String>) -> 
         "USERPROFILE",
         "__RUBASH_SHELL_ROOT",
         "RUBASH_ROOT",
+        "__RUBASH_MACHINE_SHELL_ROOT",
         "COREUTILS_PATH",
         "SHELL_COREUTILS_DIR",
         "WINUXCMD",
@@ -4935,6 +4936,24 @@ fn shell_path_to_windows_inner(path: &str, env_vars: &HashMap<String, String>) -
 
     if let Some(root) = shell_root {
         if let Some(mapped) = map_logical_path(&normalized, &root) {
+            // Dual-layer /etc fallback (niubash#1144): when a machine
+            // layer is configured, an /etc path that the user layer
+            // lacks resolves to the machine layer's file instead.
+            // The gate is existence on both sides, so a path missing
+            // in both layers keeps the user-layer mapping (creation
+            // and writes stay on the user layer), and nothing outside
+            // /etc is ever redirected.
+            if normalized == "/etc" || normalized.starts_with("/etc/") {
+                if let Some(machine_root) = configured_machine_shell_root(env_vars) {
+                    if !mapped.exists() {
+                        if let Some(machine_mapped) = map_logical_path(&normalized, &machine_root) {
+                            if machine_mapped.exists() {
+                                return machine_mapped;
+                            }
+                        }
+                    }
+                }
+            }
             return mapped;
         }
     }
@@ -5069,13 +5088,16 @@ pub(in crate::executor) fn windows_shm_dir() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("dev").join("shm"))
 }
 
-fn configured_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> {
+fn configured_root_from_names(
+    env_vars: &HashMap<String, String>,
+    names: &[&str],
+) -> Option<PathBuf> {
     // Walk the chain and take the first NON-EMPTY value: an empty entry must
     // not shadow later names (a host exporting an empty __RUBASH_SHELL_ROOT
     // alongside RUBASH_ROOT used to disable root resolution).
-    let value = ["__RUBASH_SHELL_ROOT", "RUBASH_ROOT"]
-        .into_iter()
-        .find_map(|name| env_vars.get(name).filter(|value| !value.is_empty()))?;
+    let value = names
+        .iter()
+        .find_map(|name| env_vars.get(*name).filter(|value| !value.is_empty()))?;
 
     let normalized = value.replace('\\', "/");
     if cfg!(windows)
@@ -5091,6 +5113,17 @@ fn configured_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> 
     }
 
     Some(PathBuf::from(value))
+}
+
+fn configured_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> {
+    configured_root_from_names(env_vars, &["__RUBASH_SHELL_ROOT", "RUBASH_ROOT"])
+}
+
+/// The read-only machine layer of a dual-layer install (niubash#1144):
+/// backs the per-file /etc fallback in shell_path_to_windows. It is
+/// never a write target.
+fn configured_machine_shell_root(env_vars: &HashMap<String, String>) -> Option<PathBuf> {
+    configured_root_from_names(env_vars, &["__RUBASH_MACHINE_SHELL_ROOT"])
 }
 
 pub(crate) fn shell_root_configured(env_vars: &HashMap<String, String>) -> bool {
@@ -6152,6 +6185,104 @@ mod tests {
         assert_eq!(
             configured_shell_root(&env_vars),
             Some(PathBuf::from("/neutral/root"))
+        );
+    }
+
+    /// Dual-layer /etc fallback fixtures (niubash#1144): a scratch
+    /// base holding a user root and a machine root, plus an env
+    /// naming both. Callers remove the returned base when done.
+    fn etc_fallback_roots(tag: &str) -> (PathBuf, PathBuf, PathBuf, HashMap<String, String>) {
+        let base = std::env::temp_dir().join(format!("rubash-etc-fallback-{tag}"));
+        let _ = std::fs::remove_dir_all(&base);
+        let user_root = base.join("user");
+        let machine_root = base.join("machine");
+        std::fs::create_dir_all(user_root.join("etc")).unwrap();
+        std::fs::create_dir_all(machine_root.join("etc")).unwrap();
+        let mut env_vars = HashMap::new();
+        env_vars.insert(
+            "__RUBASH_SHELL_ROOT".to_string(),
+            user_root.to_string_lossy().to_string(),
+        );
+        env_vars.insert(
+            "__RUBASH_MACHINE_SHELL_ROOT".to_string(),
+            machine_root.to_string_lossy().to_string(),
+        );
+        (base, user_root, machine_root, env_vars)
+    }
+
+    #[test]
+    fn etc_fallback_machine_only_file_resolves_to_machine_layer() {
+        let (base, user_root, machine_root, env_vars) = etc_fallback_roots("machine-only");
+        std::fs::write(machine_root.join("etc").join("profile"), b"# machine\n").unwrap();
+        assert_eq!(
+            shell_path_to_windows("/etc/profile", &env_vars),
+            machine_root.join("etc").join("profile")
+        );
+        // The /etc directory itself falls back the same way when the
+        // user layer has no etc directory at all.
+        let _ = std::fs::remove_dir_all(user_root.join("etc"));
+        assert_eq!(
+            shell_path_to_windows("/etc", &env_vars),
+            machine_root.join("etc")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn etc_fallback_user_layer_wins_when_present_in_both() {
+        let (base, user_root, machine_root, env_vars) = etc_fallback_roots("user-wins");
+        std::fs::write(user_root.join("etc").join("profile"), b"# user\n").unwrap();
+        std::fs::write(machine_root.join("etc").join("profile"), b"# machine\n").unwrap();
+        assert_eq!(
+            shell_path_to_windows("/etc/profile", &env_vars),
+            user_root.join("etc").join("profile")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn etc_fallback_missing_in_both_layers_stays_on_user_layer() {
+        // Creation semantics: a path that exists in neither layer must
+        // keep resolving to the user layer so writes land there.
+        let (base, user_root, _machine_root, env_vars) = etc_fallback_roots("neither");
+        assert_eq!(
+            shell_path_to_windows("/etc/newfile", &env_vars),
+            user_root.join("etc").join("newfile")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn etc_fallback_does_not_reach_outside_etc() {
+        let (base, user_root, machine_root, env_vars) = etc_fallback_roots("outside");
+        std::fs::create_dir_all(machine_root.join("bin")).unwrap();
+        std::fs::write(machine_root.join("bin").join("tool"), b"").unwrap();
+        std::fs::create_dir_all(machine_root.join("etcfoo")).unwrap();
+        std::fs::write(machine_root.join("etcfoo").join("x"), b"").unwrap();
+        assert_eq!(
+            shell_path_to_windows("/bin/tool", &env_vars),
+            user_root.join("bin").join("tool")
+        );
+        assert_eq!(
+            shell_path_to_windows("/etcfoo/x", &env_vars),
+            user_root.join("etcfoo").join("x")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn configured_machine_shell_root_takes_first_non_empty() {
+        let mut env_vars = HashMap::new();
+        assert_eq!(configured_machine_shell_root(&env_vars), None);
+        env_vars.insert("__RUBASH_MACHINE_SHELL_ROOT".to_string(), String::new());
+        assert_eq!(configured_machine_shell_root(&env_vars), None);
+        env_vars.insert(
+            "__RUBASH_MACHINE_SHELL_ROOT".to_string(),
+            "/machine/root".to_string(),
+        );
+        assert_eq!(
+            configured_machine_shell_root(&env_vars),
+            Some(PathBuf::from("/machine/root"))
         );
     }
 
