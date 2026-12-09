@@ -39,10 +39,7 @@ static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn scratch(tag: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "rubash-4443-{}-{tag}-{n}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rubash-4443-{}-{tag}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create scratch dir");
     dir
@@ -121,10 +118,7 @@ fn issue4443_self_dup_of_stdout_dup_binding() {
 /// endpoint; `8<&8` must deliver a readable dup of stdin.
 #[test]
 fn issue4443_self_dup_of_stdin_dup_binding() {
-    let script = format!(
-        "exec 8<&0; \"{}\" -c 'cat <&8' 8<&8",
-        rubash()
-    );
+    let script = format!("exec 8<&0; \"{}\" -c 'cat <&8' 8<&8", rubash());
     let (out, err, rc) = run_c_stdin(&script, b"marker-4443-c\n");
     assert_eq!(rc, Some(0), "stderr: {err}");
     assert!(

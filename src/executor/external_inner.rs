@@ -5248,7 +5248,23 @@ impl Executor {
         // capture: pinning the raw 0/1/2 number would read the
         // child's wired stdio slot at pre_exec time, which a list
         // entry rebinding that slot would corrupt.
-        let standard_backing = if write {
+        // Only aliases bound onto NUMBERED slots (>= 3) are served
+        // here: such an alias froze the ambient description at exec
+        // time, and pipeline stages inherit slots >= 3 unchanged
+        // (a stage rewires only 0/1/2), so the ambient backing is
+        // the description the dup must share. A symbolic endpoint
+        // AT a stdio slot (source <= 2) is not an alias - it is the
+        // slot's own description, whose at-position backing in a
+        // pipeline stage is the stage's wired channel, not this
+        // process's ambient handle; step (4) owns those sources and
+        // already prefers the stage binding (dup_channels /
+        // stdin_channel) when one is wired, falling back to the
+        // child's wired slot. Resolving them here through
+        // standard_backing captured the ambient handle and broke
+        // the stage stdio-dup pins (rubash#2278/#2293).
+        let standard_backing = if source_fd <= 2 {
+            None
+        } else if write {
             self.fd_table
                 .write_endpoint(source_fd)
                 .and_then(|endpoint| endpoint.standard_backing())
