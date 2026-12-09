@@ -29,6 +29,21 @@ jobs:
       - name: Check Rust formatting
         run: python3 scripts/check-rustfmt.py
 
+  clippy:
+    name: Clippy check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   rust:
     name: Rust tests
     runs-on: ubuntu-latest
