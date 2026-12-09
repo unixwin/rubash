@@ -3959,6 +3959,24 @@ impl Executor {
             crate::executor::markers::ASSIGN_DATA_DQUOTE,
         );
         let unquoted = strip_matching_quotes(core);
+        // A list slice (`${@:off:len}`, `${arr[@]:off:len}`) fans out
+        // through the dedicated slice arms; never claim it as a
+        // single-value element. The `-`/`=`/`?` inside its offset or
+        // length arithmetic (e.g. `${@:1:$#-1}`) is not a word
+        // operator, but whole_word_parameter_single_value's operator
+        // heuristic would misread it as `${name-word}` and collapse
+        // the slice into one joined element (rubash#4419).
+        if let Some(body) = whole_word_braced_parameter_body(unquoted) {
+            if let Some((var_name, _, _)) = self.parse_parameter_substring(body) {
+                if var_name == "@"
+                    || var_name == "*"
+                    || var_name.ends_with("[@]")
+                    || var_name.ends_with("[*]")
+                {
+                    return None;
+                }
+            }
+        }
         // Double quotes suppress field splitting; single quotes additionally
         // suppress the expansion itself, so a `'$v'` element stays literal.
         let is_double_quoted = force_quoted
