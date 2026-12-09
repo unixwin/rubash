@@ -1084,9 +1084,8 @@ impl Executor {
         let a = crate::executor::markers::dequote_ctlesc_pairs_cow(a);
         let b = crate::executor::markers::dequote_ctlesc_pairs_cow(b);
         let (a, b) = (a.as_ref(), b.as_ref());
-        let locale_compare =
-            self.shell_state.env_vars.shell_option_enabled("posix")
-                || crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 40;
+        let locale_compare = self.shell_state.env_vars.shell_option_enabled("posix")
+            || crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 40;
         if locale_compare {
             crate::locale::strcoll(a, b) == std::cmp::Ordering::Less
         } else {

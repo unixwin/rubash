@@ -4,7 +4,9 @@ use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 impl Executor {
     pub(in crate::executor) fn is_brace_expand_enabled(&self) -> bool {
-        self.shell_state.env_vars.shell_option_enabled("braceexpand")
+        self.shell_state
+            .env_vars
+            .shell_option_enabled("braceexpand")
     }
     pub(in crate::executor) fn expand_word_mut(&mut self, word: &str) -> String {
         self.expand_word_mut_with_context(word, SubstitutionQuoteContext::Unquoted)

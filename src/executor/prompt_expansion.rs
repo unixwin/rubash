@@ -723,9 +723,7 @@ impl Executor {
                 // (rubash#1042) while every other flag — and `$-` anywhere
                 // else — is unaffected.
                 Some("xtrace") if self.shell_state.xtrace_suspended.get() > 0 => false,
-                Some(option) => {
-                    self.shell_state.env_vars.shell_option_enabled(option)
-                }
+                Some(option) => self.shell_state.env_vars.shell_option_enabled(option),
                 None => self.shell_state.forced_interactive,
             };
             if on {

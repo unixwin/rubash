@@ -1354,13 +1354,12 @@ impl Executor {
         // When neither can occur, the verdict's clone + evaluate +
         // diff is discarded work on every command that merely
         // contains a `$((...))`; skip it for the whole command.
-        let walk_records_arith_writes =
-            self.shell_state.env_vars.shell_option_enabled("nounset")
-                || cmd
-                    .words
-                    .iter()
-                    .chain(cmd.assignment_values())
-                    .any(|text| text.contains("${"));
+        let walk_records_arith_writes = self.shell_state.env_vars.shell_option_enabled("nounset")
+            || cmd
+                .words
+                .iter()
+                .chain(cmd.assignment_values())
+                .any(|text| text.contains("${"));
         let mut seen_comsub = false;
         for (index, word) in cmd.words.iter().enumerate() {
             let raw = cmd
@@ -2838,9 +2837,7 @@ impl Executor {
         if let Some(name) = self.bad_array_subscript_assignment_in_word(word) {
             return (Some((name, "bad array subscript".to_string(), 2)), false);
         }
-        if check_nounset
-            && self.shell_state.env_vars.shell_option_enabled("nounset")
-        {
+        if check_nounset && self.shell_state.env_vars.shell_option_enabled("nounset") {
             // niubash#993 §1: the nounset walk records each `:=`/`=`
             // bind it passes so a later `$name`/`${name}` fragment
             // adjudicates the evolved state. Its records are private

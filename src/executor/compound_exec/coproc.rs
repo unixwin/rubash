@@ -632,8 +632,7 @@ impl Executor {
             if head_index > 0 {
                 return None;
             }
-            let nounset =
-                self.shell_state.env_vars.shell_option_enabled("nounset");
+            let nounset = self.shell_state.env_vars.shell_option_enabled("nounset");
             let failglob =
                 crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "failglob");
             for (index, word) in words.iter().enumerate() {

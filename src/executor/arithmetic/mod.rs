@@ -1059,9 +1059,7 @@ impl Executor {
         // expanding entries (`(( ))`, `$(( ))`, arith-for) run this:
         // `let` operands arrive already expanded, so a `$name` there
         // is evalexp data ("operand expected", not nounset).
-        if expand
-            && self.shell_state.env_vars.shell_option_enabled("nounset")
-        {
+        if expand && self.shell_state.env_vars.shell_option_enabled("nounset") {
             if let Some(name) = first_unbound_dollar_read_arith(
                 expression,
                 &self.shell_state.env_vars,
@@ -1206,9 +1204,7 @@ impl Executor {
             && ticket_shape
                 .as_ref()
                 .is_some_and(|shape| !shape.has_identifier);
-        if !skip_nounset
-            && self.shell_state.env_vars.shell_option_enabled("nounset")
-        {
+        if !skip_nounset && self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: a `$name` trapped inside a subscript during
             // the pre-expansion precedes every evalexp-time read (GNU
             // expands before evaluating), so the S2 trace aborts here.

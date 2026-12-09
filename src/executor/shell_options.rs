@@ -2930,9 +2930,7 @@ impl Executor {
             return Ok(None);
         }
         let file = self.create_redirect_output_for(redirect, target, clobber)?;
-        if !clobber
-            && self.shell_state.env_vars.shell_option_enabled("noclobber")
-        {
+        if !clobber && self.shell_state.env_vars.shell_option_enabled("noclobber") {
             self.noclobber_prepared_targets
                 .borrow_mut()
                 .insert(target.to_string());

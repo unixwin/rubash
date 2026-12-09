@@ -237,8 +237,7 @@ impl Default for VarTable {
         VarTable {
             values: FxHashMap::default(),
             attrs: FxHashMap::default(),
-            instance_id: NEXT_TABLE_INSTANCE
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             trap_generation: 0,
             setopt_generation: 0,
             setopt_cache: std::cell::Cell::new(None),
@@ -1015,10 +1014,7 @@ mod tests {
         // funnel write: the generation bump invalidates the cache.
         t.insert("__RUBASH_SETOPT_errexit".to_string(), "1".to_string());
         assert!(t.shell_option_enabled("errexit"));
-        t.insert(
-            "__RUBASH_SETOPT_braceexpand".to_string(),
-            "0".to_string(),
-        );
+        t.insert("__RUBASH_SETOPT_braceexpand".to_string(), "0".to_string());
         assert!(!t.shell_option_enabled("braceexpand"));
         t.remove("__RUBASH_SETOPT_errexit");
         assert!(!t.shell_option_enabled("errexit"));
@@ -1028,10 +1024,7 @@ mod tests {
         assert!(t.shell_option_enabled("restricted"));
         // Unknown names keep the plain-probe semantics.
         assert!(!t.shell_option_enabled("not_an_option"));
-        t.insert(
-            "__RUBASH_SETOPT_not_an_option".to_string(),
-            "1".to_string(),
-        );
+        t.insert("__RUBASH_SETOPT_not_an_option".to_string(), "1".to_string());
         assert!(t.shell_option_enabled("not_an_option"));
     }
 

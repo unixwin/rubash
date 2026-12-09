@@ -791,9 +791,7 @@ impl Executor {
                 || (array_name == "FUNCNAME" && self.shell_state.function_depth == 0)
                 || is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, &resolved)
                 || !is_array;
-            if unbound_class
-                && self.shell_state.env_vars.shell_option_enabled("nounset")
-            {
+            if unbound_class && self.shell_state.env_vars.shell_option_enabled("nounset") {
                 self.write_diagnostic_fd2(
                     format!("{}{array_name}: unbound variable\n", self.error_prefix()).as_bytes(),
                 );

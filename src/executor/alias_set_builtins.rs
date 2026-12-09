@@ -138,8 +138,7 @@ impl Executor {
         // when THIS command flipped the option ON (the fast `-o` arm in
         // shell_options.rs already fired its own hook and would have made
         // the prior state read on), the FLAG_ON re-arm load runs.
-        let history_prior =
-            self.shell_state.env_vars.shell_option_enabled("history");
+        let history_prior = self.shell_state.env_vars.shell_option_enabled("history");
         let mut o_writes: Vec<(String, bool)> = Vec::new();
         let dynamic_set_views = self.dynamic_set_views();
         let status = {
@@ -165,9 +164,7 @@ impl Executor {
             diag.flush_with(|| self.diagnostic_prolog());
             status?
         };
-        if !history_prior
-            && self.shell_state.env_vars.shell_option_enabled("history")
-        {
+        if !history_prior && self.shell_state.env_vars.shell_option_enabled("history") {
             self.reload_history_file_on_rearm();
         }
         // GNU builtins/set.def:476-491 set_minus_o_option invokes the
@@ -328,8 +325,7 @@ impl Executor {
     /// the variable (rubash#2487).
     fn sync_job_control_after_fast_set(&mut self, args: &[String]) {
         if set_words_write_monitor(args) {
-            let enabled =
-                self.shell_state.env_vars.shell_option_enabled("monitor");
+            let enabled = self.shell_state.env_vars.shell_option_enabled("monitor");
             self.shell_state.job_control.set(enabled);
         }
     }

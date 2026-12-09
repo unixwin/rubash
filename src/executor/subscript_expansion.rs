@@ -1197,7 +1197,10 @@ impl Executor {
         // parameter/command/pathname expansion (assoc returns early at
         // arrayfunc.c:594-599 without expand_words_no_vars, rubash#3970).
         let tokens: Vec<String> = if !assoc
-            && self.shell_state.env_vars.shell_option_enabled("braceexpand")
+            && self
+                .shell_state
+                .env_vars
+                .shell_option_enabled("braceexpand")
         {
             let mut expanded_tokens: Vec<String> = Vec::new();
             for token in tokens {

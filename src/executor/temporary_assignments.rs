@@ -2600,9 +2600,7 @@ impl Executor {
         // (subst.c:3441) -> assign_array_from_string (arrayfunc.c:507) sets
         // no export bit — so a compound assignment under set -a must NOT be
         // marked (rubash#2945); scalar binds reaching this tail still are.
-        if !compound_assignment
-            && self.shell_state.env_vars.shell_option_enabled("allexport")
-        {
+        if !compound_assignment && self.shell_state.env_vars.shell_option_enabled("allexport") {
             self.mark_exported(base_name);
         }
         // The in-place append already wrote the mirror, so the process-env
@@ -2756,8 +2754,7 @@ impl Executor {
         {
             return None;
         }
-        let allexport =
-            self.shell_state.env_vars.shell_option_enabled("allexport");
+        let allexport = self.shell_state.env_vars.shell_option_enabled("allexport");
         self.pending_scalar_assignment = false;
         // For an integer-literal bind the stored form is the evaluated
         // canonical decimal, exactly what the generic tail stores; the

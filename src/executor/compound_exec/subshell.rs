@@ -600,8 +600,7 @@ impl Executor {
         // cleared per reader command at eval.c:181) decides: `{ read; } &`
         // inside `while ... done <<EOF` inherits the heredoc, while a bare
         // `sleep 5 &` gets /dev/null.
-        let job_control =
-            self.shell_state.env_vars.shell_option_enabled("monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let subshell_environment = self.shell_state.subshell_depth.get() > 0
             || self.shell_state.in_command_substitution.get();
         let mut stdio: [BackgroundStdio; 3] = [

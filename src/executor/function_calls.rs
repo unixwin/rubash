@@ -756,8 +756,7 @@ impl Executor {
         // restore_default_signal(DEBUG_TRAP) removed it. run_debug_trap's own
         // in-progress guard keeps the DEBUG trap handler function itself from
         // firing (sigmodes[DEBUG_TRAP] & SIG_INPROGRESS).
-        let functrace =
-            self.shell_state.env_vars.shell_option_enabled("functrace");
+        let functrace = self.shell_state.env_vars.shell_option_enabled("functrace");
         let function_traced = functrace || self.function_has_trace_attribute(name);
         // GNU execute_cmd.c:5269-5278: save the inherited DEBUG action and
         // remove it for the body unless the function inherits the trap; the
@@ -774,8 +773,7 @@ impl Executor {
         // removes the inherited ERR action for the body, so `trap -p ERR`
         // inside the function reports an empty context (issue #520) — the
         // display now matches the effective non-inherited state.
-        let errtrace =
-            self.shell_state.env_vars.shell_option_enabled("errtrace");
+        let errtrace = self.shell_state.env_vars.shell_option_enabled("errtrace");
         let saved_err_action =
             crate::builtins::trap::get_trap_action_fast_ref(&self.shell_state.env_vars, "ERR")
                 .map(str::to_string);
