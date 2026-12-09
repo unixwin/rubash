@@ -265,3 +265,72 @@ fn local_posixly_correct_still_resets_expand_aliases() {
         "EA_OFF\n",
     );
 }
+
+/// Bot-found gap in the scalar fix (rubash#4452 review): the LIST form
+/// `"$@"` merges its elements through
+/// command_substitution_values.rs, which applied IFS protection but
+/// no glob protection — a quoted element lost its literal status when
+/// an unquoted suffix made the merged word glob-active. GNU and
+/// master keep every element literal; only the suffix may glob.
+#[test]
+fn quoted_list_element_with_empty_suffix_stays_literal() {
+    expect_in_fixture(
+        r#"set -- '*.mm'; e=; set -- "$@"$e; printf 'argc=%s\n' "$#"; printf '<%s>\n' "$@""#,
+        "argc=1\n<*.mm>\n",
+    );
+}
+
+/// Multi-element lists: EVERY element keeps its protection, not just
+/// the first/last junction elements.
+#[test]
+fn quoted_list_elements_multi_stay_literal() {
+    expect_in_fixture(
+        r#"set -- '*.mm' 'c*' 'zzz'; e=; set -- "$@"$e; printf 'argc=%s\n' "$#"; printf '<%s>\n' "$@""#,
+        "argc=3\n<*.mm>\n<c*>\n<zzz>\n",
+    );
+}
+
+/// The unquoted suffix itself must NOT be protected by the merge: its
+/// pattern characters stay live (here they simply find no match, so
+/// the merged word survives whole and dequoted).
+#[test]
+fn quoted_list_element_unquoted_suffix_still_globs() {
+    expect_in_fixture(
+        r#"set -- '*.mm'; pat='c*'; set -- "$@"$pat; printf 'argc=%s\n' "$#"; printf '<%s>\n' "$@""#,
+        "argc=1\n<*.mmc*>\n",
+    );
+}
+
+/// The array list form `"${arr[@]}"` shares the merge path and the
+/// same protection duty.
+#[test]
+fn quoted_array_elements_with_empty_suffix_stay_literal() {
+    expect_in_fixture(
+        r#"arr=('*.mm' 'c*'); e=; set -- "${arr[@]}"$e; printf 'argc=%s\n' "$#"; printf '<%s>\n' "$@""#,
+        "argc=2\n<*.mm>\n<c*>\n",
+    );
+}
+
+/// Bot-found panic (rubash#4452 review): an empty unquoted segment
+/// before a braced expansion whose default carries nested quotes made
+/// the raw braced-span scanner overshoot the word end, and the
+/// caller's slice panicked (range end 14 > len 13). GNU prints `a`.
+#[test]
+fn braced_default_after_empty_unquoted_segment_no_panic() {
+    expect(r#"e=; unset x; printf '%s\n' $e"${x:-"a"}""#, "a\n");
+}
+
+/// The scanner's slice over the braced body must see the body's real
+/// end: a metacharacter inside the quoted default is quoted data and
+/// keeps the whole word literal.
+#[test]
+fn braced_quoted_default_glob_char_stays_literal() {
+    expect_in_fixture(r#"e=; unset x; printf '%s\n' $e"${x:-*}""#, "*\n");
+}
+
+/// After a correctly scanned braced span, an unquoted glob suffix in
+/// the same word still expands against the quoted default's result.
+#[test]
+fn braced_quoted_default_then_glob_suffix() {
+    expect_in_fixture(r#"unset x; printf '<%s>\n' "${x:-"a"}"*.mm"#, "<a.mm>\n");
+}

@@ -6314,7 +6314,7 @@ fn raw_has_quoted_glob_chars(raw: &str) -> bool {
                     // text: scan the body bytes for metacharacters
                     // without letting quote bytes inside it desync
                     // the span.
-                    let end = skip_raw_braced_parameter(&chars, index + 2);
+                    let end = skip_raw_braced_parameter(&chars, index + 2).min(chars.len());
                     if chars[index + 2..end]
                         .iter()
                         .any(|c| matches!(c, '*' | '?' | '['))
@@ -8248,9 +8248,24 @@ fn skip_raw_braced_parameter(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            // The skip_* helpers return one past the closing quote;
+            // that position is the next UNEXAMINED character (often
+            // the closing `}` itself), so these arms must not fall
+            // through to the trailing `index += 1` — doing so jumped
+            // over the brace, desynced the span, and let the returned
+            // endpoint overshoot the word end (rubash#4452).
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(&chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'{') => {
                 depth += 1;
                 index += 2;
