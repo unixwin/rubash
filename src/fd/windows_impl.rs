@@ -53,7 +53,10 @@ pub const HANDLE_FLAG_INHERIT: DWORD = 0x0000_0001;
 const DUPLICATE_SAME_ACCESS: DWORD = 0x0000_0002;
 
 const FILE_FLAG_BACKUP_SEMANTICS: DWORD = 0x0200_0000;
+const FILE_FLAG_DELETE_ON_CLOSE: DWORD = 0x0400_0000;
 const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x0000_0010;
+const INVALID_SET_FILE_POINTER: DWORD = u32::MAX;
+const INLINE_PIPE_SNAPSHOT_LIMIT: usize = 4096;
 
 // rubash#4206: the Win32 structures in this module are the `windows-sys`
 // bindings, not local copies. Hand-written twins are exactly what made one
@@ -537,34 +540,9 @@ impl FdTable {
     /// end -- the procfs static-snapshot behavior -- and the HANDLE remains a
     /// real byte-stream handle for inheritable-child redirection.
     pub fn install_read_bytes(&mut self, slot: usize, content: &[u8]) -> Result<(), String> {
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: 1,
-        };
-        let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-        if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
-            return Err("install_read_bytes: CreatePipe failed".into());
-        }
-        if !content.is_empty() {
-            let mut written: DWORD = 0;
-            let ok = unsafe {
-                sys_write_file(
-                    w,
-                    content.as_ptr().cast(),
-                    content.len() as DWORD,
-                    &mut written,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 || written as usize != content.len() {
-                unsafe { close_handle_raw(r) };
-                unsafe { close_handle_raw(w) };
-                return Err("install_read_bytes: WriteFile failed".into());
-            }
-        }
-        unsafe { close_handle_raw(w) };
-        self.install(slot, r)
+        let handle = install_bytes_read_pipe(content)
+            .map_err(|err| format!("install_read_bytes: {err}"))?;
+        self.install(slot, handle)
     }
 
     /// `N>&M` / `N<&M`: duplicate the open file description into `slot`.
@@ -793,18 +771,88 @@ pub fn open_file_read(path: &std::path::Path) -> std::io::Result<HANDLE> {
     }
 }
 
-/// Create an anonymous pipe pre-filled with `content`, write end closed:
-/// reads return the bytes then EOF (procfs static-snapshot semantics).
+/// Materialize a synthetic read snapshot larger than the anonymous pipe
+/// buffer into an inheritable delete-on-close temporary file, rewound to
+/// offset 0. Avoids the Windows `CreatePipe(nSize=0)` 4 KiB write deadlock
+/// on large `/proc` snapshots such as `/proc/self/environ` (rubash#4472).
+fn install_bytes_read_temp_file(content: &[u8]) -> std::io::Result<HANDLE> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("rubash-proc-snapshot-{}-{seq}.tmp", std::process::id());
+    let path = std::env::temp_dir().join(filename);
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: 1,
+    };
+    let h = unsafe {
+        sys_create_file_w(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            (&sa as *const SECURITY_ATTRIBUTES).cast(),
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+            0,
+        )
+    };
+    if h == INVALID_HANDLE_VALUE || h == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut offset = 0usize;
+    while offset < content.len() {
+        let chunk = &content[offset..];
+        let to_write = chunk.len().min(DWORD::MAX as usize) as DWORD;
+        let mut written: DWORD = 0;
+        let ok = unsafe {
+            sys_write_file(
+                h,
+                chunk.as_ptr(),
+                to_write,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || written == 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe { close_handle_raw(h) };
+            return Err(err);
+        }
+        offset += written as usize;
+    }
+    let pos = unsafe { sys_set_file_pointer(h, 0, std::ptr::null_mut(), FILE_BEGIN) };
+    if pos == INVALID_SET_FILE_POINTER {
+        let err = std::io::Error::last_os_error();
+        unsafe { close_handle_raw(h) };
+        return Err(err);
+    }
+    Ok(h)
+}
+
+/// Create a readable snapshot handle pre-filled with `content` (procfs
+/// static-snapshot semantics). Small payloads ride an anonymous pipe with
+/// the write end closed; payloads exceeding the 4 KiB default pipe buffer
+/// spill to an inheritable delete-on-close temp file so opening large
+/// `/proc` files like `/proc/self/environ` never deadlocks on `WriteFile`
+/// (rubash#4472).
 fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
-    // Local extern (matches this file's declaration style; windows-sys types
-    // differ from the local HANDLE/SECURITY_ATTRIBUTES aliases).
+    if content.len() > INLINE_PIPE_SNAPSHOT_LIMIT {
+        return install_bytes_read_temp_file(content);
+    }
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
         lpSecurityDescriptor: std::ptr::null_mut(),
         bInheritHandle: 1,
     };
     let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
+    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, INLINE_PIPE_SNAPSHOT_LIMIT as DWORD) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
     let mut written: DWORD = 0;
@@ -812,7 +860,7 @@ fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
         || unsafe {
             sys_write_file(
                 w,
-                content.as_ptr().cast(),
+                content.as_ptr(),
                 content.len() as DWORD,
                 &mut written,
                 std::ptr::null_mut(),

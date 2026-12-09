@@ -20,3 +20,6 @@ mod issue4441_posparam_at_in_braced_op;
 
 #[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
 mod issue4447_negative_length_declare_slice;
+
+#[path = "issues_4400_4599/issue4472_proc_self_environ_redirect.rs"]
+mod issue4472_proc_self_environ_redirect;
