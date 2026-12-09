@@ -347,11 +347,33 @@ impl Executor {
                     // should_optimize_fork with subshell==0, whose
                     // redirects==0 arm holds (evalstring.c:106-117).
                     executor.nofork_spawn_face_allows_redirects.set(false);
+                    executor.nofork_spawn_body_walk_pending.set(true);
                     let timed_free = executor.timed_dispatch_depth.get() == 0;
                     executor
                         .nofork_spawn_body_candidate_pending
                         .set(timed_free && Self::nofork_spawn_body_tail_ok(body, false));
+                    // rubash#4446: if the walk marked this node (sole
+                    // body command or connection tail), GNU ran it in
+                    // the parent frame's image — record this layer as
+                    // transparent so a fork-suppressed spawn below it
+                    // names the nearest real ancestor as its parent.
+                    let transparent_layer = executor.nofork_spawn_tail_chain.get();
+                    executor.nofork_spawn_tail_chain.set(false);
+                    if transparent_layer {
+                        executor
+                            .shell_state
+                            .nofork_transparent_depths
+                            .borrow_mut()
+                            .push(executor.shell_state.subshell_depth.get() as u32);
+                    }
                     let body_result = executor.execute_ast_inner(body);
+                    if transparent_layer {
+                        executor
+                            .shell_state
+                            .nofork_transparent_depths
+                            .borrow_mut()
+                            .pop();
+                    }
                     // GNU execute_cmd.c execute_in_subshell: expr.c
                     // evalerror's jump_to_top_level(DISCARD) reaches only the
                     // forked subshell's own top level — the abort dies with

@@ -3404,6 +3404,7 @@ impl Executor {
         // subshell==0 to should_optimize_fork); the trap gate is
         // re-checked at the spawn seam against this child's reset table.
         self.nofork_spawn_face_allows_redirects.set(false);
+        self.nofork_spawn_body_walk_pending.set(true);
         self.nofork_spawn_body_candidate_pending.set(
             crate::executor::Executor::nofork_spawn_body_tail_ok(&commands.commands, false),
         );

@@ -227,6 +227,9 @@ impl Executor {
         let saved_nofork_spawn_candidate = self
             .nofork_spawn_body_candidate
             .replace(self.nofork_spawn_body_candidate_pending.take());
+        let saved_nofork_spawn_walk = self
+            .nofork_spawn_body_walk
+            .replace(self.nofork_spawn_body_walk_pending.take());
         if self.exec_replace_stamp_hold.replace(0) == 0
             && !(self.exec_replace_final_frame.get() && self.evalerror_exec_depth.get() == 1)
         {
@@ -246,6 +249,7 @@ impl Executor {
             .set(saved_nofork_spawn_stamp);
         self.nofork_spawn_body_candidate
             .set(saved_nofork_spawn_candidate);
+        self.nofork_spawn_body_walk.set(saved_nofork_spawn_walk);
         self.err_trap_armed_sample.set(saved_err_trap_sample);
         self.evalerror_exec_depth
             .set(self.evalerror_exec_depth.get().saturating_sub(1));
@@ -1015,6 +1019,20 @@ impl Executor {
                 } else {
                     self.nofork_spawn_dispatch_stamp.set(0);
                 }
+            }
+            // rubash#4446: in a body walk (paren/comsub/procsub), a
+            // subshell node that is the body's SOLE command carries
+            // GNU's whole-body fork-suppression mark
+            // (optimize_subshell_command), so the layer it creates is
+            // transparent for spawn parentage; the paren dispatch
+            // consumes this one-shot. (Outside the candidate block:
+            // the candidate flag is false precisely when the tail is
+            // a subshell rather than a simple command.)
+            if self.nofork_spawn_body_walk.get()
+                && commands.len() == 1
+                && command.subshell_command.is_some()
+            {
+                self.nofork_spawn_tail_chain.set(true);
             }
             // rubash#3932: the wrapper respawn child replays the face its
             // payload transported (see the spawn site's

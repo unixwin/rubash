@@ -1877,6 +1877,20 @@ pub struct Executor {
     /// rubash#3932: the consumed candidate flag for the walk in flight
     /// (see nofork_spawn_body_candidate_pending).
     pub(crate) nofork_spawn_body_candidate: Cell<bool>,
+    /// rubash#4446: one-shot pass from a body walk to the paren
+    /// dispatch it is about to perform: the walk's tail node is a
+    /// subshell carrying GNU's fork-suppression mark (sole body
+    /// command or connection tail), so the layer it creates is
+    /// transparent for spawn parentage (see ShellState::
+    /// nofork_transparent_depths).
+    pub(crate) nofork_spawn_tail_chain: Cell<bool>,
+    /// rubash#4446: pending/walk pair mirroring the candidate flag's
+    /// discipline, but set for EVERY paren/comsub/procsub body walk —
+    /// the candidate flag is false when the body's tail is itself a
+    /// subshell, which is exactly the walk that must mark the chain.
+    pub(crate) nofork_spawn_body_walk_pending: Cell<bool>,
+    /// rubash#4446: the consumed walk flag (see the pending flag).
+    pub(crate) nofork_spawn_body_walk: Cell<bool>,
     /// rubash#3932: whether the armed face admits command redirects —
     /// false for the paren/comsub faces (should_optimize_fork's
     /// redirects==0 arm, evalstring.c:106-117 with subshell==0) and true
