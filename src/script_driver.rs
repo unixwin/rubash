@@ -1554,7 +1554,9 @@ pub(crate) fn read_next_source_group(
                     let spec_scanner = parked_scanner.clone();
                     let spec_delta = spec_scanner.finish();
                     let shadow = match park_shadow.as_mut() {
-                        Some(sh) if sh.matches(&expanded_pending, expanded_fed_len, &spec_delta) => {
+                        Some(sh)
+                            if sh.matches(&expanded_pending, expanded_fed_len, &spec_delta) =>
+                        {
                             sh
                         }
                         _ => park_shadow.insert(ParkShadow::snapshot(
@@ -1698,22 +1700,20 @@ pub(crate) fn read_next_source_group(
         known_incomplete: !broke_complete,
         entry_extended_glob,
     };
-    let feeder_tokens = if broke_complete
-        && !scan.extglob_toggled()
-        && (!aliases_live || alias_machines_break)
-    {
-        if aliases_live {
-            // The machines' break certifies the committed
-            // expansion: unparked committed output IS the batch
-            // expansion of `pending` (AliasStreamScanner's
-            // contract), so hand it back for the caller's
-            // byte-compare (GroupGatherInfo::certified_expanded).
-            info.certified_expanded = Some(expanded_pending);
-        }
-        Some(scan.finish())
-    } else {
-        None
-    };
+    let feeder_tokens =
+        if broke_complete && !scan.extglob_toggled() && (!aliases_live || alias_machines_break) {
+            if aliases_live {
+                // The machines' break certifies the committed
+                // expansion: unparked committed output IS the batch
+                // expansion of `pending` (AliasStreamScanner's
+                // contract), so hand it back for the caller's
+                // byte-compare (GroupGatherInfo::certified_expanded).
+                info.certified_expanded = Some(expanded_pending);
+            }
+            Some(scan.finish())
+        } else {
+            None
+        };
     Some((pending, start_line, group, feeder_tokens, info))
 }
 
