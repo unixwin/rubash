@@ -10,7 +10,7 @@ use rubash::parser::{
 
 #[path = "parser_coproc_tests.rs"]
 mod coproc_tests;
-#[path = "parser_redirection_tests.rs"]
+#[path = "compat_redir_pipeline/parser_redirection_tests.rs"]
 mod redirection_tests;
 
 /// wt33 (#373): the parse-time extglob gate is a process-global static
@@ -19,8 +19,8 @@ mod redirection_tests;
 /// process, so every extglob-sensitive tokenize must be serialized through
 /// one lock — otherwise parallel test threads observe a leaked gate and the
 /// extglob-off error assertions flake. The lock lives in
-/// parser_redirection_tests.rs (dual-compiled: standalone binary and module
-/// of this binary) so both compilation units share it.
+/// compat_redir_pipeline/parser_redirection_tests.rs (shared module between
+/// compat_redir_pipeline and this binary) so both compilation units share it.
 use redirection_tests::EXTGLOB_PARSE_GATE;
 
 #[test]
