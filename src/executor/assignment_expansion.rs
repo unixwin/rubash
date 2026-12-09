@@ -14,7 +14,48 @@ use crate::lexer::dolbrace::{scan_braced_parameter_body, BraceContext, DolbraceS
 pub(in crate::executor) const DATA_DOUBLE_QUOTE: &'static str =
     crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
 /// Whitelist bytes needing no expansion on an assignment RHS (#609).
-const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
+pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
+
+pub(in crate::executor) enum FastPlainRhs<'a> {
+    Literal(&'a str),
+    Var(&'a str),
+}
+
+/// Classify a plain scalar assignment RHS (`name=literal`, `name=$var`,
+/// `name=${var}`, or `name="$var"`) without reading or allocating.
+pub(in crate::executor) fn classify_fast_plain_scalar_rhs<'a>(
+    value: &'a str,
+    raw: Option<&'a str>,
+) -> Option<FastPlainRhs<'a>> {
+    let raw = raw?;
+    if value == raw {
+        if let Some(inner) = raw.strip_prefix("${").and_then(|r| r.strip_suffix('}')) {
+            if is_shell_name(inner) && !matches!(inner, "RANDOM" | "SRANDOM") {
+                return Some(FastPlainRhs::Var(inner));
+            }
+        }
+        if raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || FAST_RHS_LITERAL.contains(&b))
+        {
+            return Some(FastPlainRhs::Literal(raw));
+        }
+        let name = raw.strip_prefix('$')?;
+        if is_shell_name(name) && !matches!(name, "RANDOM" | "SRANDOM") {
+            return Some(FastPlainRhs::Var(name));
+        }
+        return None;
+    }
+    let src = raw.strip_prefix("\"$")?.strip_suffix('"')?;
+    let tail = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;
+    let inner = tail
+        .strip_prefix('$')?
+        .strip_suffix(markers::PARAM_NAME_END_MARKER_STR)?;
+    if inner != src || !is_shell_name(src) || matches!(src, "RANDOM" | "SRANDOM") {
+        return None;
+    }
+    Some(FastPlainRhs::Var(src))
+}
 #[derive(Debug, Eq, PartialEq)]
 pub(in crate::executor) struct AssignmentExpansionResult {
     pub(in crate::executor) value: String,
