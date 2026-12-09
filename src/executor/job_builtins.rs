@@ -63,8 +63,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let status = {
-            let row = super::builtin_table::builtin_table_row("times")
-                .expect("times row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("times") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::times::execute_with_io(
                 row,
@@ -136,8 +137,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let action = {
-            let row =
-                super::builtin_table::builtin_table_row("jobs").expect("jobs row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("jobs") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::jobs::execute_with_io(
                 row,
@@ -443,8 +445,9 @@ impl Executor {
         // rubash#1156) and `--help` are reported HERE, before `-p`
         // validation and before the pending-trap check, which is
         // the GNU order. The last `-p` wins (rubash#2933).
-        let row =
-            super::builtin_table::builtin_table_row("wait").expect("wait row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row("wait") else {
+            return Ok(2);
+        };
         let words: &[String] = &cmd.words[1..];
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -3549,8 +3552,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let action = {
-            let row = super::builtin_table::builtin_table_row("disown")
-                .expect("disown row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("disown") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::disown::execute_with_io(
                 row,
@@ -4007,8 +4011,9 @@ impl Executor {
                 crate::builtins::fg_bg::JobControlBuiltin::Fg => "fg",
                 crate::builtins::fg_bg::JobControlBuiltin::Bg => "bg",
             };
-            let row = super::builtin_table::builtin_table_row(row_name)
-                .expect("fg/bg row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row(row_name) else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::fg_bg::execute_with_io(
                 row,
@@ -4503,8 +4508,9 @@ impl Executor {
         let login_shell = self.invocation_login() && !self.shell_state.subshell_login_cleared.get();
         let mut stdout = Vec::new();
         let (status, too_many_arguments) = {
-            let row = super::builtin_table::builtin_table_row("suspend")
-                .expect("suspend row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("suspend") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::suspend::execute_with_io(
                 row,
@@ -5714,11 +5720,15 @@ impl Executor {
                             // path).
                             framed_fd_table = Some(self.fd_table.saved_table());
                             if let Err(error) = self.bind_conditional_stdio_redirects(cmd) {
-                                self.fd_table = framed_fd_table.take().unwrap();
+                                if let Some(saved) = framed_fd_table.take() {
+                                    self.fd_table = saved;
+                                }
                                 return Err(error);
                             }
                             if let Err(error) = self.write_default_stderr(&stderr) {
-                                self.fd_table = framed_fd_table.take().unwrap();
+                                if let Some(saved) = framed_fd_table.take() {
+                                    self.fd_table = saved;
+                                }
                                 return Err(error);
                             }
                             stderr.clear();
@@ -6527,21 +6537,27 @@ impl CompgenWordlistScanner<'_> {
                 }
                 '$' if self.peek_next() == Some('"') => {
                     quoted = true;
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(&mut piece);
                     self.dquote_span(&mut piece);
                 }
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(&mut piece),
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(&mut piece),
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(&mut piece),
             }
         }
         (piece, quoted)
     }
 
+    fn push_bump(&mut self, piece: &mut String) {
+        if let Some(ch) = self.bump() {
+            piece.push(ch);
+        }
+    }
+
     fn squote_span(&mut self, piece: &mut String) {
         piece.push(self.bump().unwrap_or('\''));
         while let Some(c) = self.peek() {
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '\'' {
                 break;
             }
@@ -6553,13 +6569,13 @@ impl CompgenWordlistScanner<'_> {
         piece.push(self.bump().unwrap_or('\''));
         while let Some(c) = self.peek() {
             if c == '\\' {
-                piece.push(self.bump().unwrap());
+                self.push_bump(piece);
                 if let Some(escaped) = self.bump() {
                     piece.push(escaped);
                 }
                 continue;
             }
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '\'' {
                 break;
             }
@@ -6571,21 +6587,21 @@ impl CompgenWordlistScanner<'_> {
         while let Some(c) = self.peek() {
             match c {
                 '"' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     break;
                 }
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     // Inside double quotes a backslash quotes only
                     // $, `, ", \ and newline (skip_double_quoted).
                     if matches!(self.peek(), Some('$' | '`' | '"' | '\\' | '\n')) {
-                        piece.push(self.bump().unwrap());
+                        self.push_bump(piece);
                     }
                 }
                 '`' => self.backquote_span(piece),
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(piece),
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(piece),
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }
@@ -6594,13 +6610,13 @@ impl CompgenWordlistScanner<'_> {
         piece.push(self.bump().unwrap_or('`'));
         while let Some(c) = self.peek() {
             if c == '\\' {
-                piece.push(self.bump().unwrap());
+                self.push_bump(piece);
                 if let Some(escaped) = self.bump() {
                     piece.push(escaped);
                 }
                 continue;
             }
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '`' {
                 break;
             }
@@ -6615,7 +6631,7 @@ impl CompgenWordlistScanner<'_> {
             let Some(c) = self.peek() else { break };
             match c {
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     if let Some(escaped) = self.bump() {
                         piece.push(escaped);
                     }
@@ -6625,20 +6641,20 @@ impl CompgenWordlistScanner<'_> {
                 '`' => self.backquote_span(piece),
                 '$' if self.peek_next() == Some('\'') => self.ansi_c_span(piece),
                 '$' if self.peek_next() == Some('(') => {
-                    piece.push(self.bump().unwrap());
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(piece),
                 '(' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 ')' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth -= 1;
                 }
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }
@@ -6651,7 +6667,7 @@ impl CompgenWordlistScanner<'_> {
             let Some(c) = self.peek() else { break };
             match c {
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     if let Some(escaped) = self.bump() {
                         piece.push(escaped);
                     }
@@ -6662,19 +6678,19 @@ impl CompgenWordlistScanner<'_> {
                 '$' if self.peek_next() == Some('\'') => self.ansi_c_span(piece),
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(piece),
                 '$' if self.peek_next() == Some('{') => {
-                    piece.push(self.bump().unwrap());
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '{' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '}' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth -= 1;
                 }
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }
