@@ -1685,7 +1685,7 @@ impl Executor {
         source: &str,
     ) -> Result<PathBuf, ExecuteError> {
         let path = self.respawn_command_temp_path()?;
-        fs::write(&path, source.as_bytes())?;
+        Self::write_respawn_transport_file(&path, source.as_bytes())?;
         Ok(path)
     }
 }

@@ -2426,7 +2426,7 @@ impl Executor {
                     return Ok(true);
                 }
                 let mut file = open_redirect_append(
-                    &self.session_path(self.redirect_target_filesystem_path(&target)),
+                    &self.session_path(self.redirect_target_filesystem_path_for_write(&target)),
                 )?;
                 file.write_all(&output)?;
                 self.exit_code = 0;

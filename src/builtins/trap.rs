@@ -1005,6 +1005,35 @@ pub(crate) fn reset_traps_for_background_wrapper(env_vars: &mut VarTable) {
     store_reset_traps(env_vars, reset);
 }
 
+/// Record inherited caught signal traps as reset for the duration of
+/// an in-place pipeline element (rubash#4445). The element runs on the
+/// shared executor (`emulated_child_depth`), which never passed through
+/// a subshell boundary, so without this bookkeeping the parent's live
+/// actions are indistinguishable from ones the element installed
+/// itself — disposition predicates such as
+/// `fork_child_broken_pipe_dies` read `get_trap_action`, where GNU's
+/// forked element starts from reset handlers (execute_cmd.c:1670 ->
+/// trap.c:1480): inherited caught signals read as unset, while a
+/// `set_trap` inside the element removes the reset marker and is
+/// unambiguously local. Pseudo traps (DEBUG/RETURN/ERR/EXIT) are not
+/// signal dispositions and keep the element's existing inheritance
+/// rules, so they are not marked here. The caller snapshots the trap
+/// family and restores it at the element's exit; the listing entries
+/// themselves are untouched, matching reset_signal_handlers.
+pub(crate) fn mark_inherited_signal_traps_reset(env_vars: &mut VarTable) {
+    let mut reset = reset_trap_signals(env_vars);
+    for signal in trap_list(env_vars) {
+        if matches!(signal.as_str(), "DEBUG" | "RETURN" | "ERR" | "EXIT") {
+            continue;
+        }
+        let key = trap_key(&signal);
+        if env_vars.get(&key).is_some_and(|action| !action.is_empty()) {
+            reset.insert(signal);
+        }
+    }
+    store_reset_traps(env_vars, reset);
+}
+
 fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
     let mut reset = reset_trap_signals(env_vars);
     for signal in trap_list(env_vars) {

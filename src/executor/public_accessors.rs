@@ -1697,6 +1697,17 @@ impl Executor {
         );
     }
 
+    /// Configure the native directory holding the read-only machine
+    /// layer of a dual-layer install. Its `etc` files back per-file
+    /// fallback reads when the shell root has no counterpart
+    /// (niubash#1144); resolution never writes through this layer.
+    pub fn set_machine_shell_root(&mut self, root: impl AsRef<std::path::Path>) {
+        self.shell_state.env_vars.insert(
+            "__RUBASH_MACHINE_SHELL_ROOT".to_string(),
+            root.as_ref().to_string_lossy().into_owned(),
+        );
+    }
+
     /// Configure the native WinuxCmd dispatcher used for shell commands that
     /// are not backed by a file in the configured installation root.
     pub fn set_winuxcmd_path(&mut self, path: impl AsRef<std::path::Path>) {

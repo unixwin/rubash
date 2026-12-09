@@ -2090,6 +2090,7 @@ pub struct SessionBuilder {
     shape_declared: bool,
     inherit_process_stdin: bool,
     shell_root: Option<PathBuf>,
+    machine_shell_root: Option<PathBuf>,
     winuxcmd_path: Option<PathBuf>,
     compatible_shell_path: Option<PathBuf>,
     disabled_builtins: Vec<String>,
@@ -2255,6 +2256,15 @@ impl SessionBuilder {
         self
     }
 
+    /// Session configuration, builder-time: the read-only machine
+    /// layer of a dual-layer install. Its `etc` files back per-file
+    /// fallback reads when the (user) shell root lacks them
+    /// (niubash#1144); the layer is never written.
+    pub fn machine_shell_root(mut self, root: impl Into<PathBuf>) -> SessionBuilder {
+        self.machine_shell_root = Some(root.into());
+        self
+    }
+
     /// Session configuration: the WinuxCmd bundle path.
     pub fn winuxcmd_path(mut self, path: impl Into<PathBuf>) -> SessionBuilder {
         self.winuxcmd_path = Some(path.into());
@@ -2310,6 +2320,9 @@ impl SessionBuilder {
         }
         if let Some(root) = &self.shell_root {
             executor.set_shell_root(root);
+        }
+        if let Some(root) = &self.machine_shell_root {
+            executor.set_machine_shell_root(root);
         }
         if let Some(path) = &self.winuxcmd_path {
             executor.set_winuxcmd_path(path);
