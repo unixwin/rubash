@@ -1,5 +1,8 @@
 //! Kernel signal-disposition capture, reconciliation, and fatal-signal routing.
 
+#[cfg(unix)]
+use std::hash::BuildHasher;
+
 /// Signal numbers (1..=64) whose disposition was SIG_IGN when this
 /// process started — GNU trap.c's original_signals snapshot, feeding
 /// the trap table's hard-ignore seed (trap.rs seed_startup_traps,
@@ -94,7 +97,6 @@ pub(in crate::signals) mod kernel_signals {
     use signal_hook::iterator::SignalsInfo;
     use signal_hook::low_level::siginfo::Cause;
     use std::io;
-use std::hash::BuildHasher;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Mutex, OnceLock};
 
@@ -1490,7 +1492,10 @@ fn trap_key_is_entry_ignored(key: &str) -> bool {
 /// (kernel_signals::at_baseline_state): a baseline-looking table whose
 /// kernel state has not converged still takes the slow path.
 #[cfg(unix)]
-fn trap_entry_is_armed<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>, key: &str) -> bool {
+fn trap_entry_is_armed<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+    key: &str,
+) -> bool {
     match env_vars.get(key) {
         None => false,
         Some(action) if !action.is_empty() => true,
@@ -1505,7 +1510,9 @@ fn trap_entry_is_armed<S: BuildHasher>(env_vars: &std::collections::HashMap<Stri
 /// the `trap` builtin's mutation paths and the command-boundary poll so the
 /// kernel state can never lag the trap table by more than one command.
 #[cfg(unix)]
-pub fn reconcile_kernel_trap_dispositions<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) {
+pub fn reconcile_kernel_trap_dispositions<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) {
     use kernel_signals::Disposition;
     // Steady-state fast path (rubash#437). The overwhelming majority of
     // boundary polls run with no managed signal trapped at all, so every
