@@ -11044,8 +11044,7 @@ mod completion_wiring_tests {
     /// inserts the common prefix.
     #[test]
     fn tab_inserts_common_prefix_without_display() {
-        let mut executor =
-            executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f");
+        let mut executor = executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f");
         let mut st = state("f a");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f ap");
@@ -11066,9 +11065,8 @@ mod completion_wiring_tests {
     /// line at this width) without touching the buffer.
     #[test]
     fn second_tab_stages_match_list() {
-        let mut executor = executor_with(
-            "_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10",
-        );
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10");
         let mut st = state("f a");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f ap");
@@ -11084,19 +11082,16 @@ mod completion_wiring_tests {
     /// filename intent; the metacharacters take backslashes.
     #[test]
     fn tab_quotes_metachar_filename_without_compspec() {
-        let dir = std::env::temp_dir().join(format!(
-            "rubash2905-cwe78-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("rubash2905-cwe78-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x;id;#"), "FILECONTENT").unwrap();
         let mut executor = executor_with("");
-        run_source(
-            &mut executor,
-            &format!("cd {}", dir.display()),
-            false,
-        );
+        // The `cd` operand is a shell word: a native Windows
+        // path's backslashes would be eaten as escapes, so hand
+        // `cd` the forward-slash form (accepted on every OS).
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {}", cd_arg), false);
         let mut st = state("cat x");
         apply_edit_char(&mut executor, &mut st, '\t');
         let _ = std::fs::remove_dir_all(&dir);
@@ -11107,9 +11102,8 @@ mod completion_wiring_tests {
     /// with -o filenames -o noquote the insertion stays raw.
     #[test]
     fn noquote_keeps_filename_insertion_raw() {
-        let mut executor = executor_with(
-            "_f() { COMPREPLY=('a;b'); }; complete -F _f -o filenames -o noquote f",
-        );
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a;b'); }; complete -F _f -o filenames -o noquote f");
         let mut st = state("f a");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f a;b ");
@@ -11121,20 +11115,16 @@ mod completion_wiring_tests {
     /// `thedir` does not exist).
     #[test]
     fn directory_stat_uses_session_cwd() {
-        let dir = std::env::temp_dir().join(format!(
-            "rubash2905-cwd-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("rubash2905-cwd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("thedir")).unwrap();
-        let mut executor = executor_with(
-            "_f() { COMPREPLY=(thedir); }; complete -F _f -o filenames f",
-        );
-        run_source(
-            &mut executor,
-            &format!("cd {}", dir.display()),
-            false,
-        );
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(thedir); }; complete -F _f -o filenames f");
+        // The `cd` operand is a shell word: a native Windows
+        // path's backslashes would be eaten as escapes, so hand
+        // `cd` the forward-slash form (accepted on every OS).
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {}", cd_arg), false);
         let mut st = state("f t");
         apply_edit_char(&mut executor, &mut st, '\t');
         let _ = std::fs::remove_dir_all(&dir);

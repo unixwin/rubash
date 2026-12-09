@@ -28,10 +28,7 @@ fn issue2905_compgen_wordlist_word_not_unescaped() {
     // argv word is a\\b (a, backslash, backslash, b): dequote
     // leaves a\b, which no wordlist candidate starts with, so
     // GNU prints nothing and returns 1.
-    let (stdout, code) = rubash(
-        "compgen -W 'abc ax' -- 'a\\\\b'; echo rc=$?",
-        None,
-    );
+    let (stdout, code) = rubash("compgen -W 'abc ax' -- 'a\\\\b'; echo rc=$?", None);
     assert_eq!(stdout, "rc=1\n");
     assert_eq!(code, Some(0));
 }
@@ -41,17 +38,11 @@ fn issue2905_compgen_file_word_still_unescaped() {
     // The -f path keeps the #2905 fix: the backslash-quoted
     // space in the word reaches the directory named `a b`, and
     // its child completes with the full display path.
-    let dir = std::env::temp_dir().join(format!(
-        "rubash2905-compgen-f-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rubash2905-compgen-f-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("a b")).unwrap();
     std::fs::write(dir.join("a b").join("i"), "x").unwrap();
-    let (stdout, code) = rubash(
-        "compgen -f -- 'a\\ b/'; echo rc=$?",
-        Some(&dir),
-    );
+    let (stdout, code) = rubash("compgen -f -- 'a\\ b/'; echo rc=$?", Some(&dir));
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(stdout, "a b/i\nrc=0\n");
     assert_eq!(code, Some(0));

@@ -54,10 +54,7 @@ fn issue_2905_escaped_space_stays_in_word() {
 fn issue_2905_escaped_space_word_with_tail() {
     // Words after the cursor are present (rubash#2726) and the
     // escaped word is still one word.
-    assert_eq!(
-        probe_words("f a\\ b/ rest", 7),
-        "f a\\ b/ rest|1|a\\ b/"
-    );
+    assert_eq!(probe_words("f a\\ b/ rest", 7), "f a\\ b/ rest|1|a\\ b/");
 }
 
 #[test]
@@ -80,5 +77,8 @@ fn issue_2905_wordbreak_split_unchanged() {
         r#"_p() { COMPREPLY=("${COMP_WORDS[*]}|${COMP_CWORD}"); }
            complete -F _p foo"#,
     );
-    assert_eq!(executor.complete_line("foo a=b", 7).join("\n"), "foo a = b|3");
+    assert_eq!(
+        executor.complete_line("foo a=b", 7).join("\n"),
+        "foo a = b|3"
+    );
 }
