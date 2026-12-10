@@ -999,10 +999,9 @@ fn fold_and_or_list_commands(commands: Vec<CommandNode>) -> Vec<CommandNode> {
                 // Route through the same __RUBASH_PARSE_ERROR_EOF__
                 // marker the dangling-pipeline fold below uses, so the
                 // report sites render the EOF form (deep-audit B6-F1).
-                let mut command = list_commands
-                    .into_iter()
-                    .last()
-                    .expect("and-or list has a command");
+                let Some(mut command) = list_commands.into_iter().last() else {
+                    continue;
+                };
                 // rubash#3028: same end-line anchor as the dangling
                 // pipeline fold — the carrier's line must be the last
                 // command's parse-end line (its connector token's
@@ -1019,12 +1018,9 @@ fn fold_and_or_list_commands(commands: Vec<CommandNode>) -> Vec<CommandNode> {
             continue;
         }
 
-        let first = list_commands
-            .first()
-            .expect("and-or list has a first command");
-        let last = list_commands
-            .last()
-            .expect("and-or list has a last command");
+        let (Some(first), Some(last)) = (list_commands.first(), list_commands.last()) else {
+            continue;
+        };
         let mut list = CommandNode::new();
         list.line = first.line;
         list.logical_line = first.logical_line;
@@ -1099,10 +1095,9 @@ fn fold_pipeline_commands(commands: Vec<CommandNode>) -> Vec<CommandNode> {
                 let last_line = stages
                     .last()
                     .and_then(|stage| stage.end_line.or(stage.line));
-                let mut command = stages
-                    .into_iter()
-                    .next()
-                    .expect("pipeline has a first stage");
+                let Some(mut command) = stages.into_iter().next() else {
+                    continue;
+                };
                 if let Some(line) = last_line {
                     command.line = Some(line);
                 }
@@ -1117,8 +1112,9 @@ fn fold_pipeline_commands(commands: Vec<CommandNode>) -> Vec<CommandNode> {
 
         demote_pipeline_middle_time_heads(&mut stages);
 
-        let first = stages.first().expect("pipeline has a first stage");
-        let last = stages.last().expect("pipeline has a last stage");
+        let (Some(first), Some(last)) = (stages.first(), stages.last()) else {
+            continue;
+        };
         let mut pipeline = CommandNode::new();
         pipeline.line = first.line;
         pipeline.logical_line = first.logical_line;
@@ -2751,11 +2747,9 @@ fn push_unclosed_paren_error(state: &mut ParseState, tokens: &[Token], start: us
         let mut scan = start + 1;
         while scan < tokens.len() {
             if dangling_at == Some(scan) {
-                state.ast.commands.push(
-                    dangling_node
-                        .take()
-                        .expect("dangling node travels with its index"),
-                );
+                if let Some(node) = dangling_node.take() {
+                    state.ast.commands.push(node);
+                }
                 return tokens.len();
             }
             let token = &tokens[scan];
