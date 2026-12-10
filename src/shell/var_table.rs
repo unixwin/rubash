@@ -159,14 +159,13 @@ static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 /// choke-point methods below (`insert`/`remove`/`get_mut`/`entry`/`retain`),
 /// which call `note_mirror_write` so a write to a tracked name marks its
 /// typed cell stale. Attribute operations MUST use the methods below.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct VarTable {
     values: FxHashMap<String, String>,
     attrs: FxHashMap<String, VarAttrs>,
     /// Identity of this logical table (rubash#3232). Assigned at
-    /// construction; a `Clone` (the fork boundary) keeps the id because
-    /// the clone starts as the same logical table — divergence happens
-    /// only through choked writes, which bump the generations below.
+    /// construction — and re-assigned by `Clone` (see the manual impl
+    /// below): every table object owns a unique id for its whole life.
     /// The kernel-trap reconcile gate keys on `(instance_id,
     /// trap_generation, kernel verdict epoch)`: equality proves the
     /// trap-relevant inputs are unchanged since the last reconcile, so
@@ -246,6 +245,36 @@ impl Default for VarTable {
             stale: FxHashSet::default(),
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
+        }
+    }
+}
+
+impl Clone for VarTable {
+    fn clone(&self) -> Self {
+        // rubash#4463 (A): a clone must NOT keep the source's
+        // `instance_id`. The clone starts with identical content, but
+        // from here on the two tables mutate independently, and
+        // `trap_generation` is a per-table write counter: two clones
+        // that each take one trap-family write land on the SAME
+        // generation. If they also shared the id, their gate keys
+        // `(instance_id, trap_generation, epoch)` would alias, and the
+        // second clone's reconcile would be skipped against the first
+        // clone's record — its trap changes never reaching the kernel.
+        // A fresh id makes aliasing impossible; the clone's first poll
+        // pays one full reconcile, and its unchanged polls after that
+        // hit the gate exactly like the source's do.
+        VarTable {
+            values: self.values.clone(),
+            attrs: self.attrs.clone(),
+            instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            trap_generation: self.trap_generation,
+            setopt_generation: self.setopt_generation,
+            setopt_cache: self.setopt_cache.clone(),
+            array_cells_dirty: self.array_cells_dirty,
+            tracked: self.tracked.clone(),
+            stale: self.stale.clone(),
+            mirror_epoch: self.mirror_epoch.clone(),
+            synced_epoch: self.synced_epoch.clone(),
         }
     }
 }
@@ -1029,10 +1058,34 @@ mod tests {
     }
 
     #[test]
-    fn instance_ids_are_unique_and_clone_stable() {
+    fn instance_ids_are_unique_and_clone_fresh() {
         let a = table();
         let b = table();
         assert_ne!(a.instance_id(), b.instance_id());
-        assert_eq!(a.clone().instance_id(), a.instance_id());
+        // rubash#4463 (A): a clone gets a FRESH id — it mutates
+        // independently of the source, so sharing the id would let
+        // the two tables alias in the trap-reconcile gate.
+        assert_ne!(a.clone().instance_id(), a.instance_id());
+    }
+
+    #[test]
+    fn cloned_tables_gate_keys_diverge_after_equal_write_counts() {
+        // rubash#4463 (A): the bot's aliasing scenario at the table
+        // level. Clone one table twice; each clone takes ONE
+        // trap-family write, so both land on the same
+        // `trap_generation`. Their gate keys `(instance_id,
+        // trap_generation)` must still differ — with a shared
+        // instance_id they were identical, and the second clone's
+        // reconcile was skipped against the first clone's record.
+        let base = table();
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.insert("__RUBASH_TRAP_SIGUSR1".to_string(), String::new());
+        b.insert("__RUBASH_TRAP_SIGUSR1".to_string(), ":".to_string());
+        assert_eq!(a.trap_generation(), b.trap_generation());
+        assert_ne!(
+            (a.instance_id(), a.trap_generation()),
+            (b.instance_id(), b.trap_generation())
+        );
     }
 }
