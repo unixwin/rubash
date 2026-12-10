@@ -46,8 +46,7 @@ fn issue4513_patsub_quoted_braces_in_word_and_assignment() {
     );
     assert_eq!(code, Some(0), "stderr:\n{err}");
     assert_eq!(
-        out,
-        "A=[x]\nB=[aXb]\nC=[aXb]\nD=[x] len=1\n",
+        out, "A=[x]\nB=[aXb]\nC=[aXb]\nD=[x] len=1\n",
         "stderr:\n{err}"
     );
 }

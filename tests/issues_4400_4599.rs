@@ -47,6 +47,8 @@ mod issue4479_dev_fd_glob;
 mod issue4472_proc_self_environ_redirect;
 #[path = "issues_4400_4599/issue4474_bg_pipeline_bang_last_member.rs"]
 mod issue4474_bg_pipeline_bang_last_member;
+#[path = "issues_4400_4599/issue4476_patsub_quoted_braced_replacement.rs"]
+mod issue4476_patsub_quoted_braced_replacement;
 #[path = "issues_4400_4599/issue4480_compgen_drive_root.rs"]
 mod issue4480_compgen_drive_root;
 #[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
@@ -59,8 +61,6 @@ mod issue4483_nocase_nonascii_folding;
 mod issue4483_nocasematch_unicode_folding;
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
-#[path = "issues_4400_4599/issue4476_patsub_quoted_braced_replacement.rs"]
-mod issue4476_patsub_quoted_braced_replacement;
 #[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
 mod issue4513_patsub_quoted_brace_span;
 #[path = "issues_4400_4599/issue4515_input_procsub_virtual_stdin_regressions.rs"]
