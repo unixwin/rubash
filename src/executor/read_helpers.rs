@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::builtin_diag::Diag;
 use std::cell::RefCell;
+use std::hash::BuildHasher;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::executor) struct TimeCommandMetrics {
@@ -411,8 +412,8 @@ pub(in crate::executor) fn time_command_started() -> TimeCommandStart {
     }
 }
 
-pub(in crate::executor) fn print_time(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn print_time<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     posix_format: bool,
     started: TimeCommandStart,
 ) {
@@ -425,8 +426,8 @@ pub(in crate::executor) fn print_time(
 /// The composed `time` report (no trailing newline), or None when the active
 /// format produces nothing. An invalid TIMEFORMAT still reports its
 /// diagnostic on the raw stderr — the caller never sees it.
-pub(in crate::executor) fn format_time_report(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn format_time_report<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     posix_format: bool,
     metrics: TimeCommandMetrics,
 ) -> Option<String> {
