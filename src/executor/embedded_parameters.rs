@@ -999,7 +999,10 @@ impl Executor {
                                     element,
                                     protect_results || protect_data,
                                 );
-                                if quoted_at || (ifs_is_null && !no_split) {
+                                // rubash#4441: here-document text is
+                                // final — never mark element whitespace
+                                // (see the mut walker note).
+                                if (quoted_at || (ifs_is_null && !no_split)) && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -1088,7 +1091,9 @@ impl Executor {
                                 // is protected only under a set-null IFS on
                                 // the dollar_at path; dollar_star returns
                                 // the elements verbatim.
-                                if ifs_is_null && !no_split {
+                                // rubash#4441: here-document exemption
+                                // as in the `@` arm above.
+                                if ifs_is_null && !no_split && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -2135,6 +2140,21 @@ fn update_command_substitution_case_depth(
 ) {
     if single || double {
         word.clear();
+        return;
+    }
+
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        word.push('\u{1}');
         return;
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -1986,9 +1987,16 @@ impl Executor {
                 status,
             });
         }
+        // The host handler contract takes a std map; the composed
+        // environment is a (Fx-hashed, #3232) VarTable, so convert here.
+        let host_env: HashMap<String, String> = env_vars
+            .values_map()
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         self.host_external_command_handler
             .as_mut()
-            .and_then(|handler| (handler.0)(&cmd.words, &env_vars))
+            .and_then(|handler| (handler.0)(&cmd.words, &host_env))
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
@@ -7374,9 +7382,9 @@ fn apply_env_command_environment(
 }
 
 #[cfg(windows)]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     env_vars: &mut Vec<(String, String)>,
-    shell_env_vars: &HashMap<String, String>,
+    shell_env_vars: &HashMap<String, String, S>,
     ignore_environment: bool,
 ) {
     if ignore_environment {
@@ -7446,9 +7454,9 @@ fn materialize_required_windows_env(
 }
 
 #[cfg(not(windows))]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     _env_vars: &mut Vec<(String, String)>,
-    _shell_env_vars: &HashMap<String, String>,
+    _shell_env_vars: &HashMap<String, String, S>,
     _ignore_environment: bool,
 ) {
 }
@@ -7545,9 +7553,9 @@ pub(in crate::executor) fn is_enoexec_candidate(program: &std::path::Path) -> bo
 /// denied", 126). Returns None for
 /// slash-free names, which keep the "command not found" PATH wording
 /// (execute_cmd.c:5910 notfound_str).
-pub(crate) fn slash_command_execve_error_message(
+pub(crate) fn slash_command_execve_error_message<S: BuildHasher>(
     name: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<(&'static str, i32)> {
     // Mirror path.rs has_path_separator (general.c:843 absolute_program):
     // the backslash is a separator only on Windows/MSYS hosts; on unix

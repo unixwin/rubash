@@ -189,7 +189,7 @@ impl Executor {
         let output_target = self.redirect_output_path_target(target);
         let path = self.session_path(match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, &output_target),
-            None => crate::executor::path::shell_path_to_windows(
+            None => crate::executor::path::shell_path_to_windows_for_write(
                 &output_target,
                 &self.shell_state.env_vars,
             ),

@@ -301,6 +301,36 @@ fn dollar_command_substitution(
                 continue;
             }
         }
+        // rubash#4442: a `${...}` parameter expansion is likewise
+        // one word unit (parse_matched_pair): its interior
+        // operators (`+`, `-`, `:`, `/`, ...) must never reach the
+        // case word machine as word completions -- `$(case
+        // ${A+d}${B+F} in d) ...` completed a "word" at the `+`
+        // inside the first expansion, and that second completion
+        // zeroed the case stage before `in` arrived, so the
+        // pattern region never armed and the pattern's `)` was
+        // misread as the end of the substitution. The funsub
+        // spellings (`${ `, `${|`) are NOT parameter expansions;
+        // the match arm below owns them via skip_funsub_body.
+        if ch == '$'
+            && !single
+            && chars.get(index + 1) == Some(&'{')
+            && !matches!(chars.get(index + 2), Some(' ' | '\t' | '\n' | '|'))
+        {
+            let (end, _, closed) = crate::lexer::skip_braced_unit_scan(chars, index + 1);
+            if closed {
+                index = end;
+                if !double {
+                    word.push('\u{1}');
+                    if case_depth > 0 && case_pattern_region {
+                        case_pattern_content = true;
+                        case_in_completed_empty = false;
+                    }
+                }
+                token_boundary = false;
+                continue;
+            }
+        }
         // Heredoc bodies are opaque to command-substitution delimiter matching.
         if ch == '<' && !single && !double && chars.get(index + 1) == Some(&'<') {
             if let Some((next_index, header_close)) =
@@ -453,7 +483,10 @@ fn dollar_command_substitution(
         if case_close_candidate
             && ((region_before && !content_before)
                 || (word_before == "in" && stage_before == 2)
-                || (case_in_stage == 2 && !region_before && !word_before.is_empty())
+                || (case_in_stage == 2
+                    && !region_before
+                    && !word_before.is_empty()
+                    && case_body_paren_depth == 0)
                 || case_in_completed_empty)
         {
             let text = chars[start..=index].iter().collect();
@@ -806,6 +839,24 @@ fn update_command_substitution_case_depth(
         return;
     }
 
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
+        return;
+    }
+
     if ch == '_' || ch.is_ascii_alphanumeric() {
         if word.is_empty() {
             *current_word_boundary = *word_boundary;
@@ -897,7 +948,18 @@ fn update_command_substitution_reserved_word_depth(
             return true;
         }
         // Even a non-boundary word ends the empty-case window.
-        if !completing_after_case {
+        // rubash#4440: stage 2 is exempt. A case SUBJECT is one word
+        // token, but the scanner meets it as several fragments
+        // whenever it carries an operator expansion or adjacent
+        // expansions (`${a+b}`, `${a}${b}`, `x${a-b}`): the first
+        // fragment's flush rides completing_after_case into stage
+        // 2, and the remaining fragments flush here, glued
+        // (word_boundary false), as continuations of the SAME
+        // token. Resetting the stage on them loses the preamble, so
+        // `in` never arms the pattern region and the first pattern
+        // `)` closes the substitution early, stranding the
+        // clause's `;;` outside it.
+        if !completing_after_case && *case_in_stage != 2 {
             *case_in_stage = 0;
         }
         return false;
@@ -1232,6 +1294,31 @@ mod case_reclassification_tests {
             "$(case $(case q in q) echo qq;; esac) in qq) echo n;; esac)",
             "$(if $(echo true); then echo ok; fi)",
             "$(for i in $(echo a b); do echo x; done)",
+        ] {
+            let inner = &w[2..w.len() - 1];
+            assert_eq!(extract(w).as_deref(), Some(inner), "input: {w}");
+        }
+    }
+
+    /// rubash#4440: a case subject built from an operator expansion
+    /// or adjacent expansions is ONE word token that completes in
+    /// several fragments (`${a+b}`, `${a}${b}`, `x${a-b}`). The
+    /// first fragment's completion rides completing_after_case into
+    /// stage 2 (awaiting `in`); the remaining fragments must not
+    /// reset the stage, or `in` never arms the pattern region, the
+    /// first pattern `)` truncates the body at the subject, and the
+    /// stranded clause `;;` fails the re-parse when an exported
+    /// function carrying this shape (modernish's `mktemp`) is
+    /// imported by a child shell.
+    #[test]
+    fn keeps_comsub_case_subject_with_expansion_fragments() {
+        for w in [
+            "$(case ${a+b} in d) echo hi;; esac)",
+            "$(case ${a-b} in d) echo hi;; esac)",
+            "$(case ${a:+b} in *) echo ok;; esac)",
+            "$(case ${a}${b} in d) echo hi;; esac)",
+            "$(case ${a+b}${c+d} in d) echo hi;; esac)",
+            "$(case x${a+b} in d) echo hi;; esac)",
         ] {
             let inner = &w[2..w.len() - 1];
             assert_eq!(extract(w).as_deref(), Some(inner), "input: {w}");

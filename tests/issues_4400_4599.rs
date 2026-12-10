@@ -9,5 +9,20 @@ mod issue4421_pattern_escaped_backtick;
 #[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
 mod issue4419_quoted_at_slice;
 
+#[path = "issues_4400_4599/issue4440_exported_function_comsub_case_subject.rs"]
+mod issue4440_exported_function_comsub_case_subject;
+
+#[path = "issues_4400_4599/issue4445_putioerr_write_error.rs"]
+mod issue4445_putioerr_write_error;
+
+#[path = "issues_4400_4599/issue4441_posparam_at_in_braced_op.rs"]
+mod issue4441_posparam_at_in_braced_op;
+
+#[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
+mod issue4447_negative_length_declare_slice;
+
+#[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
+mod issue4489_skip_raw_comsub_quote_fallthrough;
+
 #[path = "issues_4400_4599/issue4446_nonfork_subsh_ppid.rs"]
 mod issue4446_nonfork_subsh_ppid;

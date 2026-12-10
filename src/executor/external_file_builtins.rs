@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 use std::io::IsTerminal;
 
 use super::external_inner::CpRoot;
@@ -2425,7 +2426,7 @@ impl Executor {
                     return Ok(true);
                 }
                 let mut file = open_redirect_append(
-                    &self.session_path(self.redirect_target_filesystem_path(&target)),
+                    &self.session_path(self.redirect_target_filesystem_path_for_write(&target)),
                 )?;
                 file.write_all(&output)?;
                 self.exit_code = 0;
@@ -6488,7 +6489,7 @@ impl Executor {
 /// The shell's current umask for applet mode computations: the tracked
 /// `__RUBASH_UMASK` when the builtin set one, else the live process mask
 /// (the builtin keeps the two in sync on unix).
-fn current_umask(env_vars: &HashMap<String, String>) -> u32 {
+fn current_umask<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u32 {
     if let Some(mask) = env_vars
         .get("__RUBASH_UMASK")
         .and_then(|value| u32::from_str_radix(value, 8).ok())

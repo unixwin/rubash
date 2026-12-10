@@ -991,7 +991,13 @@ impl Executor {
                         return self
                             .endpoint_as_own_input_binding(fd, ambient_fd, endpoint, &target);
                     }
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path = self.session_path(
+                        if entry.kind == crate::parser::RedirectKind::ReadWrite {
+                            self.redirect_target_filesystem_path_for_write(&target)
+                        } else {
+                            self.redirect_target_filesystem_path(&target)
+                        },
+                    );
                     let opened = if entry.kind == crate::parser::RedirectKind::ReadWrite {
                         std::fs::OpenOptions::new()
                             .read(true)
@@ -1398,7 +1404,8 @@ impl Executor {
                 // walk).
                 self.open_net_redirect(&target)?
             } else if redirect.append {
-                let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                let path =
+                    self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                 // niubash#519: CON has no read+write handle; a child's fd 0
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
@@ -5132,9 +5139,9 @@ impl Executor {
             .map(|&index| entries[index].clone())
             .collect();
         let file = self.respawn_state_temp_path().ok().and_then(|path| {
-            fs::write(
+            Self::write_respawn_transport_file(
                 &path,
-                crate::invocation::encode_respawn_state_entries(&spilled),
+                &crate::invocation::encode_respawn_state_entries(&spilled),
             )
             .ok()
             .map(|()| path)
@@ -5153,6 +5160,48 @@ impl Executor {
             path.to_string_lossy().into_owned(),
         ));
         (kept, Some(path))
+    }
+
+    /// rubash#4442: write a respawn transport file (the `-c` command
+    /// script, the spilled state entries) with owner-only permissions
+    /// pinned at creation. A plain `fs::write` inherits 0666 & ~umask,
+    /// and a session running under a restrictive umask (the modernish
+    /// test harness runs `umask 777`) produced mode-000 files: the
+    /// respawned child could not read its own command file,
+    /// materialized an empty `-c` operand and exited 0 without ever
+    /// running the payload — background jobs silently did nothing.
+    /// These files carry the full command string and shell state, so
+    /// 0600 is the right mode on privacy grounds as well.
+    pub(in crate::executor) fn write_respawn_transport_file(
+        path: &std::path::Path,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                // CWE-377: request owner-only at creation so the
+                // file never exists, even briefly, with the ambient
+                // 0666 & ~umask mode a bare create would give it.
+                .mode(0o600)
+                .open(path)?;
+            // The creation mode is still masked by the session
+            // umask (umask 777 yields 000), and `.mode` does not
+            // apply to a pre-existing file, so pin the bits to
+            // exactly 0600 with an explicit chmod on the open file
+            // as well: creation mode keeps the window closed, the
+            // chmod guarantees the final bits.
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            file.write_all(bytes)
+        }
+        #[cfg(not(unix))]
+        {
+            fs::write(path, bytes)
+        }
     }
 
     /// Resolve `$TMPDIR` (or the platform default) into a unique,
@@ -5527,6 +5576,31 @@ mod respawn_state_spill_tests {
         let decoded =
             crate::invocation::decode_respawn_state_entries(&bytes).expect("state file decodes");
         assert_eq!(decoded, vec![entry("HUGE", 200_000)]);
+    }
+
+    #[test]
+    fn transport_files_are_owner_only() {
+        // rubash#4442: respawn transport files must be readable by
+        // the respawned child even under a session umask that strips
+        // the read bits (the modernish harness runs `umask 777`, and
+        // background jobs silently ran an empty `-c`). The writer
+        // pins owner-only permissions explicitly instead of relying
+        // on the umask-masked creation mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let executor = Executor::new();
+            let entries = vec![entry("HUGE", 200_000)];
+            let (_kept, file) = executor.spill_respawn_env_entries(entries, 100);
+            let path = file.expect("a state file must be written");
+            let mode = std::fs::metadata(&path)
+                .expect("state file metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(mode, 0o600, "state transport file is owner-only");
+        }
     }
 
     #[test]
