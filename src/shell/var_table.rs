@@ -16,6 +16,15 @@
 //! run). `VarTable` ports the GNU model: a `HashMap<String, VarAttrs>`
 //! beside the value map, one lookup per query, bit compares per write.
 //!
+//! All six maps/sets use the FxHash hasher (`rustc_hash`) instead of
+//! the std SipHash hasher (rubash#3232): profiling ranked SipHash on
+//! the name-keyed tables as the #1 cost of scalar variable access —
+//! one read/write pays several hashes across `values`, `attrs` and
+//! the freshness side tables. The swap is safe because no consumer
+//! depends on iteration order: `set` / `declare -p` / `export -p`
+//! sort before printing, child-env composition is ordered-Vec based,
+//! and std HashMap iteration order was per-process randomized anyway.
+//!
 //! ## The two forms and who owns them
 //!
 //! - `attrs` (the `VarAttrs` map) is AUTHORITATIVE for the ten
@@ -41,8 +50,10 @@
 //! attribute mutation goes through `mark_name` / `unmark_name` /
 //! `set_attrs` / `replace_attr_list`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Deref;
+
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
@@ -145,8 +156,8 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
 /// typed cell stale. Attribute operations MUST use the methods below.
 #[derive(Debug, Default, Clone)]
 pub struct VarTable {
-    values: HashMap<String, String>,
-    attrs: HashMap<String, VarAttrs>,
+    values: FxHashMap<String, String>,
+    attrs: FxHashMap<String, VarAttrs>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
     /// builtins write through this table but cannot reach the executor's
     /// structured store). Readers consult it before trusting a typed cell;
@@ -156,18 +167,18 @@ pub struct VarTable {
     /// (`shell_state.variables`). Only tracked names participate in the
     /// per-name freshness protocol; untracked writes skip the stale set
     /// entirely so marker/housekeeping keys never pollute it.
-    tracked: HashSet<String>,
+    tracked: FxHashSet<String>,
     /// Tracked names with an unsynced mirror write pending. A name is
     /// fresh when it is tracked and absent here (plus epoch equality, see
     /// below). Cleared per name by `mark_cell_synced`.
-    stale: HashSet<String>,
+    stale: FxHashSet<String>,
     /// Per-name mirror-write epoch, bumped by every choked write to a
     /// tracked name. Lets read gates compare versions instead of only set
     /// membership (P1b/P1c).
-    mirror_epoch: HashMap<String, u64>,
+    mirror_epoch: FxHashMap<String, u64>,
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
-    synced_epoch: HashMap<String, u64>,
+    synced_epoch: FxHashMap<String, u64>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -179,7 +190,7 @@ impl<'a> IntoIterator for &'a VarTable {
 }
 
 impl Deref for VarTable {
-    type Target = HashMap<String, String>;
+    type Target = FxHashMap<String, String>;
     fn deref(&self) -> &Self::Target {
         &self.values
     }
@@ -191,13 +202,13 @@ impl Deref for VarTable {
 impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
-            values,
-            attrs: HashMap::new(),
+            values: values.into_iter().collect(),
+            attrs: FxHashMap::default(),
             array_cells_dirty: false,
-            tracked: HashSet::new(),
-            stale: HashSet::new(),
-            mirror_epoch: HashMap::new(),
-            synced_epoch: HashMap::new(),
+            tracked: FxHashSet::default(),
+            stale: FxHashSet::default(),
+            mirror_epoch: FxHashMap::default(),
+            synced_epoch: FxHashMap::default(),
         };
         table.import_attr_strings();
         table
@@ -340,7 +351,7 @@ impl VarTable {
     /// last proof — one half of the boundary verifier's candidate set
     /// (rubash#1956; the other half is the store's cell registry).
     #[cfg(debug_assertions)]
-    pub(crate) fn stale_names(&self) -> &HashSet<String> {
+    pub(crate) fn stale_names(&self) -> &FxHashSet<String> {
         &self.stale
     }
 
@@ -371,8 +382,8 @@ impl VarTable {
     }
 
     /// The value map itself (the `Deref` target, named for call sites
-    /// that need an explicit `&HashMap`, e.g. returning it).
-    pub(crate) fn values_map(&self) -> &HashMap<String, String> {
+    /// that need an explicit map reference, e.g. returning it).
+    pub(crate) fn values_map(&self) -> &FxHashMap<String, String> {
         &self.values
     }
 

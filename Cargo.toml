@@ -58,6 +58,10 @@ alloc-counter = []
 [dependencies]
 regex = "1"
 os_pipe = "1.2"
+# rubash#3232: FxHash for the VarTable name-keyed maps — SipHash was the
+# #1 profiled cost of scalar variable access. Only VarTable uses it for
+# now; widening is a separate decision.
+rustc-hash = "2"
 # rubash#1801: on-demand stack growth for the recursive parser/executor
 # walkers (src/stack_growth.rs) — same mechanism rustc uses for its own
 # recursive descent on host threads.

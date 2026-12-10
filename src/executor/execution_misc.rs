@@ -1,5 +1,6 @@
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
+use std::hash::BuildHasher;
 
 /// GNU general.c:1019 printable_filename: if the string contains non-
 /// printable characters, return it as a $'...' ANSI-C quoted form; otherwise
@@ -1196,7 +1197,9 @@ fn intrand32(last: u32) -> u32 {
 /// (rubash#1167). The level derivation mirrors GNU's: a set compatNN
 /// flag (all ≤ 44) wins, else the BASH_COMPAT parse, else the 5.3
 /// default of 53.
-pub(in crate::executor) fn random_compat_fold(env_vars: &HashMap<String, String>) -> bool {
+pub(in crate::executor) fn random_compat_fold<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     for flag in [
         "compat31", "compat32", "compat40", "compat41", "compat42", "compat43", "compat44",
     ] {
@@ -1211,9 +1214,9 @@ pub(in crate::executor) fn random_compat_fold(env_vars: &HashMap<String, String>
 /// get_random_number: advance the Park-Miller state, fold per the
 /// compat level (see random_compat_fold), and resample while the draw
 /// repeats the previous value.
-pub(in crate::executor) fn next_random_from_state(
+pub(in crate::executor) fn next_random_from_state<S: BuildHasher>(
     state: &RandomGen,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> u32 {
     let fold = random_compat_fold(env_vars);
     loop {

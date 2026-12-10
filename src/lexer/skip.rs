@@ -210,7 +210,7 @@ impl<'a> Lexer<'a> {
                 // parse.y:4519-4521), or inside a case already doomed
                 // by a pattern-position clause terminator.
                 ')' if (case_depth == 0
-                    || matches!(case_in_stage, 1 | 2)
+                    || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                     || (case_in_stage == 3 && !case_pattern_seen)
                     || (region_before && !content_before)
                     || (case_depth > 0
@@ -1886,7 +1886,18 @@ pub(crate) fn update_command_substitution_case_depth(
             true
         }
         _ => {
-            if !completing_after_case {
+            // rubash#4440: stage 2 (subject seen, awaiting `in`) is
+            // exempt. A case SUBJECT is one word token, but it can
+            // complete in several pieces the machine sees separately
+            // (`${a+b}` fragments, adjacent `${a}${b}` units, the
+            // opaque-unit placeholder): the first piece rides
+            // completing_after_case into stage 2, and resetting on a
+            // later piece loses the preamble, so `in` never arms the
+            // pattern region and the first pattern `)` closes the
+            // substitution early. A truncated preamble is still
+            // bounded: the caller's close arm closes the substitution
+            // at a `)` while stage is 1 or 2.
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             false
@@ -2525,7 +2536,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
             // parse.y:4519-4521), or inside a case already doomed
             // by a pattern-position clause terminator.
             ')' if (case_depth == 0
-                || matches!(case_in_stage, 1 | 2)
+                || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                 || (case_in_stage == 3 && !case_pattern_seen)
                 || (region_before && !content_before)
                 || (case_depth > 0

@@ -3085,6 +3085,10 @@ impl Executor {
         let mut pass = 0u32;
         let mut fail: Option<(u32, Vec<u8>)> = None;
         let mut fail_emitted = false;
+        // rubash#4445: whether the recorded failure was a broken
+        // pipe — a trapped SIGPIPE dispatches once the diagnostic
+        // is emitted (see the pass-boundary fold below).
+        let mut fail_was_broken_pipe = false;
         // rubash#3851: the stream fds a write call actually reached.
         // This route only invokes write_to_fd for fds a chunk carried,
         // so a builtin whose log holds no fd-1/fd-2 payload (`printf ""`
@@ -3145,7 +3149,8 @@ impl Executor {
                     Ok(()) => {}
                     Err(error)
                         if !state.foreign_drain
-                            && self.respawned_child_broken_pipe_dies()
+                            && (self.respawned_child_broken_pipe_dies()
+                                || self.fork_child_broken_pipe_dies())
                             && is_broken_pipe_output_error(&error) =>
                     {
                         return Err(ExecuteError::BrokenPipe);
@@ -3169,6 +3174,26 @@ impl Executor {
                         }
                     }
                     Err(error) => {
+                        if matches!(error, ExecuteError::BrokenPipe) {
+                            // rubash#4445: a streamed broken pipe
+                            // with SIGPIPE ignored — the same
+                            // sh_chkwrite fold as the io-error case
+                            // below, deferred to the pass boundary.
+                            if !builtin_output_write_is_unchecked(cmd) && fail.is_none() {
+                                let command =
+                                    cmd.words.first().map(String::as_str).unwrap_or("command");
+                                let text = format!(
+                                    "{}{command}: write error: Broken pipe\n",
+                                    self.diagnostic_prefix()
+                                )
+                                .into_bytes();
+                                fail = Some((pass, text));
+                                fail_was_broken_pipe = true;
+                                self.exit_code = 1;
+                                self.last_builtin_write_failed.set(true);
+                            }
+                            continue;
+                        }
                         if let ExecuteError::IoError(io_error) = &error {
                             // rubash#1496: the non-closed sh_chkwrite
                             // arm — reported in the builtin's name at
@@ -3184,6 +3209,8 @@ impl Executor {
                                 )
                                 .into_bytes();
                                 fail = Some((pass, text));
+                                fail_was_broken_pipe =
+                                    super::shell_options::is_broken_pipe_error(io_error);
                                 self.exit_code = 1;
                                 self.last_builtin_write_failed.set(true);
                             }
@@ -3202,6 +3229,9 @@ impl Executor {
                 let _ = state.write_to_fd(self, 2, text);
                 written_fds.insert(2);
             }
+        }
+        if fail_was_broken_pipe {
+            self.run_broken_pipe_trap()?;
         }
         // rubash#3851: GNU redir.c do_redirections (redir.c:237) opens
         // every redirect entry before the builtin runs — output or not
@@ -3262,7 +3292,8 @@ impl Executor {
             Ok(()) => Ok(()),
             Err(error)
                 if !state.foreign_drain
-                    && self.respawned_child_broken_pipe_dies()
+                    && (self.respawned_child_broken_pipe_dies()
+                        || self.fork_child_broken_pipe_dies())
                     && is_broken_pipe_output_error(&error) =>
             {
                 Err(ExecuteError::BrokenPipe)
@@ -3272,6 +3303,29 @@ impl Executor {
                 // own process; this drain is only replaying captured bytes.
                 // Keep the pre-#4255 loss silent rather than manufacturing
                 // a write verdict in the parent.
+                Ok(())
+            }
+            Err(ExecuteError::BrokenPipe) if !state.foreign_drain => {
+                // rubash#4445: the write met a broken pipe but this
+                // is not the element's SIGPIPE death (the disposition
+                // is ignored or trapped, per the arm above): GNU
+                // folds the failure into the builtin's status like
+                // any other write error (sh_chkwrite) — diagnostic
+                // plus exit 1, and a trapped disposition dispatches
+                // its action. A broken diagnostic channel stays
+                // silent, and unchecked writers keep their exemption.
+                if fd == 2 || builtin_output_write_is_unchecked(cmd) {
+                    return Ok(());
+                }
+                let command = cmd.words.first().map(String::as_str).unwrap_or("command");
+                let text = format!(
+                    "{}{command}: write error: Broken pipe\n",
+                    self.diagnostic_prefix()
+                );
+                let _ = state.write_to_fd(self, 2, text.as_bytes());
+                self.exit_code = 1;
+                self.last_builtin_write_failed.set(true);
+                self.run_broken_pipe_trap()?;
                 Ok(())
             }
             Err(error) if is_closed_output_error(&error) => {
@@ -5619,6 +5673,12 @@ impl OutputFdState {
 }
 
 fn is_broken_pipe_output_error(error: &ExecuteError) -> bool {
+    // The streaming write path reports a broken pipe as the
+    // dedicated variant rather than an io error
+    // (write_pipeline_stream).
+    if matches!(error, ExecuteError::BrokenPipe) {
+        return true;
+    }
     matches!(
         error,
         ExecuteError::IoError(error)
