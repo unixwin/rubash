@@ -5048,9 +5048,12 @@ impl Executor {
                 }
             }
             OutputTarget::ProcessStdoutAt(record) => {
-                // dup2 snapshot with the recorded binding (rubash#223):
-                // route to that capture generation's buffer, or the real
-                // process stdout when bound outside any capture.
+                // dup2 snapshot with the recorded binding (rubash#223,
+                // rubash#4536): route to that capture generation's buffer, or
+                // the REAL process stdout when bound outside any capture
+                // (matching the rubash#368 rule in OutputFdState::write_bytes:
+                // write_stdout_bytes would re-enter the enclosing pipeline or
+                // command-substitution capture).
                 match record {
                     Some(generation) => {
                         let _ = crate::executor::shell_options::write_stdout_capture_at_generation(
@@ -5059,7 +5062,7 @@ impl Executor {
                         );
                     }
                     None => {
-                        write_stdout_bytes(&bytes)?;
+                        crate::executor::shell_options::write_real_stdout_uncaptured(&bytes)?;
                     }
                 }
             }
