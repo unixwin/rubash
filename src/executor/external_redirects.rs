@@ -798,6 +798,21 @@ impl Executor {
                 RedirectKind::CombinedOutput | RedirectKind::CombinedAppend => {
                     // `&>file` / `&>>file` (make_cmd.c r_err_and_out family):
                     // one open, fd 2 dups it (redir.c:1030-1037).
+                    // rubash#4537: `/dev/stdout`, `/dev/stderr`, and `/dev/fd/N`
+                    // resolve as dups of those objects for both fd 1 and fd 2.
+                    if let Some(source) = dev_stdio_redirect_fd(&target) {
+                        let Some(slot1) =
+                            resolve_dup_source(self, &slots, &tracked_high_fds, source)
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(slot2) = slot1.try_clone() else {
+                            return Ok(None);
+                        };
+                        slots.insert(1, slot1);
+                        slots.insert(2, slot2);
+                        continue;
+                    }
                     let Some(file) = self.adopt_preopened_combined_target(
                         position,
                         preopened.as_deref_mut(),
@@ -873,6 +888,22 @@ impl Executor {
                             // Ambiguous/empty expansion was rejected by the
                             // precheck; do not open "" here.
                             return Ok(None);
+                        }
+                        // rubash#4537: `>&/dev/stdout` / `>&/dev/fd/N` is
+                        // r_err_and_out targeting an fd alias; resolve both
+                        // fd 1 and fd 2 against the aliased descriptor.
+                        if let Some(source) = dev_stdio_redirect_fd(word) {
+                            let Some(slot1) =
+                                resolve_dup_source(self, &slots, &tracked_high_fds, source)
+                            else {
+                                return Ok(None);
+                            };
+                            let Some(slot2) = slot1.try_clone() else {
+                                return Ok(None);
+                            };
+                            slots.insert(1, slot1);
+                            slots.insert(2, slot2);
+                            continue;
                         }
                         let Some(file) = self.adopt_preopened_combined_target(
                             position,
