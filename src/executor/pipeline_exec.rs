@@ -9474,13 +9474,28 @@ impl Executor {
                         Some(&mut stage_preopened),
                     )
                 } else if args.len() == 2 && matches!(args[0].as_str(), "\\n" | "\n") {
-                    // rubash#3456: committed to the inline arm — probe the prefix.
-                    if let Some(status) = self.pipeline_prefix_arith_status(command) {
-                        return Ok(Some((String::new(), String::new(), status)));
+                    if let Some(target_set) =
+                        inline_expand_tr_set(&args[1]).filter(|set| set.len() == 1)
+                    {
+                        // rubash#3456: committed to the inline arm — probe the prefix.
+                        if let Some(status) = self.pipeline_prefix_arith_status(command) {
+                            return Ok(Some((String::new(), String::new(), status)));
+                        }
+                        // rubash#2029: full consumer — fold report (see wc).
+                        self.pipeline_stdin_consumed.set(Some(input.len()));
+                        let mut buf = [0u8; 4];
+                        let replacement = target_set[0].encode_utf8(&mut buf);
+                        Ok(Some((input.replace('\n', replacement), String::new(), 0)))
+                    } else {
+                        // rubash#4524: SET2 has escapes, multiple chars, classes, or is
+                        // empty — defer to the real external `tr`.
+                        self.execute_external_pipeline_stage(
+                            command,
+                            input,
+                            stdin_inherit,
+                            Some(&mut stage_preopened),
+                        )
                     }
-                    // rubash#2029: full consumer — fold report (see wc).
-                    self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((input.replace('\n', &args[1]), String::new(), 0)))
                 } else if args.len() == 2
                     && inline_expand_tr_set(&args[0]).is_some()
                     && inline_expand_tr_set(&args[1]).is_some()
