@@ -556,7 +556,12 @@ pub(in crate::signals) mod kernel_signals {
     /// verdict depends on (rubash#3232 plan item 3): the recorded
     /// disposition words, the fatal set's state and previous-handler
     /// words, the entry-ignore mask, the handler set, the SIGINT
-    /// revert flag, and the foreground-INT hold pair. Derived from the
+    /// revert flag, the foreground-INT hold pair, and the trap ''
+    /// record (TRAP_IGNORED) -- a reconcile OUTPUT the fork-child
+    /// restore consumes, so it must be an input here too: a sibling's
+    /// slow-path rewrite of it would otherwise stay invisible to the
+    /// gate and strand the owner's record (rubash#4463 round 2).
+    /// Derived from the
     /// live atomics rather than bumped at each mutation point, so no
     /// kernel-side writer can be missed: if the epoch is unchanged
     /// since the last reconcile AND the trap table is unchanged (its
@@ -582,6 +587,7 @@ pub(in crate::signals) mod kernel_signals {
         epoch = mix(epoch, SIGINT_REVERTED.load(Ordering::Relaxed) as u64);
         epoch = mix(epoch, FG_INT_HOLD.load(Ordering::Relaxed) as u64);
         epoch = mix(epoch, FG_INT_WAS_DEFAULT.load(Ordering::Relaxed) as u64);
+        epoch = mix(epoch, TRAP_IGNORED.load(Ordering::Relaxed));
         epoch
     }
 
@@ -1016,6 +1022,11 @@ pub(in crate::signals) mod kernel_signals {
     /// Deliveries become observable pending entries (aborted as 128+SIGINT
     /// by the waiter's slice loop) instead of DFL deaths.
     pub(in crate::signals) fn hold_fg_sigint() {
+        // rubash#4463 round 2: mirror of the release_fg_sigint guard
+        // below -- the hold mutates the same verdict_epoch inputs
+        // (FG_INT_HOLD, FG_INT_WAS_DEFAULT, and DISPOSITION_STATE via
+        // reconcile), so it serializes on the same lock.
+        let _process_state = crate::executor::local_helpers::acquire_process_state();
         if !FG_INT_HOLD.swap(true, Ordering::SeqCst) {
             FG_INT_WAS_DEFAULT.store(sigint_at_default(), Ordering::SeqCst);
         }
@@ -1028,6 +1039,18 @@ pub(in crate::signals) mod kernel_signals {
     /// Handler when the rubash#1662 pin had already routed SIGINT
     /// to the mailbox.
     pub(in crate::signals) fn release_fg_sigint() {
+        // rubash#4463 round 2: serialize against in-flight reconcile
+        // publications. This fn mutates three verdict_epoch inputs
+        // (FG_INT_HOLD, FG_INT_WAS_DEFAULT, and DISPOSITION_STATE via
+        // the reconcile below), and its callers (executor foreground
+        // guard Drops) hold no lock: unlocked, a release landing
+        // between a sibling session's reconcile and its
+        // record_reconciled live epoch re-read would be certified
+        // under that session's gate key, leaving SIGINT at Default
+        // against its Handler wish until the next trap write. The
+        // lock is reentrant per-thread (local_helpers), so a Drop
+        // running under a caller's lock cannot deadlock.
+        let _process_state = crate::executor::local_helpers::acquire_process_state();
         FG_INT_HOLD.store(false, Ordering::SeqCst);
         let target = if FG_INT_WAS_DEFAULT.load(Ordering::SeqCst) {
             Disposition::Default
@@ -2138,6 +2161,72 @@ mod kernel_signal_tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         // Restore the default disposition for later tests.
+        super::reconcile_kernel_trap_dispositions(&VarTable::default());
+    }
+
+    #[test]
+    fn failed_sibling_reconcile_must_not_strand_victims_trap_ignored() {
+        // rubash#4463 round 2 (1): TRAP_IGNORED is a process-global
+        // reconcile OUTPUT -- the only SIG_IGN source
+        // pre_exec_child_dispositions consults for trap '' signals --
+        // but it was not mixed into verdict_epoch(). Session A
+        // ignores TERM and the stop class and records its gate key.
+        // Session B (interactive, no user traps) takes the slow path,
+        // whose pre-loop rewrites TRAP_IGNORED from B's empty table,
+        // clearing A's bits, and then FAILS its lazy backend install,
+        // so under the record-on-success rule (round 1 (B)) B records
+        // nothing and A's record survives. B's kernel wishes were
+        // already at target (the interactive pins want Ignore for
+        // TERM and the stop class -- exactly what A installed), so no
+        // epoch input moved: A's next poll matched its stale record
+        // and skipped forever, leaving A's children with SIG_DFL
+        // instead of SIG_IGN. Mixing TRAP_IGNORED into the epoch
+        // makes B's write drift A's key, so A's poll re-runs and
+        // restores the bits.
+        use crate::shell::var_table::VarTable;
+        use std::sync::atomic::Ordering;
+        let _lock = GATE_PIN_LOCK.lock().unwrap();
+        let term = libc::SIGTERM as i32;
+        let tstp = libc::SIGTSTP as i32;
+        // Session A: trap '' on TERM and the stop class.
+        let mut a = VarTable::default();
+        a.insert("__RUBASH_TRAP_SIGTERM".to_string(), String::new());
+        a.insert("__RUBASH_TRAP_SIGTSTP".to_string(), String::new());
+        a.insert("__RUBASH_TRAP_SIGTTIN".to_string(), String::new());
+        a.insert("__RUBASH_TRAP_SIGTTOU".to_string(), String::new());
+        super::reconcile_kernel_trap_dispositions(&a);
+        assert!(super::kernel_signals::trap_ignored(term));
+        assert!(super::kernel_signals::trap_ignored(tstp));
+        // Session B: interactive, no user traps; its reconcile fails
+        // at the lazy backend install (test seam, reset immediately).
+        let mut b = VarTable::default();
+        b.insert("__RUBASH_INTERACTIVE".to_string(), "1".to_string());
+        super::kernel_signals::FORCE_BACKEND_INSTALL_FAILURE.store(true, Ordering::SeqCst);
+        super::reconcile_kernel_trap_dispositions(&b);
+        super::kernel_signals::FORCE_BACKEND_INSTALL_FAILURE.store(false, Ordering::SeqCst);
+        // Precondition: B's slow-path loop really did clear A's bits
+        // (and B recorded nothing -- its reconcile failed).
+        assert!(!super::kernel_signals::trap_ignored(term));
+        assert!(!super::kernel_signals::trap_ignored(tstp));
+        // A's next boundary poll must NOT skip: poll until the bits
+        // are restored. On the defective epoch the poll skips
+        // forever, so the loop can only exit via timeout.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            super::reconcile_kernel_trap_dispositions(&a);
+            if super::kernel_signals::trap_ignored(term)
+                && super::kernel_signals::trap_ignored(tstp)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "victim A's reconcile was skipped against its stale gate record; \
+                 its children would inherit SIG_DFL instead of SIG_IGN"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // Restore the default dispositions for later tests.
         super::reconcile_kernel_trap_dispositions(&VarTable::default());
     }
 }
