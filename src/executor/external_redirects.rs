@@ -799,8 +799,38 @@ impl Executor {
                     // `&>file` / `&>>file` (make_cmd.c r_err_and_out family):
                     // one open, fd 2 dups it (redir.c:1030-1037).
                     // rubash#4537: `/dev/stdout`, `/dev/stderr`, and `/dev/fd/N`
-                    // resolve as dups of those objects for both fd 1 and fd 2.
+                    // fresh-open regular-file aliases (preserving O_APPEND /
+                    // truncation) and resolve as dups for pipes and captures.
                     if let Some(source) = dev_stdio_redirect_fd(&target) {
+                        let alias_is_capture = matches!(
+                            self.fd_table.write_endpoint(source),
+                            Some(FdWriteEndpoint::Stdout)
+                        ) && match self.fd_table.stdout_alias_generation.get(&source) {
+                            Some(Some(_)) => true,
+                            Some(None) => false,
+                            None => capture_active,
+                        };
+                        let fresh = if alias_is_capture {
+                            None
+                        } else {
+                            self.open_alias_spelling_fresh_output_positional(
+                                cmd,
+                                position,
+                                &target,
+                                redirect.append,
+                                redirect.clobber,
+                            )
+                        };
+                        if let Some(opened) = fresh {
+                            let file = opened?;
+                            let stderr = file.try_clone().ok().map(ExternalStdioSlot::Handle);
+                            let Some(stderr) = stderr else {
+                                return Ok(None);
+                            };
+                            slots.insert(1, ExternalStdioSlot::Handle(file));
+                            slots.insert(2, stderr);
+                            continue;
+                        }
                         let Some(slot1) =
                             resolve_dup_source(self, &slots, &tracked_high_fds, source)
                         else {
@@ -890,9 +920,38 @@ impl Executor {
                             return Ok(None);
                         }
                         // rubash#4537: `>&/dev/stdout` / `>&/dev/fd/N` is
-                        // r_err_and_out targeting an fd alias; resolve both
-                        // fd 1 and fd 2 against the aliased descriptor.
+                        // r_err_and_out targeting an fd alias; fresh-open
+                        // regular-file aliases and dup pipes/captures.
                         if let Some(source) = dev_stdio_redirect_fd(word) {
+                            let alias_is_capture = matches!(
+                                self.fd_table.write_endpoint(source),
+                                Some(FdWriteEndpoint::Stdout)
+                            ) && match self.fd_table.stdout_alias_generation.get(&source) {
+                                Some(Some(_)) => true,
+                                Some(None) => false,
+                                None => capture_active,
+                            };
+                            let fresh = if alias_is_capture {
+                                None
+                            } else {
+                                self.open_alias_spelling_fresh_output_positional(
+                                    cmd,
+                                    position,
+                                    word,
+                                    redirect.append,
+                                    redirect.clobber,
+                                )
+                            };
+                            if let Some(opened) = fresh {
+                                let file = opened?;
+                                let stderr = file.try_clone().ok().map(ExternalStdioSlot::Handle);
+                                let Some(stderr) = stderr else {
+                                    return Ok(None);
+                                };
+                                slots.insert(1, ExternalStdioSlot::Handle(file));
+                                slots.insert(2, stderr);
+                                continue;
+                            }
                             let Some(slot1) =
                                 resolve_dup_source(self, &slots, &tracked_high_fds, source)
                             else {
