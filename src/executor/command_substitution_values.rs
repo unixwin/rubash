@@ -1143,7 +1143,6 @@ impl Executor {
             let delivery = self.ambient_fd_pins_unbound();
             let backing_dups = delivery.backing_dups.clone();
             if !delivery.is_empty() {
-                use std::hash::BuildHasher;
                 use std::os::unix::process::CommandExt;
                 // SAFETY: same contract as attach_ambient_fd_pins —
                 // the closure runs only in the forked child before
