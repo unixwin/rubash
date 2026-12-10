@@ -28,47 +28,38 @@ fn run_rubash(script: &str) -> (String, String, Option<i32>) {
 #[test]
 fn issue4520_for_quoted_positional_at_does_not_leak_ctlesc() {
     let (stdout, stderr, code) = run_rubash(
-        "set -- b-y 'c*d' 'e?f' '[g]'
-         for n in "$@"; do
-           printf '%s:%s\n' "${#n}" "$n"
-           if [[ ' a-x b-y ' == *" $n "* ]]; then echo "match:$n"; fi
-         done
-",
+        r#"set -- b-y 'c*d' 'e?f' '[g]'
+for n in "$@"; do
+  printf '%s:%s\n' "${#n}" "$n"
+  if [[ ' a-x b-y ' == *" $n "* ]]; then echo "match:$n"; fi
+done
+"#,
     );
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stderr, "");
-    assert_eq!(stdout, "3:b-y
-match:b-y
-3:c*d
-3:e?f
-3:[g]
-");
+    assert_eq!(stdout, "3:b-y\nmatch:b-y\n3:c*d\n3:e?f\n3:[g]\n");
 }
 
 #[test]
 fn issue4520_for_quoted_array_at_and_braced_default_match_cleanly() {
     let (stdout, stderr, code) = run_rubash(
-        "a=(b-y 'c*d')
-         for n in "${a[@]}"; do
-           case "$n" in
-             b-y) printf 'case:%s:%s\n' "${#n}" "$n" ;;
-             *) printf 'other:%s:%s\n' "${#n}" "$n" ;;
-           esac
-         done
-         for n in "${a[@]:-}"; do
-           x="pre $n post"
-           printf 'sub:%s:%s\n' "${#n}" "${x/"$n"/Z}"
-         done
-",
+        r#"a=(b-y 'c*d')
+for n in "${a[@]}"; do
+  case "$n" in
+    b-y) printf 'case:%s:%s\n' "${#n}" "$n" ;;
+    *) printf 'other:%s:%s\n' "${#n}" "$n" ;;
+  esac
+done
+for n in "${a[@]:-}"; do
+  x="pre $n post"
+  printf 'sub:%s:%s\n' "${#n}" "${x/"$n"/Z}"
+done
+"#,
     );
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "case:3:b-y
-other:3:c*d
-sub:3:pre Z post
-sub:3:pre Z post
-"
+        "case:3:b-y\nother:3:c*d\nsub:3:pre Z post\nsub:3:pre Z post\n"
     );
 }
