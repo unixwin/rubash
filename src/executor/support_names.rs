@@ -216,8 +216,7 @@ fn stamped_spawn_ppid(stamp: &str) -> Option<String> {
     let (emulated, spawner) = stamp.split_once(':')?;
     let emulated: u32 = emulated.parse().ok()?;
     let spawner: u32 = spawner.parse().ok()?;
-    (parent_process_id() == Some(spawner) && emulated != spawner)
-        .then(|| emulated.to_string())
+    (parent_process_id() == Some(spawner) && emulated != spawner).then(|| emulated.to_string())
 }
 
 pub(in crate::executor) fn ppid_value() -> String {

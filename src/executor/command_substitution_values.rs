@@ -1039,10 +1039,7 @@ impl Executor {
             let real_pid = std::process::id();
             let parent_layer = self.nofork_effective_parent_layer_pid();
             if parent_layer != real_pid {
-                process.env(
-                    SPAWN_PPID_KEY,
-                    format!("{parent_layer}:{real_pid}"),
-                );
+                process.env(SPAWN_PPID_KEY, format!("{parent_layer}:{real_pid}"));
             } else {
                 process.env_remove(SPAWN_PPID_KEY);
             }

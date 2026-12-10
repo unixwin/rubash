@@ -5815,7 +5815,8 @@ impl Executor {
             // CMD_NO_FORK for the SHLVL fold only): a background job
             // is a child of the layer that launched it — the layer
             // outlives it — so it is never restamped.
-            if (self.nofork_spawn_dispatch_stamp.get() != 0 && !self.nofork_spawn_face_unconditional.get())
+            if (self.nofork_spawn_dispatch_stamp.get() != 0
+                && !self.nofork_spawn_face_unconditional.get())
                 || exec_replace_face
             {
                 let real_pid = std::process::id();

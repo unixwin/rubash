@@ -2460,8 +2460,7 @@ impl Executor {
     /// The fabricated BASHPID of the layer at `depth` in this process.
     pub(in crate::executor) fn bashpid_at_depth(&self, depth: usize) -> u32 {
         std::process::id().saturating_add(
-            u32::try_from(depth.saturating_sub(self.bashpid_origin_depth))
-                .unwrap_or(u32::MAX),
+            u32::try_from(depth.saturating_sub(self.bashpid_origin_depth)).unwrap_or(u32::MAX),
         )
     }
 
