@@ -1003,27 +1003,26 @@ fn path_scan_scaffold<S: BuildHasher>(
         (Some(dirs), Some(dot_elements)) => (Arc::clone(dirs), Arc::clone(dot_elements)),
         _ => {
             let mut dot_elements = Vec::new();
-            let dirs = split_shell_path(
-                env_vars.get("PATH").map(String::as_str).unwrap_or_default(),
-            )
-            .into_iter()
-            .map(|dir| {
-                // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
-                // PATH element at lookup time (unless POSIX mode).
-                let dir = expand_path_element_tilde(&dir, env_vars);
-                // findcmd.c:550-551 is keyed on the element SPELLING
-                // beginning with `.`, read before the element is joined
-                // and anchored (rubash#3551).
-                dot_elements.push(dir.starts_with('.'));
-                // rubash#3104: fold a raw-byte pair in the element
-                // before the listing scan, like the unix walk; on
-                // Windows the folded string is already the WTF-8
-                // path spelling, so no byte conversion applies.
-                let folded =
-                    crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
-                anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
-            })
-            .collect::<Vec<_>>();
+            let dirs =
+                split_shell_path(env_vars.get("PATH").map(String::as_str).unwrap_or_default())
+                    .into_iter()
+                    .map(|dir| {
+                        // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
+                        // PATH element at lookup time (unless POSIX mode).
+                        let dir = expand_path_element_tilde(&dir, env_vars);
+                        // findcmd.c:550-551 is keyed on the element SPELLING
+                        // beginning with `.`, read before the element is joined
+                        // and anchored (rubash#3551).
+                        dot_elements.push(dir.starts_with('.'));
+                        // rubash#3104: fold a raw-byte pair in the element
+                        // before the listing scan, like the unix walk; on
+                        // Windows the folded string is already the WTF-8
+                        // path spelling, so no byte conversion applies.
+                        let folded =
+                            crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
+                        anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
+                    })
+                    .collect::<Vec<_>>();
             let dirs = Arc::new(dirs);
             let dot_elements = Arc::new(dot_elements);
             cache.path_dirs = Some(Arc::clone(&dirs));
