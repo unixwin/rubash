@@ -1135,7 +1135,7 @@ mod tests {
             matching_parameter_brace_in_context(sq_brace, true, false),
             Some(sq_brace.len() - 1)
         );
-        let dq_brace = "y//a/"}"}";
+        let dq_brace = r#"y//a/"}"}"#;
         assert_eq!(
             matching_parameter_brace_in_context(dq_brace, true, false),
             Some(dq_brace.len() - 1)
