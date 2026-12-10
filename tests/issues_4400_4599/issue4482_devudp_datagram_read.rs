@@ -51,9 +51,7 @@ fn issue4482_devudp_read_echo_line_round_trips() {
     let server = std::thread::spawn(move || {
         let mut buf = [0u8; 256];
         let (n, peer) = server_sock.recv_from(&mut buf).expect("recv udp request");
-        server_sock
-            .send_to(&buf[..n], peer)
-            .expect("send udp echo");
+        server_sock.send_to(&buf[..n], peer).expect("send udp echo");
     });
 
     let script = format!(
@@ -81,9 +79,7 @@ fn issue4482_devudp_read_exact_count_without_newline() {
     let server = std::thread::spawn(move || {
         let mut buf = [0u8; 256];
         let (n, peer) = server_sock.recv_from(&mut buf).expect("recv udp request");
-        server_sock
-            .send_to(&buf[..n], peer)
-            .expect("send udp echo");
+        server_sock.send_to(&buf[..n], peer).expect("send udp echo");
     });
 
     let script = format!(
@@ -130,8 +126,7 @@ fn issue4482_devudp_read_multiline_datagram_preserves_overage() {
     server.join().expect("server thread");
     assert_eq!(code, Some(0), "stderr:\n{stderr}");
     assert_eq!(
-        stdout,
-        "r1=0 a=[first-line] r2=0 b=[second-line]\n",
+        stdout, "r1=0 a=[first-line] r2=0 b=[second-line]\n",
         "stderr:\n{stderr}"
     );
     assert_eq!(stderr, "", "stderr:\n{stderr}");
@@ -147,9 +142,7 @@ fn issue4482_devudp_read_without_newline_keeps_full_datagram_on_timeout() {
     let server = std::thread::spawn(move || {
         let mut buf = [0u8; 256];
         let (n, peer) = server_sock.recv_from(&mut buf).expect("recv udp request");
-        server_sock
-            .send_to(&buf[..n], peer)
-            .expect("send udp echo");
+        server_sock.send_to(&buf[..n], peer).expect("send udp echo");
     });
 
     let script = format!(
