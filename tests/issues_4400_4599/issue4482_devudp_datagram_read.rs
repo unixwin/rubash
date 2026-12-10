@@ -10,6 +10,8 @@
 //! bytes from that buffer until drained, keeping overage bytes across
 //! consecutive `read` calls while leaving `/dev/tcp` untouched.
 
+#![cfg(windows)]
+
 use std::net::UdpSocket;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};

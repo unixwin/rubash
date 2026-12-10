@@ -315,7 +315,12 @@ impl FileFd {
     /// rubash#4482: whether this descriptor backs a connected UDP datagram
     /// socket (`/dev/udp/host/port`).
     pub(crate) fn is_datagram(&self) -> bool {
-        self.is_socket
+        // GNU bash on Unix uses byte-wise read(2) on /dev/udp (locked by
+        // issue2793_udp_fd_sends_datagram_and_reads_reply). On Windows,
+        // Winsock fails small-buffer recv() with WSAEMSGSIZE and discards
+        // the entire datagram (#4482), so buffer full datagrams on Windows.
+        cfg!(windows)
+            && self.is_socket
             && self
                 .path
                 .to_str()
