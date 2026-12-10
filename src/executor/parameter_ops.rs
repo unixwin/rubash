@@ -251,16 +251,7 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
     let mut single = false;
     let mut double = false;
     let mut saw_quote = false;
-    // In `${var/pattern/replacement}`, quotes in the pattern and replacement
-    // are part of the parameter operation. They must not hide the operation's
-    // closing brace from the outer `${...}` scanner. A colon before the slash
-    // identifies other forms such as `${var:-word/with/slashes}`.
-    let replacement_context = input.find('/').is_some_and(|slash| {
-        !input[..slash].contains(':')
-            && input[..slash]
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '#')
-    });
+
     while let Some((index, ch)) = chars.next() {
         // GNU Bash treats `\` plus the next character as one unit while
         // scanning `${...}` (extract_dollar_brace_string advances by two).
@@ -294,7 +285,7 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
             depth += 1;
             continue;
         }
-        if ch == '}' && (replacement_context || (!single && (!double || depth > 0 || !saw_quote))) {
+        if ch == '}' && (!single && (!double || depth > 0 || !saw_quote)) {
             if depth == 0 {
                 return Some(index);
             }
@@ -1143,7 +1134,7 @@ mod tests {
             matching_parameter_brace_in_context(sq_brace, true, false),
             Some(sq_brace.len() - 1)
         );
-        let dq_brace = "y//a/"}"}";
+        let dq_brace = r#"y//a/"}"}"#;
         assert_eq!(
             matching_parameter_brace_in_context(dq_brace, true, false),
             Some(dq_brace.len() - 1)
