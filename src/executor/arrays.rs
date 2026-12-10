@@ -295,13 +295,13 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     // Decode both sides to raw bytes while keeping bare-protocol provenance
     // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
     // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
+    let ifs_bytes = if char::from_u32(RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| ifs.contains(sentinel))
+    {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
         ifs.as_bytes().to_vec()
@@ -423,10 +423,10 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
+    let ifs_bytes = if char::from_u32(RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| ifs.contains(sentinel))
+    {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
         ifs.as_bytes().to_vec()
@@ -672,9 +672,9 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     // falsely match the marker sentinel. Decode to bytes and split at the
     // byte level while respecting UTF-8 character boundaries, matching GNU
     // subst.c:1210-1240 (mbrtowc + wcschr against the IFS wchar list).
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
-    if value.contains(sentinel) || ifs.contains(sentinel) {
+    if char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel) || ifs.contains(sentinel))
+    {
         return field_split_with_raw_byte_markers(value, ifs);
     }
 
@@ -1820,10 +1820,9 @@ pub(super) fn array_parameter_slice(
     // (subst.c:8446: len = array_max_index(a) + (*e1p < 0); *e1p += len),
     // and a start below the smallest index yields nothing.
     let entries = indexed_array_entries(value);
-    if entries.is_empty() {
+    let Some(&max_index) = entries.keys().next_back() else {
         return Vec::new();
-    }
-    let max_index = *entries.keys().next_back().expect("non-empty entries");
+    };
     let start: i128 = if offset < 0 {
         max_index as i128 + 1 + offset as i128
     } else {
