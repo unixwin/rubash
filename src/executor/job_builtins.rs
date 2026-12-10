@@ -1379,8 +1379,7 @@ impl Executor {
         // empty table makes the scan plus cleanup below no-ops, so skip the
         // consults too. Any `&` spawn restores the full path next iteration.
         let interactive = self.invocation_interactive();
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         if interactive && job_control {
             return;
         }
@@ -2096,7 +2095,7 @@ impl Executor {
         self.disposal_prev_mark.set(self.disposal_wait_count.get());
         let state_observe = force_observe
             || foreground_blocked
-            || (crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            || (self.shell_state.env_vars.shell_option_enabled("monitor")
                 && self.stdin_source_is_terminal());
         let observe = state_observe;
         let pipe_read_disposal = line_advanced && !self.pipe_read_drained_coprocs.is_empty();
@@ -3235,8 +3234,7 @@ impl Executor {
         if signals.is_empty() {
             return Ok(None);
         }
-        let posixly =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix");
+        let posixly = self.shell_state.env_vars.shell_option_enabled("posix");
         let mut interrupt = None;
         for &signal in &signals {
             // SIGCHLD only breaks out of `wait` under posixly_correct.
@@ -4024,8 +4022,7 @@ impl Executor {
         // control" before any operand processing, regardless of whether
         // background jobs exist. A background job table entry alone does
         // not imply job control.
-        let has_job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let has_job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let status = match action {
             // `--help` bypasses the job-control gate (fg_bg.def
             // CHECK_HELPOPT runs before the `job_control == 0`
@@ -4303,8 +4300,7 @@ impl Executor {
                 .map(|job| Some(job.as_str()))
                 .collect::<Vec<_>>()
         };
-        let posixly =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix");
+        let posixly = self.shell_state.env_vars.shell_option_enabled("posix");
 
         let mut status = 0;
         for job in requested {
@@ -4985,8 +4981,7 @@ impl Executor {
             };
             // fc.def:334: rh = remember_on_history (the `history` set -o
             // option; on for interactive shells).
-            let remember =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "history");
+            let remember = self.shell_state.env_vars.shell_option_enabled("history");
             crate::builtins::fc::execute_with_history(
                 &cmd.words[1..],
                 &self.diagnostic_prefix(),

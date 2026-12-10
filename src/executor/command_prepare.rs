@@ -281,7 +281,7 @@ impl Executor {
         // full path; admission failure only costs speed (rubash#117).
         if bare_colon_command_is_fast(cmd)
             && self.shell_state.aliases.is_empty()
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            && !self.shell_state.env_vars.shell_option_enabled("xtrace")
             && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
             && !self.shell_state.functions.contains_key(":")
         {
@@ -4408,10 +4408,23 @@ impl Executor {
         // word are literal for quote-state purposes. Preserve that context
         // when expanding an alternate fragment instead of reparsing it as an
         // independent command (which incorrectly suppresses $name in '...').
+        // A fragment carrying a `$@`/`$*`-class list is exempt: its fields
+        // are positional boundaries, not scalar text, so it must go through
+        // the reparse path in every mode — the scalar shortcut joins the
+        // list into one field (and leaks the whitespace-protection glue),
+        // while GNU keeps one field per element for `${param+"$@"}` under
+        // `set -o posix` exactly as in default mode (rubash#4441). The list
+        // test is hierarchy-aware (`quoted_alternate_body_has_list`): a
+        // `$@` nested inside a command substitution in the fragment
+        // belongs to that sub-expansion, not to the fragment itself, so
+        // `"${u-"$(printf '%s' "$@")"}"` stays on the shortcut and yields
+        // the single field `AB` (GNU 5.3.20, both modes).
         if self.posix_mode_enabled()
             && fragment.starts_with('\"')
             && fragment.ends_with('\"')
             && fragment.len() >= 2
+            && !quoted_alternate_body_has_list(&fragment[1..fragment.len() - 1])
+            && !alternate_contains_braced_at_list_reference(fragment)
         {
             let inner = &fragment[1..fragment.len() - 1];
             return vec![self.expand_embedded_parameters_mut_with_context(
@@ -6158,9 +6171,226 @@ pub(in crate::executor) fn raw_word_suppresses_pathname_expansion(
     // suppression for words whose glob characters were all quoted away.
     raw_word_is_quoted(raw)
         && !raw.is_some_and(|raw| raw_has_unquoted_extglob_operator(raw))
+        && !raw
+            .is_some_and(|raw| raw_has_unquoted_expansion(raw) && !raw_has_quoted_glob_chars(raw))
         && metadata
             .map(|metadata| metadata.pathname_patterns.is_empty())
             .unwrap_or(true)
+}
+
+/// Whether `raw` contains an expansion unit — `$name`, `${...}`, `$(...)`,
+/// `$((...))`, or a backtick substitution — OUTSIDE every quoted span.
+/// Bytes produced by such a unit are glob-active in GNU: subst.c
+/// expand_word_internal CTLESC-protects only characters that were quoted,
+/// so an unquoted expansion's result merges into the word unprotected and
+/// its metacharacters pathname-expand even when another segment of the
+/// word is quoted. A word carrying one must therefore not take the
+/// whole-word suppression above (rubash#4444: modernish's countfiles does
+/// `set -- "${_Msh_cF_dir}"/${_Msh_cF_pat}` — quoted dir, pattern from a
+/// variable — and the literal pattern came back unexpanded, so the count
+/// stayed 0 and builtin.t 029 reported 'wrong number' against the correct
+/// `command set --` result). Expansions inside `"..."` are quoted and do
+/// not count; `$'...'` is a literal span, not an expansion; `\$` is a
+/// literal dollar.
+fn raw_has_unquoted_expansion(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            // Outside single quotes a backslash escapes the next byte, so
+            // `\$` is a literal dollar, never an expansion introducer.
+            // (Inside double quotes the same skip covers the CBSDQUOTE
+            // set; before any other byte the backslash is literal, and
+            // skipping its follower cannot hide a `$` or backtick.)
+            index += 2;
+            continue;
+        }
+        if in_double {
+            // Quoted expansions do not count, but their bodies must be
+            // skipped whole so a quote byte inside one cannot desync the
+            // span tracking.
+            match ch {
+                '"' => in_double = false,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    index = skip_raw_braced_parameter(&chars, index + 2);
+                    continue;
+                }
+                '$' if chars.get(index + 1) == Some(&'(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                '`' => {
+                    index = skip_raw_backtick(&chars, index + 1);
+                    continue;
+                }
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '`' => return true,
+            '$' => match chars.get(index + 1) {
+                Some('\'') => {
+                    index = skip_raw_ansi_c_span(&chars, index + 2);
+                    continue;
+                }
+                Some('"') => {
+                    // $"..." locale string: a quoted span.
+                    in_double = true;
+                    index += 2;
+                    continue;
+                }
+                Some(&next) if is_unquoted_expansion_start(next) => return true,
+                _ => {}
+            },
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Whether any quoted span of `raw` carries a glob metacharacter
+/// (`*`, `?`, `[`) in its raw text. Spans counted: single-quoted,
+/// double-quoted and ANSI-C spans, plus quoted spans nested inside a
+/// `${...}` body — quotes there are expansion-word syntax, so
+/// `${x:-'*.mm'}` produces a literal `*.mm` in GNU. Spans inside
+/// `$(...)` and backticks are the inner command's own syntax and are
+/// skipped whole (their results are unquoted data), as are `$(...)`
+/// bodies inside double quotes.
+///
+/// This bounds the carve-out in raw_word_suppresses_pathname_
+/// expansion: expansion results are glob-active, but characters that
+/// were quoted are protected in GNU by CTLESC, and rubash's
+/// expansion does not CTLESC-protect every quoted producer (single-
+/// quoted segments adjacent to an expansion, quoted defaults inside
+/// `${...}`) — the glob stage would treat their metacharacters as
+/// live. When a quoted span carries a metacharacter the whole-word
+/// suppression therefore stays, exactly as on master; the residual
+/// divergence (an unquoted expansion pattern in the SAME word as a
+/// quoted metacharacter stays literal too) is pre-existing and
+/// narrower than the mispredicted glob. Words whose quoted spans
+/// carry no metacharacters — the modernish shape, quoted directory
+/// plus expansion pattern — are unaffected.
+fn raw_has_quoted_glob_chars(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else if matches!(ch, '*' | '?' | '[') {
+                return true;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            index += 2;
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => in_double = false,
+                '*' | '?' | '[' => return true,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    // A ${...} inside double quotes is still quoted
+                    // text: scan the body bytes for metacharacters
+                    // without letting quote bytes inside it desync
+                    // the span.
+                    let end = skip_raw_braced_parameter(&chars, index + 2).min(chars.len());
+                    if chars[index + 2..end]
+                        .iter()
+                        .any(|c| matches!(c, '*' | '?' | '['))
+                    {
+                        return true;
+                    }
+                    index = end;
+                    continue;
+                }
+                '$' if chars.get(index + 1) == Some(&'(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                '`' => {
+                    index = skip_raw_backtick(&chars, index + 1);
+                    continue;
+                }
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '`' => {
+                index = skip_raw_backtick(&chars, index + 1);
+                continue;
+            }
+            '$' => match chars.get(index + 1) {
+                Some('\'') => {
+                    let end = skip_raw_ansi_c_span(&chars, index + 2);
+                    if chars[index + 2..end]
+                        .iter()
+                        .any(|c| matches!(c, '*' | '?' | '['))
+                    {
+                        return true;
+                    }
+                    index = end;
+                    continue;
+                }
+                Some('"') => {
+                    in_double = true;
+                    index += 2;
+                    continue;
+                }
+                // Step INTO a ${...} body rather than skipping it:
+                // quoted spans inside are expansion-word syntax and
+                // their metacharacters count (see the doc above).
+                // A $(...) body is an inner command: skip it whole.
+                Some('{') => {
+                    index += 2;
+                    continue;
+                }
+                Some('(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Bytes that can follow an unquoted `$` to open an expansion: a name
+/// start, a digit or special parameter, or a `${`/`$(`/`$((` introducer.
+/// Anything else (notably end-of-word and whitespace) leaves `$` literal.
+fn is_unquoted_expansion_start(ch: char) -> bool {
+    matches!(
+        ch,
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '{' | '(' | '@' | '*' | '#' | '?' | '-' | '$'
+            | '!'
+    )
 }
 
 /// Whether the raw word text contains an extglob operator group introducer
@@ -7988,9 +8218,18 @@ fn skip_raw_command_substitution(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index = skip_raw_ansi_c_span(chars, index + 2);
                 continue;
@@ -8018,9 +8257,24 @@ fn skip_raw_braced_parameter(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            // The skip_* helpers return one past the closing quote;
+            // that position is the next UNEXAMINED character (often
+            // the closing `}` itself), so these arms must not fall
+            // through to the trailing `index += 1` — doing so jumped
+            // over the brace, desynced the span, and let the returned
+            // endpoint overshoot the word end (rubash#4452).
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(&chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'{') => {
                 depth += 1;
                 index += 2;
@@ -8163,6 +8417,21 @@ fn segment_alternate_raw(raw: &str, squotes_literal: bool) -> Vec<AlternatePiece
                     index += 2;
                     continue;
                 }
+                // Inside a double-quoted span, `$(...)`, `${...}` and
+                // backtick bodies are opaque exactly as in the Unquoted
+                // scan below: a quote byte inside one does not close this
+                // span. Without the skip, the inner `\"` of
+                // `"$(printf '%s' "$@")"` closes the span early and the
+                // `$@` falls into an Unquoted piece, where it is
+                // list-expanded in the open (GNU: one field `AB`).
+                if quote == '"'
+                    && (chars[index] == '`'
+                        || (chars[index] == '$'
+                            && matches!(chars.get(index + 1), Some('(') | Some('{'))))
+                {
+                    index = balanced_alternate_span_end(&chars, index);
+                    continue;
+                }
                 if chars[index] == quote {
                     index += 1;
                     break;
@@ -8265,6 +8534,50 @@ fn unquoted_alternate_text_has_list(text: &str, squotes_literal: bool) -> bool {
                     return true;
                 } else if chars.get(index + 1) == Some(&'{') {
                     index = skip_raw_braced_parameter(&chars, index + 2);
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    false
+}
+
+/// Whether the body of a `"`-wrapped alternate fragment (the text
+/// between the outer quotes) carries a `$@`/`$*`-class list reference at
+/// its own top level. The body is double-quoted context: `'` is an
+/// ordinary character and a nested `"` span's content scans with this
+/// same rule, but `$(...)` and backtick bodies are opaque — a list token
+/// inside a command substitution belongs to that sub-expansion and
+/// expands correctly through the posix scalar shortcut. A `${...}` span
+/// is checked for the list forms at its opener (`${@...}`,
+/// `${name[@]}`) and its inner text is then scanned with the same rule,
+/// so an alternate nested inside it still counts (`"${w-$@}"` is a list
+/// alternate). Mirrors the span machinery of
+/// `unquoted_alternate_text_has_list`.
+fn quoted_alternate_body_has_list(body: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '$' if chars.get(index + 1) == Some(&'(') => {
+                index = skip_raw_command_substitution(&chars, index + 2);
+            }
+            '$' => {
+                if unquoted_list_token_end(&chars, index).is_some() {
+                    return true;
+                } else if chars.get(index + 1) == Some(&'{') {
+                    let end = skip_raw_braced_parameter(&chars, index + 2);
+                    if end > index + 2 {
+                        let inner: String = chars[index + 2..end - 1].iter().collect();
+                        if quoted_alternate_body_has_list(&inner) {
+                            return true;
+                        }
+                    }
+                    index = end;
                 } else {
                     index += 1;
                 }
@@ -9078,5 +9391,34 @@ mod command_word_materialization_tests {
         let (out_ok, ok2) = super::mark_quoted_ifs_from_raw_checked(raw_ok, &lit_ok, ifs, false);
         assert!(ok2, "matching simulation must report true");
         assert_ne!(out_ok, lit_ok);
+    }
+
+    #[test]
+    fn skip_raw_command_substitution_does_not_skip_closer_after_quote_or_backtick() {
+        // rubash#4489: skip_raw_quote / skip_raw_backtick already return the
+        // index right after the closing delimiter; falling through to
+        // `index += 1` skipped a `)` immediately following the quote/backtick
+        // and desynced the enclosing span scan.
+        for (raw, expected_end) in [
+            ("$(printf '')tail", 12usize),
+            ("$(printf \"\")tail", 12usize),
+            ("$(echo `true`)tail", 14usize),
+        ] {
+            let chars: Vec<char> = raw.chars().collect();
+            assert_eq!(
+                super::skip_raw_command_substitution(&chars, 2),
+                expected_end,
+                "raw={raw}"
+            );
+        }
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf '')\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf \"\")\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(echo `true`)\"\""
+        )));
     }
 }

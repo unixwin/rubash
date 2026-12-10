@@ -1006,7 +1006,7 @@ impl Executor {
             // never runs). Without this the group's mirrors went straight
             // to create_redirect_output, materializing the file the
             // restricted shell must never create.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && compound_command_has_redirects(command)
             {
                 if let Some(message) = self.restricted_compound_redirect_error(command)? {
@@ -2301,6 +2301,14 @@ impl Executor {
             // clear.
             let saved_stderr_live = self.pipeline_stage_stderr_live;
             self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(stage);
+            // rubash#4445: a stage whose downstream stage never reads
+            // its stdin writes into a reader-less pipe — mark it so
+            // the stage funnel arms the dead-pipe capture budget.
+            let saved_dead_pipe = self.pipeline_stage_dead_pipe;
+            self.pipeline_stage_dead_pipe = !last_stage
+                && commands
+                    .get(stage_index + 1)
+                    .is_some_and(|next| self.pipeline_stage_never_reads_stdin(next));
             // Sandwich form: capture the dispatch result with no `?`
             // between the set above and the unconditional restore
             // below; only then propagate or handle it.
@@ -2366,6 +2374,7 @@ impl Executor {
                     })
                 })();
             self.pipeline_stage_stderr_live = saved_stderr_live;
+            self.pipeline_stage_dead_pipe = saved_dead_pipe;
             let Some((mut next_input, mut next_stderr, mut next_status)) = dispatch_result? else {
                 super::shell_options::end_capture_timing();
                 self.timed_stdin = entry_timed_stdin.clone();
@@ -3204,6 +3213,74 @@ impl Executor {
             return false;
         }
         self.function_name_for_command_word(word.as_str()).is_some()
+    }
+
+    /// rubash#4445: true when this stage provably never reads its
+    /// stdin — a plain call of a builtin whose handler consumes no
+    /// input (`true`, `false`, `:`, `echo`, `printf`, `pwd`). GNU
+    /// forks such a consumer, which exits without reading, so the
+    /// producer's pipe is reader-less and its writes fail once the
+    /// pipe capacity is written (BUG_PUTIOERR). Functions (which
+    /// may shadow these names), compound stages and externals keep
+    /// the buffered model.
+    ///
+    /// The name alone does not prove the stage never touches its
+    /// stdin: an expansion in any word, assignment or redirect
+    /// target may read it — the canonical case is
+    /// `printf '%s' "$(</dev/stdin)"`, whose comsub reads the pipe
+    /// the classifier was about to declare reader-less — and a
+    /// stdin redirect (input, read/write, dup-in, heredoc,
+    /// here-string) rebinds fd 0 outright. Any such feature vetoes
+    /// the classification; the producer then keeps the buffered
+    /// model. The veto is deliberately conservative: even a quoted
+    /// `$(` disqualifies, trading a little dead-pipe coverage for
+    /// never truncating a producer whose output is really consumed.
+    fn pipeline_stage_never_reads_stdin(&self, command: &CommandNode) -> bool {
+        if command_is_compound_pipeline_stage(command) {
+            return false;
+        }
+        let Some(name) = command.words.first() else {
+            return false;
+        };
+        if !matches!(
+            name.as_str(),
+            "true" | "false" | ":" | "echo" | "printf" | "pwd"
+        ) {
+            return false;
+        }
+        let expansion_may_read_stdin = |text: &str| text.contains("$(") || text.contains('`');
+        if command
+            .words
+            .iter()
+            .any(|word| expansion_may_read_stdin(word))
+            || command
+                .assignment_raws
+                .iter()
+                .any(|raw| expansion_may_read_stdin(raw))
+            || command
+                .assignments
+                .iter()
+                .any(|(_, value)| expansion_may_read_stdin(value))
+            || !command.process_substitutions.is_empty()
+        {
+            return false;
+        }
+        for redirect in &command.redirects {
+            if expansion_may_read_stdin(&redirect.target) {
+                return false;
+            }
+            // Input-side kinds with no explicit fd bind fd 0.
+            if redirect.is_input_side() && redirect.fd.is_none_or(|fd| fd == 0) {
+                return false;
+            }
+        }
+        if command.heredoc.is_some()
+            || !command.heredoc_redirects.is_empty()
+            || command.here_string.is_some()
+        {
+            return false;
+        }
+        !self.command_first_word_is_function(command)
     }
 
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
@@ -4047,7 +4124,7 @@ impl Executor {
         // must take the sequential stage path, where
         // restricted_command_error reports it and the remaining stages
         // still run against the (empty) pipe input.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
             && self
                 .restricted_command_error(command, &expanded_name)
                 .is_some()
@@ -6338,7 +6415,7 @@ impl Executor {
             // Same restricted-member bail-out as the first concurrent path:
             // refused members are reported (and the rest of the pipeline
             // keeps running) by the sequential stage executor.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && self
                     .restricted_command_error(command, &expanded_name)
                     .is_some()
@@ -7031,7 +7108,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn pipeline_exit_status(&self, statuses: &[i32]) -> i32 {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "pipefail") {
+        if self.shell_state.env_vars.shell_option_enabled("pipefail") {
             return statuses
                 .iter()
                 .rev()
@@ -7382,6 +7459,30 @@ impl Executor {
             crate::builtins::ulimit::emulated_cells_snapshot(&self.shell_state.env_vars);
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() + 1);
+        // rubash#4445: the same fork argument for the trap table.
+        // GNU's element child starts from reset signal handlers
+        // (execute_cmd.c:1670 -> trap.c:1480 reset_signal_handlers);
+        // a stage clone derives that state through
+        // reset_for_subshell_child, but an in-place stage shares the
+        // parent's live table, so an inherited caught trap is
+        // indistinguishable from one the element installs itself.
+        // Snapshot the trap family and mark the inherited caught
+        // signal traps reset for the stage's duration (restored
+        // with the other brackets below): get_trap_action then
+        // reads an inherited disposition as unset — the element's
+        // SIGPIPE death — while a trap the element installs itself
+        // un-resets and is unambiguously local.
+        let saved_trap_family: Vec<(String, Option<String>)> = self
+            .shell_state
+            .env_vars
+            .keys()
+            .filter(|key| {
+                key.starts_with(crate::builtins::trap::TRAP_PREFIX)
+                    || key.as_str() == crate::builtins::trap::TRAP_LIST
+            })
+            .map(|key| (key.clone(), self.shell_state.env_vars.get(key).cloned()))
+            .collect();
+        crate::builtins::trap::mark_inherited_signal_traps_reset(&mut self.shell_state.env_vars);
         // rubash#1349: GNU forks every pipeline element, and
         // execute_cmd.c's execute_subshell_builtin_or_function calls
         // without_job_control() (jobs.c: delete_all_jobs) in the child —
@@ -7725,6 +7826,36 @@ impl Executor {
             &mut self.shell_state.env_vars,
             &saved_ulimit_cells,
         );
+        // rubash#4445: the stage's trap bookkeeping dies with it —
+        // drop any trap-family keys the element created (including
+        // the reset markers added at entry) and put the entry state
+        // back, so neither a locally installed trap nor the reset
+        // marking leaks into the parent.
+        let element_trap_keys: Vec<String> = self
+            .shell_state
+            .env_vars
+            .keys()
+            .filter(|key| {
+                key.starts_with(crate::builtins::trap::TRAP_PREFIX)
+                    || key.as_str() == crate::builtins::trap::TRAP_LIST
+            })
+            .cloned()
+            .collect();
+        for key in element_trap_keys {
+            if !saved_trap_family.iter().any(|(saved, _)| saved == &key) {
+                self.shell_state.env_vars.remove(&key);
+            }
+        }
+        for (key, value) in saved_trap_family {
+            match value {
+                Some(value) => {
+                    self.shell_state.env_vars.insert(key, value);
+                }
+                None => {
+                    self.shell_state.env_vars.remove(&key);
+                }
+            }
+        }
         // rubash#2126: the stage's dispatches stay inside the element.
         self.shell_state.last_dispatch_was_eval_or_source = saved_dispatch_tracker;
         self.shell_state.this_builtin_class = saved_builtin_classes.0;
@@ -9461,7 +9592,7 @@ impl Executor {
         command: &CommandNode,
         name: &str,
     ) -> Option<String> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         let slash = |value: &str| value.contains('/') || value.contains('\\');
@@ -9601,7 +9732,7 @@ impl Executor {
         // element never reaches the parent). Gate on the monitor option so
         // `set -m; shopt -s lastpipe` stays inert (rubash#1476).
         crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "lastpipe")
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && !self.shell_state.env_vars.shell_option_enabled("monitor")
     }
 
     /// rubash#1873: whether pipeline element 0's stdin is the shell's

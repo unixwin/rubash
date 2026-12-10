@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Emits an emulated external command's bare stdout write-error
@@ -1685,7 +1686,7 @@ impl Executor {
             self,
             false,
             act_like_sh,
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix"),
+            self.shell_state.env_vars.shell_option_enabled("posix"),
         )?;
         let status = self.run_child_startup_file(&file);
         if self.take_exit_jump_pending() {
@@ -1850,9 +1851,9 @@ impl Executor {
     }
 }
 
-fn direct_windows_shell_script_path(
+fn direct_windows_shell_script_path<S: BuildHasher>(
     command_name: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Option<std::path::PathBuf> {
     if !cfg!(windows) {
         return None;

@@ -342,7 +342,7 @@ impl Executor {
                 return Ok(());
             }
             let mut file = open_redirect_append(
-                &self.session_path(self.redirect_target_filesystem_path(&target)),
+                &self.session_path(self.redirect_target_filesystem_path_for_write(&target)),
             )?;
             // rubash#1496: sh_chkwrite arm, as in the truncate path above.
             if let Err(error) = crate::builtins::echo::write_echo_decoded(
