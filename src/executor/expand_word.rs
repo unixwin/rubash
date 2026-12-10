@@ -2369,7 +2369,9 @@ fn skip_diag_backtick(text: &str, start_after_tick: usize) -> usize {
         if bytes[i] == b'`' {
             return i + 1;
         }
-        let Some(ch) = next_char_at(text, i) else { break };
+        let Some(ch) = next_char_at(text, i) else {
+            break;
+        };
         i += ch.len_utf8();
     }
     bytes.len()
@@ -2390,7 +2392,9 @@ fn skip_diag_ansi_c(text: &str, start_after_quote: usize) -> (usize, bool) {
         if bytes[i] == b'\'' {
             return (i, true);
         }
-        let Some(ch) = next_char_at(text, i) else { break };
+        let Some(ch) = next_char_at(text, i) else {
+            break;
+        };
         i += ch.len_utf8();
     }
     (bytes.len(), false)
@@ -2438,7 +2442,9 @@ fn skip_diag_dollar_paren(text: &str, start_after_open: usize) -> usize {
                 }
             }
             _ => {
-                let Some(ch) = next_char_at(text, i) else { break };
+                let Some(ch) = next_char_at(text, i) else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2483,7 +2489,9 @@ fn skip_diag_dollar_bracket(text: &str, start_after_open: usize) -> usize {
                 }
             }
             _ => {
-                let Some(ch) = next_char_at(text, i) else { break };
+                let Some(ch) = next_char_at(text, i) else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2541,7 +2549,9 @@ fn skip_diag_dollar_brace(text: &str, start_after_open: usize, outer_double: boo
             }
             continue;
         }
-        let Some(ch) = next_char_at(text, i) else { break };
+        let Some(ch) = next_char_at(text, i) else {
+            break;
+        };
         i += ch.len_utf8();
     }
     bytes.len()
@@ -2574,7 +2584,9 @@ fn find_diag_double_quote_end(text: &str, seg_start: usize) -> (usize, bool) {
             }
             b'"' => return (i, true),
             _ => {
-                let Some(ch) = next_char_at(text, i) else { break };
+                let Some(ch) = next_char_at(text, i) else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2639,7 +2651,9 @@ pub(in crate::executor) fn extract_double_quoted_diagnostic_segment(
                 i += 1;
             }
             _ => {
-                let Some(ch) = next_char_at(segment, i) else { break };
+                let Some(ch) = next_char_at(segment, i) else {
+                    break;
+                };
                 out.push(ch);
                 i += ch.len_utf8();
             }
@@ -2699,7 +2713,9 @@ fn normalize_top_level_dollar_brace_for_diag(span: &str) -> String {
             i += 1;
             continue;
         }
-        let Some(ch) = next_char_at(span, i) else { break };
+        let Some(ch) = next_char_at(span, i) else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -2739,7 +2755,9 @@ pub(in crate::executor) fn nth_quoted_parameter_expansion_start_and_quote_state(
             b'\'' if !in_double => {
                 i += 1;
                 while i < bytes.len() && bytes[i] != b'\'' {
-                    let Some(ch) = next_char_at(raw, i) else { break };
+                    let Some(ch) = next_char_at(raw, i) else {
+                        break;
+                    };
                     i += ch.len_utf8();
                 }
                 if i < bytes.len() {
@@ -2778,7 +2796,9 @@ pub(in crate::executor) fn nth_quoted_parameter_expansion_start_and_quote_state(
                 i += 1;
             }
             _ => {
-                let Some(ch) = next_char_at(raw, i) else { break };
+                let Some(ch) = next_char_at(raw, i) else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2846,7 +2866,9 @@ pub(in crate::executor) fn bad_substitution_diagnostic_word_from_raw(
                 let start = i;
                 i += 1;
                 while i < bytes.len() && bytes[i] != b'\'' {
-                    let Some(ch) = next_char_at(raw, i) else { break };
+                    let Some(ch) = next_char_at(raw, i) else {
+                        break;
+                    };
                     i += ch.len_utf8();
                 }
                 if i < bytes.len() {
@@ -2901,7 +2923,9 @@ pub(in crate::executor) fn bad_substitution_diagnostic_word_from_raw(
                         k += 2;
                         continue;
                     }
-                    let Some(ch) = next_char_at(raw, k) else { break };
+                    let Some(ch) = next_char_at(raw, k) else {
+                        break;
+                    };
                     out.push(ch);
                     k += ch.len_utf8();
                 }
@@ -2926,7 +2950,9 @@ pub(in crate::executor) fn bad_substitution_diagnostic_word_from_raw(
                 i = end;
             }
             _ => {
-                let Some(ch) = next_char_at(raw, i) else { break };
+                let Some(ch) = next_char_at(raw, i) else {
+                    break;
+                };
                 out.push(ch);
                 i += ch.len_utf8();
             }
