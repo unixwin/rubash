@@ -27,6 +27,13 @@
 //! the first loop iteration (x=no / e=no / ef=no / re=no for an
 //! existing executable, an arithmetic diagnostic on stderr, lt=yes).
 
+// Unix-only: the fixture's `[[ -x ... ]]` expectations rest on the POSIX
+// executable bit (chmod 0755 vs 0644), which has no Windows equivalent,
+// so the whole pin is gated to Unix. The DATA-operand dequoting it pins
+// is platform-independent library behavior; only this scenario's
+// file-test setup is POSIX-specific.
+#![cfg(unix)]
+
 use std::process::Command;
 
 fn run(script: &str) -> (String, String, Option<i32>) {
