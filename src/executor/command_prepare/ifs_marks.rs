@@ -1724,9 +1724,12 @@ pub(super) fn merge_alternate_emits(emits: Vec<AlternateEmit>) -> Vec<String> {
 /// :12098-12160). In-band carriers keep themselves plus their payload
 /// byte opaque so an escaped or protected character cannot delimit.
 fn emit_alternate_scanned_text(text: &str, ifs_chars: &str, emits: &mut Vec<AlternateEmit>) {
-    let raw_byte_sentinel =
+    let Some(raw_byte_sentinel) =
         char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-            .expect("raw-byte sentinel is a valid char");
+    else {
+        emits.push(AlternateEmit::Text(text.to_string()));
+        return;
+    };
     let mut chunk = String::new();
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -1778,6 +1781,9 @@ pub(super) fn emit_unquoted_alternate_fields(
         }
         return;
     }
-    let ifs_first = ifs_chars.chars().next().expect("non-empty IFS").to_string();
+    let Some(ifs_first) = ifs_chars.chars().next() else {
+        return;
+    };
+    let ifs_first = ifs_first.to_string();
     emit_alternate_scanned_text(&fields.join(&ifs_first), ifs_chars, emits);
 }
