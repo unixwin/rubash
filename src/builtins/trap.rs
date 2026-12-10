@@ -7,6 +7,7 @@ use super::diagnostic::diagnostic_prefix;
 use crate::platform::Platform;
 use crate::shell::var_table::VarTable;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 pub(crate) const TRAP_LIST: &str = "__RUBASH_TRAPS";
@@ -293,7 +294,10 @@ pub(crate) fn install_fork_inherited_ignore(env_vars: &mut VarTable, signal: &st
     store_trap_list(env_vars, signals);
 }
 
-pub(crate) fn get_trap_action(env_vars: &HashMap<String, String>, signal: &str) -> Option<String> {
+pub(crate) fn get_trap_action<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> Option<String> {
     if reset_trap_signals(env_vars).contains(signal) {
         return None;
     }
@@ -311,8 +315,8 @@ pub(crate) fn get_trap_action(env_vars: &HashMap<String, String>, signal: &str) 
 /// goes through a stack buffer, the pattern `active_trap_action_ref`
 /// already uses, so an untrapped signal — the hot case — allocates
 /// nothing; callers clone only when an action exists.
-pub(crate) fn get_trap_action_fast_ref<'a>(
-    env_vars: &'a HashMap<String, String>,
+pub(crate) fn get_trap_action_fast_ref<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
     signal: &str,
 ) -> Option<&'a str> {
     if env_vars
@@ -342,8 +346,8 @@ pub(crate) fn get_trap_action_fast_ref<'a>(
 /// per bats gather, 70000+ in the probe loop). Semantics identical to
 /// `get_trap_action`: reset-list signals read as unset, empty actions
 /// read as unset.
-pub(crate) fn active_trap_action_ref<'a>(
-    env_vars: &'a HashMap<String, String>,
+pub(crate) fn active_trap_action_ref<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
     signal: &str,
 ) -> Option<&'a str> {
     if env_vars
@@ -375,8 +379,8 @@ pub(crate) fn active_trap_action_ref<'a>(
 /// preamble only needs the presence test, so share its exact semantics
 /// (reset-list signals are absent; empty actions count as unset) without the
 /// allocations.
-pub(crate) fn has_active_trap_action(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn has_active_trap_action<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     signal: &str,
     action_key: &str,
 ) -> bool {
@@ -396,9 +400,9 @@ struct NormalizedSignals {
     invalid: bool,
 }
 
-fn normalized_signals<E>(
+fn normalized_signals<E, S: BuildHasher>(
     args: &[String],
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     stderr: &mut E,
 ) -> io::Result<NormalizedSignals>
 where
@@ -547,7 +551,10 @@ pub(crate) fn remove_trap(env_vars: &mut VarTable, signal: &str) {
     }
 }
 
-pub(crate) fn is_hard_ignored(env_vars: &HashMap<String, String>, signal: &str) -> bool {
+pub(crate) fn is_hard_ignored<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> bool {
     // rubash#2588: GNU's pseudo-signal set is EXIT/DEBUG/ERR/RETURN
     // (signames.h:71-73) — "ERROR" is not a trap name (normalize_signal
     // never produces it; `trap ... ERROR` is rejected), so the arm
@@ -560,7 +567,7 @@ pub(crate) fn is_hard_ignored(env_vars: &HashMap<String, String>, signal: &str) 
         .any(|ignored| ignored == signal)
 }
 
-fn orig_ignored_signals(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn orig_ignored_signals<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
     env_vars
         .get(TRAP_ORIG_IGNORES)
         .map(|value| {
@@ -580,7 +587,9 @@ fn orig_ignored_signals(env_vars: &HashMap<String, String>) -> Vec<String> {
 /// ignores. Windows environment blocks cannot carry empty values (the
 /// per-signal trap keys with "" actions are dropped), so the merged set is
 /// transported in the single non-empty ORIG_IGN variable instead.
-pub(crate) fn transport_inherited_ignores(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn transport_inherited_ignores<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let mut ignored: Vec<String> = trap_list(env_vars)
         .into_iter()
         .filter(|signal| {
@@ -853,8 +862,8 @@ pub(crate) fn clear_debug_trap(env_vars: &mut VarTable) {
     store_trap_list(env_vars, signals);
 }
 
-fn print_traps<W>(
-    env_vars: &HashMap<String, String>,
+fn print_traps<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     selected: Option<&[String]>,
     platform: Platform,
     stdout: &mut W,
@@ -1081,7 +1090,7 @@ fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
     store_reset_traps(env_vars, reset);
 }
 
-fn reset_trap_signals(env_vars: &HashMap<String, String>) -> BTreeSet<String> {
+fn reset_trap_signals<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> BTreeSet<String> {
     env_vars
         .get(TRAP_RESET)
         .map(|value| value.split(':').map(str::to_string).collect())
@@ -1099,7 +1108,7 @@ fn store_reset_traps(env_vars: &mut VarTable, signals: BTreeSet<String>) {
     }
 }
 
-fn trap_list(env_vars: &HashMap<String, String>) -> BTreeSet<String> {
+fn trap_list<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> BTreeSet<String> {
     env_vars
         .get(TRAP_LIST)
         .map(|value| value.split(':').map(str::to_string).collect())
