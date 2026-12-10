@@ -26,7 +26,10 @@ impl Executor {
         quoted: bool,
     ) -> Vec<String> {
         if let Some(values) = self.quoted_positional_at_word_values(word, None) {
-            return values;
+            return values
+                .into_iter()
+                .map(|value| crate::executor::markers::dequote_ctlesc_pairs(&value))
+                .collect();
         }
         if let Some(values) = self.array_at_word_values(word) {
             return values;
