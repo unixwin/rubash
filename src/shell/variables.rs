@@ -7,6 +7,7 @@
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellValue {
@@ -500,7 +501,7 @@ impl VariableStore {
     /// before the store is built; those go through
     /// [`VariableStore::from_var_table`] so seeded names keep their
     /// unexported provenance (rubash#3108).
-    pub fn from_environment(environment: &HashMap<String, String>) -> Self {
+    pub fn from_environment<S: BuildHasher>(environment: &HashMap<String, String, S>) -> Self {
         let mut store = Self::default();
         for (name, value) in environment {
             // GNU variables.c:511-526 (initialize_shell_variables): only

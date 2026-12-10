@@ -6,6 +6,7 @@
 // - hashlib.c (FNV-1a hash_string, prepend-on-insert chains, hash_walk)
 
 use std::collections::{BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::sync::{Mutex, OnceLock};
 
@@ -984,7 +985,7 @@ pub(crate) const DEFAULT_COMP_WORDBREAKS: &str = " \t\n\"'@><=;|&(:";
 
 /// The live `COMP_WORDBREAKS` value: the variable the shell bound at
 /// startup (or the user rebound), falling back to the GNU default.
-pub(crate) fn comp_wordbreaks(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn comp_wordbreaks<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     match env_vars.get("COMP_WORDBREAKS") {
         Some(value) if !value.is_empty() => value.clone(),
         _ => DEFAULT_COMP_WORDBREAKS.to_string(),
@@ -2420,9 +2421,9 @@ where
 /// pcomplete.c:1431-1450: gen_action_completions(CA_DIRECTORY, word) —
 /// directory entries under the word's directory prefix, filtered by the
 /// word prefix the way the file/directory actions filter.
-fn directory_candidates_matching(
+fn directory_candidates_matching<S: BuildHasher>(
     word: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     settings: &ReadlineCompletionSettings,
 ) -> Vec<Candidate> {
     path_completion_candidates(word, PathCompletionKind::Directory, env_vars, settings)
@@ -2435,9 +2436,9 @@ fn directory_candidates_matching(
 /// readline's default filename completion open) — filename candidates
 /// under the word's directory prefix, word-filtered like the
 /// CA_FILE action.
-fn filename_candidates_matching(
+fn filename_candidates_matching<S: BuildHasher>(
     word: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     settings: &ReadlineCompletionSettings,
 ) -> Vec<Candidate> {
     path_completion_candidates(word, PathCompletionKind::File, env_vars, settings)
@@ -2501,10 +2502,10 @@ enum PathCompletionKind {
     File,
 }
 
-fn path_completion_candidates(
+fn path_completion_candidates<S: BuildHasher>(
     word: &str,
     kind: PathCompletionKind,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     settings: &ReadlineCompletionSettings,
 ) -> Vec<Candidate> {
     // Programmable-completion words reach the builtin with their quotes
@@ -2621,7 +2622,9 @@ fn path_completion_base(word: &str) -> (&str, &str) {
     (&word[..separator_index], &word[..=separator_index])
 }
 
-fn enabled_builtin_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn enabled_builtin_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     let disabled = disabled_builtin_completion_candidates(env_vars);
     shell_builtin_names()
         .iter()
@@ -2631,7 +2634,9 @@ fn enabled_builtin_completion_candidates(env_vars: &HashMap<String, String>) -> 
         .collect()
 }
 
-fn disabled_builtin_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn disabled_builtin_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     // Read through the carrier's owner (rubash#2942): the parse used to
     // be duplicated here with the old colon split.
     let mut candidates = crate::builtins::enable::disabled_builtins(env_vars);
@@ -2663,7 +2668,9 @@ fn signal_completion_candidates() -> Vec<String> {
     candidates
 }
 
-fn hostname_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn hostname_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     // GNU bashline.c:795 snarf_hosts_from_file (reached through
     // get_hostname_list for CA_HOSTNAME): parse $HOSTFILE (default
     // /etc/hosts) line by line — skip blank/comment lines, follow
@@ -2752,7 +2759,9 @@ fn snarf_hosts_from_file(path: &str, out: &mut Vec<String>, depth: usize) -> boo
     true
 }
 
-fn user_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn user_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     // GNU lib/readline/complete.c:2377 rl_username_completion_function
     // walks getpwent() entries in database order; the files-backed
     // database is /etc/passwd (name = first colon field). The
@@ -2779,8 +2788,8 @@ fn user_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String>
 /// generated texts against the full word, so the sigil has to ride
 /// the candidates themselves; a plain word generates bare names.
 /// (bash_groupname_completion_function has no such sigil rule.)
-fn user_completion_candidates_for_word(
-    env_vars: &HashMap<String, String>,
+fn user_completion_candidates_for_word<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     word: &str,
 ) -> Vec<String> {
     let names = user_completion_candidates(env_vars);
@@ -2791,7 +2800,9 @@ fn user_completion_candidates_for_word(
     }
 }
 
-fn group_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn group_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     // GNU bashline.c:2723 bash_groupname_completion_function walks
     // getgrent() entries in database order over /etc/group (name =
     // first colon field); see user_completion_candidates (rubash#1794).
@@ -2809,7 +2820,10 @@ fn group_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<String
 /// The Windows fallback for -A user/-A group: the account names the
 /// environment itself carries, sorted and deduplicated.
 #[cfg(windows)]
-fn env_account_candidates(env_vars: &HashMap<String, String>, keys: &[&str]) -> Vec<String> {
+fn env_account_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    keys: &[&str],
+) -> Vec<String> {
     let mut candidates = keys
         .iter()
         .filter_map(|name| env_vars.get(*name))
@@ -3079,8 +3093,8 @@ fn job_completion_candidates(
     candidates
 }
 
-fn command_completion_candidates(
-    env_vars: &HashMap<String, String>,
+fn command_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     aliases: &HashMap<String, Alias>,
     function_names: &[String],
 ) -> Vec<Candidate> {
@@ -3140,7 +3154,9 @@ fn path_candidates_cache() -> &'static Mutex<PathCandidatesCache> {
     })
 }
 
-fn path_command_completion_candidates(env_vars: &HashMap<String, String>) -> Vec<Candidate> {
+fn path_command_completion_candidates<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<Candidate> {
     let Some(path_value) = env_vars.get("PATH") else {
         return Vec::new();
     };
