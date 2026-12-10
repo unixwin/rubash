@@ -8001,9 +8001,18 @@ fn skip_raw_command_substitution(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index = skip_raw_ansi_c_span(chars, index + 2);
                 continue;
@@ -9150,5 +9159,34 @@ mod command_word_materialization_tests {
         let (out_ok, ok2) = super::mark_quoted_ifs_from_raw_checked(raw_ok, &lit_ok, ifs, false);
         assert!(ok2, "matching simulation must report true");
         assert_ne!(out_ok, lit_ok);
+    }
+
+    #[test]
+    fn skip_raw_command_substitution_does_not_skip_closer_after_quote_or_backtick() {
+        // rubash#4489: skip_raw_quote / skip_raw_backtick already return the
+        // index right after the closing delimiter; falling through to
+        // `index += 1` skipped a `)` immediately following the quote/backtick
+        // and desynced the enclosing span scan.
+        for (raw, expected_end) in [
+            ("$(printf '')tail", 12usize),
+            ("$(printf \"\")tail", 12usize),
+            ("$(echo `true`)tail", 14usize),
+        ] {
+            let chars: Vec<char> = raw.chars().collect();
+            assert_eq!(
+                super::skip_raw_command_substitution(&chars, 2),
+                expected_end,
+                "raw={raw}"
+            );
+        }
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf '')\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(printf \"\")\"\""
+        )));
+        assert!(super::raw_word_is_partially_quoted(Some(
+            "$(echo `true`)\"\""
+        )));
     }
 }
