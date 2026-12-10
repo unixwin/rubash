@@ -28,3 +28,5 @@ mod issue4447_negative_length_declare_slice;
 
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
+#[path = "issues_4400_4599/issue4519_quoted_braces_no_exponential_expand.rs"]
+mod issue4519_quoted_braces_no_exponential_expand;

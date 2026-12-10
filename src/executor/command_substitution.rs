@@ -667,7 +667,11 @@ impl Executor {
         for (index, word) in words[1..].iter().enumerate() {
             let quote = word_parts.get(index + 1).map(|(_, q)| *q);
             let unquoted = quote != Some(true);
-            let braced = crate::expand::braces::expand_braces(word);
+            let braced = if unquoted && word.contains('{') {
+                crate::expand::braces::expand_braces(word)
+            } else {
+                vec![word.clone()]
+            };
             if braced.len() > 1 {
                 for item in braced {
                     let expanded = self.expand_protected_tilde(&item, quote);

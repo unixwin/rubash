@@ -10,6 +10,24 @@ pub fn expand_braces(word: &str) -> Vec<String> {
     brace_expand(word)
 }
 
+/// Report whether `expand_braces(text)` would produce more than one word,
+/// without materializing the Cartesian product of multiple brace groups
+/// (rubash#4519).
+pub(crate) fn has_brace_expansion(text: &str) -> bool {
+    let mut rest = text;
+    while let Some((open, close, etype)) = find_first_valid_brace(rest) {
+        let amble = &rest[open + 1..close];
+        if etype == BRACE_COMMA {
+            return true;
+        }
+        if etype == BRACE_SEQ && expand_range_tagged(amble).is_some_and(|seq| seq.len() > 1) {
+            return true;
+        }
+        rest = &rest[close + 1..];
+    }
+    false
+}
+
 /// One product of brace expansion, with the one fact about it that the
 /// plain text cannot carry: whether an empty product is a word that
 /// nevertheless exists.
