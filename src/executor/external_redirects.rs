@@ -1208,7 +1208,12 @@ impl Executor {
         {
             let stdout_target = self.expand_redirect_target(stdout_redirect);
             let stderr_target = self.expand_redirect_target(stderr_redirect);
-            if stdout_target == stderr_target {
+            // rubash#4531: descriptor targets (`>&3 2>&1`) are not filenames;
+            // decline here so the separate stdout/stderr redirectors dup fd 3.
+            if stdout_target == stderr_target
+                && redirect_target_fd(&stdout_target).is_none()
+                && dev_stdio_redirect_fd(&stdout_target).is_none()
+            {
                 // rubash#3875: adopt the gate's one open for the
                 // combined entry when the plan declined (the
                 // plan-side adoption, reused for the legacy branch);
@@ -1239,7 +1244,11 @@ impl Executor {
         {
             let stdout_target = self.expand_redirect_target(stdout_redirect);
             let stderr_target = self.expand_redirect_target(stderr_redirect);
-            if stdout_target == stderr_target {
+            // rubash#4531: descriptor targets are not filenames (see above).
+            if stdout_target == stderr_target
+                && redirect_target_fd(&stdout_target).is_none()
+                && dev_stdio_redirect_fd(&stdout_target).is_none()
+            {
                 // rubash#3875: same adoption as the truncating pair
                 // above; the classified append open (rubash#1964)
                 // stays for entries the gate never recorded.
