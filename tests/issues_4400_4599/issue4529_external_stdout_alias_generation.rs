@@ -40,8 +40,5 @@ echo "4:[$( { v=$( { sort in; } >&3 ); echo "v=$v"; } 3>&1 )]"
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stderr, "");
-    assert_eq!(
-        stdout,
-        "1:[X\nv=]\n2:X\n2:v=\n3:[err\nv=]\n4:[X\nv=]\n"
-    );
+    assert_eq!(stdout, "1:[X\nv=]\n2:X\n2:v=\n3:[err\nv=]\n4:[X\nv=]\n");
 }
