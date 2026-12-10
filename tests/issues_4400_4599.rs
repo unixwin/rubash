@@ -64,6 +64,8 @@ mod issue4522_large_proc_redirect_no_hang;
 mod issue4524_inline_tr_newline_set2;
 #[path = "issues_4400_4599/issue4526_redirected_procsub_funsub_stdout.rs"]
 mod issue4526_redirected_procsub_funsub_stdout;
+#[path = "issues_4400_4599/issue4529_external_stdout_alias_generation.rs"]
+mod issue4529_external_stdout_alias_generation;
 #[path = "issues_4400_4599/issue4530_comsub_after_exec_stdout_restore.rs"]
 mod issue4530_comsub_after_exec_stdout_restore;
 #[path = "issues_4400_4599/issue4531_combined_redirect_fd_target.rs"]
