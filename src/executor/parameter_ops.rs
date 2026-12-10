@@ -1120,6 +1120,29 @@ mod tests {
     }
 
     #[test]
+    fn matching_parameter_brace_skips_quoted_brace_in_patsub_replacement() {
+        let single_quoted = "y//a/'${B}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, true, false),
+            Some(single_quoted.len() - 1)
+        );
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, false, false),
+            Some(single_quoted.len() - 1)
+        );
+        let sq_brace = "y//a/'}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(sq_brace, true, false),
+            Some(sq_brace.len() - 1)
+        );
+        let dq_brace = "y//a/"}"}";
+        assert_eq!(
+            matching_parameter_brace_in_context(dq_brace, true, false),
+            Some(dq_brace.len() - 1)
+        );
+    }
+
+    #[test]
     fn matching_parameter_brace_plain_body_fast_arm_matches_scanner() {
         // The inert-prefix fast arm returns the first `}`; every one of
         // these has no byte that GNU's extract_dollar_brace_string
