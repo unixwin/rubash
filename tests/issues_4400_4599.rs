@@ -86,6 +86,8 @@ mod issue4531_combined_redirect_fd_target;
 mod issue4535_child_bash_stdout_stderr_fds;
 #[path = "issues_4400_4599/issue4536_pipeline_stage_stdout_alias_escape.rs"]
 mod issue4536_pipeline_stage_stdout_alias_escape;
+#[path = "issues_4400_4599/issue4537_combined_dev_stdio_redirect.rs"]
+mod issue4537_combined_dev_stdio_redirect;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
