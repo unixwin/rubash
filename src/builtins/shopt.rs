@@ -482,7 +482,10 @@ fn canonical_shopt_name(name: &str) -> &str {
     }
 }
 
-pub(crate) fn option_enabled<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> bool {
+pub(crate) fn option_enabled<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     let name = canonical_shopt_name(name);
     match name {
         "xpg_echo" => xpg_echo_enabled(),

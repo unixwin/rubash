@@ -1,7 +1,7 @@
 //! Pathname expansion (globbing) for command words.
 
-use std::path::{Path, PathBuf};
 use std::hash::BuildHasher;
+use std::path::{Path, PathBuf};
 
 use crate::executor::path::{shell_directory_entries_in, shell_path_to_windows};
 
@@ -23,7 +23,9 @@ fn anchored_physical<S: BuildHasher>(
 
 /// The session cwd for call sites that hold no Executor (completion,
 /// declare storage): $PWD is the session cwd's logical display form.
-pub(crate) fn env_cwd_path<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> PathBuf {
+pub(crate) fn env_cwd_path<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> PathBuf {
     if let Some(pwd) = env_vars.get("PWD") {
         let physical = shell_path_to_windows(pwd, env_vars);
         if physical.is_absolute() {
@@ -258,7 +260,10 @@ pub(crate) fn source_literal_glob_pattern(raw: &str) -> Option<String> {
 }
 
 /// Check if a shopt option is enabled.
-fn shopt_enabled<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>, name: &str) -> bool {
+fn shopt_enabled<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     crate::builtins::shopt::option_enabled(env_vars, name)
 }
 
@@ -1776,7 +1781,9 @@ fn split_ignore_specs(value: &str, extglob: bool) -> Vec<String> {
 /// (the assignment enables the dotglob side effect) while only unsetting
 /// restores the default; pattern filtering itself requires a non-null
 /// value.
-fn globignore_assigned<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> bool {
+fn globignore_assigned<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> bool {
     // pathexp.c:507-515 setup_glob_ignore: the GLOBIGNORE side effect and
     // the dotglob shopt share ONE cell (glob_dot_filenames). Assigning a
     // NON-NULL value parses >=1 ignore spec and turns the cell ON
@@ -2477,7 +2484,9 @@ struct GlobSortSpec {
 /// Port of pathexp.c setup_globsort: leading whitespace skipped, a leading
 /// `+` is ignored, a leading `-` reverses, an unknown name collapses to
 /// SORT_NONE (the reverse bit is dropped with it).
-fn globsort_spec<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> GlobSortSpec {
+fn globsort_spec<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> GlobSortSpec {
     let default = GlobSortSpec { kind: SORT_NONE };
     let Some(value) = env_vars.get("GLOBSORT") else {
         return default;

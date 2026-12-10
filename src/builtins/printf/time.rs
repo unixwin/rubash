@@ -72,7 +72,10 @@ pub(super) fn format_time_value<S: BuildHasher>(
     )
 }
 
-pub(crate) fn format_current_time<S: BuildHasher>(format: &str, env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn format_current_time<S: BuildHasher>(
+    format: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let timezone = TimeZoneRule::from_env(
         env_vars.get("TZ").map(String::as_str),
         env_vars.get("TZDIR").map(String::as_str),

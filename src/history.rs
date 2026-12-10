@@ -35,10 +35,10 @@
 //! the host's single-stream discipline to keep.
 
 use std::cell::RefCell;
-use std::hash::BuildHasher;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 use std::rc::Rc;
 

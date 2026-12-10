@@ -1,7 +1,7 @@
-use std::hash::BuildHasher;
 use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Emits an emulated external command's bare stdout write-error

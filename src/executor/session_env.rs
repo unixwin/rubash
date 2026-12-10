@@ -49,8 +49,8 @@
 //! startup consumers that run before any Session exists.
 
 use std::cell::RefCell;
-use std::hash::BuildHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::rc::{Rc, Weak};
 
 /// One lineage's view of its process environment block.

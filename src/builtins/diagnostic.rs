@@ -35,7 +35,9 @@ use std::hash::BuildHasher;
 
 /// The carrier getter over an executor env map, in the shape the
 /// `builtins::prefix` chain consumes.
-fn map_get<'a, S: BuildHasher>(env_vars: &'a HashMap<String, String, S>) -> impl Fn(&str) -> Option<String> + 'a {
+fn map_get<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
+) -> impl Fn(&str) -> Option<String> + 'a {
     move |key: &str| env_vars.get(key).cloned()
 }
 
@@ -89,7 +91,9 @@ pub(crate) fn sys_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String
 /// GNU error.c:453 err_readonly (report_error family): the bare
 /// `VAR: readonly variable` bind diagnostic honors gnu_errfmt
 /// (rubash#1038), unlike the builtin_error lines.
-pub(crate) fn readonly_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn readonly_error_prefix<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     if let Some(name) = interactive_name(env_vars) {
         return format!("{name}: ");
     }

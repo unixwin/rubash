@@ -6,8 +6,8 @@
 
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
-use std::hash::BuildHasher;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellValue {

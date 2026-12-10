@@ -1,7 +1,9 @@
-use std::hash::BuildHasher;
 use super::*;
+use std::hash::BuildHasher;
 
-pub(in crate::executor) fn prompt_username<S: BuildHasher>(_env_vars: &HashMap<String, String, S>) -> String {
+pub(in crate::executor) fn prompt_username<S: BuildHasher>(
+    _env_vars: &HashMap<String, String, S>,
+) -> String {
     // GNU parse.y:6542-6551 (decode_prompt_string `case 'u'`): the prompt
     // renders current_user.user_name, which get_current_user_info
     // (shell.c:1877-1915) fills ONCE per process from

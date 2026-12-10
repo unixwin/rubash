@@ -1,5 +1,5 @@
-use std::hash::BuildHasher;
 use super::*;
+use std::hash::BuildHasher;
 
 /// How one `BASH_FUNC_*%%` entry's import failed, split the way GNU
 /// splits it (rubash#2728). The caller owns printing: both classes end

@@ -269,7 +269,9 @@ pub fn is_disabled<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: 
 /// older shell in the colon-joined form reads as one inert name that
 /// matches no builtin; the carrier is rubash-internal and is rewritten
 /// on the first `enable` change.)
-pub(crate) fn disabled_builtins<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
+pub(crate) fn disabled_builtins<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     env_vars
         .get(DISABLED_BUILTINS)
         .map(|value| {

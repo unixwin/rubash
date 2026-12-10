@@ -12,7 +12,10 @@ pub(super) fn starts_with_dot_component(path: &Path) -> bool {
     )
 }
 
-pub(super) fn current_logical_pwd<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cwd: &Path) -> PathBuf {
+pub(super) fn current_logical_pwd<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> PathBuf {
     if let Some(pwd) = shell_var(env_vars, "PWD") {
         if cfg!(windows) && pwd.starts_with('/') {
             return PathBuf::from(pwd);
@@ -44,7 +47,10 @@ pub(super) fn current_logical_pwd<S: BuildHasher>(env_vars: &HashMap<String, Str
 /// (ABSPATH + same_file(temp_string, ".")): $PWD when it names the
 /// session's current directory, the physical session cwd otherwise
 /// (rubash#2143).
-pub(crate) fn validated_logical_pwd<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cwd: &Path) -> PathBuf {
+pub(crate) fn validated_logical_pwd<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> PathBuf {
     if let Some(logical) = crate::builtins::pwd::logical_pwd_if_current(cwd, env_vars) {
         return PathBuf::from(logical);
     }
@@ -194,7 +200,10 @@ pub(crate) fn preserve_leading_double_slash(raw: &str, normalized: &str) -> Stri
     }
 }
 
-pub(super) fn shell_var<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> Option<String> {
+pub(super) fn shell_var<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> Option<String> {
     // HOME and OLDPWD are shell variables managed by the shell itself
     // (unset removes them from env_vars). On Windows, env::var still
     // returns the original process value after unset because

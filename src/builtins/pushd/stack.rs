@@ -8,7 +8,10 @@ use std::path::Path;
 
 const SEP: char = crate::executor::markers::DIR_STACK_FIELD_SEP;
 
-pub(crate) fn load_stack<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cwd: &Path) -> Vec<String> {
+pub(crate) fn load_stack<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> Vec<String> {
     let carrier = load_stack_carrier(env_vars);
     if !carrier.is_empty() {
         // GNU pushd.def:301 pushes the RAW -n operand word (savestring),
@@ -34,7 +37,10 @@ pub(crate) fn load_stack<S: BuildHasher>(env_vars: &HashMap<String, String, S>, 
 /// here let a forged `PWD=/elsewhere` leak into dirs / ${DIRSTACK[0]} /
 /// ${#DIRSTACK[@]} even though no directory change ever happened
 /// (rubash#2408).
-fn validated_stack_top<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cwd: &Path) -> String {
+fn validated_stack_top<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> String {
     let validated = validated_logical_pwd(env_vars, cwd);
     shell_pwd_display_path(&validated.to_string_lossy())
 }
@@ -44,7 +50,9 @@ fn validated_stack_top<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cw
 /// consults pushd_directory_list and $PWD, never the working directory,
 /// so the tilde layer composes from this plus $PWD rather than from
 /// load_stack's validated element 0 (rubash#2408).
-pub(crate) fn load_stack_carrier<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
+pub(crate) fn load_stack_carrier<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     match env_vars.get(DIR_STACK) {
         Some(value) if !value.is_empty() => value.split(SEP).map(str::to_string).collect(),
         _ => Vec::new(),
@@ -73,7 +81,10 @@ pub(crate) fn stack_value<S: BuildHasher>(
     load_stack(env_vars, cwd).get(index).cloned()
 }
 
-pub(crate) fn stack_words<S: BuildHasher>(env_vars: &HashMap<String, String, S>, cwd: &Path) -> String {
+pub(crate) fn stack_words<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> String {
     load_stack(env_vars, cwd).join(" ")
 }
 
@@ -99,7 +110,10 @@ pub(crate) fn set_stack_value(env_vars: &mut VarTable, cwd: &Path, index: usize,
     }
 }
 
-pub(super) fn logical_dir_exists<S: BuildHasher>(dir: &str, env_vars: &HashMap<String, String, S>) -> bool {
+pub(super) fn logical_dir_exists<S: BuildHasher>(
+    dir: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     // The shell keeps POSIX-looking paths in PWD even on Windows.  Resolve
     // those paths before checking them, while allowing relative operands such
     // as `pushd .` and `pushd ..` against the process working directory.

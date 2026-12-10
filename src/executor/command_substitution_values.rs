@@ -1,7 +1,7 @@
-use std::hash::BuildHasher;
 use super::command_registry::{comsub_front_slot, ComsubFrontSlot};
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Expand one command-substitution argument word, applying pathname
@@ -1143,8 +1143,8 @@ impl Executor {
             let delivery = self.ambient_fd_pins_unbound();
             let backing_dups = delivery.backing_dups.clone();
             if !delivery.is_empty() {
+                use std::hash::BuildHasher;
                 use std::os::unix::process::CommandExt;
-use std::hash::BuildHasher;
                 // SAFETY: same contract as attach_ambient_fd_pins —
                 // the closure runs only in the forked child before
                 // exec and only dup2/closes raw descriptors and opens

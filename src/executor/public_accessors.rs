@@ -1,6 +1,6 @@
-use std::hash::BuildHasher;
 use super::*;
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 
 /// array.c:516 array_insert over the sparse PIPESTATUS entry list:
 /// an element already living at `index` is replaced in place (the

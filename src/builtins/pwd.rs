@@ -4,8 +4,8 @@
 //! - builtins/cd.def (`pwd_builtin`)
 
 use std::collections::HashMap;
-use std::hash::BuildHasher;
 use std::env;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -383,14 +383,20 @@ where
 /// forward slashes like Git Bash (`C:/tmp`, `//srv/share`). Off
 /// Windows there is no win32 spelling: print the resolved POSIX form.
 #[cfg(windows)]
-fn win32_display_path<S: BuildHasher>(display: &str, env_vars: &HashMap<String, String, S>) -> String {
+fn win32_display_path<S: BuildHasher>(
+    display: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     crate::executor::path::shell_path_to_windows(display, env_vars)
         .to_string_lossy()
         .replace('\\', "/")
 }
 
 #[cfg(not(windows))]
-fn win32_display_path<S: BuildHasher>(display: &str, _env_vars: &HashMap<String, String, S>) -> String {
+fn win32_display_path<S: BuildHasher>(
+    display: &str,
+    _env_vars: &HashMap<String, String, S>,
+) -> String {
     display.to_string()
 }
 
@@ -486,7 +492,11 @@ pub(crate) fn logical_value_names_cwd<S: BuildHasher>(
 /// through the same shell-path translation `logical_value_names_cwd`
 /// uses, so a symlinked spelling still compares equal to the
 /// directory it names (rubash#3575).
-fn same_file<S: BuildHasher>(cwd: &Path, tcwd: &str, env_vars: &HashMap<String, String, S>) -> bool {
+fn same_file<S: BuildHasher>(
+    cwd: &Path,
+    tcwd: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let value_fs = crate::executor::path::shell_path_to_windows(tcwd, env_vars);
     let Ok(current) = std::fs::metadata(cwd) else {
         return false;

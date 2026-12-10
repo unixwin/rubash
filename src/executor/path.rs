@@ -5,8 +5,8 @@
 // - findcmd.h
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::hash::BuildHasher;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -278,7 +278,9 @@ fn session_slice_and_mirror<'a>(
 /// are dropped by the next lookup's reset anyway (rubash#1551). The flush
 /// is slice-scoped (rubash#2078): a sibling session's PATH bind must not
 /// drop this session's remembered locations.
-pub(crate) fn flush_command_lookup_cache_hashed<S: BuildHasher>(env_vars: &HashMap<String, String, S>) {
+pub(crate) fn flush_command_lookup_cache_hashed<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) {
     let scope = session_scope(env_vars);
     let mut stores = command_lookup_stores();
     session_hashed_mirror(&mut stores, &scope).clear();
@@ -307,7 +309,9 @@ pub(crate) struct HashedCacheForkGuard {
     saved: HashMap<String, Option<PathBuf>>,
 }
 
-pub(crate) fn hashed_cache_fork_guard<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> HashedCacheForkGuard {
+pub(crate) fn hashed_cache_fork_guard<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> HashedCacheForkGuard {
     let scope = session_scope(env_vars);
     let saved = {
         let mut stores = command_lookup_stores();
@@ -358,7 +362,10 @@ fn set_dot_found_in_search<S: BuildHasher>(env_vars: &HashMap<String, String, S>
 /// in `__RUBASH_HASH_TABLE` and the in-memory lookup cache here; both must be
 /// invalidated together or the next `find_user_command(name)` returns the
 /// stale cached path.
-pub(crate) fn remove_command_lookup_cache<S: BuildHasher>(name: &str, env_vars: &HashMap<String, String, S>) {
+pub(crate) fn remove_command_lookup_cache<S: BuildHasher>(
+    name: &str,
+    env_vars: &HashMap<String, String, S>,
+) {
     // Cache keys are folded names (see find_user_command, rubash#3076).
     let folded_name = crate::executor::substitution_metadata::fold_literal_char_escapes(name);
     let name = folded_name.as_str();
@@ -439,14 +446,19 @@ pub(crate) fn anchor_at_session_cwd<S: BuildHasher>(
 /// open keeps GNU's ENOENT shape instead of resolving to the cwd
 /// directory itself. Diagnostics keep the as-typed spelling; only
 /// opens use this form.
-pub(crate) fn anchored_file_operand<S: BuildHasher>(name: &str, env_vars: &HashMap<String, String, S>) -> PathBuf {
+pub(crate) fn anchored_file_operand<S: BuildHasher>(
+    name: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> PathBuf {
     if name.is_empty() {
         return PathBuf::from(name);
     }
     anchor_at_session_cwd(shell_path_to_windows(name, env_vars), env_vars)
 }
 
-pub(crate) fn command_lookup_fingerprint<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn command_lookup_fingerprint<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     const ENV_KEYS: &[&str] = &[
         "PATH",
         // G-02: cached lookup results are anchored at the session cwd
@@ -611,7 +623,10 @@ pub(crate) fn path_is_unset<S: BuildHasher>(env_vars: &HashMap<String, String, S
     !env_vars.contains_key("PATH")
 }
 
-pub fn find_user_command<S: BuildHasher>(name: &str, env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+pub fn find_user_command<S: BuildHasher>(
+    name: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     if name.is_empty() {
         return None;
     }
@@ -1380,7 +1395,10 @@ fn find_user_command_uncached<S: BuildHasher>(
 /// (`posixly_correct == 0` gate). Reuses the assignment-layer tilde
 /// helper: `~`/`~/...` via $HOME, `~+`/`~-`/`~N` via the dirstack,
 /// `~user[/rest]` via getpwnam; an unresolvable user stays verbatim.
-pub(crate) fn expand_path_element_tilde<S: BuildHasher>(dir: &str, env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn expand_path_element_tilde<S: BuildHasher>(
+    dir: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     if !dir.starts_with('~') {
         return dir.to_string();
     }
@@ -1500,7 +1518,10 @@ fn find_in_path_walk_unix_inner<S: BuildHasher>(
 /// equality, canonicalized here). Both faces need it: the unix stat walk
 /// and the Windows listing walk record the same CHKDOT verdict
 /// (rubash#3551).
-fn path_element_is_session_cwd<S: BuildHasher>(anchored_dir: &Path, env_vars: &HashMap<String, String, S>) -> bool {
+fn path_element_is_session_cwd<S: BuildHasher>(
+    anchored_dir: &Path,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let cwd = anchor_at_session_cwd(PathBuf::from("."), env_vars);
     match (
         std::fs::canonicalize(&cwd),
@@ -1781,7 +1802,9 @@ pub fn find_shell<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Opti
         .or_else(find_standard_unix_shell)
 }
 
-fn configured_compatible_shell<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+fn configured_compatible_shell<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     let value = env_vars
         .get(COMPATIBLE_SHELL_PATH_ENV)
         .filter(|value| !value.is_empty())?;
@@ -3227,7 +3250,10 @@ fn is_namespace_bridge_program(program: &Path) -> bool {
 /// (or fd's silent empty result). Those members now classify as native
 /// and take the engine translation funnel.
 #[cfg(windows)]
-fn posix_aware_child<S: BuildHasher>(program: &Path, env_vars: &HashMap<String, String, S>) -> bool {
+fn posix_aware_child<S: BuildHasher>(
+    program: &Path,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     if is_winuxcmd_dispatcher(program) {
         return true;
     }
@@ -3270,7 +3296,10 @@ pub(in crate::executor) fn winuxcmd_fifo_marker_aware<S: BuildHasher>(
 /// membership under a WinuxCmd root is necessary but not sufficient: a
 /// separate file in the same directory (rg, bat, fd, shim) is native.
 #[cfg(windows)]
-fn is_winuxcmd_applet<S: BuildHasher>(program: &Path, env_vars: &HashMap<String, String, S>) -> bool {
+fn is_winuxcmd_applet<S: BuildHasher>(
+    program: &Path,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let under_tree = if let Some(home) = env_vars
         .get("WINUXCMD_HOME")
         .filter(|value| !value.is_empty())
@@ -3351,7 +3380,9 @@ fn same_windows_file(left: &Path, right: &Path) -> bool {
 }
 
 #[cfg(windows)]
-fn find_winuxcmd_dispatcher<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+fn find_winuxcmd_dispatcher<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     // Neutral names first; WINUXCMD/WINUXCMD_PATH are pre-rename
     // compatibility fallbacks (remove once hosts stop exporting them).
     for name in [
@@ -3376,7 +3407,11 @@ fn find_winuxcmd_dispatcher<S: BuildHasher>(env_vars: &HashMap<String, String, S
 }
 
 #[cfg(windows)]
-fn winuxcmd_has_command<S: BuildHasher>(dispatcher: &Path, name: &str, env_vars: &HashMap<String, String, S>) -> bool {
+fn winuxcmd_has_command<S: BuildHasher>(
+    dispatcher: &Path,
+    name: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let mut command = Command::new(dispatcher);
     command.arg("help").arg(name);
     for key in ["SystemRoot", "WINDIR", "ComSpec"] {
@@ -3510,7 +3545,10 @@ fn windows_drive_entry_to_shell(entry: &str) -> String {
 ///
 /// Logical shell PATH entries are converted to their real Windows directories
 /// before a native child process is started.
-pub(crate) fn shell_path_to_process<S: BuildHasher>(path: &str, env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn shell_path_to_process<S: BuildHasher>(
+    path: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     if path.is_empty() {
         return String::new();
     }
@@ -3665,7 +3703,10 @@ fn native_null_device_argument(arg: &str) -> Option<String> {
     None
 }
 
-fn external_argument_path<S: BuildHasher>(arg: &str, env_vars: &HashMap<String, String, S>) -> String {
+fn external_argument_path<S: BuildHasher>(
+    arg: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     if cfg!(windows) {
         if let Some(repaired) = repair_windows_drive_slash_argument(arg) {
             return repaired;
@@ -3783,7 +3824,10 @@ pub(in crate::executor) fn external_child_uses_native_env<S: BuildHasher>(
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn env_var_excluded_by_rubash_conv_excl<S: BuildHasher>(name: &str, env_vars: &HashMap<String, String, S>) -> bool {
+fn env_var_excluded_by_rubash_conv_excl<S: BuildHasher>(
+    name: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let Some(excl) = env_vars
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("__RUBASH_ENV_CONV_EXCL"))
@@ -4086,7 +4130,10 @@ fn translated_virtual_system_root_argument<S: BuildHasher>(
 /// keep the engine translation from rubash#592, so the coreutils still receive
 /// the Windows spelling today's shipped toolchain is guaranteed to open.
 #[cfg(windows)]
-fn windows_shell_namespace_argument<S: BuildHasher>(arg: &str, env_vars: &HashMap<String, String, S>) -> bool {
+fn windows_shell_namespace_argument<S: BuildHasher>(
+    arg: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     if !arg.starts_with('/') {
         return false;
     }
@@ -4396,7 +4443,10 @@ pub(crate) fn completion_executable_qualifies<S: BuildHasher>(
 /// answer (the Windows no-/bin default stays a redirect). An existing
 /// but non-executable literal file also keeps the redirect, per the
 /// issue's two-clause gate (存在且可执行 -> 真实 exec，缺席 -> 维持改道).
-pub(crate) fn literal_executable_file<S: BuildHasher>(spelling: &str, env_vars: &HashMap<String, String, S>) -> bool {
+pub(crate) fn literal_executable_file<S: BuildHasher>(
+    spelling: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let candidate = anchor_at_session_cwd(shell_path_to_windows(spelling, env_vars), env_vars);
     executable_candidate(&candidate, env_vars).is_some()
 }
@@ -4429,7 +4479,10 @@ pub(crate) fn slash_name_is_describable<S: BuildHasher>(
     }
 }
 
-fn executable_candidate<S: BuildHasher>(path: &Path, env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+fn executable_candidate<S: BuildHasher>(
+    path: &Path,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     // Extensionless names probe every PATHEXT candidate before the bare file
     // (native wrappers like `code.cmd` win over an extensionless `code`).
     // The post-is_file pass below must not repeat that same scan on a miss.
@@ -5237,7 +5290,9 @@ fn memoized_tools_dir(path_value: &str) -> Option<PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn windows_posix_tools_dir<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+pub(crate) fn windows_posix_tools_dir<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     // The toolset location is a host property: a script that overwrites
     // PATH (`PATH=/bin:/usr/bin`, invocation.tests) must not lose it, so
     // Executor::new pins the startup PATH into __RUBASH_POSIX_TOOLS_DIR
@@ -5281,7 +5336,10 @@ fn shell_drive_entry_to_windows(entry: &str) -> PathBuf {
     PathBuf::from(entry)
 }
 
-fn map_windows_home_path<S: BuildHasher>(normalized: &str, env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+fn map_windows_home_path<S: BuildHasher>(
+    normalized: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     if normalized != "/home" && !normalized.starts_with("/home/") {
         return None;
     }
@@ -5301,7 +5359,9 @@ fn map_windows_home_path<S: BuildHasher>(normalized: &str, env_vars: &HashMap<St
     Some(mapped)
 }
 
-fn windows_real_home_path<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+fn windows_real_home_path<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     ["HOME", "USERPROFILE"]
         .into_iter()
         .filter_map(|name| {
@@ -9507,7 +9567,10 @@ pub fn shell_pwd_display_path(path: &str) -> String {
 /// `/tmp/linkbash` to the real binary (rubash#3318). None when nothing
 /// resolves: GNU falls back to the login shell there, and the caller
 /// keeps its existing fallback.
-pub fn bash_invocation_name<S: BuildHasher>(argv0: &str, env_vars: &HashMap<String, String, S>) -> Option<String> {
+pub fn bash_invocation_name<S: BuildHasher>(
+    argv0: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<String> {
     // set_shell_name (shell.c:1795) keeps argv[0] verbatim including a
     // `-` login mark; for get_bash_name's purposes the mark only ever
     // precedes the bare name (`-bash`), so strip it for resolution.

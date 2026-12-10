@@ -180,7 +180,10 @@ pub(crate) fn shell_option_names() -> impl Iterator<Item = &'static str> {
     SHELL_OPTIONS.iter().map(|option| option.name)
 }
 
-pub(crate) fn shell_option_enabled<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> bool {
+pub(crate) fn shell_option_enabled<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     // The option key (`__RUBASH_SETOPT_<name>` with `-` folded to `_`) is
     // short ASCII; build it in a stack buffer so the per-command/per-word
     // consults (is_brace_expand_enabled during word expansion, the

@@ -294,7 +294,10 @@ pub(crate) fn install_fork_inherited_ignore(env_vars: &mut VarTable, signal: &st
     store_trap_list(env_vars, signals);
 }
 
-pub(crate) fn get_trap_action<S: BuildHasher>(env_vars: &HashMap<String, String, S>, signal: &str) -> Option<String> {
+pub(crate) fn get_trap_action<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> Option<String> {
     if reset_trap_signals(env_vars).contains(signal) {
         return None;
     }
@@ -548,7 +551,10 @@ pub(crate) fn remove_trap(env_vars: &mut VarTable, signal: &str) {
     }
 }
 
-pub(crate) fn is_hard_ignored<S: BuildHasher>(env_vars: &HashMap<String, String, S>, signal: &str) -> bool {
+pub(crate) fn is_hard_ignored<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> bool {
     // rubash#2588: GNU's pseudo-signal set is EXIT/DEBUG/ERR/RETURN
     // (signames.h:71-73) — "ERROR" is not a trap name (normalize_signal
     // never produces it; `trap ... ERROR` is rejected), so the arm
@@ -581,7 +587,9 @@ fn orig_ignored_signals<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -
 /// ignores. Windows environment blocks cannot carry empty values (the
 /// per-signal trap keys with "" actions are dropped), so the merged set is
 /// transported in the single non-empty ORIG_IGN variable instead.
-pub(crate) fn transport_inherited_ignores<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
+pub(crate) fn transport_inherited_ignores<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let mut ignored: Vec<String> = trap_list(env_vars)
         .into_iter()
         .filter(|signal| {

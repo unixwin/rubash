@@ -1,8 +1,8 @@
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::shell::var_table::VarTable;
-use std::io::IsTerminal;
 use std::hash::BuildHasher;
+use std::io::IsTerminal;
 
 use super::external_inner::CpRoot;
 

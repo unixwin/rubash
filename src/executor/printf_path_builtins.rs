@@ -1,5 +1,5 @@
-use std::hash::BuildHasher;
 use super::*;
+use std::hash::BuildHasher;
 
 impl Executor {
     pub(in crate::executor) fn execute_printf(

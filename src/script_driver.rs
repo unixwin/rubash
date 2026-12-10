@@ -9,9 +9,9 @@
 //! exactly like a spawned rubash.exe would not.
 
 use std::borrow::Cow;
-use std::hash::BuildHasher;
 use std::cell::RefCell;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 use std::rc::Rc;
 

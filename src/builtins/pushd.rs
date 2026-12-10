@@ -16,8 +16,8 @@ use crate::executor::types::READONLY_VARS;
 use crate::shell::var_table::VarTable;
 use parse::{parse_popd_operand, parse_pushd_operand, ParseOutcome, PopdOperand, PushdOperand};
 use stack::{dir_operand_error_text, logical_dir_exists, normalize_stack_dir};
-use std::io::{self, Write};
 use std::hash::BuildHasher;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 const EXECUTION_SUCCESS: i32 = 0;

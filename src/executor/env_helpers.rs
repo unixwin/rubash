@@ -1,7 +1,7 @@
-use std::hash::BuildHasher;
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 
 /// Ingest the process environment as (name, value) pairs, dropping the
 /// entries Unicode cannot represent.

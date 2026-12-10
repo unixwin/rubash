@@ -107,7 +107,9 @@ fn locale_var_index(name: &str) -> Option<usize> {
         .position(|candidate| *candidate == name)
 }
 
-fn locale_table_from_vars<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> LocaleVarTable {
+fn locale_table_from_vars<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> LocaleVarTable {
     std::array::from_fn(|index| env_vars.get(LOCALE_VAR_NAMES[index]).cloned())
 }
 
@@ -215,7 +217,9 @@ impl Drop for ShellLocaleGuard {
 /// The LC_NUMERIC category name from a variable table: LC_ALL >
 /// LC_NUMERIC > LANG, empty values skipped (GNU locale.c:345
 /// get_locale_var's chain for the numeric category).
-fn locale_numeric_name_from_vars<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> String {
+fn locale_numeric_name_from_vars<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> String {
     for name in ["LC_ALL", "LC_NUMERIC", "LANG"] {
         if let Some(value) = env_vars.get(name) {
             if !value.is_empty() {
@@ -298,7 +302,9 @@ pub(crate) fn is_multi_byte_active() -> bool {
 
 /// Locale name from a variable table: LC_ALL > LC_CTYPE > LC_MESSAGES >
 /// LANG, empty values skipped (same precedence as [`locale_name`]).
-pub fn locale_name_from_vars<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) -> String {
+pub fn locale_name_from_vars<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> String {
     for name in ["LC_ALL", "LC_CTYPE", "LC_MESSAGES", "LANG"] {
         if let Some(value) = env_vars.get(name) {
             if !value.is_empty() {
@@ -1243,7 +1249,9 @@ pub fn locale_assignment_warning(
 /// cross-session race and unsafe on Unix. Unset names stay as empty slots so
 /// the next-priority category inside the same table applies; they never fall
 /// through to a stale process-environment value.
-pub fn sync_process_locale<S: BuildHasher>(env_vars: &std::collections::HashMap<String, String, S>) {
+pub fn sync_process_locale<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) {
     // rubash#1531: the full watcher family (GNU variables.c special_vars
     // binds every LC_* category plus LANG to sv_locale), not only the
     // collate/ctype subset the #1512 fix needed.

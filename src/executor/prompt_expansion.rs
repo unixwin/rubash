@@ -1,5 +1,5 @@
-use std::hash::BuildHasher;
 use super::*;
+use std::hash::BuildHasher;
 
 /// Apply `ansic_quote` to a word when it contains non-printable characters
 /// or raw-byte markers (GNU print_cmd.c xtrace_print_word calls ansic_quote
