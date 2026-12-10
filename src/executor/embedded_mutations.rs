@@ -759,6 +759,10 @@ impl Executor {
                     ifs.to_string()
                 };
                 crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: the span is quoted data, so
+                // its glob metacharacters take CTLESC protection
+                // too — the pathname half of add_quoted_string.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -2471,6 +2475,9 @@ impl Executor {
                 ifs.to_string()
             };
             crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+            // rubash#4444 follow-up: glob half, as at the loop-top
+            // close above.
+            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
         }
 
         output

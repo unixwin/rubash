@@ -951,6 +951,48 @@ pub(crate) fn decode_pipestatus_state(text: &str) -> Option<(PipestatusShape, Ve
     Some((shape, vector))
 }
 
+/// The five options of GNU general.c's posix_vars table — the state
+/// posix_initialize rewrites on a posix-mode flip (walked by
+/// apply_posix_mode_walk in builtins/set/options.rs).
+pub(crate) const POSIX_DERIVED_OPTIONS: [&str; 5] = [
+    "interactive_comments",
+    "sourcepath",
+    "expand_aliases",
+    "inherit_errexit",
+    "shift_verbose",
+];
+
+/// Tempenv `previous`-list key carrying the pre-command snapshot of
+/// POSIX_DERIVED_OPTIONS for a temporary POSIXLY_CORRECT bind
+/// (rubash#4444). Same mechanism as PIPESTATUS_STATE_SNAPSHOT_KEY:
+/// not a variable binding — the tempenv restore reinstalls it
+/// directly, after the mode re-derivation.
+pub(crate) const POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY: &str = "__RUBASH_POSIX_TEMPENV_OPTIONS";
+
+/// Encode the five derived-option bits as `01011`-style text.
+pub(crate) fn encode_posix_derived_options(values: &[bool; 5]) -> String {
+    values
+        .iter()
+        .map(|enabled| if *enabled { '1' } else { '0' })
+        .collect()
+}
+
+pub(crate) fn decode_posix_derived_options(text: &str) -> Option<[bool; 5]> {
+    let mut values = [false; 5];
+    let mut chars = text.chars();
+    for slot in values.iter_mut() {
+        *slot = match chars.next()? {
+            '1' => true,
+            '0' => false,
+            _ => return None,
+        };
+    }
+    if chars.next().is_some() {
+        return None;
+    }
+    Some(values)
+}
+
 /// Buffered contents of one materialized `<(cmd)` output — see
 /// `ShellState::procsub_streams`.
 #[derive(Debug)]
