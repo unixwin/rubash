@@ -22,8 +22,7 @@ fn run_c(script: &str) -> (String, String, Option<i32>) {
 
 #[test]
 fn issue4476_patsub_single_quoted_braced_param_no_trailing_brace() {
-    let (out, err, code) =
-        run_c("B=hit; y=aaa; printf '[%s]\n' "${y//a/'${B}'}"");
+    let (out, err, code) = run_c(r#"B=hit; y=aaa; printf '[%s]\n' "${y//a/'${B}'}""#);
     assert_eq!(code, Some(0), "stderr:\n{err}");
     assert_eq!(out, "[${B}${B}${B}]\n", "stderr:\n{err}");
 }
@@ -31,17 +30,16 @@ fn issue4476_patsub_single_quoted_braced_param_no_trailing_brace() {
 #[test]
 fn issue4476_patsub_quoted_braced_param_compat42_and_double_quoted() {
     let (out, err, code) =
-        run_c("shopt -s compat42; B=hit; y=aaa; printf '[%s]\n' "${y//a/'${B}'}"");
+        run_c(r#"shopt -s compat42; B=hit; y=aaa; printf '[%s]\n' "${y//a/'${B}'}""#);
     assert_eq!(code, Some(0), "stderr:\n{err}");
     assert_eq!(out, "['hit''hit''hit']\n", "stderr:\n{err}");
 
-    let (out, err, code) =
-        run_c("B=hit; y=aaa; printf '[%s]\n' "${y//a/\"${B}\"}"");
+    let (out, err, code) = run_c(r#"B=hit; y=aaa; printf '[%s]\n' "${y//a/"${B}"}""#);
     assert_eq!(code, Some(0), "stderr:\n{err}");
     assert_eq!(out, "[hithithit]\n", "stderr:\n{err}");
 
     let (out, err, code) =
-        run_c("y='a}b'; printf '[%s]\n' "${y//a/'}'}" "${y//a/\"}\"}"");
+        run_c(r#"y='a}b'; printf '[%s]\n' "${y//a/'}'}" "${y//a/"}"}""#);
     assert_eq!(code, Some(0), "stderr:\n{err}");
     assert_eq!(out, "[}}b]\n[}}b]\n", "stderr:\n{err}");
 }
