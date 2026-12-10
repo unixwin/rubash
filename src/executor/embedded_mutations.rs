@@ -2936,6 +2936,10 @@ impl Executor {
                     dynamic: false,
                 },
             );
+            // rubash#4530: clear any inherited fd 1 stdout_alias_generation
+            // (e.g. after `exec >&3`) so builtin writes inside `${ cmd; }`
+            // route into this capture rather than the terminal.
+            let saved_alias_gen = self.fd_table.stdout_alias_generation.remove(&1);
             self.stdout_capture = Some(Vec::new());
             // Direct-stdout builtins inside the body consult the thread-local
             // capture, which belongs to an enclosing pipeline stage when this
@@ -2953,6 +2957,9 @@ impl Executor {
                 None => {
                     self.fd_table.entries.remove(&1);
                 }
+            }
+            if let Some(alias_gen) = saved_alias_gen {
+                self.fd_table.stdout_alias_generation.insert(1, alias_gen);
             }
             captured = cap;
             body_reply = None;
@@ -3369,6 +3376,11 @@ impl Executor {
                 dynamic: false,
             },
         );
+        // rubash#4530: clear any inherited fd 1 stdout_alias_generation (e.g.
+        // from `exec >&3`) so builtin writes inside `$(cmd1; cmd2)` go to this
+        // capture instead of bypassing it to the terminal. `saved_fd_table`
+        // restores the caller's map afterwards.
+        self.fd_table.stdout_alias_generation.remove(&1);
         // GNU trap.c reset_or_restore_signal_handlers (~1480): the forked
         // command-substitution child resets every inherited non-ignored
         // trap, so a parent trap cannot fire inside the substitution. The
