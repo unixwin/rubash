@@ -47,6 +47,7 @@
 
 #[cfg(windows)]
 use std::collections::HashMap;
+#[cfg(windows)]
 use std::hash::BuildHasher;
 #[cfg(windows)]
 use std::io;
