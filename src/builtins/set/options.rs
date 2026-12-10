@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 use crate::executor::mark_env_name;
@@ -61,8 +62,8 @@ const SHELL_OPTIONS: &[ShellOption] = &[
 pub(crate) const SET_O_PRINT_WIDTH: usize = 15;
 pub(crate) const SHOPT_O_PRINT_WIDTH: usize = 20;
 
-pub(crate) fn print_shell_options<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_options<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     recreate: bool,
     width: usize,
     stdout: &mut W,
@@ -93,8 +94,8 @@ where
     Ok(())
 }
 
-pub(crate) fn print_shell_options_by_state<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_options_by_state<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     enabled_state: bool,
     recreate: bool,
     width: usize,
@@ -127,8 +128,8 @@ where
     Ok(())
 }
 
-pub(crate) fn print_shell_option<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_option<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     name: &str,
     recreate: bool,
     width: usize,
@@ -179,7 +180,10 @@ pub(crate) fn shell_option_names() -> impl Iterator<Item = &'static str> {
     SHELL_OPTIONS.iter().map(|option| option.name)
 }
 
-pub(crate) fn shell_option_enabled(env_vars: &HashMap<String, String>, name: &str) -> bool {
+pub(crate) fn shell_option_enabled<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     // The option key (`__RUBASH_SETOPT_<name>` with `-` folded to `_`) is
     // short ASCII; build it in a stack buffer so the per-command/per-word
     // consults (is_brace_expand_enabled during word expansion, the
@@ -229,7 +233,7 @@ fn shell_option_default(name: &str) -> bool {
     }
 }
 
-pub(crate) fn shellopts_value(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn shellopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     SHELL_OPTIONS
         .iter()
         .map(|option| option.name)

@@ -46,7 +46,14 @@ impl Executor {
             .first()
             .and_then(|name| find_user_command(name, &self.shell_state.env_vars));
         let environment = if invocation.preserve_environment {
-            self.shell_state.env_vars.values_map().clone()
+            // The live table is Fx-hashed (#3232); the request keeps the
+            // std map type, so convert.
+            self.shell_state
+                .env_vars
+                .values_map()
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
         } else {
             self.child_shell_environment()
         };

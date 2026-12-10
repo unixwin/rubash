@@ -1,5 +1,6 @@
 //! Pathname expansion (globbing) for command words.
 
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
 use crate::executor::path::{shell_directory_entries_in, shell_path_to_windows};
@@ -7,9 +8,9 @@ use crate::executor::path::{shell_directory_entries_in, shell_path_to_windows};
 /// G-02: resolve a logical glob directory to its physical backing path,
 /// anchoring relative forms at the session cwd. Before G-02 the relative
 /// forms fell through to the process cwd, which the session owned.
-fn anchored_physical(
+fn anchored_physical<S: BuildHasher>(
     dir: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> PathBuf {
     let physical = shell_path_to_windows(dir, env_vars);
@@ -22,7 +23,9 @@ fn anchored_physical(
 
 /// The session cwd for call sites that hold no Executor (completion,
 /// declare storage): $PWD is the session cwd's logical display form.
-pub(crate) fn env_cwd_path(env_vars: &std::collections::HashMap<String, String>) -> PathBuf {
+pub(crate) fn env_cwd_path<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> PathBuf {
     if let Some(pwd) = env_vars.get("PWD") {
         let physical = shell_path_to_windows(pwd, env_vars);
         if physical.is_absolute() {
@@ -257,7 +260,10 @@ pub(crate) fn source_literal_glob_pattern(raw: &str) -> Option<String> {
 }
 
 /// Check if a shopt option is enabled.
-fn shopt_enabled(env_vars: &std::collections::HashMap<String, String>, name: &str) -> bool {
+fn shopt_enabled<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     crate::builtins::shopt::option_enabled(env_vars, name)
 }
 
@@ -302,9 +308,9 @@ fn contains_glob_or_extglob(word: &str) -> bool {
 /// globbing depend on word TEXT instead of quoting state: with a matching
 /// file in CWD, GNU printed `'y` / `{ab` where rubash kept the literal
 /// pattern — a CWD-observable divergence on the #832 face.
-pub(crate) fn pathname_expand_word(
+pub(crate) fn pathname_expand_word<S: BuildHasher>(
     word: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     open_fds: &[u32],
 ) -> PathnameExpansion {
@@ -325,18 +331,18 @@ pub(crate) fn pathname_expand_word(
 /// nullglob/failglob remain word-list policies \u2014 glob_filename knows
 /// neither, and both compgen call sites consume only Matches, so the
 /// Fail/NoMatch distinction never surfaces there.
-pub(crate) fn compgen_globpat_expand_word(
+pub(crate) fn compgen_globpat_expand_word<S: BuildHasher>(
     word: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     open_fds: &[u32],
 ) -> PathnameExpansion {
     pathname_expand_word_gated(word, env_vars, cwd, true, open_fds)
 }
 
-fn pathname_expand_word_gated(
+fn pathname_expand_word_gated<S: BuildHasher>(
     word: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     for_compgen: bool,
     open_fds: &[u32],
@@ -456,7 +462,7 @@ fn pathname_expand_word_gated(
     PathnameExpansion::Matches(matches)
 }
 
-fn pathname_expand_segments(
+fn pathname_expand_segments<S: BuildHasher>(
     word: &str,
     nullglob: bool,
     failglob: bool,
@@ -464,7 +470,7 @@ fn pathname_expand_segments(
     dotglob: bool,
     globskipdots: bool,
     extglob: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     open_fds: &[u32],
 ) -> PathnameExpansion {
@@ -496,13 +502,13 @@ fn pathname_expand_segments(
 /// split the pattern at the LAST unquoted `/` (glob_dirscan semantics), glob
 /// the directory part (recursing when it holds unquoted wildcards), then match
 /// the filename tail inside each directory found.
-fn glob_filename_expand(
+fn glob_filename_expand<S: BuildHasher>(
     pattern: &str,
     nocaseglob: bool,
     extglob: bool,
     dot_mode: DotMode,
     globskipdots: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     open_fds: &[u32],
 ) -> Vec<String> {
@@ -597,14 +603,14 @@ fn glob_filename_expand(
 /// Port of glob.c glob_vector (glob.c:640-930) for one directory: either the
 /// stat fast path for a glob-free tail, or the skipname-filtered scan with the
 /// component matcher and the per-directory GLOBSORT application.
-fn glob_vector_expand(
+fn glob_vector_expand<S: BuildHasher>(
     pattern: &str,
     dir: &str,
     nocaseglob: bool,
     extglob: bool,
     dot_mode: DotMode,
     globskipdots: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
     open_fds: &[u32],
 ) -> Vec<String> {
@@ -846,14 +852,14 @@ fn case_pattern_matches_nocase(pattern: &str, word: &str) -> bool {
     super::case_pattern_matches(&pattern_lower, &word_lower)
 }
 
-fn globstar_expand(
+fn globstar_expand<S: BuildHasher>(
     word: &str,
     nullglob: bool,
     failglob: bool,
     nocaseglob: bool,
     dotglob: bool,
     globskipdots: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> PathnameExpansion {
     let parts: Vec<&str> = word.split("**").collect();
@@ -1011,14 +1017,14 @@ fn globstar_expand(
 // (e.g. **/a/**) expand as a concatenation over every directory matching
 // the prefix: each match contributes its own subtree copy, so results
 // repeat once per matching ancestor and nothing is deduplicated.
-fn expand_multi_globstar(
+fn expand_multi_globstar<S: BuildHasher>(
     word: &str,
     nullglob: bool,
     failglob: bool,
     nocaseglob: bool,
     dotglob: bool,
     globskipdots: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> PathnameExpansion {
     let absolute = word.starts_with('/');
@@ -1122,12 +1128,12 @@ fn expand_multi_globstar(
 // following symlinks, depth-first with each directory level sorted, self
 // first. Hidden directories are skipped unless dotglob.
 #[allow(dead_code)]
-fn star_descend(
+fn star_descend<S: BuildHasher>(
     logical: &str,
     physical: &Path,
     out: &mut Vec<(String, PathBuf)>,
     dotglob: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) {
     // G-02: the walk carries the physical directory explicitly.
     let entries = match shell_directory_entries_in(physical) {
@@ -1177,7 +1183,7 @@ fn star_descend(
 // GNU emits the dir verbatim (`x/**` → `x/`, `x//**` → `x//`) while a dir
 // reached by matching has no extra separator (`x/*/**` → `x/y`).
 #[allow(clippy::too_many_arguments)]
-fn collect_multi_globstar_paths(
+fn collect_multi_globstar_paths<S: BuildHasher>(
     segments: &[&str],
     index: usize,
     logical: &str,
@@ -1188,7 +1194,7 @@ fn collect_multi_globstar_paths(
     dotglob: bool,
     globskipdots: bool,
     absolute: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     literal_run: bool,
     self_slash: bool,
 ) {
@@ -1432,7 +1438,7 @@ fn collect_multi_globstar_paths(
 
 #[allow(clippy::too_many_arguments)]
 #[allow(dead_code)]
-fn collect_multi_globstar(
+fn collect_multi_globstar<S: BuildHasher>(
     segments: &[&str],
     logical_base: &str,
     physical_base: &Path,
@@ -1441,7 +1447,7 @@ fn collect_multi_globstar(
     nocaseglob: bool,
     dotglob: bool,
     globskipdots: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) {
     let last = segments.len() - 1;
     let mut work: Vec<(String, PathBuf)> =
@@ -1545,7 +1551,7 @@ fn unmatched_expansion(word: &str, nullglob: bool, failglob: bool) -> PathnameEx
     }
 }
 
-fn collect_globstar_matches(
+fn collect_globstar_matches<S: BuildHasher>(
     logical_dir: &str,
     physical_dir: &Path,
     suffix: &str,
@@ -1556,7 +1562,7 @@ fn collect_globstar_matches(
     dotglob: bool,
     globskipdots: bool,
     follow_symlink_suffix: bool,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) {
     // G-02: list the carried physical directory, not the logical form.
     let entries = match shell_directory_entries_in(physical_dir) {
@@ -1691,8 +1697,8 @@ fn collect_globstar_matches(
 /// Returns the GLOBIGNORE pattern list when the variable is set to a
 /// non-null value. A null GLOBIGNORE still enables the dotfile side effect
 /// (see globignore_assigned) but contributes no filter patterns.
-fn globignore_patterns(
-    env_vars: &std::collections::HashMap<String, String>,
+fn globignore_patterns<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Option<Vec<String>> {
     let value = env_vars.get("GLOBIGNORE")?;
     if value.is_empty() {
@@ -1775,7 +1781,9 @@ fn split_ignore_specs(value: &str, extglob: bool) -> Vec<String> {
 /// (the assignment enables the dotglob side effect) while only unsetting
 /// restores the default; pattern filtering itself requires a non-null
 /// value.
-fn globignore_assigned(env_vars: &std::collections::HashMap<String, String>) -> bool {
+fn globignore_assigned<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> bool {
     // pathexp.c:507-515 setup_glob_ignore: the GLOBIGNORE side effect and
     // the dotglob shopt share ONE cell (glob_dot_filenames). Assigning a
     // NON-NULL value parses >=1 ignore spec and turns the cell ON
@@ -1795,9 +1803,9 @@ fn globignore_assigned(env_vars: &std::collections::HashMap<String, String>) -> 
 /// basename matches any ignore pattern is removed, and `.` / `..` are
 /// always removed. Assigning GLOBIGNORE also enables dotfile matching (the
 /// dotglob side effect), which the callers handle at collection time.
-fn apply_globignore(
+fn apply_globignore<S: BuildHasher>(
     matches: Vec<String>,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Vec<String> {
     let Some(patterns) = globignore_patterns(env_vars) else {
         return matches;
@@ -2480,7 +2488,9 @@ struct GlobSortSpec {
 /// Port of pathexp.c setup_globsort: leading whitespace skipped, a leading
 /// `+` is ignored, a leading `-` reverses, an unknown name collapses to
 /// SORT_NONE (the reverse bit is dropped with it).
-fn globsort_spec(env_vars: &std::collections::HashMap<String, String>) -> GlobSortSpec {
+fn globsort_spec<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> GlobSortSpec {
     let default = GlobSortSpec { kind: SORT_NONE };
     let Some(value) = env_vars.get("GLOBSORT") else {
         return default;
@@ -2535,9 +2545,9 @@ fn globsort_spec(env_vars: &std::collections::HashMap<String, String>) -> GlobSo
 
 /// Port of pathexp.c sh_sortglob. Sorts the collected match list in place.
 /// `physical` maps each match to its backing path for stat-based sorts.
-fn globsort_matches(
+fn globsort_matches<S: BuildHasher>(
     matches: &mut Vec<String>,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) {
     let spec = globsort_spec(env_vars);
     if spec.kind == SORT_NOSORT || spec.kind == (SORT_NOSORT | SORT_REVERSE) {

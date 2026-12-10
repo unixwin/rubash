@@ -20,6 +20,7 @@ use crate::executor::builtin_diag::{Diag, DiagKind, Prolog};
 use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 pub(super) const EXECUTION_SUCCESS: i32 = 0;
@@ -154,7 +155,7 @@ fn prolog_for_env(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
 /// Reads the executor env map (same sources as
 /// Executor::diagnostic_prefix), matching GNU's script-relative prolog.
 /// Interactive mode (shell reading from a terminal) omits the line segment.
-pub fn builtin_error_prefix(env_vars: &HashMap<String, String>) -> String {
+pub fn builtin_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The name in every arm derives from the single argv[0] carrier
     // chain (builtins::prefix, rubash#2791): the interactive arm is
     // base_pathname(shell_name), never the carrier verbatim, and the
