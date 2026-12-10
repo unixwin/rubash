@@ -1075,6 +1075,15 @@ impl Executor {
     /// C/POSIX collation family and for unresolvable locales, so the C
     /// locale stays byte-identical to strcmp.
     fn conditional_string_less(&self, a: &str, b: &str) -> bool {
+        // rubash#4452: ordering compares data text — a CTLESC byte
+        // (0x11) sorts below every real character, so a marked operand
+        // would order below its own clean spelling. Dequote both sides
+        // (see conditional_file_unary); the pattern arms of
+        // conditional_string_binary do NOT come through here and keep
+        // their marks for the pattern matcher.
+        let a = crate::executor::markers::dequote_ctlesc_pairs_cow(a);
+        let b = crate::executor::markers::dequote_ctlesc_pairs_cow(b);
+        let (a, b) = (a.as_ref(), b.as_ref());
         let locale_compare =
             crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix")
                 || crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 40;
@@ -1221,7 +1230,11 @@ impl Executor {
     }
 
     pub(super) fn conditional_string_unary(&mut self, op: &str, operand: &str) -> bool {
-        let value = self.expand_conditional_word(operand);
+        // rubash#4452: a comparison VALUE is data — drop any CTLESC
+        // glob-protection pairs a quoted list element carried into the
+        // operand (see conditional_file_unary).
+        let value =
+            crate::executor::markers::dequote_ctlesc_pairs(&self.expand_conditional_word(operand));
         self.xtrace_conditional_term(op, &value, None);
         match op {
             "-n" => !value.is_empty(),
@@ -1289,7 +1302,17 @@ impl Executor {
         if let Some(result) = self.conditional_process_substitution_unary(op, operand) {
             return result;
         }
-        let value = self.expand_conditional_word(operand);
+        // rubash#4452: the operand is a path, i.e. DATA: CTLESC
+        // glob-protection pairs (protect_quoted_field_chars marks quoted
+        // list elements, e.g. every member of `"${svcs[@]}"` a for loop
+        // stores) are the pattern layer's quoting protocol, and no field
+        // splitting downstream of cond_expand_word consumes them — left
+        // in, the test stats a byte string containing the sentinels and
+        // every file test on such a value answers ENOENT. Dequote the
+        // pairs the way dequote_string (subst.c:4807) does once pathname
+        // expansion is past.
+        let value =
+            crate::executor::markers::dequote_ctlesc_pairs(&self.expand_conditional_word(operand));
         self.xtrace_conditional_term(op, &value, None);
         // rubash#1902: an fd-alias operand answers the bound fd's facts
         // (sh_stataccess stats the current binding, eaccess.c:116), so the
@@ -1372,8 +1395,12 @@ impl Executor {
     }
 
     pub(super) fn conditional_file_binary(&mut self, left: &str, op: &str, right: &str) -> bool {
-        let left_exp = self.expand_conditional_word(left);
-        let right_exp = self.expand_conditional_word(right);
+        // rubash#4452: path operands are data — dequote CTLESC pairs
+        // (see conditional_file_unary).
+        let left_exp =
+            crate::executor::markers::dequote_ctlesc_pairs(&self.expand_conditional_word(left));
+        let right_exp =
+            crate::executor::markers::dequote_ctlesc_pairs(&self.expand_conditional_word(right));
         self.xtrace_conditional_term(op, &left_exp, Some(&right_exp));
         // rubash#3432: the binary file operators (-ef/-nt/-ot) resolve
         // an fd-alias operand through the fd table (sh_stataccess
@@ -1907,7 +1934,11 @@ impl Executor {
     fn expand_cond_arith_operand(&mut self, raw: &str) -> String {
         let bytes = raw.as_bytes();
         if !raw.contains('[') {
-            return self.expand_conditional_word(raw);
+            // rubash#4452: arithmetic text is data — dequote CTLESC
+            // pairs (see conditional_file_unary).
+            return crate::executor::markers::dequote_ctlesc_pairs(
+                &self.expand_conditional_word(raw),
+            );
         }
         let mut output = String::new();
         let mut literal_start = 0usize;
@@ -1943,10 +1974,14 @@ impl Executor {
                         continue;
                     }
                     let end = assoc_subscript_end(bytes, index);
-                    output.push_str(&self.expand_conditional_word(&raw[literal_start..name_start]));
+                    output.push_str(&crate::executor::markers::dequote_ctlesc_pairs(
+                        &self.expand_conditional_word(&raw[literal_start..name_start]),
+                    ));
                     output.push_str(&raw[name_start..index]);
                     output.push('[');
-                    let expanded = self.expand_subscript_string(&raw[index + 1..end - 1]);
+                    let expanded = crate::executor::markers::dequote_ctlesc_pairs(
+                        &self.expand_subscript_string(&raw[index + 1..end - 1]),
+                    );
                     for ch in expanded.chars() {
                         if matches!(ch, '[' | ']' | '$' | '`' | '~' | '\\' | '\'' | '"') {
                             output.push('\\');
@@ -1963,7 +1998,9 @@ impl Executor {
             index += 1;
         }
         if literal_start < raw.len() {
-            output.push_str(&self.expand_conditional_word(&raw[literal_start..]));
+            output.push_str(&crate::executor::markers::dequote_ctlesc_pairs(
+                &self.expand_conditional_word(&raw[literal_start..]),
+            ));
         }
         output
     }
@@ -2602,6 +2639,12 @@ fn conditional_regex_byte_mode() -> bool {
 /// subject in the same spelling in both regex modes.
 fn decode_regex_operand(value: &str) -> String {
     let decoded = crate::executor::execution_misc::decode_command_substitution_payload(value);
+    // rubash#4452: CTLESC glob-protection pairs are protocol, never
+    // regex data — a marked subject never matches and a marked pattern
+    // compiles the sentinel as a literal control character. Strip the
+    // pairs here, before the raw-byte fold below (a folded byte-char
+    // U+0011 would be genuine data and must survive).
+    let decoded = crate::executor::markers::dequote_ctlesc_pairs(&decoded);
     if crate::executor::markers::contains_decodable_transport(&decoded) {
         crate::executor::substitution_metadata::decode_raw_byte_markers_to_byte_chars(&decoded)
     } else {
@@ -2618,6 +2661,9 @@ fn decode_regex_operand(value: &str) -> String {
 /// rubash#3218 provenance the byte-char fold cannot represent).
 fn regex_subject_bytes(value: &str) -> Vec<u8> {
     let decoded = crate::executor::execution_misc::decode_command_substitution_payload(value);
+    // rubash#4452: same CTLESC strip as decode_regex_operand, so the
+    // byte spelling and the char spelling of the subject agree.
+    let decoded = crate::executor::markers::dequote_ctlesc_pairs(&decoded);
     crate::executor::substitution_metadata::transport_name_spelling_bytes(&decoded)
 }
 
