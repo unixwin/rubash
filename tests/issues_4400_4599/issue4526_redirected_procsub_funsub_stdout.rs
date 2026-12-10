@@ -37,6 +37,9 @@ echo "2:[$(cat "$1/o2")]"
 echo "3:[$(cat "$1/o3")]"
 { y=${| echo side; REPLY=val; }; echo "y=$y"; } > "$1/o4"
 echo "4:[$(cat "$1/o4")]"
+exec 3>"$1/o5"
+{ z=${ echo hi; exec 3>&-; }; echo "after:$z"; } 1>&3
+echo "5:[$(cat "$1/o5")]"
 "#,
         &dir_str,
     );
@@ -46,6 +49,6 @@ echo "4:[$(cat "$1/o4")]"
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        "1:[n=2:a:b]\n2:[n=2:a:b]\n3:[x=fun]\n4:[side\ny=val]\n"
+        "1:[n=2:a:b]\n2:[n=2:a:b]\n3:[x=fun]\n4:[side\ny=val]\n5:[after:hi]\n"
     );
 }
