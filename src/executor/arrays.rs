@@ -299,13 +299,12 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
     // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
     // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if char::from_u32(RAW_BYTE_MARKER_ESCAPE)
-        .is_some_and(|sentinel| ifs.contains(sentinel))
-    {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     // Build the IFS character list: each entry is a byte sequence for one
     // IFS character (1 byte for ASCII, 1-4 bytes for UTF-8 multibyte).
@@ -424,13 +423,12 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
     };
 
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if char::from_u32(RAW_BYTE_MARKER_ESCAPE)
-        .is_some_and(|sentinel| ifs.contains(sentinel))
-    {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     let mut ifs_set = [false; 256];
     for byte in &ifs_bytes {

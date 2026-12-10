@@ -4261,7 +4261,8 @@ fn compound_element_word_is_quoted(token_raw: &str) -> bool {
                 offset += 2;
                 let mut depth = 1usize;
                 while offset < token_raw.len() && depth > 0 {
-                    let Some(body_ch) = token_raw.get(offset..).and_then(|rest| rest.chars().next())
+                    let Some(body_ch) =
+                        token_raw.get(offset..).and_then(|rest| rest.chars().next())
                     else {
                         break;
                     };
@@ -4277,7 +4278,8 @@ fn compound_element_word_is_quoted(token_raw: &str) -> bool {
             '`' => {
                 offset += 1;
                 while offset < token_raw.len() {
-                    let Some(body_ch) = token_raw.get(offset..).and_then(|rest| rest.chars().next())
+                    let Some(body_ch) =
+                        token_raw.get(offset..).and_then(|rest| rest.chars().next())
                     else {
                         break;
                     };
