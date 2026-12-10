@@ -233,16 +233,14 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
             return Some(close);
         }
     }
-    let replacement_context = input.find('/').is_some_and(|slash| {
-        !input[..slash].contains(':')
-            && input[..slash]
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '#')
-    });
+    // rubash#4476: keep replacement_context=false in the quote-aware
+    // dolbrace scan so quoted braces inside `${y//a/'${B}'}` / `${y//a/'}'}` /
+    // `${y//a/"}"}` do not close the outer `${...}` early. Truly unclosed
+    // quotes return None and still fall through to the recovery loop below.
     let context = BraceContext {
         outer_double_quote,
         posix,
-        replacement_context,
+        replacement_context: false,
         initial_state: DolbraceState::Param,
     };
     if let Some(scan) = scan_braced_parameter_body(input, context) {
@@ -1127,6 +1125,29 @@ mod tests {
     #[test]
     fn matching_parameter_brace_accepts_nested_array_subscript() {
         assert_eq!(matching_parameter_brace("A[${i}]}"), Some(7));
+    }
+
+    #[test]
+    fn matching_parameter_brace_skips_quoted_brace_in_patsub_replacement() {
+        let single_quoted = "y//a/'${B}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, true, false),
+            Some(single_quoted.len() - 1)
+        );
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, false, false),
+            Some(single_quoted.len() - 1)
+        );
+        let sq_brace = "y//a/'}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(sq_brace, true, false),
+            Some(sq_brace.len() - 1)
+        );
+        let dq_brace = "y//a/"}"}";
+        assert_eq!(
+            matching_parameter_brace_in_context(dq_brace, true, false),
+            Some(dq_brace.len() - 1)
+        );
     }
 
     #[test]

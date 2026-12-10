@@ -28,3 +28,6 @@ mod issue4447_negative_length_declare_slice;
 
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
+
+#[path = "issues_4400_4599/issue4476_patsub_quoted_braced_replacement.rs"]
+mod issue4476_patsub_quoted_braced_replacement;
