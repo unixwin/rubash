@@ -535,6 +535,7 @@ impl Executor {
             adopted: false,
             path: PathBuf::from("ambient:stdout"),
             is_socket: crate::fd::is_socket_handle(handle),
+            datagram_buf: Default::default(),
         }))
     }
 
@@ -582,6 +583,7 @@ impl Executor {
             adopted: false,
             path: carrier,
             is_socket: false,
+            datagram_buf: Default::default(),
         }))
     }
 
@@ -609,6 +611,7 @@ impl Executor {
                         adopted: false,
                         path: PathBuf::from(label),
                         is_socket: crate::fd::is_socket_handle(dup),
+                        datagram_buf: Default::default(),
                     })
                 })
             }),
@@ -649,6 +652,7 @@ impl Executor {
                                 adopted: false,
                                 path: PathBuf::from(label),
                                 is_socket: crate::fd::is_socket_handle(dup),
+                                datagram_buf: Default::default(),
                             })
                         })
                     })
@@ -670,6 +674,7 @@ impl Executor {
                         adopted: false,
                         path: PathBuf::from(label),
                         is_socket: crate::fd::is_socket_handle(dup),
+                        datagram_buf: Default::default(),
                     })
                 })
             }),
@@ -874,6 +879,7 @@ impl Executor {
                         adopted: false,
                         path: file.path.clone(),
                         is_socket: file.is_socket,
+                        datagram_buf: Default::default(),
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);
@@ -919,6 +925,7 @@ impl Executor {
                         adopted: false,
                         path: file.path.clone(),
                         is_socket: file.is_socket,
+                        datagram_buf: Default::default(),
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);

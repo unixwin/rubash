@@ -43,6 +43,8 @@ mod issue4479_dev_fd_glob;
 mod issue4474_bg_pipeline_bang_last_member;
 #[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
 mod issue4481_bad_interpreter_diagnostic;
+#[path = "issues_4400_4599/issue4482_devudp_datagram_read.rs"]
+mod issue4482_devudp_datagram_read;
 #[path = "issues_4400_4599/issue4483_nocase_nonascii_folding.rs"]
 mod issue4483_nocase_nonascii_folding;
 #[path = "issues_4400_4599/issue4483_nocasematch_unicode_folding.rs"]

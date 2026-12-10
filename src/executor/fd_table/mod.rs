@@ -246,6 +246,7 @@ impl FdTable {
                         adopted: true,
                         path: crate::fd::inherited_fd_path(0),
                         is_socket: crate::fd::is_socket_handle(handle),
+                        datagram_buf: Default::default(),
                     });
                     // rubash#3655: the adopted write arm joins the
                     // birth read arm on the SAME inherited
@@ -277,6 +278,7 @@ impl FdTable {
                     adopted: true,
                     path: crate::fd::inherited_fd_path(fd),
                     is_socket: crate::fd::is_socket_handle(handle),
+                    datagram_buf: Default::default(),
                 });
                 if readable && writable {
                     // rubash#3655: one inherited description open in
@@ -501,6 +503,7 @@ impl FdTable {
                 adopted: true,
                 path: victim.path.clone(),
                 is_socket: victim.is_socket,
+                datagram_buf: Default::default(),
             });
             for entry in self.entries.values_mut() {
                 if let Some(FdReadEndpoint::File(f)) = &mut entry.read {
@@ -649,6 +652,7 @@ impl FdTable {
             adopted: false,
             path: file.path.clone(),
             is_socket: file.is_socket,
+            datagram_buf: Default::default(),
         }))
     }
 
@@ -965,6 +969,7 @@ impl FdTable {
             adopted: false,
             path,
             is_socket: crate::fd::is_socket_handle(fd as crate::fd::HANDLE),
+            datagram_buf: Default::default(),
         })
     }
 
@@ -1221,6 +1226,7 @@ impl FdTable {
                             adopted: false,
                             path: file.path.clone(),
                             is_socket: file.is_socket,
+                            datagram_buf: Default::default(),
                         }))
                     }
                     None => FdReadEndpoint::File(file),
@@ -1238,6 +1244,7 @@ impl FdTable {
                                     adopted: false,
                                     path: file.path.clone(),
                                     is_socket: file.is_socket,
+                                    datagram_buf: Default::default(),
                                 }),
                             }
                         }
@@ -1273,6 +1280,7 @@ impl FdTable {
                             adopted: false,
                             path: file.path.clone(),
                             is_socket: file.is_socket,
+                            datagram_buf: Default::default(),
                         }))
                     }
                     None => FdWriteEndpoint::File(file),
@@ -1290,6 +1298,7 @@ impl FdTable {
                                     adopted: false,
                                     path: file.path.clone(),
                                     is_socket: file.is_socket,
+                                    datagram_buf: Default::default(),
                                 }),
                             }
                         }
@@ -1456,6 +1465,7 @@ impl FdTable {
                             adopted: false,
                             path: crate::fd::inherited_fd_path(std_fd),
                             is_socket: crate::fd::is_socket_handle(handle),
+                            datagram_buf: Default::default(),
                         })
                     })
                     .ok_or_else(std::io::Error::last_os_error)
@@ -1469,6 +1479,7 @@ impl FdTable {
                         adopted: false,
                         path: crate::fd::inherited_fd_path(std_fd),
                         is_socket: crate::fd::is_socket_handle(handle),
+                        datagram_buf: Default::default(),
                     })
                 })
             }
@@ -2226,37 +2237,92 @@ impl FdTable {
         // budget), as in read_bytes.
         let mut scan =
             FdRecordScan::new(delimiter, self.read_delim_word_byte, char_limit, exact, raw);
+        let is_datagram = file.is_datagram();
         loop {
-            // read.def check_read_timeout + shtimer_select: each byte read
-            // is bounded by the remaining deadline.
-            if let Some(deadline) = self.read_deadline {
-                let now = std::time::Instant::now();
-                let timed_out = now >= deadline
-                    || crate::fd::wait_readable(file.handle, deadline - now)
-                        == crate::fd::ReadWait::Timeout;
-                if timed_out {
-                    self.read_timed_out = true;
-                    break;
-                }
-            }
-            let byte = match crate::fd::read_some(file.handle, 1) {
-                Ok(buf) if buf.is_empty() => {
-                    source_eof = true;
-                    break;
-                }
-                Ok(buf) => buf[0],
-                Err(error) => {
-                    // A hard read failure (EISDIR on a directory
-                    // descriptor, EIO, ...) is NOT EOF: GNU read.def:911
-                    // reports it (`read: 0: read error: Is a directory`)
-                    // and fails the builtin. Record the first such
-                    // failure for the read builtin's None handling
-                    // (rubash#1495); bytes already consumed keep the
-                    // plain partial-record path.
-                    if result.is_empty() && self.read_error.is_none() {
-                        self.read_error = Some(crate::posix_errors::message(&error));
+            let byte = if is_datagram {
+                // rubash#4482: pop the overage buffer first (the RefMut is
+                // dropped before any recv below re-borrows to extend it).
+                let buffered = file.datagram_buf.borrow_mut().pop_front();
+                if let Some(buffered) = buffered {
+                    buffered
+                } else {
+                    // read.def check_read_timeout + shtimer_select: each
+                    // byte read is bounded by the remaining deadline.
+                    if let Some(deadline) = self.read_deadline {
+                        let now = std::time::Instant::now();
+                        let timed_out = now >= deadline
+                            || crate::fd::wait_readable(file.handle, deadline - now)
+                                == crate::fd::ReadWait::Timeout;
+                        if timed_out {
+                            self.read_timed_out = true;
+                            break;
+                        }
                     }
-                    break;
+                    // rubash#4482: receive a full UDP datagram (up to max
+                    // payload 65535 bytes) in one recv so Winsock never
+                    // fails with WSAEMSGSIZE and POSIX never drops the tail.
+                    match crate::fd::read_some(file.handle, 65536) {
+                        Ok(buf) if buf.is_empty() => {
+                            source_eof = true;
+                            break;
+                        }
+                        Ok(buf) => {
+                            let mut iter = buf.into_iter();
+                            let Some(first) = iter.next() else {
+                                source_eof = true;
+                                break;
+                            };
+                            file.datagram_buf.borrow_mut().extend(iter);
+                            first
+                        }
+                        Err(error) => {
+                            // A hard read failure (EISDIR on a directory
+                            // descriptor, EIO, ...) is NOT EOF: GNU
+                            // read.def:911 reports it (`read: 0: read
+                            // error: Is a directory`) and fails the
+                            // builtin. Record the first such failure for
+                            // the read builtin's None handling
+                            // (rubash#1495); bytes already consumed keep
+                            // the plain partial-record path.
+                            if result.is_empty() && self.read_error.is_none() {
+                                self.read_error = Some(crate::posix_errors::message(&error));
+                            }
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // read.def check_read_timeout + shtimer_select: each byte read
+                // is bounded by the remaining deadline.
+                if let Some(deadline) = self.read_deadline {
+                    let now = std::time::Instant::now();
+                    let timed_out = now >= deadline
+                        || crate::fd::wait_readable(file.handle, deadline - now)
+                            == crate::fd::ReadWait::Timeout;
+                    if timed_out {
+                        self.read_timed_out = true;
+                        break;
+                    }
+                }
+                match crate::fd::read_some(file.handle, 1) {
+                    Ok(buf) if buf.is_empty() => {
+                        source_eof = true;
+                        break;
+                    }
+                    Ok(buf) => buf[0],
+                    Err(error) => {
+                        // A hard read failure (EISDIR on a directory
+                        // descriptor, EIO, ...) is NOT EOF: GNU read.def:911
+                        // reports it (`read: 0: read error: Is a directory`)
+                        // and fails the builtin. Record the first such
+                        // failure for the read builtin's None handling
+                        // (rubash#1495); bytes already consumed keep the
+                        // plain partial-record path.
+                        if result.is_empty() && self.read_error.is_none() {
+                            self.read_error = Some(crate::posix_errors::message(&error));
+                        }
+                        break;
+                    }
                 }
             };
             consumed = true;
@@ -2392,9 +2458,14 @@ impl FdTable {
         let endpoint = self.entries.get(&fd)?.read.clone()?;
         if let FdReadEndpoint::File(file) | FdReadEndpoint::CoprocStdout { fd: file, .. } = endpoint
         {
-            let mut out = Vec::new();
+            // rubash#4482: serve any buffered datagram overage first, and
+            // read datagram sockets in full-datagram chunks (65535-byte max
+            // payload) so Winsock never rejects a small recv with
+            // WSAEMSGSIZE.
+            let mut out: Vec<u8> = file.datagram_buf.borrow_mut().drain(..).collect();
+            let chunk_size = if file.is_datagram() { 65536 } else { 8192 };
             loop {
-                match crate::fd::read_some(file.handle, 8192) {
+                match crate::fd::read_some(file.handle, chunk_size) {
                     Ok(buf) if buf.is_empty() => break,
                     Ok(buf) => out.extend_from_slice(&buf),
                     Err(error) => {
