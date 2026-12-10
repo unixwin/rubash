@@ -382,10 +382,12 @@ fn get_history_event(
     // Numeric specification.
     if chars.get(i).map(|c| is_digit(*c)) == Some(true) {
         let mut which: usize = 0;
-        while chars.get(i).map(|c| is_digit(*c)) == Some(true) {
-            which = which
-                .saturating_mul(10)
-                .saturating_add(chars[i].to_digit(10).unwrap() as usize);
+        while let Some(digit) = chars
+            .get(i)
+            .filter(|c| is_digit(**c))
+            .and_then(|c| c.to_digit(10))
+        {
+            which = which.saturating_mul(10).saturating_add(digit as usize);
             i += 1;
         }
         if sign < 0 {
@@ -706,9 +708,7 @@ fn history_expand_internal(
                     if subst_bywords && si > we {
                         let text: String = work.iter().collect();
                         let mut skip = si;
-                        while skip < text.chars().count()
-                            && fielddelim(text.chars().nth(skip).unwrap())
-                        {
+                        while text.chars().nth(skip).is_some_and(fielddelim) {
                             skip += 1;
                         }
                         we = history_tokenize_word(&text, skip, ctx.chars.comment);
@@ -822,10 +822,12 @@ fn get_history_word_specifier(
         i += 1;
     } else if chars.get(i).map(|c| is_digit(*c)) == Some(true) && expecting_word_spec {
         let mut value: i64 = 0;
-        while chars.get(i).map(|c| is_digit(*c)) == Some(true) {
-            value = value
-                .saturating_mul(10)
-                .saturating_add(chars[i].to_digit(10).unwrap() as i64);
+        while let Some(digit) = chars
+            .get(i)
+            .filter(|c| is_digit(**c))
+            .and_then(|c| c.to_digit(10))
+        {
+            value = value.saturating_mul(10).saturating_add(digit as i64);
             i += 1;
         }
         first = value;
@@ -846,10 +848,12 @@ fn get_history_word_specifier(
         i += 1;
         if chars.get(i).map(|c| is_digit(*c)) == Some(true) {
             let mut value: i64 = 0;
-            while chars.get(i).map(|c| is_digit(*c)) == Some(true) {
-                value = value
-                    .saturating_mul(10)
-                    .saturating_add(chars[i].to_digit(10).unwrap() as i64);
+            while let Some(digit) = chars
+                .get(i)
+                .filter(|c| is_digit(**c))
+                .and_then(|c| c.to_digit(10))
+            {
+                value = value.saturating_mul(10).saturating_add(digit as i64);
                 i += 1;
             }
             last = value;
@@ -1153,7 +1157,7 @@ pub fn history_expand(
             // The rest of the line is a comment: no expansion.
             break;
         } else if c == ctx.chars.expand {
-            if cc.is_none() || member(cc.unwrap(), NO_EXPAND_CHARS) {
+            if cc.map_or(true, |ch| member(ch, NO_EXPAND_CHARS)) {
                 i += 1;
                 continue;
             } else if dquote && cc == Some('"') {
@@ -1236,7 +1240,7 @@ fn expand_pass(
 
         if tchar == ctx.chars.expand {
             let cc = chars.get(i + 1).copied();
-            if cc.is_none() || member(cc.unwrap(), NO_EXPAND_CHARS) || (dquote && cc == Some('"')) {
+            if cc.map_or(true, |ch| member(ch, NO_EXPAND_CHARS)) || (dquote && cc == Some('"')) {
                 result.push(tchar);
                 i += 1;
                 continue;
