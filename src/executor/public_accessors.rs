@@ -2332,7 +2332,9 @@ impl Executor {
     /// (shell.c run_startup_files' posixly_correct test) read the
     /// mode the invocation layer armed through this face.
     pub fn shell_option_enabled(&self, name: &str) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+        // rubash#3232: served from the VarTable's generation-tagged
+        // option bitmap instead of a fresh map probe per call.
+        self.shell_state.env_vars.shell_option_enabled(name)
     }
 
     pub fn set_shopt_option(&mut self, name: &str, enabled: bool) -> bool {

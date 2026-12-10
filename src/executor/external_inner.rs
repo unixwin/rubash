@@ -1669,7 +1669,7 @@ impl Executor {
         // missing host binary.
         if !cmd.words[0].contains('/')
             && !cmd.words[0].contains('\\')
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            && self.shell_state.env_vars.shell_option_enabled("hashall")
             && self
                 .shell_state
                 .env_vars

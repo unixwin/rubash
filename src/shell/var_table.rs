@@ -146,6 +146,11 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
     DECLARED_UNSET_VARS,
 ];
 
+/// Process-unique id source for `VarTable::instance_id` (rubash#3232).
+/// Ids start at 1 so the all-zero gate record in the signals module can
+/// never alias a real table.
+static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 /// The value map plus the structured attribute map.
 ///
 /// `Deref` exposes the value map for the hundreds of existing read-only
@@ -154,10 +159,37 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
 /// choke-point methods below (`insert`/`remove`/`get_mut`/`entry`/`retain`),
 /// which call `note_mirror_write` so a write to a tracked name marks its
 /// typed cell stale. Attribute operations MUST use the methods below.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug)]
 pub struct VarTable {
     values: FxHashMap<String, String>,
     attrs: FxHashMap<String, VarAttrs>,
+    /// Identity of this logical table (rubash#3232). Assigned at
+    /// construction — and re-assigned by `Clone` (see the manual impl
+    /// below): every table object owns a unique id for its whole life.
+    /// The kernel-trap reconcile gate keys on `(instance_id,
+    /// trap_generation, kernel verdict epoch)`: equality proves the
+    /// trap-relevant inputs are unchanged since the last reconcile, so
+    /// the per-command boundary poll can skip it. A wholesale fresh
+    /// table gets a fresh id and can never alias a previous table's
+    /// recorded gate state.
+    instance_id: u64,
+    /// Bump-on-write generation for the `__RUBASH_TRAP_*` key family
+    /// (plus `__RUBASH_INTERACTIVE`, which the reconcile verdict also
+    /// reads). Bumped in `note_mirror_write`, the single funnel every
+    /// value write passes through, so no trap-table writer can be
+    /// missed (rubash#3232 plan item 3).
+    trap_generation: u64,
+    /// Bump-on-write generation for the `__RUBASH_SETOPT_*` key family,
+    /// same funnel. Tags the cached option bitmap below (plan item 4).
+    setopt_generation: u64,
+    /// Cached `set -o` option bitmap for `setopt_generation`:
+    /// `(generation, bitmap)` as built by
+    /// `crate::builtins::set::shell_option_bitmap`. `None` until first
+    /// use. Sound against every mutation path — including a user
+    /// assigning `__RUBASH_SETOPT_*` variables directly — because any
+    /// such write funnels through `note_mirror_write` and bumps the
+    /// generation, invalidating the cache.
+    setopt_cache: std::cell::Cell<Option<(u64, u64)>>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
     /// builtins write through this table but cannot reach the executor's
     /// structured store). Readers consult it before trusting a typed cell;
@@ -199,16 +231,59 @@ impl Deref for VarTable {
 // NOTE: no `DerefMut` by design (P1a dirty choke-point). Mutable access
 // goes through the inherent methods below so every write is observed.
 
-impl From<HashMap<String, String>> for VarTable {
-    fn from(values: HashMap<String, String>) -> Self {
-        let mut table = VarTable {
-            values: values.into_iter().collect(),
+impl Default for VarTable {
+    fn default() -> Self {
+        VarTable {
+            values: FxHashMap::default(),
             attrs: FxHashMap::default(),
+            instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            trap_generation: 0,
+            setopt_generation: 0,
+            setopt_cache: std::cell::Cell::new(None),
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
             stale: FxHashSet::default(),
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
+        }
+    }
+}
+
+impl Clone for VarTable {
+    fn clone(&self) -> Self {
+        // rubash#4463 (A): a clone must NOT keep the source's
+        // `instance_id`. The clone starts with identical content, but
+        // from here on the two tables mutate independently, and
+        // `trap_generation` is a per-table write counter: two clones
+        // that each take one trap-family write land on the SAME
+        // generation. If they also shared the id, their gate keys
+        // `(instance_id, trap_generation, epoch)` would alias, and the
+        // second clone's reconcile would be skipped against the first
+        // clone's record — its trap changes never reaching the kernel.
+        // A fresh id makes aliasing impossible; the clone's first poll
+        // pays one full reconcile, and its unchanged polls after that
+        // hit the gate exactly like the source's do.
+        VarTable {
+            values: self.values.clone(),
+            attrs: self.attrs.clone(),
+            instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            trap_generation: self.trap_generation,
+            setopt_generation: self.setopt_generation,
+            setopt_cache: self.setopt_cache.clone(),
+            array_cells_dirty: self.array_cells_dirty,
+            tracked: self.tracked.clone(),
+            stale: self.stale.clone(),
+            mirror_epoch: self.mirror_epoch.clone(),
+            synced_epoch: self.synced_epoch.clone(),
+        }
+    }
+}
+
+impl From<HashMap<String, String>> for VarTable {
+    fn from(values: HashMap<String, String>) -> Self {
+        let mut table = VarTable {
+            values: values.into_iter().collect(),
+            ..VarTable::default()
         };
         table.import_attr_strings();
         table
@@ -231,6 +306,18 @@ impl VarTable {
     /// its existing owners and semantics; P1b wires the sync helpers to
     /// the per-name protocol).
     pub(crate) fn note_mirror_write(&mut self, name: &str) {
+        // rubash#3232: family generations bump FIRST, before the
+        // tracked-name early return — trap/option keys are never
+        // tracked, but their writes must still invalidate the reconcile
+        // gate and the option bitmap. Every value write in the crate
+        // funnels through this method (the choke-point methods below
+        // and the internal list helpers), so the generations are a
+        // complete write log for the two families.
+        if name.starts_with("__RUBASH_TRAP_") || name == "__RUBASH_INTERACTIVE" {
+            self.trap_generation = self.trap_generation.wrapping_add(1);
+        } else if name.starts_with("__RUBASH_SETOPT_") {
+            self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        }
         if !self.tracked.contains(name) {
             return;
         }
@@ -285,6 +372,13 @@ impl VarTable {
     where
         F: FnMut(&String, &mut String) -> bool,
     {
+        // rubash#3232: `retain` can drop or rewrite any key without a
+        // per-key funnel call, so conservatively bump both family
+        // generations. Current call sites are rare housekeeping paths
+        // (init, alias/job cleanup), so the worst case is one extra
+        // reconcile / bitmap rebuild per retain.
+        self.trap_generation = self.trap_generation.wrapping_add(1);
+        self.setopt_generation = self.setopt_generation.wrapping_add(1);
         if self.tracked.is_empty() {
             self.values.retain(f);
             return;
@@ -385,6 +479,43 @@ impl VarTable {
     /// that need an explicit map reference, e.g. returning it).
     pub(crate) fn values_map(&self) -> &FxHashMap<String, String> {
         &self.values
+    }
+
+    /// This logical table's identity (rubash#3232; see the field docs).
+    pub(crate) fn instance_id(&self) -> u64 {
+        self.instance_id
+    }
+
+    /// Current `__RUBASH_TRAP_*` family generation (rubash#3232).
+    pub(crate) fn trap_generation(&self) -> u64 {
+        self.trap_generation
+    }
+
+    /// Current `__RUBASH_SETOPT_*` family generation (rubash#3232).
+    pub(crate) fn setopt_generation(&self) -> u64 {
+        self.setopt_generation
+    }
+
+    /// The `set -o` option state for `name`, served from the cached
+    /// bitmap whenever the SETOPT generation is unchanged (rubash#3232
+    /// plan item 4). Names outside the bitmap universe (not a
+    /// `SHELL_OPTIONS` entry and not `restricted`) fall through to the
+    /// plain map probe, preserving its exact semantics (including a
+    /// user-forged `__RUBASH_SETOPT_<unknown>` key reading as set).
+    pub(crate) fn shell_option_enabled(&self, name: &str) -> bool {
+        let Some(bit) = crate::builtins::set::shell_option_bit(name) else {
+            return crate::builtins::set::shell_option_enabled(&self.values, name);
+        };
+        let generation = self.setopt_generation;
+        let bitmap = match self.setopt_cache.get() {
+            Some((cached_generation, bitmap)) if cached_generation == generation => bitmap,
+            _ => {
+                let bitmap = crate::builtins::set::shell_option_bitmap(&self.values);
+                self.setopt_cache.set(Some((generation, bitmap)));
+                bitmap
+            }
+        };
+        bitmap & (1u64 << bit) != 0
     }
 
     /// The full attribute set of one variable (GNU: the SHELL_VAR's flag
@@ -871,5 +1002,90 @@ mod tests {
         assert!(t.cell_is_fresh("b"));
         t.untrack_cell("a");
         t.untrack_cell("b");
+    }
+
+    #[test]
+    fn family_generations_track_their_key_families() {
+        let mut t = table();
+        let trap0 = t.trap_generation();
+        let setopt0 = t.setopt_generation();
+        // Unrelated writes bump neither generation.
+        t.insert("FOO".to_string(), "1".to_string());
+        assert_eq!(t.trap_generation(), trap0);
+        assert_eq!(t.setopt_generation(), setopt0);
+        // Trap-family writes (insert and remove) bump only trap.
+        t.insert("__RUBASH_TRAP_SIGTERM".to_string(), "echo x".to_string());
+        assert_eq!(t.trap_generation(), trap0 + 1);
+        assert_eq!(t.setopt_generation(), setopt0);
+        t.remove("__RUBASH_TRAP_SIGTERM");
+        assert_eq!(t.trap_generation(), trap0 + 2);
+        // The reconcile verdict also reads __RUBASH_INTERACTIVE.
+        t.insert("__RUBASH_INTERACTIVE".to_string(), "1".to_string());
+        assert_eq!(t.trap_generation(), trap0 + 3);
+        // SETOPT writes bump only setopt.
+        t.insert("__RUBASH_SETOPT_errexit".to_string(), "1".to_string());
+        assert_eq!(t.setopt_generation(), setopt0 + 1);
+        assert_eq!(t.trap_generation(), trap0 + 3);
+        // retain conservatively bumps both.
+        t.retain(|_, _| true);
+        assert_eq!(t.trap_generation(), trap0 + 4);
+        assert_eq!(t.setopt_generation(), setopt0 + 2);
+    }
+
+    #[test]
+    fn option_bitmap_cache_invalidates_on_direct_assignment() {
+        let mut t = table();
+        // Defaults come through the bitmap: braceexpand defaults on,
+        // errexit defaults off.
+        assert!(t.shell_option_enabled("braceexpand"));
+        assert!(!t.shell_option_enabled("errexit"));
+        // A direct user-style assignment to the backing key is a
+        // funnel write: the generation bump invalidates the cache.
+        t.insert("__RUBASH_SETOPT_errexit".to_string(), "1".to_string());
+        assert!(t.shell_option_enabled("errexit"));
+        t.insert("__RUBASH_SETOPT_braceexpand".to_string(), "0".to_string());
+        assert!(!t.shell_option_enabled("braceexpand"));
+        t.remove("__RUBASH_SETOPT_errexit");
+        assert!(!t.shell_option_enabled("errexit"));
+        // restricted rides the extra bitmap slot.
+        assert!(!t.shell_option_enabled("restricted"));
+        t.insert("__RUBASH_SETOPT_restricted".to_string(), "1".to_string());
+        assert!(t.shell_option_enabled("restricted"));
+        // Unknown names keep the plain-probe semantics.
+        assert!(!t.shell_option_enabled("not_an_option"));
+        t.insert("__RUBASH_SETOPT_not_an_option".to_string(), "1".to_string());
+        assert!(t.shell_option_enabled("not_an_option"));
+    }
+
+    #[test]
+    fn instance_ids_are_unique_and_clone_fresh() {
+        let a = table();
+        let b = table();
+        assert_ne!(a.instance_id(), b.instance_id());
+        // rubash#4463 (A): a clone gets a FRESH id — it mutates
+        // independently of the source, so sharing the id would let
+        // the two tables alias in the trap-reconcile gate.
+        assert_ne!(a.clone().instance_id(), a.instance_id());
+    }
+
+    #[test]
+    fn cloned_tables_gate_keys_diverge_after_equal_write_counts() {
+        // rubash#4463 (A): the bot's aliasing scenario at the table
+        // level. Clone one table twice; each clone takes ONE
+        // trap-family write, so both land on the same
+        // `trap_generation`. Their gate keys `(instance_id,
+        // trap_generation)` must still differ — with a shared
+        // instance_id they were identical, and the second clone's
+        // reconcile was skipped against the first clone's record.
+        let base = table();
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.insert("__RUBASH_TRAP_SIGUSR1".to_string(), String::new());
+        b.insert("__RUBASH_TRAP_SIGUSR1".to_string(), ":".to_string());
+        assert_eq!(a.trap_generation(), b.trap_generation());
+        assert_ne!(
+            (a.instance_id(), a.trap_generation()),
+            (b.instance_id(), b.trap_generation())
+        );
     }
 }

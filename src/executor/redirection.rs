@@ -455,7 +455,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Option<Vec<u8>>, ExecuteError> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return Ok(None);
         }
         let semantic_key = |redirect: &Redirect| {
@@ -674,7 +674,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return Ok(false);
         }
         let Some((index, redirect)) = cmd
@@ -800,7 +800,7 @@ impl Executor {
         &self,
         redirect: &Redirect,
     ) -> Option<String> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if !self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
         if matches!(

@@ -273,7 +273,7 @@ impl Executor {
         // Mirror fast_plain_copy conservatism (assignment_expansion.rs): a
         // nounset shell reports unbound names with diagnostics the splice
         // cannot reproduce, so it keeps the slow path entirely.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
         if crate::executor::embedded_parameters::expand_depth_limit_reached() {
@@ -1197,7 +1197,10 @@ impl Executor {
         // parameter/command/pathname expansion (assoc returns early at
         // arrayfunc.c:594-599 without expand_words_no_vars, rubash#3970).
         let tokens: Vec<String> = if !assoc
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "braceexpand")
+            && self
+                .shell_state
+                .env_vars
+                .shell_option_enabled("braceexpand")
         {
             let mut expanded_tokens: Vec<String> = Vec::new();
             for token in tokens {

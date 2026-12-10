@@ -1084,9 +1084,8 @@ impl Executor {
         let a = crate::executor::markers::dequote_ctlesc_pairs_cow(a);
         let b = crate::executor::markers::dequote_ctlesc_pairs_cow(b);
         let (a, b) = (a.as_ref(), b.as_ref());
-        let locale_compare =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix")
-                || crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 40;
+        let locale_compare = self.shell_state.env_vars.shell_option_enabled("posix")
+            || crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 40;
         if locale_compare {
             crate::locale::strcoll(a, b) == std::cmp::Ordering::Less
         } else {
@@ -1295,7 +1294,7 @@ impl Executor {
         let name = self.expand_conditional_word(operand);
         self.xtrace_conditional_term("-o", &name, None);
         crate::builtins::set::is_shell_option(&name)
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, &name)
+            && self.shell_state.env_vars.shell_option_enabled(&name)
     }
 
     pub(super) fn conditional_file_unary(&mut self, op: &str, operand: &str) -> bool {
@@ -1506,7 +1505,7 @@ impl Executor {
     /// print the diagnostic, and latch the fatal for the dispatch sites
     /// to convert via take_conditional_nounset_fatal.
     fn regex_operands_nounset_fatal(&mut self, left: &str, right: &str) -> bool {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if !self.shell_state.env_vars.shell_option_enabled("nounset") {
             return false;
         }
         // niubash#993 §1: the operand walks below record `:=`/`=` binds
@@ -2154,7 +2153,7 @@ impl Executor {
     /// Returns None when the evaluator recorded no name, so the caller
     /// falls through to its arithmetic-error report.
     fn conditional_nounset_eval_trap(&mut self) -> Option<i32> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if !self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
         let name = super::arithmetic::take_arith_unbound_name()?;

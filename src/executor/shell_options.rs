@@ -2737,7 +2737,7 @@ impl Executor {
         };
         let path = self.session_path(fs_path.clone());
         if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(&path)
         {
             // rubash#3268: the noclobber create is a shell-process
@@ -2930,9 +2930,7 @@ impl Executor {
             return Ok(None);
         }
         let file = self.create_redirect_output_for(redirect, target, clobber)?;
-        if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
-        {
+        if !clobber && self.shell_state.env_vars.shell_option_enabled("noclobber") {
             self.noclobber_prepared_targets
                 .borrow_mut()
                 .insert(target.to_string());
@@ -3498,7 +3496,7 @@ impl Executor {
         if append {
             options.append(true);
         } else if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(path)
         {
             options.create_new(true);
@@ -3545,7 +3543,7 @@ impl Executor {
         if append {
             options.append(true);
         } else if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(path)
         {
             options.create_new(true);

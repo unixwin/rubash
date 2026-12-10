@@ -559,7 +559,7 @@ impl Executor {
             return None;
         }
         if self.dynamic_parameter_value(src).is_some()
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            || self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             return None;
         }
@@ -614,7 +614,7 @@ impl Executor {
             return None;
         }
         if self.dynamic_parameter_value(name).is_some()
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            || self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             return None;
         }

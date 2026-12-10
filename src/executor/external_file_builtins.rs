@@ -274,7 +274,7 @@ impl Executor {
         if !emulated
             || name.contains('/')
             || name.contains('\\')
-            || !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            || !self.shell_state.env_vars.shell_option_enabled("hashall")
             || self
                 .shell_state
                 .env_vars
@@ -442,7 +442,7 @@ impl Executor {
     pub(in crate::executor) fn record_tput_resolution(&mut self, command: &CommandNode) {
         if command.words[0].contains('/')
             || command.words[0].contains('\\')
-            || !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            || !self.shell_state.env_vars.shell_option_enabled("hashall")
             || self
                 .shell_state
                 .env_vars
