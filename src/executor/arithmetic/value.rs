@@ -179,7 +179,7 @@ impl ConditionalArithParser<'_> {
                 value.is_empty() && is_marked_var(self.env_vars, DECLARED_UNSET_VARS, name)
             }
         };
-        if unbound && crate::builtins::set::shell_option_enabled(self.env_vars, "nounset") {
+        if unbound && self.env_vars.shell_option_enabled("nounset") {
             self.error_category = Some(super::super::ArithmeticErrorCategory::UnboundVariable);
             super::super::record_arith_unbound_name(report_name.to_string());
             return true;
@@ -653,7 +653,7 @@ impl ConditionalArithParser<'_> {
         // reads as 0 through the fallback below.
         if super::super::arithmetic_name_is_unbound(name, self.env_vars)
             && crate::executor::session_env::active_session_env_var(name).is_none()
-            && crate::builtins::set::shell_option_enabled(self.env_vars, "nounset")
+            && self.env_vars.shell_option_enabled("nounset")
         {
             self.error_category = Some(super::super::ArithmeticErrorCategory::UnboundVariable);
             super::super::record_arith_unbound_name(name.to_string());

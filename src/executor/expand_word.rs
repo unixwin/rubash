@@ -1667,7 +1667,7 @@ impl Executor {
                 self.shell_state.arithmetic_nounset_error.set(true);
                 return Some(String::new());
             }
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+            if self.shell_state.env_vars.shell_option_enabled("nounset") {
                 // GNU expr.c:1190-1216 expr_streval traps only a name the
                 // evaluator actually reads — never under a noeval
                 // short-circuit (`0 && u`), never an assignment target

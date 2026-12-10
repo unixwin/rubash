@@ -759,6 +759,10 @@ impl Executor {
                     ifs.to_string()
                 };
                 crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: the span is quoted data, so
+                // its glob metacharacters take CTLESC protection
+                // too — the pathname half of add_quoted_string.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -1488,7 +1492,15 @@ impl Executor {
                                 element,
                                 protect_rhs_data || protect_expansion_results,
                             );
-                            if quoted_at || (ifs_is_null && !no_split) || preserve_quotes {
+                            // rubash#4441: a here-document body is final
+                            // text — no field splitting or storage pass
+                            // downstream consumes the whitespace glue, so
+                            // marking only leaks the carrier byte into the
+                            // text. Other quoted contexts keep the marking
+                            // for their splitter/storage consumers.
+                            if (quoted_at || (ifs_is_null && !no_split) || preserve_quotes)
+                                && !matches!(context, SubstitutionQuoteContext::HereDocument)
+                            {
                                 std::borrow::Cow::Owned(mark_expansion_whitespace(
                                     &element,
                                     preserve_quotes,
@@ -1567,7 +1579,11 @@ impl Executor {
                                 element,
                                 protect_rhs_data || protect_expansion_results,
                             );
-                            if (ifs_is_null && !star_no_split) || preserve_quotes {
+                            // rubash#4441: same here-document exemption
+                            // as the `@` arm above — verbatim elements.
+                            if ((ifs_is_null && !star_no_split) || preserve_quotes)
+                                && !matches!(context, SubstitutionQuoteContext::HereDocument)
+                            {
                                 std::borrow::Cow::Owned(mark_expansion_whitespace(
                                     &element,
                                     preserve_quotes,
@@ -2459,6 +2475,9 @@ impl Executor {
                 ifs.to_string()
             };
             crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+            // rubash#4444 follow-up: glob half, as at the loop-top
+            // close above.
+            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
         }
 
         output
@@ -2856,8 +2875,7 @@ impl Executor {
                 &self.shell_state.env_vars,
                 "inherit_errexit",
             );
-        let saved_errexit_opt =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit");
+        let saved_errexit_opt = self.shell_state.env_vars.shell_option_enabled("errexit");
         if !inherit_errexit {
             crate::builtins::set::set_shell_option(
                 &mut self.shell_state.env_vars,
@@ -4819,6 +4837,24 @@ pub(in crate::executor) fn update_command_substitution_case_depth_region(
     if single || double {
         word.clear();
         *word_boundary = false;
+        return;
+    }
+
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
         return;
     }
 

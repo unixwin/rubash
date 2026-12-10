@@ -4,6 +4,7 @@
 //! - builtins/printf.def (`printf_builtin`)
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 use crate::shell::VariableStore;
@@ -351,7 +352,7 @@ where
 /// GNU printf.c diagnostics go through builtin_error -> error_prolog, which
 /// prefixes `./script: line N:` when running a script file and falls back to
 /// the shell name without script context (mirrors builtins/trap.rs).
-fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
+fn diagnostic_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791): the old fallback's "rubash: " literal named
     // every renamed shell "rubash" whenever one arm was missing.
@@ -361,7 +362,7 @@ fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
 /// GNU variables.c assign_readonly via bind_variable (printf.def -v):
 /// the bare `name: readonly variable` is report_error family and honors
 /// gnu_errfmt (rubash#1038).
-fn readonly_error_prefix(env_vars: &HashMap<String, String>) -> String {
+fn readonly_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The single argv[0] carrier chain (builtins::prefix,
     // rubash#2791), gnu_errfmt arm included.
     crate::builtins::prefix::readonly_error_prefix(
@@ -552,6 +553,13 @@ fn assign_printf_output(
         // the raw output text, so only the stored spelling is
         // converted here.
         env_vars.insert(name.to_string(), printf_output_to_storage(&output));
+        // rubash#2905: binding a value retires the declared-unset
+        // bit (the state_views bind discipline) — printf -v was the
+        // one bind path that left it set, so a `local x` filled by a
+        // callee's printf -v still read as unbound to the nounset
+        // length forms (${#x[@]} died in _comp__reassemble_words'
+        // callers all over bash-completion).
+        env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
         // rubash#1551 sv_path: binding a nameref cell named PATH is a
         // PATH bind (variables.c:5819/5919 -> phash_flush).
         if name == "PATH" {
@@ -632,6 +640,9 @@ fn assign_printf_output(
             )?;
             return Ok(Some(1));
         }
+        // rubash#2905: the element bind retires the base's
+        // declared-unset bit, like every other bind path.
+        env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, base);
         note_printf_locale_bind(env_vars, operand, stderr)?;
         return Ok(None);
     }
@@ -644,6 +655,8 @@ fn assign_printf_output(
         let _ = store.set_scalar(name, output.clone());
     }
     env_vars.insert(name.to_string(), output);
+    // rubash#2905: the scalar bind retires the declared-unset bit.
+    env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
     // a printf -v bind of PATH is a bind.
     if name == "PATH" {

@@ -1,6 +1,7 @@
 use super::command_registry::{comsub_front_slot, ComsubFrontSlot};
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Expand one command-substitution argument word, applying pathname
@@ -1619,8 +1620,8 @@ enum QuotedPositionalAtSegment {
 /// `${!name}` where `name` holds `arr[@]`/`arr[*]`: the indirect expansion
 /// is the referenced array's element list (subst.c param_expand indirect
 /// name -> array_at), not the literal text. Returns (array_name, is_star).
-fn indirect_array_target(
-    env_vars: &std::collections::HashMap<String, String>,
+fn indirect_array_target<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
     name: &str,
 ) -> Option<(String, bool)> {
     if !is_shell_name(name) {
@@ -1764,9 +1765,9 @@ fn at_slice_rest_admitted(rest: &str) -> bool {
     true
 }
 
-fn quoted_positional_at_segments(
+fn quoted_positional_at_segments<S: BuildHasher>(
     raw: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
     let chars = raw.chars().collect::<Vec<_>>();
@@ -2206,9 +2207,9 @@ fn quoted_positional_at_segments(
 /// (the caller leaves the span as ordinary text) or when the body contains
 /// anything this narrow path must not guess at: other `${...}` operator
 /// forms, backticks, or backslash escapes.
-fn quoted_body_positional_at_segments(
+fn quoted_body_positional_at_segments<S: BuildHasher>(
     body: &[char],
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
     // rubash#4273: a quoted `$*` is claimed as a PositionalStar segment
@@ -2570,6 +2571,17 @@ pub(in crate::executor) fn protect_ifs_field_chars(text: &str, ifs: Option<&str>
     output
 }
 
+/// IFS protection plus glob protection for one piece of QUOTED data:
+/// quoted text is literal for pathname expansion as well as for field
+/// splitting, so when a sibling segment makes the assembled word
+/// glob-active the quoted characters must carry the CTLESC mark too
+/// (the list-form twin of the scalar quoted-site closes in
+/// embedded_parameters.rs / embedded_mutations.rs; rubash#4452). The
+/// IFS pass runs first, matching the scalar order.
+fn protect_quoted_field_chars(text: &str, ifs: Option<&str>) -> String {
+    crate::executor::markers::protect_glob_chars(&protect_ifs_field_chars(text, ifs))
+}
+
 /// Decode `\x1c` protection pairs back to their literal characters for the
 /// no-splitting case (IFS explicitly empty).
 pub(in crate::executor) fn decode_protected_ifs_chars(text: &str) -> String {
@@ -2623,7 +2635,7 @@ where
                     saw_non_empty_expansion = true;
                 }
                 current_has_quoted = true;
-                current.push_str(&protect_ifs_field_chars(text, ifs));
+                current.push_str(&protect_quoted_field_chars(text, ifs));
                 current_present = true;
             }
             QuotedPositionalAtSegment::Literal { text, quoted } => {
@@ -2647,7 +2659,7 @@ where
                     // attach verbatim and never field-split (GNU: `"  $@  "`
                     // keeps its spaces on the first/last positional word).
                     current_has_quoted = true;
-                    current.push_str(&protect_ifs_field_chars(&expanded, ifs));
+                    current.push_str(&protect_quoted_field_chars(&expanded, ifs));
                 } else if segment_index > 0
                     && matches!(
                         segments.get(segment_index - 1),
@@ -2681,7 +2693,7 @@ where
                 if !expanded.is_empty() {
                     saw_non_empty_expansion = true;
                     current_has_quoted = true;
-                    current.push_str(&protect_ifs_field_chars(&expanded, ifs));
+                    current.push_str(&protect_quoted_field_chars(&expanded, ifs));
                     current_present = true;
                 }
             }
@@ -2699,7 +2711,7 @@ where
                     saw_non_empty_expansion = true;
                 }
                 current_has_quoted = true;
-                current.push_str(&protect_ifs_field_chars(&value, ifs));
+                current.push_str(&protect_quoted_field_chars(&value, ifs));
                 current_present = true;
             }
             QuotedPositionalAtSegment::PositionalAt(quoted)
@@ -2719,7 +2731,7 @@ where
                 current_has_quoted |= *quoted;
                 if *quoted {
                     for value in &mut values {
-                        *value = protect_ifs_field_chars(value, ifs);
+                        *value = protect_quoted_field_chars(value, ifs);
                     }
                 } else if !ifs.is_some_and(|ifs| ifs.is_empty()) {
                     // GNU string_list_dollar_at (subst.c:2957): an UNQUOTED

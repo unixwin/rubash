@@ -976,6 +976,15 @@ impl Executor {
         // the mode from the restored isset-ness — a temp prefix flips
         // POSIX on for the command and back off here (rubash#3661).
         let touched_posixly_correct = previous.iter().any(|(name, ..)| name == "POSIXLY_CORRECT");
+        // rubash#4444: the pre-command snapshot of the posix-derived
+        // options recorded by apply_temporary_assignments for a
+        // temp-prefix POSIXLY_CORRECT bind (see there); consumed
+        // after the mode re-derivation at the tail of this function.
+        let posix_tempenv_options = previous
+            .iter()
+            .find(|(name, ..)| name == crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY)
+            .and_then(|(_, value, _, _)| value.as_deref())
+            .and_then(crate::shell::state::decode_posix_derived_options);
         // rubash#1525: this restore consumes the PIPESTATUS (shape,
         // vector) snapshot apply_temporary_assignments recorded, so
         // the promotion mirror of it has served its purpose.
@@ -998,6 +1007,12 @@ impl Executor {
             // A promoted PIPESTATUS keeps the tempenv shape: its
             // binding survives as a frame local, and the frame's own
             // snapshot governs the shape when the frame pops.
+            // rubash#4444: the posix-derived options snapshot is not
+            // a variable binding either — it is applied at the tail,
+            // after the mode re-derivation.
+            if name == crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY {
+                continue;
+            }
             if name == crate::shell::state::PIPESTATUS_STATE_SNAPSHOT_KEY {
                 if !promoted
                     .iter()
@@ -1127,6 +1142,26 @@ impl Executor {
         }
         if touched_posixly_correct {
             self.sync_posix_mode_from_variable();
+        }
+        // rubash#4444: the re-derivation above runs the
+        // posix_initialize walk, whose disable side resets the
+        // derived options (expand_aliases to the interactive
+        // default, shift_verbose off, ...) — but a TEMPORARY bind's
+        // episode is transparent in GNU, so write the pre-command
+        // snapshot back over the walk. The walk writer keeps
+        // $BASHOPTS at its snapshot semantics (rubash#1055) and the
+        // sourcepath mirror in step.
+        if let Some(values) = posix_tempenv_options {
+            for (option, enabled) in crate::shell::state::POSIX_DERIVED_OPTIONS
+                .iter()
+                .zip(values.iter())
+            {
+                crate::builtins::shopt::set_option_from_posix_walk(
+                    &mut self.shell_state.env_vars,
+                    option,
+                    *enabled,
+                );
+            }
         }
     }
 

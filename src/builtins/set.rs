@@ -8,9 +8,9 @@ mod unset;
 
 pub(crate) use options::{
     is_flag_only_shell_option, is_shell_option, print_shell_option, print_shell_options,
-    print_shell_options_by_state, set_shell_option, shell_option_enabled, shell_option_names,
-    shellopts_value, sync_posix_mode_from_variable, sync_shell_option_flag, SET_O_PRINT_WIDTH,
-    SHOPT_O_PRINT_WIDTH,
+    print_shell_options_by_state, set_shell_option, shell_option_bit, shell_option_bitmap,
+    shell_option_enabled, shell_option_names, shellopts_value, sync_posix_mode_from_variable,
+    sync_shell_option_flag, SET_O_PRINT_WIDTH, SHOPT_O_PRINT_WIDTH,
 };
 pub use unset::unset;
 pub(crate) use unset::unset_with_stderr;
@@ -20,6 +20,7 @@ use crate::executor::builtin_diag::{Diag, DiagKind, Prolog};
 use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 pub(super) const EXECUTION_SUCCESS: i32 = 0;
@@ -154,7 +155,7 @@ fn prolog_for_env(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
 /// Reads the executor env map (same sources as
 /// Executor::diagnostic_prefix), matching GNU's script-relative prolog.
 /// Interactive mode (shell reading from a terminal) omits the line segment.
-pub fn builtin_error_prefix(env_vars: &HashMap<String, String>) -> String {
+pub fn builtin_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     // The name in every arm derives from the single argv[0] carrier
     // chain (builtins::prefix, rubash#2791): the interactive arm is
     // base_pathname(shell_name), never the carrier verbatim, and the

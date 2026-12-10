@@ -1,5 +1,6 @@
 use super::*;
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 
 /// array.c:516 array_insert over the sparse PIPESTATUS entry list:
 /// an element already living at `index` is replaced in place (the
@@ -1696,6 +1697,17 @@ impl Executor {
         );
     }
 
+    /// Configure the native directory holding the read-only machine
+    /// layer of a dual-layer install. Its `etc` files back per-file
+    /// fallback reads when the shell root has no counterpart
+    /// (niubash#1144); resolution never writes through this layer.
+    pub fn set_machine_shell_root(&mut self, root: impl AsRef<std::path::Path>) {
+        self.shell_state.env_vars.insert(
+            "__RUBASH_MACHINE_SHELL_ROOT".to_string(),
+            root.as_ref().to_string_lossy().into_owned(),
+        );
+    }
+
     /// Configure the native WinuxCmd dispatcher used for shell commands that
     /// are not backed by a file in the configured installation root.
     pub fn set_winuxcmd_path(&mut self, path: impl AsRef<std::path::Path>) {
@@ -1752,9 +1764,9 @@ impl Executor {
     ///
     /// Host layers use this when they have an environment map but do not own
     /// the executor instance, such as process-plugin working-directory setup.
-    pub fn resolve_shell_path_from_env(
+    pub fn resolve_shell_path_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &std::collections::HashMap<String, String>,
+        env_vars: &std::collections::HashMap<String, String, S>,
     ) -> std::path::PathBuf {
         crate::executor::path::resolve_shell_path_from_env(path, env_vars)
     }
@@ -1762,9 +1774,9 @@ impl Executor {
     /// Resolve one shell PATH entry into native directories for a Windows
     /// child. Logical command directories resolve to their real backing
     /// directory below the configured shell root.
-    pub fn resolve_shell_path_process_entries_from_env(
+    pub fn resolve_shell_path_process_entries_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &std::collections::HashMap<String, String>,
+        env_vars: &std::collections::HashMap<String, String, S>,
     ) -> Vec<std::path::PathBuf> {
         crate::executor::path::shell_path_process_entries(path, env_vars)
     }
@@ -2320,7 +2332,9 @@ impl Executor {
     /// (shell.c run_startup_files' posixly_correct test) read the
     /// mode the invocation layer armed through this face.
     pub fn shell_option_enabled(&self, name: &str) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+        // rubash#3232: served from the VarTable's generation-tagged
+        // option bitmap instead of a fresh map probe per call.
+        self.shell_state.env_vars.shell_option_enabled(name)
     }
 
     pub fn set_shopt_option(&mut self, name: &str, enabled: bool) -> bool {
@@ -2659,8 +2673,15 @@ impl Executor {
     pub fn env_vars_snapshot(&self) -> HashMap<String, String> {
         // Materialize marker strings so snapshots keep the historical
         // shape (child-env bootstrapping reads them); the live table
-        // itself stays write-behind (#916).
-        let mut snapshot = self.shell_state.env_vars.values_map().clone();
+        // itself stays write-behind (#916). The live table is Fx-hashed
+        // (#3232); the snapshot keeps the std map type, so convert.
+        let mut snapshot: HashMap<String, String> = self
+            .shell_state
+            .env_vars
+            .values_map()
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         for key in crate::shell::var_table::ATTR_KEYS {
             match self.shell_state.env_vars.rendered_attr_list(key) {
                 Some(rendered) => {
@@ -2721,7 +2742,7 @@ impl Executor {
         (cwd, root)
     }
 
-    pub fn env_vars(&self) -> &HashMap<String, String> {
+    pub fn env_vars(&self) -> &rustc_hash::FxHashMap<String, String> {
         self.shell_state.env_vars.values_map()
     }
 
@@ -3631,8 +3652,8 @@ impl Executor {
     /// __RUBASH_SHELL_NAME (argv[0], main.rs) is consulted before the
     /// BASH_ARGV0 fallback. rubash#162 N6: this prolog used to print the
     /// full executable path.
-    pub(in crate::executor) fn interactive_shell_basename(
-        env_vars: &HashMap<String, String>,
+    pub(in crate::executor) fn interactive_shell_basename<S: BuildHasher>(
+        env_vars: &HashMap<String, String, S>,
     ) -> String {
         // rubash#3355: GNU error.c:115 get_name_for_error only takes
         // base_pathname(shell_name) when shell_name is non-empty
