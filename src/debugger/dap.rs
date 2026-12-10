@@ -838,8 +838,7 @@ impl<W: Write + 'static> Server<W> {
                 .bridge
                 .session_flag
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
-                Some(session.async_stop_flag());
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.async_stop_flag());
             let driver = SessionDriver::new(session, Box::new(stop_loop));
             executor.install_debug_session(driver);
             status = crate::script_driver::run_source(&mut executor, &input, false);
