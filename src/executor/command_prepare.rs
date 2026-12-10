@@ -2775,11 +2775,14 @@ impl Executor {
                     && value.ends_with(')')
             })
         {
-            let inner = &raw.unwrap()[1..raw.unwrap().len() - 1];
-            return vec![self.expand_embedded_parameters_mut_with_context(
-                inner,
-                SubstitutionQuoteContext::DoubleQuoted,
-            )];
+            if let Some(inner) =
+                raw.and_then(|raw| raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+            {
+                return vec![self.expand_embedded_parameters_mut_with_context(
+                    inner,
+                    SubstitutionQuoteContext::DoubleQuoted,
+                )];
+            }
         }
         // rubash#239: the same GNU rule covers the MIXED-quoted operand
         // `eval name=("\${!${var}[@]}")` — the raw token is still just an
@@ -2801,11 +2804,12 @@ impl Executor {
                 }) && !(raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"'))
             })
         {
-            let raw = raw.unwrap();
-            return vec![self.expand_embedded_parameters_mut_with_context(
-                raw,
-                SubstitutionQuoteContext::Unquoted,
-            )];
+            if let Some(raw) = raw {
+                return vec![self.expand_embedded_parameters_mut_with_context(
+                    raw,
+                    SubstitutionQuoteContext::Unquoted,
+                )];
+            }
         }
         // GNU subst.c materializes a complete quoted arithmetic expansion before
         // word splitting. Keep it out of the legacy `$()` materializer, which
@@ -8752,9 +8756,12 @@ fn merge_alternate_emits(emits: Vec<AlternateEmit>) -> Vec<String> {
 /// :12098-12160). In-band carriers keep themselves plus their payload
 /// byte opaque so an escaped or protected character cannot delimit.
 fn emit_alternate_scanned_text(text: &str, ifs_chars: &str, emits: &mut Vec<AlternateEmit>) {
-    let raw_byte_sentinel =
+    let Some(raw_byte_sentinel) =
         char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-            .expect("raw-byte sentinel is a valid char");
+    else {
+        emits.push(AlternateEmit::Text(text.to_string()));
+        return;
+    };
     let mut chunk = String::new();
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -8806,7 +8813,10 @@ fn emit_unquoted_alternate_fields(
         }
         return;
     }
-    let ifs_first = ifs_chars.chars().next().expect("non-empty IFS").to_string();
+    let Some(ifs_first) = ifs_chars.chars().next() else {
+        return;
+    };
+    let ifs_first = ifs_first.to_string();
     emit_alternate_scanned_text(&fields.join(&ifs_first), ifs_chars, emits);
 }
 
