@@ -279,9 +279,10 @@ fn accumulate_digits(scan: &IntScan, limit: u128) -> (u128, bool) {
     let mut parsed: u128 = 0;
     let mut overflow = false;
     for ch in scan.digits.chars() {
-        let digit = ch
-            .to_digit(scan.radix)
-            .expect("scan collected only radix digits") as u128;
+        let Some(digit) = ch.to_digit(scan.radix) else {
+            break;
+        };
+        let digit = digit as u128;
         parsed = match parsed
             .checked_mul(scan.radix as u128)
             .and_then(|n| n.checked_add(digit))
