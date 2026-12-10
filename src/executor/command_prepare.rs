@@ -3241,8 +3241,8 @@ impl Executor {
         // without one, expand_braces returns the single-word vec, so the
         // `.contains('{')` admission is equivalence-preserving and keeps the
         // Vec+String allocation off words that can never brace-expand.
-        let raw_has_braces = raw
-            .is_some_and(|r| r.contains('{') && crate::expand::braces::has_brace_expansion(r));
+        let raw_has_braces =
+            raw.is_some_and(|r| r.contains('{') && crate::expand::braces::has_brace_expansion(r));
         // GNU subst.c:12727-12732 brace_expand_word_list: a W_COMPASSIGN|W_ASSIGNARG
         // word (`declare e=({1..3})`) must NOT undergo outer brace expansion at
         // command-word time; its element list is brace-expanded inside
