@@ -16,6 +16,7 @@ use crate::executor::{
     ARRAY_VARS, ASSOC_128_VARS, ASSOC_VARS, NAMEREF_VARS, READONLY_VARS, UNSET_DYNAMIC_VARS,
 };
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 /// One entry of the evaluation-order event log (see ARITH_EVAL_EVENTS).
 #[derive(Clone, Debug)]
@@ -4245,10 +4246,10 @@ fn normalize_arithmetic_quotes(input: &str) -> std::borrow::Cow<'_, str> {
 /// `j=: arithmetic syntax error: operand expected (error token is "=")`;
 /// matrix `-c "echo $((7<=))"` → `7<=: arithmetic syntax error: operand
 /// expected (error token is "<=")`.
-pub(in crate::executor) fn arithmetic_error_message(
+pub(in crate::executor) fn arithmetic_error_message<S: BuildHasher>(
     expression: &str,
     trailing_space: bool,
-    _env_vars: &HashMap<String, String>,
+    _env_vars: &HashMap<String, String, S>,
 ) -> Option<String> {
     arithmetic_error_message_ctx(expression, trailing_space)
 }
