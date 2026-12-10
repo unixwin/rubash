@@ -1991,6 +1991,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
+            let carrier = path.clone();
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
@@ -2005,7 +2006,6 @@ impl Executor {
                     &[crate::parser::RedirectKind::CombinedOutput],
                 )
             }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2033,6 +2033,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
+            let carrier = path.clone();
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
@@ -2047,7 +2048,6 @@ impl Executor {
                     &[crate::parser::RedirectKind::CombinedAppend],
                 )
             }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2069,6 +2069,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2084,7 +2085,6 @@ impl Executor {
                             crate::parser::RedirectKind::ClobberOutput,
                         ],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2113,6 +2113,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2125,7 +2126,6 @@ impl Executor {
                         &old_target,
                         &[crate::parser::RedirectKind::Append],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2154,6 +2154,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2169,7 +2170,6 @@ impl Executor {
                             crate::parser::RedirectKind::ClobberOutput,
                         ],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2227,6 +2227,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2239,7 +2240,6 @@ impl Executor {
                         &old_target,
                         &[crate::parser::RedirectKind::Append],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
