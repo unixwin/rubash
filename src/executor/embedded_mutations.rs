@@ -2918,10 +2918,16 @@ impl Executor {
             result = r;
         } else {
             let saved_capture = self.stdout_capture.take();
-            // rubash#4526: rebind fd 1 to Stdout for the funsub body so an
+            // rubash#4526: duplicate fd 1's kernel handle via saved_entry(1)
+            // before rebinding fd 1 to Stdout for the funsub body, so an
             // enclosing stdout redirect (`{ x=${ echo fun; }; } > out`) does
-            // not steal the body's writes away from the capture buffer.
-            let saved_fd1 = self.fd_table.entries.insert(
+            // not steal body writes and closing a shared alias (`exec 3>&-`)
+            // inside the body cannot retire the restored fd 1 endpoint.
+            let saved_fd1 = match self.fd_table.saved_entry(1) {
+                Ok(entry) => entry,
+                Err(_) => self.fd_table.entries.get(&1).cloned(),
+            };
+            self.fd_table.entries.insert(
                 1,
                 crate::executor::fd_table::FdEntry {
                     read: None,
