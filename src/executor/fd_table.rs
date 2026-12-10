@@ -3119,7 +3119,8 @@ impl FdTable {
         let is_datagram = file.is_datagram();
         loop {
             let byte = if is_datagram {
-                if let Some(buffered) = file.datagram_buf.borrow_mut().pop_front() {
+                let buffered = file.datagram_buf.borrow_mut().pop_front();
+                if let Some(buffered) = buffered {
                     buffered
                 } else {
                     if let Some(deadline) = self.read_deadline {
