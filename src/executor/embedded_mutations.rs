@@ -2918,6 +2918,18 @@ impl Executor {
             result = r;
         } else {
             let saved_capture = self.stdout_capture.take();
+            // rubash#4526: rebind fd 1 to Stdout for the funsub body so an
+            // enclosing stdout redirect (`{ x=${ echo fun; }; } > out`) does
+            // not steal the body's writes away from the capture buffer.
+            let saved_fd1 = self.fd_table.entries.insert(
+                1,
+                crate::executor::fd_table::FdEntry {
+                    read: None,
+                    write: Some(FdWriteEndpoint::Stdout),
+                    closed: false,
+                    dynamic: false,
+                },
+            );
             self.stdout_capture = Some(Vec::new());
             // Direct-stdout builtins inside the body consult the thread-local
             // capture, which belongs to an enclosing pipeline stage when this
@@ -2928,6 +2940,14 @@ impl Executor {
             let mut cap = self.stdout_capture.take().unwrap_or_default();
             cap.extend_from_slice(&thread_captured);
             self.stdout_capture = saved_capture;
+            match saved_fd1 {
+                Some(entry) => {
+                    self.fd_table.entries.insert(1, entry);
+                }
+                None => {
+                    self.fd_table.entries.remove(&1);
+                }
+            }
             captured = cap;
             body_reply = None;
             result = r;
