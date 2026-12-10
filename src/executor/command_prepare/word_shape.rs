@@ -378,7 +378,7 @@ pub(in crate::executor) fn expand_braces_with_optional_raw_tagged(
             // When raw has escaped braces that prevent expansion,
             // but word has lost the escapes and would expand, preserve the
             // raw result to avoid incorrect brace expansion.
-            if crate::expand::braces::expand_braces(word).len() > 1 {
+            if crate::expand::braces::has_brace_expansion(word) {
                 return vec![untagged_brace_word(word.to_string())];
             }
         }
