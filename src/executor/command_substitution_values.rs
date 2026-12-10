@@ -804,16 +804,16 @@ impl Executor {
         // param_expand passes `quoted` into the operator word,
         // subst.c:7840-7860). A real fully-quoted raw is a no-op: the
         // cooked word already carries STORAGE_WORD_PREFIX then.
-        let word = if raw
-            .is_some_and(|raw| raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"'))
-            && !word.starts_with('"')
-            && !word.starts_with('\'')
-            && !word.starts_with(STORAGE_WORD_PREFIX)
-        {
-            raw.expect("checked above")
-        } else {
-            word
-        };
+        let word = raw
+            .filter(|raw| {
+                raw.len() >= 2
+                    && raw.starts_with('"')
+                    && raw.ends_with('"')
+                    && !word.starts_with('"')
+                    && !word.starts_with('\'')
+                    && !word.starts_with(STORAGE_WORD_PREFIX)
+            })
+            .unwrap_or(word);
         self.quoted_positional_at_word_values(word, kind)
     }
 
