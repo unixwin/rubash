@@ -384,6 +384,35 @@ impl Executor {
                 None,
             ));
         }
+        // GNU's temporary environment reinstalls the saved state
+        // whole when the command finishes: a temp-prefix
+        // POSIXLY_CORRECT bind flips posix mode (and its derived
+        // options) for the command's duration only. Oracle 5.3.20
+        // probes (rubash#4444): after `POSIXLY_CORRECT=y cmd` the
+        // five posix_vars options hold their PRE-command values —
+        // an explicit `shopt -s expand_aliases` survives the round
+        // trip, a change the command itself made to one of the five
+        // is overwritten, and unrelated shopt changes persist. The
+        // plain bind/unbind funnels (direct assignment, unset,
+        // local, `set -o posix`) keep the posix_initialize walk
+        // semantics — oracle clobbers there too — so only this
+        // tempenv funnel snapshots: restore re-derives the mode
+        // from the reinstalled binding, then writes this snapshot
+        // back over the walk's effects.
+        if assignments
+            .iter()
+            .any(|(name, _)| assignment_name_and_append(name).0 == "POSIXLY_CORRECT")
+        {
+            let values = crate::shell::state::POSIX_DERIVED_OPTIONS.map(|option| {
+                crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, option)
+            });
+            previous.push((
+                crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY.to_string(),
+                Some(crate::shell::state::encode_posix_derived_options(&values)),
+                None,
+                None,
+            ));
+        }
         let raws_aligned = raw_rhs.is_some_and(|raws| raws.len() == assignments.len());
         let mut assignments_failed = false;
         for (index, (name, value)) in assignments.iter().enumerate() {

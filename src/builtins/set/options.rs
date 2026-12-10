@@ -403,13 +403,7 @@ fn apply_posix_mode_walk(
         return;
     }
     if enabled {
-        for option in [
-            "interactive_comments",
-            "sourcepath",
-            "expand_aliases",
-            "inherit_errexit",
-            "shift_verbose",
-        ] {
+        for option in crate::shell::state::POSIX_DERIVED_OPTIONS {
             // general.c posix_initialize writes these directly, NOT via
             // toggle_shopts, so $BASHOPTS keeps its prior snapshot
             // (rubash#1055).
