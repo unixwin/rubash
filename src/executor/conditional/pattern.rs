@@ -347,7 +347,9 @@ pub(in crate::executor) fn split_text_chars_into_byte_units(chars: Vec<char>) ->
         if char_is_text_non_ascii(ch) {
             let mut buf = [0u8; 4];
             for byte in ch.encode_utf8(&mut buf).as_bytes() {
-                out.push(char::from_u32(BYTE_CHAR_BASE + u32::from(*byte)).unwrap());
+                if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + u32::from(*byte)) {
+                    out.push(byte_char);
+                }
             }
         } else {
             out.push(ch);
@@ -432,10 +434,11 @@ pub(in crate::executor) fn flatten_pattern_to_byte_chars(pattern: &str) -> Vec<c
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
                 {
                     chars.next();
-                    output.push(
+                    if let Some(byte_char) =
                         char::from_u32(BYTE_CHAR_BASE + (next as u32 - RAW_BYTE_MARKER_FIRST))
-                            .expect("byte-char is valid"),
-                    );
+                    {
+                        output.push(byte_char);
+                    }
                 }
                 _ => output.push(ch),
             }
@@ -469,13 +472,17 @@ pub(in crate::executor) fn flatten_pattern_to_byte_chars(pattern: &str) -> Vec<c
             // arm below must not claim it: mapping the marker to byte 0x18
             // matches nothing and turned `${red//\\[\\e/}` (exp.tests
             // exp5.sub) into a silent no-op.
-            output.push(char::from_u32(BYTE_CHAR_BASE + 0x5C).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + 0x5C) {
+                output.push(byte_char);
+            }
         } else if (ch as u32) < 0x20 {
             // A literal C0 char (0x01..=0x1f) is a re-materialized byte
             // (substitution_result_visible_text / printf octal escapes):
             // normalize to its byte-char so it meets the pair spelling of
             // the same byte on the other side.
-            output.push(char::from_u32(BYTE_CHAR_BASE + ch as u32).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + ch as u32) {
+                output.push(byte_char);
+            }
         } else {
             // Verbatim: syntax chars (* ? [ ] \) stay for the matcher's
             // operator arms, ASCII members stay so bracket class names
@@ -512,11 +519,9 @@ fn try_consume_ctlesc_quoted_pair(
     if !(RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(payload as u32)) {
         return None;
     }
+    let byte_char = char::from_u32(BYTE_CHAR_BASE + (payload as u32 - RAW_BYTE_MARKER_FIRST))?;
     *chars = probe;
-    Some(
-        char::from_u32(BYTE_CHAR_BASE + (payload as u32 - RAW_BYTE_MARKER_FIRST))
-            .expect("byte-char is valid"),
-    )
+    Some(byte_char)
 }
 
 /// Rewrite the `U+E319<hex><hex>;` payload spelling
@@ -558,11 +563,13 @@ fn decode_payload_sentinels_to_pairs(text: &str) -> String {
         };
         match byte {
             Some(byte) => {
-                output.push(char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid"));
-                output.push(
-                    char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32)
-                        .expect("marker char is valid"),
-                );
+                if let (Some(esc), Some(marker)) = (
+                    char::from_u32(RAW_BYTE_MARKER_ESCAPE),
+                    char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32),
+                ) {
+                    output.push(esc);
+                    output.push(marker);
+                }
                 chars.next();
                 chars.next();
                 chars.next();
@@ -591,10 +598,11 @@ pub(in crate::executor) fn flatten_word_to_byte_chars(word: &str) -> Vec<char> {
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
                 {
                     chars.next();
-                    output.push(
+                    if let Some(byte_char) =
                         char::from_u32(BYTE_CHAR_BASE + (next as u32 - RAW_BYTE_MARKER_FIRST))
-                            .expect("byte-char is valid"),
-                    );
+                    {
+                        output.push(byte_char);
+                    }
                 }
                 _ => output.push(ch),
             }
@@ -618,7 +626,9 @@ pub(in crate::executor) fn flatten_word_to_byte_chars(word: &str) -> Vec<char> {
             }
         } else if (ch as u32) < 0x20 {
             // Literal C0 char = re-materialized byte (see the pattern side).
-            output.push(char::from_u32(BYTE_CHAR_BASE + ch as u32).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + ch as u32) {
+                output.push(byte_char);
+            }
         } else {
             // Verbatim literal (see the pattern side for the arity note).
             output.push(ch);
