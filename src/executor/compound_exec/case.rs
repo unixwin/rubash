@@ -1279,6 +1279,35 @@ impl Executor {
                     run_start = index;
                     continue;
                 }
+                if chars[index] == crate::executor::markers::DATA_BACKSLASH {
+                    // rubash#4509: the lexer spells an unquoted `\\` pair
+                    // in word text as DATA_BACKSLASH — the backslash the
+                    // read consumed left its survivor as DATA, exactly
+                    // the CTLESC-marked backslash parse.y:5366-5398
+                    // produces. GNU re-emits that quoting for strmatch as
+                    // `\\` (execute_cmd.c:3733-3736 keeps the pattern's
+                    // backslashes for the matcher; quote_string_for_globbing
+                    // re-escapes every glob_char_p char, pathexp.c:212,
+                    // and glob_char_p includes `\`, pathexp.c:164-188), so
+                    // sm_loop.c:527 reads one literal backslash and a
+                    // bracket expression keeps its closing `]`. Letting
+                    // the carrier ride into the run expander restored a
+                    // SINGLE `\`, and the decode then read `\]` as a
+                    // quoted member: `*[\"\$\`\\]*` never matched a
+                    // backslash (shellquote's both-algos arm). Emit the
+                    // matcher spelling directly — the same doubling
+                    // conditional.rs applies to the `[[ == ]]` RHS
+                    // (rubash#1092).
+                    if run_start < index {
+                        let run: String = chars[run_start..index].iter().collect();
+                        output.push_str(&self.expand_case_pattern_run(&run));
+                    }
+                    output.push('\\');
+                    output.push('\\');
+                    index += 1;
+                    run_start = index;
+                    continue;
+                }
                 index += 1;
             }
             if run_start < chars.len() {
