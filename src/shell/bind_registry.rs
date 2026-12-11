@@ -771,9 +771,9 @@ impl BindRegistry {
         let mut execute = execute.into_iter();
         for entry in entries.iter_mut() {
             if matches!(entry.kind, BindKind::Execute { .. }) {
-                *entry = execute
-                    .next()
-                    .expect("execute subsequence length is stable");
+                if let Some(sorted) = execute.next() {
+                    *entry = sorted;
+                }
             }
         }
         entries
@@ -1000,16 +1000,16 @@ pub(crate) fn canonical_keyseq(written: &str) -> String {
                 // _rl_get_keyname's 128..=159 arm: "\2" followed by
                 // the two low octal digits of (byte - 128).
                 out.push_str("\\2");
-                out.push(char::from_digit(u32::from(byte - 128) / 8, 8).expect("octal digit"));
-                out.push(char::from_digit(u32::from(byte % 8), 8).expect("octal digit"));
+                out.push(char::from(b'0' + (byte - 128) / 8));
+                out.push(char::from(b'0' + (byte % 8)));
             }
             0xa0..=0xff => {
                 // _rl_get_keyname's >= 160 arm: a three-digit octal
                 // escape of the byte itself.
                 out.push('\\');
-                out.push(char::from_digit(u32::from(byte >> 6) & 7, 8).expect("octal digit"));
-                out.push(char::from_digit(u32::from(byte >> 3) & 7, 8).expect("octal digit"));
-                out.push(char::from_digit(u32::from(byte & 7), 8).expect("octal digit"));
+                out.push(char::from(b'0' + ((byte >> 6) & 7)));
+                out.push(char::from(b'0' + ((byte >> 3) & 7)));
+                out.push(char::from(b'0' + (byte & 7)));
             }
             b'\\' => out.push_str("\\\\"),
             b'"' => out.push_str("\\\""),
