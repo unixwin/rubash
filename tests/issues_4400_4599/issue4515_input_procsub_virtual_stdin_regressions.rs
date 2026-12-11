@@ -61,8 +61,7 @@ echo "outer:[$(cat)]"
 
 #[test]
 fn issue4515_input_procsub_reads_enclosing_virtual_stdin_with_outer_pipe() {
-    let (stdout, stderr, code) = run_rubash_script(SCRIPT, Some(b"OUTER
-"));
+    let (stdout, stderr, code) = run_rubash_script(SCRIPT, Some(b"OUTER\n"));
     let expected = "1:[here]
 2:[fn]
 3:[pipe]
