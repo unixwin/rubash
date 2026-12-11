@@ -802,14 +802,21 @@ impl Executor {
                     // fresh-open regular-file aliases (preserving O_APPEND /
                     // truncation) and resolve as dups for pipes and captures.
                     if let Some(source) = dev_stdio_redirect_fd(&target) {
-                        let alias_is_capture = matches!(
+                        let slot_is_live_capture = capture_active
+                            && matches!(
+                                resolve_dup_source(self, &slots, &tracked_high_fds, source),
+                                Some(ExternalStdioSlot::LiveStdout)
+                            );
+                        let ambient_is_stdout = matches!(
                             self.fd_table.write_endpoint(source),
                             Some(FdWriteEndpoint::Stdout)
-                        ) && match self.fd_table.stdout_alias_generation.get(&source) {
-                            Some(Some(_)) => true,
-                            Some(None) => false,
-                            None => capture_active,
-                        };
+                        );
+                        let ambient_has_capture_gen = matches!(
+                            self.fd_table.stdout_alias_generation.get(&source),
+                            Some(Some(_))
+                        );
+                        let alias_is_capture = slot_is_live_capture
+                            || (ambient_is_stdout && ambient_has_capture_gen);
                         let fresh = if alias_is_capture {
                             None
                         } else {
@@ -923,14 +930,21 @@ impl Executor {
                         // r_err_and_out targeting an fd alias; fresh-open
                         // regular-file aliases and dup pipes/captures.
                         if let Some(source) = dev_stdio_redirect_fd(word) {
-                            let alias_is_capture = matches!(
+                            let slot_is_live_capture = capture_active
+                                && matches!(
+                                    resolve_dup_source(self, &slots, &tracked_high_fds, source),
+                                    Some(ExternalStdioSlot::LiveStdout)
+                                );
+                            let ambient_is_stdout = matches!(
                                 self.fd_table.write_endpoint(source),
                                 Some(FdWriteEndpoint::Stdout)
-                            ) && match self.fd_table.stdout_alias_generation.get(&source) {
-                                Some(Some(_)) => true,
-                                Some(None) => false,
-                                None => capture_active,
-                            };
+                            );
+                            let ambient_has_capture_gen = matches!(
+                                self.fd_table.stdout_alias_generation.get(&source),
+                                Some(Some(_))
+                            );
+                            let alias_is_capture = slot_is_live_capture
+                                || (ambient_is_stdout && ambient_has_capture_gen);
                             let fresh = if alias_is_capture {
                                 None
                             } else {
