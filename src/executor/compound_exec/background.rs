@@ -1084,10 +1084,8 @@ impl Executor {
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
                             extra_handles.push(dup);
                             owned_handles.push(dup);
-                            env_map.insert(
-                                format!("__RUBASH_FD_WHANDLE_{fd}"),
-                                format!("{:#x}", dup),
-                            );
+                            env_map
+                                .insert(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{:#x}", dup));
                             env_map.insert(
                                 format!("__RUBASH_FD_WPATH_{fd}"),
                                 "/dev/stdout".to_string(),

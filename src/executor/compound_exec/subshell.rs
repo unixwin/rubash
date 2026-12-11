@@ -1011,9 +1011,12 @@ impl Executor {
             return Some((BackgroundStdio::Null, false));
         }
         let dup_file = |handle: crate::fd::HANDLE| -> Option<(BackgroundStdio, bool)> {
-            crate::fd::duplicate_handle(handle)
-                .ok()
-                .map(|dup| (BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)), false))
+            crate::fd::duplicate_handle(handle).ok().map(|dup| {
+                (
+                    BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)),
+                    false,
+                )
+            })
         };
         match self.fd_table.write_endpoint(fd) {
             Some(FdWriteEndpoint::File(file_fd)) => dup_file(file_fd.handle),
