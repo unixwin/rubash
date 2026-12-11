@@ -1430,7 +1430,7 @@ pub fn decode_to_visible_text(text: &str) -> String {
     const HOISTED_SINGLE_QUOTE: char = crate::executor::markers::ASSIGN_HOISTED_SQUOTE;
     const HOISTED_BACKSLASH: char = crate::executor::markers::ASSIGN_HOISTED_BACKSLASH;
 
-    let byte_char = |code: u32| char::from_u32(code).expect("byte-char code point is valid");
+    let byte_char = |code: u32| char::from_u32(code).unwrap_or('\u{FFFD}');
 
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();

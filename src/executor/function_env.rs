@@ -324,7 +324,9 @@ fn redirect_suffix_text(def_redirects: &[crate::parser::Redirect]) -> String {
 /// letter, e.g. `-Zf`, which the machine stops at). Diagnostics go
 /// to a discard sink: the face reports them itself.
 fn setattr_args_request_functions(row_name: &str, args: &[String]) -> bool {
-    let row = crate::executor::builtin_table::builtin_table_row(row_name).expect("setattr row");
+    let Some(row) = crate::executor::builtin_table::builtin_table_row(row_name) else {
+        return false;
+    };
     let mut sink = Vec::new();
     let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut sink);
     let mut opt = crate::executor::builtin_opt::BuiltinOpt::new(row, args, &mut diag, false);

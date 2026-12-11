@@ -1331,9 +1331,7 @@ impl Executor {
                 libc::umask(mask);
                 mask
             };
-            let status = {
-                let row = super::builtin_table::builtin_table_row("umask")
-                    .expect("umask row in BUILTIN_TABLE");
+            let status = if let Some(row) = super::builtin_table::builtin_table_row("umask") {
                 let mut diag = super::builtin_diag::Diag::new(row, &mut err);
                 let status = crate::builtins::umask::execute_with_io(
                     row,
@@ -1344,6 +1342,8 @@ impl Executor {
                 );
                 diag.flush_with(|| self.diagnostic_prolog());
                 status
+            } else {
+                Ok(1)
             }
             .unwrap_or_else(|_| 1); // Vec<u8> writes are infallible
             #[cfg(unix)]
