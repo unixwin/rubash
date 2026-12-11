@@ -820,8 +820,8 @@ impl Executor {
                             self.fd_table.stdout_alias_generation.get(&source),
                             Some(Some(_))
                         );
-                        let alias_is_capture = slot_is_live_capture
-                            || (ambient_is_stdout && ambient_has_capture_gen);
+                        let alias_is_capture =
+                            slot_is_live_capture || (ambient_is_stdout && ambient_has_capture_gen);
                         let fresh = if alias_is_capture {
                             None
                         } else {
