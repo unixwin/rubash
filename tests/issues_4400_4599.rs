@@ -57,6 +57,8 @@ mod issue4483_nocasematch_unicode_folding;
 mod issue4489_skip_raw_comsub_quote_fallthrough;
 #[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
 mod issue4513_patsub_quoted_brace_span;
+#[path = "issues_4400_4599/issue4515_input_procsub_virtual_stdin_regressions.rs"]
+mod issue4515_input_procsub_virtual_stdin_regressions;
 #[path = "issues_4400_4599/issue4519_quoted_braces_no_exponential_expand.rs"]
 mod issue4519_quoted_braces_no_exponential_expand;
 
