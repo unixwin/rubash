@@ -341,8 +341,9 @@ fn flush_raw_byte_buf(output: &mut String, buf: &mut Vec<u8>) {
             Err(e) => {
                 let valid_len = e.valid_up_to();
                 if valid_len > 0 {
-                    let s = std::str::from_utf8(&bytes[start..start + valid_len]).unwrap();
-                    output.push_str(s);
+                    if let Ok(s) = std::str::from_utf8(&bytes[start..start + valid_len]) {
+                        output.push_str(s);
+                    }
                 }
                 // The byte at valid_up_to is invalid — emit as marker pair.
                 let invalid_byte = bytes[start + valid_len];

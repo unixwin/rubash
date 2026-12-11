@@ -345,7 +345,8 @@ pub(crate) fn dequote_heredoc_delimiter(raw: &str) -> String {
                 '"' => double = false,
                 '\\' => match chars.peek().copied() {
                     Some(next) if matches!(next, '$' | '`' | '"' | '\\') => {
-                        out.push(chars.next().unwrap());
+                        out.push(next);
+                        let _ = chars.next();
                     }
                     Some('\n') => {
                         chars.next();
