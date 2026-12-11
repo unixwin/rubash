@@ -550,8 +550,13 @@ where
 {
     // The Diag's sink binds here, at the family's dispatch point, to
     // the stderr the caller supplied (Stage-2 ④ Phase 4).
-    let row = builtin_table_row(command_name)
-        .unwrap_or_else(|| builtin_table_row("declare").expect("declare row exists"));
+    let Some(row) = builtin_table_row(command_name).or_else(|| builtin_table_row("declare"))
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "declare row missing from BUILTIN_TABLE",
+        ));
+    };
     let prolog = PrologParts::Lib;
     let mut diag = Diag::new(row, stderr);
     let status = execute_with_io_named_in_context(
