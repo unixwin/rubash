@@ -2175,10 +2175,14 @@ fn scan_word_prefix_quote_state(prefix: &str, quoted_word: bool) -> (bool, bool)
     let chars: Vec<char> = prefix.chars().collect();
     let mut index = 0usize;
     while index < chars.len() {
-        let frame = *stack.last().expect("quote frame stack is never empty");
+        let Some(&frame) = stack.last() else {
+            break;
+        };
         if frame.in_single {
             if chars[index] == '\'' {
-                stack.last_mut().unwrap().in_single = false;
+                if let Some(top) = stack.last_mut() {
+                    top.in_single = false;
+                }
             }
             index += 1;
             continue;
@@ -2196,7 +2200,9 @@ fn scan_word_prefix_quote_state(prefix: &str, quoted_word: bool) -> (bool, bool)
                 // fragment read as inside_cs and the apply pass skipped
                 // it (`$(echo "${v=x}") ${w=y}` lost the `w` bind).
                 '"' => {
-                    stack.last_mut().unwrap().in_double = false;
+                    if let Some(top) = stack.last_mut() {
+                        top.in_double = false;
+                    }
                     index += 1;
                 }
                 '$' if chars.get(index + 1) == Some(&'(') => {
@@ -2212,11 +2218,15 @@ fn scan_word_prefix_quote_state(prefix: &str, quoted_word: bool) -> (bool, bool)
         }
         match chars[index] {
             '\'' => {
-                stack.last_mut().unwrap().in_single = true;
+                if let Some(top) = stack.last_mut() {
+                    top.in_single = true;
+                }
                 index += 1;
             }
             '"' => {
-                stack.last_mut().unwrap().in_double = true;
+                if let Some(top) = stack.last_mut() {
+                    top.in_double = true;
+                }
                 index += 1;
             }
             '`' => {
@@ -2269,8 +2279,8 @@ fn scan_word_prefix_quote_state(prefix: &str, quoted_word: bool) -> (bool, bool)
             }
         }
     }
-    let top = *stack.last().expect("quote frame stack is never empty");
-    (top.in_double, stack.len() > 1)
+    let in_double = stack.last().is_some_and(|top| top.in_double);
+    (in_double, stack.len() > 1)
 }
 
 /// End index (exclusive) of the substitution unit starting at
