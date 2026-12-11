@@ -290,7 +290,7 @@ impl Executor {
         // does not re-open them — `cmd >f 2>&1` must keep fd1/fd2 on the
         // same open file description, which only the spawn-time stdio pair
         // preserves.
-        let (stdio, consumed, captured_pipe_writer) =
+        let (stdio, consumed, mut captured_pipe_writer) =
             self.resolve_background_stdio(&background_command.command);
         // rubash#809: GNU executes a background SIMPLE command as fork+exec —
         // execute_connection '&' (execute_cmd.c:5562+) forks, and the async
@@ -1067,6 +1067,36 @@ impl Executor {
                     coproc_file.path.to_string_lossy().into_owned(),
                     Rc::as_ptr(coproc_file) as usize,
                 )),
+                Some(FdWriteEndpoint::Stdout) if self.fd_alias_matches_active_capture(*fd) => {
+                    if let Some(file) =
+                        crate::executor::shell_options::background_capture_write_end()
+                    {
+                        #[cfg(unix)]
+                        let raw = {
+                            use std::os::unix::io::AsRawFd;
+                            file.as_raw_fd()
+                        };
+                        #[cfg(windows)]
+                        let raw = {
+                            use std::os::windows::io::AsRawHandle;
+                            file.as_raw_handle() as crate::fd::HANDLE
+                        };
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
+                            extra_handles.push(dup);
+                            owned_handles.push(dup);
+                            env_map.insert(
+                                format!("__RUBASH_FD_WHANDLE_{fd}"),
+                                format!("{:#x}", dup),
+                            );
+                            env_map.insert(
+                                format!("__RUBASH_FD_WPATH_{fd}"),
+                                "/dev/stdout".to_string(),
+                            );
+                            captured_pipe_writer = true;
+                        }
+                    }
+                    None
+                }
                 Some(endpoint) => endpoint.standard_backing().and_then(|(handle, label)| {
                     #[cfg(windows)]
                     if handle == 0 {
