@@ -1997,15 +1997,18 @@ impl Executor {
                 line: cmd_line,
                 spawn_plan: ProcsubSpawnPlan::default(),
             });
-            if let Some(position) = combined_target.as_deref().and_then(|target| {
-                find_redirect_position(
-                    None,
-                    false,
-                    target,
-                    &[crate::parser::RedirectKind::CombinedOutput],
-                )
-            }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
+            if let (Some(position), Some(last)) = (
+                combined_target.as_deref().and_then(|target| {
+                    find_redirect_position(
+                        None,
+                        false,
+                        target,
+                        &[crate::parser::RedirectKind::CombinedOutput],
+                    )
+                }),
+                files.outputs.last(),
+            ) {
+                let carrier = last.path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2039,15 +2042,18 @@ impl Executor {
                 line: cmd_line,
                 spawn_plan: ProcsubSpawnPlan::default(),
             });
-            if let Some(position) = combined_target.as_deref().and_then(|target| {
-                find_redirect_position(
-                    None,
-                    false,
-                    target,
-                    &[crate::parser::RedirectKind::CombinedAppend],
-                )
-            }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
+            if let (Some(position), Some(last)) = (
+                combined_target.as_deref().and_then(|target| {
+                    find_redirect_position(
+                        None,
+                        false,
+                        target,
+                        &[crate::parser::RedirectKind::CombinedAppend],
+                    )
+                }),
+                files.outputs.last(),
+            ) {
+                let carrier = last.path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2075,16 +2081,19 @@ impl Executor {
                         line: cmd_line,
                         spawn_plan: ProcsubSpawnPlan::default(),
                     });
-                    if let Some(position) = find_redirect_position(
-                        redirect.fd,
-                        false,
-                        &old_target,
-                        &[
-                            crate::parser::RedirectKind::Output,
-                            crate::parser::RedirectKind::ClobberOutput,
-                        ],
+                    if let (Some(position), Some(last)) = (
+                        find_redirect_position(
+                            redirect.fd,
+                            false,
+                            &old_target,
+                            &[
+                                crate::parser::RedirectKind::Output,
+                                crate::parser::RedirectKind::ClobberOutput,
+                            ],
+                        ),
+                        files.outputs.last(),
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
+                        let carrier = last.path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2119,13 +2128,16 @@ impl Executor {
                         line: cmd_line,
                         spawn_plan: ProcsubSpawnPlan::default(),
                     });
-                    if let Some(position) = find_redirect_position(
-                        redirect.fd,
-                        false,
-                        &old_target,
-                        &[crate::parser::RedirectKind::Append],
+                    if let (Some(position), Some(last)) = (
+                        find_redirect_position(
+                            redirect.fd,
+                            false,
+                            &old_target,
+                            &[crate::parser::RedirectKind::Append],
+                        ),
+                        files.outputs.last(),
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
+                        let carrier = last.path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2160,16 +2172,19 @@ impl Executor {
                         line: cmd_line,
                         spawn_plan: ProcsubSpawnPlan::default(),
                     });
-                    if let Some(position) = find_redirect_position(
-                        redirect.fd,
-                        false,
-                        &old_target,
-                        &[
-                            crate::parser::RedirectKind::Output,
-                            crate::parser::RedirectKind::ClobberOutput,
-                        ],
+                    if let (Some(position), Some(last)) = (
+                        find_redirect_position(
+                            redirect.fd,
+                            false,
+                            &old_target,
+                            &[
+                                crate::parser::RedirectKind::Output,
+                                crate::parser::RedirectKind::ClobberOutput,
+                            ],
+                        ),
+                        files.outputs.last(),
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
+                        let carrier = last.path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2233,13 +2248,16 @@ impl Executor {
                         line: cmd_line,
                         spawn_plan: ProcsubSpawnPlan::default(),
                     });
-                    if let Some(position) = find_redirect_position(
-                        redirect.fd,
-                        false,
-                        &old_target,
-                        &[crate::parser::RedirectKind::Append],
+                    if let (Some(position), Some(last)) = (
+                        find_redirect_position(
+                            redirect.fd,
+                            false,
+                            &old_target,
+                            &[crate::parser::RedirectKind::Append],
+                        ),
+                        files.outputs.last(),
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
+                        let carrier = last.path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,

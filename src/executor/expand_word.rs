@@ -2355,8 +2355,7 @@ fn skip_diag_backtick(text: &str, start_after_tick: usize) -> usize {
     let mut i = start_after_tick;
     while i < bytes.len() {
         if bytes[i] == b'\\' {
-            if i + 1 < bytes.len() {
-                let ch = text[i + 1..].chars().next().unwrap();
+            if let Some(ch) = text[i + 1..].chars().next() {
                 i += 1 + ch.len_utf8();
             } else {
                 i += 1;
@@ -2366,7 +2365,9 @@ fn skip_diag_backtick(text: &str, start_after_tick: usize) -> usize {
         if bytes[i] == b'`' {
             return i + 1;
         }
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
         i += ch.len_utf8();
     }
     bytes.len()
@@ -2377,8 +2378,7 @@ fn skip_diag_ansi_c(text: &str, start_after_quote: usize) -> (usize, bool) {
     let mut i = start_after_quote;
     while i < bytes.len() {
         if bytes[i] == b'\\' {
-            if i + 1 < bytes.len() {
-                let ch = text[i + 1..].chars().next().unwrap();
+            if let Some(ch) = text[i + 1..].chars().next() {
                 i += 1 + ch.len_utf8();
             } else {
                 i += 1;
@@ -2388,7 +2388,9 @@ fn skip_diag_ansi_c(text: &str, start_after_quote: usize) -> (usize, bool) {
         if bytes[i] == b'\'' {
             return (i, true);
         }
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
         i += ch.len_utf8();
     }
     (bytes.len(), false)
@@ -2403,8 +2405,7 @@ fn skip_diag_dollar_paren(text: &str, start_after_open: usize) -> usize {
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\\' && !single {
-            if i + 1 < bytes.len() {
-                let ch = text[i + 1..].chars().next().unwrap();
+            if let Some(ch) = text[i + 1..].chars().next() {
                 i += 1 + ch.len_utf8();
             } else {
                 i += 1;
@@ -2437,7 +2438,9 @@ fn skip_diag_dollar_paren(text: &str, start_after_open: usize) -> usize {
                 }
             }
             _ => {
-                let ch = text[i..].chars().next().unwrap();
+                let Some(ch) = text[i..].chars().next() else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2454,8 +2457,7 @@ fn skip_diag_dollar_bracket(text: &str, start_after_open: usize) -> usize {
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\\' && !single {
-            if i + 1 < bytes.len() {
-                let ch = text[i + 1..].chars().next().unwrap();
+            if let Some(ch) = text[i + 1..].chars().next() {
                 i += 1 + ch.len_utf8();
             } else {
                 i += 1;
@@ -2483,7 +2485,9 @@ fn skip_diag_dollar_bracket(text: &str, start_after_open: usize) -> usize {
                 }
             }
             _ => {
-                let ch = text[i..].chars().next().unwrap();
+                let Some(ch) = text[i..].chars().next() else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2500,8 +2504,7 @@ fn skip_diag_dollar_brace(text: &str, start_after_open: usize, outer_double: boo
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\\' && !single {
-            if i + 1 < bytes.len() {
-                let ch = text[i + 1..].chars().next().unwrap();
+            if let Some(ch) = text[i + 1..].chars().next() {
                 i += 1 + ch.len_utf8();
             } else {
                 i += 1;
@@ -2542,7 +2545,9 @@ fn skip_diag_dollar_brace(text: &str, start_after_open: usize, outer_double: boo
             }
             continue;
         }
-        let ch = text[i..].chars().next().unwrap();
+        let Some(ch) = text[i..].chars().next() else {
+            break;
+        };
         i += ch.len_utf8();
     }
     bytes.len()
@@ -2558,8 +2563,7 @@ fn find_diag_double_quote_end(text: &str, seg_start: usize) -> (usize, bool) {
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => {
-                if i + 1 < bytes.len() {
-                    let ch = text[i + 1..].chars().next().unwrap();
+                if let Some(ch) = text[i + 1..].chars().next() {
                     i += 1 + ch.len_utf8();
                 } else {
                     i += 1;
@@ -2576,7 +2580,9 @@ fn find_diag_double_quote_end(text: &str, seg_start: usize) -> (usize, bool) {
             }
             b'"' => return (i, true),
             _ => {
-                let ch = text[i..].chars().next().unwrap();
+                let Some(ch) = text[i..].chars().next() else {
+                    break;
+                };
                 i += ch.len_utf8();
             }
         }
@@ -2602,11 +2608,10 @@ pub(in crate::executor) fn extract_double_quoted_diagnostic_segment(
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => {
-                if i + 1 >= bytes.len() {
+                let Some(next_ch) = segment[i + 1..].chars().next() else {
                     out.push('\\');
                     break;
-                }
-                let next_ch = segment[i + 1..].chars().next().unwrap();
+                };
                 if next_ch == '\n' {
                     i += 2;
                     continue;
