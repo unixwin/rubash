@@ -6592,6 +6592,24 @@ impl Executor {
                 return Stdio::inherit();
             }
         }
+        if matches!(
+            self.fd_table.read_endpoint(0),
+            None | Some(FdReadEndpoint::InheritedProcessStdin)
+        ) && !self.fd_table.is_closed(0)
+        {
+            if let Some(remaining) = self.function_stdin_remaining() {
+                let bytes =
+                    crate::executor::substitution_metadata::shell_text_to_raw_bytes(&remaining);
+                return match self.materialize_virtual_stdin_fd0(&bytes) {
+                    Some(file) => {
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
+                        Stdio::from(file)
+                    }
+                    None => Stdio::null(),
+                };
+            }
+        }
         let disposition = self.ambient_procsub_spawn_fd(0);
         if !matches!(disposition, super::external_setup::ProcsubSpawnFd::Inherit) {
             return self.procsub_plan_stdio(Some(&disposition));
@@ -6609,20 +6627,6 @@ impl Executor {
                 .materialize_virtual_stdin_fd0(&bytes)
                 .map(Stdio::from)
                 .unwrap_or_else(Stdio::null);
-        }
-        if self.fd_table.read_endpoint(0).is_none() && !self.fd_table.is_closed(0) {
-            if let Some(remaining) = self.function_stdin_remaining() {
-                let bytes =
-                    crate::executor::substitution_metadata::shell_text_to_raw_bytes(&remaining);
-                return match self.materialize_virtual_stdin_fd0(&bytes) {
-                    Some(file) => {
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN);
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
-                        Stdio::from(file)
-                    }
-                    None => Stdio::null(),
-                };
-            }
         }
         Stdio::inherit()
     }
