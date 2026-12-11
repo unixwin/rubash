@@ -2894,11 +2894,13 @@ impl Executor {
                     && value.ends_with(')')
             })
         {
-            let inner = &raw.unwrap()[1..raw.unwrap().len() - 1];
-            return vec![self.expand_embedded_parameters_mut_with_context(
-                inner,
-                SubstitutionQuoteContext::DoubleQuoted,
-            )];
+            if let Some(raw_str) = raw {
+                let inner = &raw_str[1..raw_str.len() - 1];
+                return vec![self.expand_embedded_parameters_mut_with_context(
+                    inner,
+                    SubstitutionQuoteContext::DoubleQuoted,
+                )];
+            }
         }
         // rubash#239: the same GNU rule covers the MIXED-quoted operand
         // `eval name=("\${!${var}[@]}")` — the raw token is still just an
@@ -2920,11 +2922,12 @@ impl Executor {
                 }) && !(raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"'))
             })
         {
-            let raw = raw.unwrap();
-            return vec![self.expand_embedded_parameters_mut_with_context(
-                raw,
-                SubstitutionQuoteContext::Unquoted,
-            )];
+            if let Some(raw) = raw {
+                return vec![self.expand_embedded_parameters_mut_with_context(
+                    raw,
+                    SubstitutionQuoteContext::Unquoted,
+                )];
+            }
         }
         // GNU subst.c materializes a complete quoted arithmetic expansion before
         // word splitting. Keep it out of the legacy `$()` materializer, which
