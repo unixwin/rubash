@@ -826,10 +826,7 @@ fn popd_chdir(
         Err(error) => {
             // cd.def:427: builtin_error("%s: %s", dirname, strerror(e)) reports
             // the stored word, not the Windows-mapped path.
-            diag.free(format_args!(
-                "{target}: {}",
-                crate::posix_errors::message(&error)
-            ));
+            diag.free(format_args!("{target}: {}", crate::posix_errors::message(&error)));
             Ok(None)
         }
     }
