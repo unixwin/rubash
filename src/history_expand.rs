@@ -1157,7 +1157,7 @@ pub fn history_expand(
             // The rest of the line is a comment: no expansion.
             break;
         } else if c == ctx.chars.expand {
-            if cc.map_or(true, |ch| member(ch, NO_EXPAND_CHARS)) {
+            if cc.is_none_or(|ch| member(ch, NO_EXPAND_CHARS)) {
                 i += 1;
                 continue;
             } else if dquote && cc == Some('"') {
@@ -1240,7 +1240,7 @@ fn expand_pass(
 
         if tchar == ctx.chars.expand {
             let cc = chars.get(i + 1).copied();
-            if cc.map_or(true, |ch| member(ch, NO_EXPAND_CHARS)) || (dquote && cc == Some('"')) {
+            if cc.is_none_or(|ch| member(ch, NO_EXPAND_CHARS)) || (dquote && cc == Some('"')) {
                 result.push(tchar);
                 i += 1;
                 continue;
