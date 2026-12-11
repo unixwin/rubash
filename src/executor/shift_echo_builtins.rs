@@ -7,9 +7,7 @@ impl Executor {
     ) -> Result<(), ExecuteError> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("shift")
-                .expect("shift row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("shift") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::shift::execute_with_io(
                 row,
@@ -19,6 +17,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::shift::ShiftAction::Complete(1)
         };
         self.apply_shift_action_with_stderr(action, &mut stderr)?;
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)
@@ -79,14 +79,14 @@ impl Executor {
                         "shift_verbose",
                     ) || self.posix_mode_enabled()
                     {
-                        let row = super::builtin_table::builtin_table_row("shift")
-                            .expect("shift row in BUILTIN_TABLE");
-                        let mut diag = super::builtin_diag::Diag::new(row, &mut *stderr);
-                        diag.error(super::builtin_diag::DiagKind::Erange(
-                            word,
-                            "shift count".to_string(),
-                        ));
-                        diag.flush_with(|| self.diagnostic_prolog());
+                        if let Some(row) = super::builtin_table::builtin_table_row("shift") {
+                            let mut diag = super::builtin_diag::Diag::new(row, &mut *stderr);
+                            diag.error(super::builtin_diag::DiagKind::Erange(
+                                word,
+                                "shift count".to_string(),
+                            ));
+                            diag.flush_with(|| self.diagnostic_prolog());
+                        }
                     }
                     self.exit_code = 1;
                     return Ok(());
