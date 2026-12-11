@@ -65,7 +65,9 @@ fn execute_simple_if_inner(
         return Ok(None);
     };
 
-    let fi_command = commands.get(fi_index).expect("fi index is valid");
+    let Some(fi_command) = commands.get(fi_index) else {
+        return Ok(None);
+    };
     // rubash#3454: `time if ...; fi > $nope` reparses the if as a word
     // sequence whose redirects live on `fi` — GNU aborts the script on
     // an unbound target, so run the nounset scan before any expansion

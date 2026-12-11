@@ -469,9 +469,10 @@ impl SessionHistory {
             skipblanks = default_skipblanks;
             if last_ts.is_none() && has_multiline && !self.entries.is_empty() {
                 // histfile.c:436-437: append to previous entry (multiline).
-                let last = self.entries.last_mut().unwrap();
-                last.push('\n');
-                last.push_str(line);
+                if let Some(last) = self.entries.last_mut() {
+                    last.push('\n');
+                    last.push_str(line);
+                }
             } else {
                 // histfile.c:439-453: add as new entry carrying the saved
                 // timestamp (add_history_time). A line with no timestamp
