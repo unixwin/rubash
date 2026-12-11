@@ -6538,6 +6538,95 @@ impl Executor {
         self.ambient_procsub_spawn_fd(fd)
     }
 
+    /// rubash#4515: resolve fd 0 of a `<(...)` producer spawn, extending
+    /// `procsub_producer_stdio_disposition` to virtual stdin bindings
+    /// (here-strings, heredocs, and staged pipeline payloads held in
+    /// `FUNCTION_STDIN` or `FdReadEndpoint::Text`/`ProcessSubstitution`).
+    /// Those endpoints have no OS handle, so `ambient_procsub_spawn_fd(0)`
+    /// returns `Inherit` and `Stdio::inherit()` would hand the producer
+    /// the shell process's own stdin instead of the enclosing scope's
+    /// input. Materializing the unread bytes onto a delete-on-close temp
+    /// file bound on fd 0 (`materialize_virtual_stdin_fd0`) mirrors GNU's
+    /// unlinked heredoc temp file and keeps parent/producer file offsets
+    /// in lockstep.
+    fn procsub_producer_stdin(
+        &mut self,
+        binder_saves: &[(usize, u32, u32)],
+        spawn_index: usize,
+        spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
+    ) -> Stdio {
+        if let Some(disposition) = spawn_plan.and_then(|plan| plan.get(0)) {
+            if !matches!(disposition, super::external_setup::ProcsubSpawnFd::Inherit) {
+                return self.procsub_plan_stdio(Some(disposition));
+            }
+        }
+        if let Some((_, slot, _)) = binder_saves
+            .iter()
+            .filter(|(index, _, source)| *source == 0 && *index >= spawn_index)
+            .min_by_key(|(index, _, _)| *index)
+        {
+            if self
+                .fd_table
+                .entries
+                .get(slot)
+                .is_some_and(|entry| !entry.closed)
+            {
+                let disposition = self.ambient_procsub_spawn_fd(*slot);
+                if !matches!(disposition, super::external_setup::ProcsubSpawnFd::Inherit) {
+                    return self.procsub_plan_stdio(Some(&disposition));
+                }
+                if matches!(
+                    self.fd_table.read_endpoint(*slot),
+                    Some(FdReadEndpoint::Text(_)) | Some(FdReadEndpoint::ProcessSubstitution(_))
+                ) {
+                    return match self.fd_table.input_snapshot_bytes(*slot) {
+                        Some((data, offset)) => self
+                            .materialize_exec_stdin_bytes(&data[offset.min(data.len())..])
+                            .ok()
+                            .flatten()
+                            .map(Stdio::from)
+                            .unwrap_or_else(Stdio::null),
+                        None => Stdio::null(),
+                    };
+                }
+                return Stdio::inherit();
+            }
+        }
+        let disposition = self.ambient_procsub_spawn_fd(0);
+        if !matches!(disposition, super::external_setup::ProcsubSpawnFd::Inherit) {
+            return self.procsub_plan_stdio(Some(&disposition));
+        }
+        if matches!(
+            self.fd_table.read_endpoint(0),
+            Some(FdReadEndpoint::Text(_)) | Some(FdReadEndpoint::ProcessSubstitution(_))
+        ) {
+            let bytes = self
+                .fd_table
+                .input_snapshot_bytes(0)
+                .map(|(data, offset)| data[offset.min(data.len())..].to_vec())
+                .unwrap_or_default();
+            return self
+                .materialize_virtual_stdin_fd0(&bytes)
+                .map(Stdio::from)
+                .unwrap_or_else(Stdio::null);
+        }
+        if self.fd_table.read_endpoint(0).is_none() && !self.fd_table.is_closed(0) {
+            if let Some(remaining) = self.function_stdin_remaining() {
+                let bytes =
+                    crate::executor::substitution_metadata::shell_text_to_raw_bytes(&remaining);
+                return match self.materialize_virtual_stdin_fd0(&bytes) {
+                    Some(file) => {
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
+                        Stdio::from(file)
+                    }
+                    None => Stdio::null(),
+                };
+            }
+        }
+        Stdio::inherit()
+    }
+
     /// rubash#1021 helper: spawn a `<(source)` body as a child shell
     /// writing to a pipe, the way GNU process_substitute forks instead
     /// of collecting output first (subst.c:6362). The child gets the
@@ -6895,8 +6984,7 @@ impl Executor {
         // producer as a writer of the capture scope (rubash#2484),
         // like the fd >= 3 transport above; StreamWrite needs no
         // registration (rubash#3149).
-        let stdin_disposition =
-            self.procsub_producer_stdio_disposition(0, binder_saves, spawn_index, spawn_plan);
+        let stdin = self.procsub_producer_stdin(binder_saves, spawn_index, spawn_plan);
         let stderr_disposition =
             self.procsub_producer_stdio_disposition(2, binder_saves, spawn_index, spawn_plan);
         if matches!(
@@ -6905,7 +6993,7 @@ impl Executor {
         ) {
             used_capture_write_end = true;
         }
-        child.stdin(self.procsub_plan_stdio(Some(&stdin_disposition)));
+        child.stdin(stdin);
         child.stdout(writer);
         child.stderr(self.procsub_plan_stdio(Some(&stderr_disposition)));
         self.stamp_spawn_cwd(&mut child);

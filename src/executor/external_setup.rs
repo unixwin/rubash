@@ -2904,7 +2904,8 @@ impl Executor {
 
     pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {
         let read = match self.fd_table.read_endpoint(fd) {
-            Some(FdReadEndpoint::File(file)) => Some(file),
+            Some(FdReadEndpoint::File(file))
+            | Some(FdReadEndpoint::CoprocStdout { fd: file, .. }) => Some(file),
             // rubash#2212: a standard-stream endpoint (an `N<&0` dup)
             // has no FileFd of its own; the process standard handle
             // backs it for delivery (see FdReadEndpoint::standard_backing).
