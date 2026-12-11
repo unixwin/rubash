@@ -1869,6 +1869,7 @@ method rubash::api::Session::has_special_compspec
 method rubash::api::Session::has_function
 method rubash::api::Session::history_entries
 method rubash::api::Session::inherit_process_stdin
+method rubash::api::Session::inject_signal
 method rubash::api::Session::initialize_readline
 method rubash::api::Session::inject_signal
 method rubash::api::Session::invocation_shape
