@@ -604,13 +604,18 @@ impl Executor {
                 slots.insert(fd, default_slot);
                 continue;
             };
-            if entry.closed || entry.write.is_none() {
+            let write_endpoint = if entry.closed {
+                None
+            } else {
+                entry.write.as_ref()
+            };
+            let Some(write_endpoint) = write_endpoint else {
                 // Closed fd (legacy maps it to /dev/null for the child too).
                 slots.insert(fd, ExternalStdioSlot::Null);
                 compound_bound_fds.push(fd);
                 continue;
-            }
-            let slot = match entry.write.as_ref().expect("checked above") {
+            };
+            let slot = match write_endpoint {
                 FdWriteEndpoint::Stdout => {
                     if fd == 1 {
                         // The live fd-1 alias.
@@ -720,10 +725,10 @@ impl Executor {
             // dedicated plumbing, and File endpoints stay with the
             // env-key channel.
             let entry = _this.fd_table.entries.get(&source)?;
-            if entry.closed || entry.write.is_none() {
+            if entry.closed {
                 return None;
             }
-            match entry.write.as_ref().expect("checked above") {
+            match entry.write.as_ref()? {
                 FdWriteEndpoint::Stderr => Some(ExternalStdioSlot::LiveStderr),
                 FdWriteEndpoint::Stdout => {
                     match _this.fd_table.stdout_alias_generation.get(&source) {
@@ -1136,16 +1141,18 @@ impl Executor {
                 ExternalStdioSlot::RealStdoutSnapshot => Some(dup_process_handle(1)?.into_stdio()),
                 ExternalStdioSlot::LiveStdout => {
                     if capture_active {
-                        if capture_writer.is_none() {
-                            let (reader, writer) =
-                                os_pipe::pipe().map_err(ExecuteError::IoError)?;
-                            capture_reader = Some(reader);
-                            capture_generation =
-                                crate::executor::shell_options::stdout_capture_generation();
-                            capture_writer = Some(writer);
-                        }
-                        let clone = capture_writer.as_ref().unwrap().try_clone().ok();
-                        let Some(clone) = clone else {
+                        let writer = match capture_writer.as_ref() {
+                            Some(writer) => writer,
+                            None => {
+                                let (reader, writer) =
+                                    os_pipe::pipe().map_err(ExecuteError::IoError)?;
+                                capture_reader = Some(reader);
+                                capture_generation =
+                                    crate::executor::shell_options::stdout_capture_generation();
+                                capture_writer.insert(writer)
+                            }
+                        };
+                        let Ok(clone) = writer.try_clone() else {
                             return Ok(None);
                         };
                         Some(Stdio::from(clone))
