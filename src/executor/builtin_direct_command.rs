@@ -19,8 +19,10 @@ impl Executor {
         // shape: `--help` in option position → Help, `--` → End with
         // the rest as operands, `-x` → InvalidOpt, `--badflag` →
         // InvalidOpt("--") (bashgetopt.c:99, rubash#1259).
-        let row = super::builtin_table::builtin_table_row("builtin")
-            .expect("builtin row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row("builtin") else {
+            self.exit_code = 1;
+            return Ok(());
+        };
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
