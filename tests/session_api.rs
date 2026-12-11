@@ -950,3 +950,107 @@ fn posix_run_expands_aliases_defined_in_the_same_submission() {
     assert_eq!(outcome.status, 0, "{:?}", outcome.classification);
     assert_eq!(read(&dir, "out.txt"), "foo=v bar=\n");
 }
+
+/// rubash#4205: concurrent `Session` threads mutating exported variables,
+/// `PATH`, and `LC_ALL` must never mutate the host process environment or
+/// leak state across sessions, even while host threads hammer `std::env::var`.
+#[test]
+fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    const SESSIONS: usize = 4;
+    const ITERS: usize = 40;
+    const SHARED_KEY: &str = "RUBASH_4205_STRESS_SHARED";
+    const PER_SESS_KEY: &str = "RUBASH_4205_STRESS_MINE";
+
+    assert!(
+        std::env::var_os(SHARED_KEY).is_none(),
+        "{SHARED_KEY} must not be pre-set in host environment"
+    );
+
+    let done = Arc::new(AtomicBool::new(false));
+    let start_barrier = Arc::new(Barrier::new(SESSIONS + 2));
+
+    std::thread::scope(|scope| {
+        let mut reader_handles = Vec::new();
+        for _ in 0..2 {
+            let done = Arc::clone(&done);
+            let barrier = Arc::clone(&start_barrier);
+            reader_handles.push(scope.spawn(move || {
+                barrier.wait();
+                let mut reads = 0usize;
+                while !done.load(Ordering::Acquire) {
+                    assert!(
+                        std::env::var(SHARED_KEY).is_err(),
+                        "host std::env::var observed session-exported {SHARED_KEY}"
+                    );
+                    assert!(
+                        std::env::var(PER_SESS_KEY).is_err(),
+                        "host std::env::var observed session-exported {PER_SESS_KEY}"
+                    );
+                    if let Ok(path) = std::env::var("PATH") {
+                        assert!(
+                            !path.contains("rubash_4205_sess_"),
+                            "host PATH observed session mutation: {path}"
+                        );
+                    }
+                    reads += 1;
+                    if reads % 64 == 0 {
+                        std::thread::yield_now();
+                    }
+                }
+                assert!(reads > 0);
+            }));
+        }
+
+        let mut session_handles = Vec::new();
+        for sid in 0..SESSIONS {
+            let barrier = Arc::clone(&start_barrier);
+            session_handles.push(scope.spawn(move || {
+                let mut session = Session::builder().build().expect("session builds");
+                barrier.wait();
+                for iter in 0..ITERS {
+                    let expected_shared = format!("s{sid}_i{iter}");
+                    let expected_mine = format!("mine_{sid}_{iter}");
+                    let script = format!(
+                        "export {SHARED_KEY}={expected_shared}\n\
+                         export {PER_SESS_KEY}={expected_mine}\n\
+                         export LC_ALL=C\n\
+                         export PATH=\"/tmp/rubash_4205_sess_{sid}:$PATH\"\n\
+                         sub_val=$(printf '%s' \"${SHARED_KEY}\")\n\
+                         [ \"$sub_val\" = \"{expected_shared}\" ]\n"
+                    );
+                    let outcome = session.run(&script, &opts()).expect("session run");
+                    assert_eq!(
+                        outcome.status, 0,
+                        "session {sid} iter {iter} failed: {:?}",
+                        outcome.classification
+                    );
+                    assert_eq!(
+                        session.variables().resolved_value(SHARED_KEY).as_deref(),
+                        Some(expected_shared.as_str())
+                    );
+                    assert_eq!(
+                        session.variables().resolved_value(PER_SESS_KEY).as_deref(),
+                        Some(expected_mine.as_str())
+                    );
+
+                    let unset_script = format!("unset {SHARED_KEY} {PER_SESS_KEY}");
+                    let unset_outcome = session.run(&unset_script, &opts()).expect("unset run");
+                    assert_eq!(unset_outcome.status, 0);
+                    assert_eq!(session.variables().resolved_value(SHARED_KEY), None);
+                }
+                assert_eq!(session.close(), 0);
+            }));
+        }
+
+        for h in session_handles {
+            h.join().expect("session thread panicked");
+        }
+        done.store(true, Ordering::Release);
+        for h in reader_handles {
+            h.join().expect("host env reader thread panicked");
+        }
+    });
+}

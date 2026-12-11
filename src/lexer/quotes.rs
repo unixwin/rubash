@@ -582,9 +582,12 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                     }
                     _ => {
                         // Non-ASCII escaped char: push the whole char.
-                        let ch = rest[1..].chars().next().unwrap();
-                        out.push(ch);
-                        rest = &rest[1 + ch.len_utf8()..];
+                        if let Some(ch) = rest[1..].chars().next() {
+                            out.push(ch);
+                            rest = &rest[1 + ch.len_utf8()..];
+                        } else {
+                            rest = &rest[1..];
+                        }
                     }
                 }
             }
@@ -1186,8 +1189,7 @@ fn copy_arith_paren_body_cursor(out: &mut String, rest: &str) -> usize {
     let mut double = false;
     let mut escaped = false;
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if escaped {
@@ -1275,8 +1277,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
     // marks how many `)`s the nested substitution owns.
     let mut nested_case_subst = 0usize;
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if ch == '\\' {
@@ -1495,8 +1496,7 @@ fn copy_ansi_c_single_quoted_raw_cursor(out: &mut String, rest: &str) -> usize {
 /// honoring `\\` pairs and nested `$(...)` bodies verbatim.
 fn copy_double_quoted_raw_cursor(out: &mut String, rest: &str) -> usize {
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         match ch {
@@ -1607,10 +1607,11 @@ fn decode_ansi_c_span_cursor<'a>(out: &mut String, rest: &'a str) -> &'a str {
             if b < 0x80 {
                 quoted.push(char::from(b));
                 idx += 1;
-            } else {
-                let ch = rest[idx..].chars().next().unwrap();
+            } else if let Some(ch) = rest[idx..].chars().next() {
                 quoted.push(ch);
                 idx += ch.len_utf8();
+            } else {
+                break;
             }
             continue;
         }
@@ -1626,10 +1627,11 @@ fn decode_ansi_c_span_cursor<'a>(out: &mut String, rest: &'a str) -> &'a str {
         if b < 0x80 {
             quoted.push(char::from(b));
             idx += 1;
-        } else {
-            let ch = rest[idx..].chars().next().unwrap();
+        } else if let Some(ch) = rest[idx..].chars().next() {
             quoted.push(ch);
             idx += ch.len_utf8();
+        } else {
+            break;
         }
     }
     if escaped {
@@ -2171,8 +2173,7 @@ fn copy_braced_parameter_inner_cursor<'a>(
     let bytes = rest.as_bytes();
     let mut idx = 1usize; // past '{'
     let mut depth = 1usize;
-    while idx < bytes.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if ch == '$' && bytes.get(idx) == Some(&b'{') {
@@ -2200,8 +2201,7 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
     let mut depth = 1usize;
     let mut single = false;
     let mut double = false;
-    while idx < bytes.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         // $'...' ANSI-C quoting: consume to the closing ' (honoring \').
@@ -2209,8 +2209,7 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
             out.push('\'');
             idx += 1;
             let mut escaped = false;
-            while idx < bytes.len() {
-                let sub = rest[idx..].chars().next().unwrap();
+            while let Some(sub) = rest[idx..].chars().next() {
                 out.push(sub);
                 idx += sub.len_utf8();
                 if escaped {
@@ -2774,7 +2773,9 @@ fn copy_dollar_bracket_body_raw(
                     };
                     consumed += 1;
                     if ch == '\\' && consumed < end && matches!(chars.peek(), Some('"')) {
-                        out.push(chars.next().expect("peeked escape char"));
+                        if let Some(escaped) = chars.next() {
+                            out.push(escaped);
+                        }
                         consumed += 1;
                         continue;
                     }
@@ -3366,7 +3367,10 @@ fn copy_braced_parameter_inner(
         return;
     }
     // Fallback: copy character by character, tracking ${...} nesting.
-    out.push(chars.next().unwrap());
+    let Some(open) = chars.next() else {
+        return;
+    };
+    out.push(open);
     let mut depth = 1usize;
     while let Some(ch) = chars.next() {
         out.push(ch);
@@ -3446,7 +3450,10 @@ fn copy_braced_parameter_with_ansi_c(
     _outer_double_quote: bool,
     _posix: bool,
 ) {
-    out.push(chars.next().unwrap()); // '{'
+    let Some(open) = chars.next() else {
+        return;
+    };
+    out.push(open); // '{'
     let mut depth = 1usize;
     let mut single = false;
     let mut double = false;

@@ -157,7 +157,6 @@ src/executor/env_helpers.rs | L1 | \\u\{0*E400\} | test data: expected values / 
 src/executor/env_helpers.rs | L2 | \\u\{0*1B\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/execution_misc.rs | L3 | contains:LITERAL_CHAR_ESCAPE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/execution_misc.rs | L3 | contains:COMSUB_PAYLOAD_SENTINEL | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/execution_misc.rs | L3 | contains:RAW_BYTE_MARKER_ESCAPE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/execution_misc.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/execution_misc.rs | L3 | replace:DATA_BACKTICK | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/execution_misc.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
