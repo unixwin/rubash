@@ -218,6 +218,7 @@ fn coproc_spec_binding(spec: &CoprocFdSpec, path: &Option<PathBuf>) -> Option<Co
                     adopted: false,
                     path: PathBuf::from("coproc:pipe"),
                     is_socket: false,
+                    datagram_buf: Default::default(),
                 }),
                 read: false,
                 write: true,
@@ -1483,6 +1484,7 @@ impl Executor {
                         adopted: false,
                         path: std::path::PathBuf::from(format!("coproc:{pid}:stdin")),
                         is_socket: false,
+                        datagram_buf: Default::default(),
                     });
                     let coproc_read_file = Rc::new(FileFd {
                         handle: crate::fd::into_handle(stdout_reader),
@@ -1490,6 +1492,7 @@ impl Executor {
                         adopted: false,
                         path: std::path::PathBuf::from(format!("coproc:{pid}:stdout")),
                         is_socket: false,
+                        datagram_buf: Default::default(),
                     });
                     let (coproc_read_fd, coproc_write_fd) = self.allocate_coproc_fds();
                     self.fd_table.open_input(

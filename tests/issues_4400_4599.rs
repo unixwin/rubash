@@ -28,5 +28,8 @@ mod issue4447_negative_length_declare_slice;
 
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
+
+#[path = "issues_4400_4599/issue4482_devudp_datagram_read.rs"]
+mod issue4482_devudp_datagram_read;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
 mod issue4520_for_quoted_at_ctlesc_leak;
