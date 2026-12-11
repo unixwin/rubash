@@ -310,7 +310,9 @@ pub(crate) fn expand_aliases_in_source_marked_with_comsubs(
     while pos < buf.len() {
         // shell_getc boundary pops (parse.y:2081 pop_string).
         while bounds.last().is_some_and(|b| pos >= b.end) {
-            let b = bounds.pop().expect("checked");
+            let Some(b) = bounds.pop() else {
+                break;
+            };
             expanding.retain(|name| name != &b.expander);
             if b.expand_next {
                 alexpnext = true;
@@ -2246,7 +2248,9 @@ impl<'a> MainAliasScanner<'a> {
         while self.pos < self.buf.len() {
             // shell_getc boundary pops (parse.y:2081 pop_string).
             while self.bounds.last().is_some_and(|b| self.pos >= b.end) {
-                let b = self.bounds.pop().expect("checked");
+                let Some(b) = self.bounds.pop() else {
+                    break;
+                };
                 self.expanding.retain(|name| name != &b.expander);
                 if b.expand_next {
                     self.alexpnext = true;
@@ -2288,13 +2292,16 @@ impl<'a> MainAliasScanner<'a> {
                                 // word's start when nothing spliced or
                                 // popped since (the scan is then exactly
                                 // reproducible), else poison.
-                                let mark = self.mark.expect("word mark");
-                                if mark.splice_count == self.splice_count
-                                    && mark.bounds_len == self.bounds.len()
-                                    && mark.expanding_len == self.expanding.len()
-                                {
-                                    self.restore_mark(mark);
-                                    self.pos = self.unit_start;
+                                if let Some(mark) = self.mark {
+                                    if mark.splice_count == self.splice_count
+                                        && mark.bounds_len == self.bounds.len()
+                                        && mark.expanding_len == self.expanding.len()
+                                    {
+                                        self.restore_mark(mark);
+                                        self.pos = self.unit_start;
+                                    } else {
+                                        self.poisoned = true;
+                                    }
                                 } else {
                                     self.poisoned = true;
                                 }
