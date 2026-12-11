@@ -29,6 +29,24 @@ jobs:
       - name: Check Rust formatting
         run: python3 scripts/check-rustfmt.py
 
+  # rubash#4203: verify the declared MSRV (Cargo.toml `rust-version = "1.91"`)
+  # compiles the workspace so accidental newer-rustc features do not silently
+  # break the published MSRV contract.
+  msrv:
+    name: MSRV check (1.91)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@1.91
+
+      - name: Check workspace against MSRV (1.91)
+        run: cargo check --workspace --all-targets --locked
+
   rust:
     name: Rust tests
     runs-on: ubuntu-latest
