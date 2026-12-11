@@ -3409,10 +3409,9 @@ impl Executor {
 
         // FdTable is the semantic source of truth for every output endpoint.
         for (fd, entry) in &self.fd_table.entries {
-            let target = if entry.closed || entry.write.is_none() {
-                OutputTarget::Closed
-            } else {
-                match entry.write.as_ref().expect("checked above") {
+            let target = match (entry.closed, entry.write.as_ref()) {
+                (true, _) | (_, None) => OutputTarget::Closed,
+                (false, Some(write_endpoint)) => match write_endpoint {
                     FdWriteEndpoint::Stdout => {
                         // fd 1's live alias stays live (an `exec > f` inside
                         // the body must retarget plain stdout writes); every
@@ -3467,7 +3466,7 @@ impl Executor {
                     // (`echo x >&4` after `exec 4> /dev/fd/3`) appends
                     // through the walk like any other write.
                     FdWriteEndpoint::PipeChannel(input) => OutputTarget::PipeChannel(input.clone()),
-                }
+                },
             };
             state.fds.insert(*fd, target);
         }

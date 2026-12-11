@@ -645,19 +645,14 @@ impl StdinCharDecoder {
                 return None;
             }
             let decided = match std::str::from_utf8(&avail) {
-                Ok(text) => {
-                    let ch = text.chars().next().expect("avail is non-empty");
-                    Some((ch.len_utf8(), Some(ch)))
-                }
+                Ok(text) => text.chars().next().map(|ch| (ch.len_utf8(), Some(ch))),
                 Err(error) => {
                     let valid = error.valid_up_to();
                     if valid > 0 {
-                        let ch = std::str::from_utf8(&avail[..valid])
-                            .expect("valid prefix")
-                            .chars()
-                            .next()
-                            .expect("non-empty valid prefix");
-                        Some((ch.len_utf8(), Some(ch)))
+                        std::str::from_utf8(&avail[..valid])
+                            .ok()
+                            .and_then(|s| s.chars().next())
+                            .map(|ch| (ch.len_utf8(), Some(ch)))
                     } else if error.error_len().is_some() {
                         Some((decoded_unit_len(&avail, 0, true), None))
                     } else {
@@ -2213,9 +2208,10 @@ fn truncate_read_units(input: &str, limit: usize) -> String {
 /// behind. Keep that byte as a raw byte instead of dropping it, which is what
 /// makes intl1.sub print `-абв-(5)` rather than `-абвгд-(5)`.
 fn truncate_read_input_bytes(input: String, limit: usize) -> String {
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
-    let raw = if input.contains(sentinel) {
+    let has_sentinel =
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+            .is_some_and(|sentinel| input.contains(sentinel));
+    let raw = if has_sentinel {
         crate::executor::substitution_metadata::decode_raw_byte_markers(input.as_bytes())
     } else {
         input.as_bytes().to_vec()
