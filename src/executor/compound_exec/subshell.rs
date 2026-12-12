@@ -638,12 +638,15 @@ impl Executor {
         // an explicit binding (e.g. `>/dev/null`) beats the capture
         // pipe, exactly like GNU's ordering (the subshell's redirect
         // rebinds the capture child's fd 1 before the body forks).
+        let mut captured_pipe_writer = false;
         for slot in 1..=2u32 {
-            if let Some(seeded) = self.background_stdio_from_fd_table(slot) {
+            if let Some((seeded, is_capture)) = self.background_stdio_from_fd_table(slot) {
                 stdio[slot as usize] = seeded;
+                if is_capture {
+                    captured_pipe_writer = true;
+                }
             }
         }
-        let mut captured_pipe_writer = false;
         if matches!(stdio[1], BackgroundStdio::Inherit) {
             if let Some(write) = crate::executor::shell_options::background_capture_write_end() {
                 stdio[1] = BackgroundStdio::File(write.into());
@@ -989,24 +992,49 @@ impl Executor {
     /// child cannot hold — the same shapes the foreground faces serve
     /// in-process instead. A CLOSED slot maps to Null, matching this
     /// resolver's own treatment of the command's `>&-` redirects.
-    fn background_stdio_from_fd_table(&self, fd: u32) -> Option<BackgroundStdio> {
+    /// True when `fd` carries a `stdout_alias_generation` matching the
+    /// currently active capture scope (rubash#4538).
+    pub(super) fn fd_alias_matches_active_capture(&self, fd: u32) -> bool {
+        crate::executor::shell_options::stdout_capture_active()
+            && self
+                .fd_table
+                .stdout_alias_generation
+                .get(&fd)
+                .copied()
+                .flatten()
+                == Some(crate::executor::shell_options::stdout_capture_generation())
+    }
+
+    fn background_stdio_from_fd_table(&self, fd: u32) -> Option<(BackgroundStdio, bool)> {
         use crate::executor::fd_table::FdWriteEndpoint;
         if self.fd_table.is_closed(fd) {
-            return Some(BackgroundStdio::Null);
+            return Some((BackgroundStdio::Null, false));
         }
-        let dup_file = |handle: crate::fd::HANDLE| -> Option<BackgroundStdio> {
-            crate::fd::duplicate_handle(handle)
-                .ok()
-                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)))
+        let dup_file = |handle: crate::fd::HANDLE| -> Option<(BackgroundStdio, bool)> {
+            crate::fd::duplicate_handle(handle).ok().map(|dup| {
+                (
+                    BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)),
+                    false,
+                )
+            })
         };
         match self.fd_table.write_endpoint(fd) {
             Some(FdWriteEndpoint::File(file_fd)) => dup_file(file_fd.handle),
             Some(FdWriteEndpoint::CoprocStdin { fd: file_fd, .. }) => dup_file(file_fd.handle),
             // The slot was dup'd from the sibling stdio slot (e.g.
-            // `2>&1` at compound level): the marker names the process
-            // descriptor as bound at entry, so hand the child a
-            // duplicate of that live process descriptor.
-            Some(FdWriteEndpoint::Stdout) if fd != 1 => dup_file(1),
+            // `2>&1` at compound level): when it aliases the active capture
+            // scope (rubash#4538), hand the child the shared capture pipe
+            // write end rather than the process's real stdout.
+            Some(FdWriteEndpoint::Stdout) if fd != 1 => {
+                if self.fd_alias_matches_active_capture(fd) {
+                    if let Some(write) =
+                        crate::executor::shell_options::background_capture_write_end()
+                    {
+                        return Some((BackgroundStdio::File(write.into()), true));
+                    }
+                }
+                dup_file(1)
+            }
             Some(FdWriteEndpoint::Stderr) if fd != 2 => dup_file(2),
             _ => None,
         }
