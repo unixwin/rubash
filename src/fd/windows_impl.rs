@@ -2135,9 +2135,8 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         let _ =
             sys_initialize_proc_thread_attribute_list(std::ptr::null_mut(), 1, 0, &mut attr_size);
     }
-    let attr_layout = std::alloc::Layout::from_size_align(attr_size.max(1), 16).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "attr list layout")
-    })?;
+    let attr_layout = std::alloc::Layout::from_size_align(attr_size.max(1), 16)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "attr list layout"))?;
     let attr_buf = unsafe { std::alloc::alloc(attr_layout) };
     if attr_buf.is_null() {
         return Err(std::io::Error::new(
