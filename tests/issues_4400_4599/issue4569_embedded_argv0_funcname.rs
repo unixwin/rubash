@@ -34,10 +34,8 @@ fn embedded_interactive_prompt_command_with_argv0_has_no_main_frame() {
         .interactive(true)
         .build()
         .expect("session builds");
-    let opts = RunOptions {
-        interactive: true,
-        ..RunOptions::new()
-    };
+    let mut opts = RunOptions::new();
+    opts.interactive = true;
 
     let setup = concat!(
         r#"probe_pc() { CAPTURED="FUNCNAME=(${FUNCNAME[*]})|N=${#FUNCNAME[@]}|A0=$0"; }; "#,
@@ -67,10 +65,8 @@ fn embedded_interactive_argv0_survives_sourcing_a_file() {
         .interactive(true)
         .build()
         .expect("session builds");
-    let opts = RunOptions {
-        interactive: true,
-        ..RunOptions::new()
-    };
+    let mut opts = RunOptions::new();
+    opts.interactive = true;
 
     let rc_text = rc_path.to_string_lossy().replace('\\', "/");
     session
