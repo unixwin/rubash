@@ -307,7 +307,8 @@ impl Executor {
                             state.list_binds.insert(fd, ListBound::Closed);
                             state.shared_with.remove(&fd);
                             state.saw_output_redirect = true;
-                            route_walk.insert(fd, crate::executor::trap_exec::FdWalkBinding::Closed);
+                            route_walk
+                                .insert(fd, crate::executor::trap_exec::FdWalkBinding::Closed);
                         }
                     }
                     crate::parser::RedirectKind::DuplicateOutput => {
@@ -317,7 +318,10 @@ impl Executor {
                             state.list_binds.insert(source_fd, ListBound::Closed);
                             state.shared_with.remove(&source_fd);
                             state.saw_output_redirect = true;
-                            route_walk.insert(source_fd, crate::executor::trap_exec::FdWalkBinding::Closed);
+                            route_walk.insert(
+                                source_fd,
+                                crate::executor::trap_exec::FdWalkBinding::Closed,
+                            );
                         }
                     }
                     _ => {}
