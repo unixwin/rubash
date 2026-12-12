@@ -778,14 +778,32 @@ impl VarTable {
         // Membership pre-check: appending an already-present name must
         // leave the string byte-identical (perf11's no-op fast path,
         // kept for the non-attribute keys that still route here).
-        if self.string_is_marked(key, name) {
-            return;
+        // Function definitions use the non-attribute list of unstreamed
+        // bodies. Re-splitting it into owned strings and joining on every
+        // append copied the entire prefix of a library for each definition.
+        // An imported list can contain empty fields: the old join stripped
+        // those on a real insertion, but never on a membership hit.
+        let mut normalize = false;
+        if let Some(value) = self.values.get(key) {
+            for member in value.split(DATA_DOLLAR) {
+                if member == name {
+                    return;
+                }
+                normalize |= member.is_empty();
+            }
         }
-        let mut names = self.string_marked_names(key);
-        names.push(name.to_string());
         self.note_mirror_write(key);
-        self.values
-            .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+        if normalize {
+            let mut names = self.string_marked_names(key);
+            names.push(name.to_owned());
+            self.values
+                .insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
+        } else if let Some(value) = self.values.get_mut(key) {
+            value.push_str(DATA_DOLLAR_STR);
+            value.push_str(name);
+        } else {
+            self.values.insert(key.to_owned(), name.to_owned());
+        }
     }
 
     fn string_remove(&mut self, key: &str, name: &str) {
@@ -815,6 +833,32 @@ mod tests {
 
     fn table() -> VarTable {
         VarTable::default()
+    }
+
+    #[test]
+    fn marker_append_preserves_duplicates_and_import_normalization() {
+        let mut vars = table();
+        let key = "__RUBASH_UNSTREAMED_FUNCTION_BODIES";
+        for seed in [
+            vec!["a", "b"],
+            vec!["", "a", "", "b", ""],
+            vec![""],
+            vec!["a", "a"],
+        ] {
+            for name in ["", "a", "b", "new", "α"] {
+                let old = seed.join(DATA_DOLLAR_STR);
+                vars.values.insert(key.into(), old.clone());
+                let expected = if seed.contains(&name) {
+                    old
+                } else {
+                    let mut kept: Vec<_> = seed.iter().copied().filter(|s| !s.is_empty()).collect();
+                    kept.push(name);
+                    kept.join(DATA_DOLLAR_STR)
+                };
+                vars.string_append(key, name);
+                assert_eq!(vars.values[key], expected);
+            }
+        }
     }
 
     #[test]
