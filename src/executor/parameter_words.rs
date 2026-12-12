@@ -209,11 +209,11 @@ pub(in crate::executor) fn word_has_assignment_fragment(word: &str) -> bool {
     if !word.contains('=') {
         return false;
     }
-    let quoted_word = word.starts_with(STORAGE_WORD_PREFIX);
+    let mut quotes = WordPrefixScanner::new(word.starts_with(STORAGE_WORD_PREFIX));
     let mut consumed = 0usize;
     while let Some(rel) = word[consumed..].find("${") {
         let start = consumed + rel;
-        let (_in_double, inside_cs) = scan_word_prefix_quote_state(&word[..start], quoted_word);
+        let (_, inside_cs) = quotes.scan(&word[..start]);
         let body_start = start + 2;
         let Some(end) = matching_parameter_brace(&word[body_start..]) else {
             break;
@@ -1696,9 +1696,9 @@ impl Executor {
         // parameter expansions (`${a#alpha}`, `${a%%:*}`) reach this scan
         // on EVERY command word / assignment RHS; one scan-and-quit beats
         // the per-fragment quote-state walk that finds nothing.
-        if !word.contains('=') {
+        let Some(last_equal) = word.rfind('=') else {
             return;
-        }
+        };
         // Assignment alternates are quote-removed with the quote rules of
         // the region their `${...}` sits in: inside double quotes `\` only
         // escapes $, `, ", \, and newline, so `"${v=a\ b}"` assigns `a\ b`
@@ -1707,16 +1707,15 @@ impl Executor {
         // command substitution span do NOT inherit the surrounding word's
         // quote context — they are applied later, when the inner command's
         // own words expand (`"x $(printf '%s ' ${v=a\ b})"` assigns `a b`).
-        let quoted_word = word.starts_with(STORAGE_WORD_PREFIX);
+        let mut quotes = WordPrefixScanner::new(word.starts_with(STORAGE_WORD_PREFIX));
         // When this word IS the `${}` fragment currently being evaluated
         // (a `${name}` body re-entered through expand_word_mut), its single
         // `${` occurrence inherits the enclosing fragment's site rather
         // than re-keying on the synthetic string (SUB_RES_XPASS docs).
         let inherit_site = braced_parameter_spans_whole_word(word)
             && crate::executor::expand_braced_indices::sub_site_active();
-        // The prefix scanned for quote/CS context always runs from the word
-        // start, so state skipped-over bodies (e.g. inside a command
-        // substitution) still counts toward the next body's context.
+        // The quote cursor is independent of consumed: even a skipped child
+        // body must contribute to the next fragment's quoting context.
         let mut consumed = 0usize;
         // Top-level `${` ordinal — the same fragments in the same order as
         // the expansion walker's `${` arms see them (command-substitution
@@ -1727,7 +1726,7 @@ impl Executor {
         let mut earlier_fragments: Vec<(&str, usize)> = Vec::new();
         while let Some(rel) = word[consumed..].find("${") {
             let start = consumed + rel;
-            let (in_double, inside_cs) = scan_word_prefix_quote_state(&word[..start], quoted_word);
+            let (in_double, inside_cs) = quotes.scan(&word[..start]);
             let body_start = start + 2;
             let Some(end) = matching_parameter_brace(&word[body_start..]) else {
                 break;
@@ -1799,7 +1798,9 @@ impl Executor {
             }
             self.apply_parameter_assignment_expansion_with_context(inner, in_double);
             consumed = body_start + end + 1;
-            if !inherit_site && consumed < word.len() {
+            // A later freeze needs another '=' inside a subsequent body.
+            // Avoid allocating a history for a single bind with a suffix.
+            if !inherit_site && consumed < last_equal {
                 earlier_fragments.push((inner, this_frag));
             }
         }
@@ -2172,114 +2173,88 @@ fn hash_is_special_param_with_operator(name: &str) -> bool {
 /// enclosing region, and it does not inherit the enclosing word's quotes
 /// (`"x $(printf '%s ' ${v=a\ b})"` expands the body unquoted).
 fn scan_word_prefix_quote_state(prefix: &str, quoted_word: bool) -> (bool, bool) {
-    #[derive(Clone, Copy)]
-    struct Frame {
-        in_single: bool,
-        in_double: bool,
-    }
-    let mut stack: Vec<Frame> = vec![Frame {
-        in_single: false,
-        in_double: quoted_word,
-    }];
-    let chars: Vec<char> = prefix.chars().collect();
-    let mut index = 0usize;
-    while index < chars.len() {
-        let frame = *stack.last().expect("quote frame stack is never empty");
-        if frame.in_single {
-            if chars[index] == '\'' {
-                stack.last_mut().unwrap().in_single = false;
-            }
-            index += 1;
-            continue;
-        }
-        if frame.in_double {
-            match chars[index] {
-                '\\' => index += 2,
-                // rubash#3045: a closing `"` must be CONSUMED here (like
-                // the in_single arm above advances past its closing
-                // `'`). Without the advance the same `"` fell through to
-                // the unquoted arm below, which re-set in_double — so a
-                // `"..."` span inside a `$(...)`/`<(...)` body left
-                // in_double stuck true and the span's closing `)` was
-                // swallowed instead of popping the frame: every later
-                // fragment read as inside_cs and the apply pass skipped
-                // it (`$(echo "${v=x}") ${w=y}` lost the `w` bind).
-                '"' => {
-                    stack.last_mut().unwrap().in_double = false;
-                    index += 1;
-                }
-                '$' if chars.get(index + 1) == Some(&'(') => {
-                    stack.push(Frame {
-                        in_single: false,
-                        in_double: false,
-                    });
-                    index += 2;
-                }
-                _ => index += 1,
-            }
-            continue;
-        }
-        match chars[index] {
-            '\'' => {
-                stack.last_mut().unwrap().in_single = true;
-                index += 1;
-            }
-            '"' => {
-                stack.last_mut().unwrap().in_double = true;
-                index += 1;
-            }
-            '`' => {
-                // Old-style substitution: skip to the closing backtick.
-                if let Some(close) = chars[index + 1..].iter().position(|c| *c == '`') {
-                    index += close + 2;
-                    continue;
-                }
-                break;
-            }
-            '$' if chars.get(index + 1) == Some(&'(') => {
-                stack.push(Frame {
-                    in_single: false,
-                    in_double: false,
-                });
-                index += 2;
-                continue;
-            }
-            // rubash#3045: process substitution `<(...)` / `>(...)` is a
-            // child-executed span exactly like `$(...)` — GNU
-            // subst.c:6362 process_substitute forks (subst.c:6412
-            // make_child FORK_ASYNC|FORK_PROCSUB) and the parent only
-            // keeps a /dev/fd pathname, so assignments in the body can
-            // never reach the parent. The scan's `inside_cs` contract
-            // ("this fragment sits in a child-executed substitution")
-            // was wrong for it: only `$(` pushed a frame, so the apply
-            // pass bound `${v=...}` text inside a `<(...)` body in the
-            // parent. Track it on the same stack (popped by the generic
-            // `)` arm); the matching `)` restores top-level context.
-            // Deliberately NOT tracked in the double-quote arm above:
-            // `<(...)` is literal inside `"..."`, while `$(...)` runs.
-            '<' | '>' if chars.get(index + 1) == Some(&'(') => {
-                stack.push(Frame {
-                    in_single: false,
-                    in_double: false,
-                });
-                index += 2;
-                continue;
-            }
-            '\\' => {
-                index += 2;
-                continue;
-            }
-            ')' if stack.len() > 1 => {
-                stack.pop();
-                index += 1;
-            }
-            _ => {
-                index += 1;
-            }
+    // Ordered heredoc expansion asks about a single site at a time.
+    WordPrefixScanner::new(quoted_word).scan(prefix)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrefixQuote {
+    Plain,
+    Single,
+    Double,
+    Backtick,
+}
+
+/// Scan successively longer prefixes of one word. The cursor belongs to
+/// this walk only. The current quote lives inline, so only nested child
+/// substitutions require stack storage.
+struct WordPrefixScanner {
+    next: usize,
+    quote: PrefixQuote,
+    parents: Vec<PrefixQuote>,
+}
+
+impl WordPrefixScanner {
+    fn new(quoted_word: bool) -> Self {
+        Self {
+            next: 0,
+            quote: if quoted_word {
+                PrefixQuote::Double
+            } else {
+                PrefixQuote::Plain
+            },
+            parents: Vec::new(),
         }
     }
-    let top = *stack.last().expect("quote frame stack is never empty");
-    (top.in_double, stack.len() > 1)
+
+    fn scan(&mut self, prefix: &str) -> (bool, bool) {
+        use PrefixQuote::*;
+        let bytes = prefix.as_bytes();
+        let mut i = self.next;
+        debug_assert!(i <= bytes.len());
+        // Only ASCII bytes are syntax. After an escaped multibyte scalar
+        // all remaining continuation bytes are inert. A trailing escape or
+        // possible opener waits for the next prefix to supply its operand.
+        while i < bytes.len() {
+            match (self.quote, bytes[i]) {
+                // #3045: consume the closing quote exactly once so a
+                // following ')' can restore the enclosing frame.
+                (Double, b'"') | (Single, b'\'') | (Backtick, b'`') => self.quote = Plain,
+                // The old-style substitution scan stops at the next raw
+                // backtick. Remember the open span across fragment sites.
+                (Single | Backtick, _) => {}
+                (Plain, b'\'') => self.quote = Single,
+                (Plain, b'`') => self.quote = Backtick,
+                (Plain, b'"') => self.quote = Double,
+                (_, b'\\') => {
+                    if i + 1 == bytes.len() {
+                        break;
+                    }
+                    i += 1;
+                }
+                // GNU subst.c:6362 process_substitute (#3045): <( and >(
+                // start child contexts only unquoted. $( also does in "".
+                (_, b'$') | (Plain, b'<' | b'>') => match bytes.get(i + 1) {
+                    Some(b'(') => {
+                        self.parents.push(self.quote);
+                        self.quote = Plain;
+                        i += 1;
+                    }
+                    None => break,
+                    _ => {}
+                },
+                (Plain, b')') => {
+                    if let Some(parent) = self.parents.pop() {
+                        self.quote = parent;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        self.next = i;
+        (self.quote == Double, !self.parents.is_empty())
+    }
 }
 
 /// End index (exclusive) of the substitution unit starting at
@@ -2796,7 +2771,55 @@ pub(in crate::executor) fn unescape_parameter_operator_result(
 
 #[cfg(test)]
 mod scanner_tests {
-    use super::scan_word_prefix_quote_state;
+    use super::{scan_word_prefix_quote_state, word_has_assignment_fragment, WordPrefixScanner};
+
+    #[test]
+    fn successive_prefixes_match_fresh_walks_at_every_character_boundary() {
+        for word in [
+            r#"π\中\"'$(ignored)'$(cat <(echo "${a=x}"))${b=y}"#,
+            r#"`ignored $( "${a=x}`"$(f ${c=z})"${b=y}"#,
+            r#">('(') <(echo \) "${d}") "<(literal)"\"#,
+        ] {
+            for quoted in [false, true] {
+                let mut scanner = WordPrefixScanner::new(quoted);
+                for end in (0..=word.len()).filter(|&i| word.is_char_boundary(i)) {
+                    let prefix = &word[..end];
+                    assert_eq!(
+                        scanner.scan(prefix),
+                        scan_word_prefix_quote_state(prefix, quoted),
+                        "prefix={prefix:?}, quoted={quoted}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn skipped_child_fragments_restore_the_outer_assignment_context() {
+        let word = r#"$(cat <(echo "${a=x}") ${b=y})"${c=z}"${d=w}"#;
+        let mut scanner = WordPrefixScanner::new(false);
+        for (fragment, expected) in [
+            ("${a", (true, true)),
+            ("${b", (false, true)),
+            ("${c", (true, false)),
+            ("${d", (false, false)),
+        ] {
+            let start = word.find(fragment).unwrap();
+            assert_eq!(scanner.scan(&word[..start]), expected);
+        }
+        assert!(!word_has_assignment_fragment(r#"$(cat <(echo "${a=x}") ${b=y})"#));
+        assert!(word_has_assignment_fragment(word));
+    }
+
+    #[test]
+    fn final_assignment_freezes_only_earlier_reads_with_a_literal_suffix() {
+        let mut executor = crate::executor::Executor::new();
+        executor.set_env("NIU_PREFIX", "");
+        assert_eq!(
+            executor.expand_case_word("${NIU_PREFIX:-d}/${NIU_PREFIX:=x}/${NIU_PREFIX:-d}-tail"),
+            "d/x/x-tail"
+        );
+    }
 
     #[test]
     fn cs_span_in_plain_word() {
