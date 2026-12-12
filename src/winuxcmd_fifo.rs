@@ -48,6 +48,8 @@
 #[cfg(windows)]
 use std::collections::HashMap;
 #[cfg(windows)]
+use std::hash::BuildHasher;
+#[cfg(windows)]
 use std::io;
 use std::path::Path;
 
@@ -149,7 +151,7 @@ pub(crate) fn pipe_name_from_canonical(canonical: &str) -> String {
 /// boundary poll that follows runs the trap or the 128+sig settle,
 /// which is GNU's composition for a signal-interrupted open.
 #[cfg(windows)]
-pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool {
+pub(crate) fn fifo_wait_interrupted<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> bool {
     let signals = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
     if signals.is_empty() {
         return false;
@@ -222,9 +224,9 @@ pub(crate) fn open_winuxcmd_fifo_write(
 /// hand the consumer the 7 marker bytes and leave the writer waiting
 /// for a server that never exists.
 #[cfg(windows)]
-pub(crate) fn slurp_marker_bytes(
+pub(crate) fn slurp_marker_bytes<S: BuildHasher>(
     path: &Path,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<io::Result<Vec<u8>>> {
     if !path_is_winuxcmd_fifo(path) {
         return None;

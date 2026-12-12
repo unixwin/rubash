@@ -7,6 +7,14 @@
 //! glibc vs. macOS) depends on the host libc's `setlocale` errno behavior.
 //! Therefore each test compares `rubash` directly against the host `bash`
 //! oracle running the exact same script/environment in a fresh process.
+//!
+//! The exact comparison is only valid against a bash from the repository's
+//! 5.3 target series: bash 5.2 warns *twice* for the `export LC_ALL=...`
+//! operand (once for the builtin, once for the assignment it performs)
+//! where 5.3 — and rubash — warn once, so a 5.2 oracle false-fails the
+//! exact comparison (CodeRabbit Major on #4407). `gnu_bash()` therefore
+//! gates on the oracle's version; with no 5.3.x oracle each test uses its
+//! structural fallback assertions instead.
 #![cfg(unix)]
 
 use std::path::PathBuf;
@@ -40,7 +48,8 @@ fn base(program: &str) -> Command {
     cmd
 }
 
-fn gnu_bash() -> Option<String> {
+/// Discover a runnable `bash`, regardless of version.
+fn gnu_bash_any() -> Option<String> {
     for candidate in ["/bin/bash", "/usr/bin/bash", "bash"] {
         if let Ok(out) = Command::new(candidate).arg("--version").output() {
             if out.status.success() {
@@ -49,6 +58,27 @@ fn gnu_bash() -> Option<String> {
         }
     }
     None
+}
+
+/// The oracle for the *exact* stderr comparisons: a bash from the 5.3
+/// target series only (see the module docs). Any other version — 5.2,
+/// 3.2, a future 5.4 — returns `None` here so the tests take their
+/// structural fallback instead of false-failing on a warning-count or
+/// wording difference that is the oracle's, not rubash's.
+fn gnu_bash() -> Option<String> {
+    let candidate = gnu_bash_any()?;
+    let out = Command::new(&candidate).arg("--version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let banner = String::from_utf8_lossy(&out.stdout);
+    // "GNU bash, version 5.3.0(1)-release (x86_64-pc-linux-gnu)"
+    let version = banner.lines().next()?.split("version ").nth(1)?;
+    if version.starts_with("5.3.") {
+        Some(candidate)
+    } else {
+        None
+    }
 }
 
 fn run_script_with(program: &str, tag: &str, body: &str) -> (String, String, String, Option<i32>) {
@@ -179,8 +209,26 @@ fn issue1692_temporary_env_warns_only_when_it_binds() {
         assert_eq!(stdout, b_stdout);
         assert_eq!(stderr, b_stderr.replace(&b_path, &path));
     } else {
-        assert!(stderr.contains(&format!(
-            "{path}: line 3: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
-        )));
+        // Exactly one warning, attributed to line 3 — the builtin's
+        // temporary assignment, which binds. A bare `contains` would
+        // also accept a second warning on line 1, i.e. a regression
+        // that binds the external command's assignment in the parent
+        // shell despite the silence requirement (CodeRabbit Minor on
+        // #4407). The strerror suffix after the locale name may vary.
+        let warnings: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("warning: setlocale"))
+            .collect();
+        assert_eq!(
+            warnings.len(),
+            1,
+            "exactly one setlocale warning expected, stderr: {stderr}"
+        );
+        assert!(
+            warnings[0].contains(&format!(
+                "{path}: line 3: warning: setlocale: LC_ALL: cannot change locale (bogus_LOCALE)"
+            )),
+            "the single warning must be the line-3 one, stderr: {stderr}"
+        );
     }
 }

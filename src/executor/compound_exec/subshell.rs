@@ -600,8 +600,7 @@ impl Executor {
         // cleared per reader command at eval.c:181) decides: `{ read; } &`
         // inside `while ... done <<EOF` inherits the heredoc, while a bare
         // `sleep 5 &` gets /dev/null.
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let subshell_environment = self.shell_state.subshell_depth.get() > 0
             || self.shell_state.in_command_substitution.get();
         let mut stdio: [BackgroundStdio; 3] = [
@@ -868,9 +867,9 @@ impl Executor {
                         // child; this redirect stays in its source.
                         continue;
                     } else {
-                        match open_redirect_append(
-                            &self.session_path(self.redirect_target_filesystem_path(&target)),
-                        ) {
+                        let append_path = self
+                            .session_path(self.redirect_target_filesystem_path_for_write(&target));
+                        match open_redirect_append(&append_path) {
                             Ok(file) => BackgroundStdio::File(file.into()),
                             Err(_) => continue,
                         }
@@ -878,7 +877,8 @@ impl Executor {
                 }
                 RedirectKind::ReadWrite => {
                     let target = self.expand_redirect_target(redirect);
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path =
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     // rubash#1862: keep the parent's hands off FIFO
                     // opens uniformly, even though `<>` itself would
                     // not block — the open belongs to the child.

@@ -421,16 +421,9 @@ impl Executor {
         &self,
         word: &str,
     ) -> Option<(String, &'static str)> {
-        // perf6 admission: every error arm below requires an ASCII `$` in
-        // the word — `${` spans (assignment/operator/transform/length/
-        // indirect/substring arms) or a `$`-introduced parameter reference
-        // (nounset arm; the DATA_DOLLAR literal-$ marker is skipped there
-        // and never forms `${`). A `$`-free word therefore returns None;
-        // one memchr beats the per-byte quote state machine. GNU has no
-        // such pre-scan at all (subst.c expands once, reporting inline),
-        // so this keeps the pre-scan off words that cannot use it without
-        // touching any arm's semantics.
-        if !word.as_bytes().contains(&b'$') {
+        // This pass diagnoses assignment operators only (subst.c:10346,
+        // 10404). A plain read can still fail nounset in its own pass.
+        if !word.contains('=') || !word.contains('$') {
             return None;
         }
         // rubash#1597: the bad-array-subscript class is adjudicated by
@@ -1310,7 +1303,7 @@ impl Executor {
         // words and assignments left-to-right collecting comsub bodies,
         // and when the unbound hit comes, execute the collected prefix
         // bodies before reporting the fatal.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             let mut prefix_comsubs: Vec<String> = Vec::new();
             let scan = |text: &str, prefix: &mut Vec<String>| {
                 let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(text);
@@ -1354,13 +1347,12 @@ impl Executor {
         // When neither can occur, the verdict's clone + evaluate +
         // diff is discarded work on every command that merely
         // contains a `$((...))`; skip it for the whole command.
-        let walk_records_arith_writes =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
-                || cmd
-                    .words
-                    .iter()
-                    .chain(cmd.assignment_values())
-                    .any(|text| text.contains("${"));
+        let walk_records_arith_writes = self.shell_state.env_vars.shell_option_enabled("nounset")
+            || cmd
+                .words
+                .iter()
+                .chain(cmd.assignment_values())
+                .any(|text| text.contains("${"));
         let mut seen_comsub = false;
         for (index, word) in cmd.words.iter().enumerate() {
             let raw = cmd
@@ -1520,7 +1512,7 @@ impl Executor {
         if self.parameter_heredoc_expansion_error(cmd).is_some() {
             return true;
         }
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             for text in cmd.words.iter().chain(cmd.assignment_values()) {
                 let masked =
                     Self::mask_recorded_process_substitutions(text, &cmd.process_substitutions);
@@ -1899,7 +1891,7 @@ impl Executor {
     pub fn onecmd_reader_stop(&self) -> bool {
         !self.command_string_mode()
             && !self.in_parse_and_execute_frame()
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "onecmd")
+            && self.shell_state.env_vars.shell_option_enabled("onecmd")
     }
 
     /// rubash#1563: true when this executor is executing a subshell
@@ -2838,9 +2830,7 @@ impl Executor {
         if let Some(name) = self.bad_array_subscript_assignment_in_word(word) {
             return (Some((name, "bad array subscript".to_string(), 2)), false);
         }
-        if check_nounset
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
-        {
+        if check_nounset && self.shell_state.env_vars.shell_option_enabled("nounset") {
             // niubash#993 §1: the nounset walk records each `:=`/`=`
             // bind it passes so a later `$name`/`${name}` fragment
             // adjudicates the evolved state. Its records are private
