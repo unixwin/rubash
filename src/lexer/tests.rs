@@ -1557,3 +1557,23 @@ fn skip_extglob_group_chars_matched_pair_units() {
         );
     }
 }
+
+#[test]
+fn double_dollar_pairs_before_ansi_c_span() {
+    // GNU parse.y:5614-5626 read_token_word: `$` + `$` is consumed as ONE
+    // token, so `$$'bar'` cooks to `$$` followed by the decoded ANSI-C
+    // span — never `$` + variable name `bar`. Before this arm the walk
+    // pushed the first `$` and re-entered at the second, gluing the span
+    // into `$bar` (rubash#2902, modernish shellquote.t:91 `bar: unbound
+    // variable`).
+    let tokens = tokenize("echo $$'bar'");
+    assert_eq!(tokens[1].value, "$$bar");
+
+    let tokens = tokenize("x=$$'bar'");
+    assert_eq!(tokens[0].kind, crate::lexer::TokenKind::Assignment);
+    assert!(tokens[0].value.ends_with("$$bar"));
+
+    let tokens = tokenize("echo $$'bar' $$$$'bar'");
+    assert_eq!(tokens[1].value, "$$bar");
+    assert_eq!(tokens[2].value, "$$$$bar");
+}
