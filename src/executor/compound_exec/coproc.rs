@@ -1004,7 +1004,7 @@ impl Executor {
             // imports them as functions and strips the carrier keys, so the
             // entries never surface as variables and never leak back into the
             // parent's table (the parent keeps its own functions untouched).
-            for (name, body) in &self.shell_state.functions {
+            for (name, body) in self.shell_state.functions.iter() {
                 if !is_exportable_function_name(name) {
                     continue;
                 }
