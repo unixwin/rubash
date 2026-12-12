@@ -1417,9 +1417,13 @@ impl Executor {
                 }),
                 _ => None,
             };
+            // rubash#4519: check the quote-preserving raw text when available
+            // and avoid materializing the full Cartesian product just to test
+            // whether any brace group expands.
+            let brace_scan = masked_raw.as_deref().unwrap_or(&masked);
             let has_braces = self.is_brace_expand_enabled()
-                && masked.contains('{')
-                && crate::expand::braces::expand_braces(&masked).len() > 1;
+                && brace_scan.contains('{')
+                && crate::expand::braces::has_brace_expansion(brace_scan);
             let (error, deferred) = self
                 .parameter_expansion_error_in_word_context_with_raw_and_defer(
                     &masked,
