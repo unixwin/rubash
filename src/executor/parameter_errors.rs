@@ -421,16 +421,9 @@ impl Executor {
         &self,
         word: &str,
     ) -> Option<(String, &'static str)> {
-        // perf6 admission: every error arm below requires an ASCII `$` in
-        // the word — `${` spans (assignment/operator/transform/length/
-        // indirect/substring arms) or a `$`-introduced parameter reference
-        // (nounset arm; the DATA_DOLLAR literal-$ marker is skipped there
-        // and never forms `${`). A `$`-free word therefore returns None;
-        // one memchr beats the per-byte quote state machine. GNU has no
-        // such pre-scan at all (subst.c expands once, reporting inline),
-        // so this keeps the pre-scan off words that cannot use it without
-        // touching any arm's semantics.
-        if !word.as_bytes().contains(&b'$') {
+        // This pass diagnoses assignment operators only (subst.c:10346,
+        // 10404). A plain read can still fail nounset in its own pass.
+        if !word.contains('=') || !word.contains('$') {
             return None;
         }
         // rubash#1597: the bad-array-subscript class is adjudicated by
