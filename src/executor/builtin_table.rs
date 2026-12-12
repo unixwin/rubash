@@ -495,13 +495,34 @@ pub(crate) const BUILTIN_TABLE: &[BuiltinRow] = &[
     BuiltinRow { name: "wait", handler: H::Wait, flags: F::DISABLEABLE.or(F::POSIX_EXTENDED).or(F::ARRAYREF), opt_spec: O::Getopt("fnp:"), doc: D::Topic("wait"), introspection: I::Builtin, help_entry: true },
 ];
 
-/// The table row for `name`, if it is a builtin (binary search —
-/// the table is sorted by name).
+// The materialized-command path asks for static builtin membership at
+// several distinct stages (tempenv, redirection, help). Keep those checks
+// independent, including the live dynamic-builtin decisions around them.
+// Group the sorted declaration table by first byte at compile time so each
+// check only compares names in one contiguous range. The extra end offset
+// makes even the last byte's range well-defined.
+static BUILTIN_OFFSETS: [usize; 257] = {
+    let mut offsets = [0; 257];
+    let mut i = 0;
+    while i < BUILTIN_TABLE.len() {
+        let first = BUILTIN_TABLE[i].name.as_bytes()[0] as usize;
+        offsets[first + 1] += 1;
+        i += 1;
+    }
+    i = 1;
+    while i < offsets.len() {
+        offsets[i] += offsets[i - 1];
+        i += 1;
+    }
+    offsets
+};
+
+/// Return the declaration for an exact, case-sensitive builtin name.
 pub(crate) fn builtin_table_row(name: &str) -> Option<&'static BuiltinRow> {
-    BUILTIN_TABLE
-        .binary_search_by(|row| row.name.cmp(name))
-        .ok()
-        .map(|i| &BUILTIN_TABLE[i])
+    let first = *name.as_bytes().first()? as usize;
+    BUILTIN_TABLE[BUILTIN_OFFSETS[first]..BUILTIN_OFFSETS[first + 1]]
+        .iter()
+        .find(|row| row.name == name)
 }
 
 /// The member set, derived from the table (const-built so the
@@ -634,6 +655,38 @@ mod tests {
         assert_eq!(names, sorted, "table rows must be sorted by name");
         names.dedup();
         assert_eq!(names.len(), 61, "table rows must be unique");
+    }
+
+    #[test]
+    fn builtin_lookup_matches_exact_table_membership() {
+        let check = |name: &str| {
+            let expected = BUILTIN_TABLE.iter().find(|row| row.name == name);
+            assert_eq!(builtin_table_row(name), expected, "{name:?}");
+        };
+        for row in BUILTIN_TABLE {
+            check(row.name);
+            check(&row.name.to_ascii_uppercase());
+            check(&format!("{}x", row.name));
+            // Prefixes can themselves be names (read, readarray, readonly).
+            for (end, _) in row.name.char_indices() {
+                check(&row.name[..end]);
+            }
+        }
+        for byte in 0..=127u8 {
+            check(&char::from(byte).to_string());
+        }
+        for name in [
+            "",
+            "env",
+            "true\0",
+            "[[",
+            "readα",
+            "函数",
+            "\u{10000}",
+            "/bin/test",
+        ] {
+            check(name);
+        }
     }
 
     #[test]

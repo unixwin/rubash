@@ -169,6 +169,23 @@ pub(in crate::executor) fn remove_matching_prefix(
             value.to_string()
         };
     }
+    // GNU subst.c:5124 remove_upattern tests prefix ends in order.
+    // With exactly one leading star and a plain tail, the only possible
+    // ends are right after an occurrence of that tail. rfind includes
+    // overlapping occurrences, and an empty tail handles a bare star.
+    let prechecked = removal_pair_gates_clean(pattern, value);
+    if let Some(tail) = pattern.strip_prefix('*') {
+        if prechecked
+            && value.is_ascii()
+            && super::conditional::pattern::pattern_is_plain_literal(tail)
+        {
+            let at = match length {
+                MatchLength::Shortest => value.find(tail),
+                MatchLength::Longest => value.rfind(tail),
+            };
+            return at.map_or(value, |i| &value[i + tail.len()..]).to_owned();
+        }
+    }
     // Char boundaries plus the end offset, in one pass without staging a
     // Vec (rubash#281): the old `collect::<Vec<usize>>` + `Box<dyn
     // Iterator>` pair was two allocations per removal call, paid once per
@@ -177,7 +194,6 @@ pub(in crate::executor) fn remove_matching_prefix(
     // order the collected Vec produced. Boundaries that would split a
     // marker pair are not candidates (marker_pair_split_points).
     let split_points = marker_pair_split_points(value);
-    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
@@ -233,11 +249,25 @@ pub(in crate::executor) fn remove_matching_suffix(
             value.to_string()
         };
     }
+    // The suffix version searches starts in the opposite order. Keep the
+    // general matcher for quoted operators, extglobs and byte spellings.
+    let prechecked = removal_pair_gates_clean(pattern, value);
+    if let Some(head) = pattern.strip_suffix('*') {
+        if prechecked
+            && value.is_ascii()
+            && super::conditional::pattern::pattern_is_plain_literal(head)
+        {
+            let at = match length {
+                MatchLength::Shortest => value.rfind(head),
+                MatchLength::Longest => value.find(head),
+            };
+            return at.map_or(value, |i| &value[..i]).to_owned();
+        }
+    }
     // Same allocation-free boundary walk as remove_matching_prefix above,
     // with the same marker-pair split exclusion (rubash#1261: the `%`
     // form stranded the U+E000 sentinel half).
     let split_points = marker_pair_split_points(value);
-    let prechecked = removal_pair_gates_clean(pattern, value);
     let candidate_matches = |word: &str| {
         if prechecked {
             removal_pattern_matches_prechecked(pattern, word, extglob)
@@ -818,4 +848,48 @@ fn push_quoted_pattern_char(output: &mut String, ch: char) {
         output.push(crate::executor::markers::CTLESC);
     }
     output.push(ch);
+}
+
+#[cfg(test)]
+mod removal_boundary_tests {
+    use super::*;
+
+    #[test]
+    fn single_star_removal_agrees_with_full_boundary_search() {
+        // GNU subst.c:5124 remove_upattern. Check all four search orders
+        // against the general matcher, including overlaps and a bare star.
+        for word in [
+            "", "x", "aaa", "x/a/b.rs", "/usr/", "a*b", "a b", "a\nb", "abcabc",
+        ] {
+            for part in [
+                "", "a", "aa", "abc", "/", "b", ".rs", " ", "?b", "[ab]", r"\*", "@(a|x)", "*",
+            ] {
+                for length in [MatchLength::Shortest, MatchLength::Longest] {
+                    let prefix = format!("*{part}");
+                    let suffix = format!("{part}*");
+                    let at = |pattern: &str, left: bool| {
+                        let mut offsets = (0..=word.len()).filter(|&i| {
+                            let candidate = if left { &word[..i] } else { &word[i..] };
+                            removal_pattern_matches(pattern, candidate, true)
+                        });
+                        if left == matches!(length, MatchLength::Shortest) {
+                            offsets.next()
+                        } else {
+                            offsets.next_back()
+                        }
+                    };
+                    assert_eq!(
+                        remove_matching_prefix(word, &prefix, length, true),
+                        at(&prefix, true).map_or(word, |i| &word[i..]),
+                        "{word:?} {prefix:?}"
+                    );
+                    assert_eq!(
+                        remove_matching_suffix(word, &suffix, length, true),
+                        at(&suffix, false).map_or(word, |i| &word[..i]),
+                        "{word:?} {suffix:?}"
+                    );
+                }
+            }
+        }
+    }
 }

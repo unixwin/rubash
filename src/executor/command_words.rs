@@ -455,7 +455,7 @@ impl Executor {
             if let Some(values) = self.braced_alternate_word_values(word, raw) {
                 // rubash#3649: commit deferred substring-offset writes.
                 self.apply_pending_subscript_writes();
-                return Ok(values);
+                return Ok(values.into_iter().map(finalize_for_list_value).collect());
             }
         }
         if let Some(values) = self.quoted_positional_at_word_values_with_raw(word, raw, None) {
@@ -480,8 +480,10 @@ impl Executor {
                 return self.glob_for_list_fields(values);
             }
             // rubash#3649: commit deferred substring-offset writes.
+            // rubash#4520: strip CTLESC glob-protection pairs before binding
+            // the loop variable (storage-side dequote_string, subst.c:4807).
             self.apply_pending_subscript_writes();
-            return Ok(values);
+            return Ok(values.into_iter().map(finalize_for_list_value).collect());
         }
         // GNU subst.c parameter_brace_expand's `+` arm: the alternative word
         // expands with full quoting, so the self-referential guard idiom
@@ -490,7 +492,7 @@ impl Executor {
         // word per element — never IFS-split, never one joined argument.
         // The single-string operator expander cannot carry that shape.
         if let Some(values) = self.guarded_quoted_array_guard_values(raw) {
-            return Ok(values);
+            return Ok(values.into_iter().map(finalize_for_list_value).collect());
         }
         if let Some(values) = self.array_at_word_values(word) {
             if word_is_unquoted_array_list_expansion(word) {
@@ -501,7 +503,7 @@ impl Executor {
                 if suppress_glob {
                     // rubash#3649: commit deferred substring-offset writes.
                     self.apply_pending_subscript_writes();
-                    return Ok(fields);
+                    return Ok(fields.into_iter().map(finalize_for_list_value).collect());
                 }
                 // GNU subst.c:13219 expand_word_list_internal: an unquoted
                 // ${a[@]}/${a[*]} splice is field-split AND then pathname-
@@ -513,7 +515,7 @@ impl Executor {
             }
             // rubash#3649: commit deferred substring-offset writes.
             self.apply_pending_subscript_writes();
-            return Ok(values);
+            return Ok(values.into_iter().map(finalize_for_list_value).collect());
         }
         // rubash#1993: a whole-word unquoted `$*`/`${*}` in a for list
         // expands exactly like a command word (subst.c:13219 sends both
@@ -559,12 +561,12 @@ impl Executor {
             if let Some(values) = self.quoted_braced_alternate_positional_at_values(word) {
                 // rubash#3649: commit deferred substring-offset writes.
                 self.apply_pending_subscript_writes();
-                return Ok(values);
+                return Ok(values.into_iter().map(finalize_for_list_value).collect());
             }
             if let Some(values) = self.braced_alternate_word_values(word, raw) {
                 // rubash#3649: commit deferred substring-offset writes.
                 self.apply_pending_subscript_writes();
-                return Ok(values);
+                return Ok(values.into_iter().map(finalize_for_list_value).collect());
             }
         }
         // GNU runs brace expansion before parameter expansion; the brace

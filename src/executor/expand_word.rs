@@ -1282,12 +1282,8 @@ impl Executor {
         // its pre-assignment value (GNU evaluates a word's fragments
         // strictly left-to-right); the live env already carries the
         // assignment, so re-deriving here would leak it backwards.
-        if let Some(key) = crate::executor::expand_braced_indices::sub_site_key(name) {
-            if let Some(frozen) =
-                crate::executor::expand_braced_indices::frozen_fragment_lookup(&key)
-            {
-                return frozen;
-            }
+        if let Some(frozen) = crate::executor::expand_braced_indices::frozen_fragment_for(name) {
+            return frozen;
         }
 
         // The bad-substitution diagnostic reports the word GNU was expanding
