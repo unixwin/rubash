@@ -1182,9 +1182,13 @@ pub(super) fn append_array_value(
     env_vars: &crate::shell::var_table::VarTable,
     cwd: &std::path::Path,
 ) -> Result<IndexedAppendOutcome, String> {
+    // A replacement (a=(...)) starts with a known empty base. Its
+    // ordered mutations already are the complete result (arrayfunc.c:700
+    // assign_compound_array_list). Keep populated += on the delta path.
+    let empty_base = cell.is_none() && current == "()";
     let mut entries = IndexedDecodeBase {
         cell,
-        parsed: if cell.is_some() {
+        parsed: if cell.is_some() || empty_base {
             BTreeMap::new()
         } else {
             indexed_array_entries(current)
@@ -1228,7 +1232,21 @@ pub(super) fn append_array_value(
             }
         })
         .collect::<Vec<_>>();
-    for token in tokens {
+    let plain_compound = !scalar_append && !integer && entries.case == ElementCase::None;
+    for mut token in tokens {
+        // Field and brace preprocessing is complete. For one whole quoted
+        // literal without any shell operators or carriers, the only work
+        // left by expand_compound_array_assignment (arrayfunc.c:557-610)
+        // is removing the outer quotes. Reuse its owned buffer and bind
+        // at the normal sequential index (assign_compound_array_list).
+        // A scalar append already carries final data, including any quotes.
+        if plain_compound && storage::plain_quoted_member(&token).is_some() {
+            token.truncate(token.len() - 1);
+            token.remove(0);
+            entries.insert(next_index, token);
+            next_index += 1;
+            continue;
+        }
         // A scalar append (`arr+=word`, no parens) is not a compound list
         // at all: GNU binds the one expanded word to element 0 verbatim
         // (expand_string_assignment, subst.c:4345 — no pathname expansion;
@@ -1510,6 +1528,14 @@ pub(super) fn append_array_value(
         });
     }
 
+    if empty_base {
+        return Ok(IndexedAppendOutcome {
+            entries: Some(entries.mutations),
+            appended: Vec::new(),
+            appended_only: false,
+            bad_subscript,
+        });
+    }
     let appended = entries.appended_above(old_max);
     // A pure append is described entirely by `appended`, which the caller can
     // apply to the canonical mirror in place; only an overwrite (a subscript
@@ -1817,24 +1843,25 @@ pub(super) fn array_parameter_slice(
     // length. A negative offset counts back from one past the maximum index
     // (subst.c:8446: len = array_max_index(a) + (*e1p < 0); *e1p += len),
     // and a start below the smallest index yields nothing.
-    let entries = indexed_array_entries(value);
-    let Some(&max_index) = entries.keys().next_back() else {
-        return Vec::new();
-    };
+    // The parse already owns an ordered map. Borrow it through the Arc and
+    // only copy values actually selected by array_subrange (array.c:377).
+    let entries = indexed_array_entries_cached(value);
     let start: i128 = if offset < 0 {
+        let Some(&max_index) = entries.keys().next_back() else {
+            return Vec::new();
+        };
         max_index as i128 + 1 + offset as i128
     } else {
         offset as i128
     };
-    if start < 0 {
+    let Ok(start) = usize::try_from(start) else {
         return Vec::new();
-    }
+    };
 
     entries
-        .into_iter()
-        .filter(|(index, _)| *index as i128 >= start)
+        .range(start..)
         .take(length.unwrap_or(usize::MAX))
-        .map(|(_, element)| element)
+        .map(|(_, element)| element.clone())
         .collect()
 }
 

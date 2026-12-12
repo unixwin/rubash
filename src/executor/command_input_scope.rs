@@ -219,7 +219,9 @@ fn heredoc_double_quote_span_end(
     let mut pos = 1usize;
     while pos < text.len() {
         let rest = &text[pos..];
-        let ch = rest.chars().next().expect("pos stays on a char boundary");
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         match ch {
             '\\' => {
                 pos += 1 + rest[1..].chars().next().map_or(0, |next| next.len_utf8());
@@ -247,7 +249,9 @@ fn heredoc_parameter_span_end(
     let mut pos = 2usize;
     while pos < text.len() {
         let rest = &text[pos..];
-        let ch = rest.chars().next().expect("pos stays on a char boundary");
+        let Some(ch) = rest.chars().next() else {
+            break;
+        };
         match ch {
             '\\' => {
                 pos += 1 + rest[1..].chars().next().map_or(0, |next| next.len_utf8());
@@ -2902,7 +2906,9 @@ impl Executor {
         let mut pos = 0usize;
         while pos < body.len() {
             let rest = &body[pos..];
-            let ch = rest.chars().next().expect("pos stays on a char boundary");
+            let Some(ch) = rest.chars().next() else {
+                break;
+            };
             match ch {
                 // A backslash quotes the next character in expansion
                 // text: it cannot open a construct.
