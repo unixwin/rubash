@@ -2,17 +2,29 @@ use super::*;
 use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
 
 pub(in crate::executor) fn read_array_storage(values: &[String]) -> String {
-    let rendered = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| format!("[{index}]={}", render_read_array_element(value)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{STORAGE_WORD_PREFIX_STR}({rendered})")
+    use std::fmt::Write as _;
+
+    // Reserve a single buffer for the prefix, payload, and common
+    // single-digit [i]="..." entries. Escapes and wide indices can grow it.
+    let mut rendered = String::with_capacity(
+        STORAGE_WORD_PREFIX_STR.len() + 2 + values.iter().map(|v| v.len() + 7).sum::<usize>(),
+    );
+    rendered.push_str(STORAGE_WORD_PREFIX_STR);
+    rendered.push('(');
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            rendered.push(' ');
+        }
+        write!(rendered, "[{index}]=").expect("writing to a String cannot fail");
+        push_read_array_element(&mut rendered, value);
+    }
+    rendered.push(')');
+    rendered
 }
-pub(in crate::executor) fn render_read_array_element(value: &str) -> String {
+
+fn push_read_array_element(rendered: &mut String, value: &str) {
     if value.contains(['\n', '\r']) {
-        let mut rendered = String::from("$'");
+        rendered.push_str("$'");
         for ch in value.chars() {
             match ch {
                 '\n' => rendered.push_str("\\n"),
@@ -23,17 +35,72 @@ pub(in crate::executor) fn render_read_array_element(value: &str) -> String {
             }
         }
         rendered.push('\'');
-        return rendered;
+        return;
     }
 
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    rendered.push('"');
+    let mut start = 0;
+    for (offset, _) in value.match_indices(['\\', '"']) {
+        rendered.push_str(&value[start..offset]);
+        rendered.push('\\');
+        start = offset;
+    }
+    rendered.push_str(&value[start..]);
+    rendered.push('"');
+}
+
+// In an ASCII record every logical unit is one byte and its offset is
+// already known. Keep the same field walker for decoded and borrowed input:
+// the line and IFS may use different representations, e.g. a carrier marker
+// in the input and an ordinary ASCII control character in IFS.
+enum ReadUnits<'a> {
+    Ascii(&'a [u8]),
+    Decoded(Vec<(usize, usize, char)>),
+}
+
+impl ReadUnits<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Ascii(bytes) => bytes.len(),
+            Self::Decoded(units) => units.len(),
+        }
+    }
+
+    fn char_at(&self, i: usize) -> char {
+        match self {
+            Self::Ascii(bytes) => char::from(bytes[i]),
+            Self::Decoded(units) => units[i].2,
+        }
+    }
+
+    fn byte_start(&self, i: usize) -> usize {
+        match self {
+            Self::Ascii(_) => i,
+            Self::Decoded(units) => units[i].0,
+        }
+    }
+
+    fn contains(&self, ch: char) -> bool {
+        match self {
+            Self::Ascii(bytes) => ch.is_ascii() && bytes.contains(&(ch as u8)),
+            Self::Decoded(units) => units.iter().any(|unit| unit.2 == ch),
+        }
+    }
+}
+
+fn logical_units(text: &str) -> ReadUnits<'_> {
+    if text.is_ascii() {
+        ReadUnits::Ascii(text.as_bytes())
+    } else {
+        ReadUnits::Decoded(decode_logical_units(text))
+    }
 }
 
 /// Logical units of shell text: (byte_start, byte_end, decoded char).
 /// Raw-byte marker pairs (sentinel + marker char) decode to the byte they
 /// carry as a Latin-1 codepoint, so carrier bytes such as  compare
 /// correctly against IFS (GNU read.def compares the delimiter/IFS byte).
-fn logical_units(text: &str) -> Vec<(usize, usize, char)> {
+fn decode_logical_units(text: &str) -> Vec<(usize, usize, char)> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut units = Vec::with_capacity(chars.len());
     let mut i = 0;
@@ -59,13 +126,6 @@ fn logical_units(text: &str) -> Vec<(usize, usize, char)> {
     units
 }
 
-fn logical_chars(text: &str) -> Vec<char> {
-    logical_units(text)
-        .into_iter()
-        .map(|(_, _, ch)| ch)
-        .collect()
-}
-
 /// Single-byte locale byte domain for read splitting (rubash#2819).
 ///
 /// GNU read.def hands the line to list_string (subst.c:3119), whose
@@ -86,8 +146,7 @@ fn read_byte_domain(line: &str, ifs: &str) -> Option<(String, String)> {
     if crate::locale::is_multi_byte_active() {
         return None;
     }
-    let non_ascii = |text: &str| text.chars().any(|ch| !ch.is_ascii());
-    if !non_ascii(line) && !non_ascii(ifs) {
+    if line.is_ascii() && ifs.is_ascii() {
         return None;
     }
     Some((byte_domain_text(line), byte_domain_text(ifs)))
@@ -125,32 +184,32 @@ pub(in crate::executor) fn byte_domain_value(text: &str) -> String {
 }
 
 /// Byte length of `text`'s first `unit_count` logical units.
-fn logical_prefix_len(text: &str, units: &[(usize, usize, char)], unit_count: usize) -> usize {
-    units
-        .get(unit_count)
-        .map(|(start, _, _)| *start)
-        .unwrap_or(text.len())
+fn logical_prefix_len(text: &str, units: &ReadUnits<'_>, unit_count: usize) -> usize {
+    if unit_count < units.len() {
+        units.byte_start(unit_count)
+    } else {
+        text.len()
+    }
 }
 
-fn ifs_whitespace_logical(ch: char, ifs: &[char]) -> bool {
-    ch.is_whitespace() && ifs.contains(&ch)
+fn ifs_whitespace_logical(ch: char, ifs: &ReadUnits<'_>) -> bool {
+    ch.is_whitespace() && ifs.contains(ch)
 }
 
 /// Trim trailing IFS whitespace, comparing decoded logical characters.
-fn trim_trailing_ifs_ws<'a>(text: &'a str, ifs: &[char]) -> &'a str {
+fn trim_trailing_ifs_ws<'a>(text: &'a str, ifs: &ReadUnits<'_>) -> &'a str {
     let units = logical_units(text);
     let mut end = units.len();
-    while end > 0 && ifs_whitespace_logical(units[end - 1].2, ifs) {
+    while end > 0 && ifs_whitespace_logical(units.char_at(end - 1), ifs) {
         end -= 1;
     }
     &text[..logical_prefix_len(text, &units, end)]
 }
 
 /// Split a line into read fields using IFS, returning the byte ranges of each
-/// field in the original line. Bash keeps trailing empty fields produced by a
-/// trailing IFS delimiter (unlike word-splitting for expansion), so every
-/// delimiter boundary becomes a field. Only a leading run of IFS *whitespace*
-/// is elided (it does not create a leading empty field).
+/// field in the original line. A leading run of IFS whitespace is elided.
+/// Adjacent non-whitespace delimiters preserve interior empty fields, but
+/// the final delimiter does not introduce an extra field at the end.
 ///
 /// Ranges are byte offsets into `line` and always land on UTF-8 character
 /// boundaries, so callers can slice `line` directly without panicking on
@@ -168,7 +227,7 @@ pub(in crate::executor) fn split_read_field_ranges(
     // both the input text and the IFS value as markers and must still
     // compare as that byte.
     let units = logical_units(line);
-    let ifs_chars = logical_chars(ifs);
+    let ifs_chars = logical_units(ifs);
     let n = units.len();
     let line_len = line.len();
     if ifs.is_empty() {
@@ -185,13 +244,12 @@ pub(in crate::executor) fn split_read_field_ranges(
 
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     let mut i = 0usize;
-    let mut ended_at_delimiter = false;
     // Skip a leading run of IFS whitespace (does not create a leading field).
-    while i < n && ifs_whitespace_logical(units[i].2, &ifs_chars) {
+    while i < n && ifs_whitespace_logical(units.char_at(i), &ifs_chars) {
         i += 1;
     }
     while i < n {
-        let start = units[i].0;
+        let start = units.byte_start(i);
         // A field runs until the next IFS character. IFS whitespace inside a
         // field is kept literally; a non-whitespace IFS delimiter ends it.
         // An escaped character (backslash + any char, including IFS chars) is
@@ -203,55 +261,42 @@ pub(in crate::executor) fn split_read_field_ranges(
         // Testing IFS membership first made a backslash that IS in IFS
         // (`IFS='\'`) end the field, instead of escaping the next char.
         while i < n {
-            if interpret_backslashes && units[i].2 == '\\' && i + 1 < n {
+            if interpret_backslashes && units.char_at(i) == '\\' && i + 1 < n {
                 i += 2;
                 continue;
             }
-            if ifs_chars.contains(&units[i].2) {
+            if ifs_chars.contains(units.char_at(i)) {
                 break;
             }
             i += 1;
         }
-        let end = if i < n { units[i].0 } else { line_len };
+        let end = if i < n { units.byte_start(i) } else { line_len };
         ranges.push((start, end));
         if i >= n {
-            ended_at_delimiter = false;
             break;
         }
         // Consume the delimiter and any following IFS whitespace. A non-whitespace
         // IFS delimiter ends exactly one field; trailing IFS whitespace is skipped so
         // it does not spawn an extra empty field.
-        if ifs_whitespace_logical(units[i].2, &ifs_chars) {
-            ended_at_delimiter = true;
-            while i < n && ifs_whitespace_logical(units[i].2, &ifs_chars) {
+        if ifs_whitespace_logical(units.char_at(i), &ifs_chars) {
+            while i < n && ifs_whitespace_logical(units.char_at(i), &ifs_chars) {
                 i += 1;
             }
             // An IFS whitespace run adjacent to a non-whitespace delimiter forms
             // one delimiter sequence; do not expose the latter as an empty field.
             if i < n
-                && ifs_chars.contains(&units[i].2)
-                && !ifs_whitespace_logical(units[i].2, &ifs_chars)
+                && ifs_chars.contains(units.char_at(i))
+                && !ifs_whitespace_logical(units.char_at(i), &ifs_chars)
             {
                 i += 1;
-                while i < n && ifs_whitespace_logical(units[i].2, &ifs_chars) {
+                while i < n && ifs_whitespace_logical(units.char_at(i), &ifs_chars) {
                     i += 1;
                 }
             }
         } else {
-            ended_at_delimiter = true;
             i += 1;
-            while i < n && ifs_whitespace_logical(units[i].2, &ifs_chars) {
+            while i < n && ifs_whitespace_logical(units.char_at(i), &ifs_chars) {
                 i += 1;
-            }
-        }
-    }
-    // A final IFS delimiter creates a trailing empty field which bash drops
-    // (mirroring word-splitting's omission of a trailing empty field).
-    if ended_at_delimiter {
-        ranges.push((line_len, line_len));
-        if let Some((start, end)) = ranges.last().copied() {
-            if start == end {
-                ranges.pop();
             }
         }
     }
@@ -261,13 +306,13 @@ pub(in crate::executor) fn split_read_field_ranges(
 /// whitespace produced by an escape pair (`b\\ `) is literal data and must
 /// survive (GNU read keeps it in the assigned field).
 fn trim_trailing_unescaped_ifs(raw: &str, ifs: &str) -> String {
-    let ifs_chars = logical_chars(ifs);
+    let ifs_chars = logical_units(ifs);
     let units = logical_units(raw);
     let mut end = units.len();
-    while end > 0 && ifs_whitespace_logical(units[end - 1].2, &ifs_chars) {
+    while end > 0 && ifs_whitespace_logical(units.char_at(end - 1), &ifs_chars) {
         let mut backslashes = 0usize;
         let mut j = end - 1;
-        while j > 0 && units[j - 1].2 == '\\' {
+        while j > 0 && units.char_at(j - 1) == '\\' {
             backslashes += 1;
             j -= 1;
         }
@@ -285,14 +330,16 @@ fn field_value(
     ifs: &str,
     interpret_backslashes: bool,
 ) -> String {
-    let raw: String = line[range.0..range.1].chars().collect();
-    if !interpret_backslashes {
-        return trim_trailing_ifs_ws(&raw, &logical_chars(ifs)).to_string();
+    let raw = &line[range.0..range.1];
+    // A complete field from split_read_field_ranges ends before any
+    // unescaped IFS separator. The last-name remainder is handled separately.
+    if !interpret_backslashes || (raw.is_ascii() && !raw.contains('\\')) {
+        return raw.to_owned();
     }
     // Unescape only after trimming trailing IFS whitespace that is not
     // itself escaped; unescaping first would turn an escaped trailing
     // space into plain IFS whitespace and wrongly strip it.
-    unescape_read_backslashes(&trim_trailing_unescaped_ifs(&raw, ifs))
+    unescape_read_backslashes(&trim_trailing_unescaped_ifs(raw, ifs))
 }
 
 /// Field values for `read -a` without `-r` (GNU read.def:972-979):
@@ -361,19 +408,19 @@ pub(in crate::executor) fn read_array_raw_values(line: &str, ifs: &str) -> Vec<S
 /// and the caller must apply the remainder rule instead.
 fn read_last_var_first_field(
     lead: &str,
-    ifs_chars: &[char],
+    ifs_chars: &ReadUnits<'_>,
     interpret_backslashes: bool,
 ) -> Option<String> {
     let units = logical_units(lead);
     let n = units.len();
     let mut i = 0usize;
     while i < n {
-        let ch = units[i].2;
+        let ch = units.char_at(i);
         if interpret_backslashes && ch == '\\' && i + 1 < n {
             i += 2;
             continue;
         }
-        if ifs_chars.contains(&ch) {
+        if ifs_chars.contains(ch) {
             break;
         }
         i += 1;
@@ -382,18 +429,18 @@ fn read_last_var_first_field(
     if i >= n {
         return Some(lead.to_string());
     }
-    let first_sep_ws = ifs_whitespace_logical(units[i].2, ifs_chars);
+    let first_sep_ws = ifs_whitespace_logical(units.char_at(i), ifs_chars);
     i += 1;
-    while i < n && ifs_whitespace_logical(units[i].2, ifs_chars) {
+    while i < n && ifs_whitespace_logical(units.char_at(i), ifs_chars) {
         i += 1;
     }
     if first_sep_ws
         && i < n
-        && ifs_chars.contains(&units[i].2)
-        && !ifs_whitespace_logical(units[i].2, ifs_chars)
+        && ifs_chars.contains(units.char_at(i))
+        && !ifs_whitespace_logical(units.char_at(i), ifs_chars)
     {
         i += 1;
-        while i < n && ifs_whitespace_logical(units[i].2, ifs_chars) {
+        while i < n && ifs_whitespace_logical(units.char_at(i), ifs_chars) {
             i += 1;
         }
     }
@@ -464,18 +511,15 @@ fn read_scalar_fields_impl(
         // Trim leading IFS whitespace on the raw line (an escaped leading
         // whitespace starts with a backslash and is therefore not trimmed),
         // then an escape-aware trailing trim, then unescape.
-        let ifs_chars = logical_chars(ifs);
+        let ifs_chars = logical_units(ifs);
         let lead_units = logical_units(line);
         let mut lead_start = 0usize;
         while lead_start < lead_units.len()
-            && ifs_whitespace_logical(lead_units[lead_start].2, &ifs_chars)
+            && ifs_whitespace_logical(lead_units.char_at(lead_start), &ifs_chars)
         {
             lead_start += 1;
         }
-        let lead = &line[lead_units
-            .get(lead_start)
-            .map(|unit| unit.0)
-            .unwrap_or(line.len())..];
+        let lead = &line[logical_prefix_len(line, &lead_units, lead_start)..];
         // GNU read.def:1113-1126 (last-variable branch): extract the
         // first field with get_word_from_string (subst.c:3268). If that
         // extraction exhausts the line, the variable binds the FIELD
@@ -556,13 +600,15 @@ fn read_scalar_fields_impl(
         if field_count == names_len {
             field_value(line, range, ifs, interpret_backslashes)
         } else {
-            let tail: String = line[range.0..].chars().collect();
+            let tail = &line[range.0..];
+            let unescaped;
             let tail = if interpret_backslashes {
-                unescape_read_backslashes(&trim_trailing_unescaped_ifs(&tail, ifs))
+                unescaped = unescape_read_backslashes(&trim_trailing_unescaped_ifs(tail, ifs));
+                unescaped.as_str()
             } else {
                 tail
             };
-            trim_trailing_ifs_ws(&tail, &logical_chars(ifs)).to_string()
+            trim_trailing_ifs_ws(tail, &logical_units(ifs)).to_string()
         }
     } else {
         String::new()
@@ -595,5 +641,84 @@ mod raw_scalar_tests {
         }
         assert_eq!(read_scalar_fields_impl("ba", 1, "a", false), vec!["b"]);
         assert_eq!(read_scalar_fields_impl("a\\ b", 1, "", true), vec!["a b"]);
+    }
+
+    #[test]
+    fn ascii_view_matches_decoded_offsets_and_ifs_membership() {
+        let text: String = (0u8..=127).map(char::from).collect();
+        let units = logical_units(&text);
+        assert!(matches!(&units, ReadUnits::Ascii(_)));
+        for (i, (start, _, ch)) in decode_logical_units(&text).into_iter().enumerate() {
+            assert_eq!(units.byte_start(i), start);
+            assert_eq!(units.char_at(i), ch);
+            assert!(units.contains(ch));
+        }
+        assert_eq!(logical_prefix_len(&text, &units, units.len()), text.len());
+        assert!(!units.contains('\u{0109}')); // low byte equals ASCII tab
+        assert_eq!(
+            split_read_field_ranges("a::b:", ":", false),
+            [(0, 1), (2, 2), (3, 4)]
+        );
+    }
+
+    #[test]
+    fn fields_preserve_escapes_empty_items_and_last_name_remainders() {
+        assert_eq!(
+            read_scalar_fields_impl("a::b:", 3, ":", false),
+            ["a", "", "b"]
+        );
+        assert_eq!(
+            read_scalar_fields_impl("a:b:c:", 2, ":", false),
+            ["a", "b:c:"]
+        );
+        assert_eq!(
+            read_scalar_fields_impl(" \ta \t:  b c\t ", 2, " \t:", false),
+            ["a", "b c"]
+        );
+        assert_eq!(
+            read_array_field_values_impl(r"a\:b::c", ":"),
+            ["a:b", "", "c"]
+        );
+        assert_eq!(
+            read_array_field_values_impl("a b\\  c", " "),
+            ["a", "b ", "c"]
+        );
+        assert_eq!(read_array_field_values_impl("a\\b", "\\"), ["ab"]);
+        assert_eq!(read_scalar_fields_impl("a\\b", 2, "\\", false), ["a", "b"]);
+    }
+
+    #[test]
+    fn marker_and_literal_ifs_compare_in_both_directions() {
+        let marker = crate::executor::substitution_metadata::encode_raw_byte_marker(0x0c);
+        let line = format!("a{marker}b");
+        assert_eq!(read_scalar_fields_impl(&line, 2, "\x0c", false), ["a", "b"]);
+        assert_eq!(
+            read_scalar_fields_impl("a\x0cb", 2, &marker, false),
+            ["a", "b"]
+        );
+        assert_eq!(read_scalar_fields_impl("xé雪", 2, "é", false), ["x", "雪"]);
+        assert_eq!(read_scalar_fields_impl("aĉb", 1, "\t", false), ["aĉb"]);
+        let preserved = format!("a{marker}");
+        assert_eq!(
+            read_scalar_fields_impl(&format!("{preserved}:b"), 2, ":", false),
+            [preserved.as_str(), "b"]
+        );
+    }
+
+    #[test]
+    fn array_storage_keeps_shell_quoting_and_numeric_indices() {
+        assert_eq!(
+            read_array_storage(&[]),
+            format!("{STORAGE_WORD_PREFIX_STR}()")
+        );
+        let values = ["", "a \\\"b", "雪", "a\n\r'\\b", "$x", r#"a""\b"#].map(str::to_owned);
+        assert_eq!(
+            read_array_storage(&values),
+            format!(
+                r#"{STORAGE_WORD_PREFIX_STR}([0]="" [1]="a \\\"b" [2]="雪" [3]=$'a\n\r\'\\b' [4]="$x" [5]="a\"\"\\b")"#
+            )
+        );
+        let many = vec!["v".to_owned(); 12];
+        assert!(read_array_storage(&many).ends_with(r#"[10]="v" [11]="v")"#));
     }
 }
