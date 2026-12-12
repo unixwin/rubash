@@ -2587,10 +2587,16 @@ impl FdTable {
                     }
                 }
             } else {
-                let record = if crate::executor::shell_options::stdout_capture_active() {
-                    Some(crate::executor::shell_options::stdout_capture_generation())
-                } else {
-                    None
+                // rubash#4529: preserve the source fd's recorded capture
+                // generation when duping an alias onto another fd (e.g. `2>&3`
+                // inside `$(...)` where fd 3 holds an outer capture); freeze
+                // the active capture only when `source` has no record yet.
+                let record = match self.stdout_alias_generation.get(&source) {
+                    Some(existing) => *existing,
+                    None if crate::executor::shell_options::stdout_capture_active() => {
+                        Some(crate::executor::shell_options::stdout_capture_generation())
+                    }
+                    None => None,
                 };
                 self.stdout_alias_generation.insert(target, record);
             }

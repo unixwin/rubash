@@ -617,7 +617,10 @@ impl Executor {
             };
             let slot = match write_endpoint {
                 FdWriteEndpoint::Stdout => {
-                    if fd == 1 {
+                    // rubash#4529: fd 1 is only the live alias when it carries
+                    // no frozen dup2 snapshot record (e.g. `{ sort in; } >&3`
+                    // inside `$(...)` sets fd 1's record to fd 3's outer gen).
+                    if fd == 1 && !self.fd_table.stdout_alias_generation.contains_key(&1) {
                         // The live fd-1 alias.
                         ExternalStdioSlot::LiveStdout
                     } else {
@@ -1347,6 +1350,14 @@ impl Executor {
                     process.stdout(Stdio::piped());
                     self.external_stdio_piped_fallback = true;
                 } else if self.output_fd_redirects_to_stdout(&target) {
+                    // rubash#4529: pipe when a capture is active so the parent
+                    // routes stdout by the target fd's stdout_alias_generation.
+                    if self.stdout_capture.is_some()
+                        || crate::executor::shell_options::stdout_capture_active()
+                    {
+                        process.stdout(Stdio::piped());
+                        self.external_stdio_piped_fallback = true;
+                    }
                 } else if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
                     cmd,
                     self.output_entry_position(cmd, 1, &target),
@@ -1527,6 +1538,15 @@ impl Executor {
             process.stdout(Stdio::piped());
             self.external_stdio_piped_fallback = true;
         } else if self.output_fd_redirects_to_stdout(target) {
+            // rubash#4529: pipe when a capture is active so the parent routes
+            // stdout by the target fd's stdout_alias_generation instead of
+            // letting the child inherit process stdout.
+            if self.stdout_capture.is_some()
+                || crate::executor::shell_options::stdout_capture_active()
+            {
+                process.stdout(Stdio::piped());
+                self.external_stdio_piped_fallback = true;
+            }
         } else if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
             cmd,
             self.output_entry_position(cmd, 1, target),
