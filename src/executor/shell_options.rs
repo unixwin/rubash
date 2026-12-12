@@ -3893,8 +3893,7 @@ impl Executor {
         }
 
         for arg in args {
-            let prefix = arg.chars().next().expect("validated above");
-            let enabled = prefix == '-';
+            let enabled = arg.starts_with('-');
             for flag in arg[1..].chars() {
                 crate::builtins::set::apply_short_set_flag(
                     &mut self.shell_state.env_vars,
