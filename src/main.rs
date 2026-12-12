@@ -85,7 +85,7 @@ static STARTUP_FILES_DONE: std::sync::atomic::AtomicBool =
 fn main() {
     drop_undecodable_environment_entries();
 
-    let handle = std::thread::Builder::new()
+    let code = match std::thread::Builder::new()
         .name("rubash-main".to_string())
         // GNU variables.c FUNCNEST: 0/unset means no limit, so recursion
         // depth is bounded only by the real stack. Debug frames in the
@@ -94,8 +94,13 @@ fn main() {
         // with headroom for deeper user recursion.
         .stack_size(512 * 1024 * 1024)
         .spawn(run_main)
-        .expect("spawn rubash main thread");
-    let code = handle.join().unwrap_or(1);
+    {
+        Ok(handle) => handle.join().unwrap_or(1),
+        Err(err) => {
+            eprintln!("rubash: failed to spawn main thread: {err}");
+            1
+        }
+    };
     #[cfg(feature = "alloc-counter")]
     emit_alloc_stats_if_configured();
     std::process::exit(code);

@@ -832,7 +832,13 @@ impl<W: Write + 'static> Server<W> {
         } else {
             let session = self.session.take().unwrap_or_default();
             let stop_loop = DapStopLoop::new(self.shared.clone());
-            *self.shared.borrow_mut().bridge.session_flag.lock().unwrap() =
+            *self
+                .shared
+                .borrow_mut()
+                .bridge
+                .session_flag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) =
                 Some(session.async_stop_flag());
             let driver = SessionDriver::new(session, Box::new(stop_loop));
             executor.install_debug_session(driver);
@@ -844,7 +850,13 @@ impl<W: Write + 'static> Server<W> {
             .bridge
             .running
             .store(false, Ordering::Release);
-        *self.shared.borrow_mut().bridge.session_flag.lock().unwrap() = None;
+        *self
+            .shared
+            .borrow_mut()
+            .bridge
+            .session_flag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 
         // Epilogue: remaining debuggee output first, then the
         // session's last events, then exited/terminated.
@@ -871,7 +883,12 @@ impl<W: Write + 'static> Server<W> {
             let mut shared = self.shared.borrow_mut();
             // A pause the reader thread applied but the run
             // outlived: answer it as failed before terminating.
-            let pending_pause = shared.bridge.pause_reply_seq.lock().unwrap().take();
+            let pending_pause = shared
+                .bridge
+                .pause_reply_seq
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
             if let Some(seq) = pending_pause {
                 shared.transport.error_response(
                     seq,
@@ -1675,7 +1692,7 @@ impl<W: Write + 'static> StopLoop for DapStopLoop<W> {
                 .bridge
                 .pause_reply_seq
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
             if let Some(seq) = pending {
                 self.shared
