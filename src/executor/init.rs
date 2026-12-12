@@ -1609,10 +1609,10 @@ impl Executor {
                 history_comment_char_armed: history_comment_char_armed_seed,
                 aliases: HashMap::new(),
                 alias_generation: 0,
-                functions: imported_functions,
-                function_definition_redirects: HashMap::new(),
-                function_def_infos: imported_function_def_infos,
-                function_definition_locations: HashMap::new(),
+                functions: imported_functions.into(),
+                function_definition_redirects: HashMap::new().into(),
+                function_def_infos: imported_function_def_infos.into(),
+                function_definition_locations: HashMap::new().into(),
                 // rubash#2032: a fork-shaped respawn's transported
                 // positional window (consumed above); ordinary shells
                 // start empty and get their parameters from the
@@ -1671,6 +1671,7 @@ impl Executor {
                 bash_lineno_stack: Vec::new(),
                 bash_source_stack: Vec::new(),
                 bash_source_seed: None,
+                script_name_from_argv0: false,
                 exit_unwind_leaked_frames: std::cell::Cell::new(0),
                 inherited_fork_frames: respawn_inherited_frames,
                 respawn_function_line_spans,
@@ -1721,6 +1722,7 @@ impl Executor {
                 // process boundary (rubash#2487).
                 job_control: Cell::new(false),
                 subshell_source_text: None,
+                subshell_body_no_fork: Cell::new(false),
                 reader_unit_source: std::cell::RefCell::new(None),
                 in_command_substitution: Cell::new(false),
                 stdin_redir: Cell::new(false),
@@ -2010,6 +2012,7 @@ impl Executor {
             pipeline_stdout_stream: None,
             pipeline_stdin_stream: None,
             pipeline_stage_stderr_live: false,
+            pipeline_stage_dead_pipe: false,
             pipeline_stage_feed_sigpipe: Cell::new(false),
             pipeline_stage_spawn_dead: Cell::new(false),
             external_stdio_outcome: None,

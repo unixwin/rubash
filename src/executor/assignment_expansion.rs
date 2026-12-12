@@ -559,7 +559,7 @@ impl Executor {
             return None;
         }
         if self.dynamic_parameter_value(src).is_some()
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            || self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             return None;
         }
@@ -614,7 +614,7 @@ impl Executor {
             return None;
         }
         if self.dynamic_parameter_value(name).is_some()
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset")
+            || self.shell_state.env_vars.shell_option_enabled("nounset")
         {
             return None;
         }
@@ -3959,6 +3959,24 @@ impl Executor {
             crate::executor::markers::ASSIGN_DATA_DQUOTE,
         );
         let unquoted = strip_matching_quotes(core);
+        // A list slice (`${@:off:len}`, `${arr[@]:off:len}`) fans out
+        // through the dedicated slice arms; never claim it as a
+        // single-value element. The `-`/`=`/`?` inside its offset or
+        // length arithmetic (e.g. `${@:1:$#-1}`) is not a word
+        // operator, but whole_word_parameter_single_value's operator
+        // heuristic would misread it as `${name-word}` and collapse
+        // the slice into one joined element (rubash#4419).
+        if let Some(body) = whole_word_braced_parameter_body(unquoted) {
+            if let Some((var_name, _, _)) = self.parse_parameter_substring(body) {
+                if var_name == "@"
+                    || var_name == "*"
+                    || var_name.ends_with("[@]")
+                    || var_name.ends_with("[*]")
+                {
+                    return None;
+                }
+            }
+        }
         // Double quotes suppress field splitting; single quotes additionally
         // suppress the expansion itself, so a `'$v'` element stays literal.
         let is_double_quoted = force_quoted
@@ -4023,6 +4041,25 @@ impl Executor {
             return Some(self.shell_variable_value(name).unwrap_or_default());
         }
         let body = whole_word_braced_parameter_body(unquoted)?;
+        // rubash#4447: a LIST slice body (`${@:off:len}`,
+        // `${arr[@]:off:len}`, ...) whose length text starts with `-`
+        // is misread by the word-operator probe below as a
+        // `${name-word}` expansion -- the `:-` it sees is the slice's
+        // length separator, not the default operator. When the body
+        // is a valid substring (the verdict parse succeeds), decline
+        // the single-value claim so the dedicated slice fan-out arms
+        // own the element: a valid out-of-range slice contributes
+        // ZERO elements, never one glued empty value. An invalid
+        // substring (in-range negative length) keeps today's path,
+        // whose expansion raises `substring expression < 0`.
+        if let Some((var_name, _, _)) = self.parse_parameter_substring(body) {
+            let is_list_form = matches!(var_name, "@" | "*")
+                || var_name.ends_with("[@]")
+                || var_name.ends_with("[*]");
+            if is_list_form {
+                return None;
+            }
+        }
         // Whole-word `${name:=word}` / `${name:-word}` / `${name=word}` /
         // `${name-word}` / `${name:?word}` / `${name?word}`: the operator
         // WORD is the expansion result, so it takes ONE expand_word pass —

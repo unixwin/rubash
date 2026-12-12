@@ -169,6 +169,14 @@ impl Executor {
         // restore reverts this automatically.
         self.shell_state.subshell_source_text =
             Some(crate::executor::command_text::bash_command_source_text(cmd));
+        // execute_cmd.c:1799-1806: a single-simple-command body runs in
+        // this subshell process under CMD_NO_FORK; a multi-command body
+        // forks its members, whose notices name their own text.
+        self.shell_state.subshell_body_no_fork.set(
+            crate::executor::command_text::subshell_body_runs_in_parens_process(
+                &subshell_command.body,
+            ),
+        );
         // rubash#1115: the forked child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for the wholesale restore.
@@ -592,8 +600,7 @@ impl Executor {
         // cleared per reader command at eval.c:181) decides: `{ read; } &`
         // inside `while ... done <<EOF` inherits the heredoc, while a bare
         // `sleep 5 &` gets /dev/null.
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let subshell_environment = self.shell_state.subshell_depth.get() > 0
             || self.shell_state.in_command_substitution.get();
         let mut stdio: [BackgroundStdio; 3] = [
@@ -860,9 +867,9 @@ impl Executor {
                         // child; this redirect stays in its source.
                         continue;
                     } else {
-                        match open_redirect_append(
-                            &self.session_path(self.redirect_target_filesystem_path(&target)),
-                        ) {
+                        let append_path = self
+                            .session_path(self.redirect_target_filesystem_path_for_write(&target));
+                        match open_redirect_append(&append_path) {
                             Ok(file) => BackgroundStdio::File(file.into()),
                             Err(_) => continue,
                         }
@@ -870,7 +877,8 @@ impl Executor {
                 }
                 RedirectKind::ReadWrite => {
                     let target = self.expand_redirect_target(redirect);
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path =
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     // rubash#1862: keep the parent's hands off FIFO
                     // opens uniformly, even though `<>` itself would
                     // not block — the open belongs to the child.

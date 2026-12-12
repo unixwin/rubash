@@ -83,3 +83,43 @@ fn subshell_set_positional_and_vars_still_isolated() {
     let (stdout, _, _) = rubash("v=P\n( v=C; set -- a b c )\necho $v\necho $#");
     assert_eq!(stdout, "P\n0\n");
 }
+
+// GNU subst.c:7258 forks for $(...), while subst.c:6925
+// function_substitute executes ${ ...; } in the current shell.
+#[test]
+fn nested_function_tables_keep_their_own_body_and_definition() {
+    let (stdout, stderr, status) = rubash(
+        r#"f() { printf '%s' root; } 2>/dev/null
+shopt -s extdebug
+loc=$(declare -F f)
+body=$(declare -f f)
+x=$(f() { printf '%s' mid; }; y=$(unset -f f; f() { printf '%s' leaf; }; f); printf '%s:' "$y"; f)
+printf '%s:' "$x"; f; printf '\n'
+[[ $(declare -F f) == "$loc" && $(declare -f f) == "$body" ]] || exit 19
+( unset -f f; ! declare -F f ) || exit 20
+f; printf '\n'"#,
+    );
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "leaf:mid:root\nroot\n");
+}
+
+#[test]
+fn child_redefinition_does_not_drop_parent_redirects() {
+    let (stdout, stderr, status) =
+        rubash("h() { echo hidden >&2; } 2>/dev/null\n( h() { echo child; }; h )\nh");
+    assert_eq!(
+        (stdout.as_str(), stderr.as_str(), status),
+        ("child\n", "", Some(0))
+    );
+}
+
+#[test]
+fn current_shell_substitution_rebinds_the_live_function() {
+    let (stdout, stderr, status) =
+        rubash("f() { echo parent; }\nv=${ f() { echo child; }; f; }\nprintf '%s:' \"$v\"; f");
+    assert_eq!(
+        (stdout.as_str(), stderr.as_str(), status),
+        ("child:child\n", "", Some(0))
+    );
+}

@@ -210,7 +210,7 @@ impl<'a> Lexer<'a> {
                 // parse.y:4519-4521), or inside a case already doomed
                 // by a pattern-position clause terminator.
                 ')' if (case_depth == 0
-                    || matches!(case_in_stage, 1 | 2)
+                    || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                     || (case_in_stage == 3 && !case_pattern_seen)
                     || (region_before && !content_before)
                     || (case_depth > 0
@@ -1775,6 +1775,24 @@ pub(crate) fn update_command_substitution_case_depth(
         return;
     }
 
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
+        return;
+    }
+
     if ch == '_' || ch.is_ascii_alphanumeric() {
         if word.is_empty() {
             *current_word_boundary = *word_boundary;
@@ -1868,7 +1886,18 @@ pub(crate) fn update_command_substitution_case_depth(
             true
         }
         _ => {
-            if !completing_after_case {
+            // rubash#4440: stage 2 (subject seen, awaiting `in`) is
+            // exempt. A case SUBJECT is one word token, but it can
+            // complete in several pieces the machine sees separately
+            // (`${a+b}` fragments, adjacent `${a}${b}` units, the
+            // opaque-unit placeholder): the first piece rides
+            // completing_after_case into stage 2, and resetting on a
+            // later piece loses the preamble, so `in` never arms the
+            // pattern region and the first pattern `)` closes the
+            // substitution early. A truncated preamble is still
+            // bounded: the caller's close arm closes the substitution
+            // at a `)` while stage is 1 or 2.
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             false
@@ -2096,7 +2125,7 @@ pub(crate) fn skip_backtick_corrected(chars: &[char], mut index: usize) -> Optio
 /// scanned span, and whether the unit closed. Quote/escape/nesting handling
 /// is the walk's top-level `${` arm below (GNU parse.y:3877
 /// parse_matched_pair ('{', '}', P_FIRSTCLOSE|P_DOLBRACE)).
-pub(crate) fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
+pub fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
     let mut depth = 1usize;
     let mut scan = open + 1;
     let mut newlines = 0usize;
@@ -2507,7 +2536,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
             // parse.y:4519-4521), or inside a case already doomed
             // by a pattern-position clause terminator.
             ')' if (case_depth == 0
-                || matches!(case_in_stage, 1 | 2)
+                || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                 || (case_in_stage == 3 && !case_pattern_seen)
                 || (region_before && !content_before)
                 || (case_depth > 0
