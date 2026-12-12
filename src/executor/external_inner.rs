@@ -6320,7 +6320,8 @@ impl Executor {
                         format!("env: '{effective_interp}': No such file or directory")
                     } else {
                         format!(
-                            "bash: {}: {}: bad interpreter",
+                            "{}{}: {}: bad interpreter: No such file or directory",
+                            self.sys_error_prefix(),
                             cmd.words.first().map(String::as_str).unwrap_or_default(),
                             interp
                         )
