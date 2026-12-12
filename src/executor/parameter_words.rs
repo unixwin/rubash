@@ -50,6 +50,12 @@ pub(in crate::executor) fn recycle_synthetic_fragment_word(word: String) {
 /// parse_parameter_case_mod) so the apply view cannot drift from the
 /// value view.
 fn secondary_assignment_texts(inner: &str) -> Vec<&str> {
+    // Both consumers only visit nested assignment fragments. No eager
+    // span can introduce bytes absent from the enclosing source. Keep
+    // lazy operator words out of this pass (subst.c:10346-10438).
+    if !inner.contains('=') || !inner.contains("${") {
+        return Vec::new();
+    }
     let mut texts = Vec::new();
     // The leading name ends at the earliest top-level operator: every
     // operator split is tried and the shortest left-hand side wins
@@ -138,8 +144,8 @@ fn secondary_assignment_texts(inner: &str) -> Vec<&str> {
 /// The assignment targets bound through a body's eager secondary
 /// texts (rubash#1588) — the #1169 freeze must cover these too, since
 /// the pre-scan now applies them before the word's real pass.
-fn secondary_assignment_targets(inner: &str) -> Vec<String> {
-    fn collect(text: &str, out: &mut Vec<String>) {
+fn secondary_assignment_targets<'a>(texts: &[&'a str]) -> Vec<&'a str> {
+    fn collect<'a>(text: &'a str, out: &mut Vec<&'a str>) {
         let mut rest = text;
         while let Some(start) = rest.find("${") {
             let after = &rest[start + 2..];
@@ -157,7 +163,7 @@ fn secondary_assignment_targets(inner: &str) -> Vec<String> {
         }
     }
     let mut targets = Vec::new();
-    for text in secondary_assignment_texts(inner) {
+    for &text in texts {
         collect(text, &mut targets);
     }
     targets
@@ -167,7 +173,7 @@ fn secondary_assignment_targets(inner: &str) -> Vec<String> {
 /// operator (base name, subscript stripped), when it is a plain shell
 /// name — the target whose later assignment can leak into earlier
 /// fragments of the same word (rubash#1169).
-fn parameter_assignment_target(inner: &str) -> Option<String> {
+fn parameter_assignment_target(inner: &str) -> Option<&str> {
     // rubash#1960: the `:=` split's left-hand side is not always the
     // target — in `${v=x:=y}` the first operator is `=` and the `:=`
     // is word text, so a `:=` candidate whose base is not a shell name
@@ -181,7 +187,7 @@ fn parameter_assignment_target(inner: &str) -> Option<String> {
     {
         let base = name.split('[').next().unwrap_or(name);
         if is_shell_name(base) {
-            return Some(base.to_string());
+            return Some(base);
         }
     }
     None
@@ -200,6 +206,9 @@ fn parameter_assignment_target(inner: &str) -> Option<String> {
 /// earlier fragment would read the post-assignment value
 /// (issue3045's `case_subject_left_to_right_freeze`).
 pub(in crate::executor) fn word_has_assignment_fragment(word: &str) -> bool {
+    if !word.contains('=') {
+        return false;
+    }
     let quoted_word = word.starts_with(STORAGE_WORD_PREFIX);
     let mut consumed = 0usize;
     while let Some(rel) = word[consumed..].find("${") {
@@ -215,7 +224,7 @@ pub(in crate::executor) fn word_has_assignment_fragment(word: &str) -> bool {
         }
         let inner = &word[body_start..body_start + end];
         if parameter_assignment_target(inner).is_some()
-            || !secondary_assignment_targets(inner).is_empty()
+            || !secondary_assignment_targets(&secondary_assignment_texts(inner)).is_empty()
         {
             return true;
         }
@@ -1280,12 +1289,8 @@ impl Executor {
         // fragment, in the same word, that assigns a variable it reads).
         // The live env already carries that assignment, so the dispatch
         // below must not re-derive the fragment from it.
-        if let Some(key) = crate::executor::expand_braced_indices::sub_site_key(name) {
-            if let Some(frozen) =
-                crate::executor::expand_braced_indices::frozen_fragment_lookup(&key)
-            {
-                return frozen;
-            }
+        if let Some(frozen) = crate::executor::expand_braced_indices::frozen_fragment_for(name) {
+            return frozen;
         }
 
         // One-pass operator-boundary index for the dispatch chain below:
@@ -1719,7 +1724,7 @@ impl Executor {
         let mut frag_index = 0usize;
         // Earlier top-level fragments (body text, ordinal), for the
         // rubash#1169 freeze below.
-        let mut earlier_fragments: Vec<(String, usize)> = Vec::new();
+        let mut earlier_fragments: Vec<(&str, usize)> = Vec::new();
         while let Some(rel) = word[consumed..].find("${") {
             let start = consumed + rel;
             let (in_double, inside_cs) = scan_word_prefix_quote_state(&word[..start], quoted_word);
@@ -1734,7 +1739,10 @@ impl Executor {
             }
             let inner = &word[body_start..body_start + end];
             let this_frag = frag_index;
-            if !inherit_site {
+            // Parse eager spans once. Freezing and binding must use the
+            // same spans, but the first fragment has nothing to freeze.
+            let secondary = secondary_assignment_texts(inner);
+            if !inherit_site && !earlier_fragments.is_empty() && inner.contains('=') {
                 // rubash#1169: GNU evaluates a word's fragments strictly
                 // left-to-right, but this pre-scan applies a `:=`/`=`
                 // fragment's assignment before the real pass evaluates
@@ -1747,11 +1755,10 @@ impl Executor {
                 // eager secondary texts (subscript / substring / pattern
                 // spans) are applied by this same pre-scan, so the
                 // freeze covers them exactly like a top-level target.
-                let freeze_targets: Vec<String> = parameter_assignment_target(inner)
+                for target in parameter_assignment_target(inner)
                     .into_iter()
-                    .chain(secondary_assignment_targets(inner))
-                    .collect();
-                for target in &freeze_targets {
+                    .chain(secondary_assignment_targets(&secondary))
+                {
                     for (prev_inner, prev_index) in &earlier_fragments {
                         if !fragment_is_pure(prev_inner)
                             || !(fragment_references_var(prev_inner, target)
@@ -1787,12 +1794,14 @@ impl Executor {
             // (subscript, substring offset/length, pattern spans)
             // evaluate before its own operator — apply any
             // `${name:=word}` nested in them first.
-            self.apply_secondary_assignment_expansions(inner, in_double);
-            self.apply_parameter_assignment_expansion_with_context(inner, in_double);
-            if !inherit_site {
-                earlier_fragments.push((inner.to_string(), this_frag));
+            for text in secondary {
+                self.apply_assignment_expansions_in_text(text, in_double);
             }
+            self.apply_parameter_assignment_expansion_with_context(inner, in_double);
             consumed = body_start + end + 1;
+            if !inherit_site && consumed < word.len() {
+                earlier_fragments.push((inner, this_frag));
+            }
         }
     }
 
@@ -2885,5 +2894,27 @@ mod scanner_tests {
         let after = word.find("${w").unwrap();
         let (_, cs) = scan_word_prefix_quote_state(&word[..after], false);
         assert!(!cs, "body after the nested spans is outer");
+    }
+}
+
+#[cfg(test)]
+mod secondary_assignment_tests {
+    use super::*;
+
+    #[test]
+    fn only_eager_nested_targets_are_collected() {
+        // GNU subst.c:10346-10438 expands a default word only if selected.
+        for text in [
+            "a",
+            "x:=literal",
+            "v:=${other:=later}",
+            "a[${i}]",
+            "x:-${n:=1}",
+        ] {
+            assert!(secondary_assignment_targets(&secondary_assignment_texts(text)).is_empty());
+        }
+        let eager = secondary_assignment_texts("a[${i:=1}]");
+        assert_eq!(secondary_assignment_targets(&eager), ["i"]);
+        assert_eq!(parameter_assignment_target("v=x:=y"), Some("v"));
     }
 }

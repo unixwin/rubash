@@ -105,7 +105,7 @@ fn indexed_array_entries_uncached(value: &str) -> BTreeMap<usize, String> {
 }
 
 pub(in crate::executor) fn array_indices(value: &str) -> Vec<String> {
-    indexed_array_entries(value)
+    indexed_array_entries_cached(value)
         .keys()
         .map(usize::to_string)
         .collect()
@@ -125,7 +125,10 @@ pub(in crate::executor) fn resolve_indexed_array_subscript(
         return usize::try_from(index).ok();
     }
 
-    let max_index = indexed_array_entries(value).keys().next_back().copied()?;
+    let max_index = indexed_array_entries_cached(value)
+        .keys()
+        .next_back()
+        .copied()?;
     let resolved = i128::try_from(max_index)
         .ok()?
         .checked_add(1)?
@@ -362,33 +365,28 @@ pub(in crate::executor) fn parse_expanded_array_subscript(name: &str) -> Option<
     Some((&name[..open], &name[open + 1..close]))
 }
 
+/// GNU array.c:948 array_to_assign appends quoted indexed elements
+/// in order. Both dense and sparse writers already own the final map.
+/// Render it once into the destination, using the same quoting as +=.
 pub(in crate::executor) fn format_indexed_array_storage(
     entries: BTreeMap<usize, String>,
 ) -> String {
-    let entries = std::sync::Arc::new(entries);
-    let rendered = entries
-        .iter()
-        .map(|(index, value)| format!("[{index}]={}", quote_array_value(value)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let storage = format!("{STORAGE_WORD_PREFIX_STR}({rendered})");
-    feed_indexed_parse_cache(&storage, &entries);
+    let mut storage = String::with_capacity(3 + entries.len() * 12);
+    storage.push(STORAGE_WORD_PREFIX);
+    storage.push('(');
+    for (ordinal, (&index, value)) in entries.iter().enumerate() {
+        if ordinal != 0 {
+            storage.push(' ');
+        }
+        push_indexed_segment(&mut storage, index, value);
+    }
+    storage.push(')');
+    feed_indexed_parse_cache(&storage, &std::sync::Arc::new(entries));
     storage
 }
 
 pub(in crate::executor) fn format_indexed_array_values(values: Vec<String>) -> String {
-    let rendered = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| format!("[{index}]={}", quote_array_value(value)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let storage = format!("{STORAGE_WORD_PREFIX_STR}({rendered})");
-    // Dense values form: parse reproduces the same 0..n map, so it can ride
-    // the memo as well (content-addressed, byte-identical hit required).
-    let entries: BTreeMap<usize, String> = values.into_iter().enumerate().collect();
-    feed_indexed_parse_cache(&storage, &std::sync::Arc::new(entries));
-    storage
+    format_indexed_array_storage(values.into_iter().enumerate().collect())
 }
 
 fn feed_indexed_parse_cache(storage: &str, entries: &std::sync::Arc<BTreeMap<usize, String>>) {
@@ -1090,86 +1088,87 @@ pub(in crate::executor) fn is_marked_array_var(
 }
 
 fn rendered_array_values(value: &str) -> Vec<String> {
-    rendered_array_entries(value).into_values().collect()
+    // Storage can contain an ordered prefix followed by overwrites.
+    // Order the borrowed slices first so each live value is decoded just
+    // once, even when the last entry replaces an earlier index. See
+    // array.c:516 array_insert (replacement preserves index order).
+    let mut items: Vec<_> = rendered_array_items(value).collect();
+    if !items.is_sorted_by(|a, b| a.0 < b.0) {
+        // Stable sort keeps writes to the same index in source order.
+        items.sort_by_key(|&(index, _)| index);
+        items.dedup_by(|later, earlier| {
+            if earlier.0 != later.0 {
+                return false;
+            }
+            // dedup_by drops its first argument. Keep the last write.
+            earlier.1 = later.1;
+            true
+        });
+    }
+    items
+        .into_iter()
+        .map(|(_, raw)| decode_rendered_array_value(raw))
+        .collect()
 }
 
 fn rendered_array_entries(value: &str) -> BTreeMap<usize, String> {
-    let Some(inner) = value
-        .strip_prefix('(')
-        .and_then(|value| value.strip_suffix(')'))
-    else {
-        return BTreeMap::new();
-    };
+    rendered_array_items(value)
+        .map(|(index, raw)| (index, decode_rendered_array_value(raw)))
+        .collect()
+}
 
-    rendered_array_parts(inner)
-        .into_iter()
+/// The scanner only identifies boundaries. Preserve quotes and escapes in
+/// the borrowed slice until the existing decoder handles them.
+fn rendered_array_items(value: &str) -> impl Iterator<Item = (usize, &str)> {
+    let inner = value
+        .strip_prefix('(')
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or_default();
+    let mut quote = None;
+    let mut escaped = false;
+    inner
+        .split(move |ch: char| {
+            if escaped {
+                escaped = false;
+            } else if let Some(open) = quote {
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == open {
+                    quote = None;
+                }
+            } else if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+            } else {
+                return ch.is_whitespace();
+            }
+            false
+        })
         .filter_map(|part| {
-            let (key, value) = part.as_str().split_once('=')?;
+            let (key, raw) = part.split_once('=')?;
             let index = key
                 .trim_start_matches('[')
                 .trim_end_matches(']')
                 .parse::<usize>()
                 .ok()?;
-            Some((index, decode_rendered_array_value(value)))
+            Some((index, raw))
         })
-        .collect()
 }
 
-fn rendered_array_parts(inner: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut chars = inner.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some(quote_ch) => {
-                current.push(ch);
-                if ch == '\\' {
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                    }
-                } else if ch == quote_ch {
-                    quote = None;
-                }
-            }
-            None if ch == '"' || ch == '\'' => {
-                quote = Some(ch);
-                current.push(ch);
-            }
-            None if ch.is_whitespace() => {
-                if !current.is_empty() {
-                    parts.push(std::mem::take(&mut current));
-                }
-            }
-            None => current.push(ch),
-        }
-    }
-
-    if !current.is_empty() {
-        parts.push(current);
-    }
-
-    parts
+/// Inverse of the simple double-quoted form emitted by push_indexed_segment
+/// (GNU array.c:948 array_to_assign). The entire member must be a single
+/// pair of quotes around plain ASCII data. The writer's alphabet excludes
+/// embedded quotes, escapes, expansions, glob operators and all carriers.
+/// Empty double quotes represent one empty value.
+pub(super) fn plain_quoted_member(token: &str) -> Option<&str> {
+    let inner = token.strip_prefix('"')?.strip_suffix('"')?;
+    (inner.is_empty() || quote_array_value_is_plain(inner)).then_some(inner)
 }
 
-/// Decode the value side of a rendered storage entry. $'...' entries carry
-/// the full strtrans.c escape set ansic_quote emits (named C escapes,
-/// escaped backslash/quote and three-digit octal); the roundtrip must
-/// restore the original bytes (array29 control-character renders).
-/// Decode the value side of a rendered storage entry. $'...' entries carry
-/// the full strtrans.c escape set ansic_quote emits (named C escapes,
-/// escaped backslash/quote and three-digit octal); the roundtrip must
-/// restore the original bytes (array29 control-character renders).
-/// Decode the value side of a rendered storage entry. $'...' entries carry
-/// the full strtrans.c escape set ansic_quote emits (named C escapes,
-/// escaped backslash/quote and three-digit octal); the roundtrip must
-/// restore the original bytes (array29 control-character renders).
-/// Decode the value side of a rendered storage entry. $'...' entries carry
-/// the full strtrans.c escape set ansic_quote emits (named C escapes,
-/// escaped backslash/quote and three-digit octal); the roundtrip must
-/// restore the original bytes (array29 control-character renders).
+/// Restore C escapes, octal bytes and quoted data at the read boundary.
 fn decode_rendered_array_value(value: &str) -> String {
+    if let Some(inner) = plain_quoted_member(value) {
+        return inner.to_owned();
+    }
     if let Some(inner) = value
         .strip_prefix("$'")
         .and_then(|value| value.strip_suffix('\''))
@@ -1235,6 +1234,178 @@ mod tests {
     use super::*;
     use crate::shell::{ShellValue, VariableStore};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn quoted_member_inverse_agrees_with_storage_unquote() {
+        for value in ["", "  ", "a b", "C:/x/y", "a+=b", "dir/file_1.rs", "-a,b:c"] {
+            let quoted = quote_array_value(value);
+            assert_eq!(plain_quoted_member(&quoted), Some(value));
+            assert_eq!(
+                decode_rendered_array_value(&quoted),
+                unquote_storage_value(&quoted)
+            );
+        }
+        for raw in [
+            "",
+            "\"",
+            "'a'",
+            r#""x"y""#,
+            r#""x\\y""#,
+            r#""x\"y""#,
+            r#""$v""#,
+            r#""[1]=x""#,
+            r#""*""#,
+            r#""雪""#,
+            "\"\x11a\"",
+            "\"\u{e400}\u{e010}\"",
+        ] {
+            assert_eq!(plain_quoted_member(raw), None, "{raw:?}");
+            assert_eq!(decode_rendered_array_value(raw), unquote_storage_value(raw));
+        }
+    }
+
+    #[test]
+    fn indexed_range_respects_sparse_offsets_and_empty_values() {
+        use super::super::array_parameter_slice as slice;
+
+        let text =
+            format!("{STORAGE_WORD_PREFIX_STR}([9]=\"old\" [2]=\"a b\" [5]=\"\" [9]=\"tail\")");
+        assert_eq!(slice(&text, 3, Some(2)), ["", "tail"]);
+        assert_eq!(slice(&text, -5, Some(1)), [""]);
+        assert_eq!(slice(&text, -1, None), ["tail"]);
+        assert_eq!(slice(&text, -10, None), ["a b", "", "tail"]);
+        assert!(slice(&text, -11, None).is_empty());
+        assert!(slice(&text, 10, None).is_empty());
+        assert!(slice(&text, 2, Some(0)).is_empty());
+        assert!(slice("()", -1, None).is_empty());
+    }
+
+    #[test]
+    fn indexed_member_bind_preserves_word_boundaries_and_sparse_index() {
+        let vars = crate::shell::var_table::VarTable::default();
+        let cwd = std::path::Path::new(".");
+        let decode = |base, rhs| {
+            super::super::append_array_value(base, None, rhs, "a", false, Some(" :"), &vars, cwd)
+                .unwrap()
+        };
+        let result = decode(
+            "()",
+            r#"("one two" "" "a+=b" [5]=middle "C:/x y" "a:b" "雪" "*")"#,
+        );
+        assert_eq!(
+            result.entries.unwrap(),
+            BTreeMap::from([
+                (0, "one two".to_string()),
+                (1, String::new()),
+                (2, "a+=b".to_string()),
+                (5, "middle".to_string()),
+                (6, "C:/x y".to_string()),
+                (7, "a:b".to_string()),
+                (8, "雪".to_string()),
+                (9, "*".to_string()),
+            ])
+        );
+        let append = decode("(seed)", r#"("a b" "")"#);
+        assert!(append.appended_only);
+        assert_eq!(
+            append.appended,
+            [(1, "a b".to_string()), (2, String::new())]
+        );
+        let scalar = decode("(seed)", r#""a b""#);
+        assert_eq!(scalar.entries.unwrap()[&0], "seed\"a b\"");
+    }
+
+    #[test]
+    fn indexed_member_bind_keeps_integer_and_case_attributes() {
+        let mut vars = crate::shell::var_table::VarTable::default();
+        mark_env_name(&mut vars, super::super::UPPERCASE_VARS, "a");
+        let cwd = std::path::Path::new(".");
+        let decode = |rhs, integer| {
+            super::super::append_array_value("()", None, rhs, "a", integer, None, &vars, cwd)
+                .unwrap()
+                .entries
+                .unwrap()
+        };
+        assert_eq!(decode(r#"("a b")"#, false)[&0], "A B");
+        assert_eq!(decode(r#"("2+3")"#, true)[&0], "5");
+    }
+
+    #[test]
+    fn equal_last_index_and_long_prefix_have_one_final_value() {
+        assert_eq!(
+            rendered_array_values(r#"([1]="first" [1]="last")"#),
+            ["last"]
+        );
+        let mut text = String::from("(");
+        for i in 0..256 {
+            text.push_str(&format!("[{i}]=\"v{i}\" "));
+        }
+        text.push_str("[255]=\"replacement\")");
+        let values = rendered_array_values(&text);
+        assert_eq!(values.len(), 256);
+        assert_eq!(values[0], "v0");
+        assert_eq!(values[254], "v254");
+        assert_eq!(values[255], "replacement");
+    }
+
+    #[test]
+    fn empty_replacement_transfers_map_but_populated_append_keeps_delta() {
+        let vars = crate::shell::var_table::VarTable::default();
+        let cwd = std::path::Path::new(".");
+        let decode = |base, rhs| {
+            super::super::append_array_value(base, None, rhs, "a", false, None, &vars, cwd).unwrap()
+        };
+        let replacement = decode("()", "(first second)");
+        assert!(!replacement.appended_only);
+        assert!(replacement.appended.is_empty());
+        assert!(replacement.bad_subscript.is_none());
+        assert_eq!(
+            replacement.entries.unwrap(),
+            BTreeMap::from([(0, "first".to_string()), (1, "second".to_string())])
+        );
+        let partial = decode("()", "(first [-5]=oops ignored)");
+        assert!(partial.bad_subscript.is_some());
+        assert_eq!(
+            partial.entries.unwrap(),
+            BTreeMap::from([(0, "first".to_string())])
+        );
+        let append = decode("(first)", "(second)");
+        assert!(append.appended_only);
+        assert!(append.entries.is_none());
+        assert_eq!(append.appended, [(1, "second".to_string())]);
+    }
+
+    #[test]
+    fn ordered_array_render_matches_reference_and_preserves_bytes() {
+        let values = ["", "a b", "x\\", "a\" b", "'$", "tab\t", "\n", "雪", "😀"];
+        for stride in [1, 7] {
+            let entries: BTreeMap<_, _> = values
+                .iter()
+                .enumerate()
+                .map(|(n, v)| (n * stride, v.to_string()))
+                .collect();
+            let reference = entries
+                .iter()
+                .map(|(i, v)| format!("[{i}]={}", quote_array_value(v)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let storage = format_indexed_array_storage(entries.clone());
+            assert_eq!(storage, format!("{STORAGE_WORD_PREFIX_STR}({reference})"));
+            assert_eq!(array_values(&storage), values);
+            assert_eq!(indexed_array_entries_uncached(&storage), entries);
+        }
+        assert_eq!(
+            format_indexed_array_values(Vec::new()),
+            format!("{STORAGE_WORD_PREFIX_STR}()")
+        );
+    }
+
+    #[test]
+    fn unordered_or_duplicate_mirror_uses_last_value_in_index_order() {
+        let text = "([9]=\"first\" bad [1]=\"a b\"\u{2003}[9]=\"last\" [11]=$'c\\nd')";
+        assert_eq!(rendered_array_values(text), ["a b", "last", "c\nd"]);
+        assert_eq!(rendered_array_values("invalid"), Vec::<String>::new());
+    }
 
     fn readonly_indexed_store(name: &str, values: &[&str]) -> VariableStore {
         let mut store = VariableStore::default();
