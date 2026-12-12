@@ -1,5 +1,5 @@
 use super::*;
-use crate::executor::local_helpers::shell_assignment_needs_process_env;
+use crate::executor::local_helpers::shell_assignment_needs_session_env;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 
 impl Executor {
@@ -237,7 +237,7 @@ impl Executor {
             }
             self.shell_state.env_vars.remove(&name);
             // G-03: journal the frame-pop removal as this lineage's write.
-            mirror_env_remove(&name);
+            remove_session_env(&name);
             mark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, &name);
         }
     }
@@ -254,8 +254,7 @@ impl Executor {
             .map(|name| {
                 format!(
                     "{name}={}",
-                    crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
-                        as u8
+                    self.shell_state.env_vars.shell_option_enabled(name) as u8
                 )
             })
             .collect();
@@ -299,9 +298,7 @@ impl Executor {
                 }
                 continue;
             }
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
-                == enabled
-            {
+            if self.shell_state.env_vars.shell_option_enabled(name) == enabled {
                 continue;
             }
             crate::builtins::set::set_shell_option(&mut self.shell_state.env_vars, name, enabled);
@@ -389,15 +386,15 @@ impl Executor {
                         .env_vars
                         .insert(name.clone(), value.clone());
                     if !name.starts_with("__RUBASH_")
-                        && (restored_attrs.exported || shell_assignment_needs_process_env(&name))
+                        && (restored_attrs.exported || shell_assignment_needs_session_env(&name))
                     {
-                        set_process_env(&name, value);
+                        set_session_env(&name, value);
                     }
                 }
                 None => {
                     self.shell_state.env_vars.remove(&name);
                     // G-03: journal the frame-pop removal.
-                    mirror_env_remove(&name);
+                    remove_session_env(&name);
                 }
             }
             set_var_attrs(&mut self.shell_state.env_vars, &name, restored_attrs);

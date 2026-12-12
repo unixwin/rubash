@@ -210,7 +210,7 @@ impl<'a> Lexer<'a> {
                 // parse.y:4519-4521), or inside a case already doomed
                 // by a pattern-position clause terminator.
                 ')' if (case_depth == 0
-                    || matches!(case_in_stage, 1 | 2)
+                    || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                     || (case_in_stage == 3 && !case_pattern_seen)
                     || (region_before && !content_before)
                     || (case_depth > 0
@@ -1023,6 +1023,7 @@ impl<'a> Lexer<'a> {
                 scan.prev_accepts_close = true;
                 scan.word_start = true;
                 scan.word_plain = true;
+                scan.word_name = true;
                 scan.close_word.clear();
                 // GNU function_def is FUNCTION WORD with no newline between;
                 // a line break drops any pending `function' chain.
@@ -1039,7 +1040,7 @@ impl<'a> Lexer<'a> {
                     // resets it.
                     if scan.close_word == "function" && scan.word_plain {
                         scan.function_chain = 1;
-                    } else if scan.function_chain == 1 && scan.word_plain {
+                    } else if scan.function_chain == 1 && scan.word_name {
                         scan.function_chain = 2;
                     } else {
                         scan.function_chain = 0;
@@ -1061,6 +1062,7 @@ impl<'a> Lexer<'a> {
                 }
                 scan.word_start = true;
                 scan.word_plain = true;
+                scan.word_name = true;
                 scan.close_word.clear();
                 // The next word begins at the position this completed
                 // word leaves behind.
@@ -1085,6 +1087,7 @@ impl<'a> Lexer<'a> {
                             scan.prev_accepts_close = true;
                             scan.word_start = true;
                             scan.word_plain = true;
+                            scan.word_name = true;
                             scan.close_word.clear();
                             scan.function_chain = 0;
                             scan.coproc_chain = 0;
@@ -1109,6 +1112,7 @@ impl<'a> Lexer<'a> {
                             scan.prev_accepts_close = true;
                             scan.word_start = true;
                             scan.word_plain = true;
+                            scan.word_name = true;
                             scan.close_word.clear();
                             scan.function_chain = 0;
                             scan.coproc_chain = 0;
@@ -1120,6 +1124,24 @@ impl<'a> Lexer<'a> {
                         _ => {
                             scan.word_plain = false;
                             scan.word_start = false;
+                            // Word content after a completed NAME
+                            // (`function i x') leaves the definition
+                            // chain, whatever the character class — the
+                            // alphanumeric arm above does the same.
+                            if scan.function_chain == 2 {
+                                scan.function_chain = 0;
+                            }
+                            if scan.coproc_chain == 2 {
+                                scan.coproc_chain = 0;
+                            }
+                            // Structure-changing bytes end the word's
+                            // candidacy as a `function' NAME (see the
+                            // `word_name' field note); ordinary word
+                            // characters (`/', `:', `.', `-', ...) keep
+                            // it — GNU reads them as part of the word.
+                            if matches!(c, '\'' | '"' | '`' | '$' | '\\' | '<' | '>') {
+                                scan.word_name = false;
+                            }
                         }
                     }
                 }
@@ -1190,6 +1212,7 @@ impl<'a> Lexer<'a> {
                         scan.prev_accepts_close = true;
                         scan.word_start = true;
                         scan.word_plain = true;
+                        scan.word_name = true;
                         scan.function_chain = 0;
                         scan.coproc_chain = 0;
                         scan.word_began_acceptable = true;
@@ -1234,6 +1257,7 @@ impl<'a> Lexer<'a> {
                     scan.prev_accepts_close = true;
                     scan.word_start = true;
                     scan.word_plain = true;
+                    scan.word_name = true;
                     scan.word_began_acceptable = true;
                     if scan.depth == 0 {
                         match self.peek() {
@@ -1448,6 +1472,24 @@ struct SkipBraceScan {
     /// quote, substitution, backslash or metacharacter makes the finished
     /// word ineligible as the reserved word that accepts a close.
     word_plain: bool,
+    /// Whether the word now accumulating can still be the NAME word of
+    /// a `function NAME' definition. GNU's grammar reads that name as
+    /// an ordinary WORD (parse.y:1056 `function_def: FUNCTION WORD
+    /// function_body'), so its characters are NOT limited to the
+    /// identifier set `word_plain' demands: `a/b', `a:b', `a.b' and
+    /// `a-b' are all single words and all legal definition names.
+    /// `word_plain' is the wrong gate for the chain's stage 2 — it
+    /// drops at the first `/`, so `{ function a/b { ... } }' never
+    /// armed stage 2: the body's `{' was not counted as a nested
+    /// opener while its `}' (after a `;') still counted as a closer,
+    /// the enclosing group folded one `}' early, and the parser
+    /// blamed the function body's `{' as unclosed at EOF
+    /// (niubash#1182). Only structure-changing bytes disqualify:
+    /// quotes, backtick, `$' and backslash (they open spans the
+    /// tracker handles structurally) and the redirect operators
+    /// `<`/`>' (they END the word in GNU's reader, so an unquoted
+    /// name cannot contain one).
+    word_name: bool,
     /// Close-acceptability tracker's own word accumulator (`_' letters,
     /// digits and `]' — enough to spell `fi' or `]]'), cleared whenever a
     /// word completes.
@@ -1503,6 +1545,7 @@ impl SkipBraceScan {
             // character begins the group's first word.
             word_start: true,
             word_plain: true,
+            word_name: true,
             close_word: String::new(),
             function_chain: 0,
             coproc_chain: 0,
@@ -1526,6 +1569,7 @@ impl SkipBraceScan {
             prev_accepts_close: resume.prev_accepts_close,
             word_start: resume.word_start,
             word_plain: resume.word_plain,
+            word_name: resume.word_name,
             close_word: resume.close_word,
             function_chain: resume.function_chain,
             coproc_chain: resume.coproc_chain,
@@ -1550,6 +1594,7 @@ impl SkipBraceScan {
             prev_accepts_close: self.prev_accepts_close,
             word_start: self.word_start,
             word_plain: self.word_plain,
+            word_name: self.word_name,
             close_word: self.close_word,
             function_chain: self.function_chain,
             coproc_chain: self.coproc_chain,
@@ -1730,6 +1775,24 @@ pub(crate) fn update_command_substitution_case_depth(
         return;
     }
 
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        if word.is_empty() {
+            *current_word_boundary = *word_boundary;
+        }
+        word.push('\u{1}');
+        return;
+    }
+
     if ch == '_' || ch.is_ascii_alphanumeric() {
         if word.is_empty() {
             *current_word_boundary = *word_boundary;
@@ -1823,7 +1886,18 @@ pub(crate) fn update_command_substitution_case_depth(
             true
         }
         _ => {
-            if !completing_after_case {
+            // rubash#4440: stage 2 (subject seen, awaiting `in`) is
+            // exempt. A case SUBJECT is one word token, but it can
+            // complete in several pieces the machine sees separately
+            // (`${a+b}` fragments, adjacent `${a}${b}` units, the
+            // opaque-unit placeholder): the first piece rides
+            // completing_after_case into stage 2, and resetting on a
+            // later piece loses the preamble, so `in` never arms the
+            // pattern region and the first pattern `)` closes the
+            // substitution early. A truncated preamble is still
+            // bounded: the caller's close arm closes the substitution
+            // at a `)` while stage is 1 or 2.
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             false
@@ -2051,7 +2125,7 @@ pub(crate) fn skip_backtick_corrected(chars: &[char], mut index: usize) -> Optio
 /// scanned span, and whether the unit closed. Quote/escape/nesting handling
 /// is the walk's top-level `${` arm below (GNU parse.y:3877
 /// parse_matched_pair ('{', '}', P_FIRSTCLOSE|P_DOLBRACE)).
-pub(crate) fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
+pub fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
     let mut depth = 1usize;
     let mut scan = open + 1;
     let mut newlines = 0usize;
@@ -2462,7 +2536,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
             // parse.y:4519-4521), or inside a case already doomed
             // by a pattern-position clause terminator.
             ')' if (case_depth == 0
-                || matches!(case_in_stage, 1 | 2)
+                || (matches!(case_in_stage, 1 | 2) && case_body_paren_depth == 0)
                 || (case_in_stage == 3 && !case_pattern_seen)
                 || (region_before && !content_before)
                 || (case_depth > 0

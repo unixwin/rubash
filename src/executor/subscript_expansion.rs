@@ -154,7 +154,7 @@ impl Executor {
         // expansion, no re-scan of results — subst.c:11063
         // expand_subscript_string -> expand_string) and resolve the one read
         // through dynamic_parameter_value -> shell_variable_value ->
-        // exact_case_env_var, so splicing that value in directly is
+        // session_env_var_exact, so splicing that value in directly is
         // byte-identical while skipping the mask allocation, the walker
         // frame, the tail marker-strip copies and the tilde re-check.
         // Whitelist admission (rubash#117): doubt falls through to the slow
@@ -273,7 +273,7 @@ impl Executor {
         // Mirror fast_plain_copy conservatism (assignment_expansion.rs): a
         // nounset shell reports unbound names with diagnostics the splice
         // cannot reproduce, so it keeps the slow path entirely.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+        if self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
         if crate::executor::embedded_parameters::expand_depth_limit_reached() {
@@ -288,7 +288,7 @@ impl Executor {
         }
         let value = self
             .shell_variable_value(name)
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+            .or_else(|| self.session_env_var_exact(name))
             .unwrap_or_default();
         // A value carrying sentinel bytes would be transformed by the
         // walker's tail restores (DATA_BACKSLASH, PARAM_NAME_END_MARKER)
@@ -1197,7 +1197,10 @@ impl Executor {
         // parameter/command/pathname expansion (assoc returns early at
         // arrayfunc.c:594-599 without expand_words_no_vars, rubash#3970).
         let tokens: Vec<String> = if !assoc
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "braceexpand")
+            && self
+                .shell_state
+                .env_vars
+                .shell_option_enabled("braceexpand")
         {
             let mut expanded_tokens: Vec<String> = Vec::new();
             for token in tokens {

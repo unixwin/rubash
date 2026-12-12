@@ -3,7 +3,7 @@
 Pinned for rubash #2906. The eco-2906 lane ran the mvdan/sh corpus at
 execution depth out-of-repo; this directory is the in-repo pin of that
 differential, exercised by
-`tests/issue2906_mvdan_sh_execution_differential.rs`.
+`tests/issues_2800_2999/issue2906_mvdan_sh_execution_differential.rs`.
 
 ## Contents
 
@@ -75,5 +75,5 @@ eco chain) is #3033's decision. This pin deliberately adds no CI job;
 it runs wherever the full integration-test set runs:
 
 ```
-cargo test --test issue2906_mvdan_sh_execution_differential
+cargo test --test issues_2800_2999 issue2906_mvdan_sh_execution_differential
 ```

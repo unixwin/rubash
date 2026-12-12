@@ -9,7 +9,7 @@ use super::value::{
 use super::{bare_diag_line, readonly_error_prefix};
 use super::{ExportMode, EXECUTION_FAILURE, EXECUTION_SUCCESS, READONLY_VARS};
 use crate::executor::builtin_diag::{Diag, DiagKind};
-use crate::executor::local_helpers::sync_shell_assignment_process_env;
+use crate::executor::local_helpers::sync_shell_assignment_session_env;
 
 /// The subject GNU's sh_invalidid names for a bad assignment operand
 /// (rubash#1348): when the name portion parses as an array-element
@@ -140,7 +140,7 @@ pub(super) fn apply_export_arg(
             // (rubash#534: printenv A must print nothing). Scalar values
             // cross via the explicit child env; mirror to the process env
             // only when exported-or-special, like plain assignments (#916).
-            sync_shell_assignment_process_env(env_vars, name, &value);
+            sync_shell_assignment_session_env(env_vars, name, &value);
             // rubash#1692: an export VALUE bind is bind_variable —
             // sv_locale fires (variables.c:6272). A name-only export
             // merely marks att_exported in GNU (no bind, no warning),
@@ -174,7 +174,7 @@ pub(super) fn apply_export_arg(
                     // removes att_exported (`declare -r x`). Same
                     // existence-gated process-env removal as the normal
                     // tail below (#916/#917).
-                    crate::executor::local_helpers::unset_process_env(name);
+                    crate::executor::local_helpers::unset_session_env(name);
                     unmark_exported(env_vars, name);
                     diag.err_readonly(&readonly_error_prefix(env_vars), name);
                     return Ok(EXECUTION_FAILURE);
@@ -203,7 +203,7 @@ pub(super) fn apply_export_arg(
             // Existence-gated process-env removal (#916/#917): the name
             // gate only applies to writes; an inherited copy must be
             // dropped so table-miss fallbacks do not resurrect it.
-            crate::executor::local_helpers::unset_process_env(name);
+            crate::executor::local_helpers::unset_session_env(name);
             unmark_exported(env_vars, name);
         }
     }
@@ -322,7 +322,7 @@ pub(super) fn apply_readonly_arg(
     // make_env_array_from_var_list, rubash#534): a readonly array keeps the
     // attribute but its storage value never enters the child env. Mirrored
     // through the same gate as every other write (#916).
-    sync_shell_assignment_process_env(env_vars, name, &value);
+    sync_shell_assignment_session_env(env_vars, name, &value);
     // rubash#1692: a readonly VALUE bind is bind_variable — sv_locale
     // fires (variables.c:6272); name-only marks att_readonly only
     // (same has_assign gate as the sv_path flush below).

@@ -26,6 +26,8 @@ mod issue3605_errexit_suppression_transport;
 mod issue3605_eval_eof_close_char_line;
 #[path = "issues_3600_3899/issue3605_globignore_strmatch_multibyte.rs"]
 mod issue3605_globignore_strmatch_multibyte;
+#[path = "issues_3600_3899/issue3605_globignore_strmatch_regressions.rs"]
+mod issue3605_globignore_strmatch_regressions;
 #[path = "issues_3600_3899/issue3605_grouped_def_end_line.rs"]
 mod issue3605_grouped_def_end_line;
 #[path = "issues_3600_3899/issue3605_grouped_trailing_continuation.rs"]

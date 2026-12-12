@@ -5,6 +5,23 @@ use crate::executor::command_substitution_values::{
 };
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
+/// The name of a whole word that is exactly one unbraced `$name`
+/// (after the same quote/storage-prefix normalization
+/// `unbraced_nameref_at_values_for_target` applies), or None for every other
+/// shape. Pure text: no store consultation.
+fn whole_word_unbraced_parameter_name(word: &str) -> Option<&str> {
+    let core = word
+        .strip_prefix('"')
+        .and_then(|word| word.strip_suffix('"'))
+        .unwrap_or(word);
+    let core = core.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(core);
+    let name = core.strip_prefix('$')?;
+    if name.starts_with('{') || !is_shell_name(name) {
+        return None;
+    }
+    Some(name)
+}
+
 fn materialize_expanded_command_word(word: &str) -> String {
     // rubash#237 perf: when no carrier-family byte is present, every marker
     // replace below (CTLESC, carriers, protected/data backslash, ANSI-C
@@ -61,7 +78,7 @@ fn materialize_expanded_command_word(word: &str) -> String {
 /// cleanup, `_`-less underscore semantics variants) is excluded here and
 /// still handled by falling through to that path. A false negative only
 /// costs speed, never semantics (rubash#117 whitelist rule; rubash#156).
-fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
+pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
@@ -88,6 +105,37 @@ fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
             .iter()
             .chain(cmd.assignments.iter().map(|(_, value)| value))
             .all(|text| !text.contains('$') && !text.contains('`'))
+        && !cmd.background
+        && cmd.pipe.is_none()
+        && cmd.pipeline_command.is_none()
+        && cmd.and_or.is_none()
+        && cmd.and_or_list.is_none()
+        && !cmd.inverted
+        && cmd.inverted_command.is_none()
+        && cmd.time_command.is_none()
+        && cmd.background_command.is_none()
+        && cmd.subshell_command.is_none()
+        && !cmd.subshell
+}
+
+pub(in crate::executor) fn bare_colon_command_is_fast(cmd: &CommandNode) -> bool {
+    cmd.words.len() == 1
+        && cmd.words[0] == ":"
+        && cmd.assignments.is_empty()
+        && cmd.compound_assignments.is_empty()
+        && cmd.array_element_assignments.is_empty()
+        && cmd.redirects.is_empty()
+        && cmd.redirect_in.is_none()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirect_err.is_none()
+        && cmd.redirect_err_append.is_none()
+        && cmd.heredoc.is_none()
+        && cmd.heredoc_body.is_none()
+        && cmd.heredoc_redirects.is_empty()
+        && cmd.here_string.is_none()
+        && cmd.here_string_carrier.is_none()
+        && cmd.process_substitutions.is_empty()
         && !cmd.background
         && cmd.pipe.is_none()
         && cmd.pipeline_command.is_none()
@@ -223,6 +271,22 @@ impl Executor {
         // assignments, background, pipes, subshells, process or command
         // substitutions) falls through to the generic path unchanged, so a
         // false negative only costs speed.
+        // Bare `:` twin of the arithmetic fast entry below: with exactly
+        // one literal word and no redirects/assignments/wrappers, GNU's
+        // simple-command machinery expands nothing, runs colon_builtin
+        // (builtins/colon.def), binds the last argument and clears
+        // this_command_name. The whitelist keeps every shape that could
+        // observe the skipped funnel (xtrace, a function or disabled
+        // builtin shadow, redirections, tempenv, pipes/background) on the
+        // full path; admission failure only costs speed (rubash#117).
+        if bare_colon_command_is_fast(cmd)
+            && self.shell_state.aliases.is_empty()
+            && !self.shell_state.env_vars.shell_option_enabled("xtrace")
+            && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
+            && !self.shell_state.functions.contains_key(":")
+        {
+            return Some(self.execute_bare_colon_command(cmd));
+        }
         if cmd.arithmetic_command.is_some() && arithmetic_command_is_bare(cmd) {
             return Some(self.execute_bare_arithmetic_command(cmd));
         }
@@ -268,6 +332,20 @@ impl Executor {
             return Some(self.define_function(cmd, function_command));
         }
         None
+    }
+
+    fn execute_bare_colon_command(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
+        self.note_simple_command_dispatch(":");
+        self.note_builtin_dispatch(Self::builtin_dispatch_class(":"));
+        // Same #815 seam requirement as the test fast entry: this bypasses
+        // execute_prepared_command's tentative command frame, so arm it here
+        // or a profiled bare `:` leaves no `builtin::` node.
+        let _profiler_command = super::profiler::enter_prepared_command(":");
+        self.special_builtin_failed.set(false);
+        self.exit_code = crate::builtins::colon::colon();
+        self.update_underscore_parameter(cmd);
+        *self.shell_state.this_command_name.borrow_mut() = None;
+        Ok(())
     }
 
     /// Fast entry for a bare `(( ... ))` command (GNU execute_cmd.c:1125
@@ -1022,6 +1100,44 @@ impl Executor {
                 status = 1;
             }
         }
+        // A null command with no stdin body, no redirections and no
+        // process substitutions has nothing left for the do_redirections
+        // machinery below to do: its observable work was exactly the
+        // assignment loop above plus this completion status. Skip the
+        // ordered-redirect walk and both no-op apply passes. The errexit
+        // tail is the same conversion the bottom of this function runs.
+        let null_command_is_bare = cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.heredoc_redirects.is_empty()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.process_substitutions.is_empty()
+            && self.assignment_input_process_substitution_files.is_empty()
+            && self.assignment_output_process_substitutions.is_empty();
+        if null_command_is_bare {
+            self.exit_code = status;
+            if self.errexit_enabled() && self.errexit_is_active() && self.exit_code != 0 {
+                if self.timed_dispatch_depth.get() == 0 {
+                    self.maybe_run_error_trap(cmd)?;
+                }
+                self.errexit_status_converted.set(true);
+                if self.timed_dispatch_depth.get() == 0 {
+                    self.debugger_note_exception_site(
+                        crate::debugger::ExceptionKind::Errexit,
+                        self.exit_code,
+                        None,
+                    )?;
+                }
+                return Err(self.errexit_exit(self.exit_code));
+            }
+            return Ok(());
+        }
         // rubash#2761: a wordless command carrying a here-document /
         // here-string never reached the stdin pre-expansion funnel
         // (preexpand_command_stdin, the GNU do_redirections point the
@@ -1584,7 +1700,7 @@ impl Executor {
     ///   no metacharacters).
     /// The resolution chain mirrors the walker's unquoted `$name` arm
     /// (`dynamic_parameter_value` -> `shell_variable_value` ->
-    /// `exact_case_env_var`), minus the identity `shell_safe_value` clone
+    /// `session_env_var_exact`), minus the identity `shell_safe_value` clone
     /// (provably a no-op on the admitted `[0-9-]` bytes — see below).
     /// Construction mirrors `try_expand_literal_words_command`
     /// field-for-field. A false negative only costs speed, never semantics.
@@ -1670,7 +1786,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))?;
+            .or_else(|| self.session_env_var_exact(name))?;
         // No `shell_safe_value` call: it is currently the identity clone
         // (`parse_helpers.rs` — Windows path conversion happens at
         // filesystem/process boundaries, never here), and the canonical
@@ -2073,6 +2189,7 @@ impl Executor {
                 })
             })
             .collect::<Vec<_>>();
+        self.pipeline_stage_word_memo.replace(None);
         drop(_declare_assoc_guard);
         // GNU subst.c:9955-9956 + 4288-4296: a bad array subscript in a
         // length expansion (${#arr[bad]}) returns &expand_wdesc_error, which
@@ -2205,7 +2322,7 @@ impl Executor {
     /// the call site. Mirrors the walker's `$name` arm
     /// (embedded_mutations.rs `Some(first) if is_shell_name_start(first)`):
     /// the same dynamic_parameter_value -> shell_variable_value ->
-    /// exact_case_env_var fetch chain, the same shell_safe_value, the same
+    /// session_env_var_exact fetch chain, the same shell_safe_value, the same
     /// walker-tail marker restores, and the same strip_ifs_protection_markers
     /// the general tail applies to a non-split word. An unresolved name
     /// pushes nothing in the walker arm, so the word is the empty string.
@@ -2261,7 +2378,7 @@ impl Executor {
         let value = self
             .dynamic_parameter_value(name)
             .or_else(|| self.shell_variable_value(name))
-            .or_else(|| crate::executor::env_helpers::exact_case_env_var(name));
+            .or_else(|| self.session_env_var_exact(name));
         let Some(value) = value else {
             return Some(vec![String::new()]);
         };
@@ -2456,6 +2573,20 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
+        let memo_key = (
+            index,
+            word.to_string(),
+            raw.map(std::string::ToString::to_string),
+        );
+        if let Some(cached) = self
+            .pipeline_stage_word_memo
+            .borrow()
+            .as_ref()
+            .and_then(|map| map.get(&memo_key).cloned())
+        {
+            return cached;
+        }
+        let saved_memo = self.pipeline_stage_word_memo.take();
         let saved_frame = self
             .comsub_site_frame
             .replace(Some(crate::executor::ComsubSiteFrame {
@@ -2465,6 +2596,10 @@ impl Executor {
             }));
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
+        if let Some(mut map) = saved_memo {
+            map.insert(memo_key, expanded.clone());
+            self.pipeline_stage_word_memo.replace(Some(map));
+        }
         expanded
     }
 
@@ -2779,10 +2914,29 @@ impl Executor {
         // operand joins instead (PF_ASSIGNRHS). Checked BEFORE the
         // simple-substitution fragment fast path, which would otherwise
         // splice the joined cell into one word.
-        if !assignment_builtin_receives_assignment_word(cmd, index, word) {
-            if let Some(values) = self.unbraced_nameref_at_word_values(word) {
-                return values;
-            }
+        // rubash#4324 C1: a whole word that is exactly one unbraced
+        // `$name` resolves its nameref chain ONCE here; both
+        // unbraced-nameref admission points below derive their verdict
+        // from this resolution, and the positional-at segmenter gate
+        // reuses it too. Every arm between the two admission points
+        // either returns or declines without committing state
+        // (declined probes truncate their arithmetic events,
+        // rubash#3296), so a second resolution could only repeat the
+        // verdict. (The declaration-builtin gate keeps the word-list
+        // claim off assignment operands; the resolution itself is a
+        // pure read either way.)
+        let word_nameref_target = whole_word_unbraced_parameter_name(word)
+            .and_then(|name| self.nameref_target_name(name));
+        let unbraced_nameref_at_values =
+            if assignment_builtin_receives_assignment_word(cmd, index, word) {
+                None
+            } else {
+                word_nameref_target
+                    .as_deref()
+                    .and_then(|target| self.unbraced_nameref_at_values_for_target(target))
+            };
+        if let Some(values) = &unbraced_nameref_at_values {
+            return values.clone();
         }
         if let Some(raw) = raw {
             // Whitelist admission (rubash#117 discipline): the fragment
@@ -2963,11 +3117,30 @@ impl Executor {
             // quoted_dollar_at (the `*' arm requires quoted == 0), and a
             // declaration-builtin assignment operand joins instead
             // (PF_ASSIGNRHS, the declare_assignment_word gate above).
-            if let Some(values) = self.unbraced_nameref_at_word_values(word) {
-                return values;
+            if let Some(values) = &unbraced_nameref_at_values {
+                return values.clone();
             }
         }
         if let Some(values) = if declare_assignment_word {
+            None
+        } else if whole_word_unbraced_parameter_name(word).is_some()
+            && !word_nameref_target.as_deref().is_some_and(|target| {
+                target
+                    .strip_suffix("[@]")
+                    .or_else(|| target.strip_suffix("[*]"))
+                    .is_some_and(is_shell_name)
+            })
+        {
+            // rubash#4324 C1: for a whole word that is exactly one
+            // unbraced `$name`, the positional-at segmenter's only
+            // possible claim is its nameref-array arm, keyed on the
+            // chained resolution already computed above — an `[@]`
+            // target claimed there and returned, and a `[*]` target
+            // (the one shape left to the segmenter) is excluded here.
+            // Its remaining arms all require quotes, braces, or a
+            // literal `@`/`*` token, and its cooked-word fallback
+            // claims braced bodies only, so for this word shape the
+            // call provably returns None.
             None
         } else {
             self.quoted_positional_at_word_values_with_raw(word, raw, cmd.word_kinds.get(index))
@@ -4235,10 +4408,23 @@ impl Executor {
         // word are literal for quote-state purposes. Preserve that context
         // when expanding an alternate fragment instead of reparsing it as an
         // independent command (which incorrectly suppresses $name in '...').
+        // A fragment carrying a `$@`/`$*`-class list is exempt: its fields
+        // are positional boundaries, not scalar text, so it must go through
+        // the reparse path in every mode — the scalar shortcut joins the
+        // list into one field (and leaks the whitespace-protection glue),
+        // while GNU keeps one field per element for `${param+"$@"}` under
+        // `set -o posix` exactly as in default mode (rubash#4441). The list
+        // test is hierarchy-aware (`quoted_alternate_body_has_list`): a
+        // `$@` nested inside a command substitution in the fragment
+        // belongs to that sub-expansion, not to the fragment itself, so
+        // `"${u-"$(printf '%s' "$@")"}"` stays on the shortcut and yields
+        // the single field `AB` (GNU 5.3.20, both modes).
         if self.posix_mode_enabled()
             && fragment.starts_with('\"')
             && fragment.ends_with('\"')
             && fragment.len() >= 2
+            && !quoted_alternate_body_has_list(&fragment[1..fragment.len() - 1])
+            && !alternate_contains_braced_at_list_reference(fragment)
         {
             let inner = &fragment[1..fragment.len() - 1];
             return vec![self.expand_embedded_parameters_mut_with_context(
@@ -5985,9 +6171,226 @@ pub(in crate::executor) fn raw_word_suppresses_pathname_expansion(
     // suppression for words whose glob characters were all quoted away.
     raw_word_is_quoted(raw)
         && !raw.is_some_and(|raw| raw_has_unquoted_extglob_operator(raw))
+        && !raw
+            .is_some_and(|raw| raw_has_unquoted_expansion(raw) && !raw_has_quoted_glob_chars(raw))
         && metadata
             .map(|metadata| metadata.pathname_patterns.is_empty())
             .unwrap_or(true)
+}
+
+/// Whether `raw` contains an expansion unit — `$name`, `${...}`, `$(...)`,
+/// `$((...))`, or a backtick substitution — OUTSIDE every quoted span.
+/// Bytes produced by such a unit are glob-active in GNU: subst.c
+/// expand_word_internal CTLESC-protects only characters that were quoted,
+/// so an unquoted expansion's result merges into the word unprotected and
+/// its metacharacters pathname-expand even when another segment of the
+/// word is quoted. A word carrying one must therefore not take the
+/// whole-word suppression above (rubash#4444: modernish's countfiles does
+/// `set -- "${_Msh_cF_dir}"/${_Msh_cF_pat}` — quoted dir, pattern from a
+/// variable — and the literal pattern came back unexpanded, so the count
+/// stayed 0 and builtin.t 029 reported 'wrong number' against the correct
+/// `command set --` result). Expansions inside `"..."` are quoted and do
+/// not count; `$'...'` is a literal span, not an expansion; `\$` is a
+/// literal dollar.
+fn raw_has_unquoted_expansion(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            // Outside single quotes a backslash escapes the next byte, so
+            // `\$` is a literal dollar, never an expansion introducer.
+            // (Inside double quotes the same skip covers the CBSDQUOTE
+            // set; before any other byte the backslash is literal, and
+            // skipping its follower cannot hide a `$` or backtick.)
+            index += 2;
+            continue;
+        }
+        if in_double {
+            // Quoted expansions do not count, but their bodies must be
+            // skipped whole so a quote byte inside one cannot desync the
+            // span tracking.
+            match ch {
+                '"' => in_double = false,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    index = skip_raw_braced_parameter(&chars, index + 2);
+                    continue;
+                }
+                '$' if chars.get(index + 1) == Some(&'(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                '`' => {
+                    index = skip_raw_backtick(&chars, index + 1);
+                    continue;
+                }
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '`' => return true,
+            '$' => match chars.get(index + 1) {
+                Some('\'') => {
+                    index = skip_raw_ansi_c_span(&chars, index + 2);
+                    continue;
+                }
+                Some('"') => {
+                    // $"..." locale string: a quoted span.
+                    in_double = true;
+                    index += 2;
+                    continue;
+                }
+                Some(&next) if is_unquoted_expansion_start(next) => return true,
+                _ => {}
+            },
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Whether any quoted span of `raw` carries a glob metacharacter
+/// (`*`, `?`, `[`) in its raw text. Spans counted: single-quoted,
+/// double-quoted and ANSI-C spans, plus quoted spans nested inside a
+/// `${...}` body — quotes there are expansion-word syntax, so
+/// `${x:-'*.mm'}` produces a literal `*.mm` in GNU. Spans inside
+/// `$(...)` and backticks are the inner command's own syntax and are
+/// skipped whole (their results are unquoted data), as are `$(...)`
+/// bodies inside double quotes.
+///
+/// This bounds the carve-out in raw_word_suppresses_pathname_
+/// expansion: expansion results are glob-active, but characters that
+/// were quoted are protected in GNU by CTLESC, and rubash's
+/// expansion does not CTLESC-protect every quoted producer (single-
+/// quoted segments adjacent to an expansion, quoted defaults inside
+/// `${...}`) — the glob stage would treat their metacharacters as
+/// live. When a quoted span carries a metacharacter the whole-word
+/// suppression therefore stays, exactly as on master; the residual
+/// divergence (an unquoted expansion pattern in the SAME word as a
+/// quoted metacharacter stays literal too) is pre-existing and
+/// narrower than the mispredicted glob. Words whose quoted spans
+/// carry no metacharacters — the modernish shape, quoted directory
+/// plus expansion pattern — are unaffected.
+fn raw_has_quoted_glob_chars(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else if matches!(ch, '*' | '?' | '[') {
+                return true;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            index += 2;
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => in_double = false,
+                '*' | '?' | '[' => return true,
+                '$' if chars.get(index + 1) == Some(&'{') => {
+                    // A ${...} inside double quotes is still quoted
+                    // text: scan the body bytes for metacharacters
+                    // without letting quote bytes inside it desync
+                    // the span.
+                    let end = skip_raw_braced_parameter(&chars, index + 2).min(chars.len());
+                    if chars[index + 2..end]
+                        .iter()
+                        .any(|c| matches!(c, '*' | '?' | '['))
+                    {
+                        return true;
+                    }
+                    index = end;
+                    continue;
+                }
+                '$' if chars.get(index + 1) == Some(&'(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                '`' => {
+                    index = skip_raw_backtick(&chars, index + 1);
+                    continue;
+                }
+                _ => {}
+            }
+            index += 1;
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '`' => {
+                index = skip_raw_backtick(&chars, index + 1);
+                continue;
+            }
+            '$' => match chars.get(index + 1) {
+                Some('\'') => {
+                    let end = skip_raw_ansi_c_span(&chars, index + 2);
+                    if chars[index + 2..end]
+                        .iter()
+                        .any(|c| matches!(c, '*' | '?' | '['))
+                    {
+                        return true;
+                    }
+                    index = end;
+                    continue;
+                }
+                Some('"') => {
+                    in_double = true;
+                    index += 2;
+                    continue;
+                }
+                // Step INTO a ${...} body rather than skipping it:
+                // quoted spans inside are expansion-word syntax and
+                // their metacharacters count (see the doc above).
+                // A $(...) body is an inner command: skip it whole.
+                Some('{') => {
+                    index += 2;
+                    continue;
+                }
+                Some('(') => {
+                    index = skip_raw_command_substitution(&chars, index + 2);
+                    continue;
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Bytes that can follow an unquoted `$` to open an expansion: a name
+/// start, a digit or special parameter, or a `${`/`$(`/`$((` introducer.
+/// Anything else (notably end-of-word and whitespace) leaves `$` literal.
+fn is_unquoted_expansion_start(ch: char) -> bool {
+    matches!(
+        ch,
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '_' | '{' | '(' | '@' | '*' | '#' | '?' | '-' | '$'
+            | '!'
+    )
 }
 
 /// Whether the raw word text contains an extglob operator group introducer
@@ -6464,7 +6867,7 @@ fn quoted_pure_reference_expands_empty(content: &str, executor: &Executor) -> bo
     executor
         .dynamic_parameter_value(name)
         .or_else(|| executor.shell_variable_value(name))
-        .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+        .or_else(|| executor.session_env_var_exact(name))
         .is_none_or(|value| value.is_empty())
 }
 
@@ -7815,9 +8218,18 @@ fn skip_raw_command_substitution(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index = skip_raw_ansi_c_span(chars, index + 2);
                 continue;
@@ -7845,9 +8257,24 @@ fn skip_raw_braced_parameter(chars: &[char], mut index: usize) -> usize {
     let mut depth = 1usize;
     while index < chars.len() {
         match chars[index] {
-            '\'' => index = skip_raw_quote(chars, index + 1, '\''),
-            '"' => index = skip_raw_quote(chars, index + 1, '"'),
-            '`' => index = skip_raw_backtick(&chars, index + 1),
+            // The skip_* helpers return one past the closing quote;
+            // that position is the next UNEXAMINED character (often
+            // the closing `}` itself), so these arms must not fall
+            // through to the trailing `index += 1` — doing so jumped
+            // over the brace, desynced the span, and let the returned
+            // endpoint overshoot the word end (rubash#4452).
+            '\'' => {
+                index = skip_raw_quote(chars, index + 1, '\'');
+                continue;
+            }
+            '"' => {
+                index = skip_raw_quote(chars, index + 1, '"');
+                continue;
+            }
+            '`' => {
+                index = skip_raw_backtick(&chars, index + 1);
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'{') => {
                 depth += 1;
                 index += 2;
@@ -7990,6 +8417,21 @@ fn segment_alternate_raw(raw: &str, squotes_literal: bool) -> Vec<AlternatePiece
                     index += 2;
                     continue;
                 }
+                // Inside a double-quoted span, `$(...)`, `${...}` and
+                // backtick bodies are opaque exactly as in the Unquoted
+                // scan below: a quote byte inside one does not close this
+                // span. Without the skip, the inner `\"` of
+                // `"$(printf '%s' "$@")"` closes the span early and the
+                // `$@` falls into an Unquoted piece, where it is
+                // list-expanded in the open (GNU: one field `AB`).
+                if quote == '"'
+                    && (chars[index] == '`'
+                        || (chars[index] == '$'
+                            && matches!(chars.get(index + 1), Some('(') | Some('{'))))
+                {
+                    index = balanced_alternate_span_end(&chars, index);
+                    continue;
+                }
                 if chars[index] == quote {
                     index += 1;
                     break;
@@ -8092,6 +8534,50 @@ fn unquoted_alternate_text_has_list(text: &str, squotes_literal: bool) -> bool {
                     return true;
                 } else if chars.get(index + 1) == Some(&'{') {
                     index = skip_raw_braced_parameter(&chars, index + 2);
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    false
+}
+
+/// Whether the body of a `"`-wrapped alternate fragment (the text
+/// between the outer quotes) carries a `$@`/`$*`-class list reference at
+/// its own top level. The body is double-quoted context: `'` is an
+/// ordinary character and a nested `"` span's content scans with this
+/// same rule, but `$(...)` and backtick bodies are opaque — a list token
+/// inside a command substitution belongs to that sub-expansion and
+/// expands correctly through the posix scalar shortcut. A `${...}` span
+/// is checked for the list forms at its opener (`${@...}`,
+/// `${name[@]}`) and its inner text is then scanned with the same rule,
+/// so an alternate nested inside it still counts (`"${w-$@}"` is a list
+/// alternate). Mirrors the span machinery of
+/// `unquoted_alternate_text_has_list`.
+fn quoted_alternate_body_has_list(body: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '\\' => index += 2,
+            '`' => index = skip_raw_backtick(&chars, index + 1),
+            '$' if chars.get(index + 1) == Some(&'(') => {
+                index = skip_raw_command_substitution(&chars, index + 2);
+            }
+            '$' => {
+                if unquoted_list_token_end(&chars, index).is_some() {
+                    return true;
+                } else if chars.get(index + 1) == Some(&'{') {
+                    let end = skip_raw_braced_parameter(&chars, index + 2);
+                    if end > index + 2 {
+                        let inner: String = chars[index + 2..end - 1].iter().collect();
+                        if quoted_alternate_body_has_list(&inner) {
+                            return true;
+                        }
+                    }
+                    index = end;
                 } else {
                     index += 1;
                 }
@@ -8325,585 +8811,5 @@ fn emit_unquoted_alternate_fields(
 }
 
 #[cfg(test)]
-mod command_word_materialization_tests {
-    use super::mark_literal_ifs_chars;
-    use super::materialize_expanded_command_word;
-    use super::segment_alternate_raw;
-    use super::AlternatePiece;
-    use super::{ifs_literal_marks_possible, mark_quoted_ifs_from_raw, raw_has_ifs_quote_bytes};
-
-    #[test]
-    fn materializes_payload_at_single_boundary() {
-        // The payload introducer is the registry-zone sentinel U+E319
-        // (rubash#840): <sentinel><hex><hex>`;` decodes to the byte.
-        assert_eq!(
-            materialize_expanded_command_word(&format!(
-                "prefix{}41;suffix",
-                crate::executor::markers::COMSUB_PAYLOAD_SENTINEL
-            )),
-            "prefixAsuffix"
-        );
-    }
-
-    /// rubash#840 divergence 2: the retired ASCII `__RUBASH_CSB1_<hex>;`
-    /// form is plain typeable text — a typed lookalike is user data and
-    /// passes this boundary verbatim where GNU prints it literally.
-    #[test]
-    fn typed_ascii_lookalike_passes_verbatim() {
-        assert_eq!(
-            materialize_expanded_command_word("prefix__RUBASH_CSB1_41;suffix"),
-            "prefix__RUBASH_CSB1_41;suffix"
-        );
-    }
-
-    #[test]
-    fn leaves_ordinary_command_word_bytes_unchanged() {
-        assert_eq!(
-            materialize_expanded_command_word(&format!(
-                "{}{}{}",
-                "plain",
-                crate::executor::markers::PROTECTED_BACKSLASH_STR,
-                "word"
-            )),
-            "plain\\word"
-        );
-    }
-
-    #[test]
-    fn materializes_pathname_marker_before_payload_decode() {
-        assert_eq!(
-            materialize_expanded_command_word(&format!(
-                "{}{}{}{}",
-                "prefix",
-                crate::executor::markers::PROTECTED_BACKSLASH_STR,
-                crate::executor::markers::COMSUB_PAYLOAD_SENTINEL,
-                "41;suffix"
-            )),
-            "prefix\\Asuffix"
-        );
-    }
-
-    /// rubash#416/#417: the DATA_DOLLAR carrier (U+001F) in a COOKED word is
-    /// the transport of a quoted `$`; the brace-group detector must skip the
-    /// body it opens exactly like a literal `${...}` (GNU braces.c:679-680
-    /// brace_gobbler "treat ${...} like an escaped brace"). A false positive
-    /// made expand_braces_with_optional_raw run remove_shell_quotes over
-    /// cooked DATA and eat backslashes: the cooked form of the single-quoted
-    /// word `a\nb${VAR}c` lost its backslash and reached sed as `anb...`.
-    #[test]
-    fn word_contains_brace_group_skips_data_dollar_carrier_bodies() {
-        use super::word_contains_brace_group;
-        use crate::executor::markers::DATA_DOLLAR;
-        // Cooked single-quoted `a\nb${VAR}c`: the carrier-opened body is
-        // parameter text, so the word carries NO brace group.
-        let cooked = format!("a\\nb{DATA_DOLLAR}{{VAR}}c");
-        assert!(!word_contains_brace_group(&cooked));
-        // ...and the real brace group in the same word is still detected.
-        assert!(word_contains_brace_group(&format!("{cooked}{{a,b}}")));
-        // Literal `${` keeps its skip; a plain `{a,b}` is a real group.
-        assert!(!word_contains_brace_group("${VAR}"));
-        assert!(word_contains_brace_group("{a,b}"));
-    }
-
-    /// rubash#607 literal fast-path contract: for every admitted shape the
-    /// fast output must equal the real pipeline output field-for-field
-    /// (compared via Debug rendering — deliberately sensitive), and every
-    /// excluded shape must fall through. This is the anti-rot pin: any
-    /// future pipeline special-casing, new struct field with expansion
-    /// semantics, or admission bug fails here instead of shipping a silent
-    /// divergence. (Behavioral equivalence across the whole suite is also
-    /// covered by the serial failure-set gate.)
-    #[test]
-    fn literal_fast_path_matches_pipeline() {
-        use super::Executor;
-        let mut executor = Executor::new();
-        // Admitted: plain builtins, externals, paths, punctuation words.
-        for word in [
-            ":",
-            "true",
-            "false",
-            "pwd",
-            "ls",
-            "x",
-            "a-b_c.d,e:f@g%h+i/j",
-            "-",
-            "--",
-            "declare",
-            "unset",
-            "export",
-        ] {
-            let node = single_word_node(word).expect("one command");
-            let fast = Executor::try_expand_literal_command(&node)
-                .unwrap_or_else(|| panic!("{word:?} should admit"));
-            let slow = executor
-                .expand_command_words(&node)
-                .unwrap_or_else(|_| panic!("{word:?} pipeline failed"));
-            assert_eq!(
-                format!("{fast:?}"),
-                format!("{slow:?}"),
-                "fast/slow divergence on {word:?}"
-            );
-        }
-        // Excluded: expansion-error shapes, dispatch verbs, non-literals.
-        for word in ["[", "[[", "command", "eval", "*", "$x", "a b"] {
-            let node = single_word_node(word).expect("one command");
-            assert!(
-                Executor::try_expand_literal_command(&node).is_none(),
-                "{word:?} should fall through"
-            );
-        }
-        assert!(single_word_node("").is_none());
-        // Structured nodes never admit, however literal the word looks.
-        for src in [": >out", "x=1", "echo hi", "a[0]=v"] {
-            let tokens = crate::lexer::tokenize(src);
-            let ast = crate::parser::parse(&tokens);
-            let node = &ast.commands[0];
-            assert!(
-                Executor::try_expand_literal_command(node).is_none(),
-                "{src:?} should fall through"
-            );
-        }
-    }
-
-    /// Literal-word fast-path admission contract (fix/literal-word-expand):
-    /// every admitted shape must expand to itself through both entries
-    /// (expand_word_mut in both quote contexts, and the full
-    /// expand_command_words pipeline on `[ 1 -eq 2 ]`-shaped commands),
-    /// and every excluded shape must fall through. Anti-rot pin:
-    /// widening the whitelist without updating this test ships a silent
-    /// divergence (behavioral equivalence across the suite is also covered
-    /// by the serial failure-set gate).
-    #[test]
-    fn literal_word_fast_path_admission() {
-        use crate::executor::assignment_helpers::is_expand_fast_literal_word;
-        // Admitted: the single-byte test operators plus the pre-existing
-        // alnum/punctuation class.
-        for word in [
-            "[",
-            "]",
-            "=",
-            "1",
-            "2",
-            "-eq",
-            "-n",
-            "--",
-            "true",
-            ":",
-            "a-b_c.d,e:f@g%h+i/j",
-        ] {
-            assert!(is_expand_fast_literal_word(word), "{word:?} should admit");
-        }
-        // Excluded: empty, and any byte with expansion meaning. Longer
-        // words carrying `[`/`]`/`=` keep the slow path (glob, subscript,
-        // and assignment arms own those shapes).
-        for word in [
-            "", "$x", "$@", "${x}", "`x`", "$(x)", "$((1+1))", "'a'", "\"a\"", "a\\b", "a b",
-            "a=b", "[a]", "a]", "~", "~/x", "*", "?", "{a,b}", "a(b)", "a<b", "a|b", "a;b", "a&b",
-            "a#b", "a!b", "\u{00e9}",
-        ] {
-            assert!(
-                !is_expand_fast_literal_word(word),
-                "{word:?} should fall through"
-            );
-        }
-    }
-
-    #[test]
-    fn literal_word_fast_path_expands_to_itself() {
-        use super::Executor;
-        use crate::executor::substitution_metadata::SubstitutionQuoteContext;
-        let mut executor = Executor::new();
-        for word in ["[", "]", "=", "1", "-eq", "2", "-n", "--", "true"] {
-            assert_eq!(executor.expand_word_mut(word), word);
-            assert_eq!(
-                executor.expand_word_mut_with_context(word, SubstitutionQuoteContext::Unquoted),
-                word,
-                "{word:?} unquoted"
-            );
-            assert_eq!(
-                executor.expand_word_mut_with_context(word, SubstitutionQuoteContext::DoubleQuoted),
-                word,
-                "{word:?} double-quoted"
-            );
-        }
-        // The `[ ... ]` hot shape goes through the full per-word pipeline
-        // and comes out byte-identical.
-        for src in ["[ 1 -eq 2 ]", "[ x = y ]", "[ -n foo ]", "[ 1 = 1 ]"] {
-            let tokens = crate::lexer::tokenize(src);
-            let ast = crate::parser::parse(&tokens);
-            let expanded = executor
-                .expand_command_words(&ast.commands[0])
-                .expect("pipeline failed");
-            let expected: Vec<String> = src.split_whitespace().map(str::to_string).collect();
-            assert_eq!(expanded.words, expected, "pipeline changed {src:?}");
-        }
-    }
-
-    /// The `[ 1 -eq 2 ]` hot shape must actually REACH the per-word fast
-    /// path: admission needs raw == word, no quotes, and no process
-    /// substitutions alongside the predicate. A future lexer/parser change
-    /// that decorates these tokens would silently reroute them to the slow
-    /// path with no behavioral test failing — pin the routing here.
-    #[test]
-    fn test_hot_shape_takes_literal_fast_path() {
-        use crate::executor::assignment_helpers::is_expand_fast_literal_word;
-        let src = "[ 1 -eq 2 ]";
-        let tokens = crate::lexer::tokenize(src);
-        let ast = crate::parser::parse(&tokens);
-        let cmd = &ast.commands[0];
-        assert_eq!(cmd.words, vec!["[", "1", "-eq", "2", "]"]);
-        assert!(cmd.process_substitutions.is_empty());
-        for (index, word) in cmd.words.iter().enumerate() {
-            let raw = cmd
-                .word_metadata
-                .get(index)
-                .map(|metadata| metadata.raw.as_str());
-            assert_eq!(raw, Some(word.as_str()), "word {word:?} raw changed");
-            assert!(
-                is_expand_fast_literal_word(word),
-                "hot-shape word {word:?} no longer admitted"
-            );
-        }
-    }
-
-    /// `[ $VAR -op N ]` variable-operand fast path: admission (shape,
-    /// operator, raw == word, scalar canonical binding) and construction
-    /// identical to the slow pipeline. Every doubt shape declines —
-    /// quoting, braces, positionals, unset/non-canonical/splittable
-    /// values, arrays, namerefs, string operators, wrong arity — so GNU
-    /// diagnostics (`integer expected`, `too many arguments`, `unary
-    /// operator expected`) keep coming from the real pipeline.
-    #[test]
-    fn test_var_int_fast_path_admits_and_constructs() {
-        use super::Executor;
-        let mut executor = Executor::new();
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_I".into(), "5".into());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_N".into(), "-3".into());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_PLUS".into(), "+12".into());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_PAD".into(), "007".into());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_SP".into(), "1 2".into());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_EMPTY".into(), String::new());
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_A".into(), "5".into());
-        crate::executor::mark_env_name(
-            &mut executor.shell_state.env_vars,
-            crate::executor::types::ARRAY_VARS,
-            "TVI_A",
-        );
-        executor
-            .shell_state
-            .env_vars
-            .insert("TVI_REF".into(), "TVI_I".into());
-        crate::executor::mark_env_name(
-            &mut executor.shell_state.env_vars,
-            crate::executor::types::NAMEREF_VARS,
-            "TVI_REF",
-        );
-        // (source, expected expanded words)
-        for (src, expected) in [
-            ("[ $TVI_I -lt 15000 ]", vec!["[", "5", "-lt", "15000", "]"]),
-            ("[ 1 -lt $TVI_I ]", vec!["[", "1", "-lt", "5", "]"]),
-            ("[ $TVI_I -eq $TVI_N ]", vec!["[", "5", "-eq", "-3", "]"]),
-            ("test $TVI_I -ge 5", vec!["test", "5", "-ge", "5"]),
-            ("[ $TVI_I -ne 6 ]", vec!["[", "5", "-ne", "6", "]"]),
-            ("[ $TVI_I -le 5 ]", vec!["[", "5", "-le", "5", "]"]),
-            ("[ $TVI_I -gt 4 ]", vec!["[", "5", "-gt", "4", "]"]),
-        ] {
-            let tokens = crate::lexer::tokenize(src);
-            let ast = crate::parser::parse(&tokens);
-            assert_eq!(ast.commands.len(), 1, "{src:?} parses to one command");
-            let cmd = &ast.commands[0];
-            let Some(expanded) = executor.try_expand_test_var_int_command(cmd) else {
-                panic!("{src:?} declined (words={:?})", cmd.words);
-            };
-            let expected: Vec<String> = expected.into_iter().map(str::to_string).collect();
-            assert_eq!(expanded.words, expected, "{src:?} words changed");
-            // The live pipeline must agree field-for-field — a future
-            // CommandNode field with expansion semantics fails here
-            // instead of shipping a divergence.
-            let piped = executor.expand_command_words(cmd).expect("pipeline failed");
-            assert_eq!(
-                format!("{expanded:?}"),
-                format!("{piped:?}"),
-                "{src:?} fast != pipeline node"
-            );
-        }
-        // Declined shapes keep the slow path (admission unchanged).
-        for src in [
-            "[ \"$TVI_I\" -lt 15000 ]",
-            "[ ${TVI_I} -lt 15000 ]",
-            "[ $1 -lt 15000 ]",
-            "[ $@ -lt 15000 ]",
-            "[ $TVI_UNSET -lt 15000 ]",
-            "[ $TVI_PLUS -lt 15000 ]",
-            "[ $TVI_PAD -lt 15000 ]",
-            "[ $TVI_SP -lt 15000 ]",
-            "[ $TVI_EMPTY -lt 15000 ]",
-            "[ $TVI_A -lt 15000 ]",
-            "[ $TVI_REF -lt 15000 ]",
-            "[ $TVI_I = 5 ]",
-            "[ $TVI_I -lt ]",
-            "[ $TVI_I -lt 1 2 ]",
-            "[[ $TVI_I -lt 15000 ]]",
-            "[ $TVI_I -lt 15000",
-        ] {
-            let tokens = crate::lexer::tokenize(src);
-            let ast = crate::parser::parse(&tokens);
-            if ast.commands.len() != 1 {
-                continue;
-            }
-            let cmd = &ast.commands[0];
-            assert!(
-                executor.try_expand_test_var_int_command(cmd).is_none(),
-                "{src:?} admitted (words={:?})",
-                cmd.words
-            );
-        }
-    }
-
-    /// Proof pin for the ARRAYREF-marks argument in
-    /// `try_expand_literal_words_command`: no word the shared whitelist
-    /// admits can ever satisfy `split_assignment_word` (leading-word skip)
-    /// or `valid_array_reference` (operand marks). Exhaustive over every
-    /// 1- and 2-byte string drawn from the whitelist's own byte set plus
-    /// the bracket/equals bytes, so a future whitelist widening that
-    /// admits a reference-shaped word fails here instead of silently
-    /// breaking the fast path's no-marks premise.
-    #[test]
-    fn literal_words_carry_no_arrayref_marks() {
-        use crate::executor::assignment_helpers::is_expand_fast_literal_word;
-        use crate::executor::assignment_helpers::split_assignment_word;
-        let mut bytes: Vec<u8> = Vec::new();
-        bytes.extend(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
-        bytes.extend(b"_.,:@%+-/[]=");
-        let check = |word: &str| {
-            if is_expand_fast_literal_word(word) {
-                assert!(
-                    split_assignment_word(word).is_none(),
-                    "{word:?} splits as assignment"
-                );
-                assert!(
-                    !crate::builtins::arrayref::valid_array_reference(word, false, false, false),
-                    "{word:?} is a valid array reference"
-                );
-                assert!(
-                    !crate::builtins::arrayref::valid_array_reference(word, true, false, false),
-                    "{word:?} is a valid array reference (noexpand)"
-                );
-            }
-        };
-        for &b in &bytes {
-            check(std::str::from_utf8(&[b]).unwrap());
-        }
-        for &a in &bytes {
-            for &b in &bytes {
-                check(std::str::from_utf8(&[a, b]).unwrap());
-            }
-        }
-        // Documented singletons and near-miss shapes.
-        for word in [
-            "[", "]", "=", "==", "[a]", "a]", "a=b", "a[", "[", "]]", "a[0]",
-        ] {
-            if is_expand_fast_literal_word(word) {
-                check(word);
-            }
-        }
-    }
-
-    fn single_word_node(word: &str) -> Option<crate::parser::CommandNode> {
-        let tokens = crate::lexer::tokenize(word);
-        let ast = crate::parser::parse(&tokens);
-        if ast.commands.len() != 1 {
-            return None;
-        }
-        ast.commands.into_iter().next()
-    }
-
-    /// Multi-word twin of `test_hot_shape_takes_literal_fast_path`: the
-    /// command-level fast path must admit exactly the all-literal shapes
-    /// and construct the same node the slow pipeline would. Admission is
-    /// pinned per word (raw == word, shared whitelist); construction is
-    /// pinned field-for-field (words clone, metadata only per the shared
-    /// predicate, routing fields carried). Dispatch-verb shapes are
-    /// covered on purpose: a literal `[`, `[[`, `command`, `declare`,
-    /// `export`, `unset`, `eval` widens nothing — the whitelist admits
-    /// only syntax-free words, so the pipeline provably returns them
-    /// unchanged and any future divergence fails here first.
-    #[test]
-    fn multiword_literal_fast_path_admits_and_constructs() {
-        use super::Executor;
-        let mut executor = Executor::new();
-        // (source, expect_admitted)
-        let shapes = [
-            ("[ 1 -eq 2 ]", true),
-            ("[ x = y ]", true),
-            ("[ -n foo ]", true),
-            ("test 1 -eq 2", true),
-            // `[[`/`]]` are not in the shared whitelist (longer bracket
-            // words keep the slow path by design) — `[[ ... ]]` stays slow.
-            ("[[ -n foo ]]", false),
-            ("true 1 2 3", true),
-            ("command true", true),
-            ("declare -a foo", true),
-            ("export foo", true),
-            ("unset foo", true),
-            ("eval true", true),
-            ("echo a b c", true),
-            ("[ $x -eq 2 ]", false),
-            ("[ \"a\" = b ]", false),
-            ("echo a > out", false),
-            ("A=1 true", false),
-            ("echo a$b", false),
-            ("unset 'a[1]'", false),
-        ];
-        for (src, admitted) in shapes {
-            let tokens = crate::lexer::tokenize(src);
-            let ast = crate::parser::parse(&tokens);
-            assert_eq!(ast.commands.len(), 1, "{src:?} parses to one command");
-            let cmd = &ast.commands[0];
-            let fast = executor.try_expand_literal_words_command(cmd);
-            assert_eq!(
-                fast.is_some(),
-                admitted,
-                "{src:?} admission changed (words={:?})",
-                cmd.words
-            );
-            if let Some(expanded) = fast {
-                let expected: Vec<String> = src.split_whitespace().map(str::to_string).collect();
-                assert_eq!(
-                    expanded.words, expected,
-                    "{src:?} words changed: {:?}",
-                    expanded.words
-                );
-                let keep_metadata = Executor::preserves_word_metadata(cmd);
-                assert_eq!(
-                    expanded.word_metadata.is_empty(),
-                    !keep_metadata,
-                    "{src:?} metadata handling changed"
-                );
-                assert_eq!(expanded.line, cmd.line, "{src:?} line dropped");
-                // The live pipeline must agree field-for-field (words,
-                // metadata, routing, compound slots, line info) — a
-                // future CommandNode field with expansion semantics fails
-                // here instead of shipping a divergence.
-                let piped = executor.expand_command_words(cmd).expect("pipeline failed");
-                assert_eq!(
-                    format!("{expanded:?}"),
-                    format!("{piped:?}"),
-                    "{src:?} fast != pipeline node"
-                );
-            }
-        }
-    }
-
-    // rubash#875: the raw-skip helpers return beyond-the-buffer sentinels for
-    // unclosed spans whose trailing escape hop (`index += 2`) lands one past
-    // the end. The `$()` and backtick copy loops in mark_literal_ifs_chars
-    // must clamp to the buffer (the braced branch has clamped since the #743
-    // followup); before the clamp each of these words panicked the shell at
-    // chars[len] (release-journey P7 panic, run 39233051251: a theme script
-    // sets IFS, and an unquoted `$(...` expansion word reaches the marker).
-    #[test]
-    fn unclosed_command_substitution_with_quoted_trailing_backslash_does_not_panic() {
-        // The word is $("a\ : the double quote opens a quoted span whose
-        // trailing backslash sends skip_raw_quote to len+1; the copy loop
-        // must stop at the buffer edge instead of indexing chars[len].
-        let _ = mark_literal_ifs_chars(r#"$("a\"#, " \t\n");
-    }
-
-    #[test]
-    fn unclosed_backtick_with_trailing_backslash_does_not_panic() {
-        // The word is `a\ : the escape hop inside the unclosed backtick span
-        // lands one past the buffer; the copy loop must stop at the edge.
-        let _ = mark_literal_ifs_chars(r#"`a\"#, " \t\n");
-    }
-
-    #[test]
-    fn alternate_raw_unclosed_command_substitution_does_not_panic() {
-        // The `${a+'$('\'}` alternate word (braces.tests:59): inside the
-        // enclosing `"${...}"` the `'` is literal, so `$(` opens a raw
-        // command-substitution scan whose quoted tail runs off the buffer —
-        // skip_raw_command_substitution returns len+1 and the piece copy
-        // must clamp to the buffer instead of slicing past it.
-        let pieces = segment_alternate_raw("'$('\\'", true);
-        assert_eq!(pieces.len(), 1);
-        match &pieces[0] {
-            AlternatePiece::Unquoted(text) => assert_eq!(text, "'$('\\'"),
-            AlternatePiece::Quoted(text) => panic!("unexpected quoted piece {text:?}"),
-        }
-    }
-
-    #[test]
-    fn clamped_marker_keeps_ordinary_words_intact() {
-        // The clamp only bounds the copy loop; ordinary words must come out
-        // byte-identical, closed substitution bodies included.
-        assert_eq!(mark_literal_ifs_chars("plain", " "), "plain");
-        assert_eq!(mark_literal_ifs_chars("$(echo a b)", " "), "$(echo a b)");
-    }
-
-    #[test]
-    fn ifs_marking_skip_admission_matches_identity() {
-        // Whitelist unit pins for the expand_command_word skip: default and
-        // blank IFS never insert literal marks; quote-free raws never record
-        // quoted positions — and the skipped passes agree (identity).
-        assert!(!ifs_literal_marks_possible(" \t\n"));
-        assert!(!ifs_literal_marks_possible(""));
-        assert!(!ifs_literal_marks_possible(" \t\n "));
-        assert!(ifs_literal_marks_possible(":"));
-        assert!(ifs_literal_marks_possible(" :"));
-        assert!(!raw_has_ifs_quote_bytes("BK_V$i=x"));
-        assert!(!raw_has_ifs_quote_bytes("export"));
-        assert!(raw_has_ifs_quote_bytes("\"a b\"$w"));
-        assert!(raw_has_ifs_quote_bytes("a\\b"));
-        assert!(raw_has_ifs_quote_bytes("$'a b'"));
-        assert_eq!(mark_literal_ifs_chars("BK_V$i=x", " \t\n"), "BK_V$i=x");
-        assert_eq!(
-            mark_quoted_ifs_from_raw("BK_V$i=x", "BK_V$i=x", " \t\n", false),
-            "BK_V$i=x"
-        );
-    }
-
-    #[test]
-    fn mark_quoted_ifs_from_raw_checked_reports_simulation_bail() {
-        // rubash#3263: when mark_literal_ifs_chars places IFS_GLUE on `,` in
-        // the same word, a simulation bail in mark_quoted_ifs_from_raw_checked
-        // must still report `false` so callers do not falsely trust
-        // unprotected quoted IFS whitespace.
-        let ifs = " ,";
-        let raw = r#"" a $[1+2]",$v"#;
-        let cooked = " a $[1+2],$v";
-        let lit_marked = mark_literal_ifs_chars(cooked, ifs);
-        assert!(lit_marked.contains(crate::executor::markers::IFS_GLUE));
-        let (out, ok) = super::mark_quoted_ifs_from_raw_checked(raw, &lit_marked, ifs, false);
-        assert!(!ok, "divergent simulation must report false");
-        assert_eq!(out, lit_marked);
-
-        // Matching simulation reports `true` and marks the quoted space too.
-        let raw_ok = r#"" a b",$v"#;
-        let cooked_ok = " a b,$v";
-        let lit_ok = mark_literal_ifs_chars(cooked_ok, ifs);
-        let (out_ok, ok2) = super::mark_quoted_ifs_from_raw_checked(raw_ok, &lit_ok, ifs, false);
-        assert!(ok2, "matching simulation must report true");
-        assert_ne!(out_ok, lit_ok);
-    }
-}
+#[path = "command_prepare_tests.rs"]
+mod command_word_materialization_tests;

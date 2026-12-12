@@ -384,6 +384,35 @@ impl Executor {
                 None,
             ));
         }
+        // GNU's temporary environment reinstalls the saved state
+        // whole when the command finishes: a temp-prefix
+        // POSIXLY_CORRECT bind flips posix mode (and its derived
+        // options) for the command's duration only. Oracle 5.3.20
+        // probes (rubash#4444): after `POSIXLY_CORRECT=y cmd` the
+        // five posix_vars options hold their PRE-command values —
+        // an explicit `shopt -s expand_aliases` survives the round
+        // trip, a change the command itself made to one of the five
+        // is overwritten, and unrelated shopt changes persist. The
+        // plain bind/unbind funnels (direct assignment, unset,
+        // local, `set -o posix`) keep the posix_initialize walk
+        // semantics — oracle clobbers there too — so only this
+        // tempenv funnel snapshots: restore re-derives the mode
+        // from the reinstalled binding, then writes this snapshot
+        // back over the walk's effects.
+        if assignments
+            .iter()
+            .any(|(name, _)| assignment_name_and_append(name).0 == "POSIXLY_CORRECT")
+        {
+            let values = crate::shell::state::POSIX_DERIVED_OPTIONS.map(|option| {
+                crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, option)
+            });
+            previous.push((
+                crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY.to_string(),
+                Some(crate::shell::state::encode_posix_derived_options(&values)),
+                None,
+                None,
+            ));
+        }
         let raws_aligned = raw_rhs.is_some_and(|raws| raws.len() == assignments.len());
         let mut assignments_failed = false;
         for (index, (name, value)) in assignments.iter().enumerate() {
@@ -772,7 +801,7 @@ impl Executor {
                     // the same mirror for the shadow so an attributed
                     // locale name still drives the window's locale.
                     // Restore re-syncs the previous process value.
-                    sync_shell_assignment_process_env(
+                    sync_shell_assignment_session_env(
                         &self.shell_state.env_vars,
                         &target,
                         &expanded_value,
@@ -1913,7 +1942,7 @@ impl Executor {
             self.shell_state
                 .env_vars
                 .insert(SECONDS_OFFSET.to_string(), (assigned - elapsed).to_string());
-            set_process_env(base_name, assigned.to_string());
+            set_session_env(base_name, assigned.to_string());
             // The assignment stores the literal into the dynamic
             // cell (variables.c bind_variable): a listing before the
             // next read renders it — WITHOUT the integer attribute,
@@ -1935,7 +1964,7 @@ impl Executor {
                 self.shell_state
                     .env_vars
                     .insert(base_name.to_string(), value.to_string());
-                set_process_env(base_name, value);
+                set_session_env(base_name, value);
                 return true;
             }
             // GNU assign_random evaluates the value with evalexp
@@ -1969,7 +1998,7 @@ impl Executor {
                 .borrow_mut()
                 .values
                 .insert(base_name.to_string(), value.clone());
-            set_process_env(base_name, value);
+            set_session_env(base_name, value);
             return true;
         }
         if base_name == "SRANDOM" && !append && !dynamic_unbound && !dynamic_plain {
@@ -2465,7 +2494,7 @@ impl Executor {
             // no string to a child's environment), so projecting the
             // storage render into the process env was never the right
             // shape here (rubash#2963).
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "allexport") {
+            if self.shell_state.env_vars.shell_option_enabled("allexport") {
                 self.mark_exported(base_name);
             }
             self.exit_code = 0;
@@ -2524,7 +2553,7 @@ impl Executor {
                 .insert(base_name.to_string(), storage);
             // Cell synced from the same render (rubash#1510).
             self.note_typed_cell_synced(base_name);
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "allexport") {
+            if self.shell_state.env_vars.shell_option_enabled("allexport") {
                 self.mark_exported(base_name);
             }
             self.exit_code = 0;
@@ -2571,9 +2600,7 @@ impl Executor {
         // (subst.c:3441) -> assign_array_from_string (arrayfunc.c:507) sets
         // no export bit — so a compound assignment under set -a must NOT be
         // marked (rubash#2945); scalar binds reaching this tail still are.
-        if !compound_assignment
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "allexport")
-        {
+        if !compound_assignment && self.shell_state.env_vars.shell_option_enabled("allexport") {
             self.mark_exported(base_name);
         }
         // The in-place append already wrote the mirror, so the process-env
@@ -2588,7 +2615,7 @@ impl Executor {
         } else {
             value.as_str()
         };
-        sync_shell_assignment_process_env(&self.shell_state.env_vars, base_name, projected);
+        sync_shell_assignment_session_env(&self.shell_state.env_vars, base_name, projected);
         // rubash#1692: the store above is a bind — GNU's sv_locale
         // watcher fires on it (variables.c:6272).
         self.note_locale_assignment(base_name);
@@ -2648,7 +2675,7 @@ impl Executor {
     ///   DECLARED_UNSET unmark). An exported-only variable's generic
     ///   tail is exactly this lane's dual store: children are served
     ///   from the spawn env built off the EXPORTED mark (#916), and
-    ///   set_process_env is gated to the process-env name set, which
+    ///   set_session_env is gated to the process-env name set, which
     ///   is excluded separately below.
     /// - The name registry below holds only names with an INNER bind
     ///   arm in apply_shell_assignment_inner: dynamic write-back
@@ -2721,14 +2748,13 @@ impl Executor {
                     | "BASH_SOURCE"
                     | "PIPESTATUS"
             )
-            || shell_assignment_needs_process_env(base)
+            || shell_assignment_needs_session_env(base)
             || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
             || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base)
         {
             return None;
         }
-        let allexport =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "allexport");
+        let allexport = self.shell_state.env_vars.shell_option_enabled("allexport");
         self.pending_scalar_assignment = false;
         // For an integer-literal bind the stored form is the evaluated
         // canonical decimal, exactly what the generic tail stores; the

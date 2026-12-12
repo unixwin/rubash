@@ -21,7 +21,7 @@ mechanism at the four spawn sites, not per-site patches.
 | LINENO in async-fn children | TRANSPORT, deferred | definition lines are destroyed by the reconstructed body text; needs source-span transport (see report) |
 | SHLVL | TRANSPORT | a fork is not a new shell: no startup increment for internal respawns |
 | PIPESTATUS | TRANSPORT | the value at fork time |
-| $$ / BASHPID / $! / $PPID | PROJECT | projections per the #1582 ruling; the coproc site must stamp `__RUBASH_SHELL_PID` like the other sites |
+| $$ / BASHPID / $! / $PPID | PROJECT | projections per the #1582 ruling, written down in [process-identity-projections.md](process-identity-projections.md); all four respawn sites (`&`, coproc, both procsub directions) stamp `__RUBASH_SHELL_PID` and the BASHPID origin base (coproc and input producer seeded by #2243) |
 | RANDOM sequence | DELIBERATELY-OMIT | GNU reseeds in a subshell environment (variables.c get_random_number); the contract is parent-untouched + child-fresh, which a fresh process already satisfies. Carrying the seed would break it |
 | SRANDOM | DELIBERATELY-OMIT | entropy draws; GNU gives no stable inheritance contract |
 | SECONDS, BASH_SUBSHELL, non-exported vars, locals (values), cwd, umask, $0 | TRANSPORT (done) | existing stamps / env merge, verified against the oracle |

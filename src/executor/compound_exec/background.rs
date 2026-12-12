@@ -332,8 +332,7 @@ impl Executor {
                 &program,
                 &self.shell_state.env_vars,
             );
-            let job_control =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+            let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
             // rubash#2925: on unix the direct spawn is a raw fork, not
             // `Command::spawn` — the spawn's error-pipe sync blocks the
             // parent until the child execs, so the parent's kill always
@@ -396,7 +395,7 @@ impl Executor {
                     stdio.map(|resolved| match resolved {
                         BackgroundStdio::Inherit => std::process::Stdio::inherit(),
                         BackgroundStdio::Null => std::process::Stdio::null(),
-                        BackgroundStdio::File(file) => std::process::Stdio::from(file),
+                        BackgroundStdio::File(file) => file.into_stdio(),
                     });
                 process
                     .stdin(stdin_stdio)
@@ -429,7 +428,7 @@ impl Executor {
                     // async_job_pgrp already assumed this group exists.
                     #[cfg(unix)]
                     if job_control {
-                        crate::builtins::kill::group_spawned_child(pid);
+                        crate::signals::group_spawned_child(pid);
                     }
                     let job_id = self.shell_state.job_table.register_process_with_stages(
                         pid,
@@ -461,13 +460,15 @@ impl Executor {
         // proof keys, i.e. today's behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         let exe = test_rubash_binary_from_env()
             .or_else(test_rubash_binary_from_current_exe)
             .or_else(|| std::env::current_exe().ok())
             .unwrap_or_else(|| "rubash".into());
-        // Environment block for the child: process env merged with the
-        // shell's env_vars (same filter the old Command::env loop applied).
+        // Environment block for the child: this session's environment view
+        // (rubash#4205: its own writes over the inherited block, never a
+        // sibling session's) merged with the shell's env_vars (same filter
+        // the old Command::env loop applied).
         // rubash#2259: the process-env base crosses through the same
         // spawn-inherited adjudication as the env_vars loop below —
         // pre-fix it ingested the raw environ, so any internal
@@ -477,13 +478,11 @@ impl Executor {
         // classification. Explicit stamps inserted after this merge
         // (SHELL_PID, the spawner stamp, the trap reset table, ...)
         // are unaffected.
-        let mut env_map: std::collections::BTreeMap<String, String> =
-            crate::executor::env_helpers::process_env_pairs()
-                .into_iter()
-                .filter(|(key, _)| {
-                    !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key)
-                })
-                .collect();
+        let mut env_map: std::collections::BTreeMap<String, String> = self
+            .session_env_pairs()
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key))
+            .collect();
         // rubash#3932: the wrapper child replays the GNU face its payload
         // carries — a simple command rides the forked async child's
         // unconditional mark (execute_cmd.c:4553), an absorbed `( list )`
@@ -498,14 +497,14 @@ impl Executor {
         // child (rubash#4046).
         if Self::nofork_spawn_async_simple_shape_ok(&background_command.command) {
             env_map.insert(
-                crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+                crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
                 "simple".to_string(),
             );
         } else if background_command.command.subshell_command.is_some()
             || background_command.command.subshell
         {
             env_map.insert(
-                crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+                crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
                 "subshell".to_string(),
             );
         }
@@ -599,11 +598,11 @@ impl Executor {
         // no ORIG_IGN merge — only the kernel ignore, which a later `trap`
         // overrides through the normal reconcile.
         #[cfg(unix)]
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
-            env_map.remove(crate::builtins::kill::ASYNC_CHILD_ENV_KEY);
+        if self.shell_state.env_vars.shell_option_enabled("monitor") {
+            env_map.remove(crate::signals::ASYNC_CHILD_ENV_KEY);
         } else {
             env_map.insert(
-                crate::builtins::kill::ASYNC_CHILD_ENV_KEY.to_string(),
+                crate::signals::ASYNC_CHILD_ENV_KEY.to_string(),
                 "1".to_string(),
             );
             if self.background_body_execs_in_child(&background_command.command) {
@@ -754,9 +753,9 @@ impl Executor {
         // consumes both — so a user `export __RUBASH_BACKGROUND_WRAPPER=1`
         // cannot arm PDEATHSIG for children that never went through this
         // spawn path, and this constant "1" is never trusted again.
-        let wrapper_nonce = crate::builtins::kill::new_background_wrapper_nonce();
+        let wrapper_nonce = crate::signals::new_background_wrapper_nonce();
         env_map.insert(
-            crate::builtins::kill::BACKGROUND_WRAPPER_ENV_KEY.to_string(),
+            crate::signals::BACKGROUND_WRAPPER_ENV_KEY.to_string(),
             wrapper_nonce.clone(),
         );
 
@@ -795,11 +794,11 @@ impl Executor {
         // `{ true; } 8>&10-` inside `cmd && cmd2 &` or a pipe element
         // keeps its ordinary undoable verdict exactly like GNU's
         // forked child (execute_cmd.c:854).
-        if !env_map.contains_key(crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY)
+        if !env_map.contains_key(crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY)
             && !child_command.redirects.is_empty()
         {
             env_map.insert(
-                crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+                crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
                 "compound".to_string(),
             );
         }
@@ -910,12 +909,12 @@ impl Executor {
         // engine binary (CARGO_BIN_EXE / test_rubash_binary_from_current_
         // exe), whose main does consume — attaching unconditionally there
         // is exactly the pre-gate behavior the suite was green under.
-        if crate::builtins::kill::background_wrapper_flag_consumer_present() || cfg!(test) {
+        if crate::signals::background_wrapper_flag_consumer_present() || cfg!(test) {
             spawn_args.insert(
                 0,
                 format!(
                     "{}{}",
-                    crate::builtins::kill::BACKGROUND_WRAPPER_FLAG,
+                    crate::signals::BACKGROUND_WRAPPER_FLAG,
                     wrapper_nonce
                 ),
             );
@@ -929,8 +928,6 @@ impl Executor {
         // across), so resolve each stdio disposition to an owned inheritable
         // HANDLE and spawn through STARTUPINFOEXW +
         // PROC_THREAD_ATTRIBUTE_HANDLE_LIST (src/fd::spawn_whitelisted).
-        #[cfg(windows)]
-        use std::os::windows::io::AsRawHandle;
         let mut owned_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut std_handles = [0 as crate::fd::HANDLE; 3];
         for (fd, resolved) in stdio.iter().enumerate() {
@@ -959,18 +956,7 @@ impl Executor {
                 #[cfg(unix)]
                 BackgroundStdio::Null => crate::fd::open_null_device()?,
                 BackgroundStdio::File(file) => {
-                    #[cfg(windows)]
-                    {
-                        crate::fd::duplicate_handle_inheritable(
-                            file.as_raw_handle() as crate::fd::HANDLE
-                        )?
-                    }
-                    #[cfg(unix)]
-                    {
-                        crate::fd::duplicate_handle_for_stdio(
-                            std::os::unix::io::AsRawFd::as_raw_fd(file),
-                        )?
-                    }
+                    crate::fd::duplicate_handle_for_stdio(file.as_raw())?
                 }
             };
             owned_handles.push(h);
@@ -1221,8 +1207,7 @@ impl Executor {
             crate::executor::shell_options::register_background_capture_writer(pid);
         }
         self.background_children.insert(pid, child);
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let job_id = self.shell_state.job_table.register_process_with_stages(
             pid,
             display_source.clone(),
@@ -1315,7 +1300,7 @@ impl Executor {
         // dispatch (execute_prepared_command -> restricted_command_error,
         // pipeline_exec.rs:3564). The wrapper keeps that rejection exactly
         // where it is today, so any `set -r` session never takes this path.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         // Only a bare simple command: any compound carrier, connector, or
@@ -1642,7 +1627,7 @@ impl Executor {
     /// rendering wins, exactly the body GNU's fork would carry.
     fn env_carried_function_exports(&self) -> std::collections::HashSet<String> {
         let mut carried = std::collections::HashSet::new();
-        for (env_name, value) in crate::executor::env_helpers::process_env_pairs() {
+        for (env_name, value) in self.session_env_pairs() {
             let Some(name) = imported_function_name(&env_name) else {
                 continue;
             };
@@ -1698,7 +1683,7 @@ impl Executor {
         source: &str,
     ) -> Result<PathBuf, ExecuteError> {
         let path = self.respawn_command_temp_path()?;
-        fs::write(&path, source.as_bytes())?;
+        Self::write_respawn_transport_file(&path, source.as_bytes())?;
         Ok(path)
     }
 }

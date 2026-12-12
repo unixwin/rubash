@@ -391,6 +391,10 @@ impl Executor {
                     ifs.to_string()
                 };
                 crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: mirror of the mut walker —
+                // the quoted span's glob metacharacters take CTLESC
+                // protection too.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -999,7 +1003,10 @@ impl Executor {
                                     element,
                                     protect_results || protect_data,
                                 );
-                                if quoted_at || (ifs_is_null && !no_split) {
+                                // rubash#4441: here-document text is
+                                // final — never mark element whitespace
+                                // (see the mut walker note).
+                                if (quoted_at || (ifs_is_null && !no_split)) && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -1088,7 +1095,9 @@ impl Executor {
                                 // is protected only under a set-null IFS on
                                 // the dollar_at path; dollar_star returns
                                 // the elements verbatim.
-                                if ifs_is_null && !no_split {
+                                // rubash#4441: here-document exemption
+                                // as in the `@` arm above.
+                                if ifs_is_null && !no_split && !heredoc {
                                     std::borrow::Cow::Owned(
                                         crate::executor::embedded_mutations::mark_alternate_whitespace(&element),
                                     )
@@ -1700,8 +1709,12 @@ impl Executor {
                                 && crate::lexer::dollar_double_paren_is_arithmetic(&rest)
                             {
                                 source.push(source_ch);
-                                source.push(chars.next().expect("arithmetic first paren"));
-                                source.push(chars.next().expect("arithmetic second paren"));
+                                if let Some(first_paren) = chars.next() {
+                                    source.push(first_paren);
+                                }
+                                if let Some(second_paren) = chars.next() {
+                                    source.push(second_paren);
+                                }
                                 let mut arith_depth = 0usize;
                                 let mut arith_single = false;
                                 let mut arith_double = false;
@@ -1733,9 +1746,9 @@ impl Executor {
                                         '(' => arith_depth += 1,
                                         ')' if arith_depth > 0 => arith_depth -= 1,
                                         ')' if chars.peek().copied() == Some(')') => {
-                                            source.push(
-                                                chars.next().expect("arithmetic closing paren"),
-                                            );
+                                            if let Some(close_paren) = chars.next() {
+                                                source.push(close_paren);
+                                            }
                                             break;
                                         }
                                         _ => {}
@@ -1942,7 +1955,7 @@ impl Executor {
                     }
                     if let Some(value) = self.dynamic_parameter_value(&name).or_else(|| {
                         self.shell_variable_value(&name)
-                            .or_else(|| crate::executor::env_helpers::exact_case_env_var(&name))
+                            .or_else(|| self.session_env_var_exact(&name))
                     }) {
                         let value = shell_safe_value(&value);
                         if heredoc {
@@ -2008,6 +2021,9 @@ impl Executor {
                 ifs.to_string()
             };
             crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+            // rubash#4444 follow-up: glob half, as at the loop-top
+            // close above.
+            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
         }
 
         // rubash#2216: DATA_BACKSLASH bytes in the output are data
@@ -2135,6 +2151,21 @@ fn update_command_substitution_case_depth(
 ) {
     if single || double {
         word.clear();
+        return;
+    }
+
+    // rubash#4442: `$`, `{` and `}` are word-internal punctuation:
+    // a case subject such as `${A}${B}` or `$x$y` is ONE word in
+    // GNU grammar, however many expansion segments it contains.
+    // Feeding these chars through the completion path below
+    // completes one "word" per segment, and the second completion
+    // (stage already 2) zeroes the stage before `in` arrives --
+    // `in` is then never recognized, the pattern region never
+    // arms, and the pattern's `)` is misread as the end of the
+    // command substitution, leaving the clause's `;;` outside it
+    // (syntax error near unexpected token `;;').
+    if matches!(ch, '$' | '{' | '}') {
+        word.push('\u{1}');
         return;
     }
 

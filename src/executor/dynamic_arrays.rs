@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// Lazy dynamic-parameter context for arithmetic evaluation — the port of
 /// GNU's read-time `dynamic_value` getters (variables.c:1844
@@ -44,9 +45,9 @@ impl ArithDynamicContext {
     /// first (identical to what `dynamic_parameter_value` returned), with
     /// the pure-env recompute as the absent-entry fallback for unit-test
     /// maps that never ran the Executor::new binding.
-    pub(in crate::executor) fn resolve(
+    pub(in crate::executor) fn resolve<S: BuildHasher>(
         &self,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
         name: &str,
     ) -> Option<String> {
         // rubash#2720: a shadowed name belongs to its plain binding;
@@ -162,8 +163,8 @@ impl ArithDynamicContext {
 /// variables.c:1526-1545 get_bash_argv0/assign_bash_argv0): the
 /// dollar_vars[0] chain lives entirely in env entries, so the arithmetic
 /// context can resolve BASH_ARGV0 without an Executor handle.
-pub(in crate::executor) fn script_name_value_from_env(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn script_name_value_from_env<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
 ) -> String {
     env_vars
         .get("BASH_ARGV0")
@@ -179,8 +180,8 @@ pub(in crate::executor) fn script_name_value_from_env(
 /// (plus the wall clock). Shared between `$SECONDS`-style parameter
 /// expansion (via [`Executor::dynamic_parameter_value`]) and arithmetic
 /// evaluation, whose parser carries no [`Executor`] handle.
-pub(in crate::executor) fn env_derived_dynamic_parameter_value(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn env_derived_dynamic_parameter_value<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     name: &str,
 ) -> Option<String> {
     match name {
@@ -1496,9 +1497,11 @@ impl Executor {
     /// BASH_SOURCE=(bash), BASH_LINENO=(2), all empty at top level;
     /// `printf 'f\n' | bash -s` → FUNCNAME=(f), BASH_SOURCE=().
     pub(in crate::executor) fn has_script_main_frame(&self) -> bool {
-        self.shell_state
-            .env_vars
-            .contains_key("__RUBASH_SCRIPT_NAME")
+        !self.shell_state.script_name_from_argv0
+            && self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_SCRIPT_NAME")
             && !self.shell_state.env_vars.contains_key("__RUBASH_IS_C")
             && !self
                 .shell_state
@@ -1861,6 +1864,60 @@ impl Executor {
             _ => return None,
         };
         Some(values)
+    }
+
+    /// Element 0 of the composed BASH_SOURCE view - the only element
+    /// the per-command error-file stamp (current_error_file_name)
+    /// reads. The general view (dynamic_stack_array_values) clones
+    /// the whole source stack plus the fork-inherited sources on
+    /// every call, and the stamp runs on EVERY command dispatch
+    /// (rubash#4324 C2). Real frames only ever enter at index 0 and
+    /// the seed pop only ever removes the LAST entry, so element 0
+    /// is decided by the first one or two slots alone:
+    /// - two or more own frames: element 0 is the innermost frame;
+    /// - exactly one own frame: it is element 0 unless the seed pop
+    ///   removes it, in which case the innermost inherited source is;
+    /// - no own frames: the innermost inherited source, if any.
+    /// The nameref and UNSET_DYNAMIC_VARS gates are the same ones
+    /// the general view applies; a name that resolves AWAY from
+    /// BASH_SOURCE keeps the general path, which stays the single
+    /// implementation for every other shape.
+    pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
+        match self.nameref_resolution("BASH_SOURCE") {
+            NamerefResolution::Target(target) => {
+                if target != "BASH_SOURCE" {
+                    return self
+                        .dynamic_stack_array_values("BASH_SOURCE")
+                        .and_then(|view| view.into_iter().next());
+                }
+            }
+            NamerefResolution::Circular | NamerefResolution::MaxDepth => return None,
+            NamerefResolution::Unresolved | NamerefResolution::NotNameref => {}
+        }
+        if is_marked_var(
+            &self.shell_state.env_vars,
+            UNSET_DYNAMIC_VARS,
+            "BASH_SOURCE",
+        ) {
+            return None;
+        }
+        let stack = &self.shell_state.bash_source_stack;
+        let inherited = self.shell_state.inherited_fork_frames.as_ref();
+        match stack.len() {
+            2.. => stack.first().cloned(),
+            1 => {
+                let inherited_main = inherited.is_some_and(|frames| frames.has_main_frame);
+                if !self.has_script_main_frame()
+                    && !inherited_main
+                    && self.bash_source_bottom_is_seed(stack)
+                {
+                    inherited.and_then(|frames| frames.sources.first().cloned())
+                } else {
+                    stack.first().cloned()
+                }
+            }
+            _ => inherited.and_then(|frames| frames.sources.first().cloned()),
+        }
     }
 
     /// The scalar an operator test fetches for a bare dynamic stack

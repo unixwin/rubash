@@ -169,6 +169,14 @@ impl Executor {
         // restore reverts this automatically.
         self.shell_state.subshell_source_text =
             Some(crate::executor::command_text::bash_command_source_text(cmd));
+        // execute_cmd.c:1799-1806: a single-simple-command body runs in
+        // this subshell process under CMD_NO_FORK; a multi-command body
+        // forks its members, whose notices name their own text.
+        self.shell_state.subshell_body_no_fork.set(
+            crate::executor::command_text::subshell_body_runs_in_parens_process(
+                &subshell_command.body,
+            ),
+        );
         // rubash#1115: the forked child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for the wholesale restore.
@@ -592,8 +600,7 @@ impl Executor {
         // cleared per reader command at eval.c:181) decides: `{ read; } &`
         // inside `while ... done <<EOF` inherits the heredoc, while a bare
         // `sleep 5 &` gets /dev/null.
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let subshell_environment = self.shell_state.subshell_depth.get() > 0
             || self.shell_state.in_command_substitution.get();
         let mut stdio: [BackgroundStdio; 3] = [
@@ -639,7 +646,7 @@ impl Executor {
         let mut captured_pipe_writer = false;
         if matches!(stdio[1], BackgroundStdio::Inherit) {
             if let Some(write) = crate::executor::shell_options::background_capture_write_end() {
-                stdio[1] = BackgroundStdio::File(write);
+                stdio[1] = BackgroundStdio::File(write.into());
                 // Registration is conservative: a later fd-1 redirect may drop
                 // the pipe for THIS child, but reaping it then only drains an
                 // empty pipe — never another child's bytes (the drain fires when
@@ -681,7 +688,7 @@ impl Executor {
                     }
                     match self.materialize_async_stdin_body(command, index) {
                         Some((file, _path)) => {
-                            let value = BackgroundStdio::File(file);
+                            let value = BackgroundStdio::File(file.into());
                             stdio[fd as usize] = value.clone();
                             slot_writes[fd as usize].push((index, value, None, true));
                             consumed[index] = true;
@@ -860,17 +867,18 @@ impl Executor {
                         // child; this redirect stays in its source.
                         continue;
                     } else {
-                        match open_redirect_append(
-                            &self.session_path(self.redirect_target_filesystem_path(&target)),
-                        ) {
-                            Ok(file) => BackgroundStdio::File(file),
+                        let append_path = self
+                            .session_path(self.redirect_target_filesystem_path_for_write(&target));
+                        match open_redirect_append(&append_path) {
+                            Ok(file) => BackgroundStdio::File(file.into()),
                             Err(_) => continue,
                         }
                     }
                 }
                 RedirectKind::ReadWrite => {
                     let target = self.expand_redirect_target(redirect);
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path =
+                        self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                     // rubash#1862: keep the parent's hands off FIFO
                     // opens uniformly, even though `<>` itself would
                     // not block — the open belongs to the child.
@@ -898,7 +906,7 @@ impl Executor {
                             .open(&path)
                     };
                     match opened {
-                        Ok(file) => BackgroundStdio::File(file),
+                        Ok(file) => BackgroundStdio::File(file.into()),
                         Err(_) => continue,
                     }
                 }
@@ -937,6 +945,7 @@ impl Executor {
                                 &target,
                                 &self.shell_state.env_vars,
                             )))
+                            .map(crate::fd::RedirectFile::from)
                         } else {
                             self.create_redirect_output_for(Some(redirect), &target, false)
                         };
@@ -988,7 +997,7 @@ impl Executor {
         let dup_file = |handle: crate::fd::HANDLE| -> Option<BackgroundStdio> {
             crate::fd::duplicate_handle(handle)
                 .ok()
-                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_file(dup)))
+                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)))
         };
         match self.fd_table.write_endpoint(fd) {
             Some(FdWriteEndpoint::File(file_fd)) => dup_file(file_fd.handle),
@@ -1101,7 +1110,7 @@ impl Executor {
                     // scope ends.
                     self.shell_state.env_vars.remove(FUNCTION_STDIN);
                     self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
-                    return BackgroundStdio::File(file);
+                    return BackgroundStdio::File(file.into());
                 }
                 None => return BackgroundStdio::Null,
             }
@@ -1110,7 +1119,7 @@ impl Executor {
             Some(FdReadEndpoint::File(file))
             | Some(FdReadEndpoint::CoprocStdout { fd: file, .. }) => {
                 match crate::fd::duplicate_handle_inheritable(file.handle) {
-                    Ok(dup) => BackgroundStdio::File(crate::fd::handle_to_file(dup)),
+                    Ok(dup) => BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)),
                     Err(_) => BackgroundStdio::Null,
                 }
             }
@@ -1121,7 +1130,7 @@ impl Executor {
                     .map(|(data, offset)| data[offset.min(data.len())..].to_vec())
                     .unwrap_or_default();
                 match self.materialize_virtual_stdin_fd0(&bytes) {
-                    Some(file) => BackgroundStdio::File(file),
+                    Some(file) => BackgroundStdio::File(file.into()),
                     None => BackgroundStdio::Null,
                 }
             }

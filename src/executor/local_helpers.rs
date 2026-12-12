@@ -175,12 +175,12 @@ pub(in crate::executor) fn restore_optional_shell_var(
         Some(value) => {
             env_vars.insert(name.to_string(), value.clone());
             if is_valid_process_env(name, &value) {
-                set_process_env(name, value);
+                set_session_env(name, value);
             }
         }
         None => {
             env_vars.remove(name);
-            unset_process_env(name);
+            unset_session_env(name);
         }
     }
 }
@@ -207,56 +207,7 @@ pub(in crate::executor) fn is_valid_process_env(name: &str, value: &str) -> bool
     !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0')
 }
 
-/// G-03: the process-env write journal. Every process-env mirror write an
-/// executor lineage performs is recorded in its journal (name -> final
-/// written state, None = removed); Executor::drop then restores only the
-/// keys whose current value still equals the journal's final state, so a
-/// dropping session can no longer roll back a live sibling session's
-/// variables (the pre-G-03 Drop restored the whole birth snapshot).
-/// The stack routes writes to the lineage currently executing on this
-/// thread: execute_ast / call_function_owned push the running executor's
-/// journal, and Executor::new_inner pushes its own around the init-time
-/// clears. Writes outside any push (host bookkeeping transients) are
-/// simply not journaled.
-pub(crate) type EnvWriteJournal =
-    std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Option<String>>>>;
-
-thread_local! {
-    static ENV_JOURNAL_STACK: std::cell::RefCell<Vec<EnvWriteJournal>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// RAII push of an executor's journal onto this thread's stack. A nested
-/// push of the SAME journal (recursive execute_ast on one executor) is a
-/// no-op: the writes belong to the same lineage either way.
-pub(crate) struct EnvJournalGuard {
-    pushed: bool,
-}
-
-pub(crate) fn push_env_journal(journal: &EnvWriteJournal) -> EnvJournalGuard {
-    ENV_JOURNAL_STACK.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        if stack
-            .last()
-            .is_some_and(|top| std::rc::Rc::ptr_eq(top, journal))
-        {
-            return EnvJournalGuard { pushed: false };
-        }
-        stack.push(journal.clone());
-        EnvJournalGuard { pushed: true }
-    })
-}
-
-impl Drop for EnvJournalGuard {
-    fn drop(&mut self) {
-        if self.pushed {
-            ENV_JOURNAL_STACK.with(|stack| {
-                stack.borrow_mut().pop();
-            });
-        }
-    }
-}
-
+#[cfg(unix)]
 thread_local! {
     static PROCESS_STATE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
@@ -264,18 +215,22 @@ thread_local! {
 /// G-01: RAII hold on the process-state lock (`super::EXECUTION_LOCK`).
 /// The lock used to be held for whole `execute_ast` runs, serializing
 /// every session behind the longest command. It now serializes only
-/// the points that touch process-global mutable state: env mirror
-/// writes (the funnel below), trap disposition reconcile, Executor
-/// birth snapshots, the Drop restore, and the fresh-shell env swap.
-/// Reentrant per thread — a holder passes through funnel writes
-/// without re-locking, and pure session-state execution never takes
-/// it at all. The audit of which surfaces stay inside the lock (and
-/// which were proven self-synchronized or session-local) is in the
-/// ms-stopbleed cluster REPORT.md.
+/// the points that touch process-global mutable state: the kernel trap
+/// disposition reconcile and its session snapshot/restore (unix only —
+/// the Windows build has no kernel dispositions to guard). rubash#4205
+/// retired the environment touch points — mirror writes, birth
+/// snapshots, the Drop restore, the fresh-shell env swap — along with
+/// the process-env mirror itself (see `session_env`). Reentrant per
+/// thread, and pure session-state execution never takes it at all. The
+/// audit of which surfaces stay inside the lock (and which were proven
+/// self-synchronized or session-local) is in the ms-stopbleed cluster
+/// REPORT.md.
+#[cfg(unix)]
 pub(crate) struct ProcessStateGuard {
     owned: Option<std::sync::MutexGuard<'static, ()>>,
 }
 
+#[cfg(unix)]
 pub(crate) fn acquire_process_state() -> ProcessStateGuard {
     let depth = PROCESS_STATE_DEPTH
         .try_with(|depth| depth.get())
@@ -291,116 +246,62 @@ pub(crate) fn acquire_process_state() -> ProcessStateGuard {
     ProcessStateGuard { owned: Some(guard) }
 }
 
+#[cfg(unix)]
 impl Drop for ProcessStateGuard {
     fn drop(&mut self) {
         let _ = PROCESS_STATE_DEPTH.try_with(|depth| depth.set(depth.get().saturating_sub(1)));
-        // The MutexGuard drops after the depth clears, so a funnel
-        // write triggered by another thread's wakeup can never observe
-        // this thread as still holding the lock.
+        // The MutexGuard drops after the depth clears, so a reconcile
+        // triggered by another thread's wakeup can never observe this
+        // thread as still holding the lock.
         drop(self.owned.take());
     }
 }
 
-pub(crate) fn with_process_state_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = acquire_process_state();
-    f()
+/// Removal counterpart of `set_session_env`, without the existence gate:
+/// the init-time transport strips and the whole-table restores record the
+/// removal whether or not the running lineage's view holds the name.
+pub(crate) fn remove_session_env(name: &str) {
+    super::session_env::record_active_session_env_write(name, None);
 }
 
-fn record_env_write(name: &str, value: Option<&str>) {
-    ENV_JOURNAL_STACK.with(|stack| {
-        if let Some(top) = stack.borrow().last() {
-            top.borrow_mut()
-                .insert(name.to_string(), value.map(str::to_string));
-        }
-    });
-}
-
-/// Removal counterpart of `mirror_env_set`.
-pub(crate) fn mirror_env_remove(name: &str) {
-    with_process_state_lock(|| {
-        env::remove_var(name);
-        record_env_write(name, None);
-    });
-}
-
-/// rubash#2178: birth-value lookup for the G-03 Drop restore — the one
-/// place a journal key (shell spelling) is matched against the birth
-/// snapshot (process-block spelling). The snapshot is a verbatim import
-/// of the process environment block: it also seeds the variable table,
-/// whose names are case-sensitive shell names (GNU variables.c
-/// initialize_shell_variables imports environ with its stored
-/// spelling), so canonicalizing the snapshot itself would corrupt the
-/// table import. The two spellings must instead meet here, on the
-/// platform's own identity rules. Windows environment names are
-/// case-insensitive (std::env's get/set/remove all resolve
-/// case-insensitively there) and the block commonly stores "Path"
-/// where the journal speaks "PATH", so under `windows_case_rules` an
-/// exact-spelling miss falls back to a case-insensitive scan. The
-/// exact match is tried first: when the block somehow carries both
-/// spellings, the journal's own spelling is the unambiguous one.
-/// Without Windows rules a case variant is a DIFFERENT variable
-/// (POSIX names are case-sensitive), so the lookup stays exact and
-/// POSIX behavior is unchanged. A journaled key whose birth entry
-/// exists under any spelling must never fall into the restore's
-/// remove branch.
-pub(crate) fn snapshot_birth_value<'a>(
-    snapshot: &'a std::collections::HashMap<String, String>,
-    name: &str,
-    windows_case_rules: bool,
-) -> Option<&'a String> {
-    if let Some(value) = snapshot.get(name) {
-        return Some(value);
-    }
-    if !windows_case_rules {
-        return None;
-    }
-    snapshot
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value)
-}
-
-pub(crate) fn set_process_env(name: &str, value: impl AsRef<str>) {
-    // #916: the process env mirrors exactly the special-name set below.
-    // Every other name reaches children through the explicit env built at
-    // spawn (env_clear + per-var env) and is read from the table everywhere
-    // else, so mirroring it here paid a locked O(n) environ scan per write
-    // for nothing. TMPDIR is never mirrored (safe_temp_dir_string reads
-    // the inherited value; writing it would shadow sandbox configuration).
+/// rubash#4205: bind one name in the running lineage's session
+/// environment (`executor::session_env`) — formerly a `std::env::set_var`
+/// mirror into the shared process block. The special-name gate (#916)
+/// still decides which names the view tracks: every other name reaches
+/// children through the explicit env built at spawn (env_clear +
+/// per-var env) and is read from the table everywhere else. TMPDIR is
+/// never recorded (safe_temp_dir_string reads the inherited value;
+/// shadowing it would override sandbox configuration).
+pub(crate) fn set_session_env(name: &str, value: impl AsRef<str>) {
     let value = value.as_ref();
     if crate::locale::is_locale_family_name(name) {
         crate::locale::update_synced_thread_locale_var(name, Some(value));
     }
     if name != "TMPDIR"
-        && shell_assignment_needs_process_env(name)
+        && shell_assignment_needs_session_env(name)
         && is_valid_process_env(name, value)
     {
-        with_process_state_lock(|| {
-            env::set_var(name, value);
-            record_env_write(name, Some(value));
-        });
+        super::session_env::record_active_session_env_write(name, Some(value));
     }
 }
 
-/// Unbinding counterpart of `set_process_env`. The #916 mirror gate only
-/// governs WRITES: a name that entered the process env by inheritance
-/// predates the mirror, so the special-name gate can never see it, yet the
-/// stale copy is read back by every fallback that still consults the
-/// process env (exact_case_env_var bare-$NAME reads, the nounset
-/// existence checks, the fork+exec env_map base — the #182 revival class,
+/// Unbinding counterpart of `set_session_env`. The #916 gate only governs
+/// WRITES: a name the lineage inherited predates every write, so the
+/// special-name gate can never see it, yet the inherited copy is read
+/// back by every fallback that consults the session view
+/// (`session_env_var_exact` bare-$NAME reads, the nounset existence
+/// checks, the fork+exec env_map base — the #182 revival class,
 /// rubash#917). GNU variables.c:3839 unbind_variable drops the name from
-/// the export environment unconditionally, so the mirror must too: the
-/// existence check is a single non-locking getenv that keeps the common
-/// "never mirrored" unset off the locked environ mutation path.
-pub(crate) fn unset_process_env(name: &str) {
+/// the export environment unconditionally, so the view must too; the
+/// existence check keeps the common "never inherited" unset from
+/// recording anything.
+pub(crate) fn unset_session_env(name: &str) {
     if crate::locale::is_locale_family_name(name) {
         crate::locale::update_synced_thread_locale_var(name, None);
     }
-    if is_valid_process_env(name, "") && env::var_os(name).is_some() {
-        with_process_state_lock(|| {
-            env::remove_var(name);
-            record_env_write(name, None);
-        });
+    if is_valid_process_env(name, "") && super::session_env::active_session_env_var(name).is_some()
+    {
+        super::session_env::record_active_session_env_write(name, None);
     }
 }
 
@@ -450,17 +351,16 @@ impl Executor {
     }
 }
 
-pub(crate) fn sync_shell_assignment_process_env(
+pub(crate) fn sync_shell_assignment_session_env(
     _env_vars: &crate::shell::var_table::VarTable,
     name: &str,
     value: impl AsRef<str>,
 ) {
-    // #916: mirror iff the name needs the process env (special list
-    // below). Exported-but-ordinary names used to mirror too, at O(n) per
-    // op; they reach children through the explicit spawn env instead.
-    // (`_env_vars` is retained so every assignment-shaped call site keeps
-    // the same funnel.)
-    set_process_env(name, value);
+    // #916: record iff the name belongs to the session view (special list
+    // below). Exported-but-ordinary names reach children through the
+    // explicit spawn env instead. (`_env_vars` is retained so every
+    // assignment-shaped call site keeps the same funnel.)
+    set_session_env(name, value);
 }
 
 /// rubash#2259: the invocation-classification keys. Each of these
@@ -478,14 +378,14 @@ pub(crate) fn sync_shell_assignment_process_env(
 /// shape (the discard classification rubash#2236 proved live), and
 /// into every plain child's `env` output. The set is therefore
 /// enforced at all three environment boundaries from this one
-/// declaration: the mirror gate below never writes these keys to the
-/// process env, the child-environment composition never projects
-/// them, and Executor construction strips ambient copies at import
-/// (init.rs, the rubash#2137 F7 adjudication for the debugger pair).
+/// declaration: the session-env gate below never records these keys,
+/// the child-environment composition never projects them, and
+/// Executor construction strips ambient copies at import (init.rs, the
+/// rubash#2137 F7 adjudication for the debugger pair).
 /// The rest of the `__RUBASH_*` family is NOT in this set on purpose:
 /// host-stamped protocol markers are a deliberate transport (the
 /// multi-session harness's mirrored-assignment visibility,
-/// ms_stopbleed class 2) and keep mirroring.
+/// ms_stopbleed class 2) and keep reaching the session's children.
 pub(crate) const INVOCATION_STATE_ENV_KEYS: &[&str] = &[
     "__RUBASH_INTERACTIVE",
     "__RUBASH_INTERACTIVE_FLAG_OFF",
@@ -506,9 +406,9 @@ pub(crate) const INVOCATION_STATE_ENV_KEYS: &[&str] = &[
     crate::script_driver::READ_STDIN_MARKER,
 ];
 
-pub(crate) fn shell_assignment_needs_process_env(name: &str) -> bool {
-    // rubash#2259: invocation-classification keys never mirror (see
-    // INVOCATION_STATE_ENV_KEYS above) — they live only in the live
+pub(crate) fn shell_assignment_needs_session_env(name: &str) -> bool {
+    // rubash#2259: invocation-classification keys are never recorded
+    // (see INVOCATION_STATE_ENV_KEYS above) — they live only in the live
     // variable table of the process that derived them.
     if INVOCATION_STATE_ENV_KEYS.contains(&name) {
         return false;
@@ -521,13 +421,13 @@ pub(crate) fn shell_assignment_needs_process_env(name: &str) -> bool {
         // table binds LANG and every LC_* category to sv_locale, which
         // fires on ASSIGNMENT (not export) and recomputes the effective
         // locale (locale.c set_locale_var: LC_ALL > LC_<cat> > LANG).
-        // Rubash's locale readers resolve the categories from the PROCESS
-        // environment (crate::locale collate_locale_name / locale_name /
-        // decimal_point), so a plain `LC_COLLATE=de_DE.UTF-8` must mirror
-        // immediately or glob order, `[[ a<b ]]`, ${#v} and printf number
-        // parsing never see it. The save/restore machinery (temporary
-        // assignments, function locals) keys off this same gate, so
-        // scoped assignments restore the previous process value too.
+        // Rubash's locale readers fall back to the session view
+        // (crate::locale read_effective_locale_var) when no synchronized
+        // table exists, so a plain `LC_COLLATE=de_DE.UTF-8` must be
+        // recorded immediately or glob order, `[[ a<b ]]`, ${#v} and
+        // printf number parsing never see it. The save/restore machinery
+        // (temporary assignments, function locals) keys off this same
+        // gate, so scoped assignments restore the previous value too.
         || matches!(
             name,
             "LANG" | "LC_ALL" | "LC_COLLATE" | "LC_CTYPE" | "LC_MESSAGES" | "LC_NUMERIC" | "LC_TIME"
@@ -536,7 +436,10 @@ pub(crate) fn shell_assignment_needs_process_env(name: &str) -> bool {
 
 pub(in crate::executor) fn safe_temp_dir_string() -> String {
     for name in ["TMPDIR", "TEMP", "TMP"] {
-        if let Ok(value) = env::var(name) {
+        // rubash#4205: the running session's view — an `unset TMPDIR`
+        // or a `TEMP=...` assignment shows here exactly as the former
+        // process-env mirror showed it, without touching the process.
+        if let Some(value) = super::session_env::active_session_env_var(name) {
             if !value.is_empty() && !value.contains('\0') {
                 return value;
             }
@@ -560,59 +463,51 @@ pub(in crate::executor) fn safe_temp_dir_string() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::snapshot_birth_value;
+    use super::{remove_session_env, set_session_env, unset_session_env};
+    use crate::executor::session_env::{
+        active_session_env_var, push_session_env, SessionEnv, SessionEnvOverlay,
+    };
+    use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::rc::Rc;
 
-    fn snapshot_of(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
+    fn overlay_over(pairs: &[(&str, &str)]) -> SessionEnv {
+        let block: HashMap<String, String> = pairs
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect()
+            .collect();
+        Rc::new(RefCell::new(SessionEnvOverlay::over_block(block)))
     }
 
+    /// rubash#4205: the funnel records into the running lineage's view
+    /// and never into the process block — the set_var/remove_var calls
+    /// it replaced are gone from every execution path.
     #[test]
-    fn issue2178_snapshot_birth_value_prefers_the_exact_spelling() {
-        // When the block somehow carries both spellings, the journal's
-        // own spelling is the unambiguous one — the case-insensitive
-        // scan must not shadow it.
-        let snapshot = snapshot_of(&[("Path", "variant"), ("PATH", "exact")]);
-        assert_eq!(
-            snapshot_birth_value(&snapshot, "PATH", true).map(String::as_str),
-            Some("exact")
-        );
-        assert_eq!(
-            snapshot_birth_value(&snapshot, "Path", true).map(String::as_str),
-            Some("variant")
-        );
-    }
-
-    #[test]
-    fn issue2178_snapshot_birth_value_finds_case_variant_under_windows_rules() {
-        // The #2178 shape itself: the Windows block spells it "Path",
-        // the journal speaks "PATH" — the birth value must be found,
-        // or the Drop restore deletes the host's PATH.
-        let snapshot = snapshot_of(&[("Path", "birth")]);
-        assert_eq!(
-            snapshot_birth_value(&snapshot, "PATH", true).map(String::as_str),
-            Some("birth")
-        );
-    }
-
-    #[test]
-    fn issue2178_snapshot_birth_value_case_variant_is_distinct_without_windows_rules() {
-        // POSIX names are case-sensitive: "Path" and "PATH" are
-        // different variables, so the variant must NOT resolve.
-        let snapshot = snapshot_of(&[("Path", "birth")]);
-        assert_eq!(snapshot_birth_value(&snapshot, "PATH", false), None);
-    }
-
-    #[test]
-    fn issue2178_snapshot_birth_value_absent_name_stays_absent() {
-        // A name genuinely absent at birth must still miss under both
-        // rule sets, so the restore keeps removing session-created
-        // variables (the G-03 semantics are unchanged).
-        let snapshot = snapshot_of(&[("OTHER", "x")]);
-        assert_eq!(snapshot_birth_value(&snapshot, "PATH", true), None);
-        assert_eq!(snapshot_birth_value(&snapshot, "PATH", false), None);
+    fn issue4205_funnel_records_into_the_session_view_only() {
+        const MIRRORED: &str = "__RUBASH_ISSUE4205_FUNNEL";
+        let env = overlay_over(&[("__RUBASH_ISSUE4205_INHERITED", "birth")]);
+        {
+            let _guard = push_session_env(&env);
+            set_session_env(MIRRORED, "session");
+            assert_eq!(active_session_env_var(MIRRORED).as_deref(), Some("session"));
+            // #917: an unset drops an INHERITED copy from the view too.
+            unset_session_env("__RUBASH_ISSUE4205_INHERITED");
+            assert_eq!(active_session_env_var("__RUBASH_ISSUE4205_INHERITED"), None);
+            remove_session_env(MIRRORED);
+            assert_eq!(active_session_env_var(MIRRORED), None);
+            // The #916 gate: ordinary names are not tracked by the view.
+            set_session_env("ISSUE4205_ORDINARY", "x");
+            assert_eq!(active_session_env_var("ISSUE4205_ORDINARY"), None);
+        }
+        for name in [
+            MIRRORED,
+            "__RUBASH_ISSUE4205_INHERITED",
+            "ISSUE4205_ORDINARY",
+        ] {
+            assert!(
+                std::env::var_os(name).is_none(),
+                "{name} must never reach the process environment"
+            );
+        }
     }
 }

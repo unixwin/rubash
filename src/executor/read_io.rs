@@ -162,22 +162,21 @@ impl Executor {
         }
         #[cfg(unix)]
         {
-            let pending = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let pending =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if pending.is_empty() {
                 return false;
             }
             let mut rest = Vec::new();
             let mut interrupted = false;
             for signal in pending {
-                if signal == libc::SIGINT && crate::builtins::kill::kernel_handler_installed(signal)
-                {
+                if signal == libc::SIGINT && crate::signals::kernel_handler_installed(signal) {
                     interrupted = true;
                 } else {
                     rest.push(signal);
                 }
             }
-            crate::builtins::kill::requeue_pending_signals(rest);
+            crate::signals::requeue_pending_signals(rest);
             if interrupted {
                 self.read_interrupted_signal = Some(libc::SIGINT);
                 return true;
@@ -218,7 +217,7 @@ impl Executor {
                     return true;
                 }
                 self.read_interrupted_signal = Some(sig);
-                crate::builtins::kill::requeue_pending_signals(vec![sig]);
+                crate::signals::requeue_pending_signals(vec![sig]);
                 true
             }
             // observe_signals_while_blocked only raises ExitCode.
@@ -1356,7 +1355,7 @@ impl Executor {
                 }
                 match self.open_net_redirect(&expanded_target) {
                     Ok(file) => {
-                        let file = FileFd::from_file(file, expanded_target.clone().into());
+                        let file = FileFd::from_redirect_file(file, expanded_target.clone().into());
                         // rubash#3728: snapshot fd 0 with a kernel dup
                         // (saved_entry), not a bare Rc clone — the bind
                         // below retires the displaced descriptor

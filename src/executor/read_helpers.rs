@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::builtin_diag::Diag;
 use std::cell::RefCell;
+use std::hash::BuildHasher;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::executor) struct TimeCommandMetrics {
@@ -411,8 +412,8 @@ pub(in crate::executor) fn time_command_started() -> TimeCommandStart {
     }
 }
 
-pub(in crate::executor) fn print_time(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn print_time<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     posix_format: bool,
     started: TimeCommandStart,
 ) {
@@ -425,8 +426,8 @@ pub(in crate::executor) fn print_time(
 /// The composed `time` report (no trailing newline), or None when the active
 /// format produces nothing. An invalid TIMEFORMAT still reports its
 /// diagnostic on the raw stderr — the caller never sees it.
-pub(in crate::executor) fn format_time_report(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn format_time_report<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     posix_format: bool,
     metrics: TimeCommandMetrics,
 ) -> Option<String> {
@@ -1475,20 +1476,20 @@ fn take_untrapped_sigint() -> bool {
     #[cfg(unix)]
     {
         let pending =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if pending.is_empty() {
             return false;
         }
         let mut rest = Vec::new();
         let mut interrupted = false;
         for signal in pending {
-            if signal == libc::SIGINT && crate::builtins::kill::kernel_handler_installed(signal) {
+            if signal == libc::SIGINT && crate::signals::kernel_handler_installed(signal) {
                 interrupted = true;
             } else {
                 rest.push(signal);
             }
         }
-        crate::builtins::kill::requeue_pending_signals(rest);
+        crate::signals::requeue_pending_signals(rest);
         return interrupted;
     }
     #[cfg(not(unix))]
@@ -2386,6 +2387,23 @@ impl Executor {
         } else {
             unescape_read_backslashes(line)
         };
+        // rubash#4391: the exact bind skips IFS splitting, so it also
+        // skipped the split path's byte-domain normalization
+        // (read_split::byte_domain_value, rubash#2819): in a single-byte
+        // locale the byte transports serve one raw-byte marker per high
+        // byte, and the un-normalized record reached the variable as
+        // per-byte markers -- each then encoded as its own Latin-1 code
+        // point at the argv boundary, where GNU binds the record bytes
+        // (a valid UTF-8 sequence re-forms its character). Normalize
+        // through the same route, under the same gate as
+        // read_byte_domain (single-byte locale, non-ASCII involved);
+        // multibyte locales and pure-ASCII records are untouched.
+        let value =
+            if !crate::locale::is_multi_byte_active() && value.chars().any(|ch| !ch.is_ascii()) {
+                crate::executor::read_split::byte_domain_value(&value)
+            } else {
+                value
+            };
         let mut status = 0i32;
         for (index, name) in names.iter().enumerate() {
             let value = if index == 0 {
@@ -2449,8 +2467,9 @@ impl Executor {
         // EXECUTION_FAILURE (1).  Stop the loop on first failure (GNU does
         // not bind subsequent names after a readonly failure).
         let mut status = 0i32;
+        let mut fields = fields.into_iter();
         for (index, name) in names.iter().enumerate() {
-            let value = fields.get(index).cloned().unwrap_or_default();
+            let value = fields.next().unwrap_or_default();
             // GNU read.def:1156 bind_read_variable: an att_noassign
             // target fails the bind like a readonly one but silently
             // (rubash#2369).

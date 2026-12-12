@@ -29,7 +29,7 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
 All 560 snippets (559 numbered + tSKIP appendix) extracted from the
 pinned mvdan/sh commit above, with the GNU oracle ledger and the
 tracked-divergence ledger, exercised at execution depth by
-`tests/issue2906_mvdan_sh_execution_differential.rs`. See
+`tests/issues_2800_2999/issue2906_mvdan_sh_execution_differential.rs`. See
 `mvdan-sh/README.md` for the isolation rules, the pinning state and
 the CI boundary (#3033 decides CI wiring; nothing is wired here).
 

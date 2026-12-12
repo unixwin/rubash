@@ -114,7 +114,7 @@ pub(in crate::executor) enum PendingStdinChannel {
 pub(in crate::executor) struct OwnBindingFold {
     pub(in crate::executor) source_fd: u32,
     pub(in crate::executor) base_offset: usize,
-    pub(in crate::executor) file: std::fs::File,
+    pub(in crate::executor) file: crate::fd::RedirectFile,
 }
 
 #[derive(Debug)]
@@ -991,18 +991,25 @@ impl Executor {
                         return self
                             .endpoint_as_own_input_binding(fd, ambient_fd, endpoint, &target);
                     }
-                    let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                    let path = self.session_path(
+                        if entry.kind == crate::parser::RedirectKind::ReadWrite {
+                            self.redirect_target_filesystem_path_for_write(&target)
+                        } else {
+                            self.redirect_target_filesystem_path(&target)
+                        },
+                    );
                     let opened = if entry.kind == crate::parser::RedirectKind::ReadWrite {
                         std::fs::OpenOptions::new()
                             .read(true)
                             .write(true)
                             .create(true)
                             .open(&path)
+                            .map(crate::fd::RedirectFile::from)
                     } else {
                         self.open_input_redirect(&target)
                     };
                     let file = opened.ok()?;
-                    let bound = FileFd::from_file(file, path);
+                    let bound = FileFd::from_redirect_file(file, path);
                     self.own_input_bindings.insert(fd, bound.clone());
                     return Some(bound);
                 }
@@ -1084,7 +1091,7 @@ impl Executor {
                         });
                     }
                 }
-                let bound = FileFd::from_file(file, target.to_string().into());
+                let bound = FileFd::from_redirect_file(file, target.to_string().into());
                 self.own_input_bindings.insert(fd, bound.clone());
                 Some(bound)
             }
@@ -1386,8 +1393,7 @@ impl Executor {
                 None
             };
             let file = if let Some(file_fd) = preopened_readwrite {
-                let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-                crate::fd::handle_to_file(dup)
+                file_fd.duplicate_redirect_file()?
             } else if redirect.append && crate::special_paths::is_net_redirect_target(&target) {
                 // rubash#2091: a net target has no filesystem path — the
                 // raw open below reported a bare ENOENT (no target
@@ -1398,24 +1404,27 @@ impl Executor {
                 // walk).
                 self.open_net_redirect(&target)?
             } else if redirect.append {
-                let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                let path =
+                    self.session_path(self.redirect_target_filesystem_path_for_write(&target));
                 // niubash#519: CON has no read+write handle; a child's fd 0
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
                 if is_con_device_path(&path) {
-                    File::open("CONIN$")?
+                    crate::fd::RedirectFile::from(File::open("CONIN$")?)
                 } else {
-                    OpenOptions::new()
-                        .create(true)
-                        .read(true)
-                        .write(true)
-                        .open(&path)?
+                    crate::fd::RedirectFile::from(
+                        OpenOptions::new()
+                            .create(true)
+                            .read(true)
+                            .write(true)
+                            .open(&path)?,
+                    )
                 }
             } else {
                 self.open_input_redirect(&target)?
             };
             if redirect.fd.unwrap_or(0) == 0 {
-                process.stdin(Stdio::from(file));
+                process.stdin(file.into_stdio());
             }
         } else if self.fd_table.is_closed(0)
             || (self.fd_table.has_entry(0) && !self.fd_table.is_open_for_read(0))
@@ -1436,8 +1445,8 @@ impl Executor {
             // win over the FUNCTION_STDIN buffer below — inside a pipeline
             // stage an `exec <file` rebinds fd 0 to the file, and only the
             // readers that ran BEFORE the exec keep the pipe bytes.
-            let dup = crate::fd::duplicate_handle(file_fd.handle)?;
-            process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
+            let file = file_fd.duplicate_redirect_file()?;
+            process.stdin(file.into_stdio());
         } else if self.function_stdin_is_command_source(cmd) {
             // rubash#2238: the child inherits the FUNCTION_STDIN
             // stream itself — GNU hands it the shell's fd 0
@@ -2784,22 +2793,15 @@ impl Executor {
                 Err(_) => ProcsubPlanCapture::Failed,
             },
             ProcsubPlanMode::WriteAppend => match open_redirect_append(&session_target) {
-                Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                    handle: crate::fd::into_handle(file),
-                    closed: std::cell::Cell::new(false),
-                    adopted: false,
-                    path: session_target,
-                })),
+                Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target)),
                 Err(_) => ProcsubPlanCapture::Failed,
             },
             ProcsubPlanMode::WriteTruncate => {
                 match self.create_redirect_output_for(Some(redirect), target, redirect.clobber) {
-                    Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                        handle: crate::fd::into_handle(file),
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: session_target,
-                    })),
+                    Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_redirect_file(
+                        file,
+                        session_target,
+                    )),
                     Err(_) => ProcsubPlanCapture::Failed,
                 }
             }
@@ -2809,12 +2811,9 @@ impl Executor {
                     .write(true)
                     .open(&session_target)
                 {
-                    Ok(file) => ProcsubPlanCapture::Captured(Rc::new(FileFd {
-                        handle: crate::fd::into_handle(file),
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: session_target,
-                    })),
+                    Ok(file) => {
+                        ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target))
+                    }
                     Err(_) => ProcsubPlanCapture::Failed,
                 }
             }
@@ -2888,6 +2887,7 @@ impl Executor {
             closed: std::cell::Cell::new(false),
             adopted: false,
             path: PathBuf::from("ambient:stdout"),
+            is_socket: crate::fd::is_socket_handle(handle),
         }))
     }
 
@@ -2896,12 +2896,10 @@ impl Executor {
             return None;
         }
         let file = crate::executor::shell_options::background_capture_write_end()?;
-        Some(Rc::new(crate::executor::fd_table::FileFd {
-            handle: crate::fd::into_handle(file),
-            closed: std::cell::Cell::new(false),
-            adopted: false,
-            path: PathBuf::from("ambient:stdout"),
-        }))
+        Some(crate::executor::fd_table::FileFd::from_file(
+            file,
+            PathBuf::from("ambient:stdout"),
+        ))
     }
 
     pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {
@@ -2924,6 +2922,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: PathBuf::from(label),
+                        is_socket: crate::fd::is_socket_handle(dup),
                     })
                 })
             }),
@@ -2963,6 +2962,7 @@ impl Executor {
                                 closed: std::cell::Cell::new(false),
                                 adopted: false,
                                 path: PathBuf::from(label),
+                                is_socket: crate::fd::is_socket_handle(dup),
                             })
                         })
                     })
@@ -2983,6 +2983,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: PathBuf::from(label),
+                        is_socket: crate::fd::is_socket_handle(dup),
                     })
                 })
             }),
@@ -3186,6 +3187,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: file.path.clone(),
+                        is_socket: file.is_socket,
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);
@@ -3230,6 +3232,7 @@ impl Executor {
                         closed: std::cell::Cell::new(false),
                         adopted: false,
                         path: file.path.clone(),
+                        is_socket: file.is_socket,
                     });
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);
@@ -4302,10 +4305,11 @@ impl Executor {
         // behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         // Same environment transport as the `cmd &` respawn
-        // (compound_exec.rs execute_background_ast_command): the process env
-        // merged with the shell's env_vars, `__RUBASH_*` keys crossing only
+        // (compound_exec.rs execute_background_ast_command): the session's
+        // environment view (rubash#4205) merged with the shell's env_vars,
+        // `__RUBASH_*` keys crossing only
         // through the spawn-inherited whitelist, and the parent's caught
         // traps cancelled for the child (subst.c:6421).
         // rubash#2259: the process-env base crosses through the same
@@ -4315,13 +4319,11 @@ impl Executor {
         // planted there by a foreign parent rode into the child
         // unadjudicated. Explicit stamps inserted after this merge are
         // unaffected.
-        let mut env_map: std::collections::BTreeMap<String, String> =
-            crate::executor::env_helpers::process_env_pairs()
-                .into_iter()
-                .filter(|(key, _)| {
-                    !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key)
-                })
-                .collect();
+        let mut env_map: std::collections::BTreeMap<String, String> = self
+            .session_env_pairs()
+            .into_iter()
+            .filter(|(key, _)| !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key))
+            .collect();
         // rubash#2486: the snapshot, not the write-behind live table, so
         // the attribute markers (`__RUBASH_*_VARS`) ride to the respawned
         // child (same reason as the `cmd &` site in compound_exec.rs).
@@ -4422,9 +4424,9 @@ impl Executor {
         // SIGINT/SIGQUIT while job control is off — the entry-ignore marker
         // the `&` respawn stamps.
         #[cfg(unix)]
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if !self.shell_state.env_vars.shell_option_enabled("monitor") {
             env_map.insert(
-                crate::builtins::kill::ASYNC_CHILD_ENV_KEY.to_string(),
+                crate::signals::ASYNC_CHILD_ENV_KEY.to_string(),
                 "1".to_string(),
             );
         }
@@ -4701,6 +4703,10 @@ impl Executor {
             None => self.procsub_plan_stdio(spawn_plan.get(2).or(ambient_stderr.as_ref())),
         };
         let mut process = std::process::Command::new(&exe);
+        // rubash#4205: the entries below layer over this session's
+        // environment view, not over the inherited process block (see
+        // apply_session_env_base).
+        self.apply_session_env_base(&mut process);
         process
             .args(&spawn_args)
             // rubash#3965 (captain graft of #4010): respawn state channel —
@@ -4762,7 +4768,7 @@ impl Executor {
                 // feed must end as EPIPE, not kill the shell (SIGPIPE is
                 // SIG_DFL process-wide since rubash#1333).
                 #[cfg(unix)]
-                crate::builtins::kill::block_sigpipe_on_this_thread();
+                crate::signals::block_sigpipe_on_this_thread();
                 let _ = stdin.write_all(&input);
             });
             // rubash#2179: the feed thread is not fire-and-forget. The
@@ -5133,9 +5139,9 @@ impl Executor {
             .map(|&index| entries[index].clone())
             .collect();
         let file = self.respawn_state_temp_path().ok().and_then(|path| {
-            fs::write(
+            Self::write_respawn_transport_file(
                 &path,
-                crate::invocation::encode_respawn_state_entries(&spilled),
+                &crate::invocation::encode_respawn_state_entries(&spilled),
             )
             .ok()
             .map(|()| path)
@@ -5154,6 +5160,48 @@ impl Executor {
             path.to_string_lossy().into_owned(),
         ));
         (kept, Some(path))
+    }
+
+    /// rubash#4442: write a respawn transport file (the `-c` command
+    /// script, the spilled state entries) with owner-only permissions
+    /// pinned at creation. A plain `fs::write` inherits 0666 & ~umask,
+    /// and a session running under a restrictive umask (the modernish
+    /// test harness runs `umask 777`) produced mode-000 files: the
+    /// respawned child could not read its own command file,
+    /// materialized an empty `-c` operand and exited 0 without ever
+    /// running the payload — background jobs silently did nothing.
+    /// These files carry the full command string and shell state, so
+    /// 0600 is the right mode on privacy grounds as well.
+    pub(in crate::executor) fn write_respawn_transport_file(
+        path: &std::path::Path,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::io::Write;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                // CWE-377: request owner-only at creation so the
+                // file never exists, even briefly, with the ambient
+                // 0666 & ~umask mode a bare create would give it.
+                .mode(0o600)
+                .open(path)?;
+            // The creation mode is still masked by the session
+            // umask (umask 777 yields 000), and `.mode` does not
+            // apply to a pre-existing file, so pin the bits to
+            // exactly 0600 with an explicit chmod on the open file
+            // as well: creation mode keeps the window closed, the
+            // chmod guarantees the final bits.
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            file.write_all(bytes)
+        }
+        #[cfg(not(unix))]
+        {
+            fs::write(path, bytes)
+        }
     }
 
     /// Resolve `$TMPDIR` (or the platform default) into a unique,
@@ -5528,6 +5576,31 @@ mod respawn_state_spill_tests {
         let decoded =
             crate::invocation::decode_respawn_state_entries(&bytes).expect("state file decodes");
         assert_eq!(decoded, vec![entry("HUGE", 200_000)]);
+    }
+
+    #[test]
+    fn transport_files_are_owner_only() {
+        // rubash#4442: respawn transport files must be readable by
+        // the respawned child even under a session umask that strips
+        // the read bits (the modernish harness runs `umask 777`, and
+        // background jobs silently ran an empty `-c`). The writer
+        // pins owner-only permissions explicitly instead of relying
+        // on the umask-masked creation mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let executor = Executor::new();
+            let entries = vec![entry("HUGE", 200_000)];
+            let (_kept, file) = executor.spill_respawn_env_entries(entries, 100);
+            let path = file.expect("a state file must be written");
+            let mode = std::fs::metadata(&path)
+                .expect("state file metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(mode, 0o600, "state transport file is owner-only");
+        }
     }
 
     #[test]

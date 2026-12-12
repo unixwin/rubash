@@ -5,6 +5,7 @@
 // - lib/tilde/tilde.h
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 pub const QUOTED_ASSIGNMENT_VALUE: char = crate::executor::markers::QUOTED_WORD_VALUE_PREFIX;
 
@@ -24,7 +25,7 @@ pub const QUOTED_ASSIGNMENT_VALUE: char = crate::executor::markers::QUOTED_WORD_
 /// get_current_user_info (shell.c:1878) fills from
 /// `getpwuid (current_user.uid)` — pw_dir when an entry exists, and
 /// `"/"` when the uid has no passwd entry at all (rubash#1908).
-pub(crate) fn tilde_home(env_vars: &HashMap<String, String>) -> Option<String> {
+pub(crate) fn tilde_home<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<String> {
     if let Some(home) = env_vars.get("HOME") {
         return Some(home.clone());
     }
@@ -37,8 +38,7 @@ pub(crate) fn tilde_home(env_vars: &HashMap<String, String>) -> Option<String> {
         if let Some(home) = env_vars.get("USERPROFILE").filter(|v| !v.is_empty()) {
             return Some(home.clone());
         }
-        std::env::var("USERPROFILE")
-            .ok()
+        crate::executor::session_env::active_session_env_var("USERPROFILE")
             .filter(|value| !value.is_empty())
     }
     #[cfg(unix)]
@@ -57,11 +57,14 @@ pub(crate) fn tilde_home(env_vars: &HashMap<String, String>) -> Option<String> {
 
 /// Same value as `tilde_home`, flattened for callers (readline's ~/.inputrc,
 /// the `$(cd`/`pwd` fast path) that want "" when no home source exists.
-pub fn home_value(env_vars: &HashMap<String, String>) -> String {
+pub fn home_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     tilde_home(env_vars).unwrap_or_default()
 }
 
-pub fn expand_word_prefix(word: &str, env_vars: &HashMap<String, String>) -> Option<String> {
+pub fn expand_word_prefix<S: BuildHasher>(
+    word: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<String> {
     if let Some(rest) = word.strip_prefix("~/") {
         return Some(format!("{}/{}", home_value(env_vars), rest));
     }
@@ -97,9 +100,9 @@ pub fn expand_word_prefix(word: &str, env_vars: &HashMap<String, String>) -> Opt
 /// characters, so the lexer computes the verdict where the raw word
 /// exists and carries it in-band as QUOTED_WORD_PREFIX — vetoed words
 /// never reach this function.
-pub fn tilde_prefix_split<'a>(
+pub fn tilde_prefix_split<'a, S: BuildHasher>(
     word: &'a str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<(String, &'a str)> {
     let rest = word.strip_prefix('~')?;
     let (span, remainder) = match rest.find('/') {
@@ -165,9 +168,9 @@ pub fn protect_tilde_prefix(value: &str, ifs: &str) -> String {
 /// the prefix is a special form that cannot resolve (keep the word
 /// verbatim), and None when the prefix is not a special form at all
 /// (the caller falls through to the `~user` lookup).
-pub fn special_tilde_expansion(
+pub fn special_tilde_expansion<S: BuildHasher>(
     word: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<Option<String>> {
     let rest = word.strip_prefix('~')?;
     // Integration merge (k2 #1232 + k3 #1244): GNU also ends the special
@@ -243,7 +246,10 @@ pub fn special_tilde_expansion(
 /// remainder glues verbatim (GNU: `echo ~root:sub` prints `/root:sub`). A
 /// user that cannot be found returns None, and the caller keeps the word
 /// verbatim (GNU savestring(filename)).
-fn expand_user_tilde_word(word: &str, env_vars: &HashMap<String, String>) -> Option<String> {
+fn expand_user_tilde_word<S: BuildHasher>(
+    word: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<String> {
     let rest = word.strip_prefix('~')?;
     let (user, tail) = match rest.find(['/', ':']) {
         Some(index) => (&rest[..index], Some(&rest[index..])),
@@ -272,7 +278,10 @@ fn expand_user_tilde_word(word: &str, env_vars: &HashMap<String, String>) -> Opt
 /// spelling of getpwnam). Non-unix/embedded builds keep the winuxcmd
 /// `/etc/passwd` file convention below.
 #[cfg(unix)]
-pub fn passwd_home_for_user(user: &str, _env_vars: &HashMap<String, String>) -> Option<String> {
+pub fn passwd_home_for_user<S: BuildHasher>(
+    user: &str,
+    _env_vars: &HashMap<String, String, S>,
+) -> Option<String> {
     use std::ffi::CString;
 
     // A name with an embedded NUL cannot exist in the passwd database.
@@ -341,7 +350,10 @@ fn pw_dir_from_lookup(
 /// `/etc` lives. No passwd file ships with the repository — tests create
 /// their own fixture under a temporary root and delete it afterwards.
 #[cfg(not(unix))]
-pub fn passwd_home_for_user(user: &str, env_vars: &HashMap<String, String>) -> Option<String> {
+pub fn passwd_home_for_user<S: BuildHasher>(
+    user: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<String> {
     let path = crate::executor::path::shell_path_to_windows("/etc/passwd", env_vars);
     let content = std::fs::read_to_string(path).ok()?;
     passwd_home_from_content(&content, user)
@@ -369,7 +381,10 @@ fn passwd_home_from_content(content: &str, user: &str) -> Option<String> {
         })
 }
 
-pub fn expand_assignment_value(value: &str, env_vars: &HashMap<String, String>) -> String {
+pub fn expand_assignment_value<S: BuildHasher>(
+    value: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let Some(value) = value.strip_prefix(QUOTED_ASSIGNMENT_VALUE) else {
         if !assignment_value_needs_tilde_expansion(value, true) {
             return value.to_string();
@@ -502,9 +517,9 @@ fn assignment_tilde_segments(value: &str) -> Vec<&str> {
 /// resolved directory text carries no character the re-lexing of the
 /// rewritten raw word could reinterpret (whitespace, quotes, `$`,
 /// backslash, backtick).
-pub fn expand_unquoted_tildes_in_raw_assignment_rhs(
+pub fn expand_unquoted_tildes_in_raw_assignment_rhs<S: BuildHasher>(
     raw_rhs: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<String> {
     let chars: Vec<char> = raw_rhs.chars().collect();
     let mut out = String::with_capacity(raw_rhs.len());
@@ -646,9 +661,9 @@ pub fn expand_unquoted_tildes_in_raw_assignment_rhs(
     changed.then_some(out)
 }
 
-pub fn expand_assignment_tilde_value(
+pub fn expand_assignment_tilde_value<S: BuildHasher>(
     value: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     expand_after_colon: bool,
 ) -> String {
     if !expand_after_colon {
@@ -677,9 +692,9 @@ pub fn expand_assignment_tilde_value(
 /// tail — the original text after the tilde prefix — stays live for
 /// the walker, the same split the word path makes with
 /// `tilde_prefix_split` + `expand_word(remainder)`.
-pub fn expand_assignment_value_protected(
+pub fn expand_assignment_value_protected<S: BuildHasher>(
     value: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> String {
     let value = strip_assignment_quote_marker(value);
     if !assignment_value_needs_tilde_expansion(value, true) {
@@ -692,7 +707,10 @@ pub fn expand_assignment_value_protected(
         .join(":")
 }
 
-fn expand_tilde_segment_protected(segment: &str, env_vars: &HashMap<String, String>) -> String {
+fn expand_tilde_segment_protected<S: BuildHasher>(
+    segment: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let Some(rest) = segment.strip_prefix('~') else {
         return segment.to_string();
     };
@@ -770,7 +788,10 @@ fn protect_assignment_tilde_result(value: &str) -> String {
     output
 }
 
-pub(crate) fn expand_tilde_segment(segment: &str, env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn expand_tilde_segment<S: BuildHasher>(
+    segment: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let Some(rest) = segment.strip_prefix('~') else {
         return segment.to_string();
     };

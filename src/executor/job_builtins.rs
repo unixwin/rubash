@@ -63,8 +63,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let status = {
-            let row = super::builtin_table::builtin_table_row("times")
-                .expect("times row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("times") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::times::execute_with_io(
                 row,
@@ -136,8 +137,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let action = {
-            let row =
-                super::builtin_table::builtin_table_row("jobs").expect("jobs row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("jobs") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::jobs::execute_with_io(
                 row,
@@ -443,8 +445,9 @@ impl Executor {
         // rubash#1156) and `--help` are reported HERE, before `-p`
         // validation and before the pending-trap check, which is
         // the GNU order. The last `-p` wins (rubash#2933).
-        let row =
-            super::builtin_table::builtin_table_row("wait").expect("wait row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row("wait") else {
+            return Ok(2);
+        };
         let words: &[String] = &cmd.words[1..];
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
@@ -637,7 +640,7 @@ impl Executor {
             // name leaves the export environment unconditionally
             // (variables.c:3839). Dropping only the mirror entry leaves
             // the inherited process-env copy to resurrect through
-            // exact_case_env_var, nounset boundness, and the spawn env
+            // session_env_var_exact, nounset boundness, and the spawn env
             // base — the #943 residue class (#971). A local binding takes
             // makunbound's invisible-mark branch (variables.c:3984-4005)
             // instead of disappearing outright.
@@ -645,7 +648,7 @@ impl Executor {
             if !self.unset_outer_local_variable(&unbind_name) {
                 self.shell_state.env_vars.remove(&unbind_name);
                 self.shell_state.variables.remove(&unbind_name);
-                crate::executor::local_helpers::unset_process_env(&unbind_name);
+                crate::executor::local_helpers::unset_session_env(&unbind_name);
                 self.shell_state.env_vars.remove_unset_marks(&unbind_name);
                 // GNU: an unbound dynamic variable stays unbound for the
                 // shell's lifetime (the unset builtin's UNSET_DYNAMIC_VARS
@@ -1379,8 +1382,7 @@ impl Executor {
         // empty table makes the scan plus cleanup below no-ops, so skip the
         // consults too. Any `&` spawn restores the full path next iteration.
         let interactive = self.invocation_interactive();
-        let job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         if interactive && job_control {
             return;
         }
@@ -1568,13 +1570,19 @@ impl Executor {
     }
 
     /// Command text for a foreground child's signal-death notice
-    /// (rubash#229). GNU prints the job's `command` string — the pipeline
-    /// text as typed (jobs.c make_job stores the_printed_command), not a
-    /// re-quoted argv. __RUBASH_LAST_COMMAND holds exactly that source text
-    /// for the command currently executing (public_accessors
-    /// set_current_command); the expanded `cmd`'s words no longer match
-    /// their WordMetadata (the raw-vs-value filter fails and every word
-    /// falls into the single-quote fallback), so prefer it and keep
+    /// (rubash#229). GNU prints the dying process's own job-table command
+    /// (jobs.c:2172 pretty_print_job -> jobs.c:2112-2113 print_pipeline). A
+    /// member forked inside a multi-command `( )` is the subshell's own
+    /// job and names the bare member text; only when the body runs in the
+    /// parens process under CMD_NO_FORK (execute_cmd.c:1799-1806) is the
+    /// death the parent table's whole-`( ... )` job. Rubash runs the
+    /// region flat, so consult the entry-time classification instead of
+    /// wrapping every open subshell (rubash#2697).
+    /// __RUBASH_LAST_COMMAND holds the source text for the command
+    /// currently executing (public_accessors set_current_command); the
+    /// expanded `cmd`'s words no longer match their WordMetadata (the
+    /// raw-vs-value filter fails and every word falls into the
+    /// single-quote fallback), so prefer it and keep
     /// bash_command_source_text as the shape-preserving fallback.
     pub(crate) fn signal_notice_command_text(&self, cmd: &CommandNode) -> String {
         let text = if let Some(text) = self
@@ -1587,14 +1595,7 @@ impl Executor {
         } else {
             bash_command_source_text(cmd)
         };
-        // GNU's job for a `( ... )` is the subshell pipeline itself, so the
-        // notice prints `( <inner text> )` (jobs.c pretty_print_job wraps
-        // the subshell's stored command). Rubash runs the subshell flat, and
-        // the notice fires for the inner child — wrap when one is open. The
-        // single-pipeline subshell (the shape the notices occur in) matches
-        // byte-for-byte; a multi-command subshell reports its last member's
-        // text inside the parens.
-        if self.shell_state.subshell_depth.get() > 0 && !text.starts_with('(') {
+        if self.shell_state.subshell_body_no_fork.get() && cmd.subshell_command.is_none() {
             format!("( {text} )")
         } else {
             text
@@ -1923,7 +1924,7 @@ impl Executor {
                 crate::builtins::trap::active_trap_action_ref(&self.shell_state.env_vars, &name)
                     .is_some()
             });
-            let description = crate::builtins::kill::signal_death_description(signal);
+            let description = crate::signals::signal_death_description(signal);
             let padding = 27usize.saturating_sub(description.chars().count());
             if !trapped && signal != SIGTERM {
                 // Branch 1 (jobs.c:4625-4641): the "name: line N: PID desc
@@ -2097,7 +2098,7 @@ impl Executor {
         self.disposal_prev_mark.set(self.disposal_wait_count.get());
         let state_observe = force_observe
             || foreground_blocked
-            || (crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            || (self.shell_state.env_vars.shell_option_enabled("monitor")
                 && self.stdin_source_is_terminal());
         let observe = state_observe;
         let pipe_read_disposal = line_advanced && !self.pipe_read_drained_coprocs.is_empty();
@@ -2559,7 +2560,7 @@ impl Executor {
         let pid_name = format!("{name}_PID");
         self.shell_state.env_vars.remove(&pid_name);
         self.shell_state.variables.remove(&pid_name);
-        crate::executor::local_helpers::unset_process_env(&pid_name);
+        crate::executor::local_helpers::unset_session_env(&pid_name);
         self.shell_state.env_vars.remove_unset_marks(&pid_name);
         // The __RUBASH_COPROC_{STDIN,STDOUT}_<pid> bookkeeping keys written
         // at bind are this coproc's fd-channel state — same drop rule.
@@ -2568,7 +2569,7 @@ impl Executor {
             format!("__RUBASH_COPROC_STDOUT_{pid}"),
         ] {
             self.shell_state.env_vars.remove(&key);
-            crate::executor::local_helpers::unset_process_env(&key);
+            crate::executor::local_helpers::unset_session_env(&key);
         }
         let unbind_name = self
             .resolved_variable_name(&name)
@@ -2583,7 +2584,7 @@ impl Executor {
         }
         self.shell_state.env_vars.remove(&unbind_name);
         self.shell_state.variables.remove(&unbind_name);
-        crate::executor::local_helpers::unset_process_env(&unbind_name);
+        crate::executor::local_helpers::unset_session_env(&unbind_name);
         self.shell_state.env_vars.remove_unset_marks(&unbind_name);
     }
 
@@ -2649,7 +2650,7 @@ impl Executor {
                 fd_output_process_substitution_key(fd),
             ] {
                 self.shell_state.env_vars.remove(&key);
-                crate::executor::local_helpers::unset_process_env(&key);
+                crate::executor::local_helpers::unset_session_env(&key);
             }
             self.shell_state
                 .env_vars
@@ -2662,7 +2663,7 @@ impl Executor {
             let dropped = (key.starts_with(FD_STDIN_PREFIX) || key.starts_with(FD_OUTPUT_PREFIX))
                 && value == &coproc_prefix;
             if dropped {
-                crate::executor::local_helpers::unset_process_env(key);
+                crate::executor::local_helpers::unset_session_env(key);
             }
             !dropped
         });
@@ -2728,6 +2729,27 @@ impl Executor {
         retain_for_explicit_wait: bool,
         force: bool,
     ) -> Result<WaitPidOutcome, ExecuteError> {
+        self.wait_for_background_pid_inner(pid, retain_for_explicit_wait, force, None)
+    }
+
+    /// The body of [`Self::wait_for_background_pid`]. `stop_window` is
+    /// set only by the Windows `fg` wait (rubash#3467): fg's wait_for
+    /// runs with the job holding the terminal (jobs.c:3917-3918
+    /// start_job, then jobs.c:3938 wait_for), so it is the one wait a
+    /// console ^Z addresses, and the WUNTRACED report of the re-stop
+    /// (jobs.c:4077) is a wait outcome. The `wait` builtin's job is in
+    /// the background — the ^Z goes to the shell itself there, which
+    /// ignores it — so its waits pass `None`, as unix always does (its
+    /// fg wait under job control is wait_for_fg_job_control).
+    fn wait_for_background_pid_inner(
+        &mut self,
+        pid: u32,
+        retain_for_explicit_wait: bool,
+        force: bool,
+        stop_window: Option<&crate::signals::console_stop::ForegroundStopWindow<'_>>,
+    ) -> Result<WaitPidOutcome, ExecuteError> {
+        #[cfg(unix)]
+        let _ = stop_window;
         // GNU trap.c:604-611: a trapped signal arriving while the wait
         // builtin blocks longjmps out of the wait FROM THE SIGNAL HANDLER --
         // the signal wins over the child's exit even when both are pending
@@ -2861,6 +2883,17 @@ impl Executor {
                 }
                 break crate::executor::wait_status::process_exit_status(&done);
             }
+            // rubash#3467 (Windows): the console ^Z reached fg's job —
+            // the re-stop. A stop that could not land (the member
+            // finished in the race) leaves the wait running; the next
+            // poll reaps it.
+            #[cfg(not(unix))]
+            if stop_window.is_some_and(|window| window.take_request()) {
+                if let Some(stopped) = self.windows_restop_fg_job(pid) {
+                    self.background_children.insert(pid, child);
+                    return Ok(stopped);
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         self.join_coproc_stderr_forwarder(pid)?;
@@ -2879,6 +2912,63 @@ impl Executor {
         self.shell_state.job_table.mark_job_waited_by_pid(pid);
         self.forget_background_runtime(pid);
         Ok(WaitPidOutcome::Status(status))
+    }
+
+    /// rubash#3467 (Windows only): fg's re-stop — the console ^Z
+    /// reached the job fg resumed and is waiting on, the stop GNU's
+    /// waitchld reports under WUNTRACED (jobs.c:4077) and
+    /// set_job_status_and_cleanup records (jobs.c:4336-4343). The
+    /// terminal's SIGTSTP stops the job's whole process group, so
+    /// every live member is suspended — the waited one (`pid`, whose
+    /// handle the caller holds and parks again) and each other member
+    /// still parked in `background_children` — through the kill
+    /// builtin's Windows STOP path, and each suspended member goes
+    /// Stopped. The job then settles exactly like a first stop
+    /// (`windows_settle_stopped_job`: current, background-listed,
+    /// SIGTSTP loop breaking), and the caller's Stopped arm prints the
+    /// notice into fg's output and ends fg at 128+20 (jobs.c:3220-3221,
+    /// the unix fg arm's shape). `None` when the waited member could
+    /// not be suspended — it finished in the race — so there is no
+    /// stop to report. Owed: grandchildren a member spawned are not
+    /// recorded pids and are not suspended (Windows has no process
+    /// group; the resume side, deliver_job_sigcont, is per-pid too).
+    #[cfg(not(unix))]
+    fn windows_restop_fg_job(&mut self, pid: u32) -> Option<WaitPidOutcome> {
+        let stop_signal = crate::builtins::kill::SIGTSTP_NUMBER;
+        if crate::builtins::kill::send_signal(pid, stop_signal).is_err() {
+            return None;
+        }
+        let job_id = self.shell_state.job_table.job_id_for_pid(pid);
+        let other_live_members: Vec<u32> = job_id
+            .and_then(|job_id| self.shell_state.job_table.jobs.get(&job_id))
+            .map(|entry| {
+                entry
+                    .pids
+                    .iter()
+                    .copied()
+                    .filter(|member| {
+                        *member != pid
+                            && entry.processes.get(member).is_some_and(|process| {
+                                process.state != crate::jobs::ProcessState::Completed
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        for member in other_live_members {
+            if self.background_children.contains_key(&member)
+                && crate::builtins::kill::send_signal(member, stop_signal).is_ok()
+            {
+                self.shell_state
+                    .job_table
+                    .mark_stopped(member, Some(stop_signal));
+            }
+        }
+        self.windows_settle_stopped_job(pid, stop_signal);
+        Some(WaitPidOutcome::Stopped {
+            job_id: job_id.unwrap_or(0),
+            stop_signal,
+        })
     }
 
     /// rubash#2398: fg's wait while the job-control channel is live —
@@ -3143,19 +3233,18 @@ impl Executor {
     /// associated with that signal shall be taken").
     fn wait_pending_signal_status(&mut self) -> Result<Option<i32>, ExecuteError> {
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return Ok(None);
         }
-        let posixly =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix");
+        let posixly = self.shell_state.env_vars.shell_option_enabled("posix");
         let mut interrupt = None;
         for &signal in &signals {
             // SIGCHLD only breaks out of `wait` under posixly_correct.
             // SIGCHLD follows the target numbering (17 Linux / 20 Darwin)
             // via kill::SIGCHLD_NUMBER; the non-unix mailbox wire format
             // keeps Linux numbering by contract.
-            if signal == crate::builtins::kill::SIGCHLD_NUMBER && !posixly {
+            if signal == crate::signals::SIGCHLD_NUMBER && !posixly {
                 continue;
             }
             let Some(name) = super::trap_exec::signal_trap_name(signal) else {
@@ -3169,6 +3258,11 @@ impl Executor {
                 // Explicitly ignored (trap '' USR1) or SIGCHLD under posix:
                 // not fatal, not interrupting.
                 Some(_) => continue,
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself — a SIGTSTP addressed to the
+                // shell neither stops nor interrupts its `wait`
+                // (rubash#3467, see interactive_shell_ignores_stop_signal).
+                None if self.interactive_shell_ignores_stop_signal(signal) => continue,
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, interrupting the wait, is the
@@ -3200,7 +3294,7 @@ impl Executor {
                   // gives None for out-of-range) are dropped with the rest.
             }
         }
-        crate::builtins::kill::requeue_pending_signals(signals);
+        crate::signals::requeue_pending_signals(signals);
         Ok(interrupt.map(|signal| 128 + signal))
     }
 
@@ -3349,7 +3443,7 @@ impl Executor {
                     // Killed, ...), not the flattened 128+signal status
                     // (rubash#1256).
                     crate::jobs::ProcessState::Completed => match job.term_signal {
-                        Some(signal) => crate::builtins::kill::signal_death_description(signal),
+                        Some(signal) => crate::signals::signal_death_description(signal),
                         None => match job.exit_status.unwrap_or(1) {
                             0 => "Done".to_string(),
                             status => format!("Exit {status}"),
@@ -3456,8 +3550,9 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let action = {
-            let row = super::builtin_table::builtin_table_row("disown")
-                .expect("disown row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("disown") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::disown::execute_with_io(
                 row,
@@ -3914,8 +4009,9 @@ impl Executor {
                 crate::builtins::fg_bg::JobControlBuiltin::Fg => "fg",
                 crate::builtins::fg_bg::JobControlBuiltin::Bg => "bg",
             };
-            let row = super::builtin_table::builtin_table_row(row_name)
-                .expect("fg/bg row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row(row_name) else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::fg_bg::execute_with_io(
                 row,
@@ -3931,8 +4027,7 @@ impl Executor {
         // control" before any operand processing, regardless of whether
         // background jobs exist. A background job table entry alone does
         // not imply job control.
-        let has_job_control =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor");
+        let has_job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
         let status = match action {
             // `--help` bypasses the job-control gate (fg_bg.def
             // CHECK_HELPOPT runs before the `job_control == 0`
@@ -4140,8 +4235,16 @@ impl Executor {
         } else {
             self.wait_for_background_pid(pid, false, false)
         };
+        // rubash#3467: on Windows fg's wait is the foreground job's —
+        // the wait a console ^Z addresses — so it holds the
+        // console-stop window, and a re-stop is a wait outcome
+        // (WaitPidOutcome::Stopped below), the unix WUNTRACED arm's
+        // twin.
         #[cfg(not(unix))]
-        let wait_result = self.wait_for_background_pid(pid, false, false);
+        let wait_result = {
+            let stop_window = self.foreground_stop_window();
+            self.wait_for_background_pid_inner(pid, false, false, stop_window.as_ref())
+        };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait.
         #[cfg(unix)]
@@ -4167,7 +4270,8 @@ impl Executor {
         match wait_outcome? {
             WaitPidOutcome::Status(status) | WaitPidOutcome::Interrupted(status) => Ok(status),
             // The job stopped again under fg's wait (reachable via
-            // wait_for_fg_job_control, rubash#2398): GNU reports the
+            // wait_for_fg_job_control, rubash#2398, and on Windows via
+            // the console-stop re-stop arm, rubash#3467): GNU reports the
             // stop as fg's own output — the notice rides fg's stderr
             // so it lands after the command text printed above, in
             // the order wait_for's notify produces it. Same
@@ -4201,8 +4305,7 @@ impl Executor {
                 .map(|job| Some(job.as_str()))
                 .collect::<Vec<_>>()
         };
-        let posixly =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix");
+        let posixly = self.shell_state.env_vars.shell_option_enabled("posix");
 
         let mut status = 0;
         for job in requested {
@@ -4401,8 +4504,9 @@ impl Executor {
         let login_shell = self.invocation_login() && !self.shell_state.subshell_login_cleared.get();
         let mut stdout = Vec::new();
         let (status, too_many_arguments) = {
-            let row = super::builtin_table::builtin_table_row("suspend")
-                .expect("suspend row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("suspend") else {
+                return Ok(2);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::suspend::execute_with_io(
                 row,
@@ -4883,8 +4987,7 @@ impl Executor {
             };
             // fc.def:334: rh = remember_on_history (the `history` set -o
             // option; on for interactive shells).
-            let remember =
-                crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "history");
+            let remember = self.shell_state.env_vars.shell_option_enabled("history");
             crate::builtins::fc::execute_with_history(
                 &cmd.words[1..],
                 &self.diagnostic_prefix(),
@@ -5612,11 +5715,15 @@ impl Executor {
                             // path).
                             framed_fd_table = Some(self.fd_table.saved_table());
                             if let Err(error) = self.bind_conditional_stdio_redirects(cmd) {
-                                self.fd_table = framed_fd_table.take().unwrap();
+                                if let Some(saved) = framed_fd_table.take() {
+                                    self.fd_table = saved;
+                                }
                                 return Err(error);
                             }
                             if let Err(error) = self.write_default_stderr(&stderr) {
-                                self.fd_table = framed_fd_table.take().unwrap();
+                                if let Some(saved) = framed_fd_table.take() {
+                                    self.fd_table = saved;
+                                }
                                 return Err(error);
                             }
                             stderr.clear();
@@ -6246,7 +6353,7 @@ impl Executor {
             self.shell_state.env_vars.remove(name);
             self.shell_state.variables.remove(name);
             // G-03: journal the completion-state cleanup removal.
-            crate::executor::local_helpers::mirror_env_remove(name);
+            crate::executor::local_helpers::remove_session_env(name);
         }
     }
 }
@@ -6425,21 +6532,27 @@ impl CompgenWordlistScanner<'_> {
                 }
                 '$' if self.peek_next() == Some('"') => {
                     quoted = true;
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(&mut piece);
                     self.dquote_span(&mut piece);
                 }
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(&mut piece),
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(&mut piece),
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(&mut piece),
             }
         }
         (piece, quoted)
     }
 
+    fn push_bump(&mut self, piece: &mut String) {
+        if let Some(ch) = self.bump() {
+            piece.push(ch);
+        }
+    }
+
     fn squote_span(&mut self, piece: &mut String) {
         piece.push(self.bump().unwrap_or('\''));
         while let Some(c) = self.peek() {
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '\'' {
                 break;
             }
@@ -6451,13 +6564,13 @@ impl CompgenWordlistScanner<'_> {
         piece.push(self.bump().unwrap_or('\''));
         while let Some(c) = self.peek() {
             if c == '\\' {
-                piece.push(self.bump().unwrap());
+                self.push_bump(piece);
                 if let Some(escaped) = self.bump() {
                     piece.push(escaped);
                 }
                 continue;
             }
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '\'' {
                 break;
             }
@@ -6469,21 +6582,21 @@ impl CompgenWordlistScanner<'_> {
         while let Some(c) = self.peek() {
             match c {
                 '"' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     break;
                 }
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     // Inside double quotes a backslash quotes only
                     // $, `, ", \ and newline (skip_double_quoted).
                     if matches!(self.peek(), Some('$' | '`' | '"' | '\\' | '\n')) {
-                        piece.push(self.bump().unwrap());
+                        self.push_bump(piece);
                     }
                 }
                 '`' => self.backquote_span(piece),
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(piece),
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(piece),
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }
@@ -6492,13 +6605,13 @@ impl CompgenWordlistScanner<'_> {
         piece.push(self.bump().unwrap_or('`'));
         while let Some(c) = self.peek() {
             if c == '\\' {
-                piece.push(self.bump().unwrap());
+                self.push_bump(piece);
                 if let Some(escaped) = self.bump() {
                     piece.push(escaped);
                 }
                 continue;
             }
-            piece.push(self.bump().unwrap());
+            self.push_bump(piece);
             if c == '`' {
                 break;
             }
@@ -6513,7 +6626,7 @@ impl CompgenWordlistScanner<'_> {
             let Some(c) = self.peek() else { break };
             match c {
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     if let Some(escaped) = self.bump() {
                         piece.push(escaped);
                     }
@@ -6523,20 +6636,20 @@ impl CompgenWordlistScanner<'_> {
                 '`' => self.backquote_span(piece),
                 '$' if self.peek_next() == Some('\'') => self.ansi_c_span(piece),
                 '$' if self.peek_next() == Some('(') => {
-                    piece.push(self.bump().unwrap());
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '$' if self.peek_next() == Some('{') => self.dollar_brace_span(piece),
                 '(' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 ')' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth -= 1;
                 }
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }
@@ -6549,7 +6662,7 @@ impl CompgenWordlistScanner<'_> {
             let Some(c) = self.peek() else { break };
             match c {
                 '\\' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     if let Some(escaped) = self.bump() {
                         piece.push(escaped);
                     }
@@ -6560,19 +6673,19 @@ impl CompgenWordlistScanner<'_> {
                 '$' if self.peek_next() == Some('\'') => self.ansi_c_span(piece),
                 '$' if self.peek_next() == Some('(') => self.dollar_paren_span(piece),
                 '$' if self.peek_next() == Some('{') => {
-                    piece.push(self.bump().unwrap());
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '{' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth += 1;
                 }
                 '}' => {
-                    piece.push(self.bump().unwrap());
+                    self.push_bump(piece);
                     depth -= 1;
                 }
-                _ => piece.push(self.bump().unwrap()),
+                _ => self.push_bump(piece),
             }
         }
     }

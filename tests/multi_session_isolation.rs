@@ -392,29 +392,37 @@ fn multi_session_isolation_matrix() {
         }
     }
 
-    // ---- G-03: env-mirror rollback --------------------------------------
-    // Session A mirrors a variable into the process env and spawn-verifies
-    // it; session B (born BEFORE the write) drops first; A spawn-verifies
-    // again — the variable must survive B's Drop. Pre-G-03, Drop restored
-    // the whole birth snapshot and silently un-wrote A's variable.
-    // `__RUBASH_*` names pass the process-env mirror gate unconditionally.
+    // ---- G-03 / rubash#4205: session environment isolation -------------
+    // Session A assigns a `__RUBASH_*` carrier (a name the session
+    // environment view tracks and projects into A's own children) and
+    // spawn-verifies it; session B (born BEFORE the write) spawns too,
+    // then drops; A spawn-verifies again. Pre-G-03, Drop restored the
+    // whole birth snapshot and silently un-wrote A's variable. Since
+    // rubash#4205 the write never reaches the shared process env at all
+    // (it used to be mirrored there with set_var — a data race against
+    // every sibling's getenv): it lives in A's own view, so B's children
+    // never see it, B's Drop cannot touch it, and A's Drop has nothing to
+    // restore.
     {
         const PROBE: &str = "__RUBASH_MS_PROBE";
         std::env::remove_var(PROBE);
         let root = fresh_root("envrollback");
         let dir_a = sess_dir(&root, 0);
+        let dir_b = sess_dir(&root, 1);
         std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
         let da = shell_path(&dir_a);
+        let db = shell_path(&dir_b);
         let mut a = Executor::new();
-        let b = Executor::new();
+        let mut b = Executor::new();
         run_source(&mut a, &format!("{PROBE}=probe-a"), false);
-        let mirrored = std::env::var(PROBE).ok();
+        let leaked = std::env::var(PROBE).ok();
         summary.push_str(&format!(
-            "G-03 env rollback: after A assigns, process env = {mirrored:?}\n"
+            "rubash#4205 env isolation: after A assigns, process env = {leaked:?}\n"
         ));
-        if mirrored.as_deref() != Some("probe-a") {
+        if leaked.is_some() {
             deviations.push(format!(
-                "G-03 env rollback: A's assignment never reached the process env mirror ({mirrored:?})"
+                "rubash#4205 env isolation: A's assignment leaked into the process env ({leaked:?})"
             ));
         }
         run_source(
@@ -422,16 +430,20 @@ fn multi_session_isolation_matrix() {
             &format!("/usr/bin/env > {da}/env_before.txt"),
             false,
         );
-        drop(b);
-        let after_b = std::env::var(PROBE).ok();
-        summary.push_str(&format!(
-            "G-03 env rollback: after B drops, process env = {after_b:?}\n"
-        ));
-        if after_b.as_deref() != Some("probe-a") {
-            deviations.push(format!(
-                "G-03 env rollback: B's Drop rolled back A's live variable (now {after_b:?})"
-            ));
+        let env_before = std::fs::read_to_string(dir_a.join("env_before.txt")).unwrap_or_default();
+        if !env_before.contains(&format!("{PROBE}=probe-a")) {
+            deviations.push(
+                "rubash#4205 env isolation: A's spawned child does not see A's own carrier"
+                    .to_string(),
+            );
         }
+        run_source(&mut b, &format!("/usr/bin/env > {db}/env_b.txt"), false);
+        let env_b = std::fs::read_to_string(dir_b.join("env_b.txt")).unwrap_or_default();
+        if env_b.contains(PROBE) {
+            deviations
+                .push("rubash#4205 env isolation: B's spawned child sees A's carrier".to_string());
+        }
+        drop(b);
         run_source(&mut a, &format!("/usr/bin/env > {da}/env_after.txt"), false);
         let env_after = std::fs::read_to_string(dir_a.join("env_after.txt")).unwrap_or_default();
         if !env_after.contains(&format!("{PROBE}=probe-a")) {
@@ -443,11 +455,11 @@ fn multi_session_isolation_matrix() {
         drop(a);
         let after_a = std::env::var(PROBE).ok();
         summary.push_str(&format!(
-            "G-03 env rollback: after A drops, process env = {after_a:?} (owner restore)\n"
+            "rubash#4205 env isolation: after A drops, process env = {after_a:?}\n"
         ));
         if after_a.is_some() {
             deviations.push(format!(
-                "G-03 env rollback: A's own Drop failed to restore its journaled write (still {after_a:?})"
+                "rubash#4205 env isolation: the process env holds A's carrier after its Drop ({after_a:?})"
             ));
         }
     }

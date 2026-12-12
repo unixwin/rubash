@@ -41,7 +41,10 @@ fn declare_written_operand_hints(
 /// in both directions. The row's spec string carries its leading
 /// `+` (plus mode); the letters are everything after it.
 pub(in crate::executor) fn declare_option_letters() -> &'static str {
-    match builtin_table_row("declare").expect("declare row").opt_spec {
+    let Some(row) = builtin_table_row("declare") else {
+        return "";
+    };
+    match row.opt_spec {
         OptSpec::Getopt(spec) => spec.trim_start_matches(['+', '-']),
         _ => "",
     }
@@ -170,7 +173,9 @@ fn scan_flag_only_spec(
 /// (declare.def: the function branch keys on `flags_on &
 /// att_function`).
 fn declare_has_function_option(args: &[String]) -> bool {
-    let row = builtin_table_row("declare").expect("declare row");
+    let Some(row) = builtin_table_row("declare") else {
+        return false;
+    };
     let (letters, _) = declare_option_scan(row, args);
     letters
         .iter()
@@ -183,7 +188,9 @@ fn declare_has_function_option(args: &[String]) -> bool {
 /// an array element (and does not). The scan stops at the first
 /// operand — an `-a` after an operand is a name, not an option.
 fn declare_invocation_sets_array_attribute(args: &[String]) -> bool {
-    let row = builtin_table_row("declare").expect("declare row");
+    let Some(row) = builtin_table_row("declare") else {
+        return false;
+    };
     let (letters, _) = declare_option_scan(row, args);
     let mut sets = false;
     for (letter, set) in letters {
@@ -210,7 +217,10 @@ impl Executor {
         // The face speaks through the row of the INVOKED name, so
         // `local -fZ x` reports `local: -Z: invalid option` (Stage-2
         // ④ Phase 4 — the old code hardcoded `declare:` here).
-        let row = builtin_table_row(command_name).expect("declare-family row");
+        let Some(row) = builtin_table_row(command_name).or_else(|| builtin_table_row("declare"))
+        else {
+            return Ok(2);
+        };
         let mut diag = Diag::new(row, stderr);
         let (option_letters, invalid_letter) = declare_option_scan(row, args);
         let function_flag_on = option_letters
@@ -1939,8 +1949,11 @@ impl Executor {
                 // The Diag's sink is this command's own stderr buffer,
                 // so a readonly diagnostic lands in the command's
                 // redirection, not the shell's (A3-R1, rubash#2707).
-                let row = crate::executor::builtin_table::builtin_table_row(command_name)
-                    .expect("declare-family row");
+                let Some(row) = crate::executor::builtin_table::builtin_table_row(command_name)
+                    .or_else(|| crate::executor::builtin_table::builtin_table_row("declare"))
+                else {
+                    return Ok(2);
+                };
                 let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
                 let prolog = self.diagnostic_prolog_parts();
                 let status = crate::builtins::declare::execute_with_io_named_in_context(
@@ -2255,14 +2268,12 @@ impl Executor {
         // (`nodefs++` runs unconditionally, before att_function is
         // split into flags_on/flags_off), so the letter alone
         // decides here.
-        let nodefs_listing = declare_option_scan(
-            builtin_table_row("declare").expect("declare row"),
-            &cmd.words[1..],
-        )
-        .0
-        .iter()
-        .any(|(letter, _)| *letter == 'F')
-            && !declare_invocation_has_operands(&cmd.words[1..]);
+        let nodefs_listing = builtin_table_row("declare").is_some_and(|row| {
+            declare_option_scan(row, &cmd.words[1..])
+                .0
+                .iter()
+                .any(|(letter, _)| *letter == 'F')
+        }) && !declare_invocation_has_operands(&cmd.words[1..]);
         // GNU declare.def local_builtin catches a STRAIGHT `local
         // --help' (first word) before checking function context, while
         // `--help` after other options (`local -a --help`) reaches the
@@ -2282,8 +2293,9 @@ impl Executor {
             // Route straight to the core, whose BuiltinOpt emits the
             // Help (and reports an earlier invalid letter, e.g.
             // `local -97 --help` inside a function, in scan order).
-            let row =
-                crate::executor::builtin_table::builtin_table_row("local").expect("local row");
+            let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
+                return Ok(2);
+            };
             let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
             let prolog = self.diagnostic_prolog_parts();
             let dynamic_set_views = self.dynamic_set_views();
@@ -2618,8 +2630,9 @@ impl Executor {
                 let underlay = self.tempenv_listing_underlay();
                 let dynamic_set_views = self.dynamic_set_views();
                 // Same A3-R1 sink binding as the declare route above.
-                let row =
-                    crate::executor::builtin_table::builtin_table_row("local").expect("local row");
+                let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
+                    return Ok(2);
+                };
                 let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
                 let prolog = self.diagnostic_prolog_parts();
                 let builtin_status = crate::builtins::declare::execute_with_io_named_in_context(
@@ -2937,7 +2950,9 @@ impl Executor {
             .collect();
         let underlay = self.tempenv_listing_underlay();
         let dynamic_set_views = self.dynamic_set_views();
-        let row = crate::executor::builtin_table::builtin_table_row("local").expect("local row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
+            return Ok(2);
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         let prolog = self.diagnostic_prolog_parts();
         let mut oob_word = None;
@@ -3077,11 +3092,11 @@ impl Executor {
             // the same existence-gated helper #943 used for `unset`
             // (an inherited name predates the #916 write mirror and would
             // otherwise resurrect through every table-miss fallback:
-            // exact_case_env_var bare-$NAME reads, nounset boundness —
+            // session_env_var_exact bare-$NAME reads, nounset boundness —
             // rubash#970). The shadowed binding's child-env contribution
             // is preserved by the LOCAL_EXPORT_ENV stash above
             // (export_environment_candidate, variables.c:4336).
-            crate::executor::local_helpers::unset_process_env(&name);
+            crate::executor::local_helpers::unset_session_env(&name);
             // A fresh local shadows the outer variable in the typed owner too:
             // parameter expansion reads shell_state.variables first, so a
             // stale global scalar would keep leaking through (bash: `local X`

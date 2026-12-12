@@ -37,6 +37,7 @@
 //!   discipline — a synthesis layer must never shadow a real one).
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -116,11 +117,11 @@ fn proc_operand_temp(name: &str, bytes: &[u8], m: &mut ProcMaterialization) -> O
 /// keeps the literal word — the child then fails loudly, as it did
 /// before this pass existed; materialization must never block a
 /// spawn.
-pub(in crate::executor) fn materialize_proc_operands(
+pub(in crate::executor) fn materialize_proc_operands<S: BuildHasher>(
     args: &[String],
     command_name: Option<&str>,
     program: Option<&Path>,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> (Vec<String>, ProcMaterialization) {
     let m = ProcMaterialization::default();
     let Some(program) = program else {
@@ -143,7 +144,9 @@ pub(in crate::executor) fn materialize_proc_operands(
             else {
                 return arg.clone();
             };
-            let name = proc_operand_name(value).expect("splitter checked the value");
+            let Some(name) = proc_operand_name(value) else {
+                return arg.clone();
+            };
             // A fresh snapshot at the spawn boundary — the generator
             // answers a new snapshot per call, matching the procfs
             // contract that content is generated when read; the read

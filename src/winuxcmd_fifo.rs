@@ -48,6 +48,8 @@
 #[cfg(windows)]
 use std::collections::HashMap;
 #[cfg(windows)]
+use std::hash::BuildHasher;
+#[cfg(windows)]
 use std::io;
 use std::path::Path;
 
@@ -149,9 +151,8 @@ pub(crate) fn pipe_name_from_canonical(canonical: &str) -> String {
 /// boundary poll that follows runs the trap or the 128+sig settle,
 /// which is GNU's composition for a signal-interrupted open.
 #[cfg(windows)]
-pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool {
-    let signals =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+pub(crate) fn fifo_wait_interrupted<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> bool {
+    let signals = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
     if signals.is_empty() {
         return false;
     }
@@ -161,19 +162,19 @@ pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool 
         // through the public kill path: that module is executor-private,
         // and its whole body is this one translate + SIG prefix.
         let Some(name) =
-            crate::builtins::kill::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
+            crate::signals::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
         else {
             continue;
         };
         match crate::builtins::trap::get_trap_action(env_vars, &name) {
             Some(action) if !action.is_empty() => interrupted = true,
             Some(_) => {}
-            None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
-            None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+            None if signal == crate::signals::SIGCHLD_NUMBER => {}
+            None if signal == crate::signals::SIGQUIT_NUMBER => {}
             None => interrupted = true,
         }
     }
-    crate::builtins::kill::requeue_pending_signals(signals);
+    crate::signals::requeue_pending_signals(signals);
     interrupted
 }
 
@@ -183,10 +184,9 @@ pub(crate) fn fifo_wait_interrupted(env_vars: &HashMap<String, String>) -> bool 
 /// never consumes.
 #[cfg(windows)]
 pub(crate) fn fifo_sigint_pending() -> bool {
-    let signals =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
-    let pending = signals.contains(&crate::builtins::kill::SIGINT_NUMBER);
-    crate::builtins::kill::requeue_pending_signals(signals);
+    let signals = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let pending = signals.contains(&crate::signals::SIGINT_NUMBER);
+    crate::signals::requeue_pending_signals(signals);
     pending
 }
 
@@ -224,9 +224,9 @@ pub(crate) fn open_winuxcmd_fifo_write(
 /// hand the consumer the 7 marker bytes and leave the writer waiting
 /// for a server that never exists.
 #[cfg(windows)]
-pub(crate) fn slurp_marker_bytes(
+pub(crate) fn slurp_marker_bytes<S: BuildHasher>(
     path: &Path,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<io::Result<Vec<u8>>> {
     if !path_is_winuxcmd_fifo(path) {
         return None;
@@ -242,7 +242,10 @@ pub(crate) fn slurp_marker_bytes(
 
 #[cfg(windows)]
 mod imp {
-    #![allow(non_snake_case)]
+    // rubash#4206: no `#![allow(non_snake_case)]` here. Every identifier in
+    // this module is already snake_case, and the Win32 items come from
+    // `windows-sys` under their foreign names in `use` statements, which the
+    // lint does not police.
 
     use super::{winuxcmd_fifo_pipe_name, FIFO_MARKER};
     use crate::fd::{DWORD, HANDLE};

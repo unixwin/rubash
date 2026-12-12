@@ -72,29 +72,39 @@ pub(crate) fn note_console_ctrl_c() {
     }
 }
 
-/// Record a console `CTRL_Z` (the host's ^Z keypress) into this
-/// process's self-signal queue — the TSTP twin of
-/// [`note_console_ctrl_c`] (rubash#3467, companion to niubash#877).
+/// Deliver a console `CTRL_Z` (the host's ^Z keypress) — the stop
+/// face beside [`note_console_ctrl_c`] (rubash#3467, companion to
+/// niubash#877). Returns whether a stoppable foreground wait took it.
 ///
 /// The niubash host owns the console input on Windows: ^Z is a
 /// keypress, not a console control event, so no kernel delivery
 /// exists for it — the host's watch thread calls the driver face
-/// (`script_driver::inject_console_ctrl_z`) and this hook queues
-/// signal 20 the same way a mailbox SIGTSTP from another process
-/// would arrive. The foreground waits observe it through
-/// `observe_signals_while_blocked` and stop the job instead of
-/// ending it at 128+20; a trapped TSTP is re-queued there exactly
-/// like a trapped SIGINT, so the trap runs and the command is not
-/// stopped (GNU: a trapped SIGTSTP does not stop the shell).
+/// (`script_driver::inject_console_ctrl_z`). Unlike the ^C hook this
+/// does NOT queue a signal for the shell. A console ^Z is the
+/// terminal's SIGTSTP, which GNU addresses to the foreground job's
+/// process group, never to an interactive shell (jobs.c:2390/2400
+/// make_child hands the job its own group and the terminal;
+/// jobs.c:4949-4957 the shell ignores SIGTSTP for itself; the shell
+/// sees the stop only through waitchld's WUNTRACED report,
+/// jobs.c:4077). The self-signal queue is the shell's OWN signal
+/// queue, judged against its trap table — a ^Z routed there ended
+/// builtin loops and `wait` at 148, killed foreground pipelines, and
+/// let a TSTP trap keep a job from stopping. So the request goes to
+/// the console stop channel (`signals::console_stop`): the stoppable
+/// foreground wait in progress stops its job, and with none in
+/// progress the request is dropped — the shell's SIG_IGN.
 ///
-/// Unix: no-op — the kernel delivers SIGTSTP to the foreground
-/// process group itself and waitpid reports the stop; a second
-/// injection would double-dispatch.
-pub(crate) fn note_console_ctrl_z() {
+/// Unix: no-op (returns false) — the kernel delivers SIGTSTP to the
+/// foreground process group itself and waitpid reports the stop; a
+/// second injection would double-dispatch.
+pub(crate) fn note_console_ctrl_z() -> bool {
     #[cfg(not(unix))]
     {
-        // Linux mailbox wire format: SIGTSTP = 20.
-        queue_self_signal(20);
+        crate::signals::console_stop::console_stop_channel().request_stop()
+    }
+    #[cfg(unix)]
+    {
+        false
     }
 }
 
@@ -305,34 +315,52 @@ pub(crate) fn signal_process(pid: u32, signal: i32) -> Result<(), &'static str> 
             dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
             ..unsafe { std::mem::zeroed() }
         };
+        // A stop/continue acts on every thread of the process, but the
+        // snapshot is a moment in the past: a thread can exit between
+        // it and the OpenThread / SuspendThread below (process startup
+        // and teardown churn loader and worker threads). Such a thread
+        // has no state left to change, so it is skipped. Returning at
+        // it would leave the threads already visited suspended (or
+        // resumed) and the rest not — a mixed state no later single
+        // continue or stop can repair: a continue that stopped
+        // part-way left a stopped job's main thread suspended forever,
+        // and a retried stop suspended the first attempt's threads
+        // twice, so one continue no longer resumed them (rubash#3467's
+        // ^Z / fg cycle). The delivery fails only when no thread of
+        // the process could be changed.
         let mut found = false;
+        let mut changed = false;
+        let mut change_failed = false;
         let mut result = unsafe { Thread32First(snapshot, &mut entry) } != 0;
         while result {
             if entry.th32OwnerProcessID == pid {
                 found = true;
                 let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
-                if thread.is_null() {
-                    unsafe { CloseHandle(snapshot) };
-                    return Err("Cannot open process thread");
-                }
-                let failed = if signal == 18 {
-                    unsafe { ResumeThread(thread) == u32::MAX }
-                } else {
-                    unsafe { SuspendThread(thread) == u32::MAX }
-                };
-                unsafe { CloseHandle(thread) };
-                if failed {
-                    unsafe { CloseHandle(snapshot) };
-                    return Err("Failed to change process state");
+                if !thread.is_null() {
+                    let failed = if signal == 18 {
+                        unsafe { ResumeThread(thread) == u32::MAX }
+                    } else {
+                        unsafe { SuspendThread(thread) == u32::MAX }
+                    };
+                    unsafe { CloseHandle(thread) };
+                    if failed {
+                        change_failed = true;
+                    } else {
+                        changed = true;
+                    }
                 }
             }
             result = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
         }
         unsafe { CloseHandle(snapshot) };
-        return if found {
+        return if changed {
             Ok(())
-        } else {
+        } else if !found {
             Err("No such process")
+        } else if change_failed {
+            Err("Failed to change process state")
+        } else {
+            Err("Cannot open process thread")
         };
     }
 
@@ -427,6 +455,150 @@ pub(crate) fn signal_process(_pid: u32, signal: i32) -> Result<(), &'static str>
     } else {
         Err("Failed to signal process")
     }
+}
+
+/// The outcome of one [`kill_pid`] attempt, in the terms of GNU
+/// kill.def:196-207 (what the operand loop does with jobs.c:3961
+/// kill_pid's return value and errno).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum KillPidVerdict {
+    /// kill_pid returned 0: `any_succeeded++`.
+    Delivered,
+    /// kill_pid returned -1 with errno EINVAL: sh_invalidsig(sigspec)
+    /// (kill.def:198-199), `any_failed++`.
+    InvalidSignal,
+    /// kill_pid returned -1 with any other errno: kill_error(pid,
+    /// errno), i.e. `(pid) - <strerror>` (kill.def:200-201),
+    /// `any_failed++`.
+    Failed(String),
+    /// No delivery was attempted and neither counter moves: a process
+    /// group operand on a target without process groups (Windows; the
+    /// signal-0 probes of the current group are answered before this,
+    /// rubash#1631).
+    #[cfg_attr(unix, allow(dead_code))]
+    Unaddressable,
+}
+
+/// GNU jobs.c:3961 kill_pid for one numeric `kill` operand (kill.def:192
+/// resolves it with valid_number; see `table::parse_pid_operand`), with
+/// rubash's in-process routing in front of the OS delivery. rubash#4205:
+/// extracted from the kill builtin's operand loop so the builtin and the
+/// executor's tracked-job paths share one delivery decision instead of
+/// the executor re-entering the builtin with synthesized argv.
+pub(crate) fn kill_pid(pid: i32, signal: i32) -> KillPidVerdict {
+    // Negative pid → Unix process group (GNU kill.def:194-216 kill_pid:
+    // a valid negative number is delivered through kill(2) as-is — the
+    // negative value IS the group addressing — and a failure reports
+    // `({pid}) - {strerror}` and moves any_failed, exactly like a
+    // positive pid). Windows has no such target, so the operand moves no
+    // counter there. rubash#1631.
+    if pid < 0 {
+        return kill_process_group_operand(pid, signal);
+    }
+    let pid = pid as u32;
+
+    // Bash treats pid 0 as the current process group. Windows does not
+    // expose that target through OpenProcess, but signal 0 is only an
+    // existence probe, so the shell can answer it from its own group
+    // context without attempting to terminate a process.
+    if pid == 0 && signal == 0 {
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#1654: a delivery addressed to the shell's own pid
+    // from inside a flat subshell layer (ancestor route armed) is
+    // judged by the top-level layer that OWNS the pid, not by the
+    // subshell layer's just-reprogrammed kernel disposition —
+    // queue it for the depth-0 boundary dispatch instead of
+    // raising it into the child's SIG_IGN / handler. Signal 0
+    // probes and non-adjudicable signals (SIGKILL, stop class)
+    // keep the raw path.
+    #[cfg(unix)]
+    if pid == std::process::id()
+        && signal != 0
+        && crate::signals::mailbox::ancestor_route_active()
+        && crate::signals::dispositions::boundary_adjudicable_signal(signal)
+    {
+        crate::signals::mailbox::queue_ancestor_signal(signal);
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#2236: a delivery addressed to the process's own pid
+    // from inside an in-process child shell (direct-child route
+    // armed) is addressed to the CHILD — GNU's child is a separate
+    // process whose $$ is its own pid, so the kill can only kill
+    // the child. It joins the ancestor lane (ANCESTOR_SIGNALS):
+    // that lane's contract is exactly the child's — no kernel
+    // disposition judges it (the stale-handler check in
+    // run_pending_signal_traps does not apply), the boundary
+    // dispatch adjudicates it against the then-current (child)
+    // trap table, and an untrapped verdict ends only the child's
+    // run. The plain self-signal queue would be wrong here: its
+    // entries carry the stale check, and an untrapped signal has
+    // no kernel handler installed by design (#226), so the
+    // delivery would be dropped instead of adjudicated. Raising
+    // it into the hosting process instead killed the outer shell
+    // with the child's signal.
+    #[cfg(unix)]
+    if pid == std::process::id()
+        && signal != 0
+        && crate::signals::mailbox::direct_child_route_active()
+        && crate::signals::dispositions::boundary_adjudicable_signal(signal)
+    {
+        crate::signals::mailbox::queue_ancestor_signal(signal);
+        return KillPidVerdict::Delivered;
+    }
+
+    // rubash#2926: a trap pseudo-signal (65/66/67) must never be
+    // delivered — kill(2) rejects it with EINVAL — and it must
+    // never reach the mailbox path either. Adjudicate by the
+    // kernel's order (kill.def:194-216): a dead pid reports
+    // "No such process" (ESRCH first); a live pid reports the
+    // invalid signal specification. process_exists probes with
+    // signal 0, which never EINVALs.
+    if crate::signals::table::is_trap_pseudo_signal(signal) {
+        return if process_exists(pid) {
+            KillPidVerdict::InvalidSignal
+        } else {
+            KillPidVerdict::Failed("No such process".to_string())
+        };
+    }
+
+    match deliver_rubash_signal(pid, signal) {
+        Ok(true) => return KillPidVerdict::Delivered,
+        Ok(false) => {}
+        Err(error) => return KillPidVerdict::Failed(error.to_string()),
+    }
+
+    match signal_process(pid, signal) {
+        Ok(()) => KillPidVerdict::Delivered,
+        Err(message) => KillPidVerdict::Failed(message.to_string()),
+    }
+}
+
+/// The group arm of [`kill_pid`] (a negative operand).
+#[cfg(unix)]
+fn kill_process_group_operand(pid: i32, signal: i32) -> KillPidVerdict {
+    if crate::signals::table::is_trap_pseudo_signal(signal) {
+        // rubash#2926: kill.def:194-216 — the kernel decides: ESRCH
+        // (dead group) beats EINVAL (live group, bad signal). Probe
+        // with signal 0 (which never EINVALs) and report the probe's
+        // verdict, not a delivery.
+        return match signal_process_group(pid, 0) {
+            Ok(()) => KillPidVerdict::InvalidSignal,
+            Err(message) => KillPidVerdict::Failed(message.to_string()),
+        };
+    }
+    match signal_process_group(pid, signal) {
+        Ok(()) => KillPidVerdict::Delivered,
+        Err(message) => KillPidVerdict::Failed(message.to_string()),
+    }
+}
+
+/// The group arm of [`kill_pid`] where no process groups exist.
+#[cfg(not(unix))]
+fn kill_process_group_operand(_pid: i32, _signal: i32) -> KillPidVerdict {
+    KillPidVerdict::Unaddressable
 }
 
 trait KillResultExt {
@@ -583,16 +755,16 @@ pub(crate) fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
         None => {
             // No flag: a plain (user-invoked) rubash. Still scrub a forged
             // ambient value — nothing may read it anymore.
-            std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+            crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
             return;
         }
     };
     args.remove(1);
     if std::env::var(BACKGROUND_WRAPPER_ENV_KEY).as_deref() != Ok(nonce.as_str()) {
-        std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+        crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
         return;
     }
-    std::env::remove_var(BACKGROUND_WRAPPER_ENV_KEY);
+    crate::executor::session_env::scrub_process_env_at_startup(BACKGROUND_WRAPPER_ENV_KEY);
     #[cfg(unix)]
     {
         BACKGROUND_WRAPPER_ROLE.store(true, std::sync::atomic::Ordering::Release);
@@ -600,12 +772,17 @@ pub(crate) fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
             .store(std::process::id(), std::sync::atomic::Ordering::Release);
         // rubash#2626: a wrapper-role process proxies individually
         // addressed signals to its foreground pipeline (see
-        // WRAPPER_RELAY_SIGNALS). Installed here, at role-arming
-        // time, because this is the one moment the process is
-        // still single-threaded with its entry dispositions
-        // untouched — the saved-disposition table the relay falls
-        // back to is only meaningful if captured now.
-        wrapper_relay_install_once();
+        // WRAPPER_RELAY_SIGNALS). The relay installs lazily at the
+        // first relay-target publication (WrapperRelayTargetGuard),
+        // NOT here: an install at role-arming time interposed the
+        // relay handler for the whole of the body's early life —
+        // before the executor exists and before the trap table's
+        // reset reconcile — so a `kill -USR1 $BASHPID` in the body's
+        // first commands landed on the recording handler instead of
+        // the (reset-listed) default disposition and the death was
+        // deferred past subsequent commands by the relay thread's
+        // asynchronous re-raise. A wrapper that never supervises a
+        // foreground command never needs the relay at all.
     }
 }
 
@@ -648,21 +825,33 @@ pub fn background_wrapper_role_armed() -> bool {
 /// the parent shell's job therefore persists and reports exactly
 /// as GNU's does.
 ///
-/// Mechanics, mirroring the fatal set's model in kernel_signals:
-/// at role-arming time (once, from
-/// `consume_background_wrapper_handshake`, before any other thread
-/// exists) the pre-existing disposition of each relay signal is
-/// saved and a minimal recording handler is installed; the handler
-/// only writes the signal number to a self-pipe (async-signal-safe),
-/// and a dedicated thread performs the delivery decision:
+/// Mechanics (rewritten for the self-signal death-position race):
+/// the relay installs lazily, at the FIRST relay-target publication
+/// (WrapperRelayTargetGuard::publish) — never at role-arming time.
+/// The pre-existing disposition of each relay signal is saved at
+/// that install, and a minimal handler is put in place which
+/// performs the delivery decision SYNCHRONOUSLY, inside the signal
+/// handler itself:
 ///   * the installed disposition is no longer the relay handler
-///     (a trap reconcile replaced it, or a reset restored the
-///     default): re-raise once — the live owner (engine handler,
-///     SIG_DFL, SIG_IGN) disposes of the delivery;
-///   * a relay target is published: forward the signal to it;
-///   * otherwise restore the saved disposition and re-raise, so
-///     an untrapped delivery still kills the wrapper BY the
-///     signal and an entry-ignored one is still swallowed.
+///     (a trap reconcile replaced it, a reset restored the default,
+///     or the handler was reached through the engine trampoline's
+///     chain): return immediately — the live owner disposes of the
+///     delivery. This in-handler check also caps the re-raise
+///     recursion below at depth one.
+///   * a relay target is published: forward the signal to it and
+///     return, as if the delivery had been addressed to that stage;
+///   * otherwise restore the saved disposition and re-raise — still
+///     inside the handler. Because the signal is auto-blocked for
+///     the handler's duration, the re-raised copy pends until the
+///     handler returns and is then delivered under the restored
+///     disposition at the handler's own frame: an untrapped delivery
+///     kills the wrapper BY the signal at the exact instruction the
+///     original delivery interrupted (an entry-ignored one is
+///     swallowed the same way). Death never drifts past subsequent
+///     commands — the asynchronous relay-thread re-raise this
+///     replaces could wake after the body had run on into the next
+///     commands, which is what made `kill -USR1 $BASHPID` in an
+///     async body's first commands print output it must never reach.
 /// A trap installed by the wrapper's own body therefore keeps
 /// priority over the proxy (the reconcile replaces the relay
 /// handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
@@ -712,15 +901,13 @@ static WRAPPER_RELAY_PREV: [std::sync::atomic::AtomicU64; 32] =
 static WRAPPER_RELAY_PREV_FLAGS: [std::sync::atomic::AtomicU64; 32] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 32];
 
-/// Write end of the relay self-pipe; -1 until installed. The fd is
-/// O_CLOEXEC, so no spawned child inherits it across exec.
-#[cfg(unix)]
-static WRAPPER_RELAY_PIPE_WR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
-
 /// RAII publication of the relay target: the executor's pipeline
 /// wait holds one of these for exactly the span in which the
 /// wrapper supervises that pipeline. Inert outside wrapper-role
-/// processes (and off unix).
+/// processes (and off unix). The FIRST publication in a wrapper
+/// process installs the relay itself — see the mechanics comment
+/// on WRAPPER_RELAY_SIGNALS for why the install must not happen
+/// at role-arming time.
 pub struct WrapperRelayTargetGuard {
     #[cfg(unix)]
     pid: u32,
@@ -731,6 +918,10 @@ impl WrapperRelayTargetGuard {
         #[cfg(unix)]
         {
             if pid != 0 && background_wrapper_role_armed() {
+                // The install must precede the target store: a
+                // publication whose relay is not yet installed
+                // cannot forward, so the store is the last step.
+                wrapper_relay_install_once();
                 WRAPPER_RELAY_TARGET.store(pid, std::sync::atomic::Ordering::Release);
                 return Self { pid };
             }
@@ -760,134 +951,36 @@ impl Drop for WrapperRelayTargetGuard {
     }
 }
 
-/// The recording handler: async-signal-safe by construction — one
-/// non-blocking write of the signal number to the relay pipe.
+/// The relay handler: async-signal-safe by construction — every
+/// operation is a sigaction query/restore, a kill(2), or a
+/// raise(2)/atomic load, all of them on POSIX's async-signal-safe
+/// list (or pure CPU). The whole delivery decision happens here,
+/// synchronously, so the death position of an untrapped delivery
+/// never drifts past the interrupted frame:
+///   * disposition moved away from us (trap reconcile, reset, or
+///     the engine trampoline chained INTO this handler): do nothing,
+///     the live owner disposes of the delivery;
+///   * a relay target is published: forward and return, mimicking
+///     GNU's un-interposed last stage;
+///   * otherwise restore the saved disposition and re-raise. The
+///     signal is auto-blocked for the handler's duration (no
+///     SA_NODEFER), so the re-raised copy pends until the handler
+///     returns and is then delivered under the RESTORED disposition
+///     at this frame — death lands exactly where the original
+///     delivery interrupted, never after later commands. The
+///     in-handler disposition check caps recursion when the saved
+///     disposition is the engine trampoline (chains back into us):
+///     the inner entry sees a foreign owner and returns, so the
+///     trap effect records exactly once.
 #[cfg(unix)]
 extern "C" fn wrapper_relay_handler(sig: libc::c_int) {
-    let fd = WRAPPER_RELAY_PIPE_WR.load(std::sync::atomic::Ordering::Relaxed);
-    if fd >= 0 {
-        let byte = sig as u8;
-        unsafe {
-            libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wrapper_relay_install() {
     use std::sync::atomic::Ordering;
-    let mut fds: [libc::c_int; 2] = [0; 2];
-    // libc::pipe2 is glibc/musl-only; Darwin exposes pipe + fcntl
-    // instead (same pattern as fd/unix.rs create_capture_pipe).
-    #[cfg(target_os = "linux")]
-    let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) };
-    #[cfg(not(target_os = "linux"))]
-    let rc = unsafe { libc::pipe(fds.as_mut_ptr()) };
-    if rc != 0 {
+    if sig < 0 || sig as usize >= 32 {
         return;
     }
-    #[cfg(not(target_os = "linux"))]
-    for fd in fds {
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags >= 0 {
-            unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
-        }
-    }
-    let (read_end, write_end) = (fds[0], fds[1]);
-    // rubash#3917: keep the relay pipe out of the user range (see
-    // create_capture_pipe) — a persistent `exec N>file` now dup2's
-    // onto its kernel number, and a relay pipe sitting on a low
-    // number would be the descriptor it displaces.
-    let read_end = crate::fd::move_to_high_fd(read_end);
-    let write_end = crate::fd::move_to_high_fd(write_end);
-    // The handler's write must never block on a full pipe.
-    unsafe {
-        let flags = libc::fcntl(write_end, libc::F_GETFL);
-        if flags >= 0 {
-            libc::fcntl(write_end, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        }
-    }
-    WRAPPER_RELAY_PIPE_WR.store(write_end, Ordering::Release);
-    for &sig in WRAPPER_RELAY_SIGNALS {
-        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-        unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
-        WRAPPER_RELAY_PREV[sig as usize].store(current.sa_sigaction as u64, Ordering::Relaxed);
-        WRAPPER_RELAY_PREV_FLAGS[sig as usize]
-            .store(current.sa_flags as i64 as u64, Ordering::Relaxed);
-        let action = libc::sigaction {
-            sa_sigaction: wrapper_relay_handler as *const () as usize,
-            // SA_RESTART: the wrapper's own blocking waits (its
-            // pipeline reap loop) must resume after a delivery the
-            // relay thread will dispose of.
-            sa_flags: libc::SA_RESTART,
-            sa_mask: unsafe { std::mem::zeroed() },
-            #[cfg(any(target_os = "linux", target_os = "android"))]
-            sa_restorer: None,
-        };
-        unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) };
-    }
-    std::thread::spawn(move || wrapper_relay_loop(read_end));
-}
-
-/// Once-only install, called when the wrapper role arms. Never in
-/// the lib's own unit-test process (cfg!(test)): arming a role
-/// there is a bookkeeping exercise, and a test process must not
-/// grow live handlers or a relay thread.
-#[cfg(unix)]
-fn wrapper_relay_install_once() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    if cfg!(test) {
-        return;
-    }
-    ONCE.call_once(wrapper_relay_install);
-}
-
-#[cfg(unix)]
-fn wrapper_relay_loop(read_end: libc::c_int) {
-    let mut buffer = [0u8; 128];
-    loop {
-        let count = unsafe {
-            libc::read(
-                read_end,
-                buffer.as_mut_ptr() as *mut libc::c_void,
-                buffer.len(),
-            )
-        };
-        if count <= 0 {
-            // The write end lives in a static for the process
-            // lifetime, so EOF is not expected; treat any failure
-            // as transient and keep the relay alive.
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            continue;
-        }
-        for &byte in &buffer[..count as usize] {
-            wrapper_relay_deliver(byte as libc::c_int);
-        }
-    }
-}
-
-#[cfg(unix)]
-fn wrapper_relay_deliver(sig: libc::c_int) {
-    use std::sync::atomic::Ordering;
     let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
-    unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
+    unsafe { libc::sigaction(sig, std::ptr::null(), &mut current) };
     if current.sa_sigaction != wrapper_relay_handler as *const () as usize {
-        // The disposition moved after this delivery was recorded.
-        // The byte exists at all only because our handler ran, and
-        // when the engine's registry trampoline owns the signal it
-        // CHAINS to the previously installed handler — us — after
-        // recording the delivery itself. Re-raising here would
-        // re-enter the trampoline, record the same delivery again,
-        // chain to us again, and loop without bound (measured: one
-        // `kill -TERM $!` against a trapping wrapper body echoed
-        // its trap action ~200 times). The live owner has already
-        // recorded this delivery through its own path, so the
-        // relay's copy is a duplicate: drop it. The residual race —
-        // a delivery that reached our handler in the instant before
-        // a flip and is dropped here instead of handed over — is
-        // confined to the reconcile window itself, where GNU's own
-        // answer depends on the same coin flip (the signal raced
-        // the trap's installation).
         return;
     }
     let target = WRAPPER_RELAY_TARGET.load(Ordering::Acquire);
@@ -895,11 +988,11 @@ fn wrapper_relay_deliver(sig: libc::c_int) {
         unsafe { libc::kill(target as libc::pid_t, sig) };
         return;
     }
-    // No pipeline to proxy for: restore the disposition saved at
-    // install time and re-raise, reproducing it exactly (the
-    // fatal set's die-on-delivery model, generalized to whatever
-    // was there — default, ignore, or a foreign handler, which
-    // the re-raise then invokes with the real delivery info).
+    // No pipeline to proxy for: the delivery must reproduce the
+    // saved disposition exactly — restore it and re-raise here.
+    // If the restore fails there is no safe recursion boundary
+    // left; swallowing is the lesser evil (SIGKILL-style signals
+    // are not in the relay set, so this cannot strand death).
     let prev = WRAPPER_RELAY_PREV[sig as usize].load(Ordering::Relaxed) as usize;
     let prev_flags = WRAPPER_RELAY_PREV_FLAGS[sig as usize].load(Ordering::Relaxed) as i32;
     let action = libc::sigaction {
@@ -909,14 +1002,60 @@ fn wrapper_relay_deliver(sig: libc::c_int) {
         #[cfg(any(target_os = "linux", target_os = "android"))]
         sa_restorer: None,
     };
-    unsafe {
-        libc::sigaction(sig, &action, std::ptr::null_mut());
-        libc::raise(sig);
+    if unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) } == 0 {
+        unsafe { libc::raise(sig) };
     }
-    // If the restored disposition swallowed the delivery (SIG_IGN
+    // If the restored disposition swallowed the delivery (SIG_IGN,
     // or a handler that returned), the relay handler is gone for
     // this signal and the relay has disengaged for it — the same
     // end state a plain disposition flip would have produced.
+}
+
+#[cfg(unix)]
+fn wrapper_relay_install() {
+    use std::sync::atomic::Ordering;
+    for &sig in WRAPPER_RELAY_SIGNALS {
+        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+        unsafe { libc::sigaction(sig, std::ptr::null_mut(), &mut current) };
+        // Never interpose on a signal that already has a NON-DEFAULT
+        // catcher installed: the engine trampoline records and
+        // adjudicates its own deliveries, and chaining back into the
+        // relay would double-record. The relay's pass-through needs
+        // no handler at all for those — the existing owner already
+        // disposes of every delivery synchronously.
+        if current.sa_sigaction != libc::SIG_DFL && current.sa_sigaction != libc::SIG_IGN {
+            continue;
+        }
+        WRAPPER_RELAY_PREV[sig as usize].store(current.sa_sigaction as u64, Ordering::Relaxed);
+        WRAPPER_RELAY_PREV_FLAGS[sig as usize]
+            .store(current.sa_flags as i64 as u64, Ordering::Relaxed);
+        let action = libc::sigaction {
+            sa_sigaction: wrapper_relay_handler as *const () as usize,
+            // SA_RESTART: the wrapper's own blocking waits (its
+            // pipeline reap loop) must resume after a delivery the
+            // relay forwards.
+            sa_flags: libc::SA_RESTART,
+            sa_mask: unsafe { std::mem::zeroed() },
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            sa_restorer: None,
+        };
+        unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) };
+    }
+}
+
+/// Once-only install, called lazily from the first relay-target
+/// publication (never at role-arming time — see
+/// consume_background_wrapper_handshake). Never in the lib's own
+/// unit-test process (cfg!(test)): arming a role there is a
+/// bookkeeping exercise, and a test process must not grow live
+/// handlers.
+#[cfg(unix)]
+fn wrapper_relay_install_once() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if cfg!(test) {
+        return;
+    }
+    ONCE.call_once(wrapper_relay_install);
 }
 
 /// rubash#1035: environment key marking a `rubash -c` respawn as an
@@ -1011,7 +1150,7 @@ fn invocation_is_interactive_shaped() -> bool {
 #[cfg(unix)]
 pub fn apply_async_child_entry_ignores() {
     let claimed = std::env::var(ASYNC_CHILD_ENV_KEY).as_deref() == Ok("1");
-    std::env::remove_var(ASYNC_CHILD_ENV_KEY);
+    crate::executor::session_env::scrub_process_env_at_startup(ASYNC_CHILD_ENV_KEY);
     if !claimed {
         return;
     }
@@ -1191,6 +1330,43 @@ pub fn group_spawned_child(pid: u32) {
 pub fn group_spawned_child_into(pid: u32, pgrp: u32) {
     unsafe {
         libc::setpgid(pid as libc::pid_t, pgrp as libc::pid_t);
+    }
+}
+
+/// rubash#4205: the shared kill_pid delivery decision, on targets that
+/// never deliver a real signal (pid 0 / dead pids / group operands that
+/// name no live group), so the pins are safe in the shared test process.
+#[cfg(test)]
+mod kill_pid_tests {
+    use super::{kill_pid, KillPidVerdict};
+
+    /// A pid past every live pid on both platforms.
+    const DEAD: i32 = 2_147_483_646;
+
+    #[test]
+    fn signal_zero_probe_of_the_current_group_succeeds() {
+        assert_eq!(kill_pid(0, 0), KillPidVerdict::Delivered);
+    }
+
+    #[test]
+    fn dead_pids_report_esrch_for_real_and_pseudo_signals() {
+        let dead = KillPidVerdict::Failed("No such process".to_string());
+        assert_eq!(kill_pid(DEAD, 0), dead);
+        assert_eq!(kill_pid(DEAD, 15), dead);
+        // rubash#2926: ESRCH beats EINVAL for the trap pseudo-signals.
+        assert_eq!(kill_pid(DEAD, 66), dead);
+    }
+
+    #[test]
+    fn group_operands_follow_the_platform() {
+        let verdict = kill_pid(-DEAD, 15);
+        #[cfg(unix)]
+        assert_eq!(
+            verdict,
+            KillPidVerdict::Failed("No such process".to_string())
+        );
+        #[cfg(not(unix))]
+        assert_eq!(verdict, KillPidVerdict::Unaddressable);
     }
 }
 

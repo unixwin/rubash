@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -777,8 +778,9 @@ pub(in crate::executor) enum CpRoot {
         /// resolution time so the engine's run holds the inode
         /// open independently of the session's later moves.
         dir: std::sync::Arc<std::fs::File>,
-        /// The operand itself, relative to the anchor ("." when
-        /// the operand was the empty string).
+        /// The operand itself, relative to the anchor. (The empty
+        /// operand never takes this form — cp_operand_root keeps it
+        /// a Plain empty root; niubash#1243.)
         rel: std::path::PathBuf,
         /// The joined spelling session_path produced for this
         /// operand — diagnostics only. An At root has no honest
@@ -1346,7 +1348,7 @@ impl Executor {
                     .env_vars
                     .get(name)
                     .cloned()
-                    .or_else(|| env::var(name).ok())
+                    .or_else(|| self.session_env_var(name))
                 {
                     ordered_env_insert(&mut env_vars, name.to_string(), value);
                 }
@@ -1668,7 +1670,7 @@ impl Executor {
         // missing host binary.
         if !cmd.words[0].contains('/')
             && !cmd.words[0].contains('\\')
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            && self.shell_state.env_vars.shell_option_enabled("hashall")
             && self
                 .shell_state
                 .env_vars
@@ -1986,9 +1988,16 @@ impl Executor {
                 status,
             });
         }
+        // The host handler contract takes a std map; the composed
+        // environment is a (Fx-hashed, #3232) VarTable, so convert here.
+        let host_env: HashMap<String, String> = env_vars
+            .values_map()
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         self.host_external_command_handler
             .as_mut()
-            .and_then(|handler| (handler.0)(&cmd.words, &env_vars))
+            .and_then(|handler| (handler.0)(&cmd.words, &host_env))
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
@@ -2343,8 +2352,7 @@ impl Executor {
         // written). GNU has no wrapper interposed: the delivery
         // reaches the script process and its trap runs. The guard
         // is inert outside wrapper-role processes (and off unix).
-        let _wrapper_relay_guard =
-            crate::builtins::kill::WrapperRelayTargetGuard::publish(child.id());
+        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
         #[cfg(not(unix))]
         {
             // jobs.c:3064 wait_for blocks in waitchld — reaping any
@@ -2356,6 +2364,10 @@ impl Executor {
             // note left a dead coproc's <name>/<name>_PID bound across
             // a real spawned command on Windows (rubash#3948).
             self.note_foreground_wait();
+            // rubash#3467: this wait is the foreground job's — the one
+            // a console ^Z addresses (jobs.c:2400 give_terminal_to);
+            // see foreground_stop_window for when the channel is live.
+            let stop_window = self.foreground_stop_window();
             const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
             loop {
                 if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
@@ -2373,17 +2385,6 @@ impl Executor {
                     return Ok(status);
                 }
                 if let Err(error) = self.observe_signals_while_blocked() {
-                    // rubash#3467: an untrapped TSTP (128+20) stops the
-                    // foreground job instead of ending it — the Windows
-                    // Stopped arm. Any other untrapped delivery keeps
-                    // the pre-existing kill-the-child unwind below.
-                    if let ExecuteError::ExitCode(code) = error {
-                        if code == 128 + crate::builtins::kill::SIGTSTP_NUMBER {
-                            if let Some(stopped) = self.windows_stop_fg_child(child, command) {
-                                return Ok(stopped);
-                            }
-                        }
-                    }
                     // Untrapped SIGINT (console CTRL_C via note_console_ctrl_c,
                     // or a mailbox delivery) aborts the wait. Reap the child so
                     // it does not linger when the console event did not kill it.
@@ -2391,6 +2392,20 @@ impl Executor {
                     let _ = child.wait();
                     super::read_helpers::note_reaped_child_cpu(child);
                     return Err(error);
+                }
+                // rubash#3467: the console ^Z reached this job — the
+                // stop waitchld's WUNTRACED report delivers
+                // (jobs.c:4077). A stop that could not land (the child
+                // finished in the race, or the suspend failed) leaves
+                // the wait running: the ^Z is lost like a stop the
+                // terminal never delivered, and the next slice reaps.
+                if stop_window
+                    .as_ref()
+                    .is_some_and(|window| window.take_request())
+                {
+                    if let Some(status) = self.windows_stop_fg_child(child, command) {
+                        return Ok(status);
+                    }
                 }
             }
         }
@@ -2450,7 +2465,7 @@ impl Executor {
                         == Some(libc::SIGINT)
                     {
                         if trapped.is_some() {
-                            crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
+                            crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                         } else {
                             if self.comsub_drain_permit.get() {
                                 // GNU jobs.c:3337-3351: inside SUBSHELL_COMSUB
@@ -2473,7 +2488,7 @@ impl Executor {
                         // the trap handler at the boundary without treating the job
                         // as interrupted. Inside a comsub conduit, forward SIGINT
                         // so the parent's boundary poll adjudicates its trap.
-                        crate::builtins::kill::requeue_pending_signals(vec![libc::SIGINT]);
+                        crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                     }
                 }
                 status
@@ -2502,64 +2517,54 @@ impl Executor {
         }
     }
 
-    /// rubash#3467 (Windows only): stop a foreground external child
-    /// whose wait just observed an untrapped TSTP — the non-unix twin
-    /// of the unix wait's WUNTRACED stop report. Suspends the child
-    /// (kill.rs Windows `signal_process` STOP path), drops the
-    /// death/discard records `observe_signals_while_blocked` attached
-    /// to the delivery (a stop is neither a death nor a list discard:
-    /// GNU continues the list after the stop, jobs.c:3243 — verified
-    /// against bash 5.2 in a pty: `sleep 5; echo CONTINUED` + ^Z
-    /// prints the stop notice and still runs CONTINUED), parks a
-    /// duplicated handle in `background_children` (the caller's `Child`
-    /// is dropped when the wait returns), and applies the shared stop
-    /// bookkeeping. Returns the stopped status (128+20) on success.
-    /// Returns `None` when the stop could not materialize — the child
-    /// already finished (its natural status is returned instead) or
-    /// the suspend/duplicate failed — and the caller falls back to the
-    /// pre-existing kill-the-child unwind.
+    /// rubash#3467 (Windows only): stop the foreground external child
+    /// the console ^Z addressed — the non-unix twin of the unix wait's
+    /// WUNTRACED stop report. Suspends the child (the kill builtin's
+    /// Windows `signal_process` STOP path), parks a duplicated handle
+    /// in `background_children` (the caller's `Child` is dropped when
+    /// the wait returns), and applies the shared stop bookkeeping. A
+    /// stop is neither a death nor a list discard: GNU continues the
+    /// list after it (jobs.c:3243 — verified against bash 5.2 in a
+    /// pty: `sleep 5; echo CONTINUED` + ^Z prints the stop notice and
+    /// still runs CONTINUED), so the stopped status is a plain 128+20
+    /// (jobs.c:3220-3221). Returns that status on success, the child's
+    /// natural status when it finished before the suspend could land,
+    /// and `None` when the stop could not materialize at all (the
+    /// handle could not be duplicated, or the suspend failed on a live
+    /// child) — the caller then keeps waiting, the child untouched.
     #[cfg(not(unix))]
     fn windows_stop_fg_child(
         &mut self,
         child: &mut std::process::Child,
         command: &str,
     ) -> Option<std::process::ExitStatus> {
-        use std::os::windows::io::AsRawHandle;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle};
         use std::os::windows::process::ExitStatusExt;
-        let stop = crate::builtins::kill::SIGTSTP_NUMBER;
+        let stop = crate::signals::SIGTSTP_NUMBER;
         let pid = child.id();
-        if crate::builtins::kill::send_signal(pid, stop).is_err() {
-            // The child may have finished in the race between the
-            // last slice poll and the suspend: a finished child
-            // reports its natural status, not a stop.
-            if let Ok(Some(status)) = child.try_wait() {
-                return Some(status);
-            }
-            return None;
-        }
-        // observe() classified the delivery as a death + (interactive)
-        // discard before returning it; a stop is neither — drop both
-        // records so no death notice prints and the list continues.
-        let _ = crate::builtins::kill::take_adjudicated_signal_death();
-        self.take_signal_discard_pending();
-        // Duplicate the handle before the caller drops `child`: the
-        // duplicate keeps the suspended process waitable for fg/bg/wait.
-        let parked = crate::fd::duplicate_handle(child.as_raw_handle() as crate::fd::HANDLE)
-            .ok()
-            .map(|raw| {
-                use std::os::windows::io::FromRawHandle;
-                let owned = unsafe {
-                    std::os::windows::io::OwnedHandle::from_raw_handle(
-                        raw as std::os::windows::io::RawHandle,
-                    )
-                };
-                crate::fd::SpawnedChild::from_owned_handle(owned, pid)
-            });
-        let Some(parked) = parked else {
-            return None;
+        // Duplicate the handle BEFORE suspending: the duplicate keeps
+        // the suspended process waitable for fg/bg/wait after the
+        // caller drops `child`, and failing to get one must leave the
+        // child running — a suspended child nobody can resume would
+        // wedge this very wait.
+        let raw = crate::fd::duplicate_handle(child.as_raw_handle() as crate::fd::HANDLE).ok()?;
+        let owned = unsafe {
+            std::os::windows::io::OwnedHandle::from_raw_handle(
+                raw as std::os::windows::io::RawHandle,
+            )
         };
+        if crate::signals::send_signal(pid, stop).is_err() {
+            // No thread changed state (the Windows STOP path fails
+            // only then): the child most likely finished in the race
+            // between the last slice poll and the suspend, and a
+            // finished child reports its natural status, not a stop.
+            // Otherwise it keeps running. `owned` closes the duplicate
+            // either way.
+            return child.try_wait().ok().flatten();
+        }
         self.windows_mark_fg_stopped(pid, command, stop);
-        self.background_children.insert(pid, parked);
+        self.background_children
+            .insert(pid, crate::fd::SpawnedChild::from_owned_handle(owned, pid));
         Some(std::process::ExitStatus::from_raw((128 + stop) as u32))
     }
 
@@ -3429,26 +3434,33 @@ impl Executor {
     /// (execute_cmd.c:5771 execute_disk_command — bash keeps no cwd
     /// string; the child simply inherits the inode). Every other
     /// shape — an absolute operand, a resolvable cwd, no anchor —
-    /// keeps the plain joined path exactly as before. The empty
-    /// operand names the anchor directory itself ("." — the same
-    /// normalization read_via_cwd_anchor applies).
+    /// keeps the plain joined path exactly as before.
+    ///
+    /// The empty operand is NOT one of those shapes (niubash#1243):
+    /// it names nothing, and neither the anchor nor the joined path
+    /// may stand in for it — an earlier version of this resolver
+    /// rewrote it to "." under the anchor, and the joined spelling
+    /// was the cwd itself (session_path's join), so `rm -rf ""`
+    /// removed the cwd's contents, `cp file ""` aimed the copy at
+    /// the cwd, and `chmod 755 ""` chmod'ed the cwd and reported
+    /// success. The empty path itself is the root here: every node
+    /// operation on it fails ENOENT, the kernel's verdict for ""
+    /// and therefore GNU's, for every arm drinking from this funnel.
     pub(in crate::executor) fn cp_operand_root(
         &self,
         operand: &std::path::Path,
         joined: &std::path::Path,
     ) -> CpRoot {
+        if operand.as_os_str().is_empty() {
+            return CpRoot::Plain(operand.to_path_buf());
+        }
         #[cfg(unix)]
         {
             if operand.is_relative() {
                 if let Some(dir) = self.cwd_anchor_dir_for_dead_cwd() {
-                    let rel = if operand.as_os_str().is_empty() {
-                        std::path::PathBuf::from(".")
-                    } else {
-                        operand.to_path_buf()
-                    };
                     return CpRoot::At {
                         dir,
-                        rel,
+                        rel: operand.to_path_buf(),
                         spelling: joined.to_path_buf(),
                     };
                 }
@@ -4384,16 +4396,7 @@ impl Executor {
                         redirect.append,
                         redirect.clobber,
                     ) {
-                        #[cfg(windows)]
-                        let raw = {
-                            use std::os::windows::io::AsRawHandle;
-                            file.as_raw_handle() as crate::fd::HANDLE
-                        };
-                        #[cfg(unix)]
-                        let raw = {
-                            use std::os::unix::io::AsRawFd;
-                            file.as_raw_fd()
-                        };
+                        let raw = file.as_raw();
                         self.stamp_child_fd_handle(
                             &mut process,
                             &mut command_fd_pins,
@@ -4407,7 +4410,7 @@ impl Executor {
                         if let Ok(clone) = file.try_clone() {
                             walk_opened.insert(
                                 fd,
-                                crate::executor::fd_table::FileFd::from_file(clone, path),
+                                crate::executor::fd_table::FileFd::from_redirect_file(clone, path),
                             );
                         }
                     }
@@ -4574,7 +4577,7 @@ impl Executor {
             // classified readwrite open (the same ladder the builtin
             // faces probe `<>` with).
             let readwrite = redirect.kind == crate::parser::RedirectKind::ReadWrite;
-            let mut opened_file: Option<std::fs::File> = None;
+            let mut opened_file: Option<crate::fd::RedirectFile> = None;
             let raw = if let Some(file) = &stashed {
                 file.handle
             } else {
@@ -4583,6 +4586,7 @@ impl Executor {
                         open_redirect_append(&self.session_path(
                             self.redirect_target_filesystem_path_for(redirect, &target),
                         ))
+                        .map(crate::fd::RedirectFile::from)
                     } else {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)
                             .map_err(|error| crate::posix_errors::path_error(&target, error))
@@ -4595,16 +4599,7 @@ impl Executor {
                 let Ok(file) = opened else {
                     continue;
                 };
-                #[cfg(windows)]
-                let raw = {
-                    use std::os::windows::io::AsRawHandle;
-                    file.as_raw_handle() as crate::fd::HANDLE
-                };
-                #[cfg(unix)]
-                let raw = {
-                    use std::os::unix::io::AsRawFd;
-                    file.as_raw_fd()
-                };
+                let raw = file.as_raw();
                 opened_file = Some(file);
                 raw
             };
@@ -4644,7 +4639,10 @@ impl Executor {
             let walk_file = match (&stashed, &opened_file) {
                 (Some(file), _) => Some(file.clone()),
                 (None, Some(file)) => file.try_clone().ok().map(|clone| {
-                    crate::executor::fd_table::FileFd::from_file(clone, target.clone().into())
+                    crate::executor::fd_table::FileFd::from_redirect_file(
+                        clone,
+                        target.clone().into(),
+                    )
                 }),
                 (None, None) => None,
             };
@@ -4937,16 +4935,7 @@ impl Executor {
         let Ok(file) = self.open_input_redirect(&carrier) else {
             return;
         };
-        #[cfg(windows)]
-        let raw = {
-            use std::os::windows::io::AsRawHandle;
-            file.as_raw_handle() as crate::fd::HANDLE
-        };
-        #[cfg(unix)]
-        let raw = {
-            use std::os::unix::io::AsRawFd;
-            file.as_raw_fd()
-        };
+        let raw = file.as_raw();
         self.stamp_child_fd_handle(
             process,
             command_fd_pins,
@@ -5146,7 +5135,9 @@ impl Executor {
     /// delivered for the source slot, (2) the fd-0 replay for the
     /// command's own stdin binding, (3) the ambient fd table's
     /// endpoint at the source (a File endpoint stamps/pins
-    /// directly; a text snapshot rides a carrier), (4) a stdio
+    /// directly; a symbolic standard-stream endpoint is captured
+    /// from its process standard handle, rubash#4443; a text
+    /// snapshot rides a carrier), (4) a stdio
     /// source — pinned child-locally when no later entry rebinds
     /// the source slot (the wired slot then IS the at-position
     /// binding), or captured parent-side from the shell's ambient
@@ -5267,6 +5258,58 @@ impl Executor {
             );
             walk_opened.insert(fd, file);
             return;
+        }
+        // (3b) rubash#4443: a symbolic standard-stream endpoint at the
+        // source - an earlier `exec N>&1` / `N>&2` / `N<&0` bound the
+        // shell's own stdio description into the table with no FileFd
+        // behind it (FdWriteEndpoint::Stdout/Stderr,
+        // FdReadEndpoint::InheritedProcessStdin). The ambient delivery
+        // resolves the same endpoints through standard_backing
+        // (rubash#2212); this ladder skipped them, so a self-dup
+        // `8>&8` of an `exec 8>&2` binding - the modernish LOOP find
+        // generator's shape - delivered nothing and the child exec'd
+        // with the slot unbound (or, when the entry also carried a
+        // stale read endpoint, with that stale binding). Capture the
+        // backing descriptor parent-side, like step (4)'s rebound
+        // capture: pinning the raw 0/1/2 number would read the
+        // child's wired stdio slot at pre_exec time, which a list
+        // entry rebinding that slot would corrupt.
+        // Only aliases bound onto NUMBERED slots (>= 3) are served
+        // here: such an alias froze the ambient description at exec
+        // time, and pipeline stages inherit slots >= 3 unchanged
+        // (a stage rewires only 0/1/2), so the ambient backing is
+        // the description the dup must share. A symbolic endpoint
+        // AT a stdio slot (source <= 2) is not an alias - it is the
+        // slot's own description, whose at-position backing in a
+        // pipeline stage is the stage's wired channel, not this
+        // process's ambient handle; step (4) owns those sources and
+        // already prefers the stage binding (dup_channels /
+        // stdin_channel) when one is wired, falling back to the
+        // child's wired slot. Resolving them here through
+        // standard_backing captured the ambient handle and broke
+        // the stage stdio-dup pins (rubash#2278/#2293).
+        let standard_backing = if source_fd <= 2 {
+            None
+        } else if write {
+            self.fd_table
+                .write_endpoint(source_fd)
+                .and_then(|endpoint| endpoint.standard_backing())
+        } else {
+            self.fd_table
+                .read_endpoint(source_fd)
+                .and_then(|endpoint| endpoint.standard_backing())
+        };
+        if let Some((handle, _label)) = standard_backing {
+            #[cfg(unix)]
+            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                command_fd_pins.push((dup, fd));
+                parent_side_dups.push(dup);
+                fd_carriers.push((dup, fd));
+                numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
+                return;
+            }
+            #[cfg(not(unix))]
+            let _ = handle;
         }
         if !write && self.fd_table.input_snapshot(source_fd).is_some() {
             // A text endpoint (a heredoc body, a materialized
@@ -5436,7 +5479,6 @@ impl Executor {
     ) -> std::io::Result<u32> {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::io::AsRawFd;
 
         // ---- Parent-side preparation (may allocate; runs BEFORE fork) ----
         let mut argv_c: Vec<CString> = Vec::with_capacity(argv.len());
@@ -5492,7 +5534,7 @@ impl Executor {
                     stdio_null[index] = true;
                 }
                 super::compound_exec::BackgroundStdio::File(file) => {
-                    let dup = unsafe { libc::dup(file.as_raw_fd()) };
+                    let dup = unsafe { libc::dup(file.as_raw()) };
                     if dup < 0 {
                         return Err(std::io::Error::last_os_error());
                     }
@@ -5665,7 +5707,7 @@ impl Executor {
         #[cfg(unix)]
         unsafe {
             use std::os::unix::process::CommandExt;
-            process.pre_exec(crate::builtins::kill::child_pre_exec_reset);
+            process.pre_exec(crate::signals::child_pre_exec_reset);
         }
         // rubash#3219: a child born inside an in-process fork region
         // also takes the region's recorded ulimit pairs — the
@@ -5685,7 +5727,7 @@ impl Executor {
         if fg_job_control {
             unsafe {
                 use std::os::unix::process::CommandExt;
-                process.pre_exec(crate::builtins::kill::child_pre_exec_setpgid);
+                process.pre_exec(crate::signals::child_pre_exec_setpgid);
             }
         }
 
@@ -5815,7 +5857,7 @@ impl Executor {
                 // setpgid has run.
                 #[cfg(unix)]
                 if fg_job_control {
-                    crate::builtins::kill::group_spawned_child(child.id());
+                    crate::signals::group_spawned_child(child.id());
                 }
                 for dup in parent_side_dups {
                     crate::fd::close_handle(dup);
@@ -6441,12 +6483,12 @@ impl ForegroundWaitSigintGuard {
                 sigint_epoch_at_arm: 0,
             };
         }
-        crate::builtins::kill::hold_fg_sigint();
+        crate::signals::hold_fg_sigint();
         Self {
             armed: true,
             script_recording: false,
             held: true,
-            sigint_epoch_at_arm: crate::builtins::kill::sigint_kernel_epoch(),
+            sigint_epoch_at_arm: crate::signals::sigint_kernel_epoch(),
         }
     }
 
@@ -6469,7 +6511,7 @@ impl ForegroundWaitSigintGuard {
             };
         }
         if sigint_disposition_is_default() {
-            crate::builtins::kill::hold_fg_sigint();
+            crate::signals::hold_fg_sigint();
             return Self {
                 armed: false,
                 script_recording: true,
@@ -6514,10 +6556,8 @@ impl ForegroundWaitSigintGuard {
 /// Shared with the pipeline job-control wait (rubash#2836 slice 4).
 #[cfg(unix)]
 pub(in crate::executor) fn fg_forward_drain(sigint_guard: &ForegroundWaitSigintGuard) -> bool {
-    let pending =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
-    let epoch_moved =
-        crate::builtins::kill::sigint_kernel_epoch() != sigint_guard.sigint_epoch_at_arm();
+    let pending = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let epoch_moved = crate::signals::sigint_kernel_epoch() != sigint_guard.sigint_epoch_at_arm();
     if !pending.is_empty() {
         let rest: Vec<i32> = if epoch_moved {
             pending
@@ -6528,7 +6568,7 @@ pub(in crate::executor) fn fg_forward_drain(sigint_guard: &ForegroundWaitSigintG
             pending
         };
         if !rest.is_empty() {
-            crate::builtins::kill::requeue_pending_signals(rest);
+            crate::signals::requeue_pending_signals(rest);
         }
     }
     epoch_moved
@@ -6671,8 +6711,7 @@ fn wait_fg_child_recording(
     // The handler is still installed for one more instant —
     // give a just-landed SIGINT its recorded verdict before
     // the guard's Drop restores the steady disposition.
-    let pending =
-        crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+    let pending = crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
     if !pending.is_empty() {
         let mut rest = Vec::with_capacity(pending.len());
         for signal in pending {
@@ -6682,7 +6721,7 @@ fn wait_fg_child_recording(
                 rest.push(signal);
             }
         }
-        crate::builtins::kill::requeue_pending_signals(rest);
+        crate::signals::requeue_pending_signals(rest);
     }
     Ok(status)
 }
@@ -6786,7 +6825,7 @@ pub(in crate::executor) fn foreground_sigint_needs_protection(executor: &Executo
     if sigint_disposition_is_default() {
         return true;
     }
-    crate::builtins::kill::kernel_handler_installed(libc::SIGINT)
+    crate::signals::kernel_handler_installed(libc::SIGINT)
         && crate::builtins::trap::get_trap_action(&executor.shell_state.env_vars, "SIGINT")
             .is_none()
 }
@@ -6821,7 +6860,7 @@ impl Drop for ForegroundWaitSigintGuard {
         if !self.armed && !self.held {
             return;
         }
-        crate::builtins::kill::release_fg_sigint();
+        crate::signals::release_fg_sigint();
     }
 }
 
@@ -6852,7 +6891,7 @@ impl ForegroundBuiltinSigintGuard {
         if !foreground_sigint_needs_protection(executor) {
             return Self { armed: false };
         }
-        crate::builtins::kill::hold_fg_sigint();
+        crate::signals::hold_fg_sigint();
         Self { armed: true }
     }
 
@@ -6871,7 +6910,7 @@ impl ForegroundBuiltinSigintGuard {
             return false;
         }
         let pending =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if pending.is_empty() {
             return false;
         }
@@ -6889,15 +6928,15 @@ impl ForegroundBuiltinSigintGuard {
             // like the trapped path's origin check in
             // sleep_interruptibly).
             if signal == libc::SIGINT
-                && crate::builtins::kill::kernel_handler_installed(signal)
-                && crate::builtins::kill::last_delivery_kernel_caused(signal)
+                && crate::signals::kernel_handler_installed(signal)
+                && crate::signals::last_delivery_kernel_caused(signal)
             {
                 interrupted = true;
             } else {
                 rest.push(signal);
             }
         }
-        crate::builtins::kill::requeue_pending_signals(rest);
+        crate::signals::requeue_pending_signals(rest);
         interrupted
     }
 }
@@ -6908,7 +6947,7 @@ impl Drop for ForegroundBuiltinSigintGuard {
         if !self.armed {
             return;
         }
-        crate::builtins::kill::release_fg_sigint();
+        crate::signals::release_fg_sigint();
     }
 }
 
@@ -7160,9 +7199,9 @@ unsafe fn raw_fork_async_child(
         libc::nanosleep(&delay, std::ptr::null_mut());
     }
     let pre_exec: std::io::Result<()> = if monitor {
-        crate::builtins::kill::child_pre_exec_reset_grouped()
+        crate::signals::child_pre_exec_reset_grouped()
     } else {
-        crate::builtins::kill::child_pre_exec_reset_async()
+        crate::signals::child_pre_exec_reset_async()
     };
     if let Err(error) = pre_exec {
         let code = error.raw_os_error().unwrap_or(0);
@@ -7336,9 +7375,9 @@ fn apply_env_command_environment(
 }
 
 #[cfg(windows)]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     env_vars: &mut Vec<(String, String)>,
-    shell_env_vars: &HashMap<String, String>,
+    shell_env_vars: &HashMap<String, String, S>,
     ignore_environment: bool,
 ) {
     if ignore_environment {
@@ -7352,7 +7391,7 @@ fn materialize_required_windows_env(
         if let Some(value) = shell_env_vars
             .get(name)
             .cloned()
-            .or_else(|| env::var(name).ok())
+            .or_else(|| crate::executor::session_env::active_session_env_var(name))
         {
             ordered_env_insert(env_vars, name.to_string(), value);
         }
@@ -7361,7 +7400,7 @@ fn materialize_required_windows_env(
     let home = ordered_env_get(env_vars, "USERPROFILE")
         .cloned()
         .or_else(|| shell_env_vars.get("USERPROFILE").cloned())
-        .or_else(|| env::var("USERPROFILE").ok())
+        .or_else(|| crate::executor::session_env::active_session_env_var("USERPROFILE"))
         .or_else(|| {
             ordered_env_get(env_vars, "HOME")
                 .or_else(|| shell_env_vars.get("HOME"))
@@ -7408,9 +7447,9 @@ fn materialize_required_windows_env(
 }
 
 #[cfg(not(windows))]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     _env_vars: &mut Vec<(String, String)>,
-    _shell_env_vars: &HashMap<String, String>,
+    _shell_env_vars: &HashMap<String, String, S>,
     _ignore_environment: bool,
 ) {
 }
@@ -7507,9 +7546,9 @@ pub(in crate::executor) fn is_enoexec_candidate(program: &std::path::Path) -> bo
 /// denied", 126). Returns None for
 /// slash-free names, which keep the "command not found" PATH wording
 /// (execute_cmd.c:5910 notfound_str).
-pub(crate) fn slash_command_execve_error_message(
+pub(crate) fn slash_command_execve_error_message<S: BuildHasher>(
     name: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<(&'static str, i32)> {
     // Mirror path.rs has_path_separator (general.c:843 absolute_program):
     // the backslash is a separator only on Windows/MSYS hosts; on unix

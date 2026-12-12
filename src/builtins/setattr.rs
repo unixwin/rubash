@@ -47,7 +47,7 @@ fn diag_prolog(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
         env_vars
             .get(key)
             .cloned()
-            .or_else(|| std::env::var(key).ok())
+            .or_else(|| crate::builtins::prefix::session_carrier(key))
     });
     let get = |key: &str| env_vars.get(key).cloned();
     Prolog {
@@ -58,7 +58,7 @@ fn diag_prolog(env_vars: &crate::shell::var_table::VarTable) -> Prolog {
         line: env_vars
             .get("__RUBASH_CURRENT_LINE")
             .cloned()
-            .or_else(|| std::env::var("__RUBASH_CURRENT_LINE").ok()),
+            .or_else(|| crate::builtins::prefix::session_carrier("__RUBASH_CURRENT_LINE")),
     }
 }
 

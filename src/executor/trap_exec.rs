@@ -1,5 +1,19 @@
 use super::*;
 
+/// rubash#3467 (Windows only): how a console ^Z against the emulated
+/// `sleep` settled — see `Executor::windows_stop_virtual_sleep`.
+#[cfg(not(unix))]
+enum VirtualSleepStop {
+    /// The sleeper carrier materialized and is parked as the stopped
+    /// job.
+    Stopped,
+    /// The remainder ran out before the stop could land: the sleep
+    /// completed.
+    Completed,
+    /// No carrier could be built: the ^Z is lost, the sleep goes on.
+    NotMaterialized,
+}
+
 /// rubash#1166: rebase a trap action's parsed line numbers onto the line
 /// the trap fired at. GNU parses the action string with line_number
 /// starting at the triggering command's line (trap.c _run_trap_internal
@@ -365,7 +379,7 @@ enum ExecSpawnBinding {
     /// fd-table File endpoint's handle); clones share one open
     /// file description. The path is the shell-level target
     /// spelling for the /dev/stdout operand materializer.
-    File(std::rc::Rc<std::fs::File>, Option<String>),
+    File(std::rc::Rc<crate::fd::RedirectFile>, Option<String>),
     /// Closed at this walk position (`>&-` / `N>&-`).
     Closed,
 }
@@ -631,7 +645,7 @@ impl Executor {
             // Raw error: every caller of this function applies
             // posix_errors::path_error itself.
             let file = self.open_net_redirect_raw(target)?;
-            let file_fd = FileFd::from_file(file, target.into());
+            let file_fd = FileFd::from_redirect_file(file, target.into());
             // rubash#3655: one O_RDWR description — a single
             // open_readwrite install, not an input bind followed by
             // an output bind (the second would retire the first).
@@ -683,7 +697,7 @@ impl Executor {
                 FdWriteEndpoint::FullDevice
             } else {
                 let write_file = self.create_redirect_output("/dev/null", true)?;
-                FdWriteEndpoint::File(FileFd::from_file(write_file, target.into()))
+                FdWriteEndpoint::File(FileFd::from_redirect_file(write_file, target.into()))
             };
             self.fd_table
                 .open_readwrite(fd, FdReadEndpoint::File(read_fd), write, dynamic);
@@ -864,7 +878,7 @@ impl Executor {
         // socket, not a filesystem path (redir.c netopen).
         if crate::special_paths::is_net_redirect_target(&target) {
             let file = self.open_net_redirect(&target)?;
-            let file_fd = FileFd::from_file(file, target.clone().into());
+            let file_fd = FileFd::from_redirect_file(file, target.clone().into());
             self.fd_table
                 .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -890,7 +904,7 @@ impl Executor {
                     .open_output(fd, FdWriteEndpoint::FullDevice, dynamic);
             } else {
                 let file = self.create_redirect_output("/dev/null", true)?;
-                let file_fd = FileFd::from_file(file, target.clone().into());
+                let file_fd = FileFd::from_redirect_file(file, target.clone().into());
                 self.fd_table
                     .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
             }
@@ -928,7 +942,7 @@ impl Executor {
             return Ok(());
         }
         // G-02 session-cwd anchor (rubash#1887): see set_fd_readwrite_file.
-        let path = self.session_path(self.redirect_target_filesystem_path(&target));
+        let path = self.session_path(self.redirect_target_filesystem_path_for_write(&target));
         // rubash#3286: the bind's one real open (GNU redir.c:725
         // redir_open) goes through the anchor for a relative operand
         // in a deleted cwd — the joined path above is dead there, so
@@ -946,7 +960,7 @@ impl Executor {
         let mut anchor_file: Option<std::rc::Rc<FileFd>> = None;
         #[cfg(unix)]
         {
-            let fs_operand = self.redirect_target_filesystem_path(&target);
+            let fs_operand = self.redirect_target_filesystem_path_for_write(&target);
             if fs_operand.is_relative() {
                 let flags = libc::O_WRONLY
                     | libc::O_CREAT
@@ -998,9 +1012,9 @@ impl Executor {
         fd: u32,
         target: String,
         dynamic: bool,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_file(file, target.clone().into());
+        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -2748,7 +2762,7 @@ impl Executor {
         if self.debug_trap_running {
             return false;
         }
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "functrace")
+        self.shell_state.env_vars.shell_option_enabled("functrace")
     }
 
     /// GNU builtins/source.def:209-217 (source_builtin): snapshot the ENTRY
@@ -2844,7 +2858,7 @@ impl Executor {
             return false;
         }
         if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some()
-            && crate::builtins::kill::exit_reroutes(signal)
+            && crate::signals::exit_reroutes(signal)
         {
             return true;
         }
@@ -2920,8 +2934,8 @@ impl Executor {
     pub(crate) fn note_routed_untrapped_termsig(&mut self, signal: i32) -> bool {
         if signal == libc::SIGINT as i32
             || self.invocation_interactive()
-            || crate::builtins::kill::direct_child_route_active()
-            || !crate::builtins::kill::exit_reroutes(signal)
+            || crate::signals::direct_child_route_active()
+            || !crate::signals::exit_reroutes(signal)
         {
             return false;
         }
@@ -2943,6 +2957,34 @@ impl Executor {
     #[cfg(not(unix))]
     pub(crate) fn note_untrapped_termsig(&mut self, _signal: i32) -> bool {
         false
+    }
+
+    /// rubash#3467: whether an UNTRAPPED mailbox `signal` is one this
+    /// shell ignores for itself as an interactive shell — the stop
+    /// class, which GNU's interactive shell sets to SIG_IGN
+    /// (jobs.c:4949-4957 initialize_job_signals), so a SIGTSTP,
+    /// SIGTTIN or SIGTTOU addressed to it (`kill -TSTP $$`,
+    /// `Session::inject_signal`) neither stops it nor interrupts what
+    /// it is running. The mailbox drains drop such a delivery like the
+    /// SIGQUIT ignore above them (sig.c:333), instead of the
+    /// interactive 128+N discard. On unix the kernel disposition
+    /// already is that ignore (rubash#2836(i), dispositions.rs) and
+    /// the drains' stale-handler checks discard queued copies, so the
+    /// rule is non-unix only. A non-interactive shell keeps the
+    /// untrapped classification (GNU's SIG_DFL stops the script shell
+    /// itself, which the mailbox cannot model). A console ^Z never
+    /// reaches this queue at all — it is addressed to the foreground
+    /// job, see signals::console_stop.
+    pub(crate) fn interactive_shell_ignores_stop_signal(&self, signal: i32) -> bool {
+        #[cfg(unix)]
+        {
+            let _ = signal;
+            false
+        }
+        #[cfg(not(unix))]
+        {
+            crate::signals::is_wire_stop_class(signal) && self.invocation_interactive()
+        }
     }
 
     /// rubash#2233: poll the mailbox for an untrapped interactive
@@ -2986,7 +3028,7 @@ impl Executor {
             rest.push(signal);
         }
         if !rest.is_empty() {
-            crate::builtins::kill::requeue_pending_signals(rest);
+            crate::signals::requeue_pending_signals(rest);
         }
         if found {
             // rubash#2352: same trap-entry capture as
@@ -3008,8 +3050,8 @@ impl Executor {
             if attempt == 1 {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            let signals = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let signals =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if signals.is_empty() {
                 continue;
             }
@@ -3040,8 +3082,8 @@ impl Executor {
         }
         let deadline = std::time::Instant::now() + budget;
         loop {
-            let signals = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let signals =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if !signals.is_empty() {
                 let (found, saw_sighup) = self.classify_drained_hangup(signals);
                 if found || saw_sighup {
@@ -3098,7 +3140,7 @@ impl Executor {
         // KERNEL, never through this queue. The boundary poll (and the trap
         // builtin's own mutation path) keeps the two in lockstep.
         #[cfg(unix)]
-        crate::builtins::kill::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
+        crate::signals::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
 
         // rubash#1654: deliveries a flat subshell addressed to the
         // shell's own pid were queued for THIS layer's adjudication
@@ -3110,7 +3152,7 @@ impl Executor {
         // so the CURRENT (restored top-level) trap table below is
         // their only judge (trapped -> run, ignored -> drop,
         // untrapped -> the 128+sig death).
-        let signals = crate::builtins::kill::take_pending_signals(std::process::id())?;
+        let signals = crate::signals::take_pending_signals(std::process::id())?;
         // #682: with_capacity(4) heap-allocated at every command boundary
         // even when no delivery is pending (the common case); Vec::new()
         // defers the allocation to the first push — identical growth
@@ -3120,7 +3162,7 @@ impl Executor {
         let mut queue: Vec<(i32, bool, Option<i32>)> = Vec::new();
         #[cfg(unix)]
         queue.extend(
-            crate::builtins::kill::take_ancestor_signals()
+            crate::signals::take_ancestor_signals()
                 .into_iter()
                 .map(|(signal, sender_status)| (signal, false, Some(sender_status))),
         );
@@ -3130,7 +3172,7 @@ impl Executor {
             // a delivery raced): a signal the kernel no longer routes here
             // cannot be a legitimate pending trap.
             #[cfg(unix)]
-            if stale_check && !crate::builtins::kill::kernel_handler_installed(signal) {
+            if stale_check && !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3144,9 +3186,9 @@ impl Executor {
                 // a synthetic 128+SIGCHLD shell exit when no CHLD trap is
                 // installed (busybox ash `reap*.tests`). SIGCHLD follows
                 // the TARGET numbering: 17 on Linux, 20 on Darwin/BSD
-                // (crate::builtins::kill::SIGCHLD_NUMBER resolves libc on
+                // (crate::signals::SIGCHLD_NUMBER resolves libc on
                 // unix; non-unix keeps the mailbox wire-format 17).
-                if signal == crate::builtins::kill::SIGCHLD_NUMBER {
+                if signal == crate::signals::SIGCHLD_NUMBER {
                     continue;
                 }
                 // sig.c:333 (initialize_shell_signals): every shell sets
@@ -3155,7 +3197,13 @@ impl Executor {
                 // dropped, never a 128+SIGQUIT shell exit. Only a user trap
                 // overrides the ignore, and `trap - QUIT` returns to it
                 // (trap.c marks SIGQUIT SIG_SPECIAL for that reset).
-                if signal == crate::builtins::kill::SIGQUIT_NUMBER {
+                if signal == crate::signals::SIGQUIT_NUMBER {
+                    continue;
+                }
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself (rubash#3467, see
+                // interactive_shell_ignores_stop_signal).
+                if self.interactive_shell_ignores_stop_signal(signal) {
                     continue;
                 }
                 // rubash#2233/#2346: an untrapped terminating signal
@@ -3183,7 +3231,7 @@ impl Executor {
                     // child's exit boundary can queue the parent's
                     // job-death notice for it (a real child's wait(2)
                     // status carries the same fact).
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
                 // rubash#2353: a routed (ancestor-lane) delivery in
@@ -3197,7 +3245,7 @@ impl Executor {
                 // are excluded inside the helper (its death is the
                 // simulated plain path below, rubash#2236).
                 if !stale_check && self.note_routed_untrapped_termsig(signal) {
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
                 // rubash#2353 (SIGINT cell): a routed SIGINT the
@@ -3217,7 +3265,7 @@ impl Executor {
                 if !stale_check
                     && signal == libc::SIGINT as i32
                     && !self.invocation_interactive()
-                    && !crate::builtins::kill::direct_child_route_active()
+                    && !crate::signals::direct_child_route_active()
                 {
                     continue;
                 }
@@ -3226,7 +3274,7 @@ impl Executor {
                 // child's exit boundary can queue the parent's
                 // job-death notice for it (a real child's wait(2)
                 // status carries the same fact).
-                crate::builtins::kill::note_adjudicated_signal_death(signal);
+                crate::signals::note_adjudicated_signal_death(signal);
                 // rubash#1662: in an interactive shell this abort is a
                 // DISCARD-class unwind (GNU: the interrupted command
                 // ends with 128+sig and the reader prompts again), not
@@ -3513,7 +3561,7 @@ impl Executor {
             return self.observe_signals_comsub_conduit();
         }
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return Ok(());
         }
@@ -3533,7 +3581,7 @@ impl Executor {
             // Stale registry flag from a disposition flip: drop it (see
             // run_pending_signal_traps above).
             #[cfg(unix)]
-            if !crate::builtins::kill::kernel_handler_installed(signal) {
+            if !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3544,10 +3592,13 @@ impl Executor {
             match action {
                 Some(action) if !action.is_empty() => trapped.push(signal),
                 Some(_) => {}
-                None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
+                None if signal == crate::signals::SIGCHLD_NUMBER => {}
                 // sig.c:333: every shell ignores SIGQUIT for itself; an
                 // untrapped delivery while blocked is dropped, not fatal.
-                None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+                None if signal == crate::signals::SIGQUIT_NUMBER => {}
+                // jobs.c:4949-4957: an interactive shell ignores the
+                // stop class for itself (rubash#3467).
+                None if self.interactive_shell_ignores_stop_signal(signal) => {}
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, delivered while blocked, is
@@ -3588,12 +3639,12 @@ impl Executor {
                     // rubash#2236: same death record as the boundary
                     // dispatch — a blocked wait inside an in-process
                     // child adjudicates the child's death too.
-                    crate::builtins::kill::note_adjudicated_signal_death(signal);
+                    crate::signals::note_adjudicated_signal_death(signal);
                     return Err(ExecuteError::ExitCode(128 + signal));
                 }
             }
         }
-        crate::builtins::kill::requeue_pending_signals(trapped);
+        crate::signals::requeue_pending_signals(trapped);
         Ok(())
     }
 
@@ -3622,7 +3673,7 @@ impl Executor {
         }
         let exit_armed = self.comsub_parent_exit_armed.get()
             || crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some();
-        exit_armed && crate::builtins::kill::exit_reroutes(signal)
+        exit_armed && crate::signals::exit_reroutes(signal)
     }
 
     /// rubash#3401: the shared termsig classifier for `&self` waits
@@ -3642,7 +3693,7 @@ impl Executor {
     #[cfg(unix)]
     pub(in crate::executor) fn pending_termsig_verdict(&self) -> Option<i32> {
         let signals =
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default();
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
         if signals.is_empty() {
             return None;
         }
@@ -3655,7 +3706,7 @@ impl Executor {
                 trapped.push(signal);
                 continue;
             }
-            if !crate::builtins::kill::kernel_handler_installed(signal) {
+            if !crate::signals::kernel_handler_installed(signal) {
                 continue;
             }
             let Some(signal_name) = signal_trap_name(signal) else {
@@ -3666,10 +3717,10 @@ impl Executor {
             match action {
                 Some(action) if !action.is_empty() => trapped.push(signal),
                 Some(_) => {}
-                None if signal == crate::builtins::kill::SIGCHLD_NUMBER => {}
+                None if signal == crate::signals::SIGCHLD_NUMBER => {}
                 // sig.c:333: every shell ignores SIGQUIT for itself; an
                 // untrapped delivery while blocked is dropped, not fatal.
-                None if signal == crate::builtins::kill::SIGQUIT_NUMBER => {}
+                None if signal == crate::signals::SIGQUIT_NUMBER => {}
                 None => {
                     if self.comsub_parent_termsig_armed(signal) {
                         death = Some(signal);
@@ -3679,7 +3730,7 @@ impl Executor {
                 }
             }
         }
-        crate::builtins::kill::requeue_pending_signals(trapped);
+        crate::signals::requeue_pending_signals(trapped);
         death
     }
 
@@ -3694,7 +3745,7 @@ impl Executor {
         });
         match action {
             Some(action) if !action.is_empty() => {
-                crate::builtins::kill::requeue_pending_signals(vec![signal]);
+                crate::signals::requeue_pending_signals(vec![signal]);
             }
             Some(_) => {}
             None => {
@@ -3815,10 +3866,10 @@ impl Executor {
     /// failure mode this issue is about.
     #[cfg(unix)]
     fn delivery_would_kill_virtual_child(&self, signal: i32) -> bool {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if self.shell_state.env_vars.shell_option_enabled("monitor") {
             return false;
         }
-        let Some(sender) = crate::builtins::kill::last_delivery_sender_pid(signal) else {
+        let Some(sender) = crate::signals::last_delivery_sender_pid(signal) else {
             return false;
         };
         if sender == std::process::id() {
@@ -3855,6 +3906,11 @@ impl Executor {
             super::external_inner::ForegroundBuiltinSigintGuard::hold_if_interactive_untrapped(
                 self,
             );
+        // rubash#3467: the emulation stands in for GNU's foreground
+        // `sleep` child — the job a console ^Z addresses (see
+        // foreground_stop_window for when the channel is live).
+        #[cfg(not(unix))]
+        let stop_window = self.foreground_stop_window();
         loop {
             // rubash#2810: the token poll inside the wait loop — one
             // relaxed load per 50ms slice, same cadence as the signal
@@ -3888,7 +3944,7 @@ impl Executor {
             #[cfg(unix)]
             match self.observe_signals_while_blocked() {
                 Err(ExecuteError::ExitCode(code)) if code == 128 + libc::SIGINT => {
-                    if crate::builtins::kill::last_delivery_kernel_caused(libc::SIGINT) {
+                    if crate::signals::last_delivery_kernel_caused(libc::SIGINT) {
                         return Ok(Some(libc::SIGINT));
                     }
                     // The delivery is forgotten (see above), so the
@@ -3902,23 +3958,30 @@ impl Executor {
                 other => other?,
             }
             #[cfg(not(unix))]
-            if let Err(error) = self.observe_signals_while_blocked() {
-                // rubash#3467: an untrapped TSTP (128+20) stops the
-                // virtual sleep instead of ending it — the Windows
-                // Stopped arm. Any other untrapped delivery keeps the
-                // pre-existing unwind.
-                if let ExecuteError::ExitCode(code) = error {
-                    if code == 128 + crate::builtins::kill::SIGTSTP_NUMBER {
-                        return self.windows_stop_virtual_sleep(command_text, deadline);
+            self.observe_signals_while_blocked()?;
+            // rubash#3467: the console ^Z reached the emulated child —
+            // the stop waitchld's WUNTRACED report delivers
+            // (jobs.c:4077). A stop that could not materialize leaves
+            // the sleep running, the ^Z lost like a stop the terminal
+            // never delivered.
+            #[cfg(not(unix))]
+            if stop_window
+                .as_ref()
+                .is_some_and(|window| window.take_request())
+            {
+                match self.windows_stop_virtual_sleep(command_text, deadline) {
+                    VirtualSleepStop::Stopped => {
+                        return Ok(Some(crate::signals::SIGTSTP_NUMBER));
                     }
+                    VirtualSleepStop::Completed => return Ok(None),
+                    VirtualSleepStop::NotMaterialized => {}
                 }
-                return Err(error);
             }
             // observe_signals_while_blocked re-queued any trapped
             // deliveries; take them back for the virtual-child check
             // and put back whatever does not abort the sleep.
-            let pending = crate::builtins::kill::take_pending_signals_now(std::process::id())
-                .unwrap_or_default();
+            let pending =
+                crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default();
             if pending.is_empty() {
                 continue;
             }
@@ -3932,13 +3995,13 @@ impl Executor {
                     // trapped arrival. Before the stop class joined
                     // the managed set no such delivery could be pending
                     // here at all; the exclusion keeps that invariant.
-                    !crate::builtins::kill::kernel_is_stop_class(signal)
-                        && crate::builtins::kill::kernel_handler_installed(signal)
+                    !crate::signals::kernel_is_stop_class(signal)
+                        && crate::signals::kernel_handler_installed(signal)
                         // Kernel-caused (terminal ^C): the real child
                         // dies, rubash#1034. Kill(2)-caused: the real
                         // child dies only when the delivery addressed
                         // the shared process group (rubash#2241).
-                        && (crate::builtins::kill::last_delivery_kernel_caused(signal)
+                        && (crate::signals::last_delivery_kernel_caused(signal)
                             || self.delivery_would_kill_virtual_child(signal))
                         && signal_trap_name(signal).is_some_and(|name| {
                             crate::builtins::trap::get_trap_action(
@@ -3954,7 +4017,7 @@ impl Executor {
                     false
                 }
             });
-            crate::builtins::kill::requeue_pending_signals(pending);
+            crate::signals::requeue_pending_signals(pending);
             if let Some(signal) = abort {
                 self.run_pending_signal_traps()?;
                 return Ok(Some(signal));
@@ -3979,23 +4042,22 @@ impl Executor {
     /// its own `sleep` takes the fast path too; its stdio is null
     /// (a sleeper prints nothing).
     ///
-    /// Returns `Ok(Some(20))` when the stop materialized (the caller
-    /// records 128+20, like the unix stopped wait), `Ok(None)` when
-    /// the sleeper already ran out the remainder before the suspend
-    /// landed (the sleep completed, not stopped), and
-    /// `Err(ExitCode(148))` when no carrier could be built — the
-    /// pre-existing unwind (sleep ends at 148 with no job), exactly
-    /// the status quo ante for that corner.
+    /// The caller turns [`VirtualSleepStop::Stopped`] into the 128+20
+    /// status of the unix stopped wait; `Completed` means the
+    /// remainder ran out before the suspend landed (the sleep
+    /// completed, not stopped); `NotMaterialized` means no carrier
+    /// could be built and the sleep goes on — never an unwind, which
+    /// would read as an exit jump in an interactive session.
     #[cfg(not(unix))]
     fn windows_stop_virtual_sleep(
         &mut self,
         command: &str,
         deadline: std::time::Instant,
-    ) -> Result<Option<i32>, ExecuteError> {
-        use crate::builtins::kill::SIGTSTP_NUMBER;
+    ) -> VirtualSleepStop {
+        use crate::signals::SIGTSTP_NUMBER;
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         if remaining.is_zero() {
-            return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER));
+            return VirtualSleepStop::Completed;
         }
         let exe = crate::executor::test_rubash_binary_from_env()
             .or_else(crate::executor::test_rubash_binary_from_current_exe)
@@ -4013,14 +4075,16 @@ impl Executor {
         }
         let mut child = match crate::fault_injection::spawn_command(&mut sleeper) {
             Ok(child) => child,
-            Err(_) => return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER)),
+            Err(_) => return VirtualSleepStop::NotMaterialized,
         };
         let pid = child.id();
         // Suspend promptly. A few retries: the thread snapshot can
-        // race process creation under wine.
+        // race process creation under wine. A failed attempt changed
+        // no thread (the Windows STOP path fails only then), so a
+        // retry can never suspend a thread twice.
         let mut suspended = false;
         for _ in 0..3 {
-            if crate::builtins::kill::send_signal(pid, SIGTSTP_NUMBER).is_ok() {
+            if crate::signals::send_signal(pid, SIGTSTP_NUMBER).is_ok() {
                 suspended = true;
                 break;
             }
@@ -4031,22 +4095,19 @@ impl Executor {
             // suspend landed: a finished sleeper means the sleep
             // completed, not stopped.
             if let Ok(Some(_)) = child.try_wait() {
-                return Ok(None);
+                return VirtualSleepStop::Completed;
             }
             let _ = child.kill();
             let _ = child.wait();
-            return Err(ExecuteError::ExitCode(128 + SIGTSTP_NUMBER));
+            return VirtualSleepStop::NotMaterialized;
         }
-        // observe() classified the delivery as a death + (interactive)
-        // discard before returning it; a stop is neither — drop both
-        // records so no death notice prints and the list continues
-        // (GNU jobs.c:3243; see windows_stop_fg_child).
-        let _ = crate::builtins::kill::take_adjudicated_signal_death();
-        self.take_signal_discard_pending();
+        // A stop is neither a death nor a list discard: the list
+        // continues after it (GNU jobs.c:3243; see
+        // windows_stop_fg_child).
         self.windows_mark_fg_stopped(pid, command, SIGTSTP_NUMBER);
         self.background_children
             .insert(pid, crate::fd::SpawnedChild::from(child));
-        Ok(Some(SIGTSTP_NUMBER))
+        VirtualSleepStop::Stopped
     }
 
     /// Run the ERR trap after a command (or pipeline) completes with a
@@ -4465,6 +4526,187 @@ impl Executor {
         self.signal_trap_running = false;
         match result {
             Ok(()) => self.exit_code = saved_exit,
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    /// Run the SIGPIPE trap for a broken-pipe write failure that was
+    /// folded into a builtin's status (rubash#4445). GNU delivers
+    /// SIGPIPE to the trapped element during the failing write and
+    /// runs the action before the next command (trap.c
+    /// run_pending_traps); at an in-process fork boundary there is
+    /// no kernel delivery to dispatch, so the write-fold sites call
+    /// this once the failure is folded (diagnostic printed, status
+    /// 1 recorded). Only a locally held handler dispatches — the
+    /// boundary guard mirrors `fork_child_broken_pipe_dies`' fork
+    /// context, and `get_trap_action` already encodes the rest: an
+    /// untrapped or boundary-reset disposition reads as None (the
+    /// element's SIGPIPE death, which never reaches a fold) and an
+    /// ignored disposition is Some("") with no action to run. The
+    /// pre-trap `$?` is restored afterwards, matching
+    /// _run_trap_internal's save/restore of the exit value.
+    pub(crate) fn run_broken_pipe_trap(&mut self) -> Result<(), ExecuteError> {
+        if self.signal_trap_running {
+            return Ok(());
+        }
+        if self.owns_process_image && self.emulated_child_depth.get() == 0 {
+            return Ok(());
+        }
+        let Some(action) =
+            crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE")
+        else {
+            return Ok(());
+        };
+        if action.is_empty() {
+            return Ok(());
+        }
+        // SIGPIPE in the target numbering used process-wide (Linux
+        // wire format, as in the pending-signal queue).
+        let signal: i32 = 13;
+        let saved_exit = self.exit_code;
+        // The trap action's own commands complete through the
+        // dispatch funnel, which would consume the interrupted
+        // builtin's write-failure flag (and with it the status
+        // merge the caller's dispatch still owes). Preserve it
+        // across the action, like the exit value below.
+        let saved_write_failed = self.last_builtin_write_failed.get();
+        self.signal_trap_running = true;
+        let old_signal_status = self.shell_state.env_vars.insert(
+            "__RUBASH_SIGNAL_TRAP_STATUS".to_string(),
+            saved_exit.to_string(),
+        );
+        let old_signal_depth = self.shell_state.env_vars.insert(
+            "__RUBASH_SIGNAL_TRAP_DEPTH".to_string(),
+            self.shell_state.function_depth.to_string(),
+        );
+        let old_bash_trapsig = self.shell_state.env_vars.get("BASH_TRAPSIG").cloned();
+        self.shell_state
+            .env_vars
+            .insert("BASH_TRAPSIG".to_string(), signal.to_string());
+        let bash_trapsig_was_exported = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
+            .iter()
+            .any(|name| name == "BASH_TRAPSIG");
+        if !bash_trapsig_was_exported {
+            mark_env_name(
+                &mut self.shell_state.env_vars,
+                EXPORTED_VARS,
+                "BASH_TRAPSIG",
+            );
+        }
+        let old_trap_context = self
+            .shell_state
+            .env_vars
+            .insert("__RUBASH_TRAP_CONTEXT".to_string(), "trap".to_string());
+        let action_source: std::rc::Rc<str> = action.as_str().into();
+        let (posix_mode, extglob_gate, aliases_enabled, alias_generation) =
+            self.runtime_parse_state();
+        let cache_key = RuntimeParseCacheKey::trap(
+            &action,
+            0,
+            posix_mode,
+            extglob_gate,
+            aliases_enabled,
+            alias_generation,
+        );
+        let mut ast = match self.runtime_parse_lookup(&cache_key) {
+            Some(ast) => ast,
+            None => {
+                let tokens = crate::lexer::tokenize(&action);
+                let ast = crate::parser::parse_with_options(
+                    &tokens,
+                    crate::parser::ParseLoopOptions {
+                        source_text: Some(action_source.clone()),
+                        ..Default::default()
+                    },
+                );
+                self.runtime_parse_store(cache_key, &ast);
+                ast
+            }
+        };
+        let mut trap_eof_diag = None;
+        if let Some((prefix, close, report_line, word_pair)) =
+            trap_action_unclosed_eof(&action, &ast.commands, 1)
+        {
+            let tokens = crate::lexer::tokenize(&prefix);
+            ast = crate::parser::parse_with_options(
+                &tokens,
+                crate::parser::ParseLoopOptions {
+                    source_text: Some(prefix.as_str().into()),
+                    ..Default::default()
+                },
+            );
+            trap_eof_diag = Some((close, report_line, word_pair));
+        }
+        crate::script_driver::echo_verbose_input_lines(self, &action);
+        let mut result = self.with_xtrace_indirection(|executor| executor.execute_ast(&ast));
+        finish_trap_action_eof(self, trap_eof_diag, &mut result);
+        match old_trap_context {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_TRAP_CONTEXT".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("__RUBASH_TRAP_CONTEXT");
+            }
+        }
+        if !bash_trapsig_was_exported {
+            unmark_env_name(
+                &mut self.shell_state.env_vars,
+                EXPORTED_VARS,
+                "BASH_TRAPSIG",
+            );
+        }
+        match old_bash_trapsig {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("BASH_TRAPSIG".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("BASH_TRAPSIG");
+            }
+        }
+        match old_signal_depth {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_SIGNAL_TRAP_DEPTH".to_string(), value);
+            }
+            None => {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_SIGNAL_TRAP_DEPTH");
+            }
+        }
+        match old_signal_status {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_SIGNAL_TRAP_STATUS".to_string(), value);
+            }
+            None => {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_SIGNAL_TRAP_STATUS");
+            }
+        }
+        self.signal_trap_running = false;
+        self.last_builtin_write_failed.set(saved_write_failed);
+        let parse_error_raised = self.take_parse_error();
+        let parser_error_errexited = self.parser_error_errexited.take();
+        match result {
+            Err(ExecuteError::ExitCode(2)) if parse_error_raised && !parser_error_errexited => {
+                self.take_exit_jump_pending();
+                self.exit_code = saved_exit;
+            }
+            Ok(()) => self.exit_code = saved_exit,
+            Err(error @ ExecuteError::Return(_)) => return Err(error),
+            Err(ExecuteError::ExitCode(code)) if parser_error_errexited => {
+                return Err(self.errexit_exit(code));
+            }
+            Err(error @ ExecuteError::ExitCode(_)) => return Err(error),
             Err(error) => return Err(error),
         }
         Ok(())
@@ -5347,7 +5589,7 @@ impl Executor {
                     if fd >= 3 {
                         preopened.insert(
                             position,
-                            FileFd::from_file(file.try_clone()?, target.clone().into()),
+                            FileFd::from_redirect_file(file.try_clone()?, target.clone().into()),
                         );
                     }
                     bindings.insert(
@@ -5497,11 +5739,11 @@ impl Executor {
         redirect: &crate::parser::Redirect,
         target: &str,
         append: bool,
-    ) -> Result<std::fs::File, ExecuteError> {
+    ) -> Result<crate::fd::RedirectFile, ExecuteError> {
         if let Some(file) =
             crate::executor::external_redirects::open_spawn_full_device(target, append)
         {
-            return Ok(file);
+            return Ok(file.into());
         }
         if append {
             // rubash#3286: the append open is a classified open, not
@@ -5525,15 +5767,13 @@ impl Executor {
     /// else stays Ambient.
     fn exec_spawn_table_binding(&self, fd: u32) -> ExecSpawnBinding {
         match self.fd_table.write_endpoint(fd) {
-            Some(FdWriteEndpoint::File(file_fd)) => {
-                match crate::fd::duplicate_handle_inheritable(file_fd.handle) {
-                    Ok(dup) => ExecSpawnBinding::File(
-                        std::rc::Rc::new(crate::fd::handle_to_file(dup)),
-                        Some(file_fd.path.to_string_lossy().into_owned()),
-                    ),
-                    Err(_) => ExecSpawnBinding::Ambient(fd),
-                }
-            }
+            Some(FdWriteEndpoint::File(file_fd)) => match file_fd.duplicate_redirect_file() {
+                Ok(file) => ExecSpawnBinding::File(
+                    std::rc::Rc::new(file),
+                    Some(file_fd.path.to_string_lossy().into_owned()),
+                ),
+                Err(_) => ExecSpawnBinding::Ambient(fd),
+            },
             // rubash#3985: a /dev/full table binding materializes as
             // the opened device (the #2550 full_device_stdio_slot
             // precedent in the external planner): GNU's image
@@ -5550,7 +5790,7 @@ impl Executor {
                     false,
                 ) {
                     Some(file) => ExecSpawnBinding::File(
-                        std::rc::Rc::new(file),
+                        std::rc::Rc::new(file.into()),
                         Some("/dev/full".to_string()),
                     ),
                     None => ExecSpawnBinding::Ambient(fd),
@@ -5596,15 +5836,14 @@ impl Executor {
         binding: &ExecSpawnBinding,
     ) -> Result<Stdio, ExecuteError> {
         match binding {
-            ExecSpawnBinding::File(file, _) => Ok(Stdio::from(file.as_ref().try_clone()?)),
+            ExecSpawnBinding::File(file, _) => Ok(file.as_ref().try_clone()?.into_stdio()),
             ExecSpawnBinding::Closed => Ok(Stdio::null()),
             ExecSpawnBinding::Ambient(fd) if *fd == slot => self.exec_inherited_stdio(*fd),
             ExecSpawnBinding::Ambient(fd) => {
                 let fd = *fd;
                 match self.fd_table.write_endpoint(fd) {
                     Some(FdWriteEndpoint::File(file_fd)) => {
-                        let dup = crate::fd::duplicate_handle_inheritable(file_fd.handle)?;
-                        Ok(Stdio::from(crate::fd::handle_to_file(dup)))
+                        Ok(file_fd.duplicate_redirect_file()?.into_stdio())
                     }
                     Some(FdWriteEndpoint::Stderr) => Ok(Stdio::from(
                         crate::executor::external_redirects::dup_process_handle(2)?,
@@ -5831,8 +6070,7 @@ impl Executor {
                     // file's clone, or the process stdout channel).
                     match self.fd_table.write_endpoint(1) {
                         Some(FdWriteEndpoint::File(file_fd)) => {
-                            let dup = crate::fd::duplicate_handle_inheritable(file_fd.handle)?;
-                            let mut diag = crate::fd::handle_to_file(dup);
+                            let mut diag = file_fd.duplicate_redirect_file()?;
                             crate::builtins::exec::execute_with_child_stdio_closing(
                                 Some(&mut *self),
                                 &exec_args,
@@ -6383,7 +6621,7 @@ impl Executor {
         // behavior.
         #[cfg(unix)]
         let respawn_proof =
-            crate::fd::mint_respawn_proof(&crate::builtins::kill::new_background_wrapper_nonce());
+            crate::fd::mint_respawn_proof(&crate::signals::new_background_wrapper_nonce());
         let mut child = Command::new(&exe);
         child.arg("-c").arg(source);
         // rubash#2356: gather the respawn environment into a Vec
@@ -6405,7 +6643,7 @@ impl Executor {
                 env_entries.push((key, value));
             }
         }
-        for (name, body) in &self.shell_state.functions {
+        for (name, body) in self.shell_state.functions.iter() {
             if !is_exportable_function_name(name) {
                 continue;
             }
@@ -6446,7 +6684,7 @@ impl Executor {
         // 5816-5817). Consumed by the child's init under the provenance
         // gate.
         env_entries.push((
-            crate::builtins::kill::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
+            crate::signals::BACKGROUND_WRAPPER_PAYLOAD_FACE_KEY.to_string(),
             "procsub".to_string(),
         ));
         // rubash#3300: the per-spawn proof pair (fd number + nonce).
@@ -6684,6 +6922,10 @@ impl Executor {
         // the gather above).
         let argv_bytes = exe.as_os_str().len() + source.len() + 8;
         let (env_entries, state_temp) = self.spill_respawn_env_entries(env_entries, argv_bytes);
+        // rubash#4205: the entries layer over this session's environment
+        // view, not over the inherited process block (see
+        // apply_session_env_base).
+        self.apply_session_env_base(&mut child);
         for (key, value) in env_entries {
             child.env(key, value);
         }
@@ -7884,7 +8126,7 @@ impl Executor {
                         // connects (redir.c netopen serves both
                         // directions); the socket binds as the read end.
                         let file = self.open_net_redirect(&target)?;
-                        let file_fd = FileFd::from_file(file, target.clone().into());
+                        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
                         self.set_fd_input_file(fd, file_fd, fd != 0);
                     } else if crate::special_paths::is_zero_device(&target)
                         || crate::special_paths::is_full_device(&target)
@@ -8147,7 +8389,10 @@ impl Executor {
             // created and truncated the file (niubash#118: a fresh
             // create here erased earlier group output).
             if self.fd_table.dup_output(target_fd, current).is_err() {
-                let path = shell_path_to_windows(target, &self.shell_state.env_vars);
+                let path = crate::executor::path::shell_path_to_windows_for_write(
+                    target,
+                    &self.shell_state.env_vars,
+                );
                 if let Ok(file) = FileFd::open_write(path, true, false) {
                     self.fd_table.open_output(
                         target_fd,
@@ -8754,7 +8999,13 @@ impl Executor {
         let spawned = (|| -> Option<std::process::Child> {
             let exe = std::env::current_exe().ok()?;
             let carrier_file = fs::File::open(carrier).ok()?;
-            std::process::Command::new(exe)
+            let mut command = std::process::Command::new(exe);
+            // rubash#4205: the body runs in the block this session's
+            // children inherit — its environment view (see
+            // apply_session_env_base), which the process block used to
+            // mirror.
+            self.apply_session_env_base(&mut command);
+            command
                 .arg("--internal-procsub-body")
                 .arg(carrier)
                 .arg(&body_path)
@@ -9833,7 +10084,7 @@ impl Executor {
         }
         if (super::execution_misc::is_restricted_write_redirect(&redirect.kind)
             || dup_output_err_and_out)
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            && self.shell_state.env_vars.shell_option_enabled("restricted")
         {
             return Ok(true);
         }
@@ -11010,19 +11261,22 @@ impl Executor {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 }
                 crate::parser::RedirectKind::Append => {
-                    open_redirect_append(
-                        &self.session_path(shell_path_to_windows(
+                    open_redirect_append(&self.session_path(
+                        crate::executor::path::shell_path_to_windows_for_write(
                             &target,
                             &self.shell_state.env_vars,
-                        )),
-                    )?;
+                        ),
+                    ))?;
                 }
                 crate::parser::RedirectKind::ReadWrite => {
                     OpenOptions::new()
                         .create(true)
                         .read(true)
                         .write(true)
-                        .open(shell_path_to_windows(&target, &self.shell_state.env_vars))?;
+                        .open(crate::executor::path::shell_path_to_windows_for_write(
+                            &target,
+                            &self.shell_state.env_vars,
+                        ))?;
                 }
                 crate::parser::RedirectKind::Input => {
                     let _ = crate::executor::substitution_metadata::read_shell_input_file(
@@ -11363,7 +11617,12 @@ impl Executor {
 
                 // G-02 session-cwd anchor (rubash#1887): see
                 // set_fd_readwrite_file.
-                let path = self.session_path(self.redirect_target_filesystem_path(&target));
+                let path =
+                    self.session_path(if redirect.kind == crate::parser::RedirectKind::ReadWrite {
+                        self.redirect_target_filesystem_path_for_write(&target)
+                    } else {
+                        self.redirect_target_filesystem_path(&target)
+                    });
                 let (read_file, write_file) =
                     if redirect.kind == crate::parser::RedirectKind::ReadWrite {
                         FileFd::open_readwrite_pair(path)
@@ -12245,7 +12504,7 @@ pub(crate) fn signal_trap_name(signal: i32) -> Option<String> {
     if signal <= 0 {
         return None;
     }
-    crate::builtins::kill::translate_signal(&signal.to_string()).map(|name| format!("SIG{name}"))
+    crate::signals::translate_signal(&signal.to_string()).map(|name| format!("SIG{name}"))
 }
 
 /// rubash#2282: the full set of descriptor slots a command's own

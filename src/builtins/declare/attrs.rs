@@ -1,4 +1,3 @@
-use std::env;
 use std::io;
 
 use super::marks::{mark_array, mark_assoc, mark_exported, mark_typed, unmark_typed};
@@ -7,7 +6,7 @@ use super::{
     INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS, TRACE_VARS, UPPERCASE_VARS,
 };
 use crate::executor::builtin_diag::DiagKind;
-use crate::executor::local_helpers::sync_shell_assignment_process_env;
+use crate::executor::local_helpers::sync_shell_assignment_session_env;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 #[derive(Clone, Copy)]
@@ -435,7 +434,7 @@ pub(super) fn apply_declare_attrs(
                     // process env only when exported or special (children get
                     // the table explicitly; an unconditional mirror paid a
                     // locked O(n) environ scan per call).
-                    sync_shell_assignment_process_env(variables, name, &value);
+                    sync_shell_assignment_session_env(variables, name, &value);
                 }
             }
         }
@@ -445,12 +444,16 @@ pub(super) fn apply_declare_attrs(
         for name in names {
             let has_assignment = name.contains('=');
             let name = name.split_once('=').map(|(name, _)| name).unwrap_or(name);
-            if let Some(value) = variables.get(name).cloned().or_else(|| env::var(name).ok()) {
+            if let Some(value) = variables
+                .get(name)
+                .cloned()
+                .or_else(|| crate::executor::session_env::active_session_env_var(name))
+            {
                 variables.insert(name.to_string(), value.clone());
                 // Same gate as plain assignments (#916): mirror only when
                 // exported or special (scalar children get the table via
                 // env_clear + explicit env; arrays never cross anyway).
-                sync_shell_assignment_process_env(variables, name, &value);
+                sync_shell_assignment_session_env(variables, name, &value);
                 mark_exported(variables, name);
             } else if has_assignment {
                 variables.insert((*name).to_string(), String::new());
@@ -479,7 +482,11 @@ pub(super) fn apply_declare_attrs(
             let has_assignment = name.contains('=');
             let name = name.split_once('=').map(|(name, _)| name).unwrap_or(name);
             let name = name.strip_suffix('+').unwrap_or(name);
-            if let Some(value) = variables.get(name).cloned().or_else(|| env::var(name).ok()) {
+            if let Some(value) = variables
+                .get(name)
+                .cloned()
+                .or_else(|| crate::executor::session_env::active_session_env_var(name))
+            {
                 variables.insert(name.to_string(), value);
             } else if has_assignment {
                 variables.entry(name.to_string()).or_default();

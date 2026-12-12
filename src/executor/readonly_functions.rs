@@ -416,64 +416,68 @@ impl Executor {
     /// form sets, in the same order.
     pub(in crate::executor) fn compose_child_environment(&self) -> Vec<(String, String)> {
         let mut pairs = EnvPairAccumulator::new();
-        // G-03: project the process-env mirror into the child env FIRST,
-        // so the session overlays below override it name-by-name. The
-        // mirror set (local_helpers::shell_assignment_needs_process_env:
-        // the PATH/HOME family, the locale family, and every __RUBASH_*
-        // protocol name) is written through to the process env on
-        // assignment precisely so child processes can read it back —
-        // every other spawn surface honors that transport (the
-        // respawn/comsub env_map bases start from the ingested process
-        // environment — env_helpers::process_env_pairs).
+        // G-03 / rubash#4205: project the session environment view into
+        // the child env FIRST, so the session overlays below override it
+        // name-by-name. The view's tracked set
+        // (local_helpers::shell_assignment_needs_session_env: the
+        // PATH/HOME family, the locale family, and every __RUBASH_*
+        // protocol name) is recorded on assignment precisely so child
+        // processes can read it back — every other spawn surface honors
+        // that transport (the respawn env_map bases start from the same
+        // view — Executor::session_env_pairs). It used to be written
+        // through to the real process environment; it now lives only in
+        // this session's view, so a sibling session's writes can never
+        // reach this session's children (nor this one's theirs).
         // This builder env_clear()s (the Command form), so without the
-        // projection the mirror was a write-only sink for plain external
-        // commands: a session's own mirrored writes never reached its
-        // children (the multi-session harness caught a mirrored __RUBASH_*
-        // probe invisible to the assigning session's /usr/bin/env). TMPDIR
-        // stays out (set_process_env never mirrors it); __RUBASH_TRAP*
-        // keys stay out except the merged ignore set, which the
-        // transport_inherited_ignores arm below re-adds in child form —
-        // the same strip the respawn env_map applies.
-        for (name, value) in crate::executor::env_helpers::process_env_pairs() {
+        // projection the tracked writes never reached plain external
+        // commands (the multi-session harness caught a mirrored
+        // __RUBASH_* probe invisible to the assigning session's
+        // /usr/bin/env). TMPDIR stays out (set_session_env never records
+        // it); __RUBASH_TRAP* keys stay out except the merged ignore set,
+        // which the transport_inherited_ignores arm below re-adds in
+        // child form — the same strip the respawn env_map applies.
+        for (name, value) in self.session_env_pairs() {
             // rubash#2259: the invocation-classification keys
             // (INVOCATION_STATE_ENV_KEYS) never project. This session's
-            // own writes no longer mirror them at all (the gate in
-            // local_helpers), so this arm only fires on a process env
-            // polluted from outside this lineage — a foreign parent's
-            // or an older binary's copy must still not be handed to
-            // this session's children: interactivity and its sibling
-            // shapes are re-derived by every process itself.
+            // own writes never record them (the gate in local_helpers),
+            // so this arm only fires on an inherited block polluted from
+            // outside this lineage — a foreign parent's or an older
+            // binary's copy must still not be handed to this session's
+            // children: interactivity and its sibling shapes are
+            // re-derived by every process itself.
             //
             // rubash#3049: `__RUBASH_*` names project only when THIS
-            // session wrote them — the mirror's contract is "the
-            // session's own mirrored assignments reach children"
-            // (G-03/ms_stopbleed), and a session write is exactly what
-            // the env-write journal records. Everything else carrying
-            // the prefix is transport RESIDUE: a respawned process's
-            // environ keeps the serialized table state and spawn
-            // stamps of its own fork-emulated birth, and re-projecting
-            // those to an exec'd child crosses a boundary GNU never
-            // has (variables.c make_env_array_from_var_list exports
-            // variables only) — the residue's attribute lists made
-            // bats-exec-test's fresh BATS_TEST_TAGS `declare -ar`,
-            // deadlocking bats-core test #71 on its readonly
-            // assignment. The journal-gated rule also reproduces the
-            // rubash#2259 adjudication: a script's own entry-stamped
-            // __RUBASH_SCRIPT_NAME is a journaled write and keeps
-            // projecting, while an ambient foreign copy is consumed
-            // (journaled-remove) at init and stays blocked.
-            // __RUBASH_CURRENT_LINE/__RUBASH_CURRENT_FILE are journaled
+            // session wrote them — the contract is "the session's own
+            // mirrored assignments reach children" (G-03/ms_stopbleed),
+            // and a session write is exactly what the view's write set
+            // records. Everything else carrying the prefix is transport
+            // RESIDUE: a respawned process's environ keeps the
+            // serialized table state and spawn stamps of its own
+            // fork-emulated birth, and re-projecting those to an exec'd
+            // child crosses a boundary GNU never has (variables.c
+            // make_env_array_from_var_list exports variables only) — the
+            // residue's attribute lists made bats-exec-test's fresh
+            // BATS_TEST_TAGS `declare -ar`, deadlocking bats-core test
+            // #71 on its readonly assignment. The write-gated rule also
+            // reproduces the rubash#2259 adjudication: a script's own
+            // entry-stamped __RUBASH_SCRIPT_NAME is a recorded write and
+            // keeps projecting, while an ambient foreign copy is
+            // consumed (a recorded removal) at init and stays blocked.
+            // Only the lineage root projects them: a fork copy shares the
+            // root's view, but its spawns never projected the lineage's
+            // writes (session_env_owner).
+            // __RUBASH_CURRENT_LINE/__RUBASH_CURRENT_FILE are recorded
             // too, but they are AMBIENT frame stamps, not session
             // state — a per-line/per-source re-stamp is not an
             // assignment the session wants its children to inherit
             // (GNU's line_number/BASH_SOURCE are C globals that never
             // exist in environ), so they stay blocked on emission even
-            // when the journal has a set record (rubash#2259's
+            // when the view has a set record (rubash#2259's
             // ambient_frame_stamps_do_not_reach_script_children arm).
             if name == "TMPDIR"
                 || crate::executor::local_helpers::INVOCATION_STATE_ENV_KEYS
                     .contains(&name.as_str())
-                || !crate::executor::local_helpers::shell_assignment_needs_process_env(&name)
+                || !crate::executor::local_helpers::shell_assignment_needs_session_env(&name)
                 || (name.starts_with("__RUBASH_TRAP")
                     && name != crate::builtins::trap::TRAP_ORIG_IGNORES)
                 || matches!(
@@ -481,11 +485,7 @@ impl Executor {
                     "__RUBASH_CURRENT_LINE" | "__RUBASH_CURRENT_FILE"
                 )
                 || (name.starts_with("__RUBASH_")
-                    && self
-                        .env_write_journal
-                        .borrow()
-                        .get(&name)
-                        .is_none_or(|state| state.is_none()))
+                    && !(self.session_env_owner && self.session_env_wrote(&name)))
                 || !is_valid_process_env(&name, &value)
             {
                 continue;

@@ -11,6 +11,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 use std::rc::Rc;
 
@@ -1280,7 +1281,11 @@ impl ParkShadow {
 /// it was read) and a `set +v` line still is (it was on) — execution
 /// never echoes (rubash#2773).
 pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
-    if !crate::builtins::set::shell_option_enabled(&executor.shell_state.env_vars, "verbose") {
+    if !executor
+        .shell_state
+        .env_vars
+        .shell_option_enabled("verbose")
+    {
         return;
     }
     use std::io::Write as _;
@@ -1330,7 +1335,7 @@ pub(crate) fn read_next_source_group(
     // rubash#1961: the feeder now runs in BOTH arms. The alias-live arm
     // feeds it the streaming expansion's committed output (below), the
     // non-alias arm the raw lines as before.
-    let mut scan = Some(crate::lexer::GroupScanFeeder::new(posix));
+    let mut scan = crate::lexer::GroupScanFeeder::new(posix);
     // The alias-live arm's streaming expander, with the same lookup
     // expand_group_aliases builds (the table cannot change mid-gather:
     // nothing executes between the gather's lines).
@@ -1452,7 +1457,7 @@ pub(crate) fn read_next_source_group(
         }
         group.push((text.to_string(), is_body));
         pending.push_str(raw);
-        if aliases_live {
+        if let Some(scanner) = alias_scan.as_mut() {
             // rubash#1961: advance the streaming expander by this raw
             // line and feed whatever output it commits to the same
             // machines the non-alias arm feeds raw lines to. The
@@ -1460,7 +1465,6 @@ pub(crate) fn read_next_source_group(
             // text here; `pending` above stays the raw group text.
             // Committed output is append-only, so the battery's
             // checkpoints stay valid, exactly as in the raw arm.
-            let scanner = alias_scan.as_mut().expect("alias arm scanner");
             scanner.push_line(raw);
             let delta = scanner.take_committed();
             if !delta.is_empty() {
@@ -1476,9 +1480,7 @@ pub(crate) fn read_next_source_group(
                 while let Some(rel) = expanded_tail[cursor..].find('\n') {
                     let nl = cursor + rel;
                     expanded_fed_len += nl + 1 - cursor;
-                    scan.as_mut()
-                        .expect("feeder")
-                        .push_line(&expanded_tail[cursor..nl], expanded_fed_len);
+                    scan.push_line(&expanded_tail[cursor..nl], expanded_fed_len);
                     cursor = nl + 1;
                 }
                 expanded_tail.drain(..cursor);
@@ -1491,15 +1493,11 @@ pub(crate) fn read_next_source_group(
                 // arm's final push_line.
                 expanded_fed_len += expanded_tail.len();
                 let piece = std::mem::take(&mut expanded_tail);
-                scan.as_mut()
-                    .expect("feeder")
-                    .push_line(&piece, expanded_fed_len);
+                scan.push_line(&piece, expanded_fed_len);
             }
         } else {
             text_scans.push_raw_line(raw);
-            if let Some(scan) = scan.as_mut() {
-                scan.push_line(text, pending.len());
-            }
+            scan.push_line(text, pending.len());
         }
         if pending_heredocs.is_empty() && (!saw_heredoc || paren_depth <= 0) {
             // rubash#1961 parked-candidate verdicts. While the
@@ -1537,62 +1535,59 @@ pub(crate) fn read_next_source_group(
             //    large group costs seconds). A speculative break
             //    earns no certification: the real feeder never
             //    lexed the tail.
-            let scanner_parked = alias_scan.as_ref().is_some_and(|scanner| scanner.parked());
-            if scanner_parked
-                && *index < raw_lines.len()
-                && !alias_scan.as_ref().expect("scanner").park_needs_batch()
-            {
-                // Trivial park: batch verdict is "needs more" by
-                // construction — the group simply stays open.
-                park_shadow = None;
-                continue;
-            }
-            if scanner_parked && *index < raw_lines.len() {
-                // Unit park, not the final line: the speculative
-                // verdict, computed over the ParkShadow's
-                // incrementally advanced clones of the machines.
-                // Inside the shadow's refresh window the standing
-                // "needs more" verdict is reused as-is.
-                if let Some(shadow) = &park_shadow {
-                    if shadow.base_pending_len == expanded_pending.len()
-                        && shadow.base_fed_len == expanded_fed_len
-                        && pending.len() < shadow.next_refresh_at
-                    {
-                        continue;
+            if let Some(parked_scanner) = alias_scan.as_ref().filter(|scanner| scanner.parked()) {
+                if *index < raw_lines.len() && !parked_scanner.park_needs_batch() {
+                    // Trivial park: batch verdict is "needs more" by
+                    // construction — the group simply stays open.
+                    park_shadow = None;
+                    continue;
+                }
+                if *index < raw_lines.len() {
+                    // Unit park, not the final line: the speculative
+                    // verdict, computed over the ParkShadow's
+                    // incrementally advanced clones of the machines.
+                    // Inside the shadow's refresh window the standing
+                    // "needs more" verdict is reused as-is.
+                    if let Some(shadow) = &park_shadow {
+                        if shadow.base_pending_len == expanded_pending.len()
+                            && shadow.base_fed_len == expanded_fed_len
+                            && pending.len() < shadow.next_refresh_at
+                        {
+                            continue;
+                        }
                     }
+                    let spec_scanner = parked_scanner.clone();
+                    let spec_delta = spec_scanner.finish();
+                    let shadow = match park_shadow.as_mut() {
+                        Some(sh)
+                            if sh.matches(&expanded_pending, expanded_fed_len, &spec_delta) =>
+                        {
+                            sh
+                        }
+                        _ => park_shadow.insert(ParkShadow::snapshot(
+                            &scan,
+                            &text_scans,
+                            &expanded_pending,
+                            &expanded_tail,
+                            expanded_fed_len,
+                        )),
+                    };
+                    shadow.advance(&spec_delta);
+                    let needs_more = shadow.needs_more(group_has_body);
+                    shadow.next_refresh_at = pending.len() + 1024;
+                    if !needs_more {
+                        broke_complete = true;
+                        break;
+                    }
+                    continue;
                 }
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
-                let spec_delta = spec_scanner.finish();
-                if park_shadow
-                    .as_ref()
-                    .is_none_or(|sh| !sh.matches(&expanded_pending, expanded_fed_len, &spec_delta))
-                {
-                    park_shadow = Some(ParkShadow::snapshot(
-                        scan.as_ref().expect("feeder"),
-                        &text_scans,
-                        &expanded_pending,
-                        &expanded_tail,
-                        expanded_fed_len,
-                    ));
-                }
-                let shadow = park_shadow.as_mut().expect("shadow");
-                shadow.advance(&spec_delta);
-                let needs_more = shadow.needs_more(group_has_body);
-                shadow.next_refresh_at = pending.len() + 1024;
-                if !needs_more {
-                    broke_complete = true;
-                    break;
-                }
-                continue;
-            }
-            if scanner_parked {
                 // Final line of the input with the expander still
                 // parked: if a ParkShadow is live and the final
                 // speculative expansion still extends it, finish the
                 // verdict on the shadow (feeding its buffered
                 // partial piece as the final line) instead of
                 // re-feeding the whole tail into fresh clones.
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
+                let spec_scanner = parked_scanner.clone();
                 let spec_delta = spec_scanner.finish();
                 if let Some(mut shadow) = park_shadow.take() {
                     if shadow.base_pending_len == expanded_pending.len()
@@ -1612,7 +1607,7 @@ pub(crate) fn read_next_source_group(
                         continue;
                     }
                 }
-                let mut spec_scan = scan.as_ref().expect("feeder").clone();
+                let mut spec_scan = scan.clone();
                 let mut spec_scans = text_scans.clone();
                 // The speculative feeder input is everything the
                 // real feeder has not consumed yet: the committed
@@ -1677,7 +1672,6 @@ pub(crate) fn read_next_source_group(
                 // text, the battery's duplicate quotes/comsub machines can
                 // take the answer instead of re-advancing (see
                 // GroupScanFeeder::gates_prove_quotes_comsub_closed).
-                let scan = scan.as_ref().expect("feeder");
                 let skip_quote_comsub = !group_has_body && scan.gates_prove_quotes_comsub_closed();
                 // rubash#1961: the battery's mirror is the raw pending
                 // in the non-alias arm and the committed expansion in
@@ -1711,12 +1705,8 @@ pub(crate) fn read_next_source_group(
         known_incomplete: !broke_complete,
         entry_extended_glob,
     };
-    let feeder_tokens = match scan {
-        Some(mut scan)
-            if broke_complete
-                && !scan.extglob_toggled()
-                && (!aliases_live || alias_machines_break) =>
-        {
+    let feeder_tokens =
+        if broke_complete && !scan.extglob_toggled() && (!aliases_live || alias_machines_break) {
             if aliases_live {
                 // The machines' break certifies the committed
                 // expansion: unparked committed output IS the batch
@@ -1726,9 +1716,9 @@ pub(crate) fn read_next_source_group(
                 info.certified_expanded = Some(expanded_pending);
             }
             Some(scan.finish())
-        }
-        _ => None,
-    };
+        } else {
+            None
+        };
     Some((pending, start_line, group, feeder_tokens, info))
 }
 
@@ -4077,20 +4067,88 @@ fn unquoted_delimiter_depth(source: &str, open: char) -> usize {
 /// from this row on. On Unix it is a no-op by design: the
 /// kernel backend already receives the process's SIGINT.
 pub fn inject_console_ctrl_c() {
-    crate::builtins::kill::note_console_ctrl_c();
+    crate::signals::note_console_ctrl_c();
 }
 
-/// Tier B host hook (PLAN row 11, M-3): note a console Ctrl+Z the
-/// host's own input watch received, so the engine's in-process waits
-/// see the stop request (rubash#3467, companion to niubash#877).
+/// Tier B host hook (PLAN row 11, M-3): deliver a console Ctrl+Z the
+/// host's own input watch received (rubash#3467, companion to
+/// niubash#877). The keypress is the terminal's SIGTSTP, addressed to
+/// the foreground JOB, never to the shell: when a stoppable foreground
+/// wait is in progress — an external command, the emulated `sleep`,
+/// or `fg`'s wait, in an interactive session with the monitor option
+/// on, at the top level — its job stops (`[N]+  Stopped …`, `$?` 148,
+/// resumable with `fg`/`bg`); with no such wait the shell itself is in
+/// the foreground and the request is dropped, as GNU's interactive
+/// shell ignores SIGTSTP for itself. A TSTP trap is never consulted.
 /// This is the driver-layer face hosts consume; it delegates to the
-/// kill builtin's mailbox plumbing
-/// (`builtins::kill::note_console_ctrl_z`), which is internal from
-/// this row on. On Unix it is a no-op by design: the kernel delivers
-/// SIGTSTP to the foreground process group and waitpid reports the
-/// stop — there is no console keypress to forward.
-pub fn inject_console_ctrl_z() {
-    crate::builtins::kill::note_console_ctrl_z();
+/// signal runtime's internal hook (`crate::signals::note_console_ctrl_z`,
+/// formerly `builtins::kill::note_console_ctrl_z` before rubash#4205
+/// moved the signal runtime out of the kill builtin). On Unix it is a
+/// no-op by design: the kernel delivers SIGTSTP to the foreground
+/// process group and waitpid reports the stop — there is no console
+/// keypress to forward.
+///
+/// Returns whether the request was ACCEPTED: `true` when a stoppable
+/// foreground wait's window was open at call time, so the request
+/// landed on that wait's job; `false` when the shell itself held the
+/// terminal and the request was dropped (GNU's interactive-shell
+/// SIG_IGN). This is the synchronous half of the host's handshake
+/// (niubash#1139): the watch consumes the queued `0x1a` key record only
+/// on `true`, and leaves it queued on `false` for the re-offer. Unix
+/// always answers `false`, matching its no-op.
+pub fn inject_console_ctrl_z() -> bool {
+    crate::signals::note_console_ctrl_z()
+}
+
+/// niubash#1139: the driver face's contract, one level above
+/// `signals::console_stop`'s own tests — the answer the host's ^Z watch
+/// branches on must be exactly "was a foreground stop window open at
+/// call time". Drives the process-global channel, so the tests serialize
+/// and leave no window behind. Unix never arms a window (its foreground
+/// waits are waitpid WUNTRACED waits on real process groups), so the face
+/// answers false in both states there and only the counter-free channel
+/// invariant is checked.
+#[cfg(test)]
+mod console_ctrl_z_driver_tests {
+    use super::inject_console_ctrl_z;
+
+    static ARM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ARM_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// With no stoppable wait the shell itself holds the terminal: the
+    /// request is dropped, so the host must keep its key record queued.
+    #[test]
+    fn face_refuses_with_no_stoppable_wait_open() {
+        let _lock = lock();
+        assert!(
+            !inject_console_ctrl_z(),
+            "no stop window: the shell's SIG_IGN drops the ^Z"
+        );
+    }
+
+    /// Inside a stop window the request lands on that wait's job, so the
+    /// host consumes the record — and the window is left clean.
+    #[test]
+    fn face_accepts_inside_a_stop_window_and_refuses_after() {
+        let _lock = lock();
+        let accepted = {
+            let _window = crate::signals::console_stop::console_stop_channel().arm();
+            inject_console_ctrl_z()
+        };
+        #[cfg(unix)]
+        assert!(!accepted, "unix arms no window: the face stays inert");
+        #[cfg(not(unix))]
+        assert!(accepted, "an open stop window takes the request");
+        assert!(
+            !inject_console_ctrl_z(),
+            "the closed window must not leak acceptance to the next offer"
+        );
+    }
 }
 
 /// Tier B host hook (PLAN row 11, M-3): consume the background
@@ -4100,7 +4158,7 @@ pub fn inject_console_ctrl_z() {
 /// is internal plumbing from this row on. Rubash's own binary
 /// calls the same internal entry; hosts call this one.
 pub fn consume_background_wrapper_handshake(args: &mut Vec<String>) {
-    crate::builtins::kill::consume_background_wrapper_handshake(args);
+    crate::signals::consume_background_wrapper_handshake(args);
 }
 
 pub fn run_source(executor: &mut Executor, input: &str, interactive: bool) -> i32 {
@@ -6222,8 +6280,8 @@ fn stdin_console_size() -> Option<(i32, i32)> {
 
 /// variables.c:1039 sh_set_lines_and_columns: bind LINES then COLUMNS as
 /// (non-exported) shell variables. bind_variable does not export, so the
-/// process environment is only updated for names the parent had already
-/// exported (an exported var stays exported across rebinds).
+/// session's environment view is only updated for names the parent had
+/// already exported (an exported var stays exported across rebinds).
 fn bind_lines_columns(executor: &mut Executor, lines: i32, columns: i32) {
     executor
         .shell_state
@@ -6258,15 +6316,16 @@ fn bind_lines_columns(executor: &mut Executor, lines: i32, columns: i32) {
             }
         }
     }
-    // G-01: winsize sync writes the process env — serialize it.
-    crate::executor::local_helpers::with_process_state_lock(|| {
-        if std::env::var_os("LINES").is_some() {
-            std::env::set_var("LINES", lines.to_string());
+    // rubash#4205: the conditional refresh of an inherited LINES/COLUMNS
+    // lands in this session's own environment view — it used to rewrite
+    // the shared process block (under the G-01 lock), where a sibling
+    // session's resize could overwrite this one's. Still only for names
+    // the view already holds: a bind never creates them there.
+    for (name, value) in [("LINES", lines), ("COLUMNS", columns)] {
+        if executor.session_env_var(name).is_some() {
+            executor.record_session_env(name, Some(&value.to_string()));
         }
-        if std::env::var_os("COLUMNS").is_some() {
-            std::env::set_var("COLUMNS", columns.to_string());
-        }
-    });
+    }
 }
 
 /// The Session API's terminal-size notification
@@ -6350,9 +6409,13 @@ pub fn bind_interactive_screen_size(executor: &mut Executor) {
     if columns_bound && lines_bound {
         return;
     }
+    // terminal.c sh_get_env_value is getenv(), which bash answers from
+    // its own variable space (lib/sh/getenv.c:40-67); the session view
+    // is rubash's environ-shaped face of it (rubash#4205).
     let env_positive = |name: &str| {
-        std::env::var_os(name)
-            .and_then(|v| v.to_str()?.parse::<i32>().ok())
+        executor
+            .session_env_var(name)
+            .and_then(|v| v.parse::<i32>().ok())
             .filter(|v| *v > 0)
     };
     let mut width = env_positive("COLUMNS").unwrap_or(-1);
@@ -6783,7 +6846,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
     // without this call the first prompt would still sit at the SIGINT
     // kernel default.
     #[cfg(unix)]
-    crate::builtins::kill::reconcile_kernel_trap_dispositions(&executor.shell_state.env_vars);
+    crate::signals::reconcile_kernel_trap_dispositions(&executor.shell_state.env_vars);
     // rubash#1991: job control must exist for every interactive
     // session, whoever drives it. GNU establishes it inside
     // initialize_shell_basics for interactive shells (jobs.c:4869
@@ -7124,11 +7187,18 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
             // console to cooked mode before the command runs so children
             // see a line-discipline console (readline save_tty_state).
             con.enable();
-            con.write(&crate::console_readline::redraw_line(
-                &prompt_tail,
-                &st.buffer,
-                st.cursor,
-            ));
+            // rubash#4412: with an empty edit buffer this frame is
+            // only the prompt, which the eprint! above just displayed
+            // (the display readline() owns) — writing it again emits
+            // the prompt twice per cycle. A preloaded buffer
+            // (operate-and-get-next) still needs its first paint.
+            if !st.buffer.is_empty() {
+                con.write(&crate::console_readline::redraw_line(
+                    &prompt_tail,
+                    &st.buffer,
+                    st.cursor,
+                ));
+            }
             let mut operate_next: Option<Option<usize>> = None;
             let mut eof_now = false;
             'console_read: loop {
@@ -7142,6 +7212,9 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                 for c in keys {
                     match apply_edit_char(executor, &mut st, c) {
                         EditOutcome::None => {
+                            if let Some(display) = st.completion_display.take() {
+                                con.write(&format!("\r\n{display}\r\n"));
+                            }
                             let frame = crate::console_readline::redraw_line(
                                 &prompt_tail,
                                 &st.buffer,
@@ -7219,7 +7292,19 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
         #[cfg(unix)]
         if stdin_is_tty && console.is_none() {
             if let Some(mut guard) = tty_guard.take() {
-                let mut prev_frame: Option<(String, usize)> = None;
+                // rubash#4412: the prompt is already on screen — the
+                // loop above rendered it with eprint!, the display
+                // readline() itself owns before rl_redisplay runs
+                // (lib/readline/readline.c; display.c's first repaint
+                // paints the edit line OVER that prompt, it does not
+                // emit the prompt again). Seed the repaint baseline
+                // with the displayed frame (prompt shown, empty buffer,
+                // cursor at its end) so the first tty_redraw emits no
+                // second prompt; a preloaded buffer
+                // (operate-and-get-next) still paints, as an append of
+                // the preloaded text, and per-key repaints diff
+                // against the true baseline.
+                let mut prev_frame: Option<(String, usize)> = Some((String::new(), 0));
                 tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
                 // The #1662 pre-dispatch, duplicated for this branch —
                 // INSIDE the raw-mode region: the guard is acquired
@@ -7287,7 +7372,28 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                     match guard.next_key() {
                         Ok(Some(c)) => match apply_edit_char(executor, &mut st, c) {
                             EditOutcome::None => {
-                                tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
+                                if let Some(display) = st.completion_display.take() {
+                                    // A completion attempt staged a
+                                    // match list: emit it on its own
+                                    // lines, then repaint the edited
+                                    // line (redraw_line minus its
+                                    // leading '\r' — the last list
+                                    // line already ended with "\r\n",
+                                    // leaving the cursor at column 0).
+                                    let mut frame = String::from("\r\n");
+                                    frame.push_str(&display);
+                                    frame.push_str("\r\n");
+                                    let redraw = crate::console_readline::redraw_line(
+                                        &prompt_tail,
+                                        &st.buffer,
+                                        st.cursor,
+                                    );
+                                    frame.push_str(&redraw[1..]);
+                                    guard.write_bytes(&frame);
+                                    prev_frame = Some((st.buffer.clone(), st.cursor));
+                                } else {
+                                    tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
+                                }
                             }
                             EditOutcome::Eof => {
                                 eof_now = true;
@@ -7546,7 +7652,14 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                 break;
             }
             match apply_edit_char(executor, &mut st, c) {
-                EditOutcome::None => {}
+                EditOutcome::None => {
+                    if let Some(display) = st.completion_display.take() {
+                        // No repaint channel on this path; the list
+                        // goes to the error stream, where this path's
+                        // other readline output goes.
+                        eprint!("\r\n{display}\r\n");
+                    }
+                }
                 EditOutcome::Eof => {
                     // rubash#3051: a ^D byte in a cooked line is the
                     // same parse.y handle_eof_input_unit EOF as the
@@ -7631,6 +7744,17 @@ struct EditState {
     /// (Executor::bind_registry_generation) so per-keystroke dispatch
     /// does not re-decode every written keyseq.
     bind_cache: Option<(u64, Vec<(Vec<char>, crate::shell::bind_registry::BindKind)>)>,
+    /// rubash#2905: a completion attempt's match-list display, staged
+    /// for the reader loop: the loops write it (ahead of the repaint
+    /// of the edited line) on the key that produced it, then it is
+    /// gone. The text is pre-formatted: match lines joined by "\r\n",
+    /// no leading or trailing newline.
+    completion_display: Option<String>,
+    /// rubash#2905: the previous key was a completion attempt
+    /// (readline's "list on the second consecutive TAB" state —
+    /// complete.c's completion state across rl_complete calls).
+    /// Cleared by any non-completion key.
+    completion_tabbed: bool,
 }
 
 /// What one edit character did to the [`EditState`] (readline's
@@ -7725,6 +7849,32 @@ fn delete_char_at(st: &mut EditState) {
     }
 }
 
+/// Move the cursor one character backward (rl_backward_char).
+/// The cursor is a byte offset, but movement is by code point:
+/// landing inside a multibyte character makes every later slice
+/// of the buffer panic (redraw_line's buffer[..cursor],
+/// perform_completion's word slices, String::insert). The
+/// backward walk mirrors rubout_previous_char.
+fn move_cursor_backward(st: &mut EditState) {
+    if st.cursor > 0 {
+        st.cursor -= 1;
+        while !st.buffer.is_char_boundary(st.cursor) {
+            st.cursor -= 1;
+        }
+    }
+}
+
+/// Move the cursor one character forward (rl_forward_char);
+/// see move_cursor_backward for the boundary invariant.
+fn move_cursor_forward(st: &mut EditState) {
+    if st.cursor < st.buffer.len() {
+        st.cursor += 1;
+        while st.cursor < st.buffer.len() && !st.buffer.is_char_boundary(st.cursor) {
+            st.cursor += 1;
+        }
+    }
+}
+
 fn rubout_previous_char(st: &mut EditState) {
     if st.cursor > 0 {
         st.cursor -= 1;
@@ -7740,6 +7890,9 @@ fn rubout_previous_char(st: &mut EditState) {
 /// per-arm GNU references inside).
 fn apply_edit_char(executor: &mut Executor, st: &mut EditState, c: char) -> EditOutcome {
     if st.quoted_insert {
+        // A quoted-insert char is an edit: it breaks the
+        // consecutive-completion chain.
+        st.completion_tabbed = false;
         st.buffer.insert(st.cursor, c);
         st.cursor += c.len_utf8();
         st.quoted_insert = false;
@@ -8118,6 +8271,9 @@ fn run_bound_kind(
     use crate::shell::bind_registry::BindKind;
     match kind {
         BindKind::Execute { command } => {
+            // A fired binding is an intervening action: it breaks
+            // the consecutive-completion chain.
+            st.completion_tabbed = false;
             // bash_execute_unix_command's protocol, in the engine's
             // character offsets: the command sees the current buffer
             // and point, and its READLINE_LINE / READLINE_POINT writes
@@ -8155,7 +8311,17 @@ fn run_bound_kind(
             }
             EditOutcome::None
         }
-        BindKind::Function { name } => run_readline_function(executor, st, name, key),
+        BindKind::Function { name } => {
+            // The completion functions keep the chain; every
+            // other fired function breaks it.
+            if !matches!(
+                name.as_str(),
+                "complete" | "menu-complete" | "possible-completions"
+            ) {
+                st.completion_tabbed = false;
+            }
+            run_readline_function(executor, st, name, key)
+        }
         BindKind::Keymap { .. } => {
             // Unreachable: bind_table_for expands keymap-valued
             // entries into composed rows (and the target's fallback
@@ -8239,15 +8405,362 @@ fn edit_word_end(buffer: &str, cursor: usize) -> usize {
     end
 }
 
+/// The longest common prefix of `items`, char-wise (complete.c's
+/// match insertion computes the same over the match list).
+fn common_prefix(items: &[String]) -> String {
+    let mut iter = items.iter();
+    let first = match iter.next() {
+        Some(first) => first,
+        None => return String::new(),
+    };
+    let mut prefix: Vec<char> = first.chars().collect();
+    for item in iter {
+        let chars: Vec<char> = item.chars().collect();
+        let mut n = 0;
+        while n < prefix.len() && n < chars.len() && prefix[n] == chars[n] {
+            n += 1;
+        }
+        prefix.truncate(n);
+        if prefix.is_empty() {
+            break;
+        }
+    }
+    prefix.into_iter().collect()
+}
+
+/// Whether a candidate names a directory for the append and
+/// display decisions: the engine's own classification when it
+/// marked one, else GNU's display-time stat (complete.c's
+/// path_isdir, following links) — the stat is only meaningful for
+/// filename-flavored attempts, whose candidates' text is a path
+/// relative to the shell's working directory.
+fn candidate_is_directory<S: BuildHasher>(
+    candidate: &crate::api::capabilities::Candidate,
+    policy: &crate::api::capabilities::CompletionPolicy,
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> bool {
+    use crate::api::capabilities::CandidateKind;
+    if candidate.kind == Some(CandidateKind::Directory) {
+        return true;
+    }
+    if policy.filename_completion_desired {
+        // The stat resolves against the shell's cwd, which in
+        // this engine is the session cwd (a state field), not
+        // the process cwd — anchor the candidate explicitly,
+        // the G-02 discipline the generators already follow.
+        let anchored = crate::executor::path::anchor_at_session_cwd(
+            crate::executor::path::shell_path_to_windows(&candidate.text, env_vars),
+            env_vars,
+        );
+        return std::fs::metadata(anchored)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+    }
+    false
+}
+
+/// Quote one completion insertion the way readline does
+/// (complete.c's filename quoting under rl_filename_quoting_desired
+/// / rl_full_quoting_desired): only filename-flavored attempts
+/// quote at all, and the quoting follows the quote context the
+/// completed word sits in — inside single quotes only the quote
+/// itself is special, inside double quotes the dollar set is,
+/// unquoted the rl_filename_quote_characters default set
+/// (" \t\n\"'`@$><=;|&{(") takes a backslash.
+fn quote_completion_insertion(
+    text: &str,
+    policy: &crate::api::capabilities::CompletionPolicy,
+    line: &str,
+    word_start: usize,
+) -> String {
+    if !policy.filename_quoting_desired && !policy.full_quoting_desired {
+        return text.to_string();
+    }
+    if !policy.filenames_intent
+        && !policy.filename_completion_desired
+        && !policy.full_quoting_desired
+    {
+        return text.to_string();
+    }
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = line[..word_start.min(line.len())].chars();
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+        } else if in_double {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_double = false,
+                _ => {}
+            }
+        } else {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '\'' => in_single = true,
+                '"' => in_double = true,
+                _ => {}
+            }
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    if in_single {
+        for c in text.chars() {
+            if c == '\'' {
+                out.push_str("'\\''");
+            } else {
+                out.push(c);
+            }
+        }
+    } else if in_double {
+        for c in text.chars() {
+            if matches!(c, '"' | '$' | '`' | '\\') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    } else {
+        for c in text.chars() {
+            if matches!(
+                c,
+                ' ' | '\t'
+                    | '\n'
+                    | '"'
+                    | '\''
+                    | '`'
+                    | '@'
+                    | '$'
+                    | '>'
+                    | '<'
+                    | '='
+                    | ';'
+                    | '|'
+                    | '&'
+                    | '{'
+                    | '('
+                    | '\\'
+                    | '*'
+                    | '?'
+                    | '['
+            ) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The display form of one match (display.c's fnprint): control
+/// characters print in caret notation (^G, ^J, ^?) instead of
+/// reaching the terminal raw, where they would ring bells, move
+/// the cursor, or inject line breaks into the repainted prompt.
+fn completion_display_form(text: &str) -> String {
+    if !text.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 4);
+    for c in text.chars() {
+        if c.is_control() {
+            out.push('^');
+            out.push(char::from_u32((c as u32) ^ 0x40).unwrap_or('?'));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Format the match list for the reader loops (display.c's
+/// rl_display_match_list): matches sorted unless the governing
+/// policy says nosort, exact duplicates removed, directory matches
+/// carrying a trailing slash while mark-directories is in force.
+/// Layout is one match per line when completion-display-width is
+/// 0, else column-major columns within the display width (the
+/// variable's value when positive, else COLUMNS, else 80).
+fn format_completion_display(
+    candidates: &[crate::api::capabilities::Candidate],
+    policy: &crate::api::capabilities::CompletionPolicy,
+    display_width: Option<i64>,
+    mark_directories: bool,
+    executor: &Executor,
+) -> String {
+    let mut items: Vec<String> = candidates
+        .iter()
+        .map(|candidate| {
+            let mut text = candidate.text.clone();
+            if mark_directories
+                && candidate_is_directory(candidate, policy, executor.env_vars())
+                && !text.ends_with('/')
+            {
+                text.push('/');
+            }
+            completion_display_form(&text)
+        })
+        .collect();
+    if policy.sort_matches {
+        items.sort();
+    }
+    items.dedup();
+    let width = match display_width {
+        Some(0) => return items.join("\r\n"),
+        Some(w) if w > 0 => w as usize,
+        _ => executor
+            .get_env("COLUMNS")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(80),
+    };
+    let maxlen = items.iter().map(|i| i.chars().count()).max().unwrap_or(0);
+    let colwidth = maxlen + 2;
+    let ncols = (width / colwidth).max(1);
+    if ncols <= 1 {
+        return items.join("\r\n");
+    }
+    let nrows = items.len().div_ceil(ncols);
+    let mut lines = Vec::with_capacity(nrows);
+    for row in 0..nrows {
+        let mut line = String::new();
+        for col in 0..ncols {
+            let idx = col * nrows + row;
+            if idx >= items.len() {
+                break;
+            }
+            let item = &items[idx];
+            line.push_str(item);
+            if (col + 1) * nrows + row < items.len() {
+                for _ in item.chars().count()..colwidth {
+                    line.push(' ');
+                }
+            }
+        }
+        lines.push(line);
+    }
+    lines.join("\r\n")
+}
+
+/// Drive one completion attempt for the standalone editor
+/// (lib/readline/complete.c's rl_complete_internal, in the
+/// editor's terms): ask the Executor for the candidates at the
+/// point, apply the insertion policy to the edit line, and stage
+/// the match-list display when the attempt calls for one.
+/// `insert` is false for rl_possible_completions, which never
+/// edits the line and always lists.
+///
+/// The attempt itself — compspec resolution, COMP_* binding, the
+/// -F/-C hooks, static generation, candidate filtering — is the
+/// Executor's (complete_line_detailed, the same face the host
+/// completer consumes). What lives here is only the editor's half
+/// of readline: word-span replacement, quoting on insertion, the
+/// append decision, and the list display.
+fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool) {
+    // Snapshot the registry variables the attempt consults, then
+    // drop the borrow before the attempt runs shell code.
+    let (disable, show_all, show_unmodified, query_items, display_width, mark_directories) = {
+        let registry = executor.shell_state.bind_registry.borrow();
+        let var = |name: &str| registry.variable_value(name).map(str::to_string);
+        (
+            var("disable-completion").as_deref() == Some("on"),
+            var("show-all-if-ambiguous").as_deref() == Some("on"),
+            var("show-all-if-unmodified").as_deref() == Some("on"),
+            var("completion-query-items")
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .unwrap_or(100),
+            var("completion-display-width").and_then(|v| v.trim().parse::<i64>().ok()),
+            var("mark-directories").as_deref() != Some("off"),
+        )
+    };
+    if disable {
+        return;
+    }
+    let was_tabbed = st.completion_tabbed;
+    st.completion_tabbed = true;
+    let line = st.buffer.clone();
+    let point = st.cursor.min(line.len());
+    let (candidates, policy) = executor.complete_line_detailed(&line, point);
+    if candidates.is_empty() {
+        return;
+    }
+    let mut extended = false;
+    if insert {
+        let wordbreaks = crate::builtins::complete::comp_wordbreaks(&executor.shell_state.env_vars);
+        let (word_start, _) =
+            crate::builtins::complete::completion_word_span(&line, point, &wordbreaks);
+        let typed = &line[word_start..point];
+        let insertion = if candidates.len() == 1 {
+            candidates[0].text.clone()
+        } else {
+            let texts: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
+            common_prefix(&texts)
+        };
+        let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
+        extended = insertion != typed;
+        if extended || candidates.len() == 1 {
+            let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
+            buffer.push_str(&line[..word_start]);
+            buffer.push_str(&insertion);
+            let mut cursor = word_start + insertion.len();
+            if candidates.len() == 1 && !policy.suppress_append {
+                if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
+                    if !insertion.ends_with('/') {
+                        buffer.push('/');
+                        cursor += 1;
+                    }
+                } else {
+                    buffer.push(' ');
+                    cursor += 1;
+                }
+            }
+            buffer.push_str(&line[point..]);
+            st.buffer = buffer;
+            st.cursor = cursor;
+            st.history_index = None;
+        }
+    }
+    // The list display: shown for an ambiguous attempt when
+    // show-all-if-ambiguous is set, when nothing was inserted and
+    // the attempt is the second consecutive one, or when
+    // show-all-if-unmodified applies; possible-completions always
+    // lists. Past completion-query-items GNU asks "Display all N
+    // possibilities?" first — this editor has no y/n sub-read at
+    // the point, so it lists nothing rather than flooding (the
+    // variable's -1 form, "never ask", always lists).
+    let list = if !insert {
+        true
+    } else if candidates.len() <= 1 {
+        false
+    } else if query_items >= 0 && candidates.len() as i64 > query_items {
+        false
+    } else {
+        show_all || (show_unmodified && !extended) || (!extended && was_tabbed)
+    };
+    if list {
+        st.completion_display = Some(format_completion_display(
+            &candidates,
+            &policy,
+            display_width,
+            mark_directories,
+            executor,
+        ));
+    }
+}
+
 /// The readline function bindings this editor can perform, by name
 /// (bind.c's function table). Functions that only restyle the display
 /// (clear-screen, redraw-current-line) are no-ops here — the console
 /// path repaints after every key regardless, and the cooked path has
 /// no repaint channel, exactly like the default dispatch's treatment.
 /// Functions needing machinery this editor does not own (the kill
-/// ring: yank/yank-pop; undo; completion: complete/menu-complete and
-/// friends) consume the key without acting — the bounded residual,
-/// recorded in the #1722 finisher report.
+/// ring: yank/yank-pop; undo) consume the key without acting — the
+/// bounded residual, recorded in the #1722 finisher report.
+/// Completion (complete/menu-complete/possible-completions) left
+/// that residual class with rubash#2905: the Executor owns the
+/// attempt machinery, and perform_completion drives it.
 fn run_readline_function(
     executor: &mut Executor,
     st: &mut EditState,
@@ -8391,6 +8904,22 @@ fn run_readline_function(
             EditOutcome::None
         }
         "reverse-search-history" => apply_edit_char(executor, st, '\x12'),
+        "complete" => {
+            perform_completion(executor, st, true);
+            EditOutcome::None
+        }
+        "menu-complete" => {
+            // GNU cycles the point through the matches; this editor
+            // performs the shared completion attempt instead (the
+            // insertion/list behavior of rl_complete). The cycling
+            // refinement stays a noted residual.
+            perform_completion(executor, st, true);
+            EditOutcome::None
+        }
+        "possible-completions" => {
+            perform_completion(executor, st, false);
+            EditOutcome::None
+        }
         // Display-only and not-yet-owned machinery: consume the key.
         _ => EditOutcome::None,
     }
@@ -8400,7 +8929,17 @@ fn run_readline_function(
 /// ESC-sequence stages and the control-char edit arms. Registered
 /// bindings are consulted first (dispatch_edit_key); this is the
 /// fallback every unbound or unresolvable key reaches.
-fn apply_default_edit_char(executor: &Executor, st: &mut EditState, c: char) -> EditOutcome {
+fn apply_default_edit_char(executor: &mut Executor, st: &mut EditState, c: char) -> EditOutcome {
+    if c != '\t' {
+        // Any default-dispatched key other than the completion
+        // key breaks the consecutive-completion chain (see
+        // EditState::completion_tabbed). The reset lives here,
+        // not in apply_edit_char: chars parked toward a bound
+        // key sequence have not edited anything yet, and a
+        // `complete` bound to a non-TAB key must still see the
+        // chain intact on its second consecutive press.
+        st.completion_tabbed = false;
+    }
     // ESC-sequence stages (see EditState::esc_stage).
     match st.esc_stage {
         1 => {
@@ -8412,8 +8951,8 @@ fn apply_default_edit_char(executor: &Executor, st: &mut EditState, c: char) -> 
             match c {
                 'A' => history_step_previous(executor, st),
                 'B' => history_step_next(executor, st),
-                'C' => st.cursor = (st.cursor + 1).min(st.buffer.len()),
-                'D' => st.cursor = st.cursor.saturating_sub(1),
+                'C' => move_cursor_forward(st),
+                'D' => move_cursor_backward(st),
                 _ => {}
             }
             return EditOutcome::None;
@@ -8477,11 +9016,11 @@ fn apply_default_edit_char(executor: &Executor, st: &mut EditState, c: char) -> 
             EditOutcome::None
         }
         '\x02' => {
-            st.cursor = st.cursor.saturating_sub(1);
+            move_cursor_backward(st);
             EditOutcome::None
         }
         '\x06' => {
-            st.cursor = (st.cursor + 1).min(st.buffer.len());
+            move_cursor_forward(st);
             EditOutcome::None
         }
         '\x0b' => {
@@ -8522,6 +9061,17 @@ fn apply_default_edit_char(executor: &Executor, st: &mut EditState, c: char) -> 
             // Escape sequences: stage the introducer; the final byte is
             // dispatched when it arrives (only arrows bind here).
             st.esc_stage = 1;
+            EditOutcome::None
+        }
+        '\t' => {
+            // rl_complete (lib/readline/complete.c): attempt
+            // completion of the word at the point. This arm used to
+            // fall through to the inert catch-all — the #1722
+            // finisher recorded completion as machinery this editor
+            // does not own, but the Executor owns the full attempt
+            // (complete_line_detailed, the same face the host
+            // completer consumes); rubash#2905 is the wiring.
+            perform_completion(executor, st, true);
             EditOutcome::None
         }
         c if c >= ' ' => {
@@ -8723,9 +9273,10 @@ impl UnixTtyEditGuard {
             if !self.pending.is_empty() {
                 match std::str::from_utf8(&self.pending) {
                     Ok(text) => {
-                        let c = text.chars().next().expect("nonempty pending");
-                        self.pending.drain(..c.len_utf8());
-                        return Ok(Some(c));
+                        if let Some(c) = text.chars().next() {
+                            self.pending.drain(..c.len_utf8());
+                            return Ok(Some(c));
+                        }
                     }
                     Err(err) if err.error_len().is_some() => {
                         // Not valid UTF-8: deliver the byte as its own
@@ -10457,5 +11008,180 @@ mod perf10_token_reuse_tests {
         let text = std::fs::read_to_string("benchmarks/corpus/nvm.sh")
             .expect("benchmarks/corpus/nvm.sh vendored in-repo");
         assert_reuse_matches_fresh(&text);
+    }
+}
+
+#[cfg(test)]
+mod completion_wiring_tests {
+    use super::*;
+
+    fn executor_with(spec: &str) -> Executor {
+        let mut executor = Executor::new();
+        run_source(&mut executor, spec, false);
+        executor
+    }
+
+    fn state(buffer: &str) -> EditState {
+        EditState {
+            buffer: buffer.to_string(),
+            cursor: buffer.len(),
+            ..Default::default()
+        }
+    }
+
+    /// rubash#2905: TAB in the standalone editor used to fall
+    /// through to the inert catch-all (the #1722 residual), so no
+    /// completion ever ran interactively. The attempt now runs and
+    /// inserts the common prefix.
+    #[test]
+    fn tab_inserts_common_prefix_without_display() {
+        let mut executor = executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f");
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f ap");
+        assert_eq!(st.cursor, 4);
+        assert!(st.completion_display.is_none());
+    }
+
+    #[test]
+    fn tab_unique_match_appends_space() {
+        let mut executor = executor_with("_f() { COMPREPLY=(apple); }; complete -F _f f");
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f apple ");
+        assert_eq!(st.cursor, 8);
+    }
+
+    /// The second consecutive TAB stages the match list (one per
+    /// line at this width) without touching the buffer.
+    #[test]
+    fn second_tab_stages_match_list() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10");
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f ap");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f ap");
+        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+    }
+
+    /// rubash#2905 rework (CWE-78): with no governing compspec,
+    /// the filename fallback inserted candidates UNQUOTED, so a
+    /// file named `x;id;#` completed verbatim and Enter ran the
+    /// embedded command. Filename quoting keys off the attempt's
+    /// filename intent; the metacharacters take backslashes.
+    #[test]
+    fn tab_quotes_metachar_filename_without_compspec() {
+        let dir = std::env::temp_dir().join(format!("rubash2905-cwe78-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x;id;#"), "FILECONTENT").unwrap();
+        let mut executor = executor_with("");
+        // The `cd` operand is a shell word: a native Windows
+        // path's backslashes would be eaten as escapes, so hand
+        // `cd` the forward-slash form (accepted on every OS).
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {}", cd_arg), false);
+        let mut st = state("cat x");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(st.buffer, "cat x\\;id\\;# ");
+    }
+
+    /// The -o noquote opt-out still wins over filename intent:
+    /// with -o filenames -o noquote the insertion stays raw.
+    #[test]
+    fn noquote_keeps_filename_insertion_raw() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a;b'); }; complete -F _f -o filenames -o noquote f");
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a;b ");
+    }
+
+    /// rubash#2905 rework: the directory stat for a kind-less
+    /// candidate resolves against the SESSION cwd, not the
+    /// process cwd (which in this test is the crate root, where
+    /// `thedir` does not exist).
+    #[test]
+    fn directory_stat_uses_session_cwd() {
+        let dir = std::env::temp_dir().join(format!("rubash2905-cwd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("thedir")).unwrap();
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(thedir); }; complete -F _f -o filenames f");
+        // The `cd` operand is a shell word: a native Windows
+        // path's backslashes would be eaten as escapes, so hand
+        // `cd` the forward-slash form (accepted on every OS).
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {}", cd_arg), false);
+        let mut st = state("f t");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(st.buffer, "f thedir/");
+    }
+
+    /// rubash#2905 rework: cursor movement is by code point.
+    /// Byte-wise movement landed inside `é` and the next repaint
+    /// (or TAB) panicked on the non-boundary slice.
+    #[test]
+    fn cursor_moves_by_code_point_over_multibyte() {
+        let mut executor = executor_with("");
+        let mut st = state("f \u{e9}");
+        assert_eq!(st.cursor, 4);
+        // ESC [ D (Left)
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '[');
+        apply_edit_char(&mut executor, &mut st, 'D');
+        assert_eq!(st.cursor, 2);
+        // C-f / C-b are code-point moves too.
+        apply_edit_char(&mut executor, &mut st, '\x06');
+        assert_eq!(st.cursor, 4);
+        apply_edit_char(&mut executor, &mut st, '\x02');
+        assert_eq!(st.cursor, 2);
+        // Typing and TAB at the boundary-safe point must not panic.
+        apply_edit_char(&mut executor, &mut st, 'x');
+        assert_eq!(st.buffer, "f x\u{e9}");
+        apply_edit_char(&mut executor, &mut st, '\t');
+    }
+
+    /// rubash#2905 rework: `complete` bound to a non-TAB key
+    /// still lists on the second consecutive press — the chain
+    /// flag must survive the key sequence's introducer chars.
+    #[test]
+    fn bound_complete_key_lists_on_second_press() {
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10; bind '\"\\e?\": complete'",
+        );
+        let mut st = state("f a");
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '?');
+        assert_eq!(st.buffer, "f ap");
+        assert!(st.completion_display.is_none());
+        apply_edit_char(&mut executor, &mut st, '\x1b');
+        apply_edit_char(&mut executor, &mut st, '?');
+        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+    }
+
+    #[test]
+    fn word_span_covers_plain_and_gap_words() {
+        let breaks = crate::builtins::complete::DEFAULT_COMP_WORDBREAKS;
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("f ab/", 5, breaks),
+            (2, 5)
+        );
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("f a", 3, breaks),
+            (2, 3)
+        );
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("f ", 2, breaks),
+            (2, 2)
+        );
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("", 0, breaks),
+            (0, 0)
+        );
     }
 }

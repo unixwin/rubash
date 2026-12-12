@@ -28,6 +28,13 @@ fn execute_simple_if_inner(
     let Some(command) = commands.get(index) else {
         return Ok(None);
     };
+    if executor.shell_state.aliases.is_empty()
+        && command.words.first().is_some_and(|word| {
+            word != "__RUBASH_PARSE_ERROR__" && !matches!(word.as_str(), "if" | "elif")
+        })
+    {
+        return Ok(None);
+    }
     let Some(command_words) = control_words(executor, command, &["if", "elif"]) else {
         return Ok(None);
     };

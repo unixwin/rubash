@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Emits an emulated external command's bare stdout write-error
@@ -135,11 +136,10 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
         target: &str,
-    ) -> Option<File> {
+    ) -> Option<crate::fd::RedirectFile> {
         let position = self.output_entry_position(cmd, 1, target);
         let file_fd = self.take_pending_preopened(position, target)?;
-        let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
-        Some(crate::fd::handle_to_file(dup))
+        file_fd.duplicate_redirect_file().ok()
     }
 
     pub(in crate::executor) fn write_cat_output(
@@ -208,7 +208,7 @@ impl Executor {
                 redirect.clobber,
             ) {
                 let file = opened?;
-                crate::fd::write_file_all(&file, output)?;
+                crate::fd::write_redirect_file_all(&file, output)?;
                 return Ok(());
             }
             // /dev/std*, /dev/fd/N: resolve as a dup of the aliased fd's
@@ -226,7 +226,7 @@ impl Executor {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                 }
             };
-            crate::fd::write_file_all(&file, output)?;
+            crate::fd::write_redirect_file_all(&file, output)?;
         } else if let Some(redirect) = &cmd.append {
             let target = self.expand_redirect_target(redirect);
             // rubash#4301: an injected group redirect
@@ -254,7 +254,7 @@ impl Executor {
                 true,
             ) {
                 let file = opened?;
-                crate::fd::write_file_all(&file, output)?;
+                crate::fd::write_redirect_file_all(&file, output)?;
                 return Ok(());
             }
             if let Some(result) = self.write_dev_stdio_redirect_output(&target, output, true, true)
@@ -272,7 +272,7 @@ impl Executor {
                 Some(file) => file,
                 None => self.open_append_target_for(Some(redirect), &target)?,
             };
-            crate::fd::write_file_all(&file, output)?;
+            crate::fd::write_redirect_file_all(&file, output)?;
         } else {
             self.write_cat_default_stdout(cmd, output)?;
         }
@@ -290,7 +290,7 @@ impl Executor {
     pub(in crate::executor) fn open_cat_output_sink(
         &mut self,
         cmd: &CommandNode,
-    ) -> Result<Option<File>, ExecuteError> {
+    ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
         // rubash#3372: keep the node alongside the expanded target —
         // the sink's opens below resolve the node's own recorded
         // spelling, never the folded-string record (a sibling
@@ -907,9 +907,9 @@ impl Executor {
             for env_name in imported_fn_env_names {
                 self.shell_state.env_vars.remove(&env_name);
             }
-            self.shell_state.functions = imported_funcs;
-            self.shell_state.function_definition_redirects = HashMap::new();
-            self.shell_state.function_def_infos = imported_def_infos;
+            self.shell_state.functions = imported_funcs.into();
+            self.shell_state.function_definition_redirects = HashMap::new().into();
+            self.shell_state.function_def_infos = imported_def_infos.into();
             self.shell_state.aliases = HashMap::new();
             self.shell_state.bump_alias_generation();
             // Exec-model child (fresh process): empty job table — the
@@ -953,6 +953,7 @@ impl Executor {
         let saved_positional_params = self.shell_state.positional_window_cloned();
         let saved_bash_source_stack = self.shell_state.bash_source_stack.clone();
         let saved_bash_source_seed = self.shell_state.bash_source_seed.clone();
+        let saved_script_name_from_argv0 = self.shell_state.script_name_from_argv0;
         let saved_bash_lineno_stack = self.shell_state.bash_lineno_stack.clone();
         let saved_bash_argc_stack = self.shell_state.bash_argc_stack.clone();
         let saved_bash_argv_stack = self.shell_state.bash_argv_stack.clone();
@@ -1186,7 +1187,7 @@ impl Executor {
         // jobs9.sub's `kill -USR1 $$` must never leak into the parent and
         // kill it at a later command boundary).
         let saved_pending_signals = if fresh_shell {
-            crate::builtins::kill::take_pending_signals_now(std::process::id()).unwrap_or_default()
+            crate::signals::take_pending_signals_now(std::process::id()).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -1240,42 +1241,40 @@ impl Executor {
             self.shell_state.subshell_depth.set(saved_depth + 1);
         }
 
-        // A ${THIS_SH} child is a process boundary, so the process
-        // environment must show the CHILD's env for the whole run:
-        // builtins write shell state through std::env
-        // (builtins/setattr/apply.rs:66,166) and lookups fall back to
-        // env::var (embedded_parameters.rs:421, parameter_errors.rs:900+),
-        // which otherwise lets non-exported parent values (e.g. a readonly
-        // var) leak into the "fresh" child. Any writes the child makes die
-        // with the scope, exactly like a real child's env block dying on
-        // exit.
-        // G-01: the swap + run + restore bracket holds the
-        // process-state lock — while the process env shows the child's
-        // env, a sibling session must not read it as its own fallback
-        // env or land mirror writes that the restore would wipe. The
-        // child's own funnel writes pass through reentrantly on this
-        // thread. (GNU has no such window: the child is a real fork.)
-        let _process_state_guard = if fresh_shell {
-            Some(crate::executor::local_helpers::acquire_process_state())
-        } else {
-            None
-        };
-        let saved_process_env: Option<HashMap<String, String>> = if fresh_shell {
-            let saved: HashMap<String, String> = crate::executor::env_helpers::process_env_pairs()
-                .into_iter()
+        // A ${THIS_SH} child is a process boundary, so its environment
+        // view must show the CHILD's block for the whole run: builtins
+        // record shell state into the session view (the assignment and
+        // setattr funnels) and lookups fall back to it (the bare-$NAME
+        // and nounset fallbacks), which otherwise lets non-exported
+        // parent values (e.g. a readonly var) leak into the "fresh"
+        // child. Any writes the child makes die with the scope, exactly
+        // like a real child's env block dying on exit.
+        // rubash#4205: this swap used to rewrite the whole PROCESS
+        // environment (remove_var of every name, set_var of the child's
+        // table) and hold the G-01 process-state lock for the child's
+        // entire run — a window in which every sibling session read the
+        // child's env as its own fallback and stalled behind the lock.
+        // It now swaps this executor's own session view: no process
+        // write, no lock. (GNU has no such window: the child is a real
+        // fork.) The frame-stamp gates travel with the view, so each
+        // side's next stamp is judged against its own last write.
+        let saved_session_env = fresh_shell.then(|| {
+            let child_block: HashMap<String, String> = self
+                .shell_state
+                .env_vars
+                .values_map()
+                .iter()
+                .filter(|(name, value)| {
+                    crate::executor::local_helpers::is_valid_process_env(name, value)
+                })
+                .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
-            for (name, _) in crate::executor::env_helpers::process_env_pairs() {
-                env::remove_var(&name);
-            }
-            for (name, value) in self.shell_state.env_vars.values_map() {
-                if crate::executor::local_helpers::is_valid_process_env(name, value) {
-                    env::set_var(name, value);
-                }
-            }
-            Some(saved)
-        } else {
-            None
-        };
+            (
+                self.replace_session_env(SessionEnvOverlay::over_block(child_block)),
+                self.line_session_env_value.take(),
+                self.file_session_env_value.take(),
+            )
+        });
 
         // rubash#1888: the child is a fresh shell process, so its reader
         // runs must enter execute_ast as FRESH runs. The parent's run is
@@ -1310,7 +1309,7 @@ impl Executor {
         // already built from the pre-swap pid above, so the child's
         // view of its parent is unchanged.
         if contain_child_signals {
-            let _ = crate::builtins::kill::take_adjudicated_signal_death();
+            let _ = crate::signals::take_adjudicated_signal_death();
         }
         // rubash#2346: the termsig-death mark is an Executor transient
         // outside the saved ShellState, so park the parent's mark for
@@ -1351,7 +1350,7 @@ impl Executor {
             self.shell_state.subshell_depth.set(0);
         }
         let _direct_child_route = if contain_child_signals {
-            Some(crate::builtins::kill::arm_direct_child_route())
+            Some(crate::signals::arm_direct_child_route())
         } else {
             None
         };
@@ -1482,7 +1481,7 @@ impl Executor {
         // still the death status (an EXIT trap that exits with its
         // own code replaces the death, exactly like a real child).
         let child_signal_death = if contain_child_signals {
-            crate::builtins::kill::take_adjudicated_signal_death()
+            crate::signals::take_adjudicated_signal_death()
         } else {
             None
         };
@@ -1495,13 +1494,12 @@ impl Executor {
         }
         self.shell_pid = saved_shell_pid;
 
-        if let Some(saved) = saved_process_env {
-            for (name, _) in crate::executor::env_helpers::process_env_pairs() {
-                env::remove_var(&name);
-            }
-            for (name, value) in saved {
-                env::set_var(name, value);
-            }
+        // rubash#4205: the child's view dies here with its writes; the
+        // parent's view (and its stamp gates) come back untouched.
+        if let Some((parent_view, line_value, file_value)) = saved_session_env {
+            self.replace_session_env(parent_view);
+            *self.line_session_env_value.borrow_mut() = line_value;
+            *self.file_session_env_value.borrow_mut() = file_value;
         }
 
         self.restore_shell_env(saved_env);
@@ -1576,8 +1574,8 @@ impl Executor {
             // alive — GNU's real child exits with its queue — then hand the
             // parent's parked queue back so nothing addressed to this
             // process is lost.
-            let _ = crate::builtins::kill::take_pending_signals_now(std::process::id());
-            crate::builtins::kill::requeue_pending_signals(saved_pending_signals);
+            let _ = crate::signals::take_pending_signals_now(std::process::id());
+            crate::signals::requeue_pending_signals(saved_pending_signals);
         }
         // Restore the parent's child-death notification count (the child's
         // leftover was already zeroed at entry; see
@@ -1601,6 +1599,7 @@ impl Executor {
         self.tempenv_previous = saved_tempenv_previous;
         self.shell_state.bash_source_stack = saved_bash_source_stack;
         self.shell_state.bash_source_seed = saved_bash_source_seed;
+        self.shell_state.script_name_from_argv0 = saved_script_name_from_argv0;
         self.shell_state.bash_lineno_stack = saved_bash_lineno_stack;
         self.shell_state.bash_argc_stack = saved_bash_argc_stack;
         self.shell_state.bash_argv_stack = saved_bash_argv_stack;
@@ -1689,7 +1688,7 @@ impl Executor {
             self,
             false,
             act_like_sh,
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix"),
+            self.shell_state.env_vars.shell_option_enabled("posix"),
         )?;
         let status = self.run_child_startup_file(&file);
         if self.take_exit_jump_pending() {
@@ -1725,13 +1724,13 @@ impl Executor {
         if self.take_parse_error() {
             self.take_exit_jump_pending();
         }
-        match old_in_source {
-            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
-            None => self.remove_env("__RUBASH_IN_SOURCE"),
-        }
         match old_script_name {
             Some(value) => self.set_env("__RUBASH_SCRIPT_NAME", &value),
             None => self.remove_env("__RUBASH_SCRIPT_NAME"),
+        }
+        match old_in_source {
+            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
+            None => self.remove_env("__RUBASH_IN_SOURCE"),
         }
         self.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         status
@@ -1854,9 +1853,9 @@ impl Executor {
     }
 }
 
-fn direct_windows_shell_script_path(
+fn direct_windows_shell_script_path<S: BuildHasher>(
     command_name: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Option<std::path::PathBuf> {
     if !cfg!(windows) {
         return None;

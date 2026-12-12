@@ -38,6 +38,8 @@ mod issue2039_close_final_state_regressions;
 mod issue2040_optionsview_flagonly_regressions;
 #[path = "issues_2000_2299/issue2042_filefd_test_r_regressions.rs"]
 mod issue2042_filefd_test_r_regressions;
+#[path = "issues_2000_2299/issue2042_proc_write_einval_regressions.rs"]
+mod issue2042_proc_write_einval_regressions;
 #[path = "issues_2000_2299/issue2046_s6_four_cells.rs"]
 mod issue2046_s6_four_cells;
 #[path = "issues_2000_2299/issue2053_coproc_wait_race_regressions.rs"]
@@ -122,6 +124,8 @@ mod issue2132_inherited_stdio_classification_regressions;
 mod issue2134_async_child_forgery;
 #[path = "issues_2000_2299/issue2135_function_stdin_import.rs"]
 mod issue2135_function_stdin_import;
+#[path = "issues_2000_2299/issue2136_respawn_provenance.rs"]
+mod issue2136_respawn_provenance;
 #[path = "issues_2000_2299/issue2137_execution_scope_markers.rs"]
 mod issue2137_execution_scope_markers;
 #[path = "issues_2000_2299/issue2140_login_exit_bash_logout.rs"]
@@ -192,18 +196,24 @@ mod issue2240_function_input_redirect_cwd_regressions;
 mod issue2241_job_group_signal_regressions;
 #[path = "issues_2000_2299/issue2244_compound_pipeline_deadlock_regressions.rs"]
 mod issue2244_compound_pipeline_deadlock_regressions;
+#[path = "issues_2000_2299/issue2246_compound_redirect_entry_binding_regressions.rs"]
+mod issue2246_compound_redirect_entry_binding_regressions;
 #[path = "issues_2000_2299/issue2249_function_readwrite_fd0_regressions.rs"]
 mod issue2249_function_readwrite_fd0_regressions;
 #[path = "issues_2000_2299/issue2255_pipeline_stage_redirects.rs"]
 mod issue2255_pipeline_stage_redirects;
 #[path = "issues_2000_2299/issue2256_devfd_fresh_open_regressions.rs"]
 mod issue2256_devfd_fresh_open_regressions;
+#[path = "issues_2000_2299/issue2259_interactive_marker_leak_regressions.rs"]
+mod issue2259_interactive_marker_leak_regressions;
 #[path = "issues_2000_2299/issue2261_child_script_readwrite_fd0_regressions.rs"]
 mod issue2261_child_script_readwrite_fd0_regressions;
 #[path = "issues_2000_2299/issue2265_numbered_fd_dash_heredoc_regressions.rs"]
 mod issue2265_numbered_fd_dash_heredoc_regressions;
 #[path = "issues_2000_2299/issue2270_external_numbered_fd_heredoc_regressions.rs"]
 mod issue2270_external_numbered_fd_heredoc_regressions;
+#[path = "issues_2000_2299/issue2272_fdvar_spawn_delivery_regressions.rs"]
+mod issue2272_fdvar_spawn_delivery_regressions;
 #[path = "issues_2000_2299/issue2274_multiline_array_completeness_regressions.rs"]
 mod issue2274_multiline_array_completeness_regressions;
 #[path = "issues_2000_2299/issue2276_socket_spelling_enxio.rs"]
@@ -214,6 +224,10 @@ mod issue2278_numbered_stdio_dup_regressions;
 mod issue2279_enoexec_fd_scoping_regressions;
 #[path = "issues_2000_2299/issue2280_inprocess_pending_closes.rs"]
 mod issue2280_inprocess_pending_closes;
+#[path = "issues_2000_2299/issue2281_pending_close_positions.rs"]
+mod issue2281_pending_close_positions;
+#[path = "issues_2000_2299/issue2282_applier_own_slots.rs"]
+mod issue2282_applier_own_slots;
 #[path = "issues_2000_2299/issue2285_external_alias_output_regressions.rs"]
 mod issue2285_external_alias_output_regressions;
 #[path = "issues_2000_2299/issue2287_pipeline_pgrp_regressions.rs"]

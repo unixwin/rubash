@@ -49,13 +49,29 @@ fn run(tag: &str, script: &str) -> (String, String) {
 
 /// The issue seed: bare `wait` after killing both jobs keeps exactly
 /// the $! job's entry (GNU: `done` then count 1; rubash deleted both).
+/// A bounded readiness loop gates the bare wait on both killed pids no
+/// longer being signalable. That is the settled state, verifiably:
+/// `kill -0` succeeds for a live child and fails once the shell has
+/// reaped it (probed on GNU 5.3.20 and the fixed binary), and the loop
+/// observed 0 iterations in 50/50 runs on both shells. Without the gate
+/// the immediate-kill seed races 46/50 one vs 4/50 zero on GNU itself —
+/// a job still RUNNING at the wait's scan is reaped live and marked
+/// notified (wait_for_single_pid, jobs.c:2776-2779), so the force pass
+/// cannot exempt $! (jobs.c:5192-5201). A gate timeout is an explicit
+/// failure (`ready=0`), never a delay that falls through into the wait.
 #[test]
 fn bare_wait_keeps_last_async_job_entry() {
     let (stdout, _) = run(
         "seed",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; echo done; jobs | wc -l\n",
+        "sleep 30 >/dev/null 2>&1 & p1=$!; sleep 30 >/dev/null 2>&1 & p2=$!; kill %1 %2\n\
+         n=0; ready=1\n\
+         while kill -0 $p1 2>/dev/null || kill -0 $p2 2>/dev/null; do\n\
+         \x20 n=$((n+1)); if [ $n -ge 200 ]; then ready=0; break; fi\n\
+         done\n\
+         [ $ready -eq 1 ] && wait 2>/dev/null\n\
+         echo \"ready=$ready\"; echo done; jobs | wc -l\n",
     );
-    assert_eq!(stdout, "done\n1\n");
+    assert_eq!(stdout, "ready=1\ndone\n1\n");
 }
 
 /// The survivor is job %2 — the most recently started async job — and
@@ -64,7 +80,7 @@ fn bare_wait_keeps_last_async_job_entry() {
 fn bare_wait_survivor_is_the_last_job() {
     let (stdout, _) = run(
         "survivor",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; jobs\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null; jobs\n",
     );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 1, "stdout: {stdout}");
@@ -80,7 +96,7 @@ fn bare_wait_survivor_is_the_last_job() {
 fn operand_waits_leave_no_entries() {
     let (stdout, _) = run(
         "operands",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1 %2 2>/dev/null; echo done; jobs | wc -l\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1 %2 2>/dev/null; echo done; jobs | wc -l\n",
     );
     assert_eq!(stdout, "done\n0\n");
 }
@@ -91,7 +107,7 @@ fn operand_waits_leave_no_entries() {
 fn single_operand_wait_keeps_unwaited_job() {
     let (stdout, _) = run(
         "one-operand",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1 2>/dev/null; echo done; jobs | wc -l; jobs\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1 2>/dev/null; echo done; jobs | wc -l; jobs\n",
     );
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 3, "stdout: {stdout}");
@@ -125,7 +141,7 @@ fn live_reaped_single_job_leaves_nothing() {
 fn repeated_bare_wait_keeps_survivor() {
     let (stdout, _) = run(
         "twice",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null; jobs | wc -l; wait 2>/dev/null; jobs | wc -l\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null; jobs | wc -l; wait 2>/dev/null; jobs | wc -l\n",
     );
     assert_eq!(stdout, "1\n1\n");
 }
@@ -137,7 +153,7 @@ fn repeated_bare_wait_keeps_survivor() {
 fn main_shell_jobs_prints_survivor_once() {
     let (stdout, _) = run(
         "mainjobs",
-        "sleep 30 & sleep 30 & kill %1 %2; wait 2>/dev/null\njobs > j1.txt; jobs > j2.txt\nwc -l < j1.txt; wc -l < j2.txt\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait 2>/dev/null\njobs > j1.txt; jobs > j2.txt\nwc -l < j1.txt; wc -l < j2.txt\n",
     );
     assert_eq!(stdout, "1\n0\n");
 }
@@ -148,7 +164,7 @@ fn main_shell_jobs_prints_survivor_once() {
 fn repeated_operand_wait_reports_status() {
     let (stdout, _) = run(
         "statuses",
-        "sleep 30 & sleep 30 & kill %1 %2; wait %1; echo rc1=$?; wait %1; echo rc2=$?; wait %2; echo rc3=$?\n",
+        "sleep 30 & sleep 30 & kill %1 %2; sleep 0.2; wait %1; echo rc1=$?; wait %1; echo rc2=$?; wait %2; echo rc3=$?\n",
     );
     assert_eq!(stdout, "rc1=143\nrc2=143\nrc3=143\n");
 }

@@ -184,17 +184,17 @@ impl Executor {
         position: usize,
         redirect: Option<&crate::parser::Redirect>,
         target: &str,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
     ) {
         let output_target = self.redirect_output_path_target(target);
         let path = self.session_path(match redirect {
             Some(redirect) => self.redirect_target_filesystem_path_for(redirect, &output_target),
-            None => crate::executor::path::shell_path_to_windows(
+            None => crate::executor::path::shell_path_to_windows_for_write(
                 &output_target,
                 &self.shell_state.env_vars,
             ),
         });
-        let file_fd = crate::executor::fd_table::FileFd::from_file(file, path.into());
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path.into());
         self.store_pending_preopened(position, target, file_fd);
     }
 
@@ -644,7 +644,7 @@ impl Executor {
         // The bool marks a ReadWrite (`<>`) survivor: its socket
         // binds on both endpoints of the fd (redir.c r_input_output
         // is one O_RDWR descriptor).
-        let mut numbered: std::collections::HashMap<u32, (std::fs::File, String, bool)> =
+        let mut numbered: std::collections::HashMap<u32, (crate::fd::RedirectFile, String, bool)> =
             std::collections::HashMap::new();
         for redirect in &cmd.redirects {
             if redirect.fd_var.is_some() {
@@ -700,32 +700,30 @@ impl Executor {
         }
         // fd-0 winner, over the gate's candidate order (the ordered
         // list, then the mirror fields not already present in it).
-        let semantic_key = |redirect: &crate::parser::Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
-        let mut candidates: Vec<&crate::parser::Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> =
-            candidates.iter().map(|r| semantic_key(r)).collect();
-        for redirect in [cmd.redirect_in.as_deref()].into_iter().flatten() {
-            if seen_keys.insert(semantic_key(redirect)) {
-                candidates.push(redirect);
-            }
-        }
-        let winner = candidates.iter().rev().find(|redirect| {
-            redirect.fd.unwrap_or(0) == 0
-                && matches!(
-                    redirect.kind,
-                    crate::parser::RedirectKind::Input
-                        | crate::parser::RedirectKind::DuplicateInput
-                        | crate::parser::RedirectKind::ReadWrite
-                        | crate::parser::RedirectKind::CloseInput
-                        | crate::parser::RedirectKind::HereDoc
-                        | crate::parser::RedirectKind::HereString
-                )
+        // This walk projects only redirect_in. A duplicate mirror must
+        // not win over a later input in the ordered list.
+        let input_mirror = cmd.redirect_in.as_deref().filter(|mirror| {
+            !cmd.redirects
+                .iter()
+                .any(|entry| Self::same_redirect_gate_key(entry, mirror))
         });
+        let winner = cmd
+            .redirects
+            .iter()
+            .chain(input_mirror)
+            .rev()
+            .find(|redirect| {
+                redirect.fd.unwrap_or(0) == 0
+                    && matches!(
+                        redirect.kind,
+                        crate::parser::RedirectKind::Input
+                            | crate::parser::RedirectKind::DuplicateInput
+                            | crate::parser::RedirectKind::ReadWrite
+                            | crate::parser::RedirectKind::CloseInput
+                            | crate::parser::RedirectKind::HereDoc
+                            | crate::parser::RedirectKind::HereString
+                    )
+            });
         let mut saved: Vec<(u32, Option<crate::executor::fd_table::FdEntry>)> = Vec::new();
         if let Some(redirect) = winner {
             // A `<>` winner arrives either as a ReadWrite entry or as
@@ -776,7 +774,7 @@ impl Executor {
         saved: &mut Vec<(u32, Option<crate::executor::fd_table::FdEntry>)>,
         fd: u32,
         target: &str,
-        file: std::fs::File,
+        file: crate::fd::RedirectFile,
         readwrite: bool,
     ) -> Result<(), std::io::Error> {
         if !saved.iter().any(|(saved_fd, _)| *saved_fd == fd) {
@@ -790,7 +788,7 @@ impl Executor {
             // serves the already-bound endpoint.
             saved.push((fd, self.fd_table.saved_entry(fd)?));
         }
-        let file_fd = FileFd::from_file(file, target.into());
+        let file_fd = FileFd::from_redirect_file(file, target.into());
         if readwrite {
             // redir.c r_input_output: ONE open file description
             // serves both directions of the slot — the same FileFd

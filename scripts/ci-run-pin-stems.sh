@@ -19,18 +19,43 @@
 # lexer/parser matrices, deep audits) never executed anywhere, so their
 # reds were invisible. Stems that already have a dedicated lane are
 # marked ELSEWHERE in the exclusions file rather than run twice.
+#
+# rubash#4202: issue pins live as modules of grouped issue-range crates
+# (tests/issues_AAAA_BBBB.rs), so an exclusion can name one module of a
+# grouped crate as `<crate>::<module>`. The crate still runs; only that
+# module's tests are filtered out (a nextest filterset), and the entry is
+# stale -- an error -- unless tests/<crate>.rs declares `mod <module>;`.
+#
+# usage: scripts/ci-run-pin-stems.sh [--list [ARGS...]]
+#   --list  print the selected tests (`cargo nextest list`, ARGS passed
+#           through, e.g. --message-format json) instead of running
+#           them: the census set, auditable without a full run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 EXCLUSIONS_FILE="scripts/ci-pin-exclusions.txt"
 
+mode=run
+declare -a LIST_ARGS=()
+case "${1:-}" in
+  '') ;;
+  --list) mode=list; shift; LIST_ARGS=("$@") ;;
+  *) echo "usage: $0 [--list [ARGS...]]" >&2; exit 2 ;;
+esac
+
 declare -a EXCLUDE=()
+declare -a EXCLUDE_MODULE=()
 while IFS= read -r line || [[ -n "$line" ]]; do
   # Full-line comments and blank lines are skipped; the first token
-  # of any other line is the stem, the rest is its reason.
+  # of any other line is the stem (or crate::module), the rest is its
+  # reason.
   case "$line" in
     ''|'#'*) continue ;;
-    *) EXCLUDE+=("${line%% *}") ;;
+  esac
+  entry="${line%% *}"
+  case "$entry" in
+    *::*) EXCLUDE_MODULE+=("$entry") ;;
+    *) EXCLUDE+=("$entry") ;;
   esac
 done < "$EXCLUSIONS_FILE"
 
@@ -49,6 +74,32 @@ for e in "${EXCLUDE[@]}"; do
     echo "ci-pin-exclusions.txt: stale entry '$e' (tests/${e}.rs not in tree)" >&2
     exit 2
   fi
+done
+
+# Module entries: the crate must exist, must not itself be excluded
+# (the entry would be dead), and must declare the module.
+FILTER=""
+for e in "${EXCLUDE_MODULE[@]}"; do
+  crate="${e%%::*}"
+  module="${e#*::}"
+  if [[ ! "$crate" =~ ^[A-Za-z0-9_]+$ || ! "$module" =~ ^[A-Za-z0-9_]+$ ]]; then
+    echo "ci-pin-exclusions.txt: malformed entry '$e' (expected <crate>::<module>)" >&2
+    exit 2
+  fi
+  if [[ ! -f "tests/${crate}.rs" ]]; then
+    echo "ci-pin-exclusions.txt: stale entry '$e' (tests/${crate}.rs not in tree)" >&2
+    exit 2
+  fi
+  if is_excluded "$crate"; then
+    echo "ci-pin-exclusions.txt: redundant entry '$e' (crate ${crate} is excluded whole)" >&2
+    exit 2
+  fi
+  if ! grep -Eq "^[[:space:]]*(pub[[:space:]]+)?mod[[:space:]]+${module}[[:space:]]*;" "tests/${crate}.rs"; then
+    echo "ci-pin-exclusions.txt: stale entry '$e' (tests/${crate}.rs declares no module ${module})" >&2
+    exit 2
+  fi
+  echo "EXCLUDED: ${crate}::${module}"
+  FILTER="${FILTER:+${FILTER} | }(binary_id(=rubash::${crate}) & test(/^${module}::/))"
 done
 
 declare -a ARGS=()
@@ -70,9 +121,19 @@ if [[ "$count" -eq 0 ]]; then
   echo "no test stems found under tests/*.rs" >&2
   exit 2
 fi
-echo "test stems to run: $count (excluded: ${#EXCLUDE[@]})"
+echo "test stems to run: $count (excluded: ${#EXCLUDE[@]} stems, ${#EXCLUDE_MODULE[@]} grouped-crate modules)"
+
+declare -a FILTER_ARGS=()
+if [[ -n "$FILTER" ]]; then
+  FILTER_ARGS=(-E "not (${FILTER})")
+fi
+
+if [[ "$mode" == list ]]; then
+  cargo nextest list --profile ci "${LIST_ARGS[@]}" "${FILTER_ARGS[@]}" "${ARGS[@]}"
+  exit 0
+fi
 
 # --no-fail-fast: the gate still fails the job on any red stem, but a
 # first red does not hide the rest of the census (nextest stops at the
 # first failure by default).
-cargo nextest run --profile ci --no-fail-fast "${ARGS[@]}"
+cargo nextest run --profile ci --no-fail-fast "${FILTER_ARGS[@]}" "${ARGS[@]}"

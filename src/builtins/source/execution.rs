@@ -552,7 +552,7 @@ fn execute_source_with_args(
     // run_return_trap (evalfile.c:395), so the RETURN-trap action still runs
     // with the entry trap absent (dbg-support.tests:98 emits only
     // `debug lineno: 98 main`, no fires inside dbg-support.sub).
-    let functrace = crate::builtins::set::shell_option_enabled(&executor.env_vars(), "functrace");
+    let functrace = executor.env_vars_table().shell_option_enabled("functrace");
     let saved_entry_debug_trap = if functrace {
         None
     } else {

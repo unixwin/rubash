@@ -368,7 +368,7 @@ impl Executor {
             } else if redirect_target_fd(&target) == Some(1) {
                 super::write_stdout_bytes(&stdout)?;
             } else {
-                let mut file =
+                let file =
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 file.write_all(&stdout)?;
             }
@@ -418,7 +418,7 @@ impl Executor {
                     super::write_stdout_bytes(&stderr)?;
                 }
             } else if !is_null_device(&target) {
-                let mut file =
+                let file =
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
                 file.write_all(&stderr)?;
             }

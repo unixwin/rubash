@@ -42,8 +42,8 @@ pub fn translate_console_key(vk: u16, ch: Option<char>) -> Vec<char> {
         // VK_BACK — readline binds Backspace to DEL (0x7f); the
         // dispatcher rubs 0x7f and 0x08 through the same rubout arm.
         0x08 => vec!['\x7f'],
-        // VK_TAB — completion is a follow-up; keep the byte so the
-        // dispatcher sees a shape it can safely drop.
+        // VK_TAB — pass the byte through; the dispatcher completes
+        // on it (rubash#2905).
         0x09 => vec!['\t'],
         // VK_ESCAPE — bare ESC introducer (the dispatcher consumes the
         // following sequence bytes).

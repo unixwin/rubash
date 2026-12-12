@@ -14,7 +14,7 @@ impl Executor {
         };
         let loop_words = if matches!(first_word, "while" | "until") {
             command.words.clone()
-        } else if self.alias_expansion_enabled() {
+        } else if self.alias_expansion_enabled() && !self.shell_state.aliases.is_empty() {
             self.expand_aliases(&command.words)
         } else {
             return Ok(None);
@@ -63,7 +63,9 @@ impl Executor {
             body_commands.push(body_command);
         }
         body_commands.extend(commands[do_index + 1..done_index].iter().cloned());
-        let done_command = commands.get(done_index).expect("done index is valid");
+        let Some(done_command) = commands.get(done_index) else {
+            return Ok(None);
+        };
         // rubash#3454: `time while/until ... done > $nope` reparses the
         // loop as a word sequence whose redirects live on `done` — GNU
         // still aborts the script on an unbound target (the diagnostic
@@ -127,16 +129,18 @@ impl Executor {
         // command's ended_by_break in compound_exec.rs).
         let mut ended_by_break = false;
         let loop_result = self.with_command_input_redirects(done_command, |executor| loop {
-            let condition_ast = Ast {
-                commands: condition_commands.clone(),
-            };
+            // execute_ast_inner takes the borrowed slice: the condition list
+            // is re-walked once per iteration, and cloning the whole
+            // CommandNode vector here was a per-iteration deep copy GNU never
+            // pays (execute_while_or_until reuses the parsed command node).
             // GNU execute_cmd.c:3801: loop_level covers the test too, so
             // `break`/`continue` in the loop condition are in-loop. A Break /
             // Continue surfacing from the condition is consumed here exactly
             // like one from the body (execute_cmd.c:3840-3851).
             executor.shell_state.loop_depth += 1;
-            let condition_result =
-                executor.with_errexit_suppressed(|executor| executor.execute_ast(&condition_ast));
+            let condition_result = executor.with_errexit_suppressed(|executor| {
+                executor.execute_ast_inner(&condition_commands)
+            });
             executor.shell_state.loop_depth -= 1;
             match condition_result {
                 Ok(()) => {}

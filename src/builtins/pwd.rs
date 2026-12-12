@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::env;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -58,7 +59,7 @@ where
     W: Write,
     E: Write,
 {
-    let env_vars: HashMap<_, _> = crate::executor::env_helpers::process_env_pairs()
+    let env_vars: HashMap<_, _> = crate::executor::session_env::active_session_env_pairs()
         .into_iter()
         .collect();
     // Standalone entry (no session): the process cwd is the only cwd.
@@ -70,9 +71,9 @@ where
     Ok(execute_with_env_and_io(args, &env_vars, &cwd, Some(&logical), stdout, stderr)?.status)
 }
 
-pub(crate) fn execute_with_env_and_io<'a, I, W, E>(
+pub(crate) fn execute_with_env_and_io<'a, I, W, E, S: BuildHasher>(
     args: I,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
     logical_cwd: Option<&str>,
     stdout: &mut W,
@@ -173,9 +174,9 @@ where
 /// `sh_physpath` failure of builtins/cd.def pwd_builtin): the caller
 /// (the session executor) must then poison the logical cache, per
 /// resetpwd (cd.def:183-191) — see rubash#3349.
-fn current_directory<E>(
+fn current_directory<E, S: BuildHasher>(
     mode: Mode,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
     logical_cwd: Option<&str>,
     stderr: &mut E,
@@ -382,20 +383,26 @@ where
 /// forward slashes like Git Bash (`C:/tmp`, `//srv/share`). Off
 /// Windows there is no win32 spelling: print the resolved POSIX form.
 #[cfg(windows)]
-fn win32_display_path(display: &str, env_vars: &HashMap<String, String>) -> String {
+fn win32_display_path<S: BuildHasher>(
+    display: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     crate::executor::path::shell_path_to_windows(display, env_vars)
         .to_string_lossy()
         .replace('\\', "/")
 }
 
 #[cfg(not(windows))]
-fn win32_display_path(display: &str, _env_vars: &HashMap<String, String>) -> String {
+fn win32_display_path<S: BuildHasher>(
+    display: &str,
+    _env_vars: &HashMap<String, String, S>,
+) -> String {
     display.to_string()
 }
 
-pub(crate) fn logical_pwd_if_current(
+pub(crate) fn logical_pwd_if_current<S: BuildHasher>(
     physical: &Path,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<String> {
     let logical = env_vars.get("PWD")?.clone();
 
@@ -462,10 +469,10 @@ pub(crate) fn canonical_logical_spelling(path: &str) -> String {
 /// judgment falls back to canonical-spelling equality: the stored
 /// logical value and the session cwd field spell the same directory,
 /// which is the only same-directory evidence a deleted cwd leaves.
-pub(crate) fn logical_value_names_cwd(
+pub(crate) fn logical_value_names_cwd<S: BuildHasher>(
     value: &str,
     cwd: &Path,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> bool {
     let value_fs = crate::executor::path::shell_path_to_windows(value, env_vars);
     if let (Ok(value_physical), Ok(current_physical)) =
@@ -485,7 +492,11 @@ pub(crate) fn logical_value_names_cwd(
 /// through the same shell-path translation `logical_value_names_cwd`
 /// uses, so a symlinked spelling still compares equal to the
 /// directory it names (rubash#3575).
-fn same_file(cwd: &Path, tcwd: &str, env_vars: &HashMap<String, String>) -> bool {
+fn same_file<S: BuildHasher>(
+    cwd: &Path,
+    tcwd: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     let value_fs = crate::executor::path::shell_path_to_windows(tcwd, env_vars);
     let Ok(current) = std::fs::metadata(cwd) else {
         return false;
@@ -522,8 +533,8 @@ fn same_file(cwd: &Path, tcwd: &str, env_vars: &HashMap<String, String>) -> bool
 /// non-POSIX mode (rubash#2799). None when the value names another
 /// directory (or no directory), in which case the logical cwd is
 /// the physical cwd.
-pub(crate) fn adopted_logical_pwd(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn adopted_logical_pwd<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> Option<String> {
     let verbatim = logical_pwd_if_current(cwd, env_vars)?;

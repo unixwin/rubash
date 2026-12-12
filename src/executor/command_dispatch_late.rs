@@ -40,6 +40,24 @@ impl Executor {
         fn strip(arg: &str) -> &str {
             crate::builtins::arrayref::take_arrayref_flag(arg).1
         }
+        let fast = if bracket {
+            match args {
+                [left, op, right, close] if close == "]" => {
+                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                }
+                _ => None,
+            }
+        } else {
+            match args {
+                [left, op, right] => {
+                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                }
+                _ => None,
+            }
+        };
+        if let Some(value) = fast {
+            return Ok(if value { 0 } else { 1 });
+        }
         let mut overrides: Vec<(usize, String)> = Vec::new();
         let mut has_t = false;
         let mut has_fd_alias = false;

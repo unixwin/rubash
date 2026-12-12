@@ -124,7 +124,7 @@ impl Executor {
                     let end = index;
                     let defined = self.dynamic_parameter_value(name).is_some()
                         || self.shell_variable_value(name).is_some()
-                        || crate::executor::env_helpers::exact_case_env_var(name).is_some();
+                        || self.session_env_var_exact(name).is_some();
                     if !defined {
                         return Some(expression[start..end].to_string());
                     }
@@ -472,7 +472,7 @@ impl Executor {
             let lookup = |name: &str| -> Option<String> {
                 self.dynamic_parameter_value(name)
                     .or_else(|| self.shell_variable_value(name))
-                    .or_else(|| crate::executor::env_helpers::exact_case_env_var(name))
+                    .or_else(|| self.session_env_var_exact(name))
             };
             match chars.peek().copied() {
                 Some('{') => {

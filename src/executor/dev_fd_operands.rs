@@ -20,6 +20,7 @@
 //! holding one entry per open fd.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -594,9 +595,9 @@ enum ProcsubOperandDelivery {
 /// failure direction costs the #1959 streaming win, never bytes,
 /// exactly the #2225 safe direction.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn procsub_operand_delivery(
+fn procsub_operand_delivery<S: BuildHasher>(
     consumer_program: Option<&Path>,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> ProcsubOperandDelivery {
     #[cfg(windows)]
     {
@@ -930,7 +931,7 @@ impl Executor {
                     // the spawn comment); SIGPIPE is SIG_DFL process-wide
                     // since rubash#1333, so block it here.
                     #[cfg(unix)]
-                    crate::builtins::kill::block_sigpipe_on_this_thread();
+                    crate::signals::block_sigpipe_on_this_thread();
                     let _ = crate::fd::write_all(write_end, &buffered);
                     crate::fd::close_handle(write_end);
                 });
@@ -1504,7 +1505,7 @@ impl Executor {
                 // fails ENXIO in GNU — decline the live serve (the
                 // byte serve below declines too, and the caller
                 // reports the alias layer's ENXIO).
-                if crate::fd::is_socket_handle(file.handle) {
+                if file.is_socket || crate::fd::is_socket_handle(file.handle) {
                     return None;
                 }
                 Some(file)

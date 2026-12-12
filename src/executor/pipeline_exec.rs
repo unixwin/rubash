@@ -968,7 +968,7 @@ impl Executor {
         // bodies, captured-output flushes and teardown writes all run
         // on this thread while members die on EPIPE individually.
         #[cfg(unix)]
-        let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+        let _sigpipe_block = crate::signals::sigpipe_block_guard();
         // Expand aliases in pipeline stages before running them, like Bash
         // does during parsing. Without this, `alias pipehi='echo pipehi';
         // pipehi | cat` fails with "pipeline command could not execute".
@@ -1006,7 +1006,7 @@ impl Executor {
             // never runs). Without this the group's mirrors went straight
             // to create_redirect_output, materializing the file the
             // restricted shell must never create.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && compound_command_has_redirects(command)
             {
                 if let Some(message) = self.restricted_compound_redirect_error(command)? {
@@ -2235,12 +2235,7 @@ impl Executor {
                 }
             }
             let preserve_compound_errexit = command_is_compound_pipeline_stage(stage)
-                || stage
-                    .words
-                    .first()
-                    .map(|word| self.expand_word(word))
-                    .and_then(|word| self.function_name_for_command_word(&word))
-                    .is_some();
+                || self.stage_first_word_is_function_speculative(stage);
             // GNU execute_cmd.c:653-656 — CMD_INVERT_RETURN under
             // exit_immediately_on_error sets CMD_IGNORE_RETURN on the whole
             // command; execute_pipeline then propagates it to EVERY element
@@ -2306,6 +2301,14 @@ impl Executor {
             // clear.
             let saved_stderr_live = self.pipeline_stage_stderr_live;
             self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(stage);
+            // rubash#4445: a stage whose downstream stage never reads
+            // its stdin writes into a reader-less pipe — mark it so
+            // the stage funnel arms the dead-pipe capture budget.
+            let saved_dead_pipe = self.pipeline_stage_dead_pipe;
+            self.pipeline_stage_dead_pipe = !last_stage
+                && commands
+                    .get(stage_index + 1)
+                    .is_some_and(|next| self.pipeline_stage_never_reads_stdin(next));
             // Sandwich form: capture the dispatch result with no `?`
             // between the set above and the unconditional restore
             // below; only then propagate or handle it.
@@ -2354,7 +2357,9 @@ impl Executor {
                         // Non-final simple pipeline stages never trigger errexit
                         // (bash manual: "any command in a pipeline but the
                         // last").
-                        self.with_errexit_suppressed(|executor| {
+                        let prev_added =
+                            self.pipeline_stage_added_errexit_suppression.replace(true);
+                        let res = self.with_errexit_suppressed(|executor| {
                             executor.execute_pipeline_stage(
                                 stage,
                                 &input,
@@ -2362,10 +2367,14 @@ impl Executor {
                                 stage0_stdin_live,
                                 stage_index > 0,
                             )
-                        })?
+                        });
+                        self.pipeline_stage_added_errexit_suppression
+                            .set(prev_added);
+                        res?
                     })
                 })();
             self.pipeline_stage_stderr_live = saved_stderr_live;
+            self.pipeline_stage_dead_pipe = saved_dead_pipe;
             let Some((mut next_input, mut next_stderr, mut next_status)) = dispatch_result? else {
                 super::shell_options::end_capture_timing();
                 self.timed_stdin = entry_timed_stdin.clone();
@@ -2607,7 +2616,9 @@ impl Executor {
 
         // rubash#1141: hand the enclosing stream's timing back.
         self.timed_stdin = entry_timed_stdin;
-        let final_command = commands.last().expect("pipeline has at least one stage");
+        let final_command = commands.last().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has no stages"))
+        })?;
         // rubash#1552: ambient-`2>&1` stage stderr precedes the final
         // stage's output on the shared stream (GNU starts the elements
         // concurrently, so a non-final element's diagnostic is written
@@ -3120,10 +3131,9 @@ impl Executor {
         else {
             return Ok(None);
         };
-        self.write_concurrent_pipeline_output(
-            commands[commands.len() - 1],
-            results.last_mut().unwrap(),
-        )?;
+        if let Some(last_result) = results.last_mut() {
+            self.write_concurrent_pipeline_output(commands[commands.len() - 1], last_result)?;
+        }
         let statuses = results
             .iter()
             .map(|(_, _, status)| *status)
@@ -3155,10 +3165,25 @@ impl Executor {
         {
             return Ok(false);
         }
-        if command
-            .words
-            .first()
-            .is_some_and(|word| self.routes_as_builtin(word))
+        let Some(first_word) = command.words.first() else {
+            return Ok(false);
+        };
+        if first_word.is_empty()
+            || first_word
+                .chars()
+                .any(|ch| matches!(ch, '$' | '`' | '(' | ')' | '\\' | '\'' | '"'))
+            || self.routes_as_builtin(first_word)
+            || self.parameter_expansion_error_pending(command)
+            || self.parameter_assignment_error(command).is_some()
+            || self.pipeline_member_arith_failglob_risk(command)
+            || (command
+                .redirects
+                .iter()
+                .any(|r| r.target.contains('$') || r.target.contains('`'))
+                && command
+                    .words
+                    .iter()
+                    .any(|w| w.contains('$') || w.contains('`')))
         {
             return Ok(false);
         }
@@ -3189,6 +3214,129 @@ impl Executor {
             return false;
         }
         self.function_name_for_command_word(word.as_str()).is_some()
+    }
+
+    /// rubash#4445: true when this stage provably never reads its
+    /// stdin — a plain call of a builtin whose handler consumes no
+    /// input (`true`, `false`, `:`, `echo`, `printf`, `pwd`). GNU
+    /// forks such a consumer, which exits without reading, so the
+    /// producer's pipe is reader-less and its writes fail once the
+    /// pipe capacity is written (BUG_PUTIOERR). Functions (which
+    /// may shadow these names), compound stages and externals keep
+    /// the buffered model.
+    ///
+    /// The name alone does not prove the stage never touches its
+    /// stdin: an expansion in any word, assignment or redirect
+    /// target may read it — the canonical case is
+    /// `printf '%s' "$(</dev/stdin)"`, whose comsub reads the pipe
+    /// the classifier was about to declare reader-less — and a
+    /// stdin redirect (input, read/write, dup-in, heredoc,
+    /// here-string) rebinds fd 0 outright. Any such feature vetoes
+    /// the classification; the producer then keeps the buffered
+    /// model. The veto is deliberately conservative: even a quoted
+    /// `$(` disqualifies, trading a little dead-pipe coverage for
+    /// never truncating a producer whose output is really consumed.
+    fn pipeline_stage_never_reads_stdin(&self, command: &CommandNode) -> bool {
+        if command_is_compound_pipeline_stage(command) {
+            return false;
+        }
+        let Some(name) = command.words.first() else {
+            return false;
+        };
+        if !matches!(
+            name.as_str(),
+            "true" | "false" | ":" | "echo" | "printf" | "pwd"
+        ) {
+            return false;
+        }
+        let expansion_may_read_stdin = |text: &str| text.contains("$(") || text.contains('`');
+        if command
+            .words
+            .iter()
+            .any(|word| expansion_may_read_stdin(word))
+            || command
+                .assignment_raws
+                .iter()
+                .any(|raw| expansion_may_read_stdin(raw))
+            || command
+                .assignments
+                .iter()
+                .any(|(_, value)| expansion_may_read_stdin(value))
+            || !command.process_substitutions.is_empty()
+        {
+            return false;
+        }
+        for redirect in &command.redirects {
+            if expansion_may_read_stdin(&redirect.target) {
+                return false;
+            }
+            // Input-side kinds with no explicit fd bind fd 0.
+            if redirect.is_input_side() && redirect.fd.is_none_or(|fd| fd == 0) {
+                return false;
+            }
+        }
+        if command.heredoc.is_some()
+            || !command.heredoc_redirects.is_empty()
+            || command.here_string.is_some()
+        {
+            return false;
+        }
+        !self.command_first_word_is_function(command)
+    }
+
+    fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
+        let Some(word) = command.words.first() else {
+            return false;
+        };
+        if word.is_empty() || word.contains("$(") || word.contains('`') {
+            return false;
+        }
+        if !word
+            .chars()
+            .any(|ch| matches!(ch, '$' | '(' | ')' | '\\' | '\'' | '"'))
+        {
+            return self.function_name_for_command_word(word.as_str()).is_some();
+        }
+        let spec_saved_arith = self.snapshot_arithmetic_error_flags();
+        let spec_saved_discard = self.snapshot_discard_latches();
+        let spec_saved_bad_substitution_reported = self.shell_state.bad_substitution_reported.get();
+        let spec_saved_no_closing_brace = self.no_closing_brace_failure.get();
+        // The admission expansion is a probe, not GNU's element expansion:
+        // every mutation it can reach must die with the probe. Any `$` can
+        // evaluate arithmetic or a parameter assignment, so snapshot the
+        // whole variable state (and `$?`) for that class rather than keying
+        // the bracket off individual operator spellings.
+        let saved_vars = word.contains('$').then(|| {
+            (
+                self.shell_state.variables.clone(),
+                self.shell_state.env_vars.clone(),
+                self.exit_code,
+            )
+        });
+        let raw = command
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.as_str());
+        let first_fields = {
+            let _speculative_guard = SpeculativeExpansionGuard::new();
+            self.expand_command_word(command, 0, word, raw)
+        };
+        if let Some((variables, env_vars, exit_code)) = saved_vars {
+            self.shell_state.variables = variables;
+            self.shell_state.env_vars = env_vars;
+            self.exit_code = exit_code;
+        }
+        self.restore_discard_latches(&spec_saved_discard);
+        self.shell_state
+            .bad_substitution_reported
+            .set(spec_saved_bad_substitution_reported);
+        self.no_closing_brace_failure
+            .set(spec_saved_no_closing_brace);
+        self.restore_arithmetic_error_flags(&spec_saved_arith);
+        first_fields
+            .first()
+            .and_then(|name| self.function_name_for_command_word(name))
+            .is_some()
     }
 
     /// rubash#2483: true when a shell-side stage's fd 2 disposition is
@@ -3461,9 +3609,13 @@ impl Executor {
             // Consumer j's stdin is pipe[j]'s read end.
             {
                 let (read, _) = &mut pipes[index];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < consumer_count {
                 // Wire the consumer's own fd-2 redirect before its stdout
@@ -3483,9 +3635,13 @@ impl Executor {
                 self.configure_stage_stderr(&consumers[index], &mut process, outgoing_stdout)?;
                 // Consumer j's stdout is pipe[j+1]'s write end.
                 let (_, write) = &mut pipes[index + 1];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
@@ -3646,13 +3802,14 @@ impl Executor {
         // stays gated on producer_error, the collected stderr is still
         // only written on a clean producer, and the Err still propagates).
         let last_index = consumer_count - 1;
-        let stdout_target = if self.final_member_stdout_streams_to_host(
-            consumers.last().expect("pipeline has at least two stages"),
-        ) {
-            PipelineDrainTarget::StreamHostStdout
-        } else {
-            PipelineDrainTarget::Collect
-        };
+        let stdout_target =
+            if self.final_member_stdout_streams_to_host(consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?) {
+                PipelineDrainTarget::StreamHostStdout
+            } else {
+                PipelineDrainTarget::Collect
+            };
         let last_stdout = processes[last_index]
             .as_mut()
             .and_then(|member| member.stdout.take())
@@ -3759,10 +3916,7 @@ impl Executor {
                 // (rubash#3091).
                 continue;
             };
-            let downstream = tail
-                .first_mut()
-                .expect("downstream member after index")
-                .as_mut();
+            let downstream = tail.first_mut().and_then(|slot| slot.as_mut());
             let status = wait_for_windows_pipeline_member(self, member, downstream)?;
             results[index] = (
                 String::new(),
@@ -3773,7 +3927,9 @@ impl Executor {
         self.note_foreground_wait();
         if let Some(last) = processes
             .pop()
-            .expect("pipeline has at least two stages")
+            .ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?
             .as_mut()
         {
             let status = wait_pipeline_member_interruptibly(self, last)?;
@@ -3832,7 +3988,9 @@ impl Executor {
         }
 
         if producer_error.is_none() {
-            let final_command = *consumers.last().expect("pipeline has at least two stages");
+            let final_command = *consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?;
             self.write_concurrent_pipeline_output(final_command, &mut results[last_index])?;
         }
 
@@ -3936,6 +4094,10 @@ impl Executor {
             || !command.process_substitutions.is_empty()
             || command_has_pipeline_process_substitution(command)
             || command_is_compound_pipeline_stage(command)
+            || command
+                .words
+                .first()
+                .is_some_and(|word| word.contains("$(") || word.contains('`'))
         {
             return None;
         }
@@ -3973,7 +4135,7 @@ impl Executor {
         // must take the sequential stage path, where
         // restricted_command_error reports it and the remaining stages
         // still run against the (empty) pipe input.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
             && self
                 .restricted_command_error(command, &expanded_name)
                 .is_some()
@@ -4487,9 +4649,13 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("pipeline reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < commands.len() {
                 // rubash#3402: the ambient fd-2 default comes from the
@@ -4504,9 +4670,13 @@ impl Executor {
                 // it before the stdout pipe writer is transferred below.
                 self.configure_stage_stderr(&commands[index], &mut process, outgoing_stdout)?;
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 if stream_stdout {
                     process.stdout(Stdio::inherit());
@@ -4692,7 +4862,9 @@ impl Executor {
             self.finish_dev_fd_operands(std::mem::take(&mut stage_dev_ops[index]));
             drop(std::mem::take(&mut stage_proc_ops[index]));
         }
-        let mut last = processes.pop().expect("pipeline has at least two stages");
+        let mut last = processes.pop().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+        })?;
         debug_assert_eq!(processes.len(), last_index);
         self.note_foreground_wait();
         if let Some(last_child) = last.as_mut() {
@@ -4878,14 +5050,22 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             let (_, write) = &mut pipes[index];
-            process.stdout(stdio_from_transferred_handle(
-                write.take().expect("producer writer already transferred"),
-            ));
+            process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                || {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "producer writer already transferred",
+                    ))
+                },
+            )?));
             // rubash#3308: the member's fd 2 is the ambient fd-table
             // binding — see the plan computed above the spawn loop.
             stderr_plan.wire(&mut process)?;
@@ -4968,10 +5148,9 @@ impl Executor {
         use std::os::unix::io::IntoRawFd;
         #[cfg(windows)]
         use std::os::windows::io::IntoRawHandle;
-        let tail_reader = pipes[tail_index - 1]
-            .0
-            .take()
-            .expect("tail reader already transferred");
+        let tail_reader = pipes[tail_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("tail reader already transferred"))
+        })?;
         #[cfg(windows)]
         let tail_handle = tail_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -4984,6 +5163,7 @@ impl Executor {
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
+                    is_socket: false,
                 }))),
                 write: None,
                 closed: false,
@@ -5074,6 +5254,13 @@ impl Executor {
     /// Whether a stage's first word expands to exactly `word` (the
     /// classification peek the spec machinery itself performs).
     fn stage_first_word_expands_to(&mut self, command: &CommandNode, word: &str) -> bool {
+        if command
+            .words
+            .first()
+            .is_some_and(|first| first.contains("$(") || first.contains('`'))
+        {
+            return false;
+        }
         let fields = self.expand_stage_first_word(command);
         fields.len() == 1 && fields[0] == word
     }
@@ -5351,18 +5538,26 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index == last_index {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
             } else {
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
                 // Intermediate members keep the shell's fd 2 (GNU: the
                 // element's diagnostics land on the shared stream as
                 // produced) — the fd-table binding, never the raw
@@ -5437,7 +5632,11 @@ impl Executor {
             let position = processes
                 .iter()
                 .position(|(stage_index, _)| *stage_index == last_index)
-                .expect("last member process was spawned above");
+                .ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "last member process was spawned above",
+                    ))
+                })?;
             let mut child = processes.remove(position).1;
             if let Some(member) = child.as_mut() {
                 let stdout_target =
@@ -5473,10 +5672,11 @@ impl Executor {
         use std::os::unix::io::{AsRawFd, IntoRawFd};
         #[cfg(windows)]
         use std::os::windows::io::{AsRawHandle, IntoRawHandle};
-        let stage_reader = pipes[shell_index - 1]
-            .0
-            .take()
-            .expect("shell stage reader already transferred");
+        let stage_reader = pipes[shell_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other(
+                "shell stage reader already transferred",
+            ))
+        })?;
         #[cfg(windows)]
         let stage_handle = stage_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -5489,6 +5689,7 @@ impl Executor {
                     closed: std::cell::Cell::new(false),
                     adopted: false,
                     path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
+                    is_socket: false,
                 }))),
                 write: None,
                 closed: false,
@@ -5545,7 +5746,9 @@ impl Executor {
         if let Some(mut last) = last_child {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -5562,7 +5765,9 @@ impl Executor {
         } else {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -5945,9 +6150,9 @@ impl Executor {
                 && !forwarded
                 && super::external_inner::fg_forward_drain(&sigint_guard)
             {
-                let _ = crate::builtins::kill::send_signal_to_process_group(
+                let _ = crate::signals::send_signal_to_process_group(
                     job_pgrp as i32,
-                    crate::builtins::kill::SIGINT_NUMBER,
+                    crate::signals::SIGINT_NUMBER,
                 );
                 forwarded = true;
             }
@@ -6228,7 +6433,12 @@ impl Executor {
         let _speculative_guard = SpeculativeExpansionGuard::new();
         let mut specs = Vec::with_capacity(commands.len());
         for command in commands {
-            if command.words.is_empty() {
+            if command.words.is_empty()
+                || command
+                    .words
+                    .first()
+                    .is_some_and(|word| word.contains("$(") || word.contains('`'))
+            {
                 return Ok(None);
             }
             // rubash#1564: bracket this member's speculative expansion
@@ -6250,7 +6460,7 @@ impl Executor {
             // Same restricted-member bail-out as the first concurrent path:
             // refused members are reported (and the rest of the pipeline
             // keeps running) by the sequential stage executor.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && self
                     .restricted_command_error(command, &expanded_name)
                     .is_some()
@@ -6507,10 +6717,10 @@ impl Executor {
                 // deadlock the child.
                 match job_pgrp {
                     None => unsafe {
-                        process.pre_exec(crate::builtins::kill::child_pre_exec_reset_grouped);
+                        process.pre_exec(crate::signals::child_pre_exec_reset_grouped);
                     },
                     Some(leader) => unsafe {
-                        process.pre_exec(crate::builtins::kill::child_pre_exec_reset_join_group(
+                        process.pre_exec(crate::signals::child_pre_exec_reset_join_group(
                             leader as i32,
                         ));
                     },
@@ -6555,11 +6765,11 @@ impl Executor {
                     if job_control {
                         match job_pgrp {
                             None => {
-                                crate::builtins::kill::group_spawned_child(child.id());
+                                crate::signals::group_spawned_child(child.id());
                                 job_pgrp = Some(child.id());
                             }
                             Some(leader) => {
-                                crate::builtins::kill::group_spawned_child_into(child.id(), leader);
+                                crate::signals::group_spawned_child_into(child.id(), leader);
                             }
                         }
                     }
@@ -6650,7 +6860,7 @@ impl Executor {
         // inert in every non-wrapper process, and its span is
         // exactly this wait: it drops when the function returns,
         // after every member has been reaped.
-        let _wrapper_relay_guard = crate::builtins::kill::WrapperRelayTargetGuard::publish(
+        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(
             processes
                 .iter()
                 .rev()
@@ -6905,11 +7115,9 @@ impl Executor {
                 let _ = self.write_default_stderr(&output);
             }
         }
-        let write_status = self.write_pipeline_output(
-            commands[commands.len() - 1],
-            &results.last().unwrap().0,
-            false,
-        )?;
+        let last_stdout_text = results.last().map(|(out, _, _)| out.as_str()).unwrap_or("");
+        let write_status =
+            self.write_pipeline_output(commands[commands.len() - 1], last_stdout_text, false)?;
         if let Some((_, stderr, _)) = results.last() {
             if !stderr.is_empty() {
                 if let Some(capture) = &mut self.stderr_capture {
@@ -6943,7 +7151,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn pipeline_exit_status(&self, statuses: &[i32]) -> i32 {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "pipefail") {
+        if self.shell_state.env_vars.shell_option_enabled("pipefail") {
             return statuses
                 .iter()
                 .rev()
@@ -6962,44 +7170,113 @@ impl Executor {
     /// "echo hi there"; issue #68). The stage fast paths below dispatch on
     /// the raw first word, so materialize the split before dispatching.
     fn split_pipeline_stage_command_word(&mut self, command: &CommandNode) -> CommandNode {
-        let Some(first) = command.words.first().cloned() else {
-            return command.clone();
-        };
-        let raw = command
-            .word_metadata
-            .first()
-            .map(|metadata| metadata.raw.clone());
-        let fields = self.expand_command_word(command, 0, &first, raw.as_deref());
-        if fields.len() <= 1 {
+        if command.words.is_empty() {
             return command.clone();
         }
-        let extra = fields.len() - 1;
+        let mut lead_idx = None;
+        let mut fields = Vec::new();
+        for (idx, word) in command.words.iter().enumerate() {
+            if self.shell_state.parameter_bad_substitution.get()
+                || self.parameter_assignment_failure.get()
+                || self.shell_state.arithmetic_fatal_error.get()
+                || self.shell_state.arithmetic_nonfatal_error.get()
+                || self.shell_state.arithmetic_nounset_error.get()
+                || self.no_closing_brace_failure.get()
+            {
+                return command.clone();
+            }
+            let raw = command
+                .word_metadata
+                .get(idx)
+                .map(|metadata| metadata.raw.as_str());
+            let expanded = self.expand_command_word(command, idx, word, raw);
+            if !expanded.is_empty() {
+                lead_idx = Some(idx);
+                fields = expanded;
+                break;
+            }
+        }
+        let Some(lead_idx) = lead_idx else {
+            return command.clone();
+        };
+        if lead_idx == 0 && fields.len() <= 1 {
+            return command.clone();
+        }
         let mut rebuilt = command.clone();
         let mut words = fields.clone();
-        words.extend(command.words[1..].iter().cloned());
+        words.extend(command.words[lead_idx + 1..].iter().cloned());
         rebuilt.words = words;
         let mut metadata = Vec::with_capacity(rebuilt.words.len());
         for (index, field) in fields.iter().enumerate() {
             // The fields are already fully expanded; literal metadata with
             // the field text as its raw keeps downstream per-word expansion
-            // idempotent for plain results.
+            // idempotent for plain results, and seeding the stage word memo
+            // prevents re-expanding any `$` or backtick inside the field.
             metadata.push(crate::parser::WordMetadata::literal(
                 index,
                 field.clone(),
                 field.clone(),
             ));
+            if let Some(map) = self.pipeline_stage_word_memo.borrow_mut().as_mut() {
+                map.insert(
+                    (index, field.clone(), Some(field.clone())),
+                    vec![field.clone()],
+                );
+            }
         }
-        for metadata_entry in command.word_metadata.iter().skip(1) {
+        for (tail_offset, metadata_entry) in
+            command.word_metadata.iter().skip(lead_idx + 1).enumerate()
+        {
             let mut entry = metadata_entry.clone();
-            entry.word_index += extra;
+            entry.word_index = fields.len() + tail_offset;
             metadata.push(entry);
         }
         rebuilt.word_metadata = metadata;
         rebuilt.word_kinds = std::iter::repeat(crate::lexer::TokenKind::Word)
-            .take(extra)
-            .chain(command.word_kinds.iter().skip(1).cloned())
+            .take(fields.len())
+            .chain(command.word_kinds.iter().skip(lead_idx + 1).cloned())
             .collect();
+        if command.word_start_lines.len() == command.words.len() {
+            let head_line = command.word_start_lines[lead_idx];
+            rebuilt.word_start_lines = std::iter::repeat(head_line)
+                .take(fields.len())
+                .chain(command.word_start_lines[lead_idx + 1..].iter().copied())
+                .collect();
+        }
         rebuilt
+    }
+
+    fn expand_stage_inline_word(
+        &mut self,
+        command: &CommandNode,
+        index: usize,
+        word: &str,
+    ) -> String {
+        if !word.contains('$') && !word.contains('`') {
+            return self.expand_word(word);
+        }
+        let raw = command
+            .word_metadata
+            .get(index)
+            .map(|metadata| metadata.raw.as_str());
+        let memo_key = (
+            index,
+            word.to_string(),
+            raw.map(std::string::ToString::to_string),
+        );
+        if let Some(cached) = self
+            .pipeline_stage_word_memo
+            .borrow()
+            .as_ref()
+            .and_then(|map| map.get(&memo_key).cloned())
+        {
+            return cached
+                .iter()
+                .map(|field| crate::executor::markers::decode_word_position_carriers(field))
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        self.expand_word(word)
     }
 
     /// Expand a pipeline stage's argument words and apply pathname
@@ -7131,7 +7408,7 @@ impl Executor {
         // with EPIPE and the stage machinery reports 141 for the member
         // while the shell survives.
         #[cfg(unix)]
-        let _sigpipe_block = crate::builtins::kill::sigpipe_block_guard();
+        let _sigpipe_block = crate::signals::sigpipe_block_guard();
         // rubash#1551: a pipeline element is a forked child (see the
         // RANDOM bracket below) — its hash-table writes stay inside it.
         let _hashed_fork =
@@ -7225,6 +7502,30 @@ impl Executor {
             crate::builtins::ulimit::emulated_cells_snapshot(&self.shell_state.env_vars);
         self.emulated_child_depth
             .set(self.emulated_child_depth.get() + 1);
+        // rubash#4445: the same fork argument for the trap table.
+        // GNU's element child starts from reset signal handlers
+        // (execute_cmd.c:1670 -> trap.c:1480 reset_signal_handlers);
+        // a stage clone derives that state through
+        // reset_for_subshell_child, but an in-place stage shares the
+        // parent's live table, so an inherited caught trap is
+        // indistinguishable from one the element installs itself.
+        // Snapshot the trap family and mark the inherited caught
+        // signal traps reset for the stage's duration (restored
+        // with the other brackets below): get_trap_action then
+        // reads an inherited disposition as unset — the element's
+        // SIGPIPE death — while a trap the element installs itself
+        // un-resets and is unambiguously local.
+        let saved_trap_family: Vec<(String, Option<String>)> = self
+            .shell_state
+            .env_vars
+            .keys()
+            .filter(|key| {
+                key.starts_with(crate::builtins::trap::TRAP_PREFIX)
+                    || key.as_str() == crate::builtins::trap::TRAP_LIST
+            })
+            .map(|key| (key.clone(), self.shell_state.env_vars.get(key).cloned()))
+            .collect();
+        crate::builtins::trap::mark_inherited_signal_traps_reset(&mut self.shell_state.env_vars);
         // rubash#1349: GNU forks every pipeline element, and
         // execute_cmd.c's execute_subshell_builtin_or_function calls
         // without_job_control() (jobs.c: delete_all_jobs) in the child —
@@ -7279,6 +7580,8 @@ impl Executor {
         let stage_bad_sub_reported_before = self.shell_state.bad_substitution_reported.get();
         self.shell_state.parameter_bad_substitution.set(false);
         self.shell_state.bad_substitution_discard_only.set(false);
+        self.pipeline_stage_bad_substitution_discarded.set(false);
+        let saved_stage_word_memo = self.pipeline_stage_word_memo.replace(Some(HashMap::new()));
         // rubash#3605: GNU's element child ORs the async-stdin flag
         // with its own pipe-fed fd 0 (execute_cmd.c:4570,
         // `stdin_redir |= (pipe_in != NO_PIPE)`, in the forked element
@@ -7457,6 +7760,7 @@ impl Executor {
                     // routing walk skips exactly this same set.
                     if redirect_carrier
                         && !self.pipeline_stage_fds_pre_wired.get()
+                        && !self.pipeline_stage_bad_substitution_discarded.get()
                         && !command_is_compound_pipeline_stage(command)
                     {
                         inner = match inner {
@@ -7495,6 +7799,7 @@ impl Executor {
                 stdin_is_pipe,
             )
         };
+        self.pipeline_stage_word_memo.replace(saved_stage_word_memo);
         // Restore the parent's job table (rubash#1349 swap above).
         if let Some(saved) = saved_job_table {
             self.shell_state.job_table = saved;
@@ -7564,6 +7869,36 @@ impl Executor {
             &mut self.shell_state.env_vars,
             &saved_ulimit_cells,
         );
+        // rubash#4445: the stage's trap bookkeeping dies with it —
+        // drop any trap-family keys the element created (including
+        // the reset markers added at entry) and put the entry state
+        // back, so neither a locally installed trap nor the reset
+        // marking leaks into the parent.
+        let element_trap_keys: Vec<String> = self
+            .shell_state
+            .env_vars
+            .keys()
+            .filter(|key| {
+                key.starts_with(crate::builtins::trap::TRAP_PREFIX)
+                    || key.as_str() == crate::builtins::trap::TRAP_LIST
+            })
+            .cloned()
+            .collect();
+        for key in element_trap_keys {
+            if !saved_trap_family.iter().any(|(saved, _)| saved == &key) {
+                self.shell_state.env_vars.remove(&key);
+            }
+        }
+        for (key, value) in saved_trap_family {
+            match value {
+                Some(value) => {
+                    self.shell_state.env_vars.insert(key, value);
+                }
+                None => {
+                    self.shell_state.env_vars.remove(&key);
+                }
+            }
+        }
         // rubash#2126: the stage's dispatches stay inside the element.
         self.shell_state.last_dispatch_was_eval_or_source = saved_dispatch_tracker;
         self.shell_state.this_builtin_class = saved_builtin_classes.0;
@@ -7618,6 +7953,7 @@ impl Executor {
                 // error; clear the expansion-error latch so it does not
                 // leak into the enclosing command's exit-status handling.
                 self.shell_state.arithmetic_expansion_error.set(false);
+                self.pipeline_stage_bad_substitution_discarded.set(true);
                 Ok(Some((output, stderr, 127)))
             }
             // rubash#1540/#1542: a failed `${var:=word}` bind raised
@@ -7632,6 +7968,7 @@ impl Executor {
             // (the parse_and_execute catch, builtins/evalstring.c:
             // 423-426). The element produces no output.
             Ok(Some((_, stderr, _))) if stage_param_assign_failed => {
+                self.pipeline_stage_bad_substitution_discarded.set(true);
                 let code =
                     self.param_assign_discard_status(2, stage_param_assign_prev.unwrap_or(0));
                 Ok(Some((String::new(), stderr, code)))
@@ -7640,11 +7977,15 @@ impl Executor {
             // element's words — the pre-set status is EXECUTION_FAILURE
             // (subst.c:4295-4296 set_exit_status before the DISCARD),
             // and the failed expansion's empty product must not run.
-            Ok(Some((_, stderr, _))) if stage_arith_failed => Ok(Some((String::new(), stderr, 1))),
+            Ok(Some((_, stderr, _))) if stage_arith_failed => {
+                self.pipeline_stage_bad_substitution_discarded.set(true);
+                Ok(Some((String::new(), stderr, 1)))
+            }
             // rubash#1540: a failglob failure in the element's words —
             // subst.c failglob_error -> expand_word_error (DISCARD)
             // with the pre-set status 1, no output.
             Ok(Some((_, stderr, _))) if stage_failglob_failed => {
+                self.pipeline_stage_bad_substitution_discarded.set(true);
                 Ok(Some((String::new(), stderr, 1)))
             }
             // rubash#3499: a bad substitution in the element's words —
@@ -7962,6 +8303,7 @@ impl Executor {
             } else {
                 status
             };
+            self.pipeline_stage_bad_substitution_discarded.set(true);
             return Ok(Some((String::new(), String::new(), code)));
         }
 
@@ -7992,6 +8334,7 @@ impl Executor {
             } else {
                 status
             };
+            self.pipeline_stage_bad_substitution_discarded.set(true);
             return Ok(Some((String::new(), String::new(), code)));
         }
 
@@ -8020,83 +8363,122 @@ impl Executor {
                 .map(Some);
         };
 
+        // GNU execute_simple_command (execute_cmd.c:4617): expand_words
+        // runs BEFORE do_redirections (execute_cmd.c:5518/5606). Every
+        // word of the pipeline element is expanded once into the
+        // stage-scoped memo (`pipeline_stage_word_memo`) here:
+        // - word-expansion side effects (`$((x=5))`, `${x:=5}`, comsubs)
+        //   take effect before redirect targets (`2>$x`) are expanded
+        //   (rubash#4313);
+        // - word-expansion failures (`$((8#8))`, `set -u` nounset,
+        //   bad substitution, readonly/bad-subscript assignment,
+        //   failglob) discard the element BEFORE the redirect preflight
+        //   opens or creates any target file (rubash#4305, rubash#4312);
+        // - downstream stage routes consume the memoized expansion so
+        //   command substitutions never run twice (rubash#4311).
+        let mut stage_expands_to_no_fields = !command.words.is_empty();
+        for (index, word) in command.words.iter().enumerate() {
+            if self.shell_state.parameter_bad_substitution.get()
+                || self.parameter_assignment_failure.get()
+                || (self.shell_state.arithmetic_fatal_error.get() && !inner_saved_arith.2)
+                || (self.shell_state.arithmetic_nonfatal_error.get() && !inner_saved_arith.1)
+                || (self.shell_state.arithmetic_nounset_error.get() && !inner_saved_arith.3)
+                || (self.no_closing_brace_failure.get() && !inner_saved_no_closing_brace)
+            {
+                stage_expands_to_no_fields = false;
+                break;
+            }
+            let raw = command
+                .word_metadata
+                .get(index)
+                .map(|metadata| metadata.raw.as_str());
+            if !self
+                .expand_command_word(command, index, word, raw)
+                .is_empty()
+            {
+                stage_expands_to_no_fields = false;
+            }
+        }
+
+        if self.parameter_assignment_failure.get() {
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            let prev = self.parameter_assignment_failure_prev_status.get();
+            return Ok(Some((
+                String::new(),
+                String::new(),
+                self.param_assign_discard_status(2, prev.unwrap_or(self.exit_code)),
+            )));
+        }
+        if let Some((name, message)) = self.parameter_assignment_error(command) {
+            let class = if matches!(message, "readonly variable" | "bad array subscript" | "") {
+                2
+            } else {
+                1
+            };
+            if !message.is_empty() {
+                let line = format!("{}{}: {}\n", self.error_prefix(), name, message);
+                self.write_diagnostic_fd2(line.as_bytes());
+            }
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            return Ok(Some((
+                String::new(),
+                String::new(),
+                self.param_assign_discard_status(class, self.exit_code),
+            )));
+        }
+        if self.shell_state.arithmetic_nounset_error.get() && !inner_saved_arith.3 {
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            return Ok(Some((String::new(), String::new(), 127)));
+        }
+        if (self.shell_state.arithmetic_fatal_error.get() && !inner_saved_arith.2)
+            || (self.shell_state.arithmetic_nonfatal_error.get() && !inner_saved_arith.1)
+            || (self.no_closing_brace_failure.get() && !inner_saved_no_closing_brace)
+        {
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            return Ok(Some((String::new(), String::new(), 1)));
+        }
+        if self.shell_state.parameter_bad_substitution.get() && !inner_saved_bad_substitution {
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            return Ok(Some((String::new(), String::new(), 1)));
+        }
+        if self.evalerror_failglob_pending.get() {
+            self.pipeline_stage_bad_substitution_discarded.set(true);
+            return Ok(Some((String::new(), String::new(), 1)));
+        }
+        for word in &command.words {
+            if !crate::executor::parameter_errors::word_has_unquoted_glob_meta(word)
+                || word.contains('$')
+                || word.contains('`')
+            {
+                continue;
+            }
+            if let glob::PathnameExpansion::Fail(pattern) = glob::pathname_expand_word(
+                word,
+                &self.shell_state.env_vars,
+                &self.shell_state.cwd,
+                &self.open_fds(),
+            ) {
+                if !self.evalerror_failglob_pending.replace(true) {
+                    self.report_failglob(&pattern);
+                }
+                self.pipeline_stage_bad_substitution_discarded.set(true);
+                return Ok(Some((String::new(), String::new(), 1)));
+            }
+        }
+
         // Bash applies a pipeline element's redirections before running the
         // command (redir.c do_redirection_internal runs for every command, and
         // the dup arms report failures through the already-redirected fd2).
-        // This fast path historically skipped that machinery, so
-        // "echo foo 2>&1 >&$v | cat" ran echo and sent foo down the pipe
-        // instead of failing with a $v: Bad file descriptor diagnostic routed
-        // into the pipe. Run the same ordered redirect preflight the top-level
-        // builtin path uses; with the stdout capture active, a 2>&1-routed
-        // diagnostic lands in this stage's stdout (the pipe) like GNU's.
-        // #804 F2: the gate runs BEFORE the restricted scan — GNU's
-        // do_redirections (execute_builtin_or_function execute_cmd.c:5606)
-        // precedes the builtin, and per-entry it reports ambiguity before
-        // the RESTRICTED_REDIRECT refusal (redir.c:914 precedes :919), with
-        // the diagnostic routed through the dup already applied (`2>&1 >& f`
-        // reports into the pipe). The scan below therefore only speaks for
-        // the command-NAME forms the gate cannot see.
         let saved_capture = crate::executor::shell_options::begin_stdout_capture();
-        // GNU applies the element's redirections before the command runs
-        // (redir.c do_redirections in the forked element), so an invalid or
-        // unopenable INPUT redirect aborts the element with its diagnostic —
-        // the same ordered validation the top-level dispatch runs
-        // (execute_materialized_command). The inline stage arms below skip
-        // that dispatch, so `true | read x <$(echo a b) | cat` used to reach
-        // the external spawner with no diagnostic and a 127 status where GNU
-        // reports `$(echo a b): ambiguous redirect` and the stage dies with
-        // status 1 (rubash#525).
-        // rubash#846: both preflights can return Err (notably an
-        // unopenable `>file` open failure). The thread-local stdout
-        // capture above is active, so restore it before propagating —
-        // otherwise every later stdout write in the script is swallowed
-        // into the orphaned buffer while stderr keeps working.
-        // rubash#2121: a pipeline stage's stdio wiring is the
-        // deferred binding model even for disk commands, so the gate
-        // settles superseded net output entries for this funnel.
         let settle_superseded_net_outputs =
             self.superseded_net_output_settlement_applies(command, true);
-        // rubash#2613: the reject gate below validates dup sources
-        // against the shell's descriptor table plus its own overlay
-        // of the list's numbered entries — the `{var}` entries'
-        // allocated descriptors are in neither, so a stage list that
-        // references an earlier `{var}` allocation by number
-        // (`{v}>&9 1>&10`) was rejected with a bad-fd diagnostic even
-        // though the stage executor's own applier run binds the slot
-        // before delivery. GNU has no such two-space split: the
-        // element's single do_redirections walk (redir.c:237,
-        // reached from execute_cmd.c:2620 execute_pipeline) binds
-        // the varassign (redir.c:1470 redir_varassign) and validates
-        // the later dup against the result, and the plain-command
-        // funnel likewise runs its applier ahead of this same gate.
-        // Bracket the gate with the applier so the stage gate judges
-        // the bound descriptor space, then undo — the stage executor
-        // applies the list again for real when it runs. Only the
-        // gate sits inside the bracket: the word-expansion faces
-        // below must still expand `$v` against the OUTER binding (GNU
-        // expands a command's words before its do_redirections run),
-        // and every exit from the bracket restores the parent space.
         let stage_has_varfd = super::redirection::command_has_dynamic_fd_var_redirects(command);
-        // rubash#2629: the bracket below (applier + reject gate) is a
-        // verdict-only pass on the PARENT executor — the element's
-        // own applier run on its stage executor is the list's real
-        // evaluation (GNU evaluates a pipeline element's redirects
-        // in the forked child, execute_cmd.c:2620). The deferred
-        // writes this pass's expansions queue must therefore not
-        // survive it (the #2558 pre-scan discipline): mark the
-        // queue here and roll it back at every bracket exit.
         let writes_mark = Self::scan_pending_writes_mark();
         if stage_has_varfd {
             let fd_var_walk_undoable = self.fd_var_walk_undoable(command);
             match self.apply_dynamic_fd_var_redirects(command, true, fd_var_walk_undoable) {
                 Ok(false) => {}
                 Ok(true) => {
-                    // The applier failed the list and already placed
-                    // its diagnostic; the stage dies at
-                    // do_redirections with the captured pipe bytes
-                    // final, exactly like the preflight arms below
-                    // (and like a plain command, whose funnel returns
-                    // on the same verdict before dispatch).
                     self.undo_child_fd_var_redirects();
                     Self::scan_pending_writes_rollback(writes_mark);
                     self.pipeline_stage_fds_pre_wired.set(true);
@@ -8132,13 +8514,6 @@ impl Executor {
         }
         Self::scan_pending_writes_rollback(writes_mark);
         if stage_redirect_rejected.is_some() {
-            // The rejected stage already placed its diagnostic on the
-            // element's fd 1 (the pipe) via the capture above — GNU's
-            // forked child dies right after its own do_redirections failed
-            // (execute_cmd.c:5522). Mark the stage pre-wired so the
-            // driver's stream routing does not re-apply the same redirect
-            // list and print the diagnostic a second time (issue #514):
-            // the element is dead, its pipe bytes are final.
             self.pipeline_stage_fds_pre_wired.set(true);
             let captured = crate::executor::shell_options::take_stdout_capture();
             crate::executor::shell_options::restore_stdout_capture(saved_capture);
@@ -8156,20 +8531,8 @@ impl Executor {
                     return Err(error);
                 }
             };
-        // rubash#3875: park the gate's opens for the walks that run
-        // after the gate on this executor (the driver's routing
-        // walk, a builtin stage's clone gate); the map itself
-        // threads into the external stage spawn below — the stage's
-        // one open per entry (GNU redir.c do_redirections), never a
-        // probe-then-bind second open (rubash#3828).
         self.park_preopened_redirects(command, &stage_preopened);
         if stage_output_redirect_failed {
-            // rubash#1844: the stage died at its own do_redirections,
-            // before running — its pipe bytes are final, so mark it
-            // pre-wired like the rejection arm above (issue #514): the
-            // driver's stream routing must not re-apply the same
-            // redirect list, which would open the targets a second
-            // time and print the failure diagnostic twice.
             self.pipeline_stage_fds_pre_wired.set(true);
             let captured = crate::executor::shell_options::take_stdout_capture();
             crate::executor::shell_options::restore_stdout_capture(saved_capture);
@@ -8186,134 +8549,8 @@ impl Executor {
             return Ok(Some((String::new(), restricted, 1)));
         }
 
-        // GNU execute_simple_command (execute_cmd.c): a pipeline element
-        // whose words all expand to zero fields is a null command - its
-        // redirections (applied by the preflight above) still take effect
-        // and the status is 0 (redir.tests: `exit 3 | $EXIT >
-        // $TMPDIR/null-redir-e` reports `0 -- 3 0`, not 127). A quoted
-        // empty word ("") survives as one empty field and keeps the
-        // command-not-found path below.
-        // rubash#3499: GNU subst.c:4288-4296 abandons the word list at
-        // the FIRST expansion failure — later words are never expanded
-        // (their command substitutions never run). The scan expands
-        // every word to test the no-fields shape, so stop it at the
-        // first bad substitution instead of expanding the rest (the
-        // loop mirrors the #3019 guard in expand_command_words).
-        let mut stage_expands_to_no_fields = !command.words.is_empty();
-        for (index, word) in command.words.iter().enumerate() {
-            if self.shell_state.parameter_bad_substitution.get() {
-                stage_expands_to_no_fields = false;
-                break;
-            }
-            let raw = command
-                .word_metadata
-                .get(index)
-                .map(|metadata| metadata.raw.as_str());
-            if !self
-                .expand_command_word(command, index, word, raw)
-                .is_empty()
-            {
-                stage_expands_to_no_fields = false;
-                break;
-            }
-        }
         if stage_expands_to_no_fields {
             return Ok(Some((String::new(), String::new(), 0)));
-        }
-
-        // rubash#1540: the scan above expanded every word on this
-        // executor with the full mutable walker. If that expansion
-        // raised a DISCARD-class failure — a failed `${var:=word}`
-        // bind, an arithmetic error, a failglob, an unterminated
-        // `${` — GNU's element dies at expand_words, BEFORE dispatch
-        // (execute_cmd.c:4617 execute_simple_command): no route below
-        // (inline arm, external spawn, builtin/function clone) may
-        // run the command with the failure's empty product. The
-        // diagnostic already printed during the scan's expansion,
-        // exactly once (the print sites are latch-guarded), so
-        // convert the latch to the element's (empty, status) result
-        // here. Class order mirrors expand_word_internal: word
-        // expansion failures before pathname expansion (failglob).
-        if self.parameter_assignment_failure.get() {
-            let prev = self.parameter_assignment_failure_prev_status.get();
-            return Ok(Some((
-                String::new(),
-                String::new(),
-                self.param_assign_discard_status(2, prev.unwrap_or(self.exit_code)),
-            )));
-        }
-        // The scan's walker defers ${var:=word} binds (its products are
-        // advisory), so a failed bind may leave no latch even though the
-        // element's real expansion would raise it. The textual predictor
-        // the command validators use (parameter_assignment_error) is the
-        // authority for the readonly/special classes: report it here,
-        // exactly once, and kill the element the same way.
-        if let Some((name, message)) = self.parameter_assignment_error(command) {
-            let class = if matches!(message, "readonly variable" | "bad array subscript" | "") {
-                2
-            } else {
-                1
-            };
-            // rubash#2369: an empty message is the silent att_noassign
-            // class (subst.c:8153) — the element is killed with the
-            // class-2 DISCARD status but no diagnostic is written.
-            if !message.is_empty() {
-                let line = format!("{}{}: {}\n", self.error_prefix(), name, message);
-                self.write_diagnostic_fd2(line.as_bytes());
-            }
-            return Ok(Some((
-                String::new(),
-                String::new(),
-                self.param_assign_discard_status(class, self.exit_code),
-            )));
-        }
-        if (self.shell_state.arithmetic_fatal_error.get() && !inner_saved_arith.2)
-            || (self.shell_state.arithmetic_nonfatal_error.get() && !inner_saved_arith.1)
-            || (self.no_closing_brace_failure.get() && !inner_saved_no_closing_brace)
-        {
-            return Ok(Some((String::new(), String::new(), 1)));
-        }
-        // rubash#3499: a bad substitution raised while expanding this
-        // element's words (subst.c:10277-10288 expand_word_error ->
-        // DISCARD, status 1, no output). Delta-checked like the
-        // no-closing-brace arm: the wrapper clears the verdict at
-        // entry, so in practice the saved value is false and any raise
-        // during this element's expansion adjudicates here. The verdict
-        // is deliberately NOT consumed here — the wrapper owns the
-        // harvest and the print-budget settle, so leave both for it.
-        if self.shell_state.parameter_bad_substitution.get() && !inner_saved_bad_substitution {
-            return Ok(Some((String::new(), String::new(), 1)));
-        }
-        if self.evalerror_failglob_pending.get() {
-            return Ok(Some((String::new(), String::new(), 1)));
-        }
-        // Same deferred-walker caveat for pathname expansion: the
-        // scan does not glob, so a failglob verdict leaves no latch.
-        // For a LITERAL glob word (no expansion introducers — its
-        // expanded form is itself) the production verdict applies
-        // directly: pathname_expand_word returns Fail only when
-        // failglob is set and the pattern matched nothing (subst.c
-        // failglob_error -> expand_word_error, DISCARD, pre-set
-        // status 1). Value-dependent patterns (from $-expansions)
-        // stay with the stage routes, as before.
-        for word in &command.words {
-            if !crate::executor::parameter_errors::word_has_unquoted_glob_meta(word)
-                || word.contains('$')
-                || word.contains('`')
-            {
-                continue;
-            }
-            if let glob::PathnameExpansion::Fail(pattern) = glob::pathname_expand_word(
-                word,
-                &self.shell_state.env_vars,
-                &self.shell_state.cwd,
-                &self.open_fds(),
-            ) {
-                if !self.evalerror_failglob_pending.replace(true) {
-                    self.report_failglob(&pattern);
-                }
-                return Ok(Some((String::new(), String::new(), 1)));
-            }
         }
 
         // GNU execute_cmd.c:4649 (execute_simple_command): every pipeline
@@ -8604,6 +8841,7 @@ impl Executor {
             )
         ) {
             if let Some(status) = self.pipeline_prefix_arith_status(command) {
+                self.pipeline_stage_bad_substitution_discarded.set(true);
                 return Ok(Some((String::new(), String::new(), status)));
             }
         }
@@ -8702,7 +8940,8 @@ impl Executor {
                 }
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
                     .collect::<Vec<_>>();
                 // rubash#2753: CASE_HELPOPT (builtins/common.h:38-41)
                 // for the inline stage — this arm calls the trap
@@ -8767,7 +9006,8 @@ impl Executor {
             Some(PipelineSlot::Head) => {
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
                     .collect::<Vec<_>>();
                 // GNU head with file operands ignores stdin and reads the
                 // files (`printf x | head -1 f*` prints the file header, not
@@ -8869,7 +9109,12 @@ impl Executor {
                         file_operands.push(word.clone());
                         continue;
                     }
-                    let value = self.expand_word(word);
+                    let word_index = command
+                        .words
+                        .iter()
+                        .position(|candidate| std::ptr::eq(candidate, word))
+                        .unwrap_or(0);
+                    let value = self.expand_stage_inline_word(command, word_index, word);
                     // \x1d marks a fully quoted word and \x1b a quoted
                     // tilde; both stay literal.
                     if value.starts_with(STORAGE_WORD_PREFIX)
@@ -8879,11 +9124,6 @@ impl Executor {
                         continue;
                     }
                     // Quoted words (e.g. "*.txt") must not be glob-expanded.
-                    let word_index = command
-                        .words
-                        .iter()
-                        .position(|candidate| std::ptr::eq(candidate, word))
-                        .unwrap_or(0);
                     let metadata = command.word_metadata.get(word_index);
                     let raw = metadata.map(|metadata| metadata.raw.as_str());
                     if crate::executor::command_prepare::raw_word_suppresses_pathname_expansion(
@@ -9063,7 +9303,8 @@ impl Executor {
                 }
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
                     .collect::<Vec<_>>();
                 // GNU has no sed builtin: a bare `sed` resolves through
                 // PATH (findcmd.c), so when a sed IS resolvable the
@@ -9110,7 +9351,8 @@ impl Executor {
                 // matching lines instead of a count.
                 let args: Vec<String> = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
                     .collect();
                 let Some(spec) = inline_grep_args(&args) else {
                     return self.execute_external_pipeline_stage(
@@ -9169,7 +9411,8 @@ impl Executor {
             Some(PipelineSlot::Wc) => {
                 let args: Vec<String> = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| self.expand_stage_inline_word(command, offset + 1, word))
                     .collect();
                 // niubash#383: the stage input is transport text, so carrier
                 // bytes such as 0x1B/0x0C travel as U+E000+U+E0xx marker
@@ -9250,7 +9493,14 @@ impl Executor {
             Some(PipelineSlot::Tr) => {
                 let args = command.words[1..]
                     .iter()
-                    .map(|word| unguard_pipeline_operand(&self.expand_word(word)))
+                    .enumerate()
+                    .map(|(offset, word)| {
+                        unguard_pipeline_operand(&self.expand_stage_inline_word(
+                            command,
+                            offset + 1,
+                            word,
+                        ))
+                    })
                     .collect::<Vec<_>>();
                 // Options (-d/-s/-c/-t/--) are NOT sets: `tr -d b` would be read as
                 // SET1="-d" by the translate fast path — input without '-'
@@ -9385,7 +9635,7 @@ impl Executor {
         command: &CommandNode,
         name: &str,
     ) -> Option<String> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         let slash = |value: &str| value.contains('/') || value.contains('\\');
@@ -9525,7 +9775,7 @@ impl Executor {
         // element never reaches the parent). Gate on the monitor option so
         // `set -m; shopt -s lastpipe` stays inert (rubash#1476).
         crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "lastpipe")
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && !self.shell_state.env_vars.shell_option_enabled("monitor")
     }
 
     /// rubash#1873: whether pipeline element 0's stdin is the shell's

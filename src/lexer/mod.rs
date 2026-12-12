@@ -61,7 +61,10 @@ pub(crate) use skip::skip_arith_substitution_corrected;
 pub(crate) use skip::skip_backtick_corrected;
 pub(crate) use skip::skip_extglob_group_chars;
 pub(crate) use skip::skip_parenthesized_unit_corrected;
-pub use skip::{unclosed_comsub_eof_shape, unclosed_funsub_body_start, UnclosedComsubShape};
+pub use skip::{
+    skip_braced_unit_scan, unclosed_comsub_eof_shape, unclosed_funsub_body_start,
+    UnclosedComsubShape,
+};
 
 use crate::executor::markers::DATA_DOLLAR;
 pub(crate) use ansi::decode_ansi_c_quoted;

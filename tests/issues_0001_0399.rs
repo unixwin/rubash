@@ -40,6 +40,8 @@ mod issue153_single_quote_contexts_regressions;
 mod issue154_comsub_fatal_expansion_status;
 #[path = "issues_0001_0399/issue158_pipeline_drain_deadlock.rs"]
 mod issue158_pipeline_drain_deadlock;
+#[path = "issues_0001_0399/issue160_unclosed_quote_command_string.rs"]
+mod issue160_unclosed_quote_command_string;
 #[path = "issues_0001_0399/issue162_tmpdir_child_boundary.rs"]
 mod issue162_tmpdir_child_boundary;
 #[path = "issues_0001_0399/issue165_cat_pipe_reader_options.rs"]
@@ -84,6 +86,8 @@ mod issue282_stty_console_regressions;
 mod issue294_background_serialization_regressions;
 #[path = "issues_0001_0399/issue294_separator_family_regressions.rs"]
 mod issue294_separator_family_regressions;
+#[path = "issues_0001_0399/issue297_300_interactive_init_regressions.rs"]
+mod issue297_300_interactive_init_regressions;
 #[path = "issues_0001_0399/issue298_299_array_fieldsplit_regressions.rs"]
 mod issue298_299_array_fieldsplit_regressions;
 #[path = "issues_0001_0399/issue301_303_storage_literal_regressions.rs"]
@@ -132,12 +136,16 @@ mod issue324_mapfile_redirect_regressions;
 mod issue325_bare_readwrite_procsub_regressions;
 #[path = "issues_0001_0399/issue326_printf_time_strftime_regressions.rs"]
 mod issue326_printf_time_strftime_regressions;
+#[path = "issues_0001_0399/issue327_empty_brace_body_regressions.rs"]
+mod issue327_empty_brace_body_regressions;
 #[path = "issues_0001_0399/issue328_tmpdir_startup_pollution_regressions.rs"]
 mod issue328_tmpdir_startup_pollution_regressions;
 #[path = "issues_0001_0399/issue330_pipeline_function_dollar_at_regressions.rs"]
 mod issue330_pipeline_function_dollar_at_regressions;
 #[path = "issues_0001_0399/issue331_posix_path_forms.rs"]
 mod issue331_posix_path_forms;
+#[path = "issues_0001_0399/issue332_extglob_gate_paren_regressions.rs"]
+mod issue332_extglob_gate_paren_regressions;
 #[path = "issues_0001_0399/issue334_errors8_command_posix_abort_regressions.rs"]
 mod issue334_errors8_command_posix_abort_regressions;
 #[path = "issues_0001_0399/issue335_nested_comsub_capture_stack.rs"]
@@ -160,14 +168,20 @@ mod issue349_350_extglob_regressions;
 mod issue351_356_platform_singles_regressions;
 #[path = "issues_0001_0399/issue352_coproc_reap_regressions.rs"]
 mod issue352_coproc_reap_regressions;
+#[path = "issues_0001_0399/issue353_ansi_u_readtime_locale_regressions.rs"]
+mod issue353_ansi_u_readtime_locale_regressions;
 #[path = "issues_0001_0399/issue354_carrier_comsub_regressions.rs"]
 mod issue354_carrier_comsub_regressions;
 #[path = "issues_0001_0399/issue355_procsub_dev_fd_form_regressions.rs"]
 mod issue355_procsub_dev_fd_form_regressions;
 #[path = "issues_0001_0399/issue357_signal_mailbox_split.rs"]
 mod issue357_signal_mailbox_split;
+#[path = "issues_0001_0399/issue358_set_bundled_flags_regressions.rs"]
+mod issue358_set_bundled_flags_regressions;
 #[path = "issues_0001_0399/issue359_colon_redirect_regressions.rs"]
 mod issue359_colon_redirect_regressions;
+#[path = "issues_0001_0399/issue360_parser_overlax_regressions.rs"]
+mod issue360_parser_overlax_regressions;
 #[path = "issues_0001_0399/issue361_extglob_off_bang_paren_regressions.rs"]
 mod issue361_extglob_off_bang_paren_regressions;
 #[path = "issues_0001_0399/issue362_comsub_redirect_capture_regressions.rs"]
@@ -190,8 +204,12 @@ mod issue371_assoc_assignment_transform;
 mod issue372_case_pattern_keyword_admission;
 #[path = "issues_0001_0399/issue376_adjacent_arith_comsub_regressions.rs"]
 mod issue376_adjacent_arith_comsub_regressions;
+#[path = "issues_0001_0399/issue377_unquoted_at_list_fanout_glob_regressions.rs"]
+mod issue377_unquoted_at_list_fanout_glob_regressions;
 #[path = "issues_0001_0399/issue379_ansic_blank_between_comsubs_regressions.rs"]
 mod issue379_ansic_blank_between_comsubs_regressions;
+#[path = "issues_0001_0399/issue381_empty_case_stray_delimiter_regressions.rs"]
+mod issue381_empty_case_stray_delimiter_regressions;
 #[path = "issues_0001_0399/issue382_hardkilled_lingerer_sigpipe_status.rs"]
 mod issue382_hardkilled_lingerer_sigpipe_status;
 #[path = "issues_0001_0399/issue383_inline_wc_transport_bytes.rs"]
@@ -210,6 +228,10 @@ mod issue387_coproc_stdout_leak_regressions;
 mod issue388_function_head_comment_regressions;
 #[path = "issues_0001_0399/issue389_compound_extglob_on_regressions.rs"]
 mod issue389_compound_extglob_on_regressions;
+#[path = "issues_0001_0399/issue390_parse_error_wording_regressions.rs"]
+mod issue390_parse_error_wording_regressions;
+#[path = "issues_0001_0399/issue391_compound_bracket_elements_regressions.rs"]
+mod issue391_compound_bracket_elements_regressions;
 #[path = "issues_0001_0399/issue392_cd_redirect_pwd_vars_regressions.rs"]
 mod issue392_cd_redirect_pwd_vars_regressions;
 #[path = "issues_0001_0399/issue392_command_appears_after_miss.rs"]

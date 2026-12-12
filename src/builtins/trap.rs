@@ -7,6 +7,7 @@ use super::diagnostic::diagnostic_prefix;
 use crate::platform::Platform;
 use crate::shell::var_table::VarTable;
 use std::collections::{BTreeSet, HashMap};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 pub(crate) const TRAP_LIST: &str = "__RUBASH_TRAPS";
@@ -209,7 +210,7 @@ where
             }
             remove_trap(env_vars, &signal);
             #[cfg(unix)]
-            crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+            crate::signals::reconcile_kernel_trap_dispositions(env_vars);
             return Ok(0);
         }
         print_usage(stderr)?;
@@ -232,7 +233,7 @@ where
             // through the reconcile below).
             if action == "-" && signal == "SIGINT" && is_hard_ignored(env_vars, "SIGINT") {
                 #[cfg(unix)]
-                crate::builtins::kill::revert_entry_ignored_sigint(
+                crate::signals::revert_entry_ignored_sigint(
                     env_vars.get("__RUBASH_INTERACTIVE").map(String::as_str) == Some("1"),
                 );
             }
@@ -242,7 +243,7 @@ where
             remove_trap(env_vars, "EXIT");
         }
         #[cfg(unix)]
-        crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+        crate::signals::reconcile_kernel_trap_dispositions(env_vars);
         return Ok(i32::from(signals.invalid));
     }
 
@@ -255,7 +256,7 @@ where
     // state in lockstep with the trap table (rubash#226): the very next
     // blocking command must see the new disposition.
     #[cfg(unix)]
-    crate::builtins::kill::reconcile_kernel_trap_dispositions(env_vars);
+    crate::signals::reconcile_kernel_trap_dispositions(env_vars);
     Ok(i32::from(signals.invalid))
 }
 
@@ -293,29 +294,47 @@ pub(crate) fn install_fork_inherited_ignore(env_vars: &mut VarTable, signal: &st
     store_trap_list(env_vars, signals);
 }
 
-pub(crate) fn get_trap_action(env_vars: &HashMap<String, String>, signal: &str) -> Option<String> {
+pub(crate) fn get_trap_action<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> Option<String> {
     if reset_trap_signals(env_vars).contains(signal) {
         return None;
     }
     env_vars.get(&trap_key(signal)).cloned()
 }
 
-/// Allocation-light `get_trap_action` for per-call hot paths (function
-/// entry consults DEBUG and ERR on every call, rubash#1121): the reset
-/// membership test is a split-scan of the same `:`-joined TRAP_RESET
-/// value `reset_trap_signals` collects into a BTreeSet — identical
-/// semantics (a reset signal reads as unset), without building the set.
-pub(crate) fn get_trap_action_fast(
-    env_vars: &HashMap<String, String>,
+/// Borrowing, allocation-free form of the old `get_trap_action_fast`
+/// for the
+/// function-entry save triple (rubash#4324 C4): identical semantics —
+/// the reset-list membership test is the same split-scan, and EMPTY
+/// actions stay `Some("")` exactly like the cloning form. (Unlike
+/// `active_trap_action_ref`, whose empty-means-unset filter serves the
+/// per-firing dispatch and must NOT be applied to frame saves: a
+/// `trap '' DEBUG` frame save is observable state.) The key lookup
+/// goes through a stack buffer, the pattern `active_trap_action_ref`
+/// already uses, so an untrapped signal — the hot case — allocates
+/// nothing; callers clone only when an action exists.
+pub(crate) fn get_trap_action_fast_ref<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
     signal: &str,
-) -> Option<String> {
+) -> Option<&'a str> {
     if env_vars
         .get(TRAP_RESET)
         .is_some_and(|value| value.split(':').any(|reset| reset == signal))
     {
         return None;
     }
-    env_vars.get(&trap_key(signal)).cloned()
+    let mut key_buffer = [0u8; 32];
+    let prefix = TRAP_PREFIX.as_bytes();
+    if prefix.len() + signal.len() <= key_buffer.len() {
+        key_buffer[..prefix.len()].copy_from_slice(prefix);
+        key_buffer[prefix.len()..prefix.len() + signal.len()].copy_from_slice(signal.as_bytes());
+        if let Ok(key) = std::str::from_utf8(&key_buffer[..prefix.len() + signal.len()]) {
+            return env_vars.get(key).map(String::as_str);
+        }
+    }
+    env_vars.get(&trap_key(signal)).map(String::as_str)
 }
 
 /// Borrowing, allocation-free `get_trap_action` for the per-firing trap
@@ -327,8 +346,8 @@ pub(crate) fn get_trap_action_fast(
 /// per bats gather, 70000+ in the probe loop). Semantics identical to
 /// `get_trap_action`: reset-list signals read as unset, empty actions
 /// read as unset.
-pub(crate) fn active_trap_action_ref<'a>(
-    env_vars: &'a HashMap<String, String>,
+pub(crate) fn active_trap_action_ref<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
     signal: &str,
 ) -> Option<&'a str> {
     if env_vars
@@ -360,8 +379,8 @@ pub(crate) fn active_trap_action_ref<'a>(
 /// preamble only needs the presence test, so share its exact semantics
 /// (reset-list signals are absent; empty actions count as unset) without the
 /// allocations.
-pub(crate) fn has_active_trap_action(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn has_active_trap_action<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     signal: &str,
     action_key: &str,
 ) -> bool {
@@ -381,9 +400,9 @@ struct NormalizedSignals {
     invalid: bool,
 }
 
-fn normalized_signals<E>(
+fn normalized_signals<E, S: BuildHasher>(
     args: &[String],
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     stderr: &mut E,
 ) -> io::Result<NormalizedSignals>
 where
@@ -532,7 +551,10 @@ pub(crate) fn remove_trap(env_vars: &mut VarTable, signal: &str) {
     }
 }
 
-pub(crate) fn is_hard_ignored(env_vars: &HashMap<String, String>, signal: &str) -> bool {
+pub(crate) fn is_hard_ignored<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    signal: &str,
+) -> bool {
     // rubash#2588: GNU's pseudo-signal set is EXIT/DEBUG/ERR/RETURN
     // (signames.h:71-73) — "ERROR" is not a trap name (normalize_signal
     // never produces it; `trap ... ERROR` is rejected), so the arm
@@ -545,7 +567,7 @@ pub(crate) fn is_hard_ignored(env_vars: &HashMap<String, String>, signal: &str) 
         .any(|ignored| ignored == signal)
 }
 
-fn orig_ignored_signals(env_vars: &HashMap<String, String>) -> Vec<String> {
+fn orig_ignored_signals<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
     env_vars
         .get(TRAP_ORIG_IGNORES)
         .map(|value| {
@@ -565,7 +587,9 @@ fn orig_ignored_signals(env_vars: &HashMap<String, String>) -> Vec<String> {
 /// ignores. Windows environment blocks cannot carry empty values (the
 /// per-signal trap keys with "" actions are dropped), so the merged set is
 /// transported in the single non-empty ORIG_IGN variable instead.
-pub(crate) fn transport_inherited_ignores(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn transport_inherited_ignores<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let mut ignored: Vec<String> = trap_list(env_vars)
         .into_iter()
         .filter(|signal| {
@@ -674,7 +698,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
     // parent's ignores are visible solely through the kernel probe.
     // Idempotent (orig list is sorted/deduped), so subshell executors
     // re-entering this constructor keep the same set.
-    for number in crate::builtins::kill::entry_ignored_signal_numbers() {
+    for number in crate::signals::entry_ignored_signal_numbers() {
         // rubash#1035 vs the golden trap-signal-matrix: an async child's
         // entry SIGINT/SIGQUIT ignore comes from the spawn site's
         // setup_async_signals, not from inheritance — it must NOT become
@@ -684,7 +708,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
         // trappable). Foreign entry ignores still fold to hard here, and
         // exec-like bodies still arrive hard via the ORIG_IGN transport.
         #[cfg(unix)]
-        if crate::builtins::kill::async_child_entry()
+        if crate::signals::async_child_entry()
             && (number == libc::SIGINT as i32 || number == libc::SIGQUIT as i32)
         {
             continue;
@@ -738,7 +762,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
     // set a real action (or an exec-like body that arrived hard via the
     // transport) keeps its entry untouched.
     #[cfg(unix)]
-    if crate::builtins::kill::async_child_entry() {
+    if crate::signals::async_child_entry() {
         for signal in ["INT", "QUIT"] {
             let key = trap_key(signal);
             if env_vars.get(&key).is_none() {
@@ -838,8 +862,8 @@ pub(crate) fn clear_debug_trap(env_vars: &mut VarTable) {
     store_trap_list(env_vars, signals);
 }
 
-fn print_traps<W>(
-    env_vars: &HashMap<String, String>,
+fn print_traps<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     selected: Option<&[String]>,
     platform: Platform,
     stdout: &mut W,
@@ -989,6 +1013,35 @@ pub(crate) fn reset_traps_for_background_wrapper(env_vars: &mut VarTable) {
     store_reset_traps(env_vars, reset);
 }
 
+/// Record inherited caught signal traps as reset for the duration of
+/// an in-place pipeline element (rubash#4445). The element runs on the
+/// shared executor (`emulated_child_depth`), which never passed through
+/// a subshell boundary, so without this bookkeeping the parent's live
+/// actions are indistinguishable from ones the element installed
+/// itself — disposition predicates such as
+/// `fork_child_broken_pipe_dies` read `get_trap_action`, where GNU's
+/// forked element starts from reset handlers (execute_cmd.c:1670 ->
+/// trap.c:1480): inherited caught signals read as unset, while a
+/// `set_trap` inside the element removes the reset marker and is
+/// unambiguously local. Pseudo traps (DEBUG/RETURN/ERR/EXIT) are not
+/// signal dispositions and keep the element's existing inheritance
+/// rules, so they are not marked here. The caller snapshots the trap
+/// family and restores it at the element's exit; the listing entries
+/// themselves are untouched, matching reset_signal_handlers.
+pub(crate) fn mark_inherited_signal_traps_reset(env_vars: &mut VarTable) {
+    let mut reset = reset_trap_signals(env_vars);
+    for signal in trap_list(env_vars) {
+        if matches!(signal.as_str(), "DEBUG" | "RETURN" | "ERR" | "EXIT") {
+            continue;
+        }
+        let key = trap_key(&signal);
+        if env_vars.get(&key).is_some_and(|action| !action.is_empty()) {
+            reset.insert(signal);
+        }
+    }
+    store_reset_traps(env_vars, reset);
+}
+
 fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
     let mut reset = reset_trap_signals(env_vars);
     for signal in trap_list(env_vars) {
@@ -1037,7 +1090,7 @@ fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
     store_reset_traps(env_vars, reset);
 }
 
-fn reset_trap_signals(env_vars: &HashMap<String, String>) -> BTreeSet<String> {
+fn reset_trap_signals<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> BTreeSet<String> {
     env_vars
         .get(TRAP_RESET)
         .map(|value| value.split(':').map(str::to_string).collect())
@@ -1055,7 +1108,7 @@ fn store_reset_traps(env_vars: &mut VarTable, signals: BTreeSet<String>) {
     }
 }
 
-fn trap_list(env_vars: &HashMap<String, String>) -> BTreeSet<String> {
+fn trap_list<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> BTreeSet<String> {
     env_vars
         .get(TRAP_LIST)
         .map(|value| value.split(':').map(str::to_string).collect())
@@ -1206,7 +1259,7 @@ mod tests {
         let table = super::Platform::host().signal_table();
         for (index, entry) in table.iter().enumerate() {
             let number = (index + 1).to_string();
-            let kill_name = crate::builtins::kill::translate_signal(&number);
+            let kill_name = crate::signals::translate_signal(&number);
             match (entry.sig_name.is_empty(), kill_name) {
                 (true, None) => {}
                 (false, Some(name)) => {
@@ -1226,7 +1279,7 @@ mod tests {
         }
         // Reverse direction: every kill-table row lands on the same trap slot.
         for number in 1..=table.len() {
-            if let Some(name) = crate::builtins::kill::translate_signal(&number.to_string()) {
+            if let Some(name) = crate::signals::translate_signal(&number.to_string()) {
                 let expected = format!("SIG{name}");
                 assert_eq!(
                     super::normalize_signal(&number.to_string()),

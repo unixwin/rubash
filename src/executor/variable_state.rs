@@ -85,12 +85,51 @@ impl Executor {
     /// input-stream level (comsub_body_alias_splice / expand_group_aliases).
     /// Returns the previous marker for resume_alias_streamed.
     pub(crate) fn mark_alias_streamed(&mut self) -> Option<String> {
+        // rubash#4324 C4: the nested streamed-call hot case writes "1"
+        // over a live "1" — a state-identical rewrite. Skip the insert
+        // and its key String allocation; keep the mirror-write note so
+        // the write stream the freshness protocol observes is exactly
+        // the one VarTable::insert would have produced (for this
+        // never-tracked housekeeping key the note is itself a no-op).
+        // The guard re-reads the LIVE value: __RUBASH_ALIAS_STREAMED is
+        // a user-assignable name, so nothing is assumed about it.
+        // Returns what insert would have returned: the old value.
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == Some("1")
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return Some("1".to_string());
+        }
         self.shell_state
             .env_vars
             .insert("__RUBASH_ALIAS_STREAMED".to_string(), "1".to_string())
     }
 
     pub(crate) fn resume_alias_streamed(&mut self, saved: Option<String>) {
+        // rubash#4324 C4: skip the restore write when the live marker
+        // already equals the saved one (common nested streamed case).
+        // Compared against the CURRENT value, so a body that changed
+        // the marker still gets the exact restore below; the mirror
+        // note is kept for the same write-stream reason as in
+        // mark_alias_streamed (VarTable::remove notes too).
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == saved.as_deref()
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return;
+        }
         match saved {
             Some(value) => {
                 self.shell_state
@@ -937,6 +976,15 @@ impl Executor {
         // the mode from the restored isset-ness — a temp prefix flips
         // POSIX on for the command and back off here (rubash#3661).
         let touched_posixly_correct = previous.iter().any(|(name, ..)| name == "POSIXLY_CORRECT");
+        // rubash#4444: the pre-command snapshot of the posix-derived
+        // options recorded by apply_temporary_assignments for a
+        // temp-prefix POSIXLY_CORRECT bind (see there); consumed
+        // after the mode re-derivation at the tail of this function.
+        let posix_tempenv_options = previous
+            .iter()
+            .find(|(name, ..)| name == crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY)
+            .and_then(|(_, value, _, _)| value.as_deref())
+            .and_then(crate::shell::state::decode_posix_derived_options);
         // rubash#1525: this restore consumes the PIPESTATUS (shape,
         // vector) snapshot apply_temporary_assignments recorded, so
         // the promotion mirror of it has served its purpose.
@@ -959,6 +1007,12 @@ impl Executor {
             // A promoted PIPESTATUS keeps the tempenv shape: its
             // binding survives as a frame local, and the frame's own
             // snapshot governs the shape when the frame pops.
+            // rubash#4444: the posix-derived options snapshot is not
+            // a variable binding either — it is applied at the tail,
+            // after the mode re-derivation.
+            if name == crate::shell::state::POSIX_TEMPENV_OPTIONS_SNAPSHOT_KEY {
+                continue;
+            }
             if name == crate::shell::state::PIPESTATUS_STATE_SNAPSHOT_KEY {
                 if !promoted
                     .iter()
@@ -1004,9 +1058,9 @@ impl Executor {
                 let process_value = value.clone();
                 self.shell_state.env_vars.restore_attr_string(&name, value);
                 if let Some(value) = process_value {
-                    set_process_env(&name, value);
+                    set_session_env(&name, value);
                 } else {
-                    crate::executor::local_helpers::unset_process_env(&name);
+                    crate::executor::local_helpers::unset_session_env(&name);
                 }
                 continue;
             }
@@ -1014,10 +1068,10 @@ impl Executor {
                 self.shell_state
                     .env_vars
                     .insert(name.clone(), value.clone());
-                set_process_env(&name, value);
+                set_session_env(&name, value);
             } else {
                 self.shell_state.env_vars.remove(&name);
-                crate::executor::local_helpers::unset_process_env(&name);
+                crate::executor::local_helpers::unset_session_env(&name);
             }
             // GNU variables.c:5819/5919 sv_path -> phash_flush
             // (rubash#1551): reinstalling the saved PATH binding is a
@@ -1088,6 +1142,26 @@ impl Executor {
         }
         if touched_posixly_correct {
             self.sync_posix_mode_from_variable();
+        }
+        // rubash#4444: the re-derivation above runs the
+        // posix_initialize walk, whose disable side resets the
+        // derived options (expand_aliases to the interactive
+        // default, shift_verbose off, ...) — but a TEMPORARY bind's
+        // episode is transparent in GNU, so write the pre-command
+        // snapshot back over the walk. The walk writer keeps
+        // $BASHOPTS at its snapshot semantics (rubash#1055) and the
+        // sourcepath mirror in step.
+        if let Some(values) = posix_tempenv_options {
+            for (option, enabled) in crate::shell::state::POSIX_DERIVED_OPTIONS
+                .iter()
+                .zip(values.iter())
+            {
+                crate::builtins::shopt::set_option_from_posix_walk(
+                    &mut self.shell_state.env_vars,
+                    option,
+                    *enabled,
+                );
+            }
         }
     }
 

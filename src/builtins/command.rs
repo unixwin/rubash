@@ -164,9 +164,10 @@ fn is_shell_builtin(name: &str) -> bool {
 }
 
 fn describe_env(use_standard_path: bool) -> HashMap<String, String> {
-    let mut env_vars: HashMap<String, String> = crate::executor::env_helpers::process_env_pairs()
-        .into_iter()
-        .collect();
+    let mut env_vars: HashMap<String, String> =
+        crate::executor::session_env::active_session_env_pairs()
+            .into_iter()
+            .collect();
     if use_standard_path {
         env_vars.insert(
             "PATH".to_string(),

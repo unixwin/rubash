@@ -457,6 +457,16 @@ impl Executor {
                 .subshell_element_root_depth
                 .set(Some(subshell.shell_state.subshell_depth.get()));
         }
+        // rubash#4445: a downstream stage that never reads its stdin
+        // leaves this stage's pipe reader-less — arm the capture's
+        // dead-pipe budget so the body's writes fail with EPIPE
+        // once the pipe capacity is written (BUG_PUTIOERR). Only a
+        // begun capture frame can carry the budget.
+        if saved_capture.is_some() && self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(Some(
+                crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+            ));
+        }
         let result = if command.brace_group.is_some() {
             subshell.execute_brace_group_pipeline(command).map(|_| ())
         } else {
@@ -492,6 +502,9 @@ impl Executor {
         // leaves nothing for this second run.
         let body_status = subshell.last_exit_code();
         let trap_result = subshell.run_exit_trap_for_status(body_status);
+        if saved_capture.is_some() && self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(None);
+        }
         // rubash#1605: a streamed final stage installed no thread capture
         // (saved_capture is None); its bytes already went to the live
         // stdout, so there is nothing to take or restore.
@@ -553,7 +566,14 @@ impl Executor {
         let Some(name) = command.words.first() else {
             return Ok(Some((String::new(), String::new(), 0)));
         };
-        let expanded_name = self.expand_word(name);
+        let first_raw = command
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.as_str());
+        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
+        let Some(expanded_name) = expanded_first.first().cloned() else {
+            return Ok(None);
+        };
         // GNU execute_cmd.c:4657-4663 (execute_simple_command — reached
         // for every pipeline element through execute_pipeline): in posix
         // mode a special builtin is found BEFORE functions, so
@@ -716,6 +736,13 @@ impl Executor {
         // (execute_cmd.c execute_function: the body inherits the element's
         // CMD_IGNORE_RETURN), so the subshell keeps the parent's
         // suppress_errexit like the compound-stage path above.
+        // If the pipeline driver added +1 suppression only because speculative
+        // admission declined a command-substitution command name (e.g.
+        // `$(echo f) | cat`), undo that one extra level so the resolved
+        // function inherits the pipeline's actual suppress_errexit depth.
+        if self.pipeline_stage_added_errexit_suppression.get() {
+            subshell.suppress_errexit = subshell.suppress_errexit.saturating_sub(1);
+        }
         // rubash#1873: when the element is stage 0 and its fd 0 is the
         // shell's live fd 0 (live_stdin), the mirror stays ABSENT — the
         // body's readers pull the inherited handle / file endpoint the
@@ -841,6 +868,15 @@ impl Executor {
         // rubash#1605: short of that fatal skip, a final stage whose fd 1
         // IS the shell's own stdout runs the body uncaptured (no
         // thread-local capture frame), exactly as in the compound stage.
+        // rubash#4445: same dead-pipe arming as the compound and
+        // builtin funnels — a downstream stage that never reads its
+        // stdin leaves this function's pipe reader-less past the
+        // pipe capacity, so the body's writes must fail with EPIPE
+        // instead of buffering without bound. The budget is set
+        // INSIDE the capture closure: begin_stdout_capture parks an
+        // enclosing frame's budget (a nested capture is not the
+        // pipe), so arming outside the frame would be parked away.
+        let arm_dead_pipe = self.pipeline_stage_dead_pipe;
         let (thread_captured, result) = if assignments_failed
             && (subshell.posix_assignment_failure_is_fatal() || subshell.evalerror_pending.get())
         {
@@ -854,7 +890,18 @@ impl Executor {
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
                 self.pipeline_stdout_stream,
-                || subshell.execute_function(&function_name, &args, &call),
+                || {
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(Some(
+                            crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+                        ));
+                    }
+                    let result = subshell.execute_function(&function_name, &args, &call);
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(None);
+                    }
+                    result
+                },
             )
         };
         if stage_call_has_varfd {
@@ -886,7 +933,18 @@ impl Executor {
         } else {
             crate::executor::shell_options::capture_stdout_streamed(
                 self.pipeline_stdout_stream,
-                || subshell.run_exit_trap_for_status(body_status),
+                || {
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(Some(
+                            crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+                        ));
+                    }
+                    let result = subshell.run_exit_trap_for_status(body_status);
+                    if arm_dead_pipe {
+                        crate::executor::shell_options::set_stdout_capture_budget(None);
+                    }
+                    result
+                },
             )
         };
         let mut output = subshell.stdout_capture.take().unwrap_or_default();
@@ -1110,6 +1168,9 @@ impl Executor {
             .retain(|redirect| !stage_redirect_stripped(redirect));
 
         let mut subshell = self.command_substitution_executor();
+        subshell
+            .pipeline_stage_word_memo
+            .replace(self.pipeline_stage_word_memo.borrow().clone());
         // rubash#3875: hand the subshell the parked handles for the
         // entries that survive the strip, re-keyed to their stripped
         // positions: the parent's reject probe and stage gates
@@ -1264,6 +1325,14 @@ impl Executor {
         // element — cancel the stage-level tentative frame so the element is
         // not recorded twice.
         super::profiler::cancel_pending_dispatch();
+        // rubash#4445: same dead-pipe arming as the compound funnel —
+        // a downstream stage that never reads its stdin leaves this
+        // builtin's pipe reader-less past the pipe capacity.
+        if self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(Some(
+                crate::executor::shell_options::DEAD_PIPE_CAPACITY,
+            ));
+        }
         let result = subshell.execute_command(&call);
         // GNU execute_cmd.c:1761-1763 (execute_in_subshell): the element's
         // exit runs the subshell's EXIT trap (rubash#1104 family: `trap
@@ -1285,6 +1354,9 @@ impl Executor {
             subshell.last_exit_code()
         };
         let trap_result = subshell.run_exit_trap_for_status(body_status);
+        if self.pipeline_stage_dead_pipe {
+            crate::executor::shell_options::set_stdout_capture_budget(None);
+        }
         let output = crate::executor::shell_options::take_stdout_capture();
         let stderr = subshell.stderr_capture.take().unwrap_or_default();
 
@@ -1654,7 +1726,7 @@ impl Executor {
                     return Ok(self.dead_member_stage_result(diagnostic, String::new(), 127));
                 }
                 if !is_closed_redirect_target(&target) && redirect_target_fd(&target).is_none() {
-                    if let Ok(mut file) =
+                    if let Ok(file) =
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)
                     {
                         let _ = file.write_all(diagnostic.as_bytes());
@@ -2125,7 +2197,7 @@ impl Executor {
                     crate::executor::substitution_metadata::shell_text_to_raw_bytes(input);
                 std::thread::spawn(move || {
                     #[cfg(unix)]
-                    crate::builtins::kill::block_sigpipe_on_this_thread();
+                    crate::signals::block_sigpipe_on_this_thread();
                     let _ = writer.write_all(&payload);
                 });
                 stage_stdio.stdin_channel = Some(channel);
@@ -2366,7 +2438,7 @@ impl Executor {
                 // EPIPE (see the spawn comment): SIGPIPE is SIG_DFL for
                 // the shell process since rubash#1333, so block it here.
                 #[cfg(unix)]
-                crate::builtins::kill::block_sigpipe_on_this_thread();
+                crate::signals::block_sigpipe_on_this_thread();
                 // rubash#2693: but the EPIPE itself is the verdict GNU's
                 // producer dies on — an upstream element writing the
                 // inter-member pipe gets SIGPIPE when the reader closes
@@ -2420,7 +2492,7 @@ impl Executor {
                         // once and delivers the merged bytes. Plain
                         // files take the same session-anchored mapped
                         // append as before (rubash#1964).
-                        let mut file = self
+                        let file = self
                             .open_append_target(&path)
                             .map_err(ExecuteError::IoError)?;
                         file.write_all(&merged)?;
@@ -2706,6 +2778,9 @@ impl Executor {
             return Ok(None);
         };
         if command.pipe.is_none() || command.words.len() != 1 {
+            return Ok(None);
+        }
+        if self.shell_state.aliases.is_empty() {
             return Ok(None);
         }
 

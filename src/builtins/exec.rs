@@ -255,7 +255,7 @@ pub(crate) fn replace_process_image(
     // spawner's child reset (rubash#229) performs the same restore.
     unsafe {
         use std::os::unix::process::CommandExt;
-        process.pre_exec(crate::builtins::kill::child_pre_exec_reset);
+        process.pre_exec(crate::signals::child_pre_exec_reset);
     }
     // rubash#3219: an exec issued inside an in-process fork region
     // hands the new image the region's recorded ulimit pairs — GNU's
@@ -664,7 +664,7 @@ where
 /// the process environment, where the executor mirrors the current
 /// file/line carriers — the same getter the `kill` stdio face uses.
 fn sink_option_prefix() -> String {
-    crate::builtins::prefix::diagnostic_prefix(&|key: &str| std::env::var(key).ok())
+    crate::builtins::prefix::diagnostic_prefix(&crate::builtins::prefix::session_carrier)
 }
 
 /// Whether `status` — the return of an execute_with_io /

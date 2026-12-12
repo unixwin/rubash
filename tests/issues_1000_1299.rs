@@ -30,6 +30,8 @@ mod issue1034_sleep_trap_deferral_regressions;
 mod issue1035_1036_signal_table_regressions;
 #[path = "issues_1000_1299/issue1037_shebangless_exec_regressions.rs"]
 mod issue1037_shebangless_exec_regressions;
+#[path = "issues_1000_1299/issue1038_gnu_errfmt_prefix.rs"]
+mod issue1038_gnu_errfmt_prefix;
 #[path = "issues_1000_1299/issue1039_1055_1056_1228_1260_1277_1306_startup_options_regressions.rs"]
 mod issue1039_1055_1056_1228_1260_1277_1306_startup_options_regressions;
 #[path = "issues_1000_1299/issue1040_ps4_xtrace_regressions.rs"]
@@ -40,6 +42,8 @@ mod issue1041_compgen_missing_function_redirect;
 mod issue1043_1054_signal_posix_regressions;
 #[path = "issues_1000_1299/issue1044_service_completion.rs"]
 mod issue1044_service_completion;
+#[path = "issues_1000_1299/issue1046_groups_variable_regressions.rs"]
+mod issue1046_groups_variable_regressions;
 #[path = "issues_1000_1299/issue1047_command_p_path_regressions.rs"]
 mod issue1047_command_p_path_regressions;
 #[path = "issues_1000_1299/issue1048_1256_job_notice_regressions.rs"]
@@ -84,6 +88,8 @@ mod issue1090_completion_display_regressions;
 mod issue1091_1092_1093_pattern_trio_regressions;
 #[path = "issues_1000_1299/issue1099_prompt_escape_edges.rs"]
 mod issue1099_prompt_escape_edges;
+#[path = "issues_1000_1299/issue1100_printf_option_parsing.rs"]
+mod issue1100_printf_option_parsing;
 #[path = "issues_1000_1299/issue1101_invalid_octal_value_regressions.rs"]
 mod issue1101_invalid_octal_value_regressions;
 #[path = "issues_1000_1299/issue1102_exec_stdin_regressions.rs"]
@@ -134,12 +140,18 @@ mod issue1141_tmout_compound_redirect_regressions;
 mod issue1146_bash_env_dir_regressions;
 #[path = "issues_1000_1299/issue1147_indirect_default_regressions.rs"]
 mod issue1147_indirect_default_regressions;
+#[path = "issues_1000_1299/issue1147_proc_fd_operand_regressions.rs"]
+mod issue1147_proc_fd_operand_regressions;
 #[path = "issues_1000_1299/issue1149_1150_setu_arith_regressions.rs"]
 mod issue1149_1150_setu_arith_regressions;
 #[path = "issues_1000_1299/issue1151_heredoc_delimiter_warning_regressions.rs"]
 mod issue1151_heredoc_delimiter_warning_regressions;
+#[path = "issues_1000_1299/issue1152_case_quoted_subject_array_regressions.rs"]
+mod issue1152_case_quoted_subject_array_regressions;
 #[path = "issues_1000_1299/issue1153_coproc_name_regressions.rs"]
 mod issue1153_coproc_name_regressions;
+#[path = "issues_1000_1299/issue1153_crlf_sourced_continuation_regressions.rs"]
+mod issue1153_crlf_sourced_continuation_regressions;
 #[path = "issues_1000_1299/issue1154_function_keyword_regressions.rs"]
 mod issue1154_function_keyword_regressions;
 #[path = "issues_1000_1299/issue1156_wait_p_regressions.rs"]
@@ -160,6 +172,8 @@ mod issue1171_err_trap_comsubst_regressions;
 mod issue1172_command_p_regressions;
 #[path = "issues_1000_1299/issue1174_colon_question_array_regressions.rs"]
 mod issue1174_colon_question_array_regressions;
+#[path = "issues_1000_1299/issue1175_exec_image_regressions.rs"]
+mod issue1175_exec_image_regressions;
 #[path = "issues_1000_1299/issue1177_setu_regex_rhs_regressions.rs"]
 mod issue1177_setu_regex_rhs_regressions;
 #[path = "issues_1000_1299/issue1184_f4_procsub_diag_line_regressions.rs"]
@@ -200,6 +214,8 @@ mod issue1226_tempenv_expansion_discard;
 mod issue1228_argv0_regressions;
 #[path = "issues_1000_1299/issue1233_tilde_user_regressions.rs"]
 mod issue1233_tilde_user_regressions;
+#[path = "issues_1000_1299/issue1252_interactive_defaults_regressions.rs"]
+mod issue1252_interactive_defaults_regressions;
 #[path = "issues_1000_1299/issue1255_1299_1300_1301_read_input_regressions.rs"]
 mod issue1255_1299_1300_1301_read_input_regressions;
 #[path = "issues_1000_1299/issue1265_compgen_c_path_scan_regressions.rs"]
