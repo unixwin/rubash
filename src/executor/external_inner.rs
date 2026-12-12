@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -777,8 +778,9 @@ pub(in crate::executor) enum CpRoot {
         /// resolution time so the engine's run holds the inode
         /// open independently of the session's later moves.
         dir: std::sync::Arc<std::fs::File>,
-        /// The operand itself, relative to the anchor ("." when
-        /// the operand was the empty string).
+        /// The operand itself, relative to the anchor. (The empty
+        /// operand never takes this form — cp_operand_root keeps it
+        /// a Plain empty root; niubash#1243.)
         rel: std::path::PathBuf,
         /// The joined spelling session_path produced for this
         /// operand — diagnostics only. An At root has no honest
@@ -1668,7 +1670,7 @@ impl Executor {
         // missing host binary.
         if !cmd.words[0].contains('/')
             && !cmd.words[0].contains('\\')
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            && self.shell_state.env_vars.shell_option_enabled("hashall")
             && self
                 .shell_state
                 .env_vars
@@ -1986,9 +1988,16 @@ impl Executor {
                 status,
             });
         }
+        // The host handler contract takes a std map; the composed
+        // environment is a (Fx-hashed, #3232) VarTable, so convert here.
+        let host_env: HashMap<String, String> = env_vars
+            .values_map()
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         self.host_external_command_handler
             .as_mut()
-            .and_then(|handler| (handler.0)(&cmd.words, &env_vars))
+            .and_then(|handler| (handler.0)(&cmd.words, &host_env))
     }
 
     fn handle_external_shortcuts(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
@@ -3415,26 +3424,33 @@ impl Executor {
     /// (execute_cmd.c:5771 execute_disk_command — bash keeps no cwd
     /// string; the child simply inherits the inode). Every other
     /// shape — an absolute operand, a resolvable cwd, no anchor —
-    /// keeps the plain joined path exactly as before. The empty
-    /// operand names the anchor directory itself ("." — the same
-    /// normalization read_via_cwd_anchor applies).
+    /// keeps the plain joined path exactly as before.
+    ///
+    /// The empty operand is NOT one of those shapes (niubash#1243):
+    /// it names nothing, and neither the anchor nor the joined path
+    /// may stand in for it — an earlier version of this resolver
+    /// rewrote it to "." under the anchor, and the joined spelling
+    /// was the cwd itself (session_path's join), so `rm -rf ""`
+    /// removed the cwd's contents, `cp file ""` aimed the copy at
+    /// the cwd, and `chmod 755 ""` chmod'ed the cwd and reported
+    /// success. The empty path itself is the root here: every node
+    /// operation on it fails ENOENT, the kernel's verdict for ""
+    /// and therefore GNU's, for every arm drinking from this funnel.
     pub(in crate::executor) fn cp_operand_root(
         &self,
         operand: &std::path::Path,
         joined: &std::path::Path,
     ) -> CpRoot {
+        if operand.as_os_str().is_empty() {
+            return CpRoot::Plain(operand.to_path_buf());
+        }
         #[cfg(unix)]
         {
             if operand.is_relative() {
                 if let Some(dir) = self.cwd_anchor_dir_for_dead_cwd() {
-                    let rel = if operand.as_os_str().is_empty() {
-                        std::path::PathBuf::from(".")
-                    } else {
-                        operand.to_path_buf()
-                    };
                     return CpRoot::At {
                         dir,
-                        rel,
+                        rel: operand.to_path_buf(),
                         spelling: joined.to_path_buf(),
                     };
                 }
@@ -7349,9 +7365,9 @@ fn apply_env_command_environment(
 }
 
 #[cfg(windows)]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     env_vars: &mut Vec<(String, String)>,
-    shell_env_vars: &HashMap<String, String>,
+    shell_env_vars: &HashMap<String, String, S>,
     ignore_environment: bool,
 ) {
     if ignore_environment {
@@ -7421,9 +7437,9 @@ fn materialize_required_windows_env(
 }
 
 #[cfg(not(windows))]
-fn materialize_required_windows_env(
+fn materialize_required_windows_env<S: BuildHasher>(
     _env_vars: &mut Vec<(String, String)>,
-    _shell_env_vars: &HashMap<String, String>,
+    _shell_env_vars: &HashMap<String, String, S>,
     _ignore_environment: bool,
 ) {
 }
@@ -7520,9 +7536,9 @@ pub(in crate::executor) fn is_enoexec_candidate(program: &std::path::Path) -> bo
 /// denied", 126). Returns None for
 /// slash-free names, which keep the "command not found" PATH wording
 /// (execute_cmd.c:5910 notfound_str).
-pub(crate) fn slash_command_execve_error_message(
+pub(crate) fn slash_command_execve_error_message<S: BuildHasher>(
     name: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<(&'static str, i32)> {
     // Mirror path.rs has_path_separator (general.c:843 absolute_program):
     // the backslash is a separator only on Windows/MSYS hosts; on unix

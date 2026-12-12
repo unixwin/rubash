@@ -13,7 +13,7 @@ resolver = "2"
 
 [package]
 name = "rubash"
-version = "1.5.4"
+version = "1.5.7"
 edition = "2021"
 rust-version = "1.91"
 authors = ["unixwin team <arookieofc@gmail.com>"]
@@ -58,6 +58,10 @@ alloc-counter = []
 [dependencies]
 regex = "1"
 os_pipe = "1.2"
+# rubash#3232: FxHash for the VarTable name-keyed maps — SipHash was the
+# #1 profiled cost of scalar variable access. Only VarTable uses it for
+# now; widening is a separate decision.
+rustc-hash = "2"
 # rubash#1801: on-demand stack growth for the recursive parser/executor
 # walkers (src/stack_growth.rs) — same mechanism rustc uses for its own
 # recursive descent on host threads.
@@ -118,7 +122,7 @@ signal-hook = { version = "0.3", features = ["extended-siginfo"] }
 # hashes in-process (tests/issues_2800_2999/issue2900_*), so sha2 stays a
 # dev-dependency.
 [build-dependencies]
-rubash-build-info = { path = "crates/build-info", version = "1.5.4" }
+rubash-build-info = { path = "crates/build-info", version = "1.5.7" }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

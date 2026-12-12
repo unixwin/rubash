@@ -67,3 +67,6 @@ pub mod issue4366_tr_pipeline_quoted_set_ctlesc;
 
 #[path = "issues_4200_4299/issue4284_cross_line_compound_assign_recovery.rs"]
 pub mod issue4284_cross_line_compound_assign_recovery;
+
+#[path = "issues_4200_4299/issue4211_windows_socket_raii.rs"]
+pub mod issue4211_windows_socket_raii;

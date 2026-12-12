@@ -20,6 +20,7 @@
 //! holding one entry per open fd.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -594,9 +595,9 @@ enum ProcsubOperandDelivery {
 /// failure direction costs the #1959 streaming win, never bytes,
 /// exactly the #2225 safe direction.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn procsub_operand_delivery(
+fn procsub_operand_delivery<S: BuildHasher>(
     consumer_program: Option<&Path>,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> ProcsubOperandDelivery {
     #[cfg(windows)]
     {

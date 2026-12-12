@@ -31,10 +31,13 @@
 //! shape as the executor's `diagnostic_prefix` / `sys_error_prefix`.
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 /// The carrier getter over an executor env map, in the shape the
 /// `builtins::prefix` chain consumes.
-fn map_get<'a>(env_vars: &'a HashMap<String, String>) -> impl Fn(&str) -> Option<String> + 'a {
+fn map_get<'a, S: BuildHasher>(
+    env_vars: &'a HashMap<String, String, S>,
+) -> impl Fn(&str) -> Option<String> + 'a {
     move |key: &str| env_vars.get(key).cloned()
 }
 
@@ -43,7 +46,7 @@ fn map_get<'a>(env_vars: &'a HashMap<String, String>) -> impl Fn(&str) -> Option
 /// BASH_SOURCE/$0 levels of `get_name_for_error` — an interactive
 /// shell reports `base_pathname(shell_name)` alone, never a line
 /// segment.
-fn interactive_name(env_vars: &HashMap<String, String>) -> Option<String> {
+fn interactive_name<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<String> {
     if env_vars.contains_key("__RUBASH_INTERACTIVE") {
         Some(super::prefix::shell_basename(&map_get(env_vars)))
     } else {
@@ -54,7 +57,7 @@ fn interactive_name(env_vars: &HashMap<String, String>) -> Option<String> {
 /// GNU builtins/common.c:83-94 builtin_error_prolog: the frame file,
 /// the executing line for scripts, then the builtin name (the caller
 /// appends the builtin name and message).
-pub(crate) fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn diagnostic_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     if let Some(name) = interactive_name(env_vars) {
         return format!("{name}: ");
     }
@@ -72,7 +75,7 @@ pub(crate) fn diagnostic_prefix(env_vars: &HashMap<String, String>) -> String {
 /// (execute_cmd.c:6184); the `exec` builtin face reaches it through
 /// the shared spawn classifier (rubash#3148), mirroring the executor's
 /// own `sys_error_prefix`.
-pub(crate) fn sys_error_prefix(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn sys_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     if let Some(name) = interactive_name(env_vars) {
         return format!("{name}: ");
     }
@@ -88,7 +91,9 @@ pub(crate) fn sys_error_prefix(env_vars: &HashMap<String, String>) -> String {
 /// GNU error.c:453 err_readonly (report_error family): the bare
 /// `VAR: readonly variable` bind diagnostic honors gnu_errfmt
 /// (rubash#1038), unlike the builtin_error lines.
-pub(crate) fn readonly_error_prefix(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn readonly_error_prefix<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     if let Some(name) = interactive_name(env_vars) {
         return format!("{name}: ");
     }
