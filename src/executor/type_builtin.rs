@@ -25,8 +25,9 @@ impl Executor {
         let mut stdout: Vec<u8> = Vec::new();
         let mut stderr: Vec<u8> = Vec::new();
         let action = {
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("command") else {
+                return Ok(false);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::command::execute_with_io(
                 row,
@@ -68,8 +69,9 @@ impl Executor {
         // 2026-11-07: `command -z` printed the error twice).
         let mut discard: Vec<u8> = Vec::new();
         let Some((mode, use_standard_path, first_name)) = ({
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("command") else {
+                return Ok(false);
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut discard);
             parse_command_describe_args(args, &mut diag)
         }) else {
@@ -188,8 +190,9 @@ impl Executor {
         // `type - -type echo` and `type -- -type echo` describe `-t`
         // as a NAME (rubash#2940). Only then does getopt scan the
         // rewritten list.
-        let row =
-            super::builtin_table::builtin_table_row("type").expect("type row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row("type") else {
+            return Ok(1);
+        };
         let rewritten: Vec<String> = {
             let mut words: Vec<String> = args.to_vec();
             for word in words.iter_mut() {

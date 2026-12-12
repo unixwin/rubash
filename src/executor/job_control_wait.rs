@@ -52,7 +52,7 @@ pub(in crate::executor) fn controlling_tty() -> Option<ControllingTty> {
             return Some(ControllingTty { fd, owned: false });
         }
     }
-    let path = std::ffi::CString::new("/dev/tty").expect("static cstring");
+    let path = c"/dev/tty";
     let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR) };
     if fd >= 0 {
         Some(ControllingTty { fd, owned: true })
