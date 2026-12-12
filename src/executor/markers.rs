@@ -1373,7 +1373,9 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == LITERAL_CHAR_ESCAPE && chars.peek().is_some_and(|next| is_marker_zone_char(*next))
         {
-            out.push(chars.next().expect("peeked char exists"));
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
         } else {
             out.push(ch);
         }
@@ -1390,7 +1392,7 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
 /// family alone leaves E400 pairs unfolded whenever no unrelated
 /// raw-byte pair is present in the same text (rubash#3038).
 pub(crate) fn contains_decodable_transport(text: &str) -> bool {
-    text.contains(char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("raw-byte escape is a valid char"))
+    char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|escape| text.contains(escape))
         || text.contains(LITERAL_CHAR_ESCAPE)
 }
 

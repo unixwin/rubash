@@ -2627,11 +2627,12 @@ impl Executor {
             scalar_names
         };
         if !scalar_names.is_empty() || fail_after_read {
+            let Some(read_row) = crate::executor::builtin_table::builtin_table_row("read") else {
+                return 1;
+            };
             if char_limit == Some(0) {
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(&scalar_names, "", raw, &mut diag)
                 };
                 if assign_status != 0 {
@@ -2676,16 +2677,14 @@ impl Executor {
                     // rubash#776: `-N` binds the record whole (see
                     // assign_read_exact_names); `-n` keeps IFS splitting.
                     {
-                        let row = crate::executor::builtin_table::builtin_table_row("read")
-                            .expect("read row");
-                        let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                        let mut diag =
+                            crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                         self.assign_read_exact_names(&scalar_names, &line, raw, &mut diag)
                     }
                 } else {
                     {
-                        let row = crate::executor::builtin_table::builtin_table_row("read")
-                            .expect("read row");
-                        let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                        let mut diag =
+                            crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                         self.assign_read_scalar_names_with_field_count(
                             &scalar_names,
                             &line,
@@ -2741,9 +2740,8 @@ impl Executor {
                 // directory fd clear a pre-existing v (GNU keeps it).
                 let assign_status = if initial_text.is_some() {
                     {
-                        let row = crate::executor::builtin_table::builtin_table_row("read")
-                            .expect("read row");
-                        let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                        let mut diag =
+                            crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                         self.assign_read_scalar_names(
                             &scalar_names,
                             initial_text.as_deref().unwrap_or(""),
@@ -2776,9 +2774,8 @@ impl Executor {
                 // keeps binding the initial text (readline behavior).
                 let assign_status = if initial_text.is_some() {
                     {
-                        let row = crate::executor::builtin_table::builtin_table_row("read")
-                            .expect("read row");
-                        let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                        let mut diag =
+                            crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                         self.assign_read_scalar_names(
                             &scalar_names,
                             initial_text.as_deref().unwrap_or(""),
@@ -2809,9 +2806,7 @@ impl Executor {
                 }
             } else if read_fd.is_some() || command_redirects_stdin(cmd) {
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -2829,9 +2824,7 @@ impl Executor {
                 }
             } else if self.shell_state.env_vars.contains_key(FUNCTION_STDIN) {
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -2852,9 +2845,7 @@ impl Executor {
                 // input (empty here) and returns 128+SIGALRM — do not fall
                 // through to another blocking read.
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -2878,9 +2869,7 @@ impl Executor {
                 // `while read -r f; do :; done < list.txt` under a piped
                 // stdin never finished the loop).
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -2910,9 +2899,7 @@ impl Executor {
                 // Assign the empty record and fail, like the
                 // fd0-bound-away arm above.
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -2945,9 +2932,7 @@ impl Executor {
                 // EOF verdict and blocked forever. Assign the empty
                 // record and fail, like the EOF arms above.
                 let assign_status = {
-                    let row = crate::executor::builtin_table::builtin_table_row("read")
-                        .expect("read row");
-                    let mut diag = crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                    let mut diag = crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                     self.assign_read_scalar_names(
                         &scalar_names,
                         initial_text.as_deref().unwrap_or(""),
@@ -3005,10 +2990,8 @@ impl Executor {
                     }
                     Ok((0, _, false, false, _)) => {
                         let assign_status = {
-                            let row = crate::executor::builtin_table::builtin_table_row("read")
-                                .expect("read row");
                             let mut diag =
-                                crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                                crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                             self.assign_read_scalar_names(
                                 &scalar_names,
                                 initial_text.as_deref().unwrap_or(""),
@@ -3050,10 +3033,8 @@ impl Executor {
                             line
                         };
                         let assign_status = {
-                            let row = crate::executor::builtin_table::builtin_table_row("read")
-                                .expect("read row");
                             let mut diag =
-                                crate::executor::builtin_diag::Diag::new(row, &mut stderr);
+                                crate::executor::builtin_diag::Diag::new(read_row, &mut stderr);
                             self.assign_read_scalar_names(&scalar_names, &line, raw, &mut diag)
                         };
                         if assign_status != 0 {
