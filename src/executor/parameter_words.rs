@@ -2807,7 +2807,9 @@ mod scanner_tests {
             let start = word.find(fragment).unwrap();
             assert_eq!(scanner.scan(&word[..start]), expected);
         }
-        assert!(!word_has_assignment_fragment(r#"$(cat <(echo "${a=x}") ${b=y})"#));
+        assert!(!word_has_assignment_fragment(
+            r#"$(cat <(echo "${a=x}") ${b=y})"#
+        ));
         assert!(word_has_assignment_fragment(word));
     }
 
