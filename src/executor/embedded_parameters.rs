@@ -1709,8 +1709,12 @@ impl Executor {
                                 && crate::lexer::dollar_double_paren_is_arithmetic(&rest)
                             {
                                 source.push(source_ch);
-                                source.push(chars.next().expect("arithmetic first paren"));
-                                source.push(chars.next().expect("arithmetic second paren"));
+                                if let Some(first_paren) = chars.next() {
+                                    source.push(first_paren);
+                                }
+                                if let Some(second_paren) = chars.next() {
+                                    source.push(second_paren);
+                                }
                                 let mut arith_depth = 0usize;
                                 let mut arith_single = false;
                                 let mut arith_double = false;
@@ -1742,9 +1746,9 @@ impl Executor {
                                         '(' => arith_depth += 1,
                                         ')' if arith_depth > 0 => arith_depth -= 1,
                                         ')' if chars.peek().copied() == Some(')') => {
-                                            source.push(
-                                                chars.next().expect("arithmetic closing paren"),
-                                            );
+                                            if let Some(close_paren) = chars.next() {
+                                                source.push(close_paren);
+                                            }
                                             break;
                                         }
                                         _ => {}

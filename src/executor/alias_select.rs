@@ -123,7 +123,9 @@ impl Executor {
         else {
             return Ok(None);
         };
-        let done_command = commands.get(done_index).expect("done index is valid");
+        let Some(done_command) = commands.get(done_index) else {
+            return Ok(None);
+        };
 
         let mut body = Vec::new();
         if do_command.words.len() > 1 {
