@@ -795,8 +795,17 @@ impl Executor {
 
             // Quoted glob metacharacters remain pattern literals. Preserve the
             // escape for the parameter matcher instead of exposing a raw marker.
+            // rubash#4421: the walk carries an unquoted source `\`` as the
+            // DATA_BACKTICK carrier (embedded_parameters.rs, the `\` arm that
+            // suppresses the old-style command substitution). Every other
+            // boundary decodes that carrier; the pattern tail must too — GNU's
+            // getpattern (subst.c:5681 -> expand_string_for_pat subst.c:4507 ->
+            // quote_string_for_globbing pathexp.c:212) drops the CTLESC on a
+            // non-glob-special escaped char, so the matcher sees a bare ` and
+            // `${v#\`}` / `${v//\`/rep}` match it.
             expanded
                 .replace(crate::executor::markers::CTLESC, "\\")
+                .replace(crate::executor::markers::DATA_BACKTICK, "`")
                 .replace(
                     crate::executor::markers::DATA_BACKSLASH,
                     crate::executor::markers::PATTERN_LITERAL_BACKSLASH_STR,

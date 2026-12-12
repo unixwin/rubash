@@ -16,6 +16,7 @@ use crate::executor::types::READONLY_VARS;
 use crate::shell::var_table::VarTable;
 use parse::{parse_popd_operand, parse_pushd_operand, ParseOutcome, PopdOperand, PushdOperand};
 use stack::{dir_operand_error_text, logical_dir_exists, normalize_stack_dir};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -27,9 +28,9 @@ const EXECUTION_FAILURE: i32 = 1;
 /// (builtins/pushd.def:493 DIRSTACK_FORMAT, :514 DIRSTACK_ENTRY) apply it
 /// unless -l (LONGFORM) is set; the DIRSTACK array itself stays raw
 /// (pushd.def:669 get_directory_stack(0) via variables.c get_dirstack).
-fn polite_directory_format(
+fn polite_directory_format<S: BuildHasher>(
     name: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> String {
     if let Some(home) = env_vars.get("HOME") {
         if home.len() > 1 && (name == home.as_str() || name.starts_with(&format!("{home}/"))) {
@@ -43,9 +44,9 @@ fn polite_directory_format(
 /// through [`polite_directory_format`] (GNU pushd.def calls
 /// `dirs_builtin(NULL)` after pushd/popd, so those trailing listings are
 /// polite too).
-fn join_for_display(
+fn join_for_display<S: BuildHasher>(
     stack: &[String],
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> String {
     stack
         .iter()
@@ -737,9 +738,9 @@ enum PopdChdir {
 /// unconditionally through physical_cwd_for — a stack entry that had
 /// lost its search bit since being pushed still "moved" with rc 0,
 /// while GNU's cd_to_string refuses it with EACCES.
-fn probe_stack_dir(
+fn probe_stack_dir<S: BuildHasher>(
     word: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> io::Result<PathBuf> {
     // cd.rs's Windows-host bridge, same predicate and match list as
@@ -765,9 +766,9 @@ fn probe_stack_dir(
 /// (the logical display form the stack and $PWD carry): map to the
 /// native form, join the session cwd for relative words, canonicalize
 /// — the same physical resolution cd's move probe performs.
-fn physical_cwd_for(
+fn physical_cwd_for<S: BuildHasher>(
     word: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
     cwd: &Path,
 ) -> PathBuf {
     let native = crate::executor::path::shell_path_to_windows(word, env_vars);

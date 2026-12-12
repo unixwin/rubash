@@ -6,6 +6,7 @@
 //! available.
 
 mod hangup_pty;
+mod prompt_pty;
 mod read_conpty;
 mod read_pty;
 mod stty_conpty;

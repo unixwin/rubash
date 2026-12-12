@@ -4,6 +4,7 @@
 //! - builtins/cd.def (`cd_builtin`)
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 
 // `paths` is crate-visible so the directory-stack accessors can consume
 // the ONE validated logical cwd (paths::validated_logical_pwd — the
@@ -770,9 +771,9 @@ fn refresh_dirstack_top(
     save_stack(env_vars, &stack);
 }
 
-fn parse_options<W>(
+fn parse_options<W, S: BuildHasher>(
     args: &[&str],
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     stderr: &mut W,
 ) -> io::Result<Result<(Mode, usize), i32>>
 where
@@ -834,9 +835,9 @@ fn cd_operand_spelling(word: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn resolve_target<W>(
+fn resolve_target<W, S: BuildHasher>(
     operand: Option<&str>,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
     stderr: &mut W,
 ) -> io::Result<Option<Target>>
@@ -964,9 +965,9 @@ fn operand_is_dot_only(path: &Path) -> bool {
 /// otherwise — a mover outside the cd family changed the cwd without
 /// maintaining it — the validated derivation stands in, exactly as
 /// before.
-pub(crate) fn logical_destination_display_from(
+pub(crate) fn logical_destination_display_from<S: BuildHasher>(
     logical_cwd: Option<&str>,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
     target: &Path,
 ) -> String {
@@ -988,9 +989,9 @@ pub(crate) fn logical_destination_display_from(
 /// count: in the poisoned state every `change_to_directory` call
 /// re-derives through get_working_directory ("chdir") and prints one
 /// `chdir:` line, so each probed candidate (failed or found) owes one.
-fn resolve_cdpath(
+fn resolve_cdpath<S: BuildHasher>(
     target: &Target,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> (Option<Target>, usize) {
     if target
@@ -1109,9 +1110,9 @@ pub(crate) enum SearchResolution {
     CdableVars { value: String },
 }
 
-pub(crate) fn resolve_search_operand(
+pub(crate) fn resolve_search_operand<S: BuildHasher>(
     operand: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> Option<SearchResolution> {
     let target = Target {
@@ -1142,9 +1143,9 @@ pub(crate) fn resolve_search_operand(
     None
 }
 
-fn resolve_cdable_vars(
+fn resolve_cdable_vars<S: BuildHasher>(
     target: &Target,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> Option<Target> {
     // G-02: the "is it a real directory here" probe anchors at the
@@ -1212,9 +1213,9 @@ fn is_shell_name(name: &str) -> bool {
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
-fn logical_posix_test_dir<'a>(
+fn logical_posix_test_dir<'a, S: BuildHasher>(
     target: &'a Target,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<&'a str> {
     if !cfg!(windows) {
         return None;

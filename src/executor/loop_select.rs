@@ -543,7 +543,7 @@ impl Executor {
                 _ => None,
             };
         }
-        let path = self.session_path(self.redirect_target_filesystem_path(&target));
+        let path = self.session_path(self.redirect_target_filesystem_path_for_write(&target));
         if redirect.append {
             let _ = OpenOptions::new()
                 .create(true)

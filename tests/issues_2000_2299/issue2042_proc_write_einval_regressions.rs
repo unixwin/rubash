@@ -7,6 +7,14 @@
 //! fails with `EACCES` (`Permission denied`) at redirect time instead of
 //! reaching `write()`; we detect the host kernel behavior so the pin stays
 //! accurate on both 0644/Windows and 0444 Linux runners.
+//!
+//! In the EACCES branches the failed redirect's status and the script's
+//! final status are asserted separately: a failed `exec` redirect leaves
+//! the command at status 1, but the (non-POSIX) shell continues, so the
+//! script's final status is its last command's — 0 (CodeRabbit Major on
+//! #4409). The last test below pins the same split with a redirect
+//! target whose `open()` fails on every host, so the semantics stay
+//! covered even on runners whose /proc takes the EINVAL branch.
 
 use std::process::Command;
 
@@ -130,4 +138,35 @@ fn issue2042_dup_of_the_binding_keeps_the_class() {
         "stderr: {stderr}"
     );
     assert!(stdout.contains("wrc=1"), "stdout: {stdout}");
+}
+
+#[test]
+fn issue2042_exec_redirect_failure_splits_status_host_independently() {
+    // Host-independent injection of the EACCES-branch semantics: the
+    // /proc cases only take that branch on 0444 kernels, so pin the
+    // split — failed redirect reports 1, the shell continues, the
+    // script's final status is the last command's — against a target
+    // whose open() fails for every user on every host: a directory
+    // cannot be opened for writing (EISDIR).
+    let dir = std::env::temp_dir().join(format!("rubash-2042-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("scratch dir");
+    let target = dir.to_string_lossy().replace('\\', "/");
+    let (stdout, stderr, code) = run(&format!(
+        "exec 3>{target}; echo rc=$?; echo hi >&3; echo wrc=$?"
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(
+        stdout.contains("rc=1"),
+        "the failed redirect itself reports status 1, stdout: {stdout} stderr: {stderr}"
+    );
+    assert!(
+        stdout.contains("wrc=1"),
+        "the unbound fd stays unbound, stdout: {stdout} stderr: {stderr}"
+    );
+    #[cfg(unix)]
+    assert!(stderr.contains("Is a directory"), "stderr: {stderr}");
+    #[cfg(not(unix))]
+    assert!(!stderr.is_empty(), "stderr: {stderr}");
 }
