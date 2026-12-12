@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use crate::executor::markers::ANSI_C_QUOTE_MARKER;
+use crate::executor::markers::LITERAL_CHAR_ESCAPE;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
 use crate::executor::{
@@ -1245,6 +1247,7 @@ mod tests {
                 unquote_storage_value(&quoted)
             );
         }
+        let escaped_ansi_c_quote = format!("\"{LITERAL_CHAR_ESCAPE}{ANSI_C_QUOTE_MARKER}\"");
         for raw in [
             "",
             "\"",
@@ -1257,7 +1260,7 @@ mod tests {
             r#""*""#,
             r#""雪""#,
             "\"\x11a\"",
-            "\"\u{e400}\u{e010}\"",
+            escaped_ansi_c_quote.as_str(),
         ] {
             assert_eq!(plain_quoted_member(raw), None, "{raw:?}");
             assert_eq!(decode_rendered_array_value(raw), unquote_storage_value(raw));
