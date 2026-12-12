@@ -54,7 +54,7 @@ fn issue4586_background_loop_group_append_and_stderr_redirects_expand_fresh() {
 wait
 for a in p q; do echo "a$a" >> "app-$a" & done
 wait
-for a in p q; do echo "e$a" >&2 2> "err-$a" & done
+for a in p q; do echo "e$a" 2> "err-$a" >&2 & done
 wait
 for f in g-p g-q app-p app-q err-p err-q; do
   printf '%s:%s\n' "$f" "$(cat "$f")"
