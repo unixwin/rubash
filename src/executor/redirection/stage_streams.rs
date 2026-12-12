@@ -428,7 +428,7 @@ impl Executor {
     /// process-substitution spans, synthetic paths, devices) keeps
     /// the write-less model — the dup still succeeds, only its
     /// write arm is unmodeled.
-    fn readwrite_list_bound(&self, redirect: &Redirect) -> ListBound {
+    pub(super) fn readwrite_list_bound(&self, redirect: &Redirect) -> ListBound {
         let target = self.expand_redirect_target(redirect);
         if is_closed_redirect_target(&target) {
             return ListBound::Closed;
@@ -476,7 +476,7 @@ impl Executor {
     /// target, exactly as the seeding models it). None = the
     /// source is not an open descriptor here, and the dup fails
     /// EBADF (redir.c:1139-1275).
-    fn walk_dup_source_target(
+    pub(super) fn walk_dup_source_target(
         &self,
         state: &OutputFdState,
         source_fd: u32,
@@ -498,7 +498,7 @@ impl Executor {
 
     /// rubash#2562: the ListBound a DuplicateInput entry clones
     /// from its source, resolved at the entry's position.
-    fn list_dup_model(&self, state: &OutputFdState, source_fd: u32) -> ListBound {
+    pub(super) fn list_dup_model(&self, state: &OutputFdState, source_fd: u32) -> ListBound {
         if let Some(bound) = state.list_binds.get(&source_fd) {
             return bound.clone();
         }

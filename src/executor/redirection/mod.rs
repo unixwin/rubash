@@ -1,9 +1,10 @@
-mod output_open;
-mod stage_streams;
-
 //! redirection module.
 //!
 //! GNU Bash source ownership:
+
+mod output_open;
+mod stage_streams;
+
 // - redir.c
 // - redir.h
 
