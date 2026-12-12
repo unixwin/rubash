@@ -148,7 +148,7 @@ fn simple_glob_matches(pattern: &str, word: &str, nocase: bool) -> Option<bool> 
     let matches_char = |pat: char, target: char| {
         pat == '?'
             || (if nocase {
-                pat.to_ascii_lowercase() == target.to_ascii_lowercase()
+                chars_match_nocase_locale(pat, target)
             } else {
                 pat == target
             })
@@ -224,11 +224,29 @@ fn simple_glob_matches(pattern: &str, word: &str, nocase: bool) -> Option<bool> 
 fn literal_pattern_equality(pattern: &str, word: &str, nocase: bool) -> Option<bool> {
     pattern_is_plain_literal(pattern).then(|| {
         if nocase {
-            word.eq_ignore_ascii_case(pattern)
+            eq_ignore_case_locale(word, pattern)
         } else {
             word == pattern
         }
     })
+}
+
+pub(in crate::executor) fn eq_ignore_case_locale(left: &str, right: &str) -> bool {
+    if (left.is_ascii() && right.is_ascii()) || !crate::locale::is_utf8() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    left.chars()
+        .map(crate::locale::simple_case_lower)
+        .eq(right.chars().map(crate::locale::simple_case_lower))
+}
+
+#[inline]
+fn chars_match_nocase_locale(a: char, b: char) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        crate::locale::simple_case_lower(a) == crate::locale::simple_case_lower(b)
+    }
 }
 
 /// Whether `pattern` belongs to the plain-literal class gated on in
@@ -1141,7 +1159,7 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         return pattern.is_ascii() && pattern as u32 == c as u32;
     }
     if nocase {
-        pattern.eq_ignore_ascii_case(&candidate)
+        chars_match_nocase_locale(pattern, candidate)
     } else {
         pattern == candidate
     }
@@ -1156,7 +1174,7 @@ fn comparable_char(ch: char, nocase: bool) -> char {
         return char::from(byte);
     }
     if nocase {
-        ch.to_ascii_lowercase()
+        crate::locale::simple_case_lower(ch)
     } else {
         ch
     }
