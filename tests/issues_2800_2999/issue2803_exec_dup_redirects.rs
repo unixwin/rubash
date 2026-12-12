@@ -80,8 +80,14 @@ fn issue2803_exec_close_stdout_reports_write_error() {
     let dir = scratch("close-stdout");
     // Subshell form: GNU replaces the subshell's image, so the
     // status check must live in the parent shell.
-    let (stdout, stderr) =
-        rubash_script(&dir, "case.sh", "( exec echo hi >&- ); echo after rc=$?\n");
+    // Invoke `bash -c 'echo hi'` rather than `/bin/echo` so runners shipping
+    // uutils coreutils (whose uucore runtime reopens /dev/null on closed std
+    // fds at startup) do not mask the closed fd 1 delivered across execve.
+    let (stdout, stderr) = rubash_script(
+        &dir,
+        "case.sh",
+        "( exec bash -c 'echo hi' >&- ); echo after rc=$?\n",
+    );
     assert_eq!(stdout, "after rc=1\n");
     assert!(
         stderr.contains("write error: Bad file descriptor"),

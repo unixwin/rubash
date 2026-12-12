@@ -373,3 +373,21 @@ fn function_body_opening_brace_with_trailing_blanks_parses_body() {
     assert_eq!(function.body.len(), 2);
     assert_eq!(ast.commands[3].words, ["echo", "after"]);
 }
+#[test]
+fn case_subject_with_adjacent_expansions_in_comsub_parses() {
+    // rubash#4442: a case subject built from adjacent expansions
+    // (`${A+d}${B+F}`) is ONE word; the case machinery used to
+    // complete one word per expansion segment, so `in` never armed
+    // the pattern region and the pattern `)` closed the substitution
+    // early, leaving `;;` outside (the exported-function import of
+    // modernish's mktemp failed exactly this way).
+    let ast = parse(&tokenize(
+        "x=$(case ${_A+d}${_B+F} in d) echo hit;; *) echo miss;; esac); echo done",
+    ));
+    assert_eq!(ast.commands.len(), 2);
+    assert!(ast
+        .commands
+        .iter()
+        .all(|command| !command.has_assignment("__RUBASH_PARSE_ERROR__")));
+    assert!(ast.commands[0].get_assignment("x").is_some());
+}

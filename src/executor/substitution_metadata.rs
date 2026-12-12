@@ -122,8 +122,13 @@ pub(crate) fn has_raw_byte_marker_pair(value: &str) -> bool {
 }
 
 fn push_raw_byte_marker(output: &mut String, byte: u8) {
-    output.push(char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid"));
-    output.push(char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32).expect("marker char is valid"));
+    if let (Some(esc), Some(marker)) = (
+        char::from_u32(RAW_BYTE_MARKER_ESCAPE),
+        char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32),
+    ) {
+        output.push(esc);
+        output.push(marker);
+    }
 }
 
 /// Escape literal registry-zone chars with the E000 literal-char prefix so
@@ -508,10 +513,9 @@ pub(crate) fn decode_raw_byte_markers_to_byte_chars(text: &str) -> String {
                 if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
             {
                 chars.next();
-                output.push(
-                    char::from_u32(next as u32 - RAW_BYTE_MARKER_FIRST)
-                        .expect("raw-byte marker payload maps to a valid Latin-1 code point"),
-                );
+                if let Some(decoded) = char::from_u32(next as u32 - RAW_BYTE_MARKER_FIRST) {
+                    output.push(decoded);
+                }
             }
             // E000 + <non-payload char> is user data, not a marker: a
             // literal U+E000 that reached the boundary unescaped (rubash
@@ -1030,7 +1034,9 @@ pub(crate) fn command_string_entry_text(command: &str) -> String {
         if ch == LITERAL_CHAR_ESCAPE && chars.peek().is_some_and(|next| is_marker_zone_char(*next))
         {
             output.push(ch);
-            output.push(chars.next().expect("peeked char exists"));
+            if let Some(next) = chars.next() {
+                output.push(next);
+            }
         } else {
             crate::executor::markers::push_literal_char(&mut output, ch);
         }
