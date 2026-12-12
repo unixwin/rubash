@@ -382,6 +382,11 @@ pub struct ShellState {
     /// element, real frames only ever enter at index 0
     /// (`push_bash_source`, function entry) and leave from index 0.
     pub(crate) bash_source_seed: Option<String>,
+    /// rubash#4569: true when `__RUBASH_SCRIPT_NAME` was seeded solely as
+    /// the session's `$0`/diagnostic-prefix identity (via
+    /// `SessionBuilder::argv0`), not as an executing script file. Cleared
+    /// on any top-level script-name rebind or removal.
+    pub(crate) script_name_from_argv0: bool,
     /// rubash#2482: frames an ExitCode/LastpipeExit unwind deliberately
     /// left on the three call stacks above. GNU's fatal unwinds
     /// (errexit via execute_cmd.c's exit_immediately_on_error, the
@@ -1261,6 +1266,7 @@ impl Clone for ShellState {
             bash_lineno_stack: self.bash_lineno_stack.clone(),
             bash_source_stack: self.bash_source_stack.clone(),
             bash_source_seed: self.bash_source_seed.clone(),
+            script_name_from_argv0: self.script_name_from_argv0,
             inherited_fork_frames: self.inherited_fork_frames.clone(),
             respawn_function_line_spans: self.respawn_function_line_spans.clone(),
             respawn_root_line_spans: self.respawn_root_line_spans.clone(),
