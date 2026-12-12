@@ -211,7 +211,12 @@ where
     // passes this command's own buffered stderr, so a diagnostic
     // lands in the command's redirection (A3-R1, rubash#2707), and
     // the flush below runs before the buffer is read.
-    let row = builtin_table_row("export").expect("export row exists");
+    let Some(row) = builtin_table_row("export") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "export row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     let args: Vec<String> = args.into_iter().map(str::to_string).collect();
     let mut mode = ExportMode::Set;
@@ -340,7 +345,12 @@ where
     W: Write,
 {
     // Same Diag-over-caller's-stderr shape as export_with_io above.
-    let row = builtin_table_row("readonly").expect("readonly row exists");
+    let Some(row) = builtin_table_row("readonly") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "readonly row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     let args: Vec<String> = args.into_iter().map(str::to_string).collect();
     let mut print = false;

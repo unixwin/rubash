@@ -108,7 +108,12 @@ where
     // The Diag is built here, over the caller's stderr (the same
     // shape as setattr's with_io fns): the executor passes this
     // command's own buffered stderr.
-    let row = builtin_table_row("alias").expect("alias row exists");
+    let Some(row) = builtin_table_row("alias") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "alias row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     // GNU alias.def scans with internal_getopt over "p" (the row's
     // spec); the single BuiltinOpt machine replaces the hand scan
@@ -194,7 +199,12 @@ where
     // Same Diag-over-caller's-stderr shape as alias_with_io above.
     // The no-arguments usage carries NO prolog (common.c:128
     // builtin_usage), so it is `diag.usage()`, not a free line.
-    let row = builtin_table_row("unalias").expect("unalias row exists");
+    let Some(row) = builtin_table_row("unalias") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "unalias row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     if args.is_empty() {
         // GNU builtins/alias.def unalias_builtin: no arguments is a
