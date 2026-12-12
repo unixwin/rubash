@@ -1,12 +1,8 @@
 mod capture_io;
 
 use capture_io::*;
-pub(crate) use capture_io::{
-    GlobalStdout, flush_process_stdout, write_global_stdout, write_real_stdout_uncaptured,
-    write_stderr_bytes, write_stdout_bytes,
-};
 pub(in crate::executor) use capture_io::{
-    DEAD_PIPE_CAPACITY, active_capture_stream, background_capture_write_end, begin_capture_timing,
+    active_capture_stream, background_capture_write_end, begin_capture_timing,
     begin_stdout_capture, capture_stdout, capture_stdout_streamed, capture_timing_note_field,
     capture_timing_note_thread, capture_timing_set_prefix, end_capture_timing, feed_child_stdin,
     is_broken_pipe_error, output_fifo_validation_via_anchor, probe_input_redirect_gate,
@@ -15,7 +11,11 @@ pub(in crate::executor) use capture_io::{
     restore_stdout_capture, retire_background_capture_writer, set_capture_stream,
     set_stdout_capture_budget, stdout_capture_active, stdout_capture_generation,
     stdout_capture_write, stdout_capture_write_mapped, take_stdout_capture, write_pipeline_stream,
-    write_stdout_capture_at_generation,
+    write_stdout_capture_at_generation, DEAD_PIPE_CAPACITY,
+};
+pub(crate) use capture_io::{
+    flush_process_stdout, write_global_stdout, write_real_stdout_uncaptured, write_stderr_bytes,
+    write_stdout_bytes, GlobalStdout,
 };
 
 use super::types::FUNCTION_STDIN;

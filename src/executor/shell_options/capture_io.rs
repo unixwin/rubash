@@ -135,7 +135,8 @@ thread_local! {
 /// process-substitution body), parking any outer one. Returns the
 /// recorder the caller finishes into a `TimedInput` once production
 /// completes; pair with `end_capture_timing`.
-pub(in crate::executor) fn begin_capture_timing() -> crate::executor::timed_input::SharedCaptureTiming {
+pub(in crate::executor) fn begin_capture_timing(
+) -> crate::executor::timed_input::SharedCaptureTiming {
     let recorder = std::rc::Rc::new(std::cell::RefCell::new(
         crate::executor::timed_input::CaptureTiming::new(),
     ));
