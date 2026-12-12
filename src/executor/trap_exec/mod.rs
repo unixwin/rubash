@@ -1058,7 +1058,6 @@ impl Executor {
         self.clear_input_fd_mirrors(fd);
     }
 
-
     pub fn run_exit_trap(&mut self) -> Result<i32, ExecuteError> {
         self.run_exit_trap_for_status(self.exit_code)
     }

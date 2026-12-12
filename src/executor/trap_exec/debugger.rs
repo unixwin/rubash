@@ -144,7 +144,7 @@ impl Executor {
     /// the trap path reads: the ambient line stamp and the
     /// BASH_SOURCE stack top (the innermost file), plus the frame
     /// depth.
-    fn debugger_location(&self) -> (Option<crate::debugger::SourceLocation>, usize) {
+    pub(super) fn debugger_location(&self) -> (Option<crate::debugger::SourceLocation>, usize) {
         let line = self
             .shell_state
             .env_vars
@@ -163,7 +163,7 @@ impl Executor {
     /// an already-established stop — the session was constructed
     /// stopped — so the first funnel arrival serves it instead of
     /// arming anything new.
-    fn debugger_serve_entry_stop(&mut self) -> Result<(), ExecuteError> {
+    pub(super) fn debugger_serve_entry_stop(&mut self) -> Result<(), ExecuteError> {
         let pending = match self.debug_driver.as_mut() {
             Some(driver) => driver.take_entry_stop_pending(),
             None => false,
@@ -477,7 +477,7 @@ impl Executor {
     /// returns, so the debuggee parks inside the funnel and
     /// resumes from the same seam. `command_text` is the funnel's
     /// own frozen text — never reconstructed here (note 8).
-    fn debugger_consult(
+    pub(super) fn debugger_consult(
         &mut self,
         seam: crate::debugger::SeamKind,
         command_text: &str,
@@ -998,7 +998,7 @@ impl Executor {
     /// from `run_pending_signal_traps` after signal-trap dispatch:
     /// a pending request emits its serviced event and parks the
     /// session with reason [`StopReason::Pause`].
-    fn debugger_service_async_stop(&mut self) -> Result<(), ExecuteError> {
+    pub(super) fn debugger_service_async_stop(&mut self) -> Result<(), ExecuteError> {
         if !self.debugger_session_here() {
             return Ok(());
         }
