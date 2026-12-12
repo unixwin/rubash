@@ -1609,10 +1609,10 @@ impl Executor {
                 history_comment_char_armed: history_comment_char_armed_seed,
                 aliases: HashMap::new(),
                 alias_generation: 0,
-                functions: imported_functions,
-                function_definition_redirects: HashMap::new(),
-                function_def_infos: imported_function_def_infos,
-                function_definition_locations: HashMap::new(),
+                functions: imported_functions.into(),
+                function_definition_redirects: HashMap::new().into(),
+                function_def_infos: imported_function_def_infos.into(),
+                function_definition_locations: HashMap::new().into(),
                 // rubash#2032: a fork-shaped respawn's transported
                 // positional window (consumed above); ordinary shells
                 // start empty and get their parameters from the

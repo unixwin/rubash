@@ -1326,9 +1326,9 @@ impl Session {
     /// the attribute pseudo-entries the executor's snapshot
     /// materializes, presented sorted by name. The `&self`
     /// form of the full-table read hosts used to make through
-    /// the tier-C seam (`executor().env_vars_snapshot()` —
-    /// the process-PATH synchronization reads the table as
-    /// conversion context, exported or not). One source with
+    /// the tier-C seam (`executor().env_vars_snapshot()`).
+    /// The prompt mirror uses this view. PATH synchronization
+    /// resolves entries against the live session. One source with
     /// [`CompletionView`]'s `env` component — the shared
     /// rendering in `completion_view::full_env_sorted` over
     /// the executor's own snapshot — so this face, the
