@@ -402,7 +402,7 @@ pub(in crate::executor) fn expand_braces_with_optional_raw_tagged(
     }
 }
 
-fn word_contains_brace_group(word: &str) -> bool {
+pub(super) fn word_contains_brace_group(word: &str) -> bool {
     // GNU braces.c brace_expand: braces inside a `${...}`/`$(...)` body are
     // expansion syntax, not brace-expansion candidates -- `a${u-{x,y}}z`
     // renders literally and `declare a=("${x[@]}" "y")` must not be dequoted
