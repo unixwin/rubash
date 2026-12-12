@@ -2459,13 +2459,13 @@ fn run_init_file(executor: &mut Executor, init_file: &str) -> i32 {
     if executor.take_parse_error() {
         executor.take_exit_jump_pending();
     }
-    match old_in_source {
-        Some(value) => executor.set_env("__RUBASH_IN_SOURCE", &value),
-        None => executor.remove_env("__RUBASH_IN_SOURCE"),
-    }
     match old_script_name {
         Some(value) => executor.set_env("__RUBASH_SCRIPT_NAME", &value),
         None => executor.remove_env("__RUBASH_SCRIPT_NAME"),
+    }
+    match old_in_source {
+        Some(value) => executor.set_env("__RUBASH_IN_SOURCE", &value),
+        None => executor.remove_env("__RUBASH_IN_SOURCE"),
     }
     executor.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
     status
