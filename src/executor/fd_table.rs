@@ -3166,7 +3166,6 @@ impl FdTable {
         let Ok(origin) = crate::fd::file_position(file.handle) else {
             return None;
         };
-        let mut buffer: Vec<u8> = Vec::new();
         let mut result: Vec<u8> = Vec::new();
         let mut consumed = false;
         let mut delimiter_found = false;
@@ -3177,10 +3176,13 @@ impl FdTable {
         let mut scan =
             FdRecordScan::new(delimiter, self.read_delim_word_byte, char_limit, exact, raw);
         'chunks: loop {
-            let scanned_from = buffer.len();
-            match crate::fd::read_some(file.handle, 8192) {
+            // All previous chunks were consumed in full. Only result and
+            // scan carry state across reads; keep the prefetched suffix
+            // in the current chunk until the shared offset is rewound.
+            let scanned_from = result.len();
+            let chunk = match crate::fd::read_some(file.handle, 8192) {
                 Ok(chunk) if chunk.is_empty() => break,
-                Ok(chunk) => buffer.extend_from_slice(&chunk),
+                Ok(chunk) => chunk,
                 Err(error) => {
                     // rubash#3777: the byte-wise loop records the first
                     // hard read error on an otherwise empty record
@@ -3194,8 +3196,8 @@ impl FdTable {
                     }
                     break;
                 }
-            }
-            for (index, &byte) in buffer[scanned_from..].iter().enumerate() {
+            };
+            for (index, &byte) in chunk.iter().enumerate() {
                 let absolute = scanned_from + index;
                 consumed = true;
                 result.push(byte);
