@@ -133,7 +133,9 @@ impl Executor {
         // `unset_array_element` used to write to the process stderr.
         // Built after the branch above: that path builds its own Diag
         // over the same sink inside the builtin.
-        let row = crate::executor::builtin_table::builtin_table_row("unset").expect("unset row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("unset") else {
+            return Ok(1);
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
 
         // rubash#3338: the mode words count only in the OPTION
