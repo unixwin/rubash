@@ -1025,7 +1025,7 @@ impl Executor {
             _ => return None,
         };
         if !hot_test_command_is_fast(cmd)
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            || self.shell_state.env_vars.shell_option_enabled("xtrace")
             || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
             || self.shell_state.functions.contains_key(word)
         {
@@ -1191,10 +1191,10 @@ impl Executor {
                         }
                         fixed.unparsed_body_source = None;
                         fixed_cmd.function_command = Some(Box::new(fixed));
-                        let fixed_function =
-                            fixed_cmd.function_command.as_deref().expect("set above");
-                        self.define_function(&fixed_cmd, fixed_function)?;
-                        return Ok(true);
+                        if let Some(fixed_function) = fixed_cmd.function_command.as_deref() {
+                            self.define_function(&fixed_cmd, fixed_function)?;
+                            return Ok(true);
+                        }
                     }
                 }
             }
@@ -1725,7 +1725,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Option<CommandNode> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "keyword") {
+        if !self.shell_state.env_vars.shell_option_enabled("keyword") {
             return None;
         }
 

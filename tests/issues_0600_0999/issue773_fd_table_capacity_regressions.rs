@@ -211,7 +211,9 @@ fn ambient_nofile_expectation() -> (String, String, i32) {
             v.to_string()
         }
     }
-    let unl_rc = if rl.rlim_max == libc::RLIM_INFINITY {
+    // GNU bash ulimit.def:623-626 softens `ulimit -Sn unlimited` to `rlim_max`
+    // for non-root shells, so it succeeds (rc 0) even when `rlim_max` is finite.
+    let unl_rc = if rl.rlim_max == libc::RLIM_INFINITY || unsafe { libc::geteuid() } != 0 {
         0
     } else {
         1

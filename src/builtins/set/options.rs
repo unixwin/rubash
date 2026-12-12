@@ -213,6 +213,38 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
         .unwrap_or_else(|| shell_option_default(name))
 }
 
+/// Bit position of `name` in the cached option bitmap (rubash#3232):
+/// `SHELL_OPTIONS` in declaration order, with the flag-only
+/// `restricted` in the slot right after them. `None` for a name outside
+/// the bitmap universe.
+pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
+    if name == "restricted" {
+        return Some(SHELL_OPTIONS.len() as u32);
+    }
+    SHELL_OPTIONS
+        .iter()
+        .position(|option| option.name == name)
+        .map(|index| index as u32)
+}
+
+/// The whole `set -o` option state as one bitmap (bit layout:
+/// [`shell_option_bit`]), built by probing every option once through
+/// [`shell_option_enabled`]. `VarTable` caches this against the SETOPT
+/// write generation so the per-command option probes become one
+/// integer read (rubash#3232 plan item 4).
+pub(crate) fn shell_option_bitmap<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
+    let mut bitmap = 0u64;
+    for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+        if shell_option_enabled(env_vars, option.name) {
+            bitmap |= 1u64 << index;
+        }
+    }
+    if shell_option_enabled(env_vars, "restricted") {
+        bitmap |= 1u64 << SHELL_OPTIONS.len();
+    }
+    bitmap
+}
+
 fn shell_option_default(name: &str) -> bool {
     // Hot path: `shell_option_enabled` is consulted per command (verbose in
     // set_current_command, errexit/xtrace in the dispatch preambles) and per
@@ -403,13 +435,7 @@ fn apply_posix_mode_walk(
         return;
     }
     if enabled {
-        for option in [
-            "interactive_comments",
-            "sourcepath",
-            "expand_aliases",
-            "inherit_errexit",
-            "shift_verbose",
-        ] {
+        for option in crate::shell::state::POSIX_DERIVED_OPTIONS {
             // general.c posix_initialize writes these directly, NOT via
             // toggle_shopts, so $BASHOPTS keeps its prior snapshot
             // (rubash#1055).

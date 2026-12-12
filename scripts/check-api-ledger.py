@@ -547,7 +547,7 @@ def consumed_paths(niu_root):
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*.rs")):
-            text = read_all([path])
+            text = _blank_literals(read_all([path]))
             for match in CONSUMED_TOKEN.finditer(text):
                 token = match.group(0).rstrip(":")
                 if token != "rubash":

@@ -129,7 +129,7 @@ impl Executor {
         #[cfg(unix)]
         {
             self.invocation_interactive()
-                && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+                && self.shell_state.env_vars.shell_option_enabled("monitor")
                 && !self.shell_state.in_command_substitution.get()
                 && self.shell_state.subshell_depth.get() == 0
                 && controlling_tty().is_some()
@@ -159,7 +159,7 @@ impl Executor {
         #[cfg(unix)]
         {
             self.invocation_interactive()
-                && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+                && self.shell_state.env_vars.shell_option_enabled("monitor")
                 && !self.shell_state.in_command_substitution.get()
                 && self.shell_state.subshell_depth.get() > 0
                 && controlling_tty().is_some()
@@ -197,7 +197,7 @@ impl Executor {
         &self,
     ) -> Option<crate::signals::console_stop::ForegroundStopWindow<'static>> {
         let live = self.invocation_interactive()
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && self.shell_state.env_vars.shell_option_enabled("monitor")
             && !self.shell_state.in_command_substitution.get()
             && self.shell_state.subshell_depth.get() == 0;
         live.then(|| crate::signals::console_stop::console_stop_channel().arm())

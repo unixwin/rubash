@@ -2467,8 +2467,9 @@ impl Executor {
         // EXECUTION_FAILURE (1).  Stop the loop on first failure (GNU does
         // not bind subsequent names after a readonly failure).
         let mut status = 0i32;
+        let mut fields = fields.into_iter();
         for (index, name) in names.iter().enumerate() {
-            let value = fields.get(index).cloned().unwrap_or_default();
+            let value = fields.next().unwrap_or_default();
             // GNU read.def:1156 bind_read_variable: an att_noassign
             // target fails the bind like a readonly one but silently
             // (rubash#2369).

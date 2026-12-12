@@ -723,9 +723,7 @@ impl Executor {
                 // (rubash#1042) while every other flag — and `$-` anywhere
                 // else — is unaffected.
                 Some("xtrace") if self.shell_state.xtrace_suspended.get() > 0 => false,
-                Some(option) => {
-                    crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, option)
-                }
+                Some(option) => self.shell_state.env_vars.shell_option_enabled(option),
                 None => self.shell_state.forced_interactive,
             };
             if on {
@@ -763,7 +761,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn noexec_enabled(&self) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noexec")
+        self.shell_state.env_vars.shell_option_enabled("noexec")
     }
 
     pub(in crate::executor) fn errexit_enabled(&self) -> bool {
@@ -774,7 +772,7 @@ impl Executor {
         // a long-form `set +o errexit` left it behind and resurrected the
         // flag through the old `marker || attr` read. The option-table
         // entry is the single source (same for xtrace below).
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit")
+        self.shell_state.env_vars.shell_option_enabled("errexit")
     }
 
     pub(in crate::executor) fn errexit_is_active(&self) -> bool {
@@ -807,7 +805,7 @@ impl Executor {
         // The suspension counter is that flag flip; it also gates the
         // `$-` read below (rubash#1042).
         self.shell_state.xtrace_suspended.get() == 0
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            && self.shell_state.env_vars.shell_option_enabled("xtrace")
     }
 
     /// Expanded PS4 prefix for `set -x` tracing (Bash prints the expanded

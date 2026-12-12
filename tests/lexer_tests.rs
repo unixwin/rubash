@@ -4,11 +4,11 @@
 
 use rubash::lexer::{tokenize, TokenKind};
 
-#[path = "lexer_comment_tests.rs"]
+#[path = "lexer_tests/lexer_comment_tests.rs"]
 mod comments;
-#[path = "lexer_operator_tests.rs"]
+#[path = "lexer_tests/lexer_operator_tests.rs"]
 mod operators;
-#[path = "lexer_quote_tests.rs"]
+#[path = "lexer_tests/lexer_quote_tests.rs"]
 mod quotes;
 
 // ============================================================================

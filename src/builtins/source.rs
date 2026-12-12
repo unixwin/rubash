@@ -423,7 +423,7 @@ fn run_source_failure_return_trap(executor: &mut Executor) -> Result<(), Execute
     if !executor.return_trap_in_scope() {
         return Ok(());
     }
-    let functrace = crate::builtins::set::shell_option_enabled(&executor.env_vars(), "functrace");
+    let functrace = executor.env_vars_table().shell_option_enabled("functrace");
     let saved_entry_debug_trap = if functrace {
         None
     } else {
