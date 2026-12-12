@@ -700,32 +700,30 @@ impl Executor {
         }
         // fd-0 winner, over the gate's candidate order (the ordered
         // list, then the mirror fields not already present in it).
-        let semantic_key = |redirect: &crate::parser::Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
-        let mut candidates: Vec<&crate::parser::Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> =
-            candidates.iter().map(|r| semantic_key(r)).collect();
-        for redirect in [cmd.redirect_in.as_deref()].into_iter().flatten() {
-            if seen_keys.insert(semantic_key(redirect)) {
-                candidates.push(redirect);
-            }
-        }
-        let winner = candidates.iter().rev().find(|redirect| {
-            redirect.fd.unwrap_or(0) == 0
-                && matches!(
-                    redirect.kind,
-                    crate::parser::RedirectKind::Input
-                        | crate::parser::RedirectKind::DuplicateInput
-                        | crate::parser::RedirectKind::ReadWrite
-                        | crate::parser::RedirectKind::CloseInput
-                        | crate::parser::RedirectKind::HereDoc
-                        | crate::parser::RedirectKind::HereString
-                )
+        // This walk projects only redirect_in. A duplicate mirror must
+        // not win over a later input in the ordered list.
+        let input_mirror = cmd.redirect_in.as_deref().filter(|mirror| {
+            !cmd.redirects
+                .iter()
+                .any(|entry| Self::same_redirect_gate_key(entry, mirror))
         });
+        let winner = cmd
+            .redirects
+            .iter()
+            .chain(input_mirror)
+            .rev()
+            .find(|redirect| {
+                redirect.fd.unwrap_or(0) == 0
+                    && matches!(
+                        redirect.kind,
+                        crate::parser::RedirectKind::Input
+                            | crate::parser::RedirectKind::DuplicateInput
+                            | crate::parser::RedirectKind::ReadWrite
+                            | crate::parser::RedirectKind::CloseInput
+                            | crate::parser::RedirectKind::HereDoc
+                            | crate::parser::RedirectKind::HereString
+                    )
+            });
         let mut saved: Vec<(u32, Option<crate::executor::fd_table::FdEntry>)> = Vec::new();
         if let Some(redirect) = winner {
             // A `<>` winner arrives either as a ReadWrite entry or as
