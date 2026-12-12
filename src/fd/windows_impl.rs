@@ -2135,9 +2135,9 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         let _ =
             sys_initialize_proc_thread_attribute_list(std::ptr::null_mut(), 1, 0, &mut attr_size);
     }
-    let attr_buf = unsafe {
-        std::alloc::alloc(std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap())
-    };
+    let attr_layout = std::alloc::Layout::from_size_align(attr_size.max(1), 16)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "attr list layout"))?;
+    let attr_buf = unsafe { std::alloc::alloc(attr_layout) };
     if attr_buf.is_null() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::OutOfMemory,
@@ -2147,12 +2147,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     if unsafe { sys_initialize_proc_thread_attribute_list(attr_buf as _, 1, 0, &mut attr_size) }
         == 0
     {
-        unsafe {
-            std::alloc::dealloc(
-                attr_buf,
-                std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-            )
-        };
+        unsafe { std::alloc::dealloc(attr_buf, attr_layout) };
         return Err(std::io::Error::last_os_error());
     }
     if unsafe {
@@ -2169,10 +2164,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     {
         unsafe {
             sys_delete_proc_thread_attribute_list(attr_buf as _);
-            std::alloc::dealloc(
-                attr_buf,
-                std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-            );
+            std::alloc::dealloc(attr_buf, attr_layout);
         }
         return Err(std::io::Error::last_os_error());
     }
@@ -2206,10 +2198,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     };
     unsafe {
         sys_delete_proc_thread_attribute_list(attr_buf as _);
-        std::alloc::dealloc(
-            attr_buf,
-            std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-        );
+        std::alloc::dealloc(attr_buf, attr_layout);
     }
     if ok == 0 {
         return Err(std::io::Error::last_os_error());
