@@ -1282,12 +1282,8 @@ impl Executor {
         // its pre-assignment value (GNU evaluates a word's fragments
         // strictly left-to-right); the live env already carries the
         // assignment, so re-deriving here would leak it backwards.
-        if let Some(key) = crate::executor::expand_braced_indices::sub_site_key(name) {
-            if let Some(frozen) =
-                crate::executor::expand_braced_indices::frozen_fragment_lookup(&key)
-            {
-                return frozen;
-            }
+        if let Some(frozen) = crate::executor::expand_braced_indices::frozen_fragment_for(name) {
+            return frozen;
         }
 
         // The bad-substitution diagnostic reports the word GNU was expanding
@@ -1667,7 +1663,7 @@ impl Executor {
                 self.shell_state.arithmetic_nounset_error.set(true);
                 return Some(String::new());
             }
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "nounset") {
+            if self.shell_state.env_vars.shell_option_enabled("nounset") {
                 // GNU expr.c:1190-1216 expr_streval traps only a name the
                 // evaluator actually reads — never under a noeval
                 // short-circuit (`0 && u`), never an assignment target
