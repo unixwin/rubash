@@ -240,7 +240,10 @@ fn session_lookup_slice<'a>(
     scope: &str,
 ) -> &'a mut CommandLookupCache {
     stores.touch_slice(scope);
-    stores.slices.get_mut(scope).expect("slice just inserted")
+    stores
+        .slices
+        .entry(scope.to_string())
+        .or_insert_with(CommandLookupCache::empty)
 }
 
 /// Lock one session's hash-table mirror. Mirrors are state, not cache:
@@ -263,7 +266,10 @@ fn session_slice_and_mirror<'a>(
     &'a mut HashMap<String, Option<PathBuf>>,
 ) {
     stores.touch_slice(scope);
-    let slice = stores.slices.get_mut(scope).expect("slice just inserted");
+    let slice = stores
+        .slices
+        .entry(scope.to_string())
+        .or_insert_with(CommandLookupCache::empty);
     let mirror = stores.hashed.entry(scope.to_string()).or_default();
     (slice, mirror)
 }
@@ -993,38 +999,44 @@ fn path_scan_scaffold<S: BuildHasher>(
     if cache.fingerprint != fingerprint {
         cache.reset(fingerprint.to_string());
     }
-    if cache.path_dirs.is_none() {
-        let mut dot_elements = Vec::new();
-        let dirs = split_shell_path(env_vars.get("PATH").map(String::as_str).unwrap_or_default())
-            .into_iter()
-            .map(|dir| {
-                // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
-                // PATH element at lookup time (unless POSIX mode).
-                let dir = expand_path_element_tilde(&dir, env_vars);
-                // findcmd.c:550-551 is keyed on the element SPELLING
-                // beginning with `.`, read before the element is joined
-                // and anchored (rubash#3551).
-                dot_elements.push(dir.starts_with('.'));
-                // rubash#3104: fold a raw-byte pair in the element
-                // before the listing scan, like the unix walk; on
-                // Windows the folded string is already the WTF-8
-                // path spelling, so no byte conversion applies.
-                let folded =
-                    crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
-                anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
-            })
-            .collect::<Vec<_>>();
-        cache.path_dirs = Some(Arc::new(dirs));
-        cache.path_dot_elements = Some(Arc::new(dot_elements));
-    }
-    if cache.path_extensions.is_none() {
-        cache.path_extensions = Some(Arc::new(executable_extensions(env_vars)));
-    }
-    (
-        Arc::clone(cache.path_dirs.as_ref().unwrap()),
-        Arc::clone(cache.path_extensions.as_ref().unwrap()),
-        Arc::clone(cache.path_dot_elements.as_ref().unwrap()),
-    )
+    let (dirs, dot_elements) = match (cache.path_dirs.as_ref(), cache.path_dot_elements.as_ref()) {
+        (Some(dirs), Some(dot_elements)) => (Arc::clone(dirs), Arc::clone(dot_elements)),
+        _ => {
+            let mut dot_elements = Vec::new();
+            let raw_path = env_vars.get("PATH").map(String::as_str).unwrap_or_default();
+            let dirs = Arc::new(
+                split_shell_path(raw_path)
+                    .into_iter()
+                    .map(|dir| {
+                        // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
+                        // PATH element at lookup time (unless POSIX mode).
+                        let dir = expand_path_element_tilde(&dir, env_vars);
+                        // findcmd.c:550-551 is keyed on the element SPELLING
+                        // beginning with `.`, read before the element is joined
+                        // and anchored (rubash#3551).
+                        dot_elements.push(dir.starts_with('.'));
+                        // rubash#3104: fold a raw-byte pair in the element
+                        // before the listing scan, like the unix walk; on
+                        // Windows the folded string is already the WTF-8
+                        // path spelling, so no byte conversion applies.
+                        let folded =
+                            crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
+                        anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            let dot_elements = Arc::new(dot_elements);
+            cache.path_dirs = Some(Arc::clone(&dirs));
+            cache.path_dot_elements = Some(Arc::clone(&dot_elements));
+            (dirs, dot_elements)
+        }
+    };
+    let extensions = Arc::clone(
+        cache
+            .path_extensions
+            .get_or_insert_with(|| Arc::new(executable_extensions(env_vars))),
+    );
+    (dirs, extensions, dot_elements)
 }
 
 /// Merged Windows PATH scan (rubash#159). Mirrors the walk shape of GNU
