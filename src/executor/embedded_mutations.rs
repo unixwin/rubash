@@ -4971,7 +4971,7 @@ pub(in crate::executor) fn update_command_substitution_case_depth_region(
             true
         }
         _ => {
-            if !completing_after_case {
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             false

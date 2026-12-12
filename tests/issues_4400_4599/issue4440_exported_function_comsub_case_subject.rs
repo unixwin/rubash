@@ -161,3 +161,35 @@ fn function_body_with_comsub_case_procsub_subject() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "<ok>\n");
 }
+
+/// rubash#4464: bare `*)` first clause after a procsub-bearing case subject
+/// inside a command substitution (including exported-function re-import, where
+/// the serializer rewrites `( * )` to bare `*)`).
+#[test]
+fn comsub_case_procsub_subject_with_bare_first_pattern() {
+    let (stdout, stderr, code) = run_parent(
+        "x=$(case a-b<(printf z) in *) echo ok ;; *) echo no ;; esac)\n\
+         echo \"<$x>\"\n",
+    );
+    assert_eq!(stderr, "", "stderr: {stderr}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<ok>\n");
+}
+
+#[test]
+fn exported_function_comsub_case_procsub_subject_bare_pattern() {
+    let (stdout, stderr, code) = run_parent(
+        "f() {\n\
+         \tx=$(case a-b<(printf z) in\n\
+         \t( * )\techo ok ;;\n\
+         \t* )\techo no ;;\n\
+         \tesac)\n\
+         \techo \"<$x>\"\n\
+         }\n\
+         export -f f\n\
+         \"$SELF\" -c 'f'\n",
+    );
+    assert_eq!(stderr, "", "stderr: {stderr}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<ok>\n");
+}
