@@ -1255,6 +1255,13 @@ impl Executor {
         env_vars.remove("__RUBASH_SHELL_PID");
         remove_session_env("__RUBASH_SHELL_PID");
 
+        // rubash#4446: the spawn-PPID stamp was consumed above (via
+        // ppid_startup_value inside initialize_fresh_shell_env_vars);
+        // it is delivery for this birth only and never surfaces as a
+        // shell variable or rides the session mirror into children.
+        env_vars.remove(SPAWN_PPID_KEY);
+        remove_session_env(SPAWN_PPID_KEY);
+
         // rubash#1095: an async-wrapper spawn (compound_exec.rs) already is
         // GNU's single async/subshell fork (execute_cmd.c:701), so the
         // child seeds its subshell depth from the parent and records which
@@ -1709,6 +1716,7 @@ impl Executor {
                 // (rubash#1074) covers coproc/other respawns where BG_DEPTH
                 // is absent.
                 subshell_depth: Cell::new(bg_depth.unwrap_or(respawned_subshell_depth)),
+                nofork_transparent_depths: RefCell::new(Vec::new()),
                 // A fresh process starts with GNU's login_shell as invoked
                 // (invocation_login above carries it); no subshell boundary
                 // has been crossed yet (rubash#2438).
@@ -1920,6 +1928,9 @@ impl Executor {
             nofork_spawn_stamp_hold: Cell::new(0),
             nofork_spawn_body_candidate_pending: Cell::new(false),
             nofork_spawn_body_candidate: Cell::new(false),
+            nofork_spawn_tail_chain: Cell::new(false),
+            nofork_spawn_body_walk_pending: Cell::new(false),
+            nofork_spawn_body_walk: Cell::new(false),
             nofork_spawn_face_allows_redirects: Cell::new(false),
             nofork_spawn_face_unconditional: Cell::new(false),
             nofork_spawn_face_child_trap_reset: Cell::new(false),
@@ -2965,7 +2976,7 @@ impl Executor {
         // variables.c:970-982 set_ppid: PPID is the ONE managed name
         // that always loses its imported att_exported (VUNSETATTR
         // before the forced readonly-integer rebind).
-        env_vars.insert("PPID".to_string(), ppid_value());
+        env_vars.insert("PPID".to_string(), ppid_startup_value(env_vars));
         mark_env_name(env_vars, READONLY_VARS, "PPID");
         mark_env_name(env_vars, INTEGER_VARS, "PPID");
         unmark_env_name(env_vars, EXPORTED_VARS, "PPID");

@@ -585,6 +585,16 @@ pub struct ShellState {
     pub(crate) random_state: RandomGen,
     /// execute_cmd.c subshell_level.
     pub(crate) subshell_depth: Cell<usize>,
+    /// rubash#4446: depths of paren layers that never became a
+    /// distinct process in GNU — the layer's node carried the
+    /// fork-suppression mark (a parent body's sole command, or a
+    /// connection tail), so it executed in its parent frame's image.
+    /// A fork-suppressed spawn below such a layer names the nearest
+    /// real ancestor layer as its parent, not the transparent layer.
+    /// Pushed/popped by the paren dispatch
+    /// (compound_exec/subshell.rs); cloned with the state so
+    /// in-process child executors inherit the snapshot.
+    pub(crate) nofork_transparent_depths: RefCell<Vec<u32>>,
     /// The login_shell reset GNU performs at a REAL subshell boundary:
     /// execute_cmd.c:1636-1637 (execute_in_subshell) and
     /// execute_cmd.c:5474-5475 (execute_subshell_builtin_or_function)
@@ -1333,6 +1343,9 @@ impl Clone for ShellState {
             last_builtin_class: self.last_builtin_class,
             random_state: self.random_state.clone_state(),
             subshell_depth: Cell::new(self.subshell_depth.get()),
+            nofork_transparent_depths: RefCell::new(
+                self.nofork_transparent_depths.borrow().clone(),
+            ),
             exit_unwind_leaked_frames: Cell::new(self.exit_unwind_leaked_frames.get()),
             subshell_login_cleared: Cell::new(self.subshell_login_cleared.get()),
             job_control: Cell::new(self.job_control.get()),

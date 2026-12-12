@@ -2023,6 +2023,7 @@ impl Executor {
             // the comsub face passes subshell==0 to should_optimize_fork
             // (should_suppress_fork, evalstring.c:126).
             subshell.nofork_spawn_face_allows_redirects.set(false);
+            subshell.nofork_spawn_body_walk_pending.set(true);
             subshell.nofork_spawn_body_candidate_pending.set(
                 super::Executor::nofork_spawn_body_tail_ok(&ast.commands, false),
             );
@@ -2313,6 +2314,9 @@ impl Executor {
             nofork_spawn_stamp_hold: Cell::new(0),
             nofork_spawn_body_candidate_pending: Cell::new(false),
             nofork_spawn_body_candidate: Cell::new(false),
+            nofork_spawn_tail_chain: Cell::new(false),
+            nofork_spawn_body_walk_pending: Cell::new(false),
+            nofork_spawn_body_walk: Cell::new(false),
             nofork_spawn_face_allows_redirects: Cell::new(false),
             nofork_spawn_face_unconditional: Cell::new(false),
             nofork_spawn_face_child_trap_reset: Cell::new(false),

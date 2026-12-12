@@ -9319,6 +9319,7 @@ impl Executor {
         // fork would see (nofork_spawn_face_child_trap_reset).
         self.nofork_spawn_face_allows_redirects.set(true);
         self.nofork_spawn_face_child_trap_reset.set(true);
+        self.nofork_spawn_body_walk_pending.set(true);
         self.nofork_spawn_body_candidate_pending.set(
             crate::executor::Executor::nofork_spawn_body_tail_ok(&ast.commands, true),
         );

@@ -5818,6 +5818,31 @@ impl Executor {
             // exec-specific.
             let exec_replace_face = self.exec_replace_dispatch_stamp.get() != 0
                 && self.exec_replace_tail_state_ready_any();
+            // rubash#4446: a nofork / exec-replacement spawn takes
+            // this layer's own fork slot — the child replaces the
+            // layer's process image (GNU should_suppress_fork), so
+            // its parent is the layer ABOVE this one, not this layer:
+            // restamp the spawn-PPID over the child-of-layer value
+            // the composition produced, or clear it when the layer
+            // above is the real process level (getppid answers
+            // correctly there). Ordinary spawns keep the composed
+            // child-of-layer stamp. The unconditional face is the
+            // async dispatch (execute_background_ast_command arms
+            // CMD_NO_FORK for the SHLVL fold only): a background job
+            // is a child of the layer that launched it — the layer
+            // outlives it — so it is never restamped.
+            if (self.nofork_spawn_dispatch_stamp.get() != 0
+                && !self.nofork_spawn_face_unconditional.get())
+                || exec_replace_face
+            {
+                let real_pid = std::process::id();
+                let parent_layer = self.nofork_effective_parent_layer_pid();
+                if parent_layer != real_pid {
+                    process.env(SPAWN_PPID_KEY, format!("{parent_layer}:{real_pid}"));
+                } else {
+                    process.env_remove(SPAWN_PPID_KEY);
+                }
+            }
             if !env_composed_final && (self.nofork_spawn_adjust_allowed() || exec_replace_face) {
                 let adjusted = if self.nofork_spawn_dispatch_stamp.get() != 0 {
                     self.nofork_spawn_adjusted_shlvl()
