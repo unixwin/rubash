@@ -290,6 +290,13 @@ impl Executor {
         // does not re-open them — `cmd >f 2>&1` must keep fd1/fd2 on the
         // same open file description, which only the spawn-time stdio pair
         // preserves.
+        // rubash#4586: background commands dispatch directly from `ast_exec`
+        // without entering `execute_command_with_procsub_scope`. Clear the
+        // per-command redirect-target memos before expanding this job's
+        // redirections so consecutive background jobs in a loop do not reuse
+        // the previous job's cached target path (GNU execute_cmd.c:2823
+        // `execute_connection` '&', redir.c:298 `redirection_expand`).
+        self.clear_command_expansion_memos();
         let (stdio, consumed, captured_pipe_writer) =
             self.resolve_background_stdio(&background_command.command);
         // rubash#809: GNU executes a background SIMPLE command as fork+exec —
