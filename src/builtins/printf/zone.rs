@@ -366,8 +366,9 @@ impl<'a> TzifCursor<'a> {
     }
 
     fn be_u32(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|slice| u32::from_be_bytes(slice.try_into().expect("4-byte slice")))
+        let slice = self.take(4)?;
+        let bytes: [u8; 4] = slice.try_into().ok()?;
+        Some(u32::from_be_bytes(bytes))
     }
 
     fn be_i32(&mut self) -> Option<i32> {
@@ -375,8 +376,9 @@ impl<'a> TzifCursor<'a> {
     }
 
     fn be_i64(&mut self) -> Option<i64> {
-        self.take(8)
-            .map(|slice| i64::from_be_bytes(slice.try_into().expect("8-byte slice")))
+        let slice = self.take(8)?;
+        let bytes: [u8; 8] = slice.try_into().ok()?;
+        Some(i64::from_be_bytes(bytes))
     }
 }
 

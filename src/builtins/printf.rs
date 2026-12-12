@@ -246,7 +246,9 @@ where
             break;
         }
         let rest = &word[1..];
-        let option = rest.chars().next().expect("len > 1 dash-word");
+        let Some(option) = rest.chars().next() else {
+            break;
+        };
         if option != 'v' {
             writeln!(
                 stderr,

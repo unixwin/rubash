@@ -265,8 +265,11 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
 /// arg[1] as bytes, so a marker-carried high byte must be seen as the
 /// byte it carries, not as the marker character.
 pub(super) fn locale_byte_span(value: &str) -> Vec<u8> {
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
+    let Some(sentinel) =
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+    else {
+        return value.as_bytes().to_vec();
+    };
     if value.contains(sentinel) {
         crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes())
     } else {
