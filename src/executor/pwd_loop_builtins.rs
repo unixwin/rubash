@@ -84,8 +84,10 @@ impl Executor {
             return Ok(());
         }
         let mut stderr = Vec::new();
-        let row = super::builtin_table::builtin_table_row(kind.name())
-            .expect("loop-control row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row(kind.name()) else {
+            self.exit_code = 1;
+            return Ok(());
+        };
         let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
         // GNU loop_level as seen by this executor: loops executing HERE
         // (loop_depth) plus the depth a fork boundary carried in
@@ -397,8 +399,10 @@ impl Executor {
         // operand count first, so `return x y` misreported
         // too-many-arguments.
         let start = usize::from(args.first().map(String::as_str) == Some("--"));
-        let row =
-            super::builtin_table::builtin_table_row("return").expect("return row in BUILTIN_TABLE");
+        let Some(row) = super::builtin_table::builtin_table_row("return") else {
+            self.exit_code = 1;
+            return Ok(());
+        };
         let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
         let mut numeric_failed = false;
         let mut status_word: Option<i64> = None;
