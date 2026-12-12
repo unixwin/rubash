@@ -1006,7 +1006,7 @@ impl Executor {
             // never runs). Without this the group's mirrors went straight
             // to create_redirect_output, materializing the file the
             // restricted shell must never create.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && compound_command_has_redirects(command)
             {
                 if let Some(message) = self.restricted_compound_redirect_error(command)? {
@@ -2616,7 +2616,9 @@ impl Executor {
 
         // rubash#1141: hand the enclosing stream's timing back.
         self.timed_stdin = entry_timed_stdin;
-        let final_command = commands.last().expect("pipeline has at least one stage");
+        let final_command = commands.last().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has no stages"))
+        })?;
         // rubash#1552: ambient-`2>&1` stage stderr precedes the final
         // stage's output on the shared stream (GNU starts the elements
         // concurrently, so a non-final element's diagnostic is written
@@ -3129,10 +3131,9 @@ impl Executor {
         else {
             return Ok(None);
         };
-        self.write_concurrent_pipeline_output(
-            commands[commands.len() - 1],
-            results.last_mut().unwrap(),
-        )?;
+        if let Some(last_result) = results.last_mut() {
+            self.write_concurrent_pipeline_output(commands[commands.len() - 1], last_result)?;
+        }
         let statuses = results
             .iter()
             .map(|(_, _, status)| *status)
@@ -3608,9 +3609,13 @@ impl Executor {
             // Consumer j's stdin is pipe[j]'s read end.
             {
                 let (read, _) = &mut pipes[index];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < consumer_count {
                 // Wire the consumer's own fd-2 redirect before its stdout
@@ -3630,9 +3635,13 @@ impl Executor {
                 self.configure_stage_stderr(&consumers[index], &mut process, outgoing_stdout)?;
                 // Consumer j's stdout is pipe[j+1]'s write end.
                 let (_, write) = &mut pipes[index + 1];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
@@ -3793,13 +3802,14 @@ impl Executor {
         // stays gated on producer_error, the collected stderr is still
         // only written on a clean producer, and the Err still propagates).
         let last_index = consumer_count - 1;
-        let stdout_target = if self.final_member_stdout_streams_to_host(
-            consumers.last().expect("pipeline has at least two stages"),
-        ) {
-            PipelineDrainTarget::StreamHostStdout
-        } else {
-            PipelineDrainTarget::Collect
-        };
+        let stdout_target =
+            if self.final_member_stdout_streams_to_host(consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?) {
+                PipelineDrainTarget::StreamHostStdout
+            } else {
+                PipelineDrainTarget::Collect
+            };
         let last_stdout = processes[last_index]
             .as_mut()
             .and_then(|member| member.stdout.take())
@@ -3906,10 +3916,7 @@ impl Executor {
                 // (rubash#3091).
                 continue;
             };
-            let downstream = tail
-                .first_mut()
-                .expect("downstream member after index")
-                .as_mut();
+            let downstream = tail.first_mut().and_then(|slot| slot.as_mut());
             let status = wait_for_windows_pipeline_member(self, member, downstream)?;
             results[index] = (
                 String::new(),
@@ -3920,7 +3927,9 @@ impl Executor {
         self.note_foreground_wait();
         if let Some(last) = processes
             .pop()
-            .expect("pipeline has at least two stages")
+            .ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?
             .as_mut()
         {
             let status = wait_pipeline_member_interruptibly(self, last)?;
@@ -3979,7 +3988,9 @@ impl Executor {
         }
 
         if producer_error.is_none() {
-            let final_command = *consumers.last().expect("pipeline has at least two stages");
+            let final_command = *consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?;
             self.write_concurrent_pipeline_output(final_command, &mut results[last_index])?;
         }
 
@@ -4124,7 +4135,7 @@ impl Executor {
         // must take the sequential stage path, where
         // restricted_command_error reports it and the remaining stages
         // still run against the (empty) pipe input.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
             && self
                 .restricted_command_error(command, &expanded_name)
                 .is_some()
@@ -4638,9 +4649,13 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("pipeline reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < commands.len() {
                 // rubash#3402: the ambient fd-2 default comes from the
@@ -4655,9 +4670,13 @@ impl Executor {
                 // it before the stdout pipe writer is transferred below.
                 self.configure_stage_stderr(&commands[index], &mut process, outgoing_stdout)?;
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 if stream_stdout {
                     process.stdout(Stdio::inherit());
@@ -4843,7 +4862,9 @@ impl Executor {
             self.finish_dev_fd_operands(std::mem::take(&mut stage_dev_ops[index]));
             drop(std::mem::take(&mut stage_proc_ops[index]));
         }
-        let mut last = processes.pop().expect("pipeline has at least two stages");
+        let mut last = processes.pop().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+        })?;
         debug_assert_eq!(processes.len(), last_index);
         self.note_foreground_wait();
         if let Some(last_child) = last.as_mut() {
@@ -5029,14 +5050,22 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             let (_, write) = &mut pipes[index];
-            process.stdout(stdio_from_transferred_handle(
-                write.take().expect("producer writer already transferred"),
-            ));
+            process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                || {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "producer writer already transferred",
+                    ))
+                },
+            )?));
             // rubash#3308: the member's fd 2 is the ambient fd-table
             // binding — see the plan computed above the spawn loop.
             stderr_plan.wire(&mut process)?;
@@ -5119,10 +5148,9 @@ impl Executor {
         use std::os::unix::io::IntoRawFd;
         #[cfg(windows)]
         use std::os::windows::io::IntoRawHandle;
-        let tail_reader = pipes[tail_index - 1]
-            .0
-            .take()
-            .expect("tail reader already transferred");
+        let tail_reader = pipes[tail_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("tail reader already transferred"))
+        })?;
         #[cfg(windows)]
         let tail_handle = tail_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -5510,18 +5538,26 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index == last_index {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
             } else {
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
                 // Intermediate members keep the shell's fd 2 (GNU: the
                 // element's diagnostics land on the shared stream as
                 // produced) — the fd-table binding, never the raw
@@ -5596,7 +5632,11 @@ impl Executor {
             let position = processes
                 .iter()
                 .position(|(stage_index, _)| *stage_index == last_index)
-                .expect("last member process was spawned above");
+                .ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "last member process was spawned above",
+                    ))
+                })?;
             let mut child = processes.remove(position).1;
             if let Some(member) = child.as_mut() {
                 let stdout_target =
@@ -5632,10 +5672,11 @@ impl Executor {
         use std::os::unix::io::{AsRawFd, IntoRawFd};
         #[cfg(windows)]
         use std::os::windows::io::{AsRawHandle, IntoRawHandle};
-        let stage_reader = pipes[shell_index - 1]
-            .0
-            .take()
-            .expect("shell stage reader already transferred");
+        let stage_reader = pipes[shell_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other(
+                "shell stage reader already transferred",
+            ))
+        })?;
         #[cfg(windows)]
         let stage_handle = stage_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -5705,7 +5746,9 @@ impl Executor {
         if let Some(mut last) = last_child {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -5722,7 +5765,9 @@ impl Executor {
         } else {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -6415,7 +6460,7 @@ impl Executor {
             // Same restricted-member bail-out as the first concurrent path:
             // refused members are reported (and the rest of the pipeline
             // keeps running) by the sequential stage executor.
-            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted")
+            if self.shell_state.env_vars.shell_option_enabled("restricted")
                 && self
                     .restricted_command_error(command, &expanded_name)
                     .is_some()
@@ -7070,11 +7115,9 @@ impl Executor {
                 let _ = self.write_default_stderr(&output);
             }
         }
-        let write_status = self.write_pipeline_output(
-            commands[commands.len() - 1],
-            &results.last().unwrap().0,
-            false,
-        )?;
+        let last_stdout_text = results.last().map(|(out, _, _)| out.as_str()).unwrap_or("");
+        let write_status =
+            self.write_pipeline_output(commands[commands.len() - 1], last_stdout_text, false)?;
         if let Some((_, stderr, _)) = results.last() {
             if !stderr.is_empty() {
                 if let Some(capture) = &mut self.stderr_capture {
@@ -7108,7 +7151,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn pipeline_exit_status(&self, statuses: &[i32]) -> i32 {
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "pipefail") {
+        if self.shell_state.env_vars.shell_option_enabled("pipefail") {
             return statuses
                 .iter()
                 .rev()
@@ -9592,7 +9635,7 @@ impl Executor {
         command: &CommandNode,
         name: &str,
     ) -> Option<String> {
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "restricted") {
+        if !self.shell_state.env_vars.shell_option_enabled("restricted") {
             return None;
         }
         let slash = |value: &str| value.contains('/') || value.contains('\\');
@@ -9732,7 +9775,7 @@ impl Executor {
         // element never reaches the parent). Gate on the monitor option so
         // `set -m; shopt -s lastpipe` stays inert (rubash#1476).
         crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "lastpipe")
-            && !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor")
+            && !self.shell_state.env_vars.shell_option_enabled("monitor")
     }
 
     /// rubash#1873: whether pipeline element 0's stdin is the shell's

@@ -1497,9 +1497,11 @@ impl Executor {
     /// BASH_SOURCE=(bash), BASH_LINENO=(2), all empty at top level;
     /// `printf 'f\n' | bash -s` → FUNCNAME=(f), BASH_SOURCE=().
     pub(in crate::executor) fn has_script_main_frame(&self) -> bool {
-        self.shell_state
-            .env_vars
-            .contains_key("__RUBASH_SCRIPT_NAME")
+        !self.shell_state.script_name_from_argv0
+            && self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_SCRIPT_NAME")
             && !self.shell_state.env_vars.contains_key("__RUBASH_IS_C")
             && !self
                 .shell_state

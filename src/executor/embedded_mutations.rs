@@ -759,6 +759,10 @@ impl Executor {
                     ifs.to_string()
                 };
                 crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: the span is quoted data, so
+                // its glob metacharacters take CTLESC protection
+                // too — the pathname half of add_quoted_string.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -983,8 +987,8 @@ impl Executor {
                         output.push(crate::executor::markers::DATA_BACKTICK);
                         continue;
                     }
-                    Some('$') | Some('"') => {
-                        let next = chars.next().unwrap();
+                    Some(next @ ('$' | '"')) => {
+                        chars.next();
                         if preserve_quotes {
                             // Keep the escape pair verbatim so the storage
                             // tokenizer sees escaped data rather than a
@@ -2471,6 +2475,9 @@ impl Executor {
                 ifs.to_string()
             };
             crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+            // rubash#4444 follow-up: glob half, as at the loop-top
+            // close above.
+            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
         }
 
         output
@@ -2868,8 +2875,7 @@ impl Executor {
                 &self.shell_state.env_vars,
                 "inherit_errexit",
             );
-        let saved_errexit_opt =
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit");
+        let saved_errexit_opt = self.shell_state.env_vars.shell_option_enabled("errexit");
         if !inherit_errexit {
             crate::builtins::set::set_shell_option(
                 &mut self.shell_state.env_vars,
@@ -4170,7 +4176,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 }
             }
             source.push(source_ch);
-            source.push(chars.next().expect("parameter brace"));
+            chars.next();
+            source.push('{');
             parameter_depth += 1;
             token_boundary = false;
             continue;
@@ -4230,8 +4237,11 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
             // gate's documented contract — so it is passed unchanged.
             if rest.starts_with('(') && crate::lexer::dollar_double_paren_is_arithmetic(&rest) {
                 source.push(source_ch);
-                source.push(chars.next().expect("arithmetic first paren"));
-                source.push(chars.next().expect("arithmetic second paren"));
+                for _ in 0..2 {
+                    if let Some(c) = chars.next() {
+                        source.push(c);
+                    }
+                }
                 let mut arith_depth = 0usize;
                 let mut arith_single = false;
                 let mut arith_double = false;
@@ -4263,7 +4273,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                         '(' => arith_depth += 1,
                         ')' if arith_depth > 0 => arith_depth -= 1,
                         ')' if chars.peek().copied() == Some(')') => {
-                            source.push(chars.next().expect("arithmetic closing paren"));
+                            chars.next();
+                            source.push(')');
                             break;
                         }
                         _ => {}
@@ -4291,14 +4302,17 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 // after it starts a comment exactly like GNU's read_token
                 // (`$(echo hi <<< #x)` is an unclosed substitution).
                 source.push(source_ch);
-                source.push(chars.next().expect("herestring second less-than"));
-                source.push(chars.next().expect("herestring third less-than"));
+                chars.next();
+                source.push('<');
+                chars.next();
+                source.push('<');
                 token_boundary = true;
                 continue;
             }
             if lookahead.peek().copied() != Some('<') {
                 source.push(source_ch);
-                source.push(chars.next().expect("heredoc second less-than"));
+                chars.next();
+                source.push('<');
                 // `<<-` is ONE operator word carrying the tab-strip dash
                 // (parse.y redirection). With a blank between `<<` and the
                 // word the dash is delimiter TEXT instead — GNU:
@@ -4307,12 +4321,17 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 let mut strip_tabs = false;
                 if chars.peek().copied() == Some('-') {
                     strip_tabs = true;
-                    source.push(chars.next().expect("heredoc strip dash"));
+                    chars.next();
+                    source.push('-');
                 }
                 // Blanks between the operator and the delimiter word are
                 // not delimiter text (`cat << EOF` names `EOF`).
-                while matches!(chars.peek(), Some(' ') | Some('\t')) {
-                    source.push(chars.next().expect("heredoc blank"));
+                while let Some(&blank) = chars.peek() {
+                    if !matches!(blank, ' ' | '\t') {
+                        break;
+                    }
+                    chars.next();
+                    source.push(blank);
                 }
                 // Delimiter text with quoting resolved the way the parser
                 // reports it (make_cmd.c heredoc delimiter): quote bytes are
@@ -4490,7 +4509,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
             // matching `)'`.
             '$' if !single && !double && chars.peek().copied() == Some('\'') => {
                 source.push(source_ch);
-                source.push(chars.next().expect("ANSI-C quote opener"));
+                chars.next();
+                source.push('\'');
                 let mut ansi_escaped = false;
                 while let Some(ansi_ch) = chars.next() {
                     source.push(ansi_ch);

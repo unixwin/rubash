@@ -532,7 +532,7 @@ impl Executor {
         // pre-signal state and +/- marks; one intervening command
         // lets the new state appear). Defer the mark instead of
         // applying it synchronously inside the kill.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if self.shell_state.env_vars.shell_option_enabled("monitor") {
             if signal == 18 {
                 // GNU jobs.c:4013-4018 kill_pid (`group` arm, jobspec
                 // with own pgrp): `kill -s CONT %job` on a job the

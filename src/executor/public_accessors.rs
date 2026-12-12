@@ -1923,6 +1923,7 @@ impl Executor {
                 }
                 return;
             }
+            self.shell_state.script_name_from_argv0 = false;
             if self.shell_state.env_vars.contains_key("__RUBASH_IS_C") {
                 // `-c` invocation (host seeded IS_C before the name):
                 // BASH_SOURCE stays the set-but-empty array (rubash#1306),
@@ -1949,6 +1950,23 @@ impl Executor {
             if !bash_source_import_severed {
                 store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", vec![source_value]);
             }
+        }
+    }
+
+    /// rubash#4569: record `SessionBuilder::argv0` as the session's
+    /// `$0`/diagnostic-prefix identity without claiming a script-file
+    /// `main` frame. The stored `BASH_SOURCE` array stays empty while the
+    /// bottom seed remains on `bash_source_stack`, matching `-c` and stdin.
+    pub(crate) fn set_argv0_identity(&mut self, argv0: &str) {
+        self.set_env("__RUBASH_SCRIPT_NAME", argv0);
+        self.shell_state.script_name_from_argv0 = true;
+        let bash_source_import_severed = is_marked_var(
+            &self.shell_state.env_vars,
+            crate::executor::UNSET_DYNAMIC_VARS,
+            "BASH_SOURCE",
+        );
+        if !bash_source_import_severed {
+            store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", Vec::<String>::new());
         }
     }
 
@@ -1979,6 +1997,7 @@ impl Executor {
                 self.shell_state.forced_interactive = false;
             }
             "__RUBASH_LOGIN_SHELL" => self.shell_state.invocation_login = false,
+            "__RUBASH_SCRIPT_NAME" => self.shell_state.script_name_from_argv0 = false,
             _ => {}
         }
         // G-03 / rubash#4205: a host-directed removal is still this
@@ -2332,7 +2351,9 @@ impl Executor {
     /// (shell.c run_startup_files' posixly_correct test) read the
     /// mode the invocation layer armed through this face.
     pub fn shell_option_enabled(&self, name: &str) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+        // rubash#3232: served from the VarTable's generation-tagged
+        // option bitmap instead of a fresh map probe per call.
+        self.shell_state.env_vars.shell_option_enabled(name)
     }
 
     pub fn set_shopt_option(&mut self, name: &str, enabled: bool) -> bool {

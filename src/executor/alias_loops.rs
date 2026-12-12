@@ -63,7 +63,9 @@ impl Executor {
             body_commands.push(body_command);
         }
         body_commands.extend(commands[do_index + 1..done_index].iter().cloned());
-        let done_command = commands.get(done_index).expect("done index is valid");
+        let Some(done_command) = commands.get(done_index) else {
+            return Ok(None);
+        };
         // rubash#3454: `time while/until ... done > $nope` reparses the
         // loop as a word sequence whose redirects live on `done` — GNU
         // still aborts the script on an unbound target (the diagnostic

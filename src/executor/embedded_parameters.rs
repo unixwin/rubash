@@ -391,6 +391,10 @@ impl Executor {
                     ifs.to_string()
                 };
                 crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: mirror of the mut walker —
+                // the quoted span's glob metacharacters take CTLESC
+                // protection too.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -1705,8 +1709,12 @@ impl Executor {
                                 && crate::lexer::dollar_double_paren_is_arithmetic(&rest)
                             {
                                 source.push(source_ch);
-                                source.push(chars.next().expect("arithmetic first paren"));
-                                source.push(chars.next().expect("arithmetic second paren"));
+                                if let Some(first_paren) = chars.next() {
+                                    source.push(first_paren);
+                                }
+                                if let Some(second_paren) = chars.next() {
+                                    source.push(second_paren);
+                                }
                                 let mut arith_depth = 0usize;
                                 let mut arith_single = false;
                                 let mut arith_double = false;
@@ -1738,9 +1746,9 @@ impl Executor {
                                         '(' => arith_depth += 1,
                                         ')' if arith_depth > 0 => arith_depth -= 1,
                                         ')' if chars.peek().copied() == Some(')') => {
-                                            source.push(
-                                                chars.next().expect("arithmetic closing paren"),
-                                            );
+                                            if let Some(close_paren) = chars.next() {
+                                                source.push(close_paren);
+                                            }
                                             break;
                                         }
                                         _ => {}
@@ -2013,6 +2021,9 @@ impl Executor {
                 ifs.to_string()
             };
             crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+            // rubash#4444 follow-up: glob half, as at the loop-top
+            // close above.
+            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
         }
 
         // rubash#2216: DATA_BACKSLASH bytes in the output are data

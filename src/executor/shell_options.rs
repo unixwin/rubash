@@ -2495,8 +2495,15 @@ impl Executor {
     /// `shell_path_to_windows` deliberately keeps relative spellings
     /// relative; every open performed by the session itself must anchor
     /// them at `ShellState.cwd`, never at the process cwd.
+    ///
+    /// The empty path is the one exception: it names nothing, and
+    /// joining it onto the cwd would resolve it to the cwd directory
+    /// itself — the niubash#1243 misresolution (`rm -rf ""` emptied
+    /// the cwd through the emulated coreutils funnel). It passes
+    /// through unchanged, so every open/stat of it fails ENOENT,
+    /// exactly the kernel's answer for "".
     pub(in crate::executor) fn session_path(&self, path: std::path::PathBuf) -> std::path::PathBuf {
-        if path.is_absolute() {
+        if path.is_absolute() || path.as_os_str().is_empty() {
             path
         } else {
             self.shell_state.cwd.join(path)
@@ -2737,7 +2744,7 @@ impl Executor {
         };
         let path = self.session_path(fs_path.clone());
         if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(&path)
         {
             // rubash#3268: the noclobber create is a shell-process
@@ -2930,9 +2937,7 @@ impl Executor {
             return Ok(None);
         }
         let file = self.create_redirect_output_for(redirect, target, clobber)?;
-        if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
-        {
+        if !clobber && self.shell_state.env_vars.shell_option_enabled("noclobber") {
             self.noclobber_prepared_targets
                 .borrow_mut()
                 .insert(target.to_string());
@@ -3498,7 +3503,7 @@ impl Executor {
         if append {
             options.append(true);
         } else if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(path)
         {
             options.create_new(true);
@@ -3545,7 +3550,7 @@ impl Executor {
         if append {
             options.append(true);
         } else if !clobber
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noclobber")
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(path)
         {
             options.create_new(true);

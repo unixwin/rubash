@@ -740,7 +740,7 @@ impl Executor {
     /// must then run the trap in the child, with the trap's output
     /// captured — behavior only the real executor path provides.
     pub(in crate::executor) fn err_trap_inherited_into_comsub(&self) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errtrace")
+        self.shell_state.env_vars.shell_option_enabled("errtrace")
             && crate::builtins::trap::active_trap_action_ref(&self.shell_state.env_vars, "ERR")
                 .is_some()
     }
@@ -985,7 +985,7 @@ impl Executor {
         // shortcuts below can express. Disqualify the whole shortcut family
         // and route the body through the real parser/executor, matching
         // subst.c:7143 command_substitute -> parse_and_execute.
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "functrace")
+        if self.shell_state.env_vars.shell_option_enabled("functrace")
             && crate::builtins::trap::active_trap_action_ref(&self.shell_state.env_vars, "DEBUG")
                 .is_some()
         {
@@ -1140,7 +1140,10 @@ impl Executor {
                         return values;
                     }
                     if let Some(values) = self.quoted_positional_at_word_values(word, None) {
-                        return values;
+                        return values
+                            .into_iter()
+                            .map(|value| crate::executor::markers::dequote_ctlesc_pairs(&value))
+                            .collect();
                     }
                     let was_quoted = word_parts.get(index + 1).map(|(_, q)| *q);
                     let unquoted = was_quoted != Some(true);

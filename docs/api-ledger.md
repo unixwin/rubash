@@ -893,6 +893,23 @@
 > master itself, once niu #1133 merged) is what surfaced the
 > gap. §6 grows 307 → 308 (one method).
 >
+> Addendum (signal face census backfill, 2026-12-11):
+> §5's completeness check on the pairing job (niu-canary,
+> rubash master `04ca8a82`) flagged two
+> consumed-but-unrecorded faces. One is recorded here
+> (§6 entry): the Tier A face `Session::inject_signal` —
+> the Session lift of the already-recorded
+> `Executor::inject_signal`, which niubash-runtime's
+> shell calls (`shell.rs:3619`) — whose own registration
+> no census ever made. §6 grows 308 → 309 (one method).
+> The second flagged path, `rubash::signals::table`, is
+> NOT recorded: `signals` is `pub(crate)` at the crate
+> root (`src/lib.rs`), so the path cannot resolve
+> publicly and a §6 entry would fail this tree's own
+> tripwire. Registering it waits on an engine-side
+> visibility decision (or a consumer-side reference
+> cleanup); the gap is noted here so it is not lost.
+>
 > Ledger v3 (1.5.0 Session contract publication, 2026-10-28): the
 > RFC's Tier A contract is now **published in-tree** as `rubash::api`
 > (full contract in 1.5.0; niubash migrates onto it inside the same
@@ -1382,11 +1399,11 @@ its test-module reads named separately in the row):
 | `Session::bind_view` | 7 | GAP-3 bind view: the registry snapshot (`BindView` — generation / editing mode / readline variables / removal tombstones / entries with canonical bytes, kind, resolved keymap and GNU dump line); adopted by the GAP-3 host migration — shell binding load/staleness/edit-mode, bind -x lookup, repl dump handlers and keyseq-timeout read the view, and the host's tier-C registry reads plus the `bind_surface.rs` conversion layer are deleted |
 | `Session::completion_view` | 2 | GAP-4 completion view: the completer's live state as one `&self` capture (`CompletionView` — session cwd / the whole variable table in `env_vars_snapshot`'s rendering, attribute pseudo-entries included, sorted by name, with its content fingerprint / function names / open fd numbers); adopted by the GAP-4 host migration — the completer's capture and the highlighter's known-command probe read the view at use time, and the host's `CompletionState` env/function/fd snapshot fields plus their per-line re-synchronization are deleted |
 | `Session::has_function` | 1 | GAP-4b: the `&self` function probe (the executor's own lookup; `StateViews::has_function` is the `&mut`-shaped form); adopted by the GAP-4 host migration — the widget-availability probe reads it live, and the tier-C `executor().has_function(name)` read is deleted |
-| `Session::resolve_shell_path` | 7 | GAP-5 path resolution: the `&self` instance form of the `executor::path` resolver (the executor's own method over the session's live environment); adopted by the GAP-5 host migration — the host's tier-C `executor().resolve_shell_path(...)` reads (the stdin script path, the login profile paths, env-file resolution, the completer's `/tmp` base in both its capture and its per-line sync, the pwd host/display reads) now go through this face |
+| `Session::resolve_shell_path` | 8 | GAP-5 reads the live session namespace for scripts, profiles, env files, completion, PWD and process PATH synchronization. Each Windows PATH entry resolves to its physical directory without materializing an environment snapshot. |
 | `Session::resolve_shell_path_from_env` | 0 | GAP-5 associated form: resolution against a caller-supplied environment map, delegating to the same `executor::path` function as the executor's associated form; adopted by the GAP-5 host migration as the primitive under the host's `resolve_shell_path_argument` composition family — that family is `#[cfg(test)]`-gated today, so the production count is 0 and the remaining calls (the two family primitives and one test call) are test-module occurrences |
-| `Session::resolve_shell_path_process_entries_from_env` | 2 | GAP-5 PATH-entry form: one shell PATH entry resolved to its native directories against a caller-supplied environment map, same source as the executor's associated form; adopted by the GAP-5 host migration — the host's PATH-entry reads (shell.rs's process-path conversion and syntax_highlighting.rs's PATH-dir read) go through this face |
+| `Session::resolve_shell_path_process_entries_from_env` | 1 | GAP-5 resolves directories from the supplied snapshot in syntax_highlighting.rs. A shell.rs test checks the live session resolver against this form. |
 | `Session::shell_pwd_display_path` | 1 | GAP-5 display form: the module function `rubash::executor::shell_pwd_display_path` under a `Session` associated name; adopted by the GAP-5 host migration — the host's direct module-function call (the persona pwd display read) moves to this face |
-| `Session::environment_full` | 2 | GAP-6 full-table read: the whole variable table in `env_vars_snapshot`'s rendering (attribute pseudo-entries included), sorted by name, through the one rendering shared with `CompletionView`'s `env` component; adopted by the GAP-6 host migration — the process-PATH synchronization's conversion context and the `NIU_SEGMENT_` prompt mirror read the full table through this face (the mirror's name filter cannot match an attribute pseudo-entry key), and the §2.2 `env_vars` / `env_vars_snapshot` rows retire to 0; the new GAP-6 routing pin reads this face once from the test module |
+| `Session::environment_full` | 1 | GAP-6 supplies the complete sorted table to the NIU_SEGMENT_ prompt mirror. Process PATH synchronization uses the live session and has no full-table read. |
 | `Session::variable_value` | 7 | GAP-6 single-value probe: the stored value of one variable — the `&self` form of the executor's raw table read (`get_env`), deliberately not the `$name` expansion read (`resolved_value` keeps dynamic getters, nameref resolution and the typed-cell layer; the GAP-6 consumer pins record both readings per shape); adopted by the GAP-6 host migration — the 7 lib-code `get_env` seam reads in `&self` host methods (`THIS_SH`, `__RUBASH_POSIX_MODE`, the env-file expansion probe, `PS1`, `NIU_TITLE`, `PWD` twice) move to this face, and the §2.2 `get_env` row retires to 0; the new GAP-6 routing pin reads this face twice from the test module |
 | `Session::begin_completion_attempt` | 3 | GAP-7 guard opener: opens one `CompletionAttempt` per completion attempt from the `&mut Session` the host holds; the guard drives the attempt's execution faces (`complete_detailed`, `call_function_with_env` for the widget/compdef callbacks) and lends `&Session` reads (`session()`) live at every nesting depth. Adopted by the GAP-7 host migration as the attempt object replacing the thread-local lend (one install point, seven reads — see the GAP-7 retirement paragraph in §2.2): the two attempt drivers in `Shell` (`drive_completion` / `drive_completion_specific`, serving the probe surface and, through `EditorShellHandle`, the editor flavor) and the highlighter's short view attempt open this face in production; the GAP-7 pins and the reshaped compdef test open it six more times from test modules |
 | `Session::run_stdin` / `run_interactive_stdin` | 1 / 1 | |
@@ -1853,6 +1870,7 @@ method rubash::api::Session::has_function
 method rubash::api::Session::history_entries
 method rubash::api::Session::inherit_process_stdin
 method rubash::api::Session::initialize_readline
+method rubash::api::Session::inject_signal
 method rubash::api::Session::invocation_shape
 method rubash::api::Session::is_known_keymap
 method rubash::api::Session::last_status
