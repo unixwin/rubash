@@ -77,7 +77,6 @@ src/executor/assignment_helpers.rs | L3 | replace:IFS_GLUE | owner restore chain
 src/executor/assignment_helpers.rs | L3 | replace:PARAM_NAME_END_MARKER | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/builtin_diag.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/builtin_diag.rs | L1 | \\u\{0*E00D\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/executor/builtin_diag.rs | L3 | contains:RAW_BYTE_MARKER_ESCAPE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/command_execute.rs | L2 | \\u\{0*1\} | field separator of the shadow-word record written by the lexer placeholder pushes (domain-local 0x01)
 src/executor/command_prepare.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/executor/command_prepare.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing

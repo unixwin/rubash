@@ -2990,8 +2990,7 @@ fn translate_posix_ere_quantifiers(pattern: &str) -> String {
                 i += 1;
             }
             '?' => {
-                if quantified {
-                    let (atom_start, _) = last_atom.unwrap();
+                if let (true, Some((atom_start, _))) = (quantified, last_atom) {
                     let mut wrapped: Vec<char> = Vec::with_capacity(out.len() + 4);
                     wrapped.extend_from_slice(&out[..atom_start]);
                     wrapped.extend(['(', '?', ':']);
