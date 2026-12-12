@@ -1020,9 +1020,7 @@ fn path_scan_scaffold<S: BuildHasher>(
                         // Windows the folded string is already the WTF-8
                         // path spelling, so no byte conversion applies.
                         let folded =
-                            crate::executor::substitution_metadata::fold_literal_char_escapes(
-                                &dir,
-                            );
+                            crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
                         anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
                     })
                     .collect::<Vec<_>>(),
