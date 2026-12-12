@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 use crate::executor::markers::ANSI_C_QUOTE_MARKER;
+#[cfg(test)]
 use crate::executor::markers::LITERAL_CHAR_ESCAPE;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
