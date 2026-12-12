@@ -13,7 +13,7 @@ resolver = "2"
 
 [package]
 name = "rubash"
-version = "1.5.4"
+version = "1.5.7"
 edition = "2021"
 rust-version = "1.91"
 authors = ["unixwin team <arookieofc@gmail.com>"]
@@ -122,7 +122,7 @@ signal-hook = { version = "0.3", features = ["extended-siginfo"] }
 # hashes in-process (tests/issues_2800_2999/issue2900_*), so sha2 stays a
 # dev-dependency.
 [build-dependencies]
-rubash-build-info = { path = "crates/build-info", version = "1.5.4" }
+rubash-build-info = { path = "crates/build-info", version = "1.5.7" }
 
 [dev-dependencies]
 pretty_assertions = "1.4"

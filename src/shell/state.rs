@@ -121,6 +121,48 @@ pub(crate) struct CwdAnchor {
     pub(crate) dir: std::sync::Arc<std::fs::File>,
 }
 
+/// Function bodies, definition redirects, print forms and locations have
+/// independent restore rules (notably in execute_direct_shell_script).
+/// Snapshot each map by reference. GNU subst.c:7258 command_substitute
+/// calls make_child (jobs.c:2305 fork), so reading an inherited definition
+/// never copies the table, and rebinding it only affects the child.
+///
+/// Values here must have no interior mutation. Expose only immutable map
+/// access and the two binding operations, never DerefMut. This keeps every
+/// mutation behind the same detach point, including Session state views.
+#[derive(Debug, Clone)]
+pub(crate) struct FunctionTable<V>(Rc<HashMap<String, V>>);
+
+impl<V> From<HashMap<String, V>> for FunctionTable<V> {
+    fn from(values: HashMap<String, V>) -> Self {
+        Self(Rc::new(values))
+    }
+}
+
+impl<V> std::ops::Deref for FunctionTable<V> {
+    type Target = HashMap<String, V>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<V: Clone> FunctionTable<V> {
+    pub(crate) fn insert(&mut self, name: String, value: V) {
+        Rc::make_mut(&mut self.0).insert(name, value);
+    }
+
+    pub(crate) fn remove(&mut self, name: &str) {
+        // A plain unset of a missing variable also probes the function
+        // tables. A miss must leave a child sharing its parent's map.
+        if let Some(values) = Rc::get_mut(&mut self.0) {
+            values.remove(name);
+        } else if self.0.contains_key(name) {
+            Rc::make_mut(&mut self.0).remove(name);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ShellState {
     /// variables.c shell_variables — typed store carrying attributes,
@@ -271,13 +313,13 @@ pub struct ShellState {
     /// needs to know which `\n`s were introduced by alias expansion.
     pub(crate) comsub_alias_newlines: HashMap<String, Vec<usize>>,
     /// variables.c shell_functions.
-    pub(crate) functions: HashMap<String, FunctionBody>,
+    pub(crate) functions: FunctionTable<FunctionBody>,
     /// Redirect words parsed at function definition time, applied at call.
-    pub(crate) function_definition_redirects: HashMap<String, CommandNode>,
+    pub(crate) function_definition_redirects: FunctionTable<CommandNode>,
     /// Definition-shape metadata (body kind, def redirects).
-    pub(crate) function_def_infos: HashMap<String, FunctionDefInfo>,
+    pub(crate) function_def_infos: FunctionTable<FunctionDefInfo>,
     /// Definition source locations for DEBUG trap reporting.
-    pub(crate) function_definition_locations: HashMap<String, FunctionDefinitionLocation>,
+    pub(crate) function_definition_locations: FunctionTable<FunctionDefinitionLocation>,
     /// variables.c positional_params ($1..$#, $*, $@).
     pub(crate) positional_params: Vec<String>,
     /// Offset-window base for `shift` (variables.c `loptend` port): `$1`
@@ -382,6 +424,11 @@ pub struct ShellState {
     /// element, real frames only ever enter at index 0
     /// (`push_bash_source`, function entry) and leave from index 0.
     pub(crate) bash_source_seed: Option<String>,
+    /// rubash#4569: true when `__RUBASH_SCRIPT_NAME` was seeded solely as
+    /// the session's `$0`/diagnostic-prefix identity (via
+    /// `SessionBuilder::argv0`), not as an executing script file. Cleared
+    /// on any top-level script-name rebind or removal.
+    pub(crate) script_name_from_argv0: bool,
     /// rubash#2482: frames an ExitCode/LastpipeExit unwind deliberately
     /// left on the three call stacks above. GNU's fatal unwinds
     /// (errexit via execute_cmd.c's exit_immediately_on_error, the
@@ -1261,6 +1308,7 @@ impl Clone for ShellState {
             bash_lineno_stack: self.bash_lineno_stack.clone(),
             bash_source_stack: self.bash_source_stack.clone(),
             bash_source_seed: self.bash_source_seed.clone(),
+            script_name_from_argv0: self.script_name_from_argv0,
             inherited_fork_frames: self.inherited_fork_frames.clone(),
             respawn_function_line_spans: self.respawn_function_line_spans.clone(),
             respawn_root_line_spans: self.respawn_root_line_spans.clone(),
@@ -1352,5 +1400,27 @@ mod issue2588_key_spelling_tests {
             super::PIPESTATUS_STATE_SNAPSHOT_KEY,
             "__RUBASH_PIPESTATUS_STATE"
         );
+    }
+}
+
+#[cfg(test)]
+mod function_table_tests {
+    use super::*;
+
+    #[test]
+    fn snapshots_share_until_a_binding_changes() {
+        let parent: FunctionTable<_> = HashMap::from([("f".to_string(), 1)]).into();
+        let mut child = parent.clone();
+        assert!(Rc::ptr_eq(&parent.0, &child.0));
+        assert_eq!(child.get("f"), Some(&1));
+        child.remove("absent");
+        assert!(Rc::ptr_eq(&parent.0, &child.0));
+        child.insert("f".into(), 2);
+        assert!(!Rc::ptr_eq(&parent.0, &child.0));
+        let mut nested = child.clone();
+        nested.remove("f");
+        assert!(nested.is_empty());
+        assert_eq!(child.get("f"), Some(&2));
+        assert_eq!(parent.get("f"), Some(&1));
     }
 }
