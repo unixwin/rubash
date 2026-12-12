@@ -3,6 +3,8 @@
 //! issue in this range as a module here, not as a new top-level
 //! `tests/issueNNNN_*.rs` stem.
 
+#[path = "issues_4400_4599/issue4418_printf_v_declared_unset.rs"]
+mod issue4418_printf_v_declared_unset;
 #[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
 mod issue4419_quoted_at_slice;
 #[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]

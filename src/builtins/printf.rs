@@ -722,6 +722,10 @@ fn assign_printf_indexed_element(
     // printf.def:112 binds via builtin_bind_variable, the same
     // variables.c path as a plain `x[0]=...` assignment).
     env_vars.mark_name(crate::executor::types::ARRAY_VARS, name);
+    // rubash#4418: `local w; printf -v "w[0]" %s ab` binds an element on a
+    // declared-unset variable; clear DECLARED_UNSET_VARS so `${#w[0]}` under
+    // `set -u` sees the bound array instead of reporting `unbound variable`.
+    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
 }
 
 fn assign_printf_assoc_element(
@@ -744,6 +748,7 @@ fn assign_printf_assoc_element(
         entries.push((key.to_string(), output));
     }
     env_vars.insert(name.to_string(), format_assoc_storage(entries));
+    env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
 }
 
 fn indexed_entries(value: &str) -> BTreeMap<usize, String> {
