@@ -1140,7 +1140,10 @@ impl Executor {
                         return values;
                     }
                     if let Some(values) = self.quoted_positional_at_word_values(word, None) {
-                        return values;
+                        return values
+                            .into_iter()
+                            .map(|value| crate::executor::markers::dequote_ctlesc_pairs(&value))
+                            .collect();
                     }
                     let was_quoted = word_parts.get(index + 1).map(|(_, q)| *q);
                     let unquoted = was_quoted != Some(true);

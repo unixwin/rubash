@@ -542,7 +542,9 @@ fn parsed_spec(spec: &'static str) -> &'static [(u8, ArgKind)] {
     static CACHE: OnceLock<Mutex<HashMap<&'static str, &'static [(u8, ArgKind)]>>> =
         OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut cache = cache.lock().unwrap();
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(hit) = cache.get(spec) {
         return hit;
     }

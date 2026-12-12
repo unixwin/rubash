@@ -133,9 +133,8 @@ impl Executor {
                 // IFS set and non-empty: dollar_star -> IFS[0] for `*`,
                 // dollar_at -> IFS[0] for `@` only outside assignment RHS.
                 Some(ifs) if !ifs.is_empty() => {
-                    let sep = ifs.chars().next().unwrap().to_string();
                     if var_name == "*" || !assign_rhs {
-                        sep
+                        ifs.chars().next().map(String::from).unwrap_or_default()
                     } else {
                         " ".to_string()
                     }

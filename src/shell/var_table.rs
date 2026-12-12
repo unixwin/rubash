@@ -172,6 +172,14 @@ pub struct VarTable {
     /// the per-command boundary poll can skip it. A wholesale fresh
     /// table gets a fresh id and can never alias a previous table's
     /// recorded gate state.
+    // Dead-code note: on non-unix targets no lib code reads this
+    // field — its only readers are the unix-gated trap-reconcile gate
+    // in `crate::signals::dispositions` and its tests. The field stays
+    // ungated so `Default`/`Clone` keep one uniform shape (gating it
+    // would split both struct literals); the id assignment is a single
+    // atomic increment and the clone-freshness invariant is
+    // platform-independent.
+    #[allow(dead_code)]
     instance_id: u64,
     /// Bump-on-write generation for the `__RUBASH_TRAP_*` key family
     /// (plus `__RUBASH_INTERACTIVE`, which the reconcile verdict also
@@ -482,18 +490,18 @@ impl VarTable {
     }
 
     /// This logical table's identity (rubash#3232; see the field docs).
+    /// Unix-only: the sole non-test consumers are the `#[cfg(unix)]`
+    /// trap-reconcile gate in `crate::signals::dispositions`.
+    #[cfg(unix)]
     pub(crate) fn instance_id(&self) -> u64 {
         self.instance_id
     }
 
     /// Current `__RUBASH_TRAP_*` family generation (rubash#3232).
+    /// Unix-only: see `instance_id` above.
+    #[cfg(unix)]
     pub(crate) fn trap_generation(&self) -> u64 {
         self.trap_generation
-    }
-
-    /// Current `__RUBASH_SETOPT_*` family generation (rubash#3232).
-    pub(crate) fn setopt_generation(&self) -> u64 {
-        self.setopt_generation
     }
 
     /// The `set -o` option state for `name`, served from the cached
@@ -770,14 +778,32 @@ impl VarTable {
         // Membership pre-check: appending an already-present name must
         // leave the string byte-identical (perf11's no-op fast path,
         // kept for the non-attribute keys that still route here).
-        if self.string_is_marked(key, name) {
-            return;
+        // Function definitions use the non-attribute list of unstreamed
+        // bodies. Re-splitting it into owned strings and joining on every
+        // append copied the entire prefix of a library for each definition.
+        // An imported list can contain empty fields: the old join stripped
+        // those on a real insertion, but never on a membership hit.
+        let mut normalize = false;
+        if let Some(value) = self.values.get(key) {
+            for member in value.split(DATA_DOLLAR) {
+                if member == name {
+                    return;
+                }
+                normalize |= member.is_empty();
+            }
         }
-        let mut names = self.string_marked_names(key);
-        names.push(name.to_string());
         self.note_mirror_write(key);
-        self.values
-            .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
+        if normalize {
+            let mut names = self.string_marked_names(key);
+            names.push(name.to_owned());
+            self.values
+                .insert(key.to_owned(), names.join(DATA_DOLLAR_STR));
+        } else if let Some(value) = self.values.get_mut(key) {
+            value.push_str(DATA_DOLLAR_STR);
+            value.push_str(name);
+        } else {
+            self.values.insert(key.to_owned(), name.to_owned());
+        }
     }
 
     fn string_remove(&mut self, key: &str, name: &str) {
@@ -807,6 +833,32 @@ mod tests {
 
     fn table() -> VarTable {
         VarTable::default()
+    }
+
+    #[test]
+    fn marker_append_preserves_duplicates_and_import_normalization() {
+        let mut vars = table();
+        let key = "__RUBASH_UNSTREAMED_FUNCTION_BODIES";
+        for seed in [
+            vec!["a", "b"],
+            vec!["", "a", "", "b", ""],
+            vec![""],
+            vec!["a", "a"],
+        ] {
+            for name in ["", "a", "b", "new", "α"] {
+                let old = seed.join(DATA_DOLLAR_STR);
+                vars.values.insert(key.into(), old.clone());
+                let expected = if seed.contains(&name) {
+                    old
+                } else {
+                    let mut kept: Vec<_> = seed.iter().copied().filter(|s| !s.is_empty()).collect();
+                    kept.push(name);
+                    kept.join(DATA_DOLLAR_STR)
+                };
+                vars.string_append(key, name);
+                assert_eq!(vars.values[key], expected);
+            }
+        }
     }
 
     #[test]
@@ -1007,29 +1059,29 @@ mod tests {
     #[test]
     fn family_generations_track_their_key_families() {
         let mut t = table();
-        let trap0 = t.trap_generation();
-        let setopt0 = t.setopt_generation();
+        let trap0 = t.trap_generation;
+        let setopt0 = t.setopt_generation;
         // Unrelated writes bump neither generation.
         t.insert("FOO".to_string(), "1".to_string());
-        assert_eq!(t.trap_generation(), trap0);
-        assert_eq!(t.setopt_generation(), setopt0);
+        assert_eq!(t.trap_generation, trap0);
+        assert_eq!(t.setopt_generation, setopt0);
         // Trap-family writes (insert and remove) bump only trap.
         t.insert("__RUBASH_TRAP_SIGTERM".to_string(), "echo x".to_string());
-        assert_eq!(t.trap_generation(), trap0 + 1);
-        assert_eq!(t.setopt_generation(), setopt0);
+        assert_eq!(t.trap_generation, trap0 + 1);
+        assert_eq!(t.setopt_generation, setopt0);
         t.remove("__RUBASH_TRAP_SIGTERM");
-        assert_eq!(t.trap_generation(), trap0 + 2);
+        assert_eq!(t.trap_generation, trap0 + 2);
         // The reconcile verdict also reads __RUBASH_INTERACTIVE.
         t.insert("__RUBASH_INTERACTIVE".to_string(), "1".to_string());
-        assert_eq!(t.trap_generation(), trap0 + 3);
+        assert_eq!(t.trap_generation, trap0 + 3);
         // SETOPT writes bump only setopt.
         t.insert("__RUBASH_SETOPT_errexit".to_string(), "1".to_string());
-        assert_eq!(t.setopt_generation(), setopt0 + 1);
-        assert_eq!(t.trap_generation(), trap0 + 3);
+        assert_eq!(t.setopt_generation, setopt0 + 1);
+        assert_eq!(t.trap_generation, trap0 + 3);
         // retain conservatively bumps both.
         t.retain(|_, _| true);
-        assert_eq!(t.trap_generation(), trap0 + 4);
-        assert_eq!(t.setopt_generation(), setopt0 + 2);
+        assert_eq!(t.trap_generation, trap0 + 4);
+        assert_eq!(t.setopt_generation, setopt0 + 2);
     }
 
     #[test]
@@ -1057,15 +1109,19 @@ mod tests {
         assert!(t.shell_option_enabled("not_an_option"));
     }
 
+    // Note: these pins read the fields directly — the accessors are
+    // #[cfg(unix)] (their only non-test consumers are the unix gate),
+    // while the Clone/Default/generation behaviour they pin is
+    // platform-independent.
     #[test]
     fn instance_ids_are_unique_and_clone_fresh() {
         let a = table();
         let b = table();
-        assert_ne!(a.instance_id(), b.instance_id());
+        assert_ne!(a.instance_id, b.instance_id);
         // rubash#4463 (A): a clone gets a FRESH id — it mutates
         // independently of the source, so sharing the id would let
         // the two tables alias in the trap-reconcile gate.
-        assert_ne!(a.clone().instance_id(), a.instance_id());
+        assert_ne!(a.clone().instance_id, a.instance_id);
     }
 
     #[test]
@@ -1082,10 +1138,10 @@ mod tests {
         let mut b = base.clone();
         a.insert("__RUBASH_TRAP_SIGUSR1".to_string(), String::new());
         b.insert("__RUBASH_TRAP_SIGUSR1".to_string(), ":".to_string());
-        assert_eq!(a.trap_generation(), b.trap_generation());
+        assert_eq!(a.trap_generation, b.trap_generation);
         assert_ne!(
-            (a.instance_id(), a.trap_generation()),
-            (b.instance_id(), b.trap_generation())
+            (a.instance_id, a.trap_generation),
+            (b.instance_id, b.trap_generation)
         );
     }
 }

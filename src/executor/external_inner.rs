@@ -778,8 +778,9 @@ pub(in crate::executor) enum CpRoot {
         /// resolution time so the engine's run holds the inode
         /// open independently of the session's later moves.
         dir: std::sync::Arc<std::fs::File>,
-        /// The operand itself, relative to the anchor ("." when
-        /// the operand was the empty string).
+        /// The operand itself, relative to the anchor. (The empty
+        /// operand never takes this form — cp_operand_root keeps it
+        /// a Plain empty root; niubash#1243.)
         rel: std::path::PathBuf,
         /// The joined spelling session_path produced for this
         /// operand — diagnostics only. An At root has no honest
@@ -3423,26 +3424,33 @@ impl Executor {
     /// (execute_cmd.c:5771 execute_disk_command — bash keeps no cwd
     /// string; the child simply inherits the inode). Every other
     /// shape — an absolute operand, a resolvable cwd, no anchor —
-    /// keeps the plain joined path exactly as before. The empty
-    /// operand names the anchor directory itself ("." — the same
-    /// normalization read_via_cwd_anchor applies).
+    /// keeps the plain joined path exactly as before.
+    ///
+    /// The empty operand is NOT one of those shapes (niubash#1243):
+    /// it names nothing, and neither the anchor nor the joined path
+    /// may stand in for it — an earlier version of this resolver
+    /// rewrote it to "." under the anchor, and the joined spelling
+    /// was the cwd itself (session_path's join), so `rm -rf ""`
+    /// removed the cwd's contents, `cp file ""` aimed the copy at
+    /// the cwd, and `chmod 755 ""` chmod'ed the cwd and reported
+    /// success. The empty path itself is the root here: every node
+    /// operation on it fails ENOENT, the kernel's verdict for ""
+    /// and therefore GNU's, for every arm drinking from this funnel.
     pub(in crate::executor) fn cp_operand_root(
         &self,
         operand: &std::path::Path,
         joined: &std::path::Path,
     ) -> CpRoot {
+        if operand.as_os_str().is_empty() {
+            return CpRoot::Plain(operand.to_path_buf());
+        }
         #[cfg(unix)]
         {
             if operand.is_relative() {
                 if let Some(dir) = self.cwd_anchor_dir_for_dead_cwd() {
-                    let rel = if operand.as_os_str().is_empty() {
-                        std::path::PathBuf::from(".")
-                    } else {
-                        operand.to_path_buf()
-                    };
                     return CpRoot::At {
                         dir,
-                        rel,
+                        rel: operand.to_path_buf(),
                         spelling: joined.to_path_buf(),
                     };
                 }

@@ -1191,10 +1191,10 @@ impl Executor {
                         }
                         fixed.unparsed_body_source = None;
                         fixed_cmd.function_command = Some(Box::new(fixed));
-                        let fixed_function =
-                            fixed_cmd.function_command.as_deref().expect("set above");
-                        self.define_function(&fixed_cmd, fixed_function)?;
-                        return Ok(true);
+                        if let Some(fixed_function) = fixed_cmd.function_command.as_deref() {
+                            self.define_function(&fixed_cmd, fixed_function)?;
+                            return Ok(true);
+                        }
                     }
                 }
             }

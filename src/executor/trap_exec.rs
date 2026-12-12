@@ -6592,7 +6592,7 @@ impl Executor {
                 env_entries.push((key, value));
             }
         }
-        for (name, body) in &self.shell_state.functions {
+        for (name, body) in self.shell_state.functions.iter() {
             if !is_exportable_function_name(name) {
                 continue;
             }
