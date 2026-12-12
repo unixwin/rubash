@@ -1150,7 +1150,10 @@ impl Executor {
     /// slot keeps the parent's read position in lockstep with any child's
     /// dup (shared file object), which is exactly what GNU's inherited fd
     /// gives a forked async subshell.
-    fn materialize_virtual_stdin_fd0(&mut self, bytes: &[u8]) -> Option<std::fs::File> {
+    pub(in crate::executor) fn materialize_virtual_stdin_fd0(
+        &mut self,
+        bytes: &[u8],
+    ) -> Option<std::fs::File> {
         let path = self.process_substitution_temp_path().ok()?;
         // rubash#2409: GNU's here_document_to_fd (redir.c:423) makes the
         // document "really temporary" (redir.c:548-551): the scratch
