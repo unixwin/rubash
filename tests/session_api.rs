@@ -1054,3 +1054,50 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
         }
     });
 }
+
+#[test]
+fn issue4569_embedded_interactive_argv0_omits_spurious_main_funcname_frame() {
+    let dir = temp_dir("issue4569_argv0_funcname");
+    let dir_text = dir.to_string_lossy().into_owned();
+    let rc_path = dir.join("init.sh");
+    std::fs::write(&rc_path, "RC_LOADED=1\n").expect("write init.sh");
+
+    let mut session = Session::builder()
+        .env("OUT", dir_text)
+        .working_directory(dir.clone())
+        .argv0("niu")
+        .interactive(true)
+        .build()
+        .expect("session builds");
+
+    let interactive_opts = RunOptions {
+        interactive: true,
+        ..RunOptions::new()
+    };
+
+    // Embedded interactive prompt hook with argv0 set must not synthesize a
+    // `main` frame in FUNCNAME (nor after sourcing a startup file).
+    let interactive_src = concat!(
+        "source ./init.sh\n",
+        "probe_pc() { printf 'FUNCNAME=(%s)|0=%s' "${FUNCNAME[*]}" "$0" > "$OUT/interactive.txt"; }\n",
+        "PROMPT_COMMAND=probe_pc\n",
+        "eval "$PROMPT_COMMAND"",
+    );
+    let outcome = session
+        .run(interactive_src, &interactive_opts)
+        .expect("interactive run succeeds");
+    assert_eq!(outcome.status, 0);
+    assert_eq!(read(&dir, "interactive.txt"), "FUNCNAME=(probe_pc)|0=niu");
+
+    // Switching to real script-file mode must still contribute the `main` frame.
+    session
+        .variables()
+        .set("__RUBASH_SCRIPT_NAME", "real_script.sh");
+    let script_src = concat!(
+        "probe_script() { printf 'FUNCNAME=(%s)' "${FUNCNAME[*]}" > "$OUT/script.txt"; }\n",
+        "probe_script",
+    );
+    let script_outcome = session.run(script_src, &opts()).expect("script run succeeds");
+    assert_eq!(script_outcome.status, 0);
+    assert_eq!(read(&dir, "script.txt"), "FUNCNAME=(probe_script main)");
+}

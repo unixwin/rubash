@@ -1993,13 +1993,13 @@ impl Session {
         if self.executor.take_parse_error() {
             self.executor.take_exit_jump_pending();
         }
-        match old_in_source {
-            Some(value) => self.executor.set_env("__RUBASH_IN_SOURCE", &value),
-            None => self.executor.remove_env("__RUBASH_IN_SOURCE"),
-        }
         match old_script_name {
             Some(value) => self.executor.set_env("__RUBASH_SCRIPT_NAME", &value),
             None => self.executor.remove_env("__RUBASH_SCRIPT_NAME"),
+        }
+        match old_in_source {
+            Some(value) => self.executor.set_env("__RUBASH_IN_SOURCE", &value),
+            None => self.executor.remove_env("__RUBASH_IN_SOURCE"),
         }
         self.executor.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         Ok(status)
@@ -2308,7 +2308,7 @@ impl SessionBuilder {
             Executor::new()
         };
         if let Some(argv0) = &self.argv0 {
-            executor.set_env("__RUBASH_SCRIPT_NAME", argv0);
+            executor.set_argv0_name(argv0);
         }
         for (name, value) in &self.environment {
             // rubash#3207: host seeds are RAW data — entry-encode each

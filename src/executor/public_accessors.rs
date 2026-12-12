@@ -1942,6 +1942,9 @@ impl Executor {
                 }
                 return;
             }
+            // rubash#4569: an explicit top-level script-name binding establishes
+            // script-file mode, clearing any earlier argv0-only seed.
+            self.shell_state.script_name_is_argv0_only = false;
             // rubash#3125: record the seed alongside the stack
             // (see the field doc on `bash_source_seed`).
             self.shell_state.bash_source_stack = vec![source_value.clone()];
@@ -1949,6 +1952,22 @@ impl Executor {
             if !bash_source_import_severed {
                 store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", vec![source_value]);
             }
+        }
+    }
+
+    /// rubash#4569: seed `__RUBASH_SCRIPT_NAME` from `SessionBuilder::argv0`
+    /// as the shell's `$0` / diagnostic identity without synthesizing a script
+    /// `main` frame in `FUNCNAME`/`BASH_LINENO`/`BASH_SOURCE`.
+    pub(crate) fn set_argv0_name(&mut self, argv0: &str) {
+        self.set_env("__RUBASH_SCRIPT_NAME", argv0);
+        self.shell_state.script_name_is_argv0_only = true;
+        let bash_source_import_severed = is_marked_var(
+            &self.shell_state.env_vars,
+            crate::executor::UNSET_DYNAMIC_VARS,
+            "BASH_SOURCE",
+        );
+        if !bash_source_import_severed {
+            store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", Vec::<String>::new());
         }
     }
 

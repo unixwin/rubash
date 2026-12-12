@@ -953,6 +953,7 @@ impl Executor {
         let saved_positional_params = self.shell_state.positional_window_cloned();
         let saved_bash_source_stack = self.shell_state.bash_source_stack.clone();
         let saved_bash_source_seed = self.shell_state.bash_source_seed.clone();
+        let saved_script_name_is_argv0_only = self.shell_state.script_name_is_argv0_only;
         let saved_bash_lineno_stack = self.shell_state.bash_lineno_stack.clone();
         let saved_bash_argc_stack = self.shell_state.bash_argc_stack.clone();
         let saved_bash_argv_stack = self.shell_state.bash_argv_stack.clone();
@@ -1598,6 +1599,7 @@ impl Executor {
         self.tempenv_previous = saved_tempenv_previous;
         self.shell_state.bash_source_stack = saved_bash_source_stack;
         self.shell_state.bash_source_seed = saved_bash_source_seed;
+        self.shell_state.script_name_is_argv0_only = saved_script_name_is_argv0_only;
         self.shell_state.bash_lineno_stack = saved_bash_lineno_stack;
         self.shell_state.bash_argc_stack = saved_bash_argc_stack;
         self.shell_state.bash_argv_stack = saved_bash_argv_stack;
@@ -1722,13 +1724,13 @@ impl Executor {
         if self.take_parse_error() {
             self.take_exit_jump_pending();
         }
-        match old_in_source {
-            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
-            None => self.remove_env("__RUBASH_IN_SOURCE"),
-        }
         match old_script_name {
             Some(value) => self.set_env("__RUBASH_SCRIPT_NAME", &value),
             None => self.remove_env("__RUBASH_SCRIPT_NAME"),
+        }
+        match old_in_source {
+            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
+            None => self.remove_env("__RUBASH_IN_SOURCE"),
         }
         self.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         status

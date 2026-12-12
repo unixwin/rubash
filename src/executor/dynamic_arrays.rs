@@ -1500,6 +1500,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .contains_key("__RUBASH_SCRIPT_NAME")
+            && !self.shell_state.script_name_is_argv0_only
             && !self.shell_state.env_vars.contains_key("__RUBASH_IS_C")
             && !self
                 .shell_state

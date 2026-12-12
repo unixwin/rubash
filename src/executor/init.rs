@@ -1671,6 +1671,7 @@ impl Executor {
                 bash_lineno_stack: Vec::new(),
                 bash_source_stack: Vec::new(),
                 bash_source_seed: None,
+                script_name_is_argv0_only: false,
                 exit_unwind_leaked_frames: std::cell::Cell::new(0),
                 inherited_fork_frames: respawn_inherited_frames,
                 respawn_function_line_spans,
