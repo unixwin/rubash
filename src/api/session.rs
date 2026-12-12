@@ -1257,9 +1257,7 @@ impl Session {
     /// state (variables, functions, cwd); after the run returns,
     /// call [`CancelToken::reset`] before the next run.
     pub fn cancellation_token(&self) -> CancelToken {
-        self.executor
-            .cancel_token()
-            .expect("session executors always carry a cancellation token")
+        self.executor.cancel_token().unwrap_or_default()
     }
 
     pub fn interrupt(&mut self) {

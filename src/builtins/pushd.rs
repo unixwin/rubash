@@ -818,16 +818,19 @@ fn popd_chdir(
     // rubash#3788: the probe is the chdir verdict itself — see
     // executor::path::probe_directory_for_chdir. A stack word without
     // the search bit fails GNU's cd_to_string with EACCES.
-    let probed = crate::executor::path::probe_directory_for_chdir(&joined);
-    if let Err(error) = probed {
-        // cd.def:427: builtin_error("%s: %s", dirname, strerror(e)) reports
-        // the stored word, not the Windows-mapped path.
-        diag.free(format_args!(
-            "{target}: {}",
-            crate::posix_errors::message(&error)
-        ));
-        return Ok(None);
+    match crate::executor::path::probe_directory_for_chdir(&joined) {
+        Ok(next_cwd) => {
+            *cwd = next_cwd;
+            Ok(Some(PopdChdir::Real))
+        }
+        Err(error) => {
+            // cd.def:427: builtin_error("%s: %s", dirname, strerror(e)) reports
+            // the stored word, not the Windows-mapped path.
+            diag.free(format_args!(
+                "{target}: {}",
+                crate::posix_errors::message(&error)
+            ));
+            Ok(None)
+        }
     }
-    *cwd = probed.unwrap();
-    Ok(Some(PopdChdir::Real))
 }
