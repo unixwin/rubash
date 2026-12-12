@@ -42,6 +42,8 @@ mod issue4520_for_quoted_at_ctlesc_leak;
 mod issue4524_inline_tr_newline_set2;
 #[path = "issues_4400_4599/issue4526_redirected_procsub_funsub_stdout.rs"]
 mod issue4526_redirected_procsub_funsub_stdout;
+#[path = "issues_4400_4599/issue4522_large_proc_redirect_no_hang.rs"]
+mod issue4522_large_proc_redirect_no_hang;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
