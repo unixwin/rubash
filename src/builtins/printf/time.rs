@@ -7,13 +7,14 @@ use super::number::{invalid_number_error, parse_i64};
 use super::value::{apply_width, truncate_precision};
 use super::{FormatSpec, ParsedNumber};
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use strftime::strftime_subset;
 use zone::TimeZoneRule;
 
-pub(super) fn format_time_value(
+pub(super) fn format_time_value<S: BuildHasher>(
     value: &str,
     spec: &FormatSpec,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> (String, Option<String>) {
     let ParsedNumber {
         value: seconds,
@@ -71,7 +72,10 @@ pub(super) fn format_time_value(
     )
 }
 
-pub(crate) fn format_current_time(format: &str, env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn format_current_time<S: BuildHasher>(
+    format: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> String {
     let timezone = TimeZoneRule::from_env(
         env_vars.get("TZ").map(String::as_str),
         env_vars.get("TZDIR").map(String::as_str),
@@ -90,10 +94,10 @@ pub(crate) fn format_current_time(format: &str, env_vars: &HashMap<String, Strin
 /// from the day count, before `local_time` is consulted — the
 /// conversion behind it wraps its i32 year arithmetic for epochs
 /// this large.
-pub(crate) fn format_epoch_time_if_valid(
+pub(crate) fn format_epoch_time_if_valid<S: BuildHasher>(
     format: &str,
     epoch: i64,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> Option<String> {
     // Screen on the UTC year first, in i64: the civil conversion
     // behind `local_time` does its year arithmetic in i32 and wraps

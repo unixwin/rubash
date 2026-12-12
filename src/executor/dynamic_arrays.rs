@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// Lazy dynamic-parameter context for arithmetic evaluation — the port of
 /// GNU's read-time `dynamic_value` getters (variables.c:1844
@@ -44,9 +45,9 @@ impl ArithDynamicContext {
     /// first (identical to what `dynamic_parameter_value` returned), with
     /// the pure-env recompute as the absent-entry fallback for unit-test
     /// maps that never ran the Executor::new binding.
-    pub(in crate::executor) fn resolve(
+    pub(in crate::executor) fn resolve<S: BuildHasher>(
         &self,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
         name: &str,
     ) -> Option<String> {
         // rubash#2720: a shadowed name belongs to its plain binding;
@@ -162,8 +163,8 @@ impl ArithDynamicContext {
 /// variables.c:1526-1545 get_bash_argv0/assign_bash_argv0): the
 /// dollar_vars[0] chain lives entirely in env entries, so the arithmetic
 /// context can resolve BASH_ARGV0 without an Executor handle.
-pub(in crate::executor) fn script_name_value_from_env(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn script_name_value_from_env<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
 ) -> String {
     env_vars
         .get("BASH_ARGV0")
@@ -179,8 +180,8 @@ pub(in crate::executor) fn script_name_value_from_env(
 /// (plus the wall clock). Shared between `$SECONDS`-style parameter
 /// expansion (via [`Executor::dynamic_parameter_value`]) and arithmetic
 /// evaluation, whose parser carries no [`Executor`] handle.
-pub(in crate::executor) fn env_derived_dynamic_parameter_value(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn env_derived_dynamic_parameter_value<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     name: &str,
 ) -> Option<String> {
     match name {
@@ -1496,9 +1497,11 @@ impl Executor {
     /// BASH_SOURCE=(bash), BASH_LINENO=(2), all empty at top level;
     /// `printf 'f\n' | bash -s` → FUNCNAME=(f), BASH_SOURCE=().
     pub(in crate::executor) fn has_script_main_frame(&self) -> bool {
-        self.shell_state
-            .env_vars
-            .contains_key("__RUBASH_SCRIPT_NAME")
+        !self.shell_state.script_name_from_argv0
+            && self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_SCRIPT_NAME")
             && !self.shell_state.env_vars.contains_key("__RUBASH_IS_C")
             && !self
                 .shell_state

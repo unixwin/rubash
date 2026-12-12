@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 use crate::executor::mark_env_name;
@@ -61,8 +62,8 @@ const SHELL_OPTIONS: &[ShellOption] = &[
 pub(crate) const SET_O_PRINT_WIDTH: usize = 15;
 pub(crate) const SHOPT_O_PRINT_WIDTH: usize = 20;
 
-pub(crate) fn print_shell_options<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_options<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     recreate: bool,
     width: usize,
     stdout: &mut W,
@@ -93,8 +94,8 @@ where
     Ok(())
 }
 
-pub(crate) fn print_shell_options_by_state<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_options_by_state<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     enabled_state: bool,
     recreate: bool,
     width: usize,
@@ -127,8 +128,8 @@ where
     Ok(())
 }
 
-pub(crate) fn print_shell_option<W>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shell_option<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     name: &str,
     recreate: bool,
     width: usize,
@@ -179,7 +180,10 @@ pub(crate) fn shell_option_names() -> impl Iterator<Item = &'static str> {
     SHELL_OPTIONS.iter().map(|option| option.name)
 }
 
-pub(crate) fn shell_option_enabled(env_vars: &HashMap<String, String>, name: &str) -> bool {
+pub(crate) fn shell_option_enabled<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     // The option key (`__RUBASH_SETOPT_<name>` with `-` folded to `_`) is
     // short ASCII; build it in a stack buffer so the per-command/per-word
     // consults (is_brace_expand_enabled during word expansion, the
@@ -209,6 +213,38 @@ pub(crate) fn shell_option_enabled(env_vars: &HashMap<String, String>, name: &st
         .unwrap_or_else(|| shell_option_default(name))
 }
 
+/// Bit position of `name` in the cached option bitmap (rubash#3232):
+/// `SHELL_OPTIONS` in declaration order, with the flag-only
+/// `restricted` in the slot right after them. `None` for a name outside
+/// the bitmap universe.
+pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
+    if name == "restricted" {
+        return Some(SHELL_OPTIONS.len() as u32);
+    }
+    SHELL_OPTIONS
+        .iter()
+        .position(|option| option.name == name)
+        .map(|index| index as u32)
+}
+
+/// The whole `set -o` option state as one bitmap (bit layout:
+/// [`shell_option_bit`]), built by probing every option once through
+/// [`shell_option_enabled`]. `VarTable` caches this against the SETOPT
+/// write generation so the per-command option probes become one
+/// integer read (rubash#3232 plan item 4).
+pub(crate) fn shell_option_bitmap<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
+    let mut bitmap = 0u64;
+    for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+        if shell_option_enabled(env_vars, option.name) {
+            bitmap |= 1u64 << index;
+        }
+    }
+    if shell_option_enabled(env_vars, "restricted") {
+        bitmap |= 1u64 << SHELL_OPTIONS.len();
+    }
+    bitmap
+}
+
 fn shell_option_default(name: &str) -> bool {
     // Hot path: `shell_option_enabled` is consulted per command (verbose in
     // set_current_command, errexit/xtrace in the dispatch preambles) and per
@@ -229,7 +265,7 @@ fn shell_option_default(name: &str) -> bool {
     }
 }
 
-pub(crate) fn shellopts_value(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn shellopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     SHELL_OPTIONS
         .iter()
         .map(|option| option.name)
@@ -399,13 +435,7 @@ fn apply_posix_mode_walk(
         return;
     }
     if enabled {
-        for option in [
-            "interactive_comments",
-            "sourcepath",
-            "expand_aliases",
-            "inherit_errexit",
-            "shift_verbose",
-        ] {
+        for option in crate::shell::state::POSIX_DERIVED_OPTIONS {
             // general.c posix_initialize writes these directly, NOT via
             // toggle_shopts, so $BASHOPTS keeps its prior snapshot
             // (rubash#1055).

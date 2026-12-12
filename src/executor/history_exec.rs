@@ -86,7 +86,7 @@ fn comment_char_armed_of(executor: &Executor) -> bool {
 /// eval line). The Print arm below therefore keeps the plain option
 /// gate, not this helper.
 fn history_remembering(executor: &Executor) -> bool {
-    crate::builtins::set::shell_option_enabled(&executor.shell_state.env_vars, "history")
+    executor.shell_state.env_vars.shell_option_enabled("history")
         && executor.nohist_parse_depth.get() == 0
         // PROMPT_COMMAND runs through execute_variable_command's own
         // parse_and_execute (eval.c:305, SEVAL_NOHIST) rather than

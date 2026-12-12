@@ -173,8 +173,11 @@ pub(crate) fn readonly_error_prefix(get: &CarrierGet<'_>, gnu_errfmt: bool) -> S
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    use std::hash::BuildHasher;
 
-    fn getter(map: &HashMap<String, String>) -> impl Fn(&str) -> Option<String> + '_ {
+    fn getter<S: BuildHasher>(
+        map: &HashMap<String, String, S>,
+    ) -> impl Fn(&str) -> Option<String> + '_ {
         move |key: &str| map.get(key).cloned()
     }
 

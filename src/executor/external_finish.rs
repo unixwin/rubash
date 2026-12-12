@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::ast_exec::is_closed_output_io_error;
 use crate::executor::markers::DATA_DOLLAR_STR;
+use std::hash::BuildHasher;
 
 impl Executor {
     /// Emits an emulated external command's bare stdout write-error
@@ -906,9 +907,9 @@ impl Executor {
             for env_name in imported_fn_env_names {
                 self.shell_state.env_vars.remove(&env_name);
             }
-            self.shell_state.functions = imported_funcs;
-            self.shell_state.function_definition_redirects = HashMap::new();
-            self.shell_state.function_def_infos = imported_def_infos;
+            self.shell_state.functions = imported_funcs.into();
+            self.shell_state.function_definition_redirects = HashMap::new().into();
+            self.shell_state.function_def_infos = imported_def_infos.into();
             self.shell_state.aliases = HashMap::new();
             self.shell_state.bump_alias_generation();
             // Exec-model child (fresh process): empty job table — the
@@ -952,6 +953,7 @@ impl Executor {
         let saved_positional_params = self.shell_state.positional_window_cloned();
         let saved_bash_source_stack = self.shell_state.bash_source_stack.clone();
         let saved_bash_source_seed = self.shell_state.bash_source_seed.clone();
+        let saved_script_name_from_argv0 = self.shell_state.script_name_from_argv0;
         let saved_bash_lineno_stack = self.shell_state.bash_lineno_stack.clone();
         let saved_bash_argc_stack = self.shell_state.bash_argc_stack.clone();
         let saved_bash_argv_stack = self.shell_state.bash_argv_stack.clone();
@@ -1597,6 +1599,7 @@ impl Executor {
         self.tempenv_previous = saved_tempenv_previous;
         self.shell_state.bash_source_stack = saved_bash_source_stack;
         self.shell_state.bash_source_seed = saved_bash_source_seed;
+        self.shell_state.script_name_from_argv0 = saved_script_name_from_argv0;
         self.shell_state.bash_lineno_stack = saved_bash_lineno_stack;
         self.shell_state.bash_argc_stack = saved_bash_argc_stack;
         self.shell_state.bash_argv_stack = saved_bash_argv_stack;
@@ -1685,7 +1688,7 @@ impl Executor {
             self,
             false,
             act_like_sh,
-            crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix"),
+            self.shell_state.env_vars.shell_option_enabled("posix"),
         )?;
         let status = self.run_child_startup_file(&file);
         if self.take_exit_jump_pending() {
@@ -1721,13 +1724,13 @@ impl Executor {
         if self.take_parse_error() {
             self.take_exit_jump_pending();
         }
-        match old_in_source {
-            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
-            None => self.remove_env("__RUBASH_IN_SOURCE"),
-        }
         match old_script_name {
             Some(value) => self.set_env("__RUBASH_SCRIPT_NAME", &value),
             None => self.remove_env("__RUBASH_SCRIPT_NAME"),
+        }
+        match old_in_source {
+            Some(value) => self.set_env("__RUBASH_IN_SOURCE", &value),
+            None => self.remove_env("__RUBASH_IN_SOURCE"),
         }
         self.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         status
@@ -1850,9 +1853,9 @@ impl Executor {
     }
 }
 
-fn direct_windows_shell_script_path(
+fn direct_windows_shell_script_path<S: BuildHasher>(
     command_name: &str,
-    env_vars: &std::collections::HashMap<String, String>,
+    env_vars: &std::collections::HashMap<String, String, S>,
 ) -> Option<std::path::PathBuf> {
     if !cfg!(windows) {
         return None;

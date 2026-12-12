@@ -4424,7 +4424,7 @@ impl Executor {
         // SIGINT/SIGQUIT while job control is off — the entry-ignore marker
         // the `&` respawn stamps.
         #[cfg(unix)]
-        if !crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "monitor") {
+        if !self.shell_state.env_vars.shell_option_enabled("monitor") {
             env_map.insert(
                 crate::signals::ASYNC_CHILD_ENV_KEY.to_string(),
                 "1".to_string(),

@@ -38,6 +38,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Debug;
 use std::fs;
+use std::hash::BuildHasher;
 use std::io;
 use std::rc::Rc;
 
@@ -730,10 +731,10 @@ fn strtol_seconds(text: &str) -> i64 {
 /// (or whose local year does not fit a C int) with non-empty text
 /// renders `<stamp text>: invalid timestamp`; an entry carrying no
 /// stamp at all renders `??`.
-pub fn render_timestamp(
+pub fn render_timestamp<S: BuildHasher>(
     stamp: Option<&str>,
     format: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> String {
     let stamp = stamp.unwrap_or("");
     let epoch = stamp_epoch(stamp);

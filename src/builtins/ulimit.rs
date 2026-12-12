@@ -54,6 +54,7 @@
 
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 use super::diagnostic::diagnostic_prefix;
@@ -368,9 +369,9 @@ mod plat {
     /// effective limit is the env-cell overlay — a cell carries the
     /// region's own `ulimit` sets; absent cells inherit the real rlimit
     /// (the parent process's value, exactly like GNU's child).
-    pub(super) fn get(
+    pub(super) fn get<S: BuildHasher>(
         option: char,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
         virtualized: bool,
     ) -> io::Result<(u64, u64)> {
         if option == 'p' {
@@ -735,9 +736,9 @@ mod plat {
         }
     }
 
-    pub(super) fn get(
+    pub(super) fn get<S: BuildHasher>(
         option: char,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
         _virtualized: bool,
     ) -> io::Result<(u64, u64)> {
         if let Some(cell) = env_vars.get(&key(option)) {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 
 /// Ingest the process environment as (name, value) pairs, dropping the
 /// entries Unicode cannot represent.
@@ -244,8 +245,8 @@ pub(in crate::executor) fn local_export_env_entry_applies(
         && env_vars.get(name).is_some())
 }
 
-pub(in crate::executor) fn local_export_env_values(
-    env_vars: &HashMap<String, String>,
+pub(in crate::executor) fn local_export_env_values<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
 ) -> Vec<(String, String)> {
     env_vars
         .get(LOCAL_EXPORT_ENV)

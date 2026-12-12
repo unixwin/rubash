@@ -3,11 +3,15 @@ use crate::builtins::cd::paths::validated_logical_pwd;
 use crate::executor::path::{shell_path_to_windows, shell_pwd_display_path};
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::path::Path;
 
 const SEP: char = crate::executor::markers::DIR_STACK_FIELD_SEP;
 
-pub(crate) fn load_stack(env_vars: &HashMap<String, String>, cwd: &Path) -> Vec<String> {
+pub(crate) fn load_stack<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> Vec<String> {
     let carrier = load_stack_carrier(env_vars);
     if !carrier.is_empty() {
         // GNU pushd.def:301 pushes the RAW -n operand word (savestring),
@@ -33,7 +37,10 @@ pub(crate) fn load_stack(env_vars: &HashMap<String, String>, cwd: &Path) -> Vec<
 /// here let a forged `PWD=/elsewhere` leak into dirs / ${DIRSTACK[0]} /
 /// ${#DIRSTACK[@]} even though no directory change ever happened
 /// (rubash#2408).
-fn validated_stack_top(env_vars: &HashMap<String, String>, cwd: &Path) -> String {
+fn validated_stack_top<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> String {
     let validated = validated_logical_pwd(env_vars, cwd);
     shell_pwd_display_path(&validated.to_string_lossy())
 }
@@ -43,7 +50,9 @@ fn validated_stack_top(env_vars: &HashMap<String, String>, cwd: &Path) -> String
 /// consults pushd_directory_list and $PWD, never the working directory,
 /// so the tilde layer composes from this plus $PWD rather than from
 /// load_stack's validated element 0 (rubash#2408).
-pub(crate) fn load_stack_carrier(env_vars: &HashMap<String, String>) -> Vec<String> {
+pub(crate) fn load_stack_carrier<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     match env_vars.get(DIR_STACK) {
         Some(value) if !value.is_empty() => value.split(SEP).map(str::to_string).collect(),
         _ => Vec::new(),
@@ -64,15 +73,18 @@ pub(crate) fn save_stack(env_vars: &mut VarTable, stack: &[String]) {
     env_vars.note_mirror_write("DIRSTACK");
 }
 
-pub(crate) fn stack_value(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn stack_value<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
     index: usize,
 ) -> Option<String> {
     load_stack(env_vars, cwd).get(index).cloned()
 }
 
-pub(crate) fn stack_words(env_vars: &HashMap<String, String>, cwd: &Path) -> String {
+pub(crate) fn stack_words<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    cwd: &Path,
+) -> String {
     load_stack(env_vars, cwd).join(" ")
 }
 
@@ -98,7 +110,10 @@ pub(crate) fn set_stack_value(env_vars: &mut VarTable, cwd: &Path, index: usize,
     }
 }
 
-pub(super) fn logical_dir_exists(dir: &str, env_vars: &HashMap<String, String>) -> bool {
+pub(super) fn logical_dir_exists<S: BuildHasher>(
+    dir: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> bool {
     // The shell keeps POSIX-looking paths in PWD even on Windows.  Resolve
     // those paths before checking them, while allowing relative operands such
     // as `pushd .` and `pushd ..` against the process working directory.
@@ -120,9 +135,9 @@ pub(super) fn logical_dir_exists(dir: &str, env_vars: &HashMap<String, String>) 
 /// missing path fails ENOENT ("No such file or directory"), and a
 /// directory without the search bit fails EACCES ("Permission denied",
 /// rubash#3788). Reporting ENOENT for both mislabels the regular-file case (rubash#1350).
-pub(super) fn dir_operand_error_text(
+pub(super) fn dir_operand_error_text<S: BuildHasher>(
     dir: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
 ) -> &'static str {
     let mapped = shell_path_to_windows(dir, env_vars);
     if mapped.is_dir() && !crate::executor::path::directory_has_search_permission(&mapped) {
@@ -147,9 +162,9 @@ pub(super) fn dir_operand_error_text(
 /// `unset PWD; pushd a` look up `/a` and `PWD=/wrong; pushd a` look up
 /// `/wrong/a` (rubash#3396). This lexical step stays separate from
 /// Windows filesystem mapping so POSIX paths remain visible as POSIX paths.
-pub(super) fn normalize_stack_dir(
+pub(super) fn normalize_stack_dir<S: BuildHasher>(
     dir: &str,
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> String {
     let dir = dir.replace('\\', "/");

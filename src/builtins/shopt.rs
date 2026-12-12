@@ -19,8 +19,8 @@ use support::{default_state, print_all_shopts, print_shopt, print_shopts_by_stat
 /// so the bytes are the builtin's: `-O` renders `name<TAB>on|off` (the bare
 /// `shopt` listing, reusable=false), `+O` the `shopt -s|-u name` recreate
 /// list (the `shopt -p` listing, reusable=true).
-pub(crate) fn print_shopt_listing<W: Write>(
-    env_vars: &HashMap<String, String>,
+pub(crate) fn print_shopt_listing<W: Write, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     reusable: bool,
     stdout: &mut W,
 ) -> io::Result<()> {
@@ -32,6 +32,7 @@ use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,11 +57,11 @@ pub(crate) fn checkhash_enabled() -> bool {
     CHECKHASH.load(Ordering::Relaxed)
 }
 
-pub(crate) fn cdable_vars_enabled(env_vars: &HashMap<String, String>) -> bool {
+pub(crate) fn cdable_vars_enabled<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> bool {
     option_enabled(env_vars, "cdable_vars")
 }
 
-pub(crate) fn bashopts_value(env_vars: &HashMap<String, String>) -> String {
+pub(crate) fn bashopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     SHOPT_OPTIONS
         .iter()
         .copied()
@@ -481,7 +482,10 @@ fn canonical_shopt_name(name: &str) -> &str {
     }
 }
 
-pub(crate) fn option_enabled(env_vars: &HashMap<String, String>, name: &str) -> bool {
+pub(crate) fn option_enabled<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    name: &str,
+) -> bool {
     let name = canonical_shopt_name(name);
     match name {
         "xpg_echo" => xpg_echo_enabled(),
@@ -502,7 +506,7 @@ pub(crate) fn option_enabled(env_vars: &HashMap<String, String>, name: &str) -> 
 /// 5.3 default. Every level-keyed behavior (`unset` `VA_ALLOWALL`,
 /// `test -v` `AV_ATSTARKEYS`, `=~` quoted-RHS mode) reads this — never
 /// `BASH_COMPAT` or a compatNN flag directly.
-pub(crate) fn compatibility_level(env_vars: &HashMap<String, String>) -> u32 {
+pub(crate) fn compatibility_level<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u32 {
     derived_level(
         |flag| option_enabled(env_vars, flag),
         env_vars.get("BASH_COMPAT").map(String::as_str),
@@ -567,7 +571,7 @@ fn set_active_compat_flag(env_vars: &mut crate::shell::var_table::VarTable, acti
 }
 
 /// First set compat flag in GNU priority order (`shopt.def:676-689`).
-fn first_set_compat_level(env_vars: &HashMap<String, String>) -> Option<u32> {
+fn first_set_compat_level<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<u32> {
     compat::COMPAT_FLAGS
         .iter()
         .find(|(flag, _)| option_enabled(env_vars, flag))
@@ -581,7 +585,7 @@ fn first_set_compat_level(env_vars: &HashMap<String, String>) -> Option<u32> {
 /// a HashSet. The former per-query rebuild allocated one String per
 /// enabled option on every lookup — a measured hot cost of each `(( ))`
 /// evaluation and each glob word (rubash#156/#157).
-fn state_contains(env_vars: &HashMap<String, String>, name: &str) -> bool {
+fn state_contains<S: BuildHasher>(env_vars: &HashMap<String, String, S>, name: &str) -> bool {
     match env_vars.get(SHOPT_STATE) {
         Some(value) => value.split(DATA_DOLLAR).any(|entry| entry == name),
         // rubash#237: while the serialized state is unset (a script that
@@ -753,7 +757,7 @@ fn apply_shopt_compat_change(
     None
 }
 
-fn state(env_vars: &HashMap<String, String>) -> HashSet<String> {
+fn state<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> HashSet<String> {
     let Some(value) = env_vars.get(SHOPT_STATE) else {
         return default_state();
     };

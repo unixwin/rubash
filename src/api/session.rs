@@ -12,6 +12,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1131,7 +1132,10 @@ impl Session {
     /// delegate to the one resolver in `executor::path`, so
     /// the contract and the tier-C form cannot disagree
     /// about a spelling.
-    pub fn resolve_shell_path_from_env(path: &str, env_vars: &HashMap<String, String>) -> PathBuf {
+    pub fn resolve_shell_path_from_env<S: BuildHasher>(
+        path: &str,
+        env_vars: &HashMap<String, String, S>,
+    ) -> PathBuf {
         Executor::resolve_shell_path_from_env(path, env_vars)
     }
 
@@ -1142,9 +1146,9 @@ impl Session {
     /// delegating to the same `executor::path` function —
     /// logical command directories resolve to their real
     /// backing directory below the configured shell root.
-    pub fn resolve_shell_path_process_entries_from_env(
+    pub fn resolve_shell_path_process_entries_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &HashMap<String, String>,
+        env_vars: &HashMap<String, String, S>,
     ) -> Vec<PathBuf> {
         Executor::resolve_shell_path_process_entries_from_env(path, env_vars)
     }
@@ -1322,9 +1326,9 @@ impl Session {
     /// the attribute pseudo-entries the executor's snapshot
     /// materializes, presented sorted by name. The `&self`
     /// form of the full-table read hosts used to make through
-    /// the tier-C seam (`executor().env_vars_snapshot()` —
-    /// the process-PATH synchronization reads the table as
-    /// conversion context, exported or not). One source with
+    /// the tier-C seam (`executor().env_vars_snapshot()`).
+    /// The prompt mirror uses this view. PATH synchronization
+    /// resolves entries against the live session. One source with
     /// [`CompletionView`]'s `env` component — the shared
     /// rendering in `completion_view::full_env_sorted` over
     /// the executor's own snapshot — so this face, the
@@ -1989,13 +1993,13 @@ impl Session {
         if self.executor.take_parse_error() {
             self.executor.take_exit_jump_pending();
         }
-        match old_in_source {
-            Some(value) => self.executor.set_env("__RUBASH_IN_SOURCE", &value),
-            None => self.executor.remove_env("__RUBASH_IN_SOURCE"),
-        }
         match old_script_name {
             Some(value) => self.executor.set_env("__RUBASH_SCRIPT_NAME", &value),
             None => self.executor.remove_env("__RUBASH_SCRIPT_NAME"),
+        }
+        match old_in_source {
+            Some(value) => self.executor.set_env("__RUBASH_IN_SOURCE", &value),
+            None => self.executor.remove_env("__RUBASH_IN_SOURCE"),
         }
         self.executor.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
         Ok(status)
@@ -2304,7 +2308,7 @@ impl SessionBuilder {
             Executor::new()
         };
         if let Some(argv0) = &self.argv0 {
-            executor.set_env("__RUBASH_SCRIPT_NAME", argv0);
+            executor.set_argv0_identity(argv0);
         }
         for (name, value) in &self.environment {
             // rubash#3207: host seeds are RAW data — entry-encode each

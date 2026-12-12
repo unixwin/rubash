@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 pub(crate) const SHOPT_OPTIONS: &[&str] = &[
@@ -86,8 +87,8 @@ pub(super) fn default_state_contains(name: &str) -> bool {
     default_enabled(name) && SHOPT_OPTIONS.contains(&name)
 }
 
-pub(super) fn print_all_shopts<W>(
-    env_vars: &HashMap<String, String>,
+pub(super) fn print_all_shopts<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     reusable: bool,
     stdout: &mut W,
 ) -> io::Result<()>
@@ -100,8 +101,8 @@ where
     Ok(())
 }
 
-pub(super) fn print_shopts_by_state<W>(
-    env_vars: &HashMap<String, String>,
+pub(super) fn print_shopts_by_state<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     enabled: bool,
     reusable: bool,
     stdout: &mut W,
@@ -117,8 +118,8 @@ where
     Ok(())
 }
 
-pub(super) fn print_shopt<W>(
-    env_vars: &HashMap<String, String>,
+pub(super) fn print_shopt<W, S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
     name: &str,
     reusable: bool,
     stdout: &mut W,

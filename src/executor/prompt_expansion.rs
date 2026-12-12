@@ -1,4 +1,5 @@
 use super::*;
+use std::hash::BuildHasher;
 
 /// Apply `ansic_quote` to a word when it contains non-printable characters
 /// or raw-byte markers (GNU print_cmd.c xtrace_print_word calls ansic_quote
@@ -722,9 +723,7 @@ impl Executor {
                 // (rubash#1042) while every other flag — and `$-` anywhere
                 // else — is unaffected.
                 Some("xtrace") if self.shell_state.xtrace_suspended.get() > 0 => false,
-                Some(option) => {
-                    crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, option)
-                }
+                Some(option) => self.shell_state.env_vars.shell_option_enabled(option),
                 None => self.shell_state.forced_interactive,
             };
             if on {
@@ -762,7 +761,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn noexec_enabled(&self) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "noexec")
+        self.shell_state.env_vars.shell_option_enabled("noexec")
     }
 
     pub(in crate::executor) fn errexit_enabled(&self) -> bool {
@@ -773,7 +772,7 @@ impl Executor {
         // a long-form `set +o errexit` left it behind and resurrected the
         // flag through the old `marker || attr` read. The option-table
         // entry is the single source (same for xtrace below).
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "errexit")
+        self.shell_state.env_vars.shell_option_enabled("errexit")
     }
 
     pub(in crate::executor) fn errexit_is_active(&self) -> bool {
@@ -806,7 +805,7 @@ impl Executor {
         // The suspension counter is that flag flip; it also gates the
         // `$-` read below (rubash#1042).
         self.shell_state.xtrace_suspended.get() == 0
-            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
+            && self.shell_state.env_vars.shell_option_enabled("xtrace")
     }
 
     /// Expanded PS4 prefix for `set -x` tracing (Bash prints the expanded
@@ -1201,7 +1200,7 @@ impl Executor {
     }
 }
 
-fn prompt_release_version(env_vars: &HashMap<String, String>) -> String {
+fn prompt_release_version<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     let version = env_vars
         .get("BASH_VERSION")
         .cloned()
@@ -1212,7 +1211,7 @@ fn prompt_release_version(env_vars: &HashMap<String, String>) -> String {
         .unwrap_or(version)
 }
 
-fn prompt_short_version(env_vars: &HashMap<String, String>) -> String {
+fn prompt_short_version<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
     let release = prompt_release_version(env_vars);
     let mut parts = release.split('.');
     match (parts.next(), parts.next()) {
@@ -1230,7 +1229,7 @@ fn prompt_short_version(env_vars: &HashMap<String, String>) -> String {
 /// than N separators after the prefix (general.c:967-968), when nothing
 /// precedes the kept tail (general.c:984-985), or when the elided span
 /// is <= 3 characters (general.c:987-988).
-fn prompt_dirtrim(name: &str, env_vars: &HashMap<String, String>) -> String {
+fn prompt_dirtrim<S: BuildHasher>(name: &str, env_vars: &HashMap<String, String, S>) -> String {
     let Some(value) = env_vars.get("PROMPT_DIRTRIM") else {
         return name.to_string();
     };
@@ -1282,7 +1281,7 @@ fn prompt_dirtrim(name: &str, env_vars: &HashMap<String, String>) -> String {
     format!("{}...{}", &name[..beg], &name[tail..])
 }
 
-fn prompt_terminal_basename(_env_vars: &HashMap<String, String>) -> String {
+fn prompt_terminal_basename<S: BuildHasher>(_env_vars: &HashMap<String, String, S>) -> String {
     // GNU parse.y:6598-6607 `case 'l'`: ttyname(fileno(stdin)) basename,
     // else the literal "tty". The TTY/SSH_TTY lookup was wrong (those are
     // not consulted); the name comes from the stdin file descriptor.
@@ -1317,7 +1316,7 @@ fn prompt_terminal_basename(_env_vars: &HashMap<String, String>) -> String {
     }
 }
 
-fn prompt_dollar(env_vars: &HashMap<String, String>) -> char {
+fn prompt_dollar<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> char {
     if env_vars.get("EUID").map(String::as_str) == Some("0") {
         '#'
     } else {

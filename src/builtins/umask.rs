@@ -8,6 +8,7 @@ use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use crate::shell::var_table::VarTable;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 const EXECUTION_SUCCESS: i32 = 0;
@@ -179,7 +180,7 @@ pub(crate) fn apply_process_umask(mask: u32) {
     }
 }
 
-fn current_mask(env_vars: &HashMap<String, String>) -> u32 {
+fn current_mask<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u32 {
     if let Some(mask) = env_vars
         .get("__RUBASH_UMASK")
         .and_then(|value| u32::from_str_radix(value, 8).ok())

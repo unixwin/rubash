@@ -1,5 +1,6 @@
 use super::*;
 use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
 
 /// array.c:516 array_insert over the sparse PIPESTATUS entry list:
 /// an element already living at `index` is replaced in place (the
@@ -1763,9 +1764,9 @@ impl Executor {
     ///
     /// Host layers use this when they have an environment map but do not own
     /// the executor instance, such as process-plugin working-directory setup.
-    pub fn resolve_shell_path_from_env(
+    pub fn resolve_shell_path_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &std::collections::HashMap<String, String>,
+        env_vars: &std::collections::HashMap<String, String, S>,
     ) -> std::path::PathBuf {
         crate::executor::path::resolve_shell_path_from_env(path, env_vars)
     }
@@ -1773,9 +1774,9 @@ impl Executor {
     /// Resolve one shell PATH entry into native directories for a Windows
     /// child. Logical command directories resolve to their real backing
     /// directory below the configured shell root.
-    pub fn resolve_shell_path_process_entries_from_env(
+    pub fn resolve_shell_path_process_entries_from_env<S: BuildHasher>(
         path: &str,
-        env_vars: &std::collections::HashMap<String, String>,
+        env_vars: &std::collections::HashMap<String, String, S>,
     ) -> Vec<std::path::PathBuf> {
         crate::executor::path::shell_path_process_entries(path, env_vars)
     }
@@ -1922,6 +1923,7 @@ impl Executor {
                 }
                 return;
             }
+            self.shell_state.script_name_from_argv0 = false;
             if self.shell_state.env_vars.contains_key("__RUBASH_IS_C") {
                 // `-c` invocation (host seeded IS_C before the name):
                 // BASH_SOURCE stays the set-but-empty array (rubash#1306),
@@ -1948,6 +1950,23 @@ impl Executor {
             if !bash_source_import_severed {
                 store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", vec![source_value]);
             }
+        }
+    }
+
+    /// rubash#4569: record `SessionBuilder::argv0` as the session's
+    /// `$0`/diagnostic-prefix identity without claiming a script-file
+    /// `main` frame. The stored `BASH_SOURCE` array stays empty while the
+    /// bottom seed remains on `bash_source_stack`, matching `-c` and stdin.
+    pub(crate) fn set_argv0_identity(&mut self, argv0: &str) {
+        self.set_env("__RUBASH_SCRIPT_NAME", argv0);
+        self.shell_state.script_name_from_argv0 = true;
+        let bash_source_import_severed = is_marked_var(
+            &self.shell_state.env_vars,
+            crate::executor::UNSET_DYNAMIC_VARS,
+            "BASH_SOURCE",
+        );
+        if !bash_source_import_severed {
+            store_indexed_array_state(&mut self.shell_state, "BASH_SOURCE", Vec::<String>::new());
         }
     }
 
@@ -1978,6 +1997,7 @@ impl Executor {
                 self.shell_state.forced_interactive = false;
             }
             "__RUBASH_LOGIN_SHELL" => self.shell_state.invocation_login = false,
+            "__RUBASH_SCRIPT_NAME" => self.shell_state.script_name_from_argv0 = false,
             _ => {}
         }
         // G-03 / rubash#4205: a host-directed removal is still this
@@ -2331,7 +2351,9 @@ impl Executor {
     /// (shell.c run_startup_files' posixly_correct test) read the
     /// mode the invocation layer armed through this face.
     pub fn shell_option_enabled(&self, name: &str) -> bool {
-        crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, name)
+        // rubash#3232: served from the VarTable's generation-tagged
+        // option bitmap instead of a fresh map probe per call.
+        self.shell_state.env_vars.shell_option_enabled(name)
     }
 
     pub fn set_shopt_option(&mut self, name: &str, enabled: bool) -> bool {
@@ -2670,8 +2692,15 @@ impl Executor {
     pub fn env_vars_snapshot(&self) -> HashMap<String, String> {
         // Materialize marker strings so snapshots keep the historical
         // shape (child-env bootstrapping reads them); the live table
-        // itself stays write-behind (#916).
-        let mut snapshot = self.shell_state.env_vars.values_map().clone();
+        // itself stays write-behind (#916). The live table is Fx-hashed
+        // (#3232); the snapshot keeps the std map type, so convert.
+        let mut snapshot: HashMap<String, String> = self
+            .shell_state
+            .env_vars
+            .values_map()
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
         for key in crate::shell::var_table::ATTR_KEYS {
             match self.shell_state.env_vars.rendered_attr_list(key) {
                 Some(rendered) => {
@@ -2732,7 +2761,7 @@ impl Executor {
         (cwd, root)
     }
 
-    pub fn env_vars(&self) -> &HashMap<String, String> {
+    pub fn env_vars(&self) -> &rustc_hash::FxHashMap<String, String> {
         self.shell_state.env_vars.values_map()
     }
 
@@ -3642,8 +3671,8 @@ impl Executor {
     /// __RUBASH_SHELL_NAME (argv[0], main.rs) is consulted before the
     /// BASH_ARGV0 fallback. rubash#162 N6: this prolog used to print the
     /// full executable path.
-    pub(in crate::executor) fn interactive_shell_basename(
-        env_vars: &HashMap<String, String>,
+    pub(in crate::executor) fn interactive_shell_basename<S: BuildHasher>(
+        env_vars: &HashMap<String, String, S>,
     ) -> String {
         // rubash#3355: GNU error.c:115 get_name_for_error only takes
         // base_pathname(shell_name) when shell_name is non-empty

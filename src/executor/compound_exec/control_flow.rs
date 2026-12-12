@@ -1990,8 +1990,8 @@ impl Executor {
         if self.arith_counter_trap_installed() || self.debugger_session_here() {
             return None;
         }
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "verbose")
+        if self.shell_state.env_vars.shell_option_enabled("xtrace")
+            || self.shell_state.env_vars.shell_option_enabled("verbose")
             || crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extdebug")
             || crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "functrace")
             || self.errexit_enabled()
@@ -2145,8 +2145,8 @@ impl Executor {
         if self.arith_counter_trap_installed() {
             return None;
         }
-        if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "xtrace")
-            || crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "verbose")
+        if self.shell_state.env_vars.shell_option_enabled("xtrace")
+            || self.shell_state.env_vars.shell_option_enabled("verbose")
         {
             return None;
         }

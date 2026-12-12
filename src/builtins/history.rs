@@ -6,6 +6,7 @@
 //   sh_invalidnum() / sh_erange()
 
 use std::collections::HashMap;
+use std::hash::BuildHasher;
 use std::io::{self, Write};
 
 const EXECUTION_SUCCESS: i32 = 0;
@@ -37,14 +38,14 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn execute_with_history<E, O>(
+pub fn execute_with_history<E, O, S: BuildHasher>(
     args: &[String],
     diagnostic_prefix: &str,
     entries: &[String],
     history_base: usize,
     time_format: Option<&str>,
     stamps: &[String],
-    env_vars: &HashMap<String, String>,
+    env_vars: &HashMap<String, String, S>,
     stdout: &mut O,
     stderr: &mut E,
     surplus: &mut bool,
