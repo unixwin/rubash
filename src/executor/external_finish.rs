@@ -907,9 +907,9 @@ impl Executor {
             for env_name in imported_fn_env_names {
                 self.shell_state.env_vars.remove(&env_name);
             }
-            self.shell_state.functions = imported_funcs;
-            self.shell_state.function_definition_redirects = HashMap::new();
-            self.shell_state.function_def_infos = imported_def_infos;
+            self.shell_state.functions = imported_funcs.into();
+            self.shell_state.function_definition_redirects = HashMap::new().into();
+            self.shell_state.function_def_infos = imported_def_infos.into();
             self.shell_state.aliases = HashMap::new();
             self.shell_state.bump_alias_generation();
             // Exec-model child (fresh process): empty job table — the

@@ -453,6 +453,13 @@ fn read_scalar_fields_impl(
     if names_len == 0 {
         return Vec::new();
     }
+    // read.def:1113-1137: with empty IFS there are no split points
+    // or trimmable separators. In raw mode the one name receives the
+    // record as-is, including whitespace. Keep the outer byte-domain
+    // conversion on both sides of this routine.
+    if names_len == 1 && !interpret_backslashes && ifs.is_empty() {
+        return vec![line.to_owned()];
+    }
     if names_len == 1 {
         // Trim leading IFS whitespace on the raw line (an escaped leading
         // whitespace starts with a backslash and is therefore not trimmed),
@@ -574,4 +581,19 @@ pub(crate) fn mark_env_name(
     name: &str,
 ) {
     env_vars.mark_name(key, name);
+}
+
+#[cfg(test)]
+mod raw_scalar_tests {
+    use super::*;
+
+    #[test]
+    fn empty_ifs_raw_preserves_the_whole_record_only_for_the_first_field() {
+        for line in ["", "  a  ", "x\ty\t", "a\\", "a\\ b", "雪"] {
+            assert_eq!(read_scalar_fields_impl(line, 1, "", false), vec![line]);
+            assert_eq!(read_scalar_fields_impl(line, 2, "", false), vec![line, ""]);
+        }
+        assert_eq!(read_scalar_fields_impl("ba", 1, "a", false), vec!["b"]);
+        assert_eq!(read_scalar_fields_impl("a\\ b", 1, "", true), vec!["a b"]);
+    }
 }
