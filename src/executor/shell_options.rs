@@ -2495,8 +2495,15 @@ impl Executor {
     /// `shell_path_to_windows` deliberately keeps relative spellings
     /// relative; every open performed by the session itself must anchor
     /// them at `ShellState.cwd`, never at the process cwd.
+    ///
+    /// The empty path is the one exception: it names nothing, and
+    /// joining it onto the cwd would resolve it to the cwd directory
+    /// itself — the niubash#1243 misresolution (`rm -rf ""` emptied
+    /// the cwd through the emulated coreutils funnel). It passes
+    /// through unchanged, so every open/stat of it fails ENOENT,
+    /// exactly the kernel's answer for "".
     pub(in crate::executor) fn session_path(&self, path: std::path::PathBuf) -> std::path::PathBuf {
-        if path.is_absolute() {
+        if path.is_absolute() || path.as_os_str().is_empty() {
             path
         } else {
             self.shell_state.cwd.join(path)
