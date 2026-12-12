@@ -4232,10 +4232,9 @@ fn compound_element_word_is_quoted(token_raw: &str) -> bool {
     }
     let mut offset = 0usize;
     while offset < token_raw.len() {
-        let ch = token_raw[offset..]
-            .chars()
-            .next()
-            .expect("offset on char boundary");
+        let Some(ch) = token_raw[offset..].chars().next() else {
+            break;
+        };
         let after = &token_raw[offset + ch.len_utf8()..];
         match ch {
             // The assignment hoist's quote carriers (expand_assignment_
@@ -4262,7 +4261,9 @@ fn compound_element_word_is_quoted(token_raw: &str) -> bool {
                 offset += 2;
                 let mut depth = 1usize;
                 while offset < token_raw.len() && depth > 0 {
-                    let body_ch = token_raw[offset..].chars().next().expect("char boundary");
+                    let Some(body_ch) = token_raw[offset..].chars().next() else {
+                        break;
+                    };
                     match body_ch {
                         '(' => depth += 1,
                         ')' => depth -= 1,
@@ -4275,7 +4276,9 @@ fn compound_element_word_is_quoted(token_raw: &str) -> bool {
             '`' => {
                 offset += 1;
                 while offset < token_raw.len() {
-                    let body_ch = token_raw[offset..].chars().next().expect("char boundary");
+                    let Some(body_ch) = token_raw[offset..].chars().next() else {
+                        break;
+                    };
                     match body_ch {
                         '\\' => {
                             offset += 1;
@@ -5089,7 +5092,9 @@ fn preserve_prompt_escapes(value: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '\\' && matches!(chars.peek(), Some('!' | '#')) {
             preserved.push(PROTECTED_PROMPT_ESCAPE);
-            preserved.push(chars.next().expect("peeked prompt escape"));
+            if let Some(escaped) = chars.next() {
+                preserved.push(escaped);
+            }
         } else {
             preserved.push(ch);
         }

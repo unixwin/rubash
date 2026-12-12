@@ -295,13 +295,13 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     // Decode both sides to raw bytes while keeping bare-protocol provenance
     // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
     // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
+    let ifs_has_sentinel =
+        char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel));
+    let ifs_bytes = if ifs_has_sentinel {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
         ifs.as_bytes().to_vec()
@@ -423,10 +423,10 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
+    let ifs_has_sentinel =
+        char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel));
+    let ifs_bytes = if ifs_has_sentinel {
         decode_raw_byte_markers(ifs.as_bytes())
     } else {
         ifs.as_bytes().to_vec()
@@ -672,9 +672,10 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     // falsely match the marker sentinel. Decode to bytes and split at the
     // byte level while respecting UTF-8 character boundaries, matching GNU
     // subst.c:1210-1240 (mbrtowc + wcschr against the IFS wchar list).
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
-    if value.contains(sentinel) || ifs.contains(sentinel) {
+    let has_sentinel =
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+            .is_some_and(|sentinel| value.contains(sentinel) || ifs.contains(sentinel));
+    if has_sentinel {
         return field_split_with_raw_byte_markers(value, ifs);
     }
 

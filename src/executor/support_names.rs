@@ -943,8 +943,7 @@ pub(in crate::executor) fn parse_command_describe_args<'a>(
     args: &'a [String],
     diag: &mut super::builtin_diag::Diag<'a>,
 ) -> Option<(TypeDescribeMode, bool, usize)> {
-    let row =
-        super::builtin_table::builtin_table_row("command").expect("command row in BUILTIN_TABLE");
+    let row = super::builtin_table::builtin_table_row("command")?;
     let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, diag, false);
     let mut mode = None;
     let mut use_standard_path = false;
