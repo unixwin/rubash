@@ -417,6 +417,43 @@ struct OutputFdState {
     preopened: HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
 }
 
+// Redirector side only. A {var} redirect receives a fresh descriptor.
+// Own no handles or target strings here: the ordered gate below remains
+// responsible for every open, diagnostic and fd-table mutation.
+fn redirect_bound_fds(redirect: &Redirect) -> [Option<u32>; 2] {
+    use crate::parser::RedirectKind::*;
+    if redirect.fd_var.is_some() {
+        return [None, None];
+    }
+    match redirect.kind {
+        CombinedOutput | CombinedAppend => [Some(1), Some(2)],
+        Input | DuplicateInput | CloseInput | HereDoc | HereString | ReadWrite => {
+            [Some(redirect.fd.unwrap_or(0)), None]
+        }
+        Output | Append | ClobberOutput | DuplicateOutput | CloseOutput => {
+            [Some(redirect.fd.unwrap_or(1)), None]
+        }
+        Unknown => [None, None],
+    }
+}
+
+// The suffix after position i binds fd iff the last real binder has
+// position > i. If there is no ordered list, the mirrors ARE the list.
+fn last_redirect_binds(candidates: &[&Redirect], real_count: usize) -> HashMap<u32, usize> {
+    let entries = if real_count == 0 {
+        candidates
+    } else {
+        &candidates[..real_count]
+    };
+    let mut last = HashMap::new();
+    for (index, redirect) in entries.iter().enumerate() {
+        for fd in redirect_bound_fds(redirect).into_iter().flatten() {
+            last.insert(fd, index);
+        }
+    }
+    last
+}
+
 impl Executor {
     /// A redirect injected from an enclosing compound
     /// (GROUP_REDIRECT_INJECTED_MARK) mirrors a redirection GNU applies once
@@ -859,27 +896,30 @@ impl Executor {
         self.parameter_expansion_error_in_redirect_word_with_raw(target_word, raw_target)
     }
 
-    /// The ordered candidate list the reject gate walks: `cmd.redirects`
-    /// plus the legacy mirror fields, deduplicated by semantic identity.
-    /// Semantic identity of a redirect for this scan (the same key the
-    /// expand_redirect_target memo uses): the ordered `redirects` list
-    /// plus the legacy mirror fields may carry THE SAME source redirect
-    /// twice with cosmetic differences — re-validating a duplicate
-    /// would see the first copy's ordered fd effects (a move marks its
-    /// source fd closed) and misreport a dup that already succeeded.
-    /// GNU has exactly one do_redirections list (redir.c:246).
-    fn redirect_gate_candidates<'a>(cmd: &'a CommandNode) -> Vec<&'a Redirect> {
-        let semantic_key = |redirect: &Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
-        let mut candidates: Vec<&Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> = candidates
-            .iter()
-            .map(|redirect| semantic_key(redirect))
-            .collect();
+    // Equivalent to the gate's old joined key (kind, operator, fd, target).
+    // Metadata, fd_var and source positions deliberately do not participate.
+    pub(super) fn same_redirect_gate_key(left: &Redirect, right: &Redirect) -> bool {
+        if left.kind != right.kind {
+            return false;
+        }
+        if left.operator == right.operator {
+            return left.fd == right.fd && left.target == right.target;
+        }
+        // A synthetic operator can itself contain the legacy key separator.
+        // Keep even ambiguous encodings identical for callers building ASTs.
+        if left.operator.contains('\x1f') || right.operator.contains('\x1f') {
+            let tail = |r: &Redirect| format!("{}\x1f{:?}\x1f{}", r.operator, r.fd, r.target);
+            return tail(left) == tail(right);
+        }
+        false
+    }
+
+    /// GNU redir.c:237 do_redirections walks every list entry in order,
+    /// including repeated identical entries. Only the five legacy mirrors
+    /// can add a duplicate projection. Compare each against the preceding
+    /// entries directly instead of formatting and hashing every target.
+    fn redirect_gate_candidates(cmd: &CommandNode) -> Vec<&Redirect> {
+        let mut candidates: Vec<_> = cmd.redirects.iter().collect();
         for redirect in [
             cmd.redirect_in.as_deref(),
             cmd.redirect_out.as_deref(),
@@ -890,7 +930,10 @@ impl Executor {
         .into_iter()
         .flatten()
         {
-            if seen_keys.insert(semantic_key(redirect)) {
+            if !candidates
+                .iter()
+                .any(|entry| Self::same_redirect_gate_key(entry, redirect))
+            {
                 candidates.push(redirect);
             }
         }
@@ -1057,42 +1100,16 @@ impl Executor {
         // the flush then repeats). When the list itself is empty the
         // mirrors are the only representation and do form the list.
         let real_redirect_count = cmd.redirects.len();
-        let bound_fds = |redirect: &Redirect| -> Vec<u32> {
-            if redirect.fd_var.is_some() {
-                return Vec::new();
-            }
-            match redirect.kind {
-                crate::parser::RedirectKind::CombinedOutput
-                | crate::parser::RedirectKind::CombinedAppend => vec![1, 2],
-                crate::parser::RedirectKind::Input
-                | crate::parser::RedirectKind::DuplicateInput
-                | crate::parser::RedirectKind::CloseInput
-                | crate::parser::RedirectKind::HereDoc
-                | crate::parser::RedirectKind::HereString
-                | crate::parser::RedirectKind::ReadWrite => {
-                    vec![redirect.fd.unwrap_or(0)]
-                }
-                crate::parser::RedirectKind::Output
-                | crate::parser::RedirectKind::Append
-                | crate::parser::RedirectKind::ClobberOutput
-                | crate::parser::RedirectKind::DuplicateOutput
-                | crate::parser::RedirectKind::CloseOutput => {
-                    vec![redirect.fd.unwrap_or(1)]
-                }
-                _ => Vec::new(),
-            }
+        // Only a network target needs a suffix query. Build one index on
+        // its first query, after expansion. Ordinary redirects never scan
+        // ahead or allocate any suffix sets (GNU redir.c:237-261).
+        let mut last_binds = None;
+        let mut bound_later = |index: usize, fd: u32| {
+            last_binds
+                .get_or_insert_with(|| last_redirect_binds(&candidates, real_redirect_count))
+                .get(&fd)
+                .is_some_and(|&last| last > index)
         };
-        let mut later_binds: Vec<std::collections::HashSet<u32>> =
-            vec![std::collections::HashSet::new(); candidates.len()];
-        let mut seen_binds: std::collections::HashSet<u32> = std::collections::HashSet::new();
-        for (index, redirect) in candidates.iter().enumerate().rev() {
-            later_binds[index] = seen_binds.clone();
-            if index < real_redirect_count || real_redirect_count == 0 {
-                seen_binds.extend(bound_fds(redirect));
-            }
-        }
-        let later_fd0_supplier: Vec<bool> =
-            later_binds.iter().map(|binds| binds.contains(&0)).collect();
 
         // rubash#3991: a shadow of the descriptor space the ordered
         // walk evolves (see FdWalkSpace in trap_exec.rs), advanced
@@ -1790,7 +1807,7 @@ impl Executor {
                     crate::parser::RedirectKind::Input | crate::parser::RedirectKind::ReadWrite
                 )
                 && crate::special_paths::is_net_redirect_target(&target)
-                && later_fd0_supplier[index]
+                && bound_later(index, 0)
                 // rubash#2121: an injected group redirect is the
                 // compound apply's already-performed binding, not an
                 // entry of this command's list — never settle it.
@@ -1838,11 +1855,9 @@ impl Executor {
                     // A {var} entry binds a fresh descriptor: its
                     // bound set is empty, the vacuous `all` must not
                     // read as "fully superseded".
-                    let entry_binds = bound_fds(redirect);
-                    !entry_binds.is_empty()
-                        && entry_binds
-                            .iter()
-                            .all(|fd| later_binds[index].contains(fd))
+                    let [first, second] = redirect_bound_fds(redirect);
+                    first.is_some_and(|fd| bound_later(index, fd))
+                        && second.is_none_or(|fd| bound_later(index, fd))
                 }
                 // rubash#2121: same injected-binding exclusion as the
                 // fd-0 block above — a group's materialized stdio
@@ -2137,36 +2152,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
-        // Candidate list: the walker's construction — `redirects`
-        // first, then the mirror fields, one occurrence per semantic
-        // key (the mirrors are projections of list entries, not list
-        // members; when the list itself is empty the mirrors are the
-        // only representation and do form the list).
-        let semantic_key = |redirect: &Redirect| {
-            format!(
-                "{:?}\x1f{}\x1f{:?}\x1f{}",
-                redirect.kind, redirect.operator, redirect.fd, redirect.target
-            )
-        };
-        let mut candidates: Vec<&Redirect> = cmd.redirects.iter().collect();
-        let mut seen_keys: std::collections::HashSet<String> = candidates
-            .iter()
-            .map(|redirect| semantic_key(redirect))
-            .collect();
-        for redirect in [
-            cmd.redirect_in.as_deref(),
-            cmd.redirect_out.as_deref(),
-            cmd.append.as_deref(),
-            cmd.redirect_err.as_deref(),
-            cmd.redirect_err_append.as_deref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if seen_keys.insert(semantic_key(redirect)) {
-                candidates.push(redirect);
-            }
-        }
+        let candidates = Self::redirect_gate_candidates(cmd);
         for (index, redirect) in candidates.iter().enumerate() {
             if matches!(
                 redirect.kind,
@@ -5784,5 +5770,84 @@ pub(in crate::executor) fn dup_bad_fd_name(
         redirector.to_string()
     } else {
         base.to_string()
+    }
+}
+
+#[cfg(test)]
+mod redirect_prescan_tests {
+    use super::*;
+    use crate::parser::RedirectKind;
+
+    fn entry(kind: RedirectKind, fd: Option<u32>) -> Redirect {
+        Redirect {
+            kind,
+            fd,
+            fd_var: None,
+            operator: String::new(),
+            operator_metadata: Box::new(WordMetadata::literal(0, String::new(), String::new())),
+            target: String::new(),
+            target_metadata: Box::new(WordMetadata::literal(0, String::new(), String::new())),
+            target_start_position: None,
+            append: false,
+            clobber: false,
+        }
+    }
+
+    #[test]
+    fn only_mirror_projections_are_deduplicated() {
+        let mut cmd = CommandNode::new();
+        let mut r = entry(RedirectKind::Output, Some(1));
+        r.operator = ">".into();
+        r.target = "a\x1fb".into();
+        cmd.redirects = vec![r.clone(), r.clone()];
+        r.target_start_position = Some((9, 12));
+        r.fd_var = Some("v".into());
+        cmd.redirect_out = Some(Box::new(r.clone()));
+        r.fd = Some(2);
+        cmd.redirect_err = Some(Box::new(r.clone()));
+        cmd.redirect_err_append = Some(Box::new(r));
+        let rows = Executor::redirect_gate_candidates(&cmd);
+        assert_eq!(rows.len(), 3);
+        assert!(std::ptr::eq(rows[0], &cmd.redirects[0]));
+        assert!(std::ptr::eq(rows[1], &cmd.redirects[1]));
+        assert!(std::ptr::eq(rows[2], cmd.redirect_err.as_deref().unwrap()));
+    }
+
+    #[test]
+    fn synthetic_operator_preserves_legacy_key_collision() {
+        let mut a = entry(RedirectKind::Output, Some(1));
+        a.operator = ">".into();
+        a.target = "x\x1fSome(2)\x1fy".into();
+        let mut b = entry(RedirectKind::Output, Some(2));
+        b.operator = ">\x1fSome(1)\x1fx".into();
+        b.target = "y".into();
+        assert!(Executor::same_redirect_gate_key(&a, &b));
+        b.target.push('z');
+        assert!(!Executor::same_redirect_gate_key(&a, &b));
+    }
+
+    #[test]
+    fn last_position_matches_each_ordered_suffix() {
+        use RedirectKind::*;
+        let mut dynamic = entry(Output, Some(1));
+        dynamic.fd_var = Some("v".into());
+        let entries = [
+            entry(Input, None),
+            entry(CombinedOutput, None),
+            entry(Append, Some(0)),
+            entry(DuplicateOutput, None),
+            dynamic,
+            entry(HereString, Some(42)),
+            entry(CloseInput, Some(42)),
+            entry(ClobberOutput, Some(2)), // trailing mirror
+        ];
+        let candidates: Vec<_> = entries.iter().collect();
+        let last = last_redirect_binds(&candidates, 7);
+        assert_eq!(last, HashMap::from([(0, 2), (1, 3), (2, 1), (42, 6)]));
+        // With no real list, the final mirror counts as a later binder.
+        let mirrors = last_redirect_binds(&candidates, 0);
+        assert_eq!(mirrors.get(&2), Some(&7));
+        assert_eq!(redirect_bound_fds(&entries[4]), [None, None]);
+        assert!(last_redirect_binds(&[], 0).is_empty());
     }
 }
