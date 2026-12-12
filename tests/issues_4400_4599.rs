@@ -26,6 +26,8 @@ mod issue4452_conditional_data_operand_dequote;
 #[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
 mod issue4447_negative_length_declare_slice;
 
+#[path = "issues_4400_4599/issue4416_raw_pre_scan_quoting.rs"]
+mod issue4416_raw_pre_scan_quoting;
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
