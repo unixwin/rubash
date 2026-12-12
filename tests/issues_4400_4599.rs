@@ -30,5 +30,7 @@ mod issue4447_negative_length_declare_slice;
 mod issue4489_skip_raw_comsub_quote_fallthrough;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
 mod issue4520_for_quoted_at_ctlesc_leak;
+#[path = "issues_4400_4599/issue4530_comsub_after_exec_stdout_restore.rs"]
+mod issue4530_comsub_after_exec_stdout_restore;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
