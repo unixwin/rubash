@@ -29,6 +29,23 @@ jobs:
       - name: Check Rust formatting
         run: python3 scripts/check-rustfmt.py
 
+  clippy:
+    name: Clippy check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   # rubash#4203: verify the declared MSRV (Cargo.toml `rust-version = "1.91"`)
   # compiles the workspace so accidental newer-rustc features do not silently
   # break the published MSRV contract.
