@@ -1689,8 +1689,7 @@ fn windows_native_argv_never_mixed_dialect() {
     let drive = drive.trim_end_matches('\\').to_string();
     let drive_letter = drive.chars().next().unwrap().to_ascii_lowercase();
     let posix_existing = format!("/{}{}/m", drive_letter, &drive[2..]).replace('\\', "/");
-    let posix_missing =
-        format!("/{}{}/missing/x", drive_letter, &drive[2..]).replace('\\', "/");
+    let posix_missing = format!("/{}{}/missing/x", drive_letter, &drive[2..]).replace('\\', "/");
 
     let (command, _) = external_command_for_program(
         &PathBuf::from("git.exe"),
@@ -2508,11 +2507,7 @@ fn i164_rooted_env(root: &Path) -> HashMap<String, String> {
 }
 
 #[cfg(windows)]
-fn child_argv(
-    program: &Path,
-    args: &[&str],
-    env_vars: &HashMap<String, String>,
-) -> Vec<String> {
+fn child_argv(program: &Path, args: &[&str], env_vars: &HashMap<String, String>) -> Vec<String> {
     let (command, _) = external_command_for_program(
         program,
         &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
@@ -3882,8 +3877,7 @@ fn hash_consult_returns_spawnable_fs_path_for_display_spelling() {
     );
     set_command_lookup_cache("rubash3845tool", Some(tool.clone()), &env_vars);
 
-    let found =
-        find_user_command("rubash3845tool", &env_vars).expect("hashed command resolves");
+    let found = find_user_command("rubash3845tool", &env_vars).expect("hashed command resolves");
     assert!(
         found.is_file(),
         "hash consult must return the spawnable fs path, got {}",
@@ -3898,14 +3892,10 @@ fn hash_consult_returns_spawnable_fs_path_for_display_spelling() {
 fn windows_shell_path(path: &Path) -> String {
     let value = path.to_string_lossy().replace('\\', "/");
     let bytes = value.as_bytes();
-    if bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && bytes[2] == b'/'
-    {
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
         format!(
             "/{}/{}",
-            (bytes[0] as char).to_ascii_lowercase(),
+            char::from(bytes[0].to_ascii_lowercase()),
             &value[3..]
         )
     } else {

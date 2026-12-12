@@ -169,9 +169,9 @@ fn literal_word_fast_path_admission() {
     // words carrying `[`/`]`/`=` keep the slow path (glob, subscript,
     // and assignment arms own those shapes).
     for word in [
-        "", "$x", "$@", "${x}", "`x`", "$(x)", "$((1+1))", "'a'", "\"a\"", "a\\b", "a b",
-        "a=b", "[a]", "a]", "~", "~/x", "*", "?", "{a,b}", "a(b)", "a<b", "a|b", "a;b", "a&b",
-        "a#b", "a!b", "\u{00e9}",
+        "", "$x", "$@", "${x}", "`x`", "$(x)", "$((1+1))", "'a'", "\"a\"", "a\\b", "a b", "a=b",
+        "[a]", "a]", "~", "~/x", "*", "?", "{a,b}", "a(b)", "a<b", "a|b", "a;b", "a&b", "a#b",
+        "a!b", "\u{00e9}",
     ] {
         assert!(
             !is_expand_fast_literal_word(word),
