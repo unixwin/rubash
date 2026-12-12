@@ -13,7 +13,7 @@ fn issue4522_large_proc_self_environ_redirect_does_not_hang() {
         "exec 3< /proc/self/environ; ",
         "read -r -d '' -u 3 second; ",
         "exec 3<&-; ",
-        "printf 'first=%d second=%d\n' "${#first}" "${#second}"",
+        r#"printf 'first=%d second=%d\n' "${#first}" "${#second}""#,
     );
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .env("RUBASH_4522_PAD", &pad)
@@ -40,7 +40,7 @@ fn issue4522_large_proc_self_environ_full_drain_contains_payload() {
     use std::process::Command;
 
     let pad = "Z".repeat(12 * 1024);
-    let script = "tr '\0' '\n' < /proc/self/environ | grep -c '^RUBASH_4522_PAD='";
+    let script = r#"tr '\0' '\n' < /proc/self/environ | grep -c '^RUBASH_4522_PAD='"#;
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .env("RUBASH_4522_PAD", &pad)
         .args(["-c", script])
