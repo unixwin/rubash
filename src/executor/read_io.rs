@@ -2133,6 +2133,19 @@ impl Executor {
         let _hashed_fork =
             crate::executor::path::hashed_cache_fork_guard(&self.shell_state.env_vars);
         subshell.stdout_capture = Some(Vec::new());
+        // rubash#4526: rebind fd 1 to Stdout so an enclosing stdout redirect
+        // (e.g. `{ mapfile -t x < <(echo a); } > out`) routes writes into this
+        // capture rather than the outer redirect target. `subshell` is a fresh
+        // clone, so the caller's fd_table is unaffected.
+        subshell.fd_table.entries.insert(
+            1,
+            crate::executor::fd_table::FdEntry {
+                read: None,
+                write: Some(crate::executor::fd_table::FdWriteEndpoint::Stdout),
+                closed: false,
+                dynamic: false,
+            },
+        );
         // Direct-stdout builtins inside the substitution consult the
         // thread-local capture, which belongs to an enclosing pipeline
         // stage when this substitution runs inside one; give the body its
