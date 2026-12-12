@@ -662,22 +662,39 @@ impl Executor {
         // content end, matching procfs static-snapshot semantics.
         if let Some(content) = crate::special_paths::synthetic_proc_content(target) {
             return Some(
-                Self::synthetic_content_file(target, &content).map(crate::fd::RedirectFile::from),
+                Self::synthetic_content_file(target, content).map(crate::fd::RedirectFile::from),
             );
         }
         None
     }
 
-    /// Materialize synthetic content as a readable File: a pre-filled
-    /// pipe whose write side is already closed, so reads hit EOF at
-    /// content end.
-    fn synthetic_content_file(target: &str, content: &[u8]) -> io::Result<File> {
+    /// Materialize synthetic content as a readable File: a pipe fed from
+    /// `content` whose write side closes at content end, so reads hit EOF
+    /// matching procfs static-snapshot semantics.
+    ///
+    /// rubash#4522: Windows anonymous pipes default to a 4 KiB kernel buffer,
+    /// so writing `content` synchronously before returning `reader` deadlocks
+    /// whenever a synthetic `/proc` snapshot (such as `/proc/self/environ` or
+    /// `/proc/cpuinfo` on a many-core host) exceeds 4 KiB. Keep the zero-thread
+    /// fast path for small snapshots and pump larger payloads from a helper
+    /// thread that exits cleanly on EOF or early reader close (`BrokenPipe`).
+    fn synthetic_content_file(target: &str, content: Vec<u8>) -> io::Result<File> {
         use std::io::Write as _;
+        const INLINE_PIPE_LIMIT: usize = 4096;
         let (reader, mut writer) = std::io::pipe()?;
-        writer
-            .write_all(content)
-            .map_err(|e| crate::posix_errors::path_error(target, e))?;
-        drop(writer); // close write side: reader sees EOF after content
+        if content.len() <= INLINE_PIPE_LIMIT {
+            writer
+                .write_all(&content)
+                .map_err(|e| crate::posix_errors::path_error(target, e))?;
+            drop(writer); // close write side: reader sees EOF after content
+        } else {
+            std::thread::Builder::new()
+                .name("rubash-proc-pipe".to_string())
+                .spawn(move || {
+                    let _ = writer.write_all(&content);
+                })
+                .map_err(|e| crate::posix_errors::path_error(target, e))?;
+        }
         #[cfg(windows)]
         {
             use std::os::windows::io::{FromRawHandle as _, IntoRawHandle as _};
