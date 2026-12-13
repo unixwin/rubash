@@ -6327,8 +6327,13 @@ impl Executor {
                     let diagnostic = if env_launcher {
                         format!("env: '{effective_interp}': No such file or directory")
                     } else {
+                        let interp = match interp.strip_suffix('\r') {
+                            Some(stem) => format!("{stem}^M"),
+                            None => interp.to_string(),
+                        };
                         format!(
-                            "bash: {}: {}: bad interpreter",
+                            "{}{}: {}: bad interpreter: No such file or directory",
+                            self.sys_error_prefix(),
                             cmd.words.first().map(String::as_str).unwrap_or_default(),
                             interp
                         )
