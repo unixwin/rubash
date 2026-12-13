@@ -52,10 +52,9 @@ fn heredoc_comsub_span_end(
     aliases: &std::collections::HashMap<String, crate::builtins::alias::Alias>,
 ) -> Option<usize> {
     let mut iter = text[2..].chars().peekable();
-    let (_, closed) =
-        crate::executor::embedded_mutations::collect_command_substitution_source_ex(
-            &mut iter, aliases,
-        );
+    let (_, closed) = crate::executor::embedded_mutations::collect_command_substitution_source_ex(
+        &mut iter, aliases,
+    );
     if closed {
         Some(2 + (text[2..].len() - iter.clone().map(|c| c.len_utf8()).sum::<usize>()))
     } else {
@@ -240,7 +239,7 @@ impl Executor {
     /// seekable disk files take the buffered + rewind path), so the
     /// stream is consumed exactly as GNU's unbuffered pipe reads are
     /// (read.def keeps pipes unbuffered for the same reason).
-    fn compound_fd0_stream_file(&mut self, cmd: &CommandNode) -> Option<Rc<FileFd>> {
+    pub(super) fn compound_fd0_stream_file(&mut self, cmd: &CommandNode) -> Option<Rc<FileFd>> {
         if std::env::var_os("RB_721").is_some() {
             eprintln!(
                 "[721] compound_stdin_open_failure redirect_in={:?} redirects={:?}",

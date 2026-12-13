@@ -5,8 +5,8 @@ use fd_guards::*;
 pub(in crate::executor) use fd_guards::{
     CommandFd0InputGuard, MoveSourceSave, SavedDynamicClose, SavedNumberedFd, SavedOutputFd,
 };
-use heredoc::*;
 pub(in crate::executor) use heredoc::prepare_unquoted_heredoc_expansion;
+use heredoc::*;
 
 use super::*;
 use crate::executor::fd_table::FdEntry;
