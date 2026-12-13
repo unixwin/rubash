@@ -40,6 +40,8 @@ mod issue4479_dev_fd_glob;
 mod issue4481_bad_interpreter_diagnostic;
 #[path = "issues_4400_4599/issue4483_nocase_nonascii_folding.rs"]
 mod issue4483_nocase_nonascii_folding;
+#[path = "issues_4400_4599/issue4483_nocasematch_unicode_folding.rs"]
+mod issue4483_nocasematch_unicode_folding;
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
 #[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
