@@ -513,6 +513,31 @@ impl Executor {
                 return self.expand_parameter_pattern_removal(&t, pattern, operation, quoted);
             }
         }
+        // Plain scalar fast path: fetch the scalar value ONCE (combining the
+        // absent/empty silence check and the value lookup), borrow plain ASCII
+        // patterns without cloning, and skip the `extglob` shopt lookup when
+        // the expanded pattern contains no `(`.
+        if is_shell_name(var_name) {
+            let Some(value) = self.parameter_pattern_scalar_value(var_name) else {
+                return Some(String::new());
+            };
+            if value.is_empty() {
+                return Some(String::new());
+            }
+            let pattern: std::borrow::Cow<'_, str> = if pattern.bytes().all(|b| {
+                (b.is_ascii_graphic() || b == b' ')
+                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`')
+            }) {
+                std::borrow::Cow::Borrowed(pattern)
+            } else {
+                std::borrow::Cow::Owned(self.expand_parameter_pattern_word(pattern))
+            };
+            let extglob = pattern.as_bytes().contains(&b'(') && self.extglob_enabled();
+            return Some(remove_parameter_pattern(
+                &value, &pattern, operation, extglob,
+            ));
+        }
+
         // GNU subst.c:10320-10327 (`case '#': case '%':`): removal skips
         // the pattern expansion entirely when the parameter word is absent
         // or empty (rubash#3501). Quoted, a list subject's QUOTED_NULL
