@@ -44,7 +44,11 @@ impl Executor {
         crate::executor::prompt_expansion::decode_prompt_transport(&expanded)
     }
 
-    pub(super) fn read_prompt_should_display(&self, cmd: &CommandNode, read_fd: Option<u32>) -> bool {
+    pub(super) fn read_prompt_should_display(
+        &self,
+        cmd: &CommandNode,
+        read_fd: Option<u32>,
+    ) -> bool {
         if self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
             || command_redirects_stdin(cmd)
             || command_closes_stdin(cmd)
@@ -167,7 +171,11 @@ impl Executor {
         })
     }
 
-    pub(super) fn read_timeout_zero_status(&mut self, cmd: &CommandNode, read_fd: Option<u32>) -> i32 {
+    pub(super) fn read_timeout_zero_status(
+        &mut self,
+        cmd: &CommandNode,
+        read_fd: Option<u32>,
+    ) -> i32 {
         // GNU builtins/read.def:395-398 + lib/sh/input_avail.c: the
         // status is input_avail(fd) on the very descriptor the read
         // would use — a zero-timeout select(). EOF, HUP and error
@@ -409,7 +417,11 @@ impl Executor {
 
     /// GNU read.def:499-505: `fstat(fd)` S_ISREG turns the timeout off —
     /// regular files are always readable, so `-t` can never expire on one.
-    pub(super) fn read_input_is_regular_file(&self, cmd: &CommandNode, read_fd: Option<u32>) -> bool {
+    pub(super) fn read_input_is_regular_file(
+        &self,
+        cmd: &CommandNode,
+        read_fd: Option<u32>,
+    ) -> bool {
         let fd = read_fd.unwrap_or(0);
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::File(file)) => return crate::fd::is_disk_file(file.handle),
@@ -449,7 +461,9 @@ impl Executor {
     /// is a lone byte >= 0x80 (the scanners must key on the word's byte,
     /// never the char's).
     pub(super) fn read_delimiter_word(&mut self, word: &str) -> char {
-        self.read_delim_word_byte = Some(crate::executor::read_helpers::read_delimiter_first_byte(word));
+        self.read_delim_word_byte = Some(crate::executor::read_helpers::read_delimiter_first_byte(
+            word,
+        ));
         read_delimiter_char(word)
     }
 }
@@ -477,7 +491,11 @@ pub(super) fn parse_read_timeout(value: &str) -> Result<f64, ()> {
     Ok(timeout)
 }
 
-pub(super) fn report_read_invalid_identifier(stderr: &mut Vec<u8>, diagnostic_prefix: &str, name: &str) {
+pub(super) fn report_read_invalid_identifier(
+    stderr: &mut Vec<u8>,
+    diagnostic_prefix: &str,
+    name: &str,
+) {
     // GNU sh_invalidid prints the operand's text; W_ARRAYREF's in-band
     // ARRAYREF_FLAG prefix (execute_cmd.c:4366) is a word flag, not text.
     let name = crate::builtins::arrayref::take_arrayref_flag(name).1;
