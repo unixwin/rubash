@@ -1013,12 +1013,29 @@ impl Executor {
             // `N>&1` / `N>&2` dup carries no FileFd) key by the
             // standard handle itself and deliver the process standard
             // descriptor GNU's fork would inherit.
+            // rubash#4518: materialize ambient here-string / heredoc Text
+            // endpoints on fd >= 3 so background jobs inherit a readable
+            // carrier handle like GNU's fork of here_document_to_fd.
+            let materialized_text = if matches!(entry.read.as_ref(), Some(FdReadEndpoint::Text(_)))
+                && !self.fd_is_walk_save_slot(*fd)
+            {
+                self.materialize_ambient_text_fd(*fd)
+            } else {
+                None
+            };
             let read_delivery = match &entry.read {
                 Some(FdReadEndpoint::File(f)) => Some((
                     f.handle,
                     f.path.to_string_lossy().into_owned(),
                     Rc::as_ptr(f) as usize,
                 )),
+                Some(FdReadEndpoint::Text(_)) => materialized_text.as_ref().map(|f| {
+                    (
+                        f.handle,
+                        f.path.to_string_lossy().into_owned(),
+                        Rc::as_ptr(f) as usize,
+                    )
+                }),
                 Some(FdReadEndpoint::CoprocStdout {
                     fd: coproc_file, ..
                 }) if snapshot_carries_read(fd) => Some((
