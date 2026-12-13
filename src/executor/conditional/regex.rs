@@ -1,4 +1,3 @@
-use super::{extglob, pattern};
 use crate::executor::arithmetic::plain_variable_subscript_index;
 use crate::executor::is_shell_name;
 use crate::parser::QuoteKind;
@@ -110,7 +109,7 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
-const CONDITIONAL_REGEX_CACHE_CAP: usize = 64;
+pub(super) const CONDITIONAL_REGEX_CACHE_CAP: usize = 64;
 
 pub(super) fn conditional_regex_cache_lookup(
     pattern: &str,
