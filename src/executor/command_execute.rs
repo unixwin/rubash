@@ -1,6 +1,26 @@
 use super::*;
 use crate::executor::markers::{PARSE_ERROR_FIELD_SEP, STORAGE_WORD_PREFIX};
 
+/// Fast byte pre-filter for `has_unclosed_command_substitution`:
+/// every residual it can report is introduced by `` ` ``, `$(`, `${`, or `$'`.
+pub(in crate::executor) fn raw_may_have_unclosed_comsub(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'`' => return true,
+            b'$' => {
+                if matches!(bytes.get(i + 1), Some(b'(' | b'{' | b'\'')) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
 pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
@@ -92,7 +112,9 @@ impl Executor {
         // completes latches the sticky arming here (rubash#3535).
         // Prefix (temporary) binds restore the variable before this
         // boundary, so apply_temporary_assignments latches them itself.
-        if self.get_env("HISTTIMEFORMAT").is_some() {
+        if !self.shell_state.history_comment_char_armed
+            && self.shell_state.env_vars.has_histtimeformat()
+        {
             self.shell_state.history_comment_char_armed = true;
         }
         self.close_command_scoped_procsub_input_fds_from(procsub_fd_base);
@@ -127,14 +149,30 @@ impl Executor {
     /// rubash#4586), and commit any deferred arithmetic writes queued by
     /// `&self` redirect target expansion during the previous command.
     pub(in crate::executor) fn clear_command_expansion_memos(&mut self) {
-        self.redirect_target_memo.borrow_mut().clear();
-        self.redirect_target_single_glob_match.borrow_mut().clear();
-        self.redirect_target_arith_error.borrow_mut().clear();
-        self.redirect_target_transport_spellings
-            .borrow_mut()
-            .clear();
-        self.redirect_target_node_spellings.borrow_mut().clear();
-        self.assignment_expansion_memo.borrow_mut().clear();
+        let m = self.redirect_target_memo.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
+        let m = self.redirect_target_single_glob_match.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
+        let m = self.redirect_target_arith_error.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
+        let m = self.redirect_target_transport_spellings.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
+        let m = self.redirect_target_node_spellings.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
+        let m = self.assignment_expansion_memo.get_mut();
+        if !m.is_empty() {
+            m.clear();
+        }
         self.apply_pending_subscript_writes();
     }
 
@@ -150,6 +188,11 @@ impl Executor {
         if super::exec_profile::P_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
             P_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        // GNU redir.c do_redirections expands each redirect word once per
+        // command execution; drop the previous command's target memo so a
+        // re-executed node (loop body, function body) expands fresh. The
+        // memo clears use RefCell::get_mut (no runtime borrow bookkeeping)
+        // on the per-command hot path.
         self.clear_command_expansion_memos();
         // Set the source line for every command, including commands inside a
         // DEBUG trap function. The trap action expands its call-site `$LINENO`
@@ -1161,6 +1204,9 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
+        if cmd.static_diag_clean.is_clean() {
+            return Ok(false);
+        }
         let _t_scans = super::exec_profile::PhaseTimer::new(&super::exec_profile::P_SCANS);
 
         // GNU parse.y:3249 alias_expand_token expands aliases in the reader
@@ -1202,222 +1248,359 @@ impl Executor {
             }
         }
 
-        // GNU alias_expand_token during parse (parse.y): a reserved-word
-        // alias such as `f=fi` can close a compound the first parse missed.
-        // Nodes that parked their whole source span get one alias-expanded
-        // retry before their diagnostic fires.
-        if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE_SPAN__") {
-            if !source.contains("<<") {
-                if let Some(reparsed) = self.reparse_reserved_word_aliases(source) {
-                    let tokens = crate::lexer::tokenize(&reparsed);
-                    let ast = crate::parser::parse(&tokens);
-                    return self.execute_ast(&ast).map(|_| true);
+        let has_parse_marker = cmd
+            .assignments
+            .iter()
+            .any(|(key, _)| key.starts_with("__RUBASH_"));
+        if has_parse_marker {
+            // GNU alias_expand_token during parse (parse.y): a reserved-word
+            // alias such as `f=fi` can close a compound the first parse missed.
+            // Nodes that parked their whole source span get one alias-expanded
+            // retry before their diagnostic fires.
+            if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE_SPAN__") {
+                if !source.contains("<<") {
+                    if let Some(reparsed) = self.reparse_reserved_word_aliases(source) {
+                        let tokens = crate::lexer::tokenize(&reparsed);
+                        let ast = crate::parser::parse(&tokens);
+                        return self.execute_ast(&ast).map(|_| true);
+                    }
                 }
             }
-        }
 
-        if let Some(message) = cmd.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__") {
-            let message = bash_style_unexpected_token_message(message);
-            let prefix = match cmd.line {
-                Some(line) => self.parser_error_prefix_for_line(line),
-                None => self.parser_error_prefix(),
-            };
-            eprintln!("{prefix}syntax error near {message}");
-            self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
-            // GNU error.c:324-327: parser_error under live errexit prints
-            // only the first line and exit_shell(2)s (rubash#306).
-            if self.errexit_active_at_diagnostic() {
-                self.exit_code = 2;
-                return Err(ExecuteError::ExitCode(2));
-            }
-            if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                    eprintln!("{prefix}`{}'", parse_error_source_display(source));
+            if let Some(message) = cmd.get_assignment("__RUBASH_COMPOUND_SYNTAX_ERROR__") {
+                let message = bash_style_unexpected_token_message(message);
+                let prefix = match cmd.line {
+                    Some(line) => self.parser_error_prefix_for_line(line),
+                    None => self.parser_error_prefix(),
+                };
+                eprintln!("{prefix}syntax error near {message}");
+                self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
+                // GNU error.c:324-327: parser_error under live errexit prints
+                // only the first line and exit_shell(2)s (rubash#306).
+                if self.errexit_active_at_diagnostic() {
+                    self.exit_code = 2;
+                    return Err(ExecuteError::ExitCode(2));
                 }
+                if self.offending_line_echo_enabled() {
+                    if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                        eprintln!("{prefix}`{}'", parse_error_source_display(source));
+                    }
+                }
+                self.exit_code = 1;
+                if self.posix_mode_enabled() && !self.invocation_interactive() {
+                    self.mark_parse_error();
+                    return Err(ExecuteError::ExitCode(1));
+                }
+                return Ok(true);
             }
-            self.exit_code = 1;
-            if self.posix_mode_enabled() && !self.invocation_interactive() {
+
+            if let Some(message) = cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_PAREN__") {
+                // parse.y: an unclosed `name=(` compound assignment reports the
+                // bare EOF diagnostic with status 1 and no source echo — but
+                // GNU error.c:324-327 forces exit status 2 when errexit is live
+                // at the parser_error (probe: `set -e; bad=(' exits 2 while
+                // plain `bad=(' exits 1).
                 self.mark_parse_error();
+                eprintln!("{}{}", self.parser_error_prefix(), message);
+                self.record_run_diagnostic(message.clone(), cmd.line);
+                if self.errexit_active_at_diagnostic() {
+                    self.exit_code = 2;
+                    return Err(ExecuteError::ExitCode(2));
+                }
+                self.exit_code = 1;
                 return Err(ExecuteError::ExitCode(1));
             }
-            return Ok(true);
-        }
 
-        if let Some(message) = cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_PAREN__") {
-            // parse.y: an unclosed `name=(` compound assignment reports the
-            // bare EOF diagnostic with status 1 and no source echo — but
-            // GNU error.c:324-327 forces exit status 2 when errexit is live
-            // at the parser_error (probe: `set -e; bad=(' exits 2 while
-            // plain `bad=(' exits 1).
-            self.mark_parse_error();
-            eprintln!("{}{}", self.parser_error_prefix(), message);
-            self.record_run_diagnostic(message.clone(), cmd.line);
-            if self.errexit_active_at_diagnostic() {
-                self.exit_code = 2;
-                return Err(ExecuteError::ExitCode(2));
-            }
-            self.exit_code = 1;
-            return Err(ExecuteError::ExitCode(1));
-        }
-
-        if let Some(spec) = cmd
-            .get_assignment("__RUBASH_PARSE_ERROR_EOF_SUBSHELL__")
-            .map(|value| format!("({PARSE_ERROR_FIELD_SEP}{value}"))
-            .or_else(|| {
-                cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__")
-                    .cloned()
-            })
-        {
-            // GNU parse.y:6890-6901 (yyerror EOF path): an unclosed compound
-            // reports "unexpected end of file from `X' command on line N"
-            // naming the innermost open compound (compoundcmd_lineno stack
-            // top). Heredocs still pending inside the region issued their
-            // gather warnings during the parse (make_cmd.c:626), so emit
-            // them first.
-            self.mark_parse_error();
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let compound_name = fields.next().unwrap_or("(");
-            let open_line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            let eof_line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            for index in 0usize.. {
-                let key = format!("__RUBASH_PARSE_ERROR_HD_WARN_{index}__");
-                let Some(warn) = cmd.get_assignment(&key) else {
-                    break;
-                };
-                let mut parts = warn.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-                let delimiter = parts.next().unwrap_or("");
-                let at_line = parts
+            if let Some(spec) = cmd
+                .get_assignment("__RUBASH_PARSE_ERROR_EOF_SUBSHELL__")
+                .map(|value| format!("({PARSE_ERROR_FIELD_SEP}{value}"))
+                .or_else(|| {
+                    cmd.get_assignment("__RUBASH_PARSE_ERROR_EOF_COMPOUND__")
+                        .cloned()
+                })
+            {
+                // GNU parse.y:6890-6901 (yyerror EOF path): an unclosed compound
+                // reports "unexpected end of file from `X' command on line N"
+                // naming the innermost open compound (compoundcmd_lineno stack
+                // top). Heredocs still pending inside the region issued their
+                // gather warnings during the parse (make_cmd.c:626), so emit
+                // them first.
+                self.mark_parse_error();
+                let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+                let compound_name = fields.next().unwrap_or("(");
+                let open_line = fields
                     .next()
                     .and_then(|value| value.parse::<usize>().ok())
                     .unwrap_or(1);
-                let warn_line = parts
+                let eof_line = fields
                     .next()
                     .and_then(|value| value.parse::<usize>().ok())
                     .unwrap_or(1);
-                eprintln!(
+                for index in 0usize.. {
+                    let key = format!("__RUBASH_PARSE_ERROR_HD_WARN_{index}__");
+                    let Some(warn) = cmd.get_assignment(&key) else {
+                        break;
+                    };
+                    let mut parts = warn.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+                    let delimiter = parts.next().unwrap_or("");
+                    let at_line = parts
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    let warn_line = parts
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    eprintln!(
                     "{}warning: here-document at line {at_line} delimited by end-of-file (wanted `{delimiter}')",
                     self.error_prefix_for_line(warn_line)
                 );
-            }
-            eprintln!(
+                }
+                eprintln!(
                 "{}syntax error: unexpected end of file from `{compound_name}' command on line {open_line}",
                 self.parser_error_prefix_for_line(eof_line)
             );
-            self.record_run_diagnostic(
+                self.record_run_diagnostic(
                 format!(
                     "syntax error: unexpected end of file from `{compound_name}' command on line {open_line}"
                 ),
                 Some(eof_line),
             );
-            // GNU error.c:324-327: parser_error + live errexit exits the
-            // shell immediately (rubash#306).
-            self.errexit_active_at_diagnostic();
-            self.exit_code = 2;
-            return Err(ExecuteError::ExitCode(2));
-        }
-
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_COND__") {
-            // GNU parse.y conditional diagnostics: each parser_error message
-            // first, then report_syntax_error — either `syntax error near
-            // `X'` plus the offending source line, or at EOF the
-            // `unexpected end of file from `[[' command on line N' tail.
-            self.mark_parse_error();
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let shape = fields.next().unwrap_or("near");
-            let aux_a = fields.next().unwrap_or_default();
-            let aux_b = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            for field in fields {
-                let (line, message) = field
-                    .split_once('\u{1}')
-                    .map(|(line, msg)| (line.parse::<usize>().unwrap_or(1), msg))
-                    .unwrap_or((1, field));
-                eprintln!("{}{}", self.parser_error_prefix_for_line(line), message);
-                self.record_run_diagnostic(message.to_string(), Some(line));
-                // GNU error.c:324-327: every one of these lines is a
-                // parser_error; with live errexit the first one already
-                // exit_shell(2)ed (rubash#306).
-                if self.errexit_active_at_diagnostic() {
-                    self.exit_code = 2;
-                    return Err(ExecuteError::ExitCode(2));
-                }
-            }
-            if shape == "eof" {
-                eprintln!(
-                    "{}syntax error: unexpected end of file from `[[' command on line {aux_a}",
-                    self.parser_error_prefix_for_line(aux_b)
-                );
-                self.record_run_diagnostic(
-                    format!(
-                        "syntax error: unexpected end of file from `[[' command on line {aux_a}"
-                    ),
-                    Some(aux_b),
-                );
+                // GNU error.c:324-327: parser_error + live errexit exits the
+                // shell immediately (rubash#306).
                 self.errexit_active_at_diagnostic();
-            } else if shape == "bare" {
-                // PST_NOERROR shape (parse.y:3914 + 6724-6726): the messages
-                // above are the whole diagnostic — yyerror's tail is
-                // suppressed and nothing echoes.
-            } else {
-                eprintln!(
-                    "{}syntax error near `{aux_a}'",
-                    self.parser_error_prefix_for_line(aux_b)
-                );
-                self.record_run_diagnostic(format!("syntax error near `{aux_a}'"), Some(aux_b));
-                if self.errexit_active_at_diagnostic() {
-                    self.exit_code = 2;
-                    return Err(ExecuteError::ExitCode(2));
-                }
-                // parse.y:6865: no offending-line echo in an interactive
-                // shell.
-                if self.offending_line_echo_enabled() {
-                    if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                        eprintln!(
-                            "{}`{}'",
-                            self.parser_error_prefix_for_line(aux_b),
-                            parse_error_source_display(source)
-                        );
+                self.exit_code = 2;
+                return Err(ExecuteError::ExitCode(2));
+            }
+
+            if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_COND__") {
+                // GNU parse.y conditional diagnostics: each parser_error message
+                // first, then report_syntax_error — either `syntax error near
+                // `X'` plus the offending source line, or at EOF the
+                // `unexpected end of file from `[[' command on line N' tail.
+                self.mark_parse_error();
+                let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+                let shape = fields.next().unwrap_or("near");
+                let aux_a = fields.next().unwrap_or_default();
+                let aux_b = fields
+                    .next()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(1);
+                for field in fields {
+                    let (line, message) = field
+                        .split_once('\u{1}')
+                        .map(|(line, msg)| (line.parse::<usize>().unwrap_or(1), msg))
+                        .unwrap_or((1, field));
+                    eprintln!("{}{}", self.parser_error_prefix_for_line(line), message);
+                    self.record_run_diagnostic(message.to_string(), Some(line));
+                    // GNU error.c:324-327: every one of these lines is a
+                    // parser_error; with live errexit the first one already
+                    // exit_shell(2)ed (rubash#306).
+                    if self.errexit_active_at_diagnostic() {
+                        self.exit_code = 2;
+                        return Err(ExecuteError::ExitCode(2));
                     }
                 }
+                if shape == "eof" {
+                    eprintln!(
+                        "{}syntax error: unexpected end of file from `[[' command on line {aux_a}",
+                        self.parser_error_prefix_for_line(aux_b)
+                    );
+                    self.record_run_diagnostic(
+                        format!(
+                        "syntax error: unexpected end of file from `[[' command on line {aux_a}"
+                    ),
+                        Some(aux_b),
+                    );
+                    self.errexit_active_at_diagnostic();
+                } else if shape == "bare" {
+                    // PST_NOERROR shape (parse.y:3914 + 6724-6726): the messages
+                    // above are the whole diagnostic — yyerror's tail is
+                    // suppressed and nothing echoes.
+                } else {
+                    eprintln!(
+                        "{}syntax error near `{aux_a}'",
+                        self.parser_error_prefix_for_line(aux_b)
+                    );
+                    self.record_run_diagnostic(format!("syntax error near `{aux_a}'"), Some(aux_b));
+                    if self.errexit_active_at_diagnostic() {
+                        self.exit_code = 2;
+                        return Err(ExecuteError::ExitCode(2));
+                    }
+                    // parse.y:6865: no offending-line echo in an interactive
+                    // shell.
+                    if self.offending_line_echo_enabled() {
+                        if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                            eprintln!(
+                                "{}`{}'",
+                                self.parser_error_prefix_for_line(aux_b),
+                                parse_error_source_display(source)
+                            );
+                        }
+                    }
+                }
+                self.exit_code = 2;
+                return Err(ExecuteError::ExitCode(2));
             }
-            self.exit_code = 2;
-            return Err(ExecuteError::ExitCode(2));
-        }
 
-        if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
-            // rubash#1093: GNU reads and executes one line at a time, so a
-            // runtime `shopt -s extglob` executed on an earlier line (via
-            // a function, eval, or an if-block — none of which the lexer's
-            // literal-shopt line scan can foresee) opens the parse gate
-            // for this line. Rubash parsed the whole script up front with
-            // the gate closed and stored a parse-error node; when the
-            // gate is open NOW and was opened by an earlier line, reparse
-            // the stored line with the live gate and execute that, which
-            // is exactly the cadence GNU had. A same-line enable keeps
-            // the error (GNU parses a full line before executing it).
-            {
+            if let Some(spec) = cmd.get_assignment("__RUBASH_PARSE_ERROR_NEAR__") {
+                // rubash#1093: GNU reads and executes one line at a time, so a
+                // runtime `shopt -s extglob` executed on an earlier line (via
+                // a function, eval, or an if-block — none of which the lexer's
+                // literal-shopt line scan can foresee) opens the parse gate
+                // for this line. Rubash parsed the whole script up front with
+                // the gate closed and stored a parse-error node; when the
+                // gate is open NOW and was opened by an earlier line, reparse
+                // the stored line with the live gate and execute that, which
+                // is exactly the cadence GNU had. A same-line enable keeps
+                // the error (GNU parses a full line before executing it).
+                {
+                    let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+                    let token = fields.next().unwrap_or_default();
+                    let line = fields
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    let enabled_line = self
+                        .shell_state
+                        .env_vars
+                        .get("__RUBASH_EXTGLOB_ENABLED_LINE")
+                        .and_then(|value| value.parse::<usize>().ok());
+                    if token == "("
+                        && crate::builtins::shopt::option_enabled(
+                            &self.shell_state.env_vars,
+                            "extglob",
+                        )
+                        && enabled_line.is_some_and(|enabled| enabled < line)
+                    {
+                        if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                            if !source.contains("<<") {
+                                let tokens = crate::lexer::tokenize(source);
+                                let ast = crate::parser::parse(&tokens);
+                                let still_errored = ast.commands.iter().any(|command| {
+                                    command.has_assignment("__RUBASH_PARSE_ERROR__")
+                                        || command.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
+                                        || command.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
+                                });
+                                if !still_errored && !ast.commands.is_empty() {
+                                    return self.execute_ast(&ast).map(|_| true);
+                                }
+                            }
+                        }
+                    }
+                }
+                // GNU parse.y yyerror: `syntax error near unexpected token 'X'`
+                // reported at the line of the offending token, with that input
+                // line echoed (mismatched closer inside a compound command).
+                self.mark_parse_error();
                 let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
                 let token = fields.next().unwrap_or_default();
                 let line = fields
                     .next()
                     .and_then(|value| value.parse::<usize>().ok())
                     .unwrap_or(1);
-                let enabled_line = self
-                    .shell_state
-                    .env_vars
-                    .get("__RUBASH_EXTGLOB_ENABLED_LINE")
-                    .and_then(|value| value.parse::<usize>().ok());
-                if token == "("
+                // rubash#305: a pending here document that hit EOF warned during
+                // gathering (make_cmd.c:626), i.e. BEFORE read_token returned
+                // the NEWLINE whose rejection printed this error — emit any
+                // carried warnings first, at the input-stream prefix GNU's
+                // parser_error used for them (script name, not the parser's
+                // `eval'/`-c' stream tag).
+                for warn_index in 0usize.. {
+                    let key = format!("__RUBASH_PARSE_ERROR_HD_WARN_{warn_index}__");
+                    let Some(warn) = cmd.get_assignment(&key) else {
+                        break;
+                    };
+                    let mut parts = warn.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
+                    let delimiter = parts.next().unwrap_or("");
+                    let at_line = parts
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    let warn_line = parts
+                        .next()
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    self.write_diagnostic_fd2(
+                    format!(
+                        "{}warning: here-document at line {at_line} delimited by end-of-file (wanted `{delimiter}')\n",
+                        self.error_prefix_for_line(warn_line)
+                    )
+                    .as_bytes(),
+                );
+                }
+                self.write_diagnostic_fd2(
+                    format!(
+                        "{}syntax error near unexpected token `{token}'\n",
+                        self.parser_error_prefix_for_line(line)
+                    )
+                    .as_bytes(),
+                );
+                self.record_run_diagnostic(
+                    format!("syntax error near unexpected token `{token}'"),
+                    Some(line),
+                );
+                // GNU error.c:324-327: with exit_immediately_on_error live, the
+                // offending-line echo (parse.y:6814 print_offending_line) never
+                // runs — the first parser_error line already exit_shell(2)ed
+                // (rubash#306).
+                if self.errexit_active_at_diagnostic() {
+                    self.exit_code = 2;
+                    return Err(ExecuteError::ExitCode(2));
+                }
+                // The producer stores the verbatim physical line (parse.y
+                // y.error echoes it as read); parse_error_source_display would
+                // trim GNU's leading whitespace.
+                // parse.y:6865: no offending-line echo in an interactive shell.
+                if self.offending_line_echo_enabled() {
+                    if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
+                        self.write_diagnostic_fd2(
+                            format!("{}`{}'\n", self.parser_error_prefix_for_line(line), source)
+                                .as_bytes(),
+                        );
+                    }
+                }
+                self.exit_code = 2;
+                return Err(ExecuteError::ExitCode(2));
+            }
+
+            if cmd.has_assignment("__RUBASH_PARSE_ERROR_EOF__") {
+                // GNU parse.y yyerror: input ended where a command was
+                // expected (`x |` EOF) — "syntax error: unexpected end of
+                // file" at the end-of-input line, with no token echo.
+                self.mark_parse_error();
+                let eof_line = cmd.line.map(|line| line + 1).unwrap_or(1);
+                self.write_diagnostic_fd2(
+                    format!(
+                        "{}syntax error: unexpected end of file\n",
+                        self.parser_error_prefix_for_line(eof_line)
+                    )
+                    .as_bytes(),
+                );
+                self.record_run_diagnostic(
+                    "syntax error: unexpected end of file".to_string(),
+                    Some(eof_line),
+                );
+                // Single-line parser_error: GNU error.c:324-327 still
+                // exit_shell(2)s right after it under live errexit — record
+                // that so eval containment propagates the exit (rubash#306).
+                self.errexit_active_at_diagnostic();
+                self.exit_code = 2;
+                return Err(ExecuteError::ExitCode(2));
+            }
+
+            if cmd.has_assignment("__RUBASH_PARSE_ERROR__") {
+                // rubash#1093: same runtime-extglob recovery as the NEAR arm
+                // below, for producers that store the offending line.
+                if cmd
+                    .get_assignment("__RUBASH_PARSE_ERROR__")
+                    .is_some_and(|message| message.contains("unexpected token `('"))
                     && crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
-                    && enabled_line.is_some_and(|enabled| enabled < line)
+                    && self
+                        .shell_state
+                        .env_vars
+                        .get("__RUBASH_EXTGLOB_ENABLED_LINE")
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .is_some_and(|enabled| enabled < cmd.line.unwrap_or(1))
                 {
                     if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
                         if !source.contains("<<") {
@@ -1434,148 +1617,20 @@ impl Executor {
                         }
                     }
                 }
-            }
-            // GNU parse.y yyerror: `syntax error near unexpected token 'X'`
-            // reported at the line of the offending token, with that input
-            // line echoed (mismatched closer inside a compound command).
-            self.mark_parse_error();
-            let mut fields = spec.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-            let token = fields.next().unwrap_or_default();
-            let line = fields
-                .next()
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1);
-            // rubash#305: a pending here document that hit EOF warned during
-            // gathering (make_cmd.c:626), i.e. BEFORE read_token returned
-            // the NEWLINE whose rejection printed this error — emit any
-            // carried warnings first, at the input-stream prefix GNU's
-            // parser_error used for them (script name, not the parser's
-            // `eval'/`-c' stream tag).
-            for warn_index in 0usize.. {
-                let key = format!("__RUBASH_PARSE_ERROR_HD_WARN_{warn_index}__");
-                let Some(warn) = cmd.get_assignment(&key) else {
-                    break;
-                };
-                let mut parts = warn.split(crate::executor::markers::PARSE_ERROR_FIELD_SEP);
-                let delimiter = parts.next().unwrap_or("");
-                let at_line = parts
-                    .next()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(1);
-                let warn_line = parts
-                    .next()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(1);
-                self.write_diagnostic_fd2(
-                    format!(
-                        "{}warning: here-document at line {at_line} delimited by end-of-file (wanted `{delimiter}')\n",
-                        self.error_prefix_for_line(warn_line)
-                    )
-                    .as_bytes(),
-                );
-            }
-            self.write_diagnostic_fd2(
-                format!(
-                    "{}syntax error near unexpected token `{token}'\n",
-                    self.parser_error_prefix_for_line(line)
-                )
-                .as_bytes(),
-            );
-            self.record_run_diagnostic(
-                format!("syntax error near unexpected token `{token}'"),
-                Some(line),
-            );
-            // GNU error.c:324-327: with exit_immediately_on_error live, the
-            // offending-line echo (parse.y:6814 print_offending_line) never
-            // runs — the first parser_error line already exit_shell(2)ed
-            // (rubash#306).
-            if self.errexit_active_at_diagnostic() {
-                self.exit_code = 2;
-                return Err(ExecuteError::ExitCode(2));
-            }
-            // The producer stores the verbatim physical line (parse.y
-            // y.error echoes it as read); parse_error_source_display would
-            // trim GNU's leading whitespace.
-            // parse.y:6865: no offending-line echo in an interactive shell.
-            if self.offending_line_echo_enabled() {
-                if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                    self.write_diagnostic_fd2(
-                        format!("{}`{}'\n", self.parser_error_prefix_for_line(line), source)
-                            .as_bytes(),
-                    );
-                }
-            }
-            self.exit_code = 2;
-            return Err(ExecuteError::ExitCode(2));
-        }
-
-        if cmd.has_assignment("__RUBASH_PARSE_ERROR_EOF__") {
-            // GNU parse.y yyerror: input ended where a command was
-            // expected (`x |` EOF) — "syntax error: unexpected end of
-            // file" at the end-of-input line, with no token echo.
-            self.mark_parse_error();
-            let eof_line = cmd.line.map(|line| line + 1).unwrap_or(1);
-            self.write_diagnostic_fd2(
-                format!(
-                    "{}syntax error: unexpected end of file\n",
-                    self.parser_error_prefix_for_line(eof_line)
-                )
-                .as_bytes(),
-            );
-            self.record_run_diagnostic(
-                "syntax error: unexpected end of file".to_string(),
-                Some(eof_line),
-            );
-            // Single-line parser_error: GNU error.c:324-327 still
-            // exit_shell(2)s right after it under live errexit — record
-            // that so eval containment propagates the exit (rubash#306).
-            self.errexit_active_at_diagnostic();
-            self.exit_code = 2;
-            return Err(ExecuteError::ExitCode(2));
-        }
-
-        if cmd.has_assignment("__RUBASH_PARSE_ERROR__") {
-            // rubash#1093: same runtime-extglob recovery as the NEAR arm
-            // below, for producers that store the offending line.
-            if cmd
-                .get_assignment("__RUBASH_PARSE_ERROR__")
-                .is_some_and(|message| message.contains("unexpected token `('"))
-                && crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
-                && self
-                    .shell_state
-                    .env_vars
-                    .get("__RUBASH_EXTGLOB_ENABLED_LINE")
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .is_some_and(|enabled| enabled < cmd.line.unwrap_or(1))
-            {
+                self.mark_parse_error();
                 if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
                     if !source.contains("<<") {
-                        let tokens = crate::lexer::tokenize(source);
-                        let ast = crate::parser::parse(&tokens);
-                        let still_errored = ast.commands.iter().any(|command| {
-                            command.has_assignment("__RUBASH_PARSE_ERROR__")
-                                || command.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
-                                || command.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
-                        });
-                        if !still_errored && !ast.commands.is_empty() {
+                        if let Some(reparsed) = self.reparse_reserved_word_aliases(source) {
+                            let tokens = crate::lexer::tokenize(&reparsed);
+                            let ast = crate::parser::parse(&tokens);
                             return self.execute_ast(&ast).map(|_| true);
                         }
                     }
                 }
+                self.report_command_parse_error(cmd);
+                self.exit_code = 2;
+                return Err(ExecuteError::ExitCode(2));
             }
-            self.mark_parse_error();
-            if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                if !source.contains("<<") {
-                    if let Some(reparsed) = self.reparse_reserved_word_aliases(source) {
-                        let tokens = crate::lexer::tokenize(&reparsed);
-                        let ast = crate::parser::parse(&tokens);
-                        return self.execute_ast(&ast).map(|_| true);
-                    }
-                }
-            }
-            self.report_command_parse_error(cmd);
-            self.exit_code = 2;
-            return Err(ExecuteError::ExitCode(2));
         }
 
         {
@@ -1606,7 +1661,7 @@ impl Executor {
                 // no `$` and no backtick is provably clean and the
                 // char-by-char DFA never needs to run. A false admission
                 // is impossible; a miss only costs the scan.
-                if (raw.contains('$') || raw.contains('`'))
+                if raw_may_have_unclosed_comsub(raw)
                     && crate::lexer::has_unclosed_command_substitution(raw)
                     && !crate::lexer::command_substitutions_balanced(raw)
                 {
@@ -1687,13 +1742,13 @@ impl Executor {
         // rejects at read time. Conditional RHS patterns are handled
         // separately and intentionally remain eligible for Bash's
         // conditional-pattern semantics.
-        if !crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
-            && cmd
-                .extglob_patterns
-                .iter()
-                .any(|pattern| !pattern.read_gate_on)
+        if cmd
+            .extglob_patterns
+            .iter()
+            .any(|pattern| !pattern.read_gate_on)
             && cmd.conditional_command.is_none()
             && cmd.case_command.is_none()
+            && !crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
         {
             self.mark_parse_error();
             self.write_diagnostic_fd2(
@@ -1711,6 +1766,15 @@ impl Executor {
             return Err(ExecuteError::ExitCode(2));
         }
 
+        if !has_parse_marker
+            && cmd.extglob_patterns.is_empty()
+            && cmd
+                .function_command
+                .as_ref()
+                .is_none_or(|function| function.unparsed_body_source.is_none())
+        {
+            cmd.static_diag_clean.mark_clean();
+        }
         Ok(false)
     }
 
@@ -2721,4 +2785,63 @@ fn unterminated_extglob(raw: &str) -> bool {
         index += 1;
     }
     false
+}
+
+#[cfg(test)]
+mod per_command_cache_equiv_tests {
+    use super::*;
+
+    #[test]
+    fn comsub_prefilter_matches_full_scan_on_all_shapes() {
+        let samples = [
+            "",
+            "plain",
+            "$a",
+            "\"$i\"",
+            "$1",
+            "$?",
+            "$$",
+            "$#",
+            "a=$b",
+            "${a#alpha}",
+            "${unclosed",
+            "$(echo hi)",
+            "$(unclosed",
+            "$'abc'",
+            "$'unclosed",
+            "`echo hi`",
+            "`unclosed",
+            "\\$(escaped",
+        ];
+        for raw in samples {
+            let legacy = (raw.contains('$') || raw.contains('`'))
+                && crate::lexer::has_unclosed_command_substitution(raw)
+                && !crate::lexer::command_substitutions_balanced(raw);
+            let fast = raw_may_have_unclosed_comsub(raw)
+                && crate::lexer::has_unclosed_command_substitution(raw)
+                && !crate::lexer::command_substitutions_balanced(raw);
+            assert_eq!(fast, legacy, "mismatch for raw={raw:?}");
+        }
+    }
+
+    #[test]
+    fn cached_command_text_matches_uncached_and_resets_on_clone() {
+        let tokens = crate::lexer::tokenize("echo hello world");
+        let ast = crate::parser::parse(&tokens);
+        let cmd = &ast.commands[0];
+        let uncached = super::public_accessors::render_current_command_uncached(cmd);
+        let cached_first = cmd
+            .cached_command_text
+            .get_or_init(|| super::public_accessors::render_current_command_uncached(cmd));
+        assert_eq!(cached_first, uncached);
+
+        let mut cloned = cmd.clone();
+        cloned.words.push("extra".to_string());
+        let cloned_uncached = super::public_accessors::render_current_command_uncached(&cloned);
+        let cloned_cached = cloned
+            .cached_command_text
+            .get_or_init(|| super::public_accessors::render_current_command_uncached(&cloned));
+        assert_eq!(cloned_cached, cloned_uncached);
+        assert_ne!(cloned_cached, cached_first);
+    }
 }

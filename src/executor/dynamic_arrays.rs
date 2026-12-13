@@ -2556,9 +2556,6 @@ impl Executor {
     /// name keeps the mirror-only state every read already renders live.
     pub(in crate::executor) fn sync_dynamic_assoc_cells(&mut self) {
         for name in ["BASH_ALIASES", "BASH_CMDS"] {
-            if is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name) {
-                continue;
-            }
             if !matches!(
                 self.shell_state
                     .variables
@@ -2566,6 +2563,9 @@ impl Executor {
                     .map(|variable| &variable.value),
                 Some(crate::shell::ShellValue::AssociativeArray(_))
             ) {
+                continue;
+            }
+            if is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name) {
                 continue;
             }
             let storage = if name == "BASH_ALIASES" {
