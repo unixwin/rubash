@@ -95,7 +95,7 @@ impl ConditionalRegexCacheKey {
     }
 }
 
-struct ConditionalRegexCacheEntry {
+pub(super) struct ConditionalRegexCacheEntry {
     key: ConditionalRegexCacheKey,
     result: ConditionalRegexCompileResult,
 }
