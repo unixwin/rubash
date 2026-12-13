@@ -307,7 +307,7 @@ impl FileFd {
                 libc::fcntl(
                     self.handle,
                     libc::F_DUPFD_CLOEXEC,
-                    FdTable::SHELL_FD_BASE as libc::c_int,
+                    super::FdTable::SHELL_FD_BASE as libc::c_int,
                 )
             };
             if n < 0 {
@@ -733,10 +733,9 @@ impl FdRecordScan {
             // never compares. Callers without the word (select, mapfile
             // serves) pass None and keep the derived form.
             first_byte: multi_byte.then(|| {
-                word_first_byte
-                    .unwrap_or_else(|| {
-                        crate::executor::read_helpers::delimiter_stream_byte(delimiter, true)
-                    })
+                word_first_byte.unwrap_or_else(|| {
+                    crate::executor::read_helpers::delimiter_stream_byte(delimiter, true)
+                })
             }),
             seqs: read_delimiter_seqs(delimiter),
             char_limit,
