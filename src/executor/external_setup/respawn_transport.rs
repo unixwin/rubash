@@ -291,7 +291,6 @@ impl Executor {
         dir.push(format!("{prefix}-{}-{nanos}{suffix}", std::process::id()));
         Ok(dir)
     }
-
 }
 
 #[cfg(test)]
