@@ -726,14 +726,11 @@ impl Executor {
             super::expand_braced_ops::split_once_outside_subscript_str(name, ":?")
         {
             if is_parameter_error_name(var_name) {
-                if self
+                if let Some(value) = self
                     .parameter_operator_value(var_name)
-                    .is_some_and(|value| !value.is_empty())
+                    .filter(|value| !value.is_empty())
                 {
-                    return self
-                        .parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .unwrap_or_default();
+                    return shell_safe_value(&value);
                 }
                 return self.expand_embedded_parameters(error_word);
             }
@@ -1138,8 +1135,10 @@ impl Executor {
         // `${}` span; a multi-`${}` word must keep per-`${}` scoping, which
         // the walker's `${` arms provide (push-if-empty shares nested `${}`s
         // with the outer scope).
+        let needs_aepv_memo =
+            spans_nonposix && (word.as_bytes().contains(&b'[') || word.as_bytes().contains(&b'!'));
         let _memo_frame =
-            spans_nonposix.then(crate::executor::expand_braced_indices::AepvMemoFrame::new);
+            needs_aepv_memo.then(crate::executor::expand_braced_indices::AepvMemoFrame::new);
         // In POSIX mode, a double-quoted `${...}` may close at a `}` inside
         // the apparent word when a single quote is literal (Interp 221).
         // Expand that braced head separately, then continue with the suffix.
@@ -1178,7 +1177,8 @@ impl Executor {
         if matches!(
             context,
             SubstitutionQuoteContext::DoubleQuoted | SubstitutionQuoteContext::HereDocument
-        ) && self.no_closing_brace_verdict(name, false, true, &format!("\"{word}\""))
+        ) && name.as_bytes().contains(&b'\'')
+            && self.no_closing_brace_verdict(name, false, true, &format!("\"{word}\""))
         {
             return String::new();
         }
@@ -1230,11 +1230,54 @@ impl Executor {
         // (rubash#758). A word with no record is this `${...}` fragment
         // itself; a here-document body is runtime text GNU never ran
         // parse_comsub on, so its `$(` spans cite raw (rubash#3543).
-        let diagnostic_word =
-            crate::executor::expand_word::take_pending_diagnostic_word_for_display(
-                word,
-                matches!(context, SubstitutionQuoteContext::HereDocument),
-            );
+        let pending_diag = crate::executor::expand_word::take_pending_diagnostic_word_record();
+
+        // Fast path for plain identifiers (`${var}`) and plain scalar pattern
+        // removals (`${var#pat}`, `${var##pat}`, `${var%pat}`, `${var%%pat}`):
+        // when `name` starts with an ASCII shell identifier followed by EOF or
+        // `#`/`%`, all bad-substitution gates, `TopLevelOpIndex` (512B stack
+        // table), and every other operator arm are provably inert.
+        if let Some(ident_end) = ascii_shell_identifier_prefix_len(name) {
+            if ident_end == name.len() {
+                if let Some(frozen) =
+                    crate::executor::expand_braced_indices::frozen_fragment_for(name)
+                {
+                    return frozen;
+                }
+                return self
+                    .dynamic_parameter_value(name)
+                    .or_else(|| {
+                        self.shell_variable_value(name)
+                            .map(|value| shell_safe_value(&value))
+                    })
+                    .unwrap_or_default();
+            }
+            let op_byte = name.as_bytes()[ident_end];
+            if op_byte == b'#' || op_byte == b'%' {
+                if let Some(frozen) =
+                    crate::executor::expand_braced_indices::frozen_fragment_for(name)
+                {
+                    return frozen;
+                }
+                let repeated = name.as_bytes().get(ident_end + 1) == Some(&op_byte);
+                let operation = match (op_byte, repeated) {
+                    (b'#', true) => PatternRemoval::LongestPrefix,
+                    (b'#', false) => PatternRemoval::ShortestPrefix,
+                    (b'%', true) => PatternRemoval::LongestSuffix,
+                    (b'%', false) => PatternRemoval::ShortestSuffix,
+                    _ => unreachable!(),
+                };
+                let var_name = &name[..ident_end];
+                let pattern = &name[ident_end + 1 + usize::from(repeated)..];
+                return self.expand_braced_pattern_parts(
+                    var_name,
+                    pattern,
+                    operation,
+                    crate::executor::expand_word::extquote_name_quoted_context(),
+                );
+            }
+        }
+
         // GNU subst.c:10272-10288 (parameter_brace_expand): a quote
         // terminating the parameter name matches no operator arm and lands
         // on the `bad substitution` default. Mirror of the same check in
@@ -1243,6 +1286,12 @@ impl Executor {
             // rubash#3499: one diagnostic per latch lifetime (see
             // bad_substitution_report_first).
             if self.bad_substitution_report_first() {
+                let diagnostic_word =
+                    crate::executor::expand_word::format_taken_diagnostic_word_for_display(
+                        pending_diag,
+                        word,
+                        matches!(context, SubstitutionQuoteContext::HereDocument),
+                    );
                 self.write_diagnostic_fd2(
                     format!(
                         "{}{}: bad substitution\n",
@@ -1264,6 +1313,12 @@ impl Executor {
             // rubash#3499: one diagnostic per latch lifetime (see
             // bad_substitution_report_first).
             if self.bad_substitution_report_first() {
+                let diagnostic_word =
+                    crate::executor::expand_word::format_taken_diagnostic_word_for_display(
+                        pending_diag,
+                        word,
+                        matches!(context, SubstitutionQuoteContext::HereDocument),
+                    );
                 self.write_diagnostic_fd2(
                     format!(
                         "{}{}: bad substitution\n",
@@ -1307,8 +1362,10 @@ impl Executor {
         // substitution arm before any operator arm, so a replacement
         // carrying an operator character (`${foo/[/]-}`) cannot be
         // misclaimed by the `-`/`+`/`=` arms.
-        if let Some(value) = self.expand_braced_replacement_parameter(name) {
-            return value;
+        if name.as_bytes().contains(&b'/') {
+            if let Some(value) = self.expand_braced_replacement_parameter(name) {
+                return value;
+            }
         }
 
         if let Some((var_name, default)) = ops.split_colon_pair(name, b'-') {
@@ -1354,14 +1411,11 @@ impl Executor {
 
         if let Some((var_name, error_word)) = ops.split_colon_pair(name, b'?') {
             if is_parameter_error_name(var_name) {
-                if self
+                if let Some(value) = self
                     .parameter_operator_value(var_name)
-                    .is_some_and(|value| !value.is_empty())
+                    .filter(|value| !value.is_empty())
                 {
-                    return self
-                        .parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .unwrap_or_default();
+                    return shell_safe_value(&value);
                 }
                 let error_word = self.tilde_expand_operator_word(error_word, context);
                 return self.expand_embedded_parameters_mut_with_context(&error_word, context);
@@ -2605,6 +2659,20 @@ fn unescape_double_quoted_backslashes(value: &str) -> String {
 /// strips CTLNUL and the empty field drops. Only a marker freshly emitted
 /// by the CURRENT word's own RHS expansion carries anchoring provenance —
 /// this helper must never run on RHS expansion results.
+#[inline]
+fn ascii_shell_identifier_prefix_len(name: &str) -> Option<usize> {
+    let bytes = name.as_bytes();
+    let first = *bytes.first()?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    let mut i = 1usize;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        i += 1;
+    }
+    Some(i)
+}
+
 pub(in crate::executor) fn dequote_stored_parameter_value(value: String) -> String {
     if !crate::executor::markers::contains_bare_sentinel(
         &value,

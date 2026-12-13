@@ -19,16 +19,13 @@ impl Executor {
             }
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":=") {
-            if self
+            if let Some(value) = self
                 .parameter_operator_value(var_name)
-                .is_some_and(|value| !value.is_empty())
+                .filter(|value| !value.is_empty())
             {
-                return Some(
-                    self.parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .map(super::parameter_words::dequote_stored_parameter_value)
-                        .unwrap_or_default(),
-                );
+                return Some(super::parameter_words::dequote_stored_parameter_value(
+                    shell_safe_value(&value),
+                ));
             }
             // GNU evaluates the `:=` operator once per `${}` occurrence
             // (subst.c:9777 parameter_brace_expand -> subst.c:10346
@@ -58,16 +55,13 @@ impl Executor {
             ));
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":-") {
-            if self
+            if let Some(value) = self
                 .parameter_operator_value(var_name)
-                .is_some_and(|value| !value.is_empty())
+                .filter(|value| !value.is_empty())
             {
-                return Some(
-                    self.parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .map(super::parameter_words::dequote_stored_parameter_value)
-                        .unwrap_or_default(),
-                );
+                return Some(super::parameter_words::dequote_stored_parameter_value(
+                    shell_safe_value(&value),
+                ));
             }
             return Some(self.expand_parameter_word(word));
         }
@@ -82,15 +76,11 @@ impl Executor {
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":?") {
             if !var_name.is_empty() {
-                if self
+                if let Some(value) = self
                     .parameter_operator_value(var_name)
-                    .is_some_and(|value| !value.is_empty())
+                    .filter(|value| !value.is_empty())
                 {
-                    return Some(
-                        self.parameter_operator_value(var_name)
-                            .map(|value| shell_safe_value(&value))
-                            .unwrap_or_default(),
-                    );
+                    return Some(shell_safe_value(&value));
                 }
                 return Some(self.expand_parameter_word(word));
             }
