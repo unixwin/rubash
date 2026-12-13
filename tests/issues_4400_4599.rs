@@ -32,3 +32,5 @@ mod issue4489_skip_raw_comsub_quote_fallthrough;
 mod issue4520_for_quoted_at_ctlesc_leak;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
+#[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
+mod issue4513_patsub_quoted_brace_span;
