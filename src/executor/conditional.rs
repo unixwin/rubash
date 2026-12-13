@@ -7,12 +7,11 @@
 use std::collections::BTreeMap;
 
 use super::{
-    is_marked_var, is_shell_name, is_shell_name_char, is_shell_name_start, mark_env_name,
+    is_marked_var, is_shell_name_char, is_shell_name_start, mark_env_name,
     parse_helpers::decode_ansi_c_escapes, ExecuteError, Executor, ARRAY_VARS, NAMEREF_VARS,
 };
 use crate::executor::arithmetic::{
     assoc_skip_substitution, assoc_subscript_end, eval_mutable_arith_value_with_random_flags,
-    plain_variable_subscript_index,
 };
 use crate::executor::arrays::{format_indexed_array_storage, sync_typed_indexed_array};
 use crate::parser::QuoteKind;
@@ -1733,7 +1732,7 @@ impl Executor {
         // (rubash#1622), so only an actually active UTF-8 locale keeps
         // the char engine.
         if byte_mode {
-            regex::bytes::RegexBuilder::new(&pattern)
+            ::regex::bytes::RegexBuilder::new(&pattern)
                 .case_insensitive(case_insensitive)
                 .dot_matches_new_line(true)
                 .unicode(false)
@@ -1741,7 +1740,7 @@ impl Executor {
                 .map(CompiledConditionalRegex::Bytes)
                 .map_err(|_| ConditionalRegexCompileError)
         } else {
-            regex::RegexBuilder::new(&pattern)
+            ::regex::RegexBuilder::new(&pattern)
                 .case_insensitive(case_insensitive)
                 .dot_matches_new_line(true)
                 .build()

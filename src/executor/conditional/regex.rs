@@ -60,7 +60,7 @@ pub(super) fn cond_fast_arith_operand(
     }
 }
 
-type ConditionalRegexCompileResult =
+pub(super) type ConditionalRegexCompileResult =
     Result<std::rc::Rc<CompiledConditionalRegex>, ConditionalRegexCompileError>;
 
 /// Lightweight failure marker for `[[ =~ ]]` compilation. Callers only
@@ -106,7 +106,7 @@ thread_local! {
     /// vec stays small enough that linear scans are cheaper than a map
     /// while insertion order provides simple LRU behavior: lookups move
     /// their entry to the front and insertion truncates the tail.
-    static CONDITIONAL_REGEX_CACHE: std::cell::RefCell<Vec<ConditionalRegexCacheEntry>> =
+    pub(super) static CONDITIONAL_REGEX_CACHE: std::cell::RefCell<Vec<ConditionalRegexCacheEntry>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
