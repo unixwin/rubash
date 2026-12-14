@@ -36,6 +36,8 @@ mod issue4447_negative_length_declare_slice;
 #[path = "issues_4400_4599/issue4479_dev_fd_glob.rs"]
 mod issue4479_dev_fd_glob;
 
+#[path = "issues_4400_4599/issue4474_bg_pipeline_bang_last_member.rs"]
+mod issue4474_bg_pipeline_bang_last_member;
 #[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
 mod issue4481_bad_interpreter_diagnostic;
 #[path = "issues_4400_4599/issue4483_nocase_nonascii_folding.rs"]
