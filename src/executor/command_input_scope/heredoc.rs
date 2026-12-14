@@ -549,6 +549,7 @@ impl Executor {
                 .read(true)
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .open(&path)
                 .err()
         } else {

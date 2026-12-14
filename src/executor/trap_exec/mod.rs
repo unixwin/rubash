@@ -10533,6 +10533,7 @@ impl Executor {
                 crate::parser::RedirectKind::ReadWrite => {
                     OpenOptions::new()
                         .create(true)
+                        .truncate(false)
                         .read(true)
                         .write(true)
                         .open(crate::executor::path::shell_path_to_windows_for_write(

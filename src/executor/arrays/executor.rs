@@ -1915,7 +1915,7 @@ fn array_value_transform_splits_words(transform: ParameterTransform) -> bool {
 fn assignment_transform_split_separator_from_ifs(ifs: Option<&str>) -> String {
     match ifs {
         None => " \t\n".to_string(),
-        Some(value) if value.is_empty() => " ".to_string(),
+        Some("") => " ".to_string(),
         Some(value) => value.to_string(),
     }
 }

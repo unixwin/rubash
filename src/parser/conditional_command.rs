@@ -1812,8 +1812,7 @@ fn strip_conditional_quote_markers(value: &str) -> String {
 /// here. Mirrors conditional_end_candidates' paren-depth walk.
 fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> {
     let mut depth = 0isize;
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
@@ -1843,7 +1842,7 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
                     | "&&"
                     | "||"
             ) {
-                return Some(index);
+                return Some(start + 1 + offset);
             }
         }
     }
@@ -1853,14 +1852,13 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
 fn conditional_end_candidates(tokens: &[Token], start: usize) -> Vec<usize> {
     let mut depth = 0isize;
     let mut candidates = Vec::new();
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
             depth = (depth - 1).max(0);
         } else if token.raw == "]]" && depth == 0 {
-            candidates.push(index);
+            candidates.push(start + 1 + offset);
         }
     }
     candidates

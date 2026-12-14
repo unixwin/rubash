@@ -878,6 +878,7 @@ impl Executor {
                             .read(true)
                             .write(true)
                             .create(true)
+                            .truncate(false)
                             .open(&path)
                             .map(crate::fd::RedirectFile::from)
                     } else {
@@ -1293,6 +1294,7 @@ impl Executor {
                     crate::fd::RedirectFile::from(
                         OpenOptions::new()
                             .create(true)
+                            .truncate(false)
                             .read(true)
                             .write(true)
                             .open(&path)?,

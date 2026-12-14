@@ -210,11 +210,10 @@ struct Fields {
 /// arch(1): print machine hardware name — `uname -m` (coreutils arch.c).
 pub fn execute_arch(args: &[String]) -> IdentityToolOutput {
     let mut index = 0;
-    while let Some(arg) = args.get(index) {
+    if let Some(arg) = args.get(index) {
         match arg.as_str() {
             "--" => {
                 index += 1;
-                break;
             }
             "--help" => {
                 return IdentityToolOutput {

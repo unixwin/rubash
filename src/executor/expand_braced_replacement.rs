@@ -975,7 +975,7 @@ fn dollar_expression_end(chars: &[char], start: usize) -> usize {
             end
         }
         Some(c) if c.is_ascii_digit() => start + 2,
-        Some(c) if matches!(c, '#' | '@' | '*' | '$' | '!' | '?' | '-') => start + 2,
+        Some('#' | '@' | '*' | '$' | '!' | '?' | '-') => start + 2,
         Some(_) => start + 1,
     }
 }

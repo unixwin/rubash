@@ -1294,12 +1294,9 @@ impl Executor {
         let stdout_target = self.command_stdout_file_target(cmd);
         let mut fd = fd;
         let mut seen = vec![fd];
-        loop {
+        while let Some(redirect) = command_redirect_for_fd(cmd, fd) {
             // The last redirect bound to this descriptor wins
             // (do_redirections runs them left to right).
-            let Some(redirect) = command_redirect_for_fd(cmd, fd) else {
-                break;
-            };
             match redirect.kind {
                 crate::parser::RedirectKind::DuplicateInput
                 | crate::parser::RedirectKind::DuplicateOutput => {
@@ -1379,10 +1376,7 @@ impl Executor {
     fn command_stdout_file_target(&mut self, cmd: &CommandNode) -> Option<PathBuf> {
         let mut fd = 1u32;
         let mut seen = vec![fd];
-        loop {
-            let Some(redirect) = command_redirect_for_fd(cmd, fd) else {
-                break;
-            };
+        while let Some(redirect) = command_redirect_for_fd(cmd, fd) {
             match redirect.kind {
                 crate::parser::RedirectKind::DuplicateInput
                 | crate::parser::RedirectKind::DuplicateOutput => {

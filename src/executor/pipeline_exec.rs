@@ -1843,10 +1843,7 @@ impl Executor {
             .is_some_and(|member| member.pipe.is_some())
         {
             let mut end = index;
-            loop {
-                let Some(member) = commands.get(end) else {
-                    break;
-                };
+            while let Some(member) = commands.get(end) {
                 let qualifies =
                     !member.words.is_empty() && command_word_is_array_element_assignment(member, 0);
                 if qualifies {
@@ -3997,7 +3994,7 @@ impl Executor {
         // rubash#2244 above): wait each member against its immediate
         // downstream so the Windows broken-pipe window only arms after
         // that downstream exited.
-        for index in 0..last_index {
+        for (index, result_slot) in results[..last_index].iter_mut().enumerate() {
             let (head, tail) = processes.split_at_mut(index + 1);
             let Some(member) = head.last_mut().and_then(|slot| slot.as_mut()) else {
                 // A spawn-failed member has no child to reap — its
@@ -4007,7 +4004,7 @@ impl Executor {
             };
             let downstream = tail.first_mut().and_then(|slot| slot.as_mut());
             let status = wait_for_windows_pipeline_member(self, member, downstream)?;
-            results[index] = (
+            *result_slot = (
                 String::new(),
                 String::new(),
                 crate::executor::wait_status::process_exit_status(&status),
@@ -5496,7 +5493,7 @@ impl Executor {
         // window (wait_for_windows_pipeline_member -> 141); on Unix the
         // wait is unbounded and the producer's reaped status is reported
         // verbatim — a genuine SIGPIPE death included (rubash#2250).
-        for index in 0..tail_index {
+        for (index, status_slot) in statuses[..tail_index].iter_mut().enumerate() {
             let (head, downstream) = processes.split_at_mut(index + 1);
             let Some(member) = head.last_mut().and_then(|slot| slot.as_mut()) else {
                 // A spawn-failed member has no child to reap — its
@@ -5512,7 +5509,7 @@ impl Executor {
                 // it exactly as it always did.
                 downstream.first_mut().and_then(|slot| slot.as_mut()),
             )?;
-            statuses[index] = crate::executor::wait_status::process_exit_status(&status);
+            *status_slot = crate::executor::wait_status::process_exit_status(&status);
         }
 
         // rubash#3308: relay the prefix members' collected stderr

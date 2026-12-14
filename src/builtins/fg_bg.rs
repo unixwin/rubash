@@ -43,19 +43,16 @@ pub fn execute_with_io<'a>(
     let (help, operands) = {
         let mut opt = BuiltinOpt::new(row, args, diag, false);
         let mut help = false;
-        loop {
-            match opt.next() {
-                OptEvent::Help => {
-                    help = true;
-                    break;
-                }
-                OptEvent::End => break,
-                // fg/bg have an empty getopt spec: no option
-                // character (and no argument-taking option) can ever
-                // arrive.
-                OptEvent::Opt(_) | OptEvent::OptArg(_, _) => {
-                    unreachable!("fg/bg have an empty getopt spec")
-                }
+        match opt.next() {
+            OptEvent::Help => {
+                help = true;
+            }
+            OptEvent::End => {}
+            // fg/bg have an empty getopt spec: no option
+            // character (and no argument-taking option) can ever
+            // arrive.
+            OptEvent::Opt(_) | OptEvent::OptArg(_, _) => {
+                unreachable!("fg/bg have an empty getopt spec")
             }
         }
         let operands = opt.operands().to_vec();

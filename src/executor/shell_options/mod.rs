@@ -409,6 +409,7 @@ impl Executor {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .map(crate::fd::RedirectFile::from)
     }
@@ -4794,6 +4795,7 @@ impl Executor {
                 if !already_parked {
                     if let Ok(file) = OpenOptions::new()
                         .create(true)
+                        .truncate(false)
                         .read(true)
                         .write(true)
                         .open(&path)

@@ -1646,8 +1646,7 @@ impl Executor {
                 // Feed subshell group stdin redirect to all body commands;
                 // FUNCTION_STDIN lives in env_vars, so the wholesale state
                 // restore at the boundary reverts it.
-                for fwd in index + 1..commands.len() {
-                    let c = &commands[fwd];
+                for c in &commands[index + 1..] {
                     if c.subshell_end {
                         if let Some(input) = self.command_input_redirect(c) {
                             self.shell_state

@@ -112,7 +112,7 @@ impl TimeZoneRule {
         // fell through the POSIX parse straight into the UTC fallback.
         match tz {
             // glibc maps an empty TZ to UTC under the name "Universal".
-            Some(value) if value.is_empty() => Self {
+            Some("") => Self {
                 standard_name: "Universal".to_string(),
                 daylight_name: None,
                 standard_offset: 0,

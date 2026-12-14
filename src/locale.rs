@@ -927,12 +927,11 @@ pub fn decode_utf8_char(bytes: &[u8]) -> Option<(char, usize)> {
     }
 
     let mut code_point = code_start;
-    for i in 1..num_bytes {
-        let b = bytes[i];
+    for b in &bytes[1..num_bytes] {
         if b & 0xC0 != 0x80 {
             return None;
         }
-        code_point = (code_point << 6) | (b & 0x3F) as u32;
+        code_point = (code_point << 6) | ((*b & 0x3F) as u32);
     }
 
     char::from_u32(code_point).map(|c| (c, num_bytes))

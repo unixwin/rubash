@@ -229,6 +229,7 @@ impl Executor {
         if redirect.append {
             let _ = OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .open(&path);

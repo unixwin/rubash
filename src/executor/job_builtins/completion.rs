@@ -420,6 +420,11 @@ impl Executor {
                         }
                     }
                     let word = parsed.word().to_string();
+                    // clippy::field_reassign_with_default: the fields are
+                    // filled step by step between the -F/-C conditional
+                    // blocks below, so a single initializer would bury the
+                    // per-field provenance comments.
+                    #[allow(clippy::field_reassign_with_default)]
                     let mut resolved = crate::builtins::complete::CompgenDynamic::default();
                     // niubash#1147: the globpat face enumerates the
                     // shell's own fd directory from the live table.

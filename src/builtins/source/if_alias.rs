@@ -26,14 +26,14 @@ pub(super) fn find_matching_fi(
     start: usize,
 ) -> Option<usize> {
     let mut depth = 0usize;
-    for index in start..commands.len() {
-        if command_starts_if(executor, &commands[index]) {
+    for (offset, command) in commands[start..].iter().enumerate() {
+        if command_starts_if(executor, command) {
             depth += 1;
             continue;
         }
-        if command_first_word_is(executor, &commands[index], "fi") {
+        if command_first_word_is(executor, command, "fi") {
             if depth == 0 {
-                return Some(index);
+                return Some(start + offset);
             }
             depth = depth.saturating_sub(1);
         }
@@ -49,15 +49,15 @@ pub(super) fn find_if_branch_command(
     word: &str,
 ) -> Option<usize> {
     let mut depth = 0usize;
-    for index in start..end {
-        if command_starts_if(executor, &commands[index]) {
+    for (offset, command) in commands[start..end].iter().enumerate() {
+        if command_starts_if(executor, command) {
             depth += 1;
             continue;
         }
-        if command_first_word_is(executor, &commands[index], "fi") {
+        if command_first_word_is(executor, command, "fi") {
             depth = depth.saturating_sub(1);
-        } else if depth == 0 && command_first_word_is(executor, &commands[index], word) {
-            return Some(index);
+        } else if depth == 0 && command_first_word_is(executor, command, word) {
+            return Some(start + offset);
         }
     }
     None
