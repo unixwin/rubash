@@ -1994,6 +1994,69 @@ impl Executor {
         };
         let mut extra_bindings: std::collections::BTreeMap<u32, CoprocFdBinding> =
             std::collections::BTreeMap::new();
+        // rubash#4518: GNU's coproc child is a fork (execute_cmd.c:2546), so
+        // it inherits open ambient fds >= 3 from the parent shell's fd table
+        // before applying the coproc's own redirections (which then override
+        // or close any slot they touch). Skip walk save slots and other
+        // coproc pipe endpoints (holding another coproc's pipe ends would
+        // delay EOF).
+        for (fd, entry) in &self.fd_table.entries {
+            if *fd < 3 || entry.closed || self.fd_is_walk_save_slot(*fd) {
+                continue;
+            }
+            let read_file = match &entry.read {
+                Some(FdReadEndpoint::File(file)) => Some(file.clone()),
+                Some(FdReadEndpoint::Text(_)) => self.materialize_ambient_text_fd(*fd),
+                _ => None,
+            };
+            let write_file = match &entry.write {
+                Some(FdWriteEndpoint::File(file)) => Some(file.clone()),
+                _ => None,
+            };
+            match (read_file, write_file) {
+                (Some(read), Some(write)) if Rc::ptr_eq(&read, &write) => {
+                    extra_bindings.insert(
+                        *fd,
+                        CoprocFdBinding::File {
+                            file: read,
+                            read: true,
+                            write: true,
+                        },
+                    );
+                }
+                (Some(read), None) => {
+                    extra_bindings.insert(
+                        *fd,
+                        CoprocFdBinding::File {
+                            file: read,
+                            read: true,
+                            write: false,
+                        },
+                    );
+                }
+                (None, Some(write)) => {
+                    extra_bindings.insert(
+                        *fd,
+                        CoprocFdBinding::File {
+                            file: write,
+                            read: false,
+                            write: true,
+                        },
+                    );
+                }
+                (Some(read), Some(_write)) => {
+                    extra_bindings.insert(
+                        *fd,
+                        CoprocFdBinding::File {
+                            file: read,
+                            read: true,
+                            write: false,
+                        },
+                    );
+                }
+                (None, None) => {}
+            }
+        }
         for redirect in &cmd.redirects {
             // rubash#4099: a redirect word carrying a parameter-
             // expansion error (nounset hit, `${x:?}`, bad
@@ -2494,11 +2557,57 @@ impl Executor {
                                 err_path = None;
                             }
                         }
+                    } else if fd == 0 {
+                        // rubash#4518: `coproc cmd <&N` / `coproc cmd <&N-` /
+                        // `coproc cmd <&-` binds fd 0 in the child from the
+                        // referenced descriptor (ambient fd >= 3 or an earlier
+                        // redirect in this list). Previously fd 0 dups were
+                        // skipped by both the redirect_in pre-pass and this
+                        // loop, leaving `coproc cat <&4` reading the coproc
+                        // pipe forever.
+                        if is_closed_redirect_target(&target) {
+                            stdin_override = Some(Stdio::null());
+                            body_stdin = None;
+                        } else if let Some((source_fd, move_source)) =
+                            redirect_target_fd_and_move(&target)
+                        {
+                            if source_fd >= 3 {
+                                let dup_stdio = match extra_bindings.get(&source_fd) {
+                                    Some(CoprocFdBinding::File {
+                                        file, read: true, ..
+                                    }) => crate::fd::duplicate_handle_inheritable(file.handle)
+                                        .ok()
+                                        .map(|dup| Stdio::from(crate::fd::handle_to_file(dup))),
+                                    _ => None,
+                                };
+                                if let Some(stdio) = dup_stdio {
+                                    stdin_override = Some(stdio);
+                                    body_stdin = None;
+                                    if move_source {
+                                        extra_bindings.insert(source_fd, CoprocFdBinding::Closed);
+                                    }
+                                } else {
+                                    write_coproc_redirect_diagnostic(
+                                        &err_spec,
+                                        &format!(
+                                            "{}{}: Bad file descriptor\n",
+                                            self.error_prefix(),
+                                            source_fd
+                                        ),
+                                    );
+                                    return Ok(CoprocRedirectOutcome::Declined {
+                                        child_stdout: out_spec.into_stdio(),
+                                        child_stdin: coproc_doomed_stdin(
+                                            body_stdin,
+                                            stdin_override,
+                                            stdin_reader,
+                                        ),
+                                        displaced_writer,
+                                    });
+                                }
+                            }
+                        }
                     }
-                    // Fds 0-2 keep the pre-#2200 behavior: stdin
-                    // dups belong to the redirect_in pre-pass, and
-                    // list-level input dups on 1/2 were never
-                    // applied here.
                 }
                 crate::parser::RedirectKind::Input => {
                     let fd = redirect.fd.unwrap_or(0);

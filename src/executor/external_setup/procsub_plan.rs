@@ -546,9 +546,45 @@ impl Executor {
         ))
     }
 
+    /// rubash#4518: materialize an ambient `FdReadEndpoint::Text(_)`
+    /// (here-string / heredoc on fd >= 3) into a temp carrier file wrapped in
+    /// a `FileFd` so process substitutions (`<(...)`, `>(...)`), background
+    /// jobs (`&`), and `coproc` children inherit a real readable descriptor
+    /// matching GNU's fork of `here_document_to_fd`.
+    pub(in crate::executor) fn materialize_ambient_text_fd(
+        &self,
+        fd: u32,
+    ) -> Option<Rc<crate::executor::fd_table::FileFd>> {
+        if !matches!(
+            self.fd_table.read_endpoint(fd),
+            Some(FdReadEndpoint::Text(_))
+        ) {
+            return None;
+        }
+        let (text, offset) = self.fd_table.input_snapshot(fd)?;
+        let body = text.get(offset.min(text.len())..).unwrap_or("");
+        let carrier = self.write_process_substitution_temp(body).ok()?;
+        self.shell_state
+            .procsub_adhoc_carriers
+            .borrow_mut()
+            .push(carrier.clone());
+        let file = std::fs::File::open(&carrier).ok()?;
+        let handle = crate::fd::into_handle(file);
+        Some(Rc::new(crate::executor::fd_table::FileFd {
+            handle,
+            closed: std::cell::Cell::new(false),
+            adopted: false,
+            path: carrier,
+            is_socket: false,
+        }))
+    }
+
     pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {
         let read = match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::File(file)) => Some(file),
+            Some(FdReadEndpoint::Text(_)) if fd >= 3 && !self.fd_is_walk_save_slot(fd) => {
+                self.materialize_ambient_text_fd(fd)
+            }
             // rubash#2212: a standard-stream endpoint (an `N<&0` dup)
             // has no FileFd of its own; the process standard handle
             // backs it for delivery (see FdReadEndpoint::standard_backing).

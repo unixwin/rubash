@@ -34,6 +34,8 @@ mod issue4481_bad_interpreter_diagnostic;
 mod issue4489_skip_raw_comsub_quote_fallthrough;
 #[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
 mod issue4513_patsub_quoted_brace_span;
+#[path = "issues_4400_4599/issue4518_ambient_text_and_coproc_fds.rs"]
+mod issue4518_ambient_text_and_coproc_fds;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
 mod issue4520_for_quoted_at_ctlesc_leak;
 #[path = "issues_4400_4599/issue4524_inline_tr_newline_set2.rs"]
