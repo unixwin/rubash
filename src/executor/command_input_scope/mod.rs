@@ -17,7 +17,22 @@ impl Executor {
         cmd: &CommandNode,
         execute: impl FnOnce(&mut Executor) -> Result<T, ExecuteError>,
     ) -> Result<T, ExecuteError> {
-        let result = self.with_command_input_redirects_scoped(cmd, execute);
+        // rubash#4443 (mechanism 2): the note below must fire only for
+        // an APPLY-stage failure. A body-produced error escaping the
+        // bracket is not the compound's own do_redirections failure:
+        // a loop-condition `case` clause's `break` unwinds through this
+        // wrapper as Err (the modernish chdir shape —
+        // `while case ...; do shift; done; if ! cd ...` in a function
+        // whose call carries a redirection), and the stale mark then
+        // suppressed the next `!` flip at function-call depth, where no
+        // per-command mark hygiene runs (the ast_exec clear ticks only
+        // at reader depth, evalerror_exec_depth == 1). Flag the body's
+        // first dispatch so only pre-body failures mark.
+        let body_dispatched = std::cell::Cell::new(false);
+        let result = self.with_command_input_redirects_scoped(cmd, |executor| {
+            body_dispatched.set(true);
+            execute(executor)
+        });
         // rubash#2659: a failure to apply a statement compound's OWN
         // redirection list is GNU's do_redirections failure for the
         // compound itself (execute_cmd.c:854-883) — an ordinary command
@@ -33,6 +48,7 @@ impl Executor {
         // the [[ ]] / (( )) forms keep their existing loop-side
         // adjudication and are deliberately not noted.
         if result.is_err()
+            && !body_dispatched.get()
             && (cmd.if_command.is_some()
                 || cmd.for_command.is_some()
                 || cmd.loop_command.is_some()
