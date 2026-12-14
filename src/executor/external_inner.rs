@@ -3798,7 +3798,20 @@ impl Executor {
                 }
             }
             if let Some(write) = &entry.write {
-                if let Some((handle, _label)) = write.standard_backing() {
+                // rubash#4535: when a numbered fd was bound to stdout inside a
+                // live `$(...)` capture scope (e.g. `$( { bash -c 'echo c >&3'; } 3>&1 )`),
+                // pin the capture scope's pipe write end instead of the process
+                // stdout so the child's writes land in the capture buffer.
+                if matches!(write, crate::executor::fd_table::FdWriteEndpoint::Stdout) {
+                    if let Some(file) = self
+                        .capture_bound_stream_write_end(*fd)
+                        .or_else(|| self.capture_bound_stdout_write_end(*fd))
+                    {
+                        delivery.push_standard_backing_pin(file.handle, *fd);
+                    } else if let Some((handle, _label)) = write.standard_backing() {
+                        delivery.push_standard_backing_pin(handle, *fd);
+                    }
+                } else if let Some((handle, _label)) = write.standard_backing() {
                     delivery.push_standard_backing_pin(handle, *fd);
                 }
             }
@@ -4140,6 +4153,77 @@ impl Executor {
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
+            // rubash#4535: stamp ambient standard-stream endpoints (`exec 3>&1`,
+            // `exec 3>&2`, `exec 3<&0`) and capture-bound stdout aliases onto
+            // the `__RUBASH_FD_*` env channel so Windows child shells (and
+            // rubash children restoring their fd table from env) inherit them
+            // instead of failing with `Bad file descriptor`.
+            if !matches!(
+                entry.read.as_ref(),
+                Some(crate::executor::fd_table::FdReadEndpoint::File(_))
+            ) {
+                if let Some((handle, label)) =
+                    entry.read.as_ref().and_then(|read| read.standard_backing())
+                {
+                    #[cfg(windows)]
+                    let usable = handle != 0;
+                    #[cfg(not(windows))]
+                    let usable = true;
+                    if usable {
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                            process.env(format!("__RUBASH_FD_HANDLE_{fd}"), format!("{dup:#x}"));
+                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label.to_string());
+                            parent_side_dups.push(dup);
+                            fd_carriers.push((dup, *fd));
+                        }
+                    }
+                }
+            }
+            if !matches!(
+                entry.write.as_ref(),
+                Some(
+                    crate::executor::fd_table::FdWriteEndpoint::File(_)
+                        | crate::executor::fd_table::FdWriteEndpoint::FullDevice
+                )
+            ) {
+                let capture_file = if matches!(
+                    entry.write.as_ref(),
+                    Some(crate::executor::fd_table::FdWriteEndpoint::Stdout)
+                ) {
+                    self.capture_bound_stream_write_end(*fd)
+                        .or_else(|| self.capture_bound_stdout_write_end(*fd))
+                } else {
+                    None
+                };
+                if let Some(file) = capture_file {
+                    if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
+                        process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                        process.env(
+                            format!("__RUBASH_FD_WPATH_{fd}"),
+                            file.path.to_string_lossy().into_owned(),
+                        );
+                        parent_side_dups.push(dup);
+                        fd_carriers.push((dup, *fd));
+                    }
+                } else if let Some((handle, label)) = entry
+                    .write
+                    .as_ref()
+                    .and_then(|write| write.standard_backing())
+                {
+                    #[cfg(windows)]
+                    let usable = handle != 0;
+                    #[cfg(not(windows))]
+                    let usable = true;
+                    if usable {
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                            process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label.to_string());
+                            parent_side_dups.push(dup);
+                            fd_carriers.push((dup, *fd));
+                        }
+                    }
+                }
+            }
             // rubash#3997: a symbolic device write endpoint has no
             // handle to stamp — materialize the device itself for the
             // env channel (the AmbientDevicePin the pin assembly
@@ -5299,17 +5383,29 @@ impl Executor {
                 .read_endpoint(source_fd)
                 .and_then(|endpoint| endpoint.standard_backing())
         };
-        if let Some((handle, _label)) = standard_backing {
-            #[cfg(unix)]
-            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
-                command_fd_pins.push((dup, fd));
-                parent_side_dups.push(dup);
-                fd_carriers.push((dup, fd));
-                numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
-                return;
+        if let Some((handle, label)) = standard_backing {
+            #[cfg(windows)]
+            let usable = handle != 0;
+            #[cfg(not(windows))]
+            let usable = true;
+            if usable {
+                if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                    #[cfg(unix)]
+                    command_fd_pins.push((dup, fd));
+                    process.env(
+                        format!("__RUBASH_FD_{}HANDLE_{fd}", if write { "W" } else { "" }),
+                        format!("{dup:#x}"),
+                    );
+                    process.env(
+                        format!("__RUBASH_FD_{}PATH_{fd}", if write { "W" } else { "" }),
+                        label.to_string(),
+                    );
+                    parent_side_dups.push(dup);
+                    fd_carriers.push((dup, fd));
+                    numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
+                    return;
+                }
             }
-            #[cfg(not(unix))]
-            let _ = handle;
         }
         if !write && self.fd_table.input_snapshot(source_fd).is_some() {
             // A text endpoint (a heredoc body, a materialized
@@ -5415,7 +5511,82 @@ impl Executor {
             #[cfg(unix)]
             command_fd_pins.push((source_fd as std::os::unix::io::RawFd, fd));
             #[cfg(not(unix))]
-            let _ = &*command_fd_pins;
+            {
+                let _ = &*command_fd_pins;
+                // rubash#4535: on Windows, child shells learn fd >= 3 from the
+                // `__RUBASH_FD_*` env channel; stamp `3>&1` / `3>&2` / `3<&0`
+                // directly (preferring the live capture write end for fd 1).
+                let capture_file = if write && source_fd == 1 {
+                    crate::executor::shell_options::active_capture_stream()
+                        .and_then(|stream| crate::fd::duplicate_handle_cloexec(stream).ok())
+                        .map(|handle| {
+                            std::rc::Rc::new(crate::executor::fd_table::FileFd {
+                                handle,
+                                closed: std::cell::Cell::new(false),
+                                adopted: false,
+                                path: std::path::PathBuf::from("ambient:stdout"),
+                                is_socket: crate::fd::is_socket_handle(handle),
+                            })
+                        })
+                        .or_else(|| {
+                            crate::executor::shell_options::background_capture_write_end().map(
+                                |file| {
+                                    crate::executor::fd_table::FileFd::from_file(
+                                        file,
+                                        std::path::PathBuf::from("ambient:stdout"),
+                                    )
+                                },
+                            )
+                        })
+                } else {
+                    None
+                };
+                if let Some(file) = capture_file {
+                    if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
+                        process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                        process.env(
+                            format!("__RUBASH_FD_WPATH_{fd}"),
+                            file.path.to_string_lossy().into_owned(),
+                        );
+                        parent_side_dups.push(dup);
+                        fd_carriers.push((dup, fd));
+                    }
+                } else {
+                    let std_backing = match source_fd {
+                        0 => crate::executor::fd_table::FdReadEndpoint::InheritedProcessStdin
+                            .standard_backing(),
+                        1 => crate::executor::fd_table::FdWriteEndpoint::Stdout.standard_backing(),
+                        2 => crate::executor::fd_table::FdWriteEndpoint::Stderr.standard_backing(),
+                        _ => None,
+                    };
+                    if let Some((handle, label)) = std_backing {
+                        #[cfg(windows)]
+                        let usable = handle != 0;
+                        #[cfg(not(windows))]
+                        let usable = true;
+                        if usable {
+                            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                                process.env(
+                                    format!(
+                                        "__RUBASH_FD_{}HANDLE_{fd}",
+                                        if write { "W" } else { "" }
+                                    ),
+                                    format!("{dup:#x}"),
+                                );
+                                process.env(
+                                    format!(
+                                        "__RUBASH_FD_{}PATH_{fd}",
+                                        if write { "W" } else { "" }
+                                    ),
+                                    label.to_string(),
+                                );
+                                parent_side_dups.push(dup);
+                                fd_carriers.push((dup, fd));
+                            }
+                        }
+                    }
+                }
+            }
             numbered_dup_bindings.insert(fd, NumberedDupBinding::ChildSlot(source_fd));
         }
     }

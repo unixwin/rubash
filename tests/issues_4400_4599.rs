@@ -56,6 +56,8 @@ mod issue4522_large_proc_redirect_no_hang;
 mod issue4524_inline_tr_newline_set2;
 #[path = "issues_4400_4599/issue4526_redirected_procsub_funsub_stdout.rs"]
 mod issue4526_redirected_procsub_funsub_stdout;
+#[path = "issues_4400_4599/issue4535_child_bash_stdout_stderr_fds.rs"]
+mod issue4535_child_bash_stdout_stderr_fds;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
