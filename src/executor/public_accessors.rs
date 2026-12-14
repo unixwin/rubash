@@ -18,6 +18,18 @@ fn pipestatus_insert_or_replace(entries: &mut Vec<(i64, i32)>, index: i64, statu
 /// is behavior-neutral; it exists because a loop body re-stamps the same
 /// line once per command (GNU's line_number is a C int — execute_cmd.c
 /// SET_LINE_NUMBER — and costs nothing to re-assign).
+pub(in crate::executor) fn render_current_command_uncached(cmd: &CommandNode) -> String {
+    if let Some(case_command) = &cmd.case_command {
+        crate::executor::command_text::case_command_head_source_text(case_command)
+    } else if let Some(literal) = crate::executor::command_text::try_render_literal_command(cmd) {
+        literal
+    } else if let Some(joined) = crate::executor::command_text::try_render_raw_join_command(cmd) {
+        joined
+    } else {
+        bash_command_source_text(cmd)
+    }
+}
+
 fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
     let mut buffer = [0u8; 20];
     let mut value = line;
@@ -39,7 +51,8 @@ fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
         if slot.as_str() == rendered {
             return false;
         }
-        *slot = rendered.to_string();
+        slot.clear();
+        slot.push_str(rendered);
         true
     } else {
         env_vars.insert(key.to_string(), rendered.to_string());
@@ -3148,39 +3161,41 @@ impl Executor {
         // Anything else falls through to the full renderer below, so the
         // stored text is byte-identical either way (the contract test pins
         // fast == slow on dispatch-verb and quoting shapes).
-        let command = if let Some(case_command) = &cmd.case_command {
-            crate::executor::command_text::case_command_head_source_text(case_command)
-        } else if let Some(literal) = crate::executor::command_text::try_render_literal_command(cmd)
-        {
-            literal
-        } else if let Some(joined) = crate::executor::command_text::try_render_raw_join_command(cmd)
-        {
-            // Raw-join twin of the literal render above (same whitelist
-            // discipline): words carrying unquoted `$name` expansions
-            // (`export BK_V$i=x`) still print as their raw source text —
-            // the full renderer would clone each raw and re-scan it for
-            // `$(` spans. Anything doubtful keeps the slow path below.
-            joined
-        } else {
-            bash_command_source_text(cmd)
-        };
+        let command = cmd
+            .cached_command_text
+            .get_or_init(|| render_current_command_uncached(cmd));
         // Same equality gate as the line stamps: GNU keeps
         // the_printed_command in a C global, so recording it is a pointer
         // store; inserting a byte-identical value into both env keys for
-        // every repeated command in a loop is pure churn.
-        if self
+        // every repeated command in a loop is pure churn. Update in place
+        // when the key already exists to reuse the String buffer.
+        let needs_update = self
             .shell_state
             .env_vars
             .get("__RUBASH_LAST_COMMAND")
             .map(String::as_str)
-            != Some(command.as_str())
-        {
-            self.shell_state
+            != Some(command);
+        if needs_update {
+            if let Some(slot) = self.shell_state.env_vars.get_mut("__RUBASH_LAST_COMMAND") {
+                slot.clear();
+                slot.push_str(command);
+            } else {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_LAST_COMMAND".to_string(), command.to_string());
+            }
+            if let Some(slot) = self
+                .shell_state
                 .env_vars
-                .insert("__RUBASH_LAST_COMMAND".to_string(), command.clone());
-            self.shell_state
-                .env_vars
-                .insert("__RUBASH_CURRENT_COMMAND".to_string(), command);
+                .get_mut("__RUBASH_CURRENT_COMMAND")
+            {
+                slot.clear();
+                slot.push_str(command);
+            } else {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_CURRENT_COMMAND".to_string(), command.to_string());
+            }
         }
     }
 

@@ -1721,11 +1721,7 @@ impl Executor {
             // (execute_cmd.c:3668/3528), and brace-group, `time`, coproc, and
             // `&` bodies dispatch to inner command lists (or subshells whose
             // children reset the trap table, execute_cmd.c:1670).
-            let debug_trap_active = crate::builtins::trap::has_active_trap_action(
-                &self.shell_state.env_vars,
-                "DEBUG",
-                "__RUBASH_TRAP_DEBUG",
-            );
+            let debug_trap_active = self.shell_state.env_vars.debug_trap_active();
             // Do not fire for commands inside the trap action itself: Bash
             // does not re-enter the DEBUG trap while an action runs, and
             // firing would let the action's commands overwrite LINENO with
@@ -1831,23 +1827,24 @@ impl Executor {
             // may advance past empty-word commands before their marker test,
             // so an empty-words command keeps the chain.
             let alias_chain_applicable = if self.shell_state.aliases.is_empty() {
-                command.words.is_empty()
-                    || matches!(
-                        command.words.first().map(String::as_str),
-                        Some(
-                            "!" | "("
-                                | "{"
-                                | "function"
-                                | "time"
-                                | "case"
-                                | "coproc"
-                                | "select"
-                                | "for"
-                        )
+                matches!(
+                    command.words.first().map(String::as_str),
+                    Some(
+                        "!" | "("
+                            | "{"
+                            | "function"
+                            | "time"
+                            | "case"
+                            | "coproc"
+                            | "select"
+                            | "for"
                     )
+                )
             } else {
                 true
             };
+            let alias_for_select_applicable =
+                alias_chain_applicable || (command.words.is_empty() && index + 1 < commands.len());
 
             if let Some(next_index) =
                 self.execute_time_prefixed_command_sequence(commands, index)?
@@ -1881,18 +1878,22 @@ impl Executor {
                 continue;
             }
 
-            if let Some(next_index) =
-                crate::builtins::source::execute_pipe_into_source(self, commands, index)?
-            {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+            if command.pipe.is_some() {
+                if let Some(next_index) =
+                    crate::builtins::source::execute_pipe_into_source(self, commands, index)?
+                {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
-            if let Some(next_index) = self.execute_alias_escaped_pipe(commands, index)? {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+            if command.pipe.is_some() {
+                if let Some(next_index) = self.execute_alias_escaped_pipe(commands, index)? {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
             if alias_chain_applicable {
@@ -1939,7 +1940,7 @@ impl Executor {
                 }
             }
 
-            if alias_chain_applicable {
+            if alias_for_select_applicable {
                 if let Some(next_index) = self.execute_alias_introduced_for(commands, index)? {
                     index = next_index;
                     close_subshell_region_if_ended!(command);
@@ -1947,7 +1948,7 @@ impl Executor {
                 }
             }
 
-            if alias_chain_applicable {
+            if alias_for_select_applicable {
                 if let Some(next_index) = self.execute_alias_introduced_select(commands, index)? {
                     index = next_index;
                     close_subshell_region_if_ended!(command);
@@ -1979,10 +1980,12 @@ impl Executor {
                 }
             }
 
-            if let Some(next_index) = self.execute_inverted_pipeline(commands, index)? {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+            if command.inverted && command.pipe.is_some() {
+                if let Some(next_index) = self.execute_inverted_pipeline(commands, index)? {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
             if let Some(inverted_command) = &command.inverted_command {
@@ -2577,263 +2580,267 @@ impl Executor {
                 continue;
             }
 
-            let brace_result = self.execute_brace_group_pipeline(command);
-            match brace_result {
-                Ok(true) => {
-                    if let Some(next_index) = self.skip_and_or_rhs(commands, index) {
-                        index = next_index;
-                    } else {
-                        index += 1;
+            if command.brace_group.is_some() {
+                let brace_result = self.execute_brace_group_pipeline(command);
+                match brace_result {
+                    Ok(true) => {
+                        if let Some(next_index) = self.skip_and_or_rhs(commands, index) {
+                            index = next_index;
+                        } else {
+                            index += 1;
+                        }
+                        close_subshell_region_if_ended!(command);
+                        continue;
                     }
-                    close_subshell_region_if_ended!(command);
-                    continue;
-                }
-                Ok(false) => {}
-                Err(ExecuteError::Break(_) | ExecuteError::Continue(_))
-                    if self.shell_state.loop_depth == 0 =>
-                {
-                    if subshell_state.is_some()
-                        || (self.shell_state.inherited_loop_depth > 0
-                            && self.shell_state.subshell_depth.get() > 0)
+                    Ok(false) => {}
+                    Err(ExecuteError::Break(_) | ExecuteError::Continue(_))
+                        if self.shell_state.loop_depth == 0 =>
                     {
-                        // Audit B4-F07: a residual break/continue whose
-                        // remaining levels target loops inherited across
-                        // this flat `( )` region's fork boundary (compat
-                        // level <= 44 keeps loop_level across the boundary,
-                        // execute_cmd.c:1641-1642) has no live loop left
-                        // inside the region — GNU's child list ends there.
-                        // Absorb at the boundary like the Return arm
-                        // (rubash#720), keeping the builtin's status.
-                        handle_exit_code!(self.exit_code, command)
+                        if subshell_state.is_some()
+                            || (self.shell_state.inherited_loop_depth > 0
+                                && self.shell_state.subshell_depth.get() > 0)
+                        {
+                            // Audit B4-F07: a residual break/continue whose
+                            // remaining levels target loops inherited across
+                            // this flat `( )` region's fork boundary (compat
+                            // level <= 44 keeps loop_level across the boundary,
+                            // execute_cmd.c:1641-1642) has no live loop left
+                            // inside the region — GNU's child list ends there.
+                            // Absorb at the boundary like the Return arm
+                            // (rubash#720), keeping the builtin's status.
+                            handle_exit_code!(self.exit_code, command)
+                        }
+                        self.exit_code = 0;
                     }
-                    self.exit_code = 0;
-                }
-                Err(ExecuteError::CommandNotFound(cmd)) => {
-                    eprintln!(
-                        "{}{}",
-                        self.diagnostic_prefix(),
-                        ExecuteError::CommandNotFound(cmd)
-                    );
-                    self.exit_code = 127;
-                }
-                Err(ExecuteError::UnknownBuiltin(name)) => {
-                    eprintln!(
-                        "{}{}",
-                        self.diagnostic_prefix(),
-                        ExecuteError::UnknownBuiltin(name)
-                    );
-                    self.exit_code = 1;
-                }
-                Err(ExecuteError::ExpansionFailure(code)) => {
-                    self.exit_code = code;
-                    // GNU expr.c evalerror -> jump_to_top_level
-                    // (DISCARD): a fatal expansion failure inside a brace
-                    // group discards the rest of the current list, not
-                    // just the group (rubash#1240). In a nested list the
-                    // error keeps unwinding to the discard boundary; only
-                    // there is the remainder of the line skipped
-                    // (mirroring the plain-command DISCARD skip below).
-                    if !self.at_discard_boundary() {
-                        return Err(ExecuteError::ExpansionFailure(code));
+                    Err(ExecuteError::CommandNotFound(cmd)) => {
+                        eprintln!(
+                            "{}{}",
+                            self.diagnostic_prefix(),
+                            ExecuteError::CommandNotFound(cmd)
+                        );
+                        self.exit_code = 127;
                     }
-                    let failed_line = command
-                        .logical_line
-                        .or(command.line)
-                        .filter(|line| *line != 0);
-                    if failed_line.is_some() {
-                        while let Some(next) = commands.get(index + 1) {
-                            let next_logical = next.logical_line.or(next.line);
-                            if next_logical == failed_line && !next.subshell_end {
-                                index += 1;
-                            } else {
-                                break;
+                    Err(ExecuteError::UnknownBuiltin(name)) => {
+                        eprintln!(
+                            "{}{}",
+                            self.diagnostic_prefix(),
+                            ExecuteError::UnknownBuiltin(name)
+                        );
+                        self.exit_code = 1;
+                    }
+                    Err(ExecuteError::ExpansionFailure(code)) => {
+                        self.exit_code = code;
+                        // GNU expr.c evalerror -> jump_to_top_level
+                        // (DISCARD): a fatal expansion failure inside a brace
+                        // group discards the rest of the current list, not
+                        // just the group (rubash#1240). In a nested list the
+                        // error keeps unwinding to the discard boundary; only
+                        // there is the remainder of the line skipped
+                        // (mirroring the plain-command DISCARD skip below).
+                        if !self.at_discard_boundary() {
+                            return Err(ExecuteError::ExpansionFailure(code));
+                        }
+                        let failed_line = command
+                            .logical_line
+                            .or(command.line)
+                            .filter(|line| *line != 0);
+                        if failed_line.is_some() {
+                            while let Some(next) = commands.get(index + 1) {
+                                let next_logical = next.logical_line.or(next.line);
+                                if next_logical == failed_line && !next.subshell_end {
+                                    index += 1;
+                                } else {
+                                    break;
+                                }
                             }
                         }
-                    }
-                    // The absorb must END this command's dispatch.
-                    // Falling through to the simple/execution dispatches
-                    // re-runs the group through execute_command; with the
-                    // DISCARD armed (rubash#1318, and the evalerror arming
-                    // generally), the re-run's body list silently skips
-                    // the failing line and completes with status 0,
-                    // clobbering the failure status recorded above
-                    // (`{ z=1; }` left $? = 0 for the next line; GNU 1).
-                    // Mirror the plain-command arm's errexit promotion,
-                    // then consume the command like the Ok(true) arm.
-                    // The arithmetic evalerror class is exempt from the
-                    // promotion there and here (rubash#1518).
-                    if self.errexit_enabled()
-                        && self.errexit_is_active()
-                        && self.suppress_errexit == 0
-                        && self.exit_code != 0
-                        && !self.evalerror_arith_pending.get()
-                        && !command.inverted
-                        && command.and_or().is_none()
-                    {
-                        // DE-06 (design 9.3; PLAN row 12): the
-                        // errexit decision — park a selected
-                        // `set -e` filter before the exit path runs.
-                        self.debugger_note_exception_site(
-                            crate::debugger::ExceptionKind::Errexit,
-                            self.exit_code,
-                            None,
-                        )?;
-                        return Err(self.errexit_exit(self.exit_code));
-                    }
-                    if self.evalerror_arith_pending.replace(false) {
-                        self.errexit_suppressed_terminal.set(true);
-                    }
-                    close_subshell_region_if_ended!(command);
-                    index += 1;
-                    continue;
-                }
-                Err(ExecuteError::IoError(error)) => {
-                    // rubash#440: a closed output (SIGPIPE analogue) is this
-                    // command's write failure — GNU's parent shell ignores
-                    // SIGPIPE, reports the failed write with status 1 and
-                    // keeps executing the list.
-                    self.report_io_error_routed(command, &error)?;
-                    // rubash#2659: GNU execute_cmd.c:854-883 — the
-                    // group's OWN do_redirections failure is an ordinary
-                    // command failure: run_error_trap runs (under
-                    // was_error_trap, independent of errexit) before the
-                    // ERREXIT promotion below. The compound_redirect_failed
-                    // mark certifies the redirect-failure origin (the
-                    // prepare pass / with_command_input_redirects); an
-                    // IoError raised by the body itself carries no mark
-                    // and keeps the body-produced treatment. The fire
-                    // call's own gates keep inverted, and-or and
-                    // suppressed contexts exempt.
-                    if self.compound_redirect_failed.get() {
-                        self.maybe_run_error_trap(command)?;
-                    }
-                    // rubash#2359: the group is fully handled here. Falling
-                    // through to the simple-pipeline dispatch below
-                    // re-dispatched the same group, and the re-dispatch's
-                    // bookkeeping reset the recorded failure status to 0 —
-                    // a brace group whose redirection open GNU refuses
-                    // (redir.c do_redirections, reached from
-                    // execute_cmd.c's brace-group execution) reported
-                    // status 0, ran the && right-hand side, skipped the
-                    // || right-hand side, and ignored set -e. Consume the
-                    // command like the Ok(true) arm, with the
-                    // ExpansionFailure arm's errexit promotion.
-                    if self.errexit_enabled()
-                        && self.errexit_is_active()
-                        && self.suppress_errexit == 0
-                        && self.exit_code != 0
-                        && !command.inverted
-                        && command.and_or().is_none()
-                    {
-                        self.debugger_note_exception_site(
-                            crate::debugger::ExceptionKind::Errexit,
-                            self.exit_code,
-                            None,
-                        )?;
-                        return Err(self.errexit_exit(self.exit_code));
-                    }
-                    if let Some(next_index) = self.skip_and_or_rhs(commands, index) {
-                        index = next_index;
-                    } else {
+                        // The absorb must END this command's dispatch.
+                        // Falling through to the simple/execution dispatches
+                        // re-runs the group through execute_command; with the
+                        // DISCARD armed (rubash#1318, and the evalerror arming
+                        // generally), the re-run's body list silently skips
+                        // the failing line and completes with status 0,
+                        // clobbering the failure status recorded above
+                        // (`{ z=1; }` left $? = 0 for the next line; GNU 1).
+                        // Mirror the plain-command arm's errexit promotion,
+                        // then consume the command like the Ok(true) arm.
+                        // The arithmetic evalerror class is exempt from the
+                        // promotion there and here (rubash#1518).
+                        if self.errexit_enabled()
+                            && self.errexit_is_active()
+                            && self.suppress_errexit == 0
+                            && self.exit_code != 0
+                            && !self.evalerror_arith_pending.get()
+                            && !command.inverted
+                            && command.and_or().is_none()
+                        {
+                            // DE-06 (design 9.3; PLAN row 12): the
+                            // errexit decision — park a selected
+                            // `set -e` filter before the exit path runs.
+                            self.debugger_note_exception_site(
+                                crate::debugger::ExceptionKind::Errexit,
+                                self.exit_code,
+                                None,
+                            )?;
+                            return Err(self.errexit_exit(self.exit_code));
+                        }
+                        if self.evalerror_arith_pending.replace(false) {
+                            self.errexit_suppressed_terminal.set(true);
+                        }
+                        close_subshell_region_if_ended!(command);
                         index += 1;
+                        continue;
                     }
-                    close_subshell_region_if_ended!(command);
-                    continue;
-                }
-                Err(ExecuteError::ExitCode(code)) => {
-                    handle_exit_code!(code, command)
-                }
-                Err(ExecuteError::Return(code)) if subshell_state.is_some() => {
-                    // GNU: `return N` inside a `( )` subshell ends the child
-                    // with status N (return.def:57-76; the child's own
-                    // return_catch), the parent sees a plain completion and
-                    // the function continues after the region. Absorb at the
-                    // boundary — see the and_or_list twin above (rubash#720
-                    // CR round 2).
-                    handle_exit_code!(code, command)
-                }
-                Err(error) => {
-                    // CR round 2 (rubash#720): close the region before the
-                    // unwind crosses it — the saved parent state must not
-                    // leak (brace bodies close flat regions too:
-                    // `f() ( { false; } )`).
-                    close_subshell_region_if_ended!(command);
-                    return Err(error);
+                    Err(ExecuteError::IoError(error)) => {
+                        // rubash#440: a closed output (SIGPIPE analogue) is this
+                        // command's write failure — GNU's parent shell ignores
+                        // SIGPIPE, reports the failed write with status 1 and
+                        // keeps executing the list.
+                        self.report_io_error_routed(command, &error)?;
+                        // rubash#2659: GNU execute_cmd.c:854-883 — the
+                        // group's OWN do_redirections failure is an ordinary
+                        // command failure: run_error_trap runs (under
+                        // was_error_trap, independent of errexit) before the
+                        // ERREXIT promotion below. The compound_redirect_failed
+                        // mark certifies the redirect-failure origin (the
+                        // prepare pass / with_command_input_redirects); an
+                        // IoError raised by the body itself carries no mark
+                        // and keeps the body-produced treatment. The fire
+                        // call's own gates keep inverted, and-or and
+                        // suppressed contexts exempt.
+                        if self.compound_redirect_failed.get() {
+                            self.maybe_run_error_trap(command)?;
+                        }
+                        // rubash#2359: the group is fully handled here. Falling
+                        // through to the simple-pipeline dispatch below
+                        // re-dispatched the same group, and the re-dispatch's
+                        // bookkeeping reset the recorded failure status to 0 —
+                        // a brace group whose redirection open GNU refuses
+                        // (redir.c do_redirections, reached from
+                        // execute_cmd.c's brace-group execution) reported
+                        // status 0, ran the && right-hand side, skipped the
+                        // || right-hand side, and ignored set -e. Consume the
+                        // command like the Ok(true) arm, with the
+                        // ExpansionFailure arm's errexit promotion.
+                        if self.errexit_enabled()
+                            && self.errexit_is_active()
+                            && self.suppress_errexit == 0
+                            && self.exit_code != 0
+                            && !command.inverted
+                            && command.and_or().is_none()
+                        {
+                            self.debugger_note_exception_site(
+                                crate::debugger::ExceptionKind::Errexit,
+                                self.exit_code,
+                                None,
+                            )?;
+                            return Err(self.errexit_exit(self.exit_code));
+                        }
+                        if let Some(next_index) = self.skip_and_or_rhs(commands, index) {
+                            index = next_index;
+                        } else {
+                            index += 1;
+                        }
+                        close_subshell_region_if_ended!(command);
+                        continue;
+                    }
+                    Err(ExecuteError::ExitCode(code)) => {
+                        handle_exit_code!(code, command)
+                    }
+                    Err(ExecuteError::Return(code)) if subshell_state.is_some() => {
+                        // GNU: `return N` inside a `( )` subshell ends the child
+                        // with status N (return.def:57-76; the child's own
+                        // return_catch), the parent sees a plain completion and
+                        // the function continues after the region. Absorb at the
+                        // boundary — see the and_or_list twin above (rubash#720
+                        // CR round 2).
+                        handle_exit_code!(code, command)
+                    }
+                    Err(error) => {
+                        // CR round 2 (rubash#720): close the region before the
+                        // unwind crosses it — the saved parent state must not
+                        // leak (brace bodies close flat regions too:
+                        // `f() ( { false; } )`).
+                        close_subshell_region_if_ended!(command);
+                        return Err(error);
+                    }
                 }
             }
 
-            let simple_result = self.execute_simple_pipeline(commands, index);
-            match simple_result {
-                Ok(Some(next_index)) => {
-                    index = next_index;
-                    close_subshell_region_if_ended!(command);
-                    continue;
-                }
-                Ok(None) => {}
-                Err(ExecuteError::Break(_) | ExecuteError::Continue(_))
-                    if self.shell_state.loop_depth == 0 =>
-                {
-                    if subshell_state.is_some()
-                        || (self.shell_state.inherited_loop_depth > 0
-                            && self.shell_state.subshell_depth.get() > 0)
-                    {
-                        // Audit B4-F07: a residual break/continue whose
-                        // remaining levels target loops inherited across
-                        // this flat `( )` region's fork boundary (compat
-                        // level <= 44 keeps loop_level across the boundary,
-                        // execute_cmd.c:1641-1642) has no live loop left
-                        // inside the region — GNU's child list ends there.
-                        // Absorb at the boundary like the Return arm
-                        // (rubash#720), keeping the builtin's status.
-                        handle_exit_code!(self.exit_code, command)
+            if command.pipe.is_some() {
+                let simple_result = self.execute_simple_pipeline(commands, index);
+                match simple_result {
+                    Ok(Some(next_index)) => {
+                        index = next_index;
+                        close_subshell_region_if_ended!(command);
+                        continue;
                     }
-                    self.exit_code = 0;
-                }
-                Err(ExecuteError::CommandNotFound(cmd)) => {
-                    eprintln!(
-                        "{}{}",
-                        self.diagnostic_prefix(),
-                        ExecuteError::CommandNotFound(cmd)
-                    );
-                    self.exit_code = 127;
-                }
-                Err(ExecuteError::UnknownBuiltin(name)) => {
-                    eprintln!(
-                        "{}{}",
-                        self.diagnostic_prefix(),
-                        ExecuteError::UnknownBuiltin(name)
-                    );
-                    self.exit_code = 1;
-                }
-                Err(ExecuteError::ExpansionFailure(code)) => {
-                    self.exit_code = code;
-                }
-                Err(ExecuteError::IoError(error)) => {
-                    // rubash#440: a closed output (SIGPIPE analogue) is this
-                    // command's write failure — GNU's parent shell ignores
-                    // SIGPIPE, reports the failed write with status 1 and
-                    // keeps executing the list.
-                    self.report_io_error_routed(command, &error)?;
-                }
-                Err(ExecuteError::ExitCode(code)) => {
-                    handle_exit_code!(code, command)
-                }
-                Err(ExecuteError::Return(code)) if subshell_state.is_some() => {
-                    // GNU: `return N` inside a `( )` subshell ends the child
-                    // with status N (return.def:57-76 return_builtin — the
-                    // child's own return_catch), the parent observes a plain
-                    // status-N completion and the function continues after
-                    // the region. Absorb at the boundary (rubash#720 CR
-                    // round 2).
-                    handle_exit_code!(code, command)
-                }
-                Err(error) => {
-                    // CR round 2 (rubash#720): an unwind crossing a flat
-                    // region boundary must not leak the saved parent state —
-                    // close first (a no-op outside a region), then let the
-                    // unwind continue.
-                    close_subshell_region_if_ended!(command);
-                    return Err(error);
+                    Ok(None) => {}
+                    Err(ExecuteError::Break(_) | ExecuteError::Continue(_))
+                        if self.shell_state.loop_depth == 0 =>
+                    {
+                        if subshell_state.is_some()
+                            || (self.shell_state.inherited_loop_depth > 0
+                                && self.shell_state.subshell_depth.get() > 0)
+                        {
+                            // Audit B4-F07: a residual break/continue whose
+                            // remaining levels target loops inherited across
+                            // this flat `( )` region's fork boundary (compat
+                            // level <= 44 keeps loop_level across the boundary,
+                            // execute_cmd.c:1641-1642) has no live loop left
+                            // inside the region — GNU's child list ends there.
+                            // Absorb at the boundary like the Return arm
+                            // (rubash#720), keeping the builtin's status.
+                            handle_exit_code!(self.exit_code, command)
+                        }
+                        self.exit_code = 0;
+                    }
+                    Err(ExecuteError::CommandNotFound(cmd)) => {
+                        eprintln!(
+                            "{}{}",
+                            self.diagnostic_prefix(),
+                            ExecuteError::CommandNotFound(cmd)
+                        );
+                        self.exit_code = 127;
+                    }
+                    Err(ExecuteError::UnknownBuiltin(name)) => {
+                        eprintln!(
+                            "{}{}",
+                            self.diagnostic_prefix(),
+                            ExecuteError::UnknownBuiltin(name)
+                        );
+                        self.exit_code = 1;
+                    }
+                    Err(ExecuteError::ExpansionFailure(code)) => {
+                        self.exit_code = code;
+                    }
+                    Err(ExecuteError::IoError(error)) => {
+                        // rubash#440: a closed output (SIGPIPE analogue) is this
+                        // command's write failure — GNU's parent shell ignores
+                        // SIGPIPE, reports the failed write with status 1 and
+                        // keeps executing the list.
+                        self.report_io_error_routed(command, &error)?;
+                    }
+                    Err(ExecuteError::ExitCode(code)) => {
+                        handle_exit_code!(code, command)
+                    }
+                    Err(ExecuteError::Return(code)) if subshell_state.is_some() => {
+                        // GNU: `return N` inside a `( )` subshell ends the child
+                        // with status N (return.def:57-76 return_builtin — the
+                        // child's own return_catch), the parent observes a plain
+                        // status-N completion and the function continues after
+                        // the region. Absorb at the boundary (rubash#720 CR
+                        // round 2).
+                        handle_exit_code!(code, command)
+                    }
+                    Err(error) => {
+                        // CR round 2 (rubash#720): an unwind crossing a flat
+                        // region boundary must not leak the saved parent state —
+                        // close first (a no-op outside a region), then let the
+                        // unwind continue.
+                        close_subshell_region_if_ended!(command);
+                        return Err(error);
+                    }
                 }
             }
 

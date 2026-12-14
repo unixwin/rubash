@@ -31,8 +31,8 @@ pub(in crate::executor) fn command_is_time_prefixed_compound(cmd: &CommandNode) 
     // `time -p ( ... )` parsed under posix mode is not the time keyword.
     // rubash#1520: the decision is the parse-time-frozen one recorded on
     // the node, never re-derived from the live mode.
-    !time_dash_word_not_keyword(cmd)
-        && cmd.words.first().map(String::as_str) == Some("time")
+    cmd.words.first().map(String::as_str) == Some("time")
+        && !time_dash_word_not_keyword(cmd)
         && (cmd.for_command.is_some()
             || cmd.if_command.is_some()
             || cmd.loop_command.is_some()

@@ -29,9 +29,10 @@ fn execute_simple_if_inner(
         return Ok(None);
     };
     if executor.shell_state.aliases.is_empty()
-        && command.words.first().is_some_and(|word| {
-            word != "__RUBASH_PARSE_ERROR__" && !matches!(word.as_str(), "if" | "elif")
-        })
+        && !matches!(
+            command.words.first().map(String::as_str),
+            Some("if" | "elif" | "__RUBASH_PARSE_ERROR__")
+        )
     {
         return Ok(None);
     }

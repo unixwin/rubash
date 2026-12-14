@@ -2077,6 +2077,17 @@ impl Executor {
             self.reader_command_line.get(),
             self.foreground_wait_count.get(),
         );
+        if self.background_children.is_empty()
+            && self.pending_job_completions.is_empty()
+            && self.pending_coproc_retirements.is_empty()
+            && self.pipe_read_drained_coprocs.is_empty()
+            && self.shell_state.job_table.jobs.is_empty()
+            && self.shell_state.job_table.deferred_state_marks.is_empty()
+        {
+            self.reap_prev_mark.set(mark);
+            self.disposal_prev_mark.set(self.disposal_wait_count.get());
+            return Ok(());
+        }
         let prev_mark = self.reap_prev_mark.get();
         // rubash#2529: the reader-boundary cleanup below keys on the
         // run/line components only — GNU's read_command boundary is
