@@ -2638,6 +2638,7 @@ fn advance_quote_state(state: Option<char>, text: &str) -> Option<char> {
             }
             _ => match c {
                 '\\' => i += 1,
+                '$' if chars.get(i + 1) == Some(&'$') => i += 1,
                 '$' if chars.get(i + 1) == Some(&'\'') => {
                     // ANSI-C `$'...'`: escape-aware close scan
                     // (parse.y:5476-5480 — `\'` inside is an escaped
@@ -3160,13 +3161,23 @@ fn dollar_quote_prefix(chars: &[char], pos: usize) -> bool {
     if pos == 0 || chars[pos - 1] != '$' {
         return false;
     }
+    let mut dollars = 0usize;
+    let mut j = pos;
+    while j > 0 && chars[j - 1] == '$' {
+        dollars += 1;
+        j -= 1;
+    }
     let mut backslashes = 0usize;
-    let mut j = pos - 1;
     while j > 0 && chars[j - 1] == '\\' {
         backslashes += 1;
         j -= 1;
     }
-    backslashes % 2 == 0
+    let effective_dollars = if backslashes % 2 == 1 {
+        dollars.saturating_sub(1)
+    } else {
+        dollars
+    };
+    effective_dollars % 2 == 1
 }
 
 fn quote_context(chars: &[char], pos: usize) -> HeredocScanContext {

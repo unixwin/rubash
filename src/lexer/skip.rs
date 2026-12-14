@@ -229,6 +229,12 @@ impl<'a> Lexer<'a> {
                 ')' if case_depth > 0 && !region_before => {
                     case_body_paren_depth = case_body_paren_depth.saturating_sub(1);
                 }
+                '$' if self.peek() == Some('$') => {
+                    self.advance();
+                    word.push('$');
+                    token_boundary = false;
+                    continue;
+                }
                 '$' if self.peek() == Some('{') => {
                     // GNU read_token_word (parse.y:5494-5514): `${ ... }'
                     // (funsub via parse_comsub or parameter expansion via
@@ -2173,6 +2179,9 @@ pub fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool
             '\\' => scan_escaped = true,
             '\'' => scan_single = true,
             '"' => scan_double = true,
+            '$' if chars.get(scan + 1) == Some(&'$') => {
+                scan += 1;
+            }
             '$' if chars.get(scan + 1) == Some(&'\'') => {
                 scan_ansi = true;
                 scan += 1;
@@ -2474,6 +2483,11 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
                 }
                 return None;
             }
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                token_boundary = false;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index += 2;
                 while index < chars.len() {
@@ -2623,6 +2637,11 @@ pub(crate) fn command_substitutions_balanced(input: &str) -> bool {
             escaped = true;
             comment_start = false;
             index += 1;
+            continue;
+        }
+        if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'$') {
+            comment_start = false;
+            index += 2;
             continue;
         }
         if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'\'') {
@@ -3089,6 +3108,10 @@ pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<us
                 index += 1;
                 continue;
             }
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 ansi_single = true;
                 word.clear();
@@ -3434,6 +3457,10 @@ fn unclosed_array_subscript_walk(
                 index += 1;
                 continue;
             }
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 ansi_single = true;
                 word.clear();
@@ -3583,6 +3610,9 @@ fn unclosed_array_subscript_walk(
                     '"' => {
                         q_double = true;
                         quote_line = scan_line;
+                    }
+                    '$' if chars.get(scan + 1) == Some(&'$') => {
+                        scan += 1;
                     }
                     '$' if chars.get(scan + 1) == Some(&'\'') => {
                         q_ansi = true;
@@ -6176,6 +6206,10 @@ pub(crate) fn dollar_word_group_len(
             continue;
         }
         match ch {
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 ansi_single = true;
                 index += 1;
@@ -6591,6 +6625,10 @@ fn db_scan_dolbrace_body(
                     DbScan::Report(report) => return (DbScan::Report(report), i, line),
                 }
             }
+            '$' if chars.get(i + 1) == Some(&'$') => {
+                i += 2;
+                continue;
+            }
             '$' if chars.get(i + 1) == Some(&'\'') => {
                 // $'...' ANSI-C unit inside the body: quote semantics.
                 let (event, next, next_line) = db_scan_quote_unit(chars, i + 1, line, '\'', true);
@@ -6730,6 +6768,10 @@ fn db_scan_funsub_body(
                 }
                 term = false;
                 at_word_start = false;
+            }
+            '$' if chars.get(i + 1) == Some(&'$') => {
+                i += 2;
+                continue;
             }
             '$' if chars.get(i + 1) == Some(&'\'') => {
                 word.poison(term);
@@ -7014,6 +7056,10 @@ fn db_scan_comsub_body(
                     DbScan::Defer => return (DbScan::Defer, i, line),
                     DbScan::Report(report) => return (DbScan::Report(report), i, line),
                 }
+            }
+            '$' if chars.get(i + 1) == Some(&'$') => {
+                i += 2;
+                continue;
             }
             '$' if chars.get(i + 1) == Some(&'\'') => {
                 let (event, next, next_line) = db_scan_quote_unit(chars, i + 1, line, '\'', true);
@@ -7308,6 +7354,10 @@ pub fn unclosed_dollar_bracket_eof(input: &str) -> Option<DollarBracketEof> {
                     }
                     _ => return None,
                 }
+            }
+            '$' if chars.get(i + 1) == Some(&'$') => {
+                i += 2;
+                continue;
             }
             '$' if chars.get(i + 1) == Some(&'\'') => {
                 let (event, next, next_line) = db_scan_quote_unit(&chars, i + 1, line, '\'', true);

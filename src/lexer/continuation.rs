@@ -1337,6 +1337,12 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                         }
                         i += 1;
                     }
+                    Some('$') => {
+                        // rubash#4634: consume `$$` as a 2-char special
+                        // parameter so the second `$` never pairs with `'...'`
+                        // to open an escape-aware ANSI-C quote (`$$'a\'`).
+                        i += 1;
+                    }
                     Some('\'')
                         if top
                             .is_none_or(|d| d.close == '}' || d.close == ')' || d.close == '`') =>
@@ -2159,6 +2165,10 @@ pub(crate) fn quotes_residuals_advance(
             continue;
         }
 
+        if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
+            continue;
+        }
         if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'\'') {
             state.ansi_single = true;
             state.comment_start = false;
@@ -2546,6 +2556,10 @@ pub(crate) fn compound_residuals_advance(
             continue;
         }
 
+        if ch == '$' && !state.single && chars.get(index + 1) == Some(&'$') {
+            index += 2;
+            continue;
+        }
         if ch == '$' && !state.single && chars.get(index + 1) == Some(&'\'') {
             state.ansi_single = true;
             state.comment_start = false;
@@ -3275,6 +3289,10 @@ fn skip_parenthesized_unit_ex(chars: &[char], open: usize) -> Option<(usize, boo
             // ANSI-C `$'...'` (parse.y:5476-5480 → parse_matched_pair
             // P_ALLOWESC): `\'` inside is an escaped quote, not the close —
             // a plain `'` toggle truncates `$(...$'a\')b'...)` at `')`.
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index += 2;
                 while index < chars.len() {
@@ -3535,6 +3553,10 @@ pub(crate) fn comsub_residuals_advance(
             state.escaped = true;
             state.comment_start = false;
             index += 1;
+            continue;
+        }
+        if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
             continue;
         }
         if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'\'') {
@@ -4454,6 +4476,10 @@ fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) -> Option<(
             // ANSI-C `$'...'` (parse.y:5476-5480 → parse_matched_pair
             // P_ALLOWESC): `\'` inside is an escaped quote, not the close —
             // a plain `'` toggle truncates `$(...$'a\')b'...)` at `')`.
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index += 2;
                 while index < chars.len() {
@@ -4488,6 +4514,10 @@ fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) -> Option<(
                     token_boundary = false;
                     continue;
                 }
+            }
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
             }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 index += 2;
@@ -4693,6 +4723,10 @@ pub(crate) fn balanced_residuals_advance(
                 pos: index,
                 snapshot: state.clone(),
             });
+        }
+        if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
+            continue;
         }
         if ch == '$' && !state.single && !state.double && chars.get(index + 1) == Some(&'\'') {
             state.ansi_single = true;
@@ -5057,6 +5091,10 @@ pub(crate) fn subscript_residuals_advance(
                 index += 1;
                 continue;
             }
+            '$' if chars.get(index + 1) == Some(&'$') => {
+                index += 2;
+                continue;
+            }
             '$' if chars.get(index + 1) == Some(&'\'') => {
                 state.ansi_single = true;
                 state.word.clear();
@@ -5121,6 +5159,12 @@ pub(crate) fn subscript_residuals_advance(
                         '\\' => scan_escaped = true,
                         '\'' => scan_single = true,
                         '"' => scan_double = true,
+                        '$' if chars.get(scan + 1) == Some(&'$') => {
+                            scan += 1;
+                        }
+                        '$' if chars.get(scan + 1) == Some(&'$') => {
+                            scan += 1;
+                        }
                         '$' if chars.get(scan + 1) == Some(&'\'') => {
                             scan_ansi = true;
                             scan += 1;
@@ -5232,6 +5276,9 @@ pub(crate) fn subscript_residuals_advance(
                     '\\' => q_escaped = true,
                     '\'' => q_single = true,
                     '"' => q_double = true,
+                    '$' if chars.get(scan + 1) == Some(&'$') => {
+                        scan += 1;
+                    }
                     '$' if chars.get(scan + 1) == Some(&'\'') => {
                         q_ansi = true;
                         scan += 1;
@@ -6370,6 +6417,12 @@ pub(crate) fn close_char_residuals_advance(
                                 arith: true,
                             });
                         }
+                        i += 1;
+                    }
+                    Some('$') => {
+                        // rubash#4634: consume `$$` as a 2-char special
+                        // parameter so the second `$` never pairs with `'...'`
+                        // to open an escape-aware ANSI-C quote (`$$'a\'`).
                         i += 1;
                     }
                     Some('\'')
