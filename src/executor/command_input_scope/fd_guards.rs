@@ -1,4 +1,3 @@
-use super::*;
 use crate::executor::fd_table::FdEntry;
 
 /// Saved descriptor state for a numbered fd opened by a compound command's
