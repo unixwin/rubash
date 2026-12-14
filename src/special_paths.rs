@@ -357,7 +357,17 @@ pub(crate) fn synthetic_proc_dir_entries_with_fds(
     target: &str,
     open_fds: &[u32],
 ) -> Option<Vec<String>> {
-    crate::proc_vfs::proc_dir_entries_with_fds(target, open_fds)
+    if let Some(entries) = crate::proc_vfs::proc_dir_entries_with_fds(target, open_fds) {
+        return Some(entries);
+    }
+    #[cfg(windows)]
+    {
+        let trimmed = target.strip_suffix('/').unwrap_or(target);
+        if trimmed == "/dev/fd" {
+            return Some(open_fds.iter().map(|fd| fd.to_string()).collect());
+        }
+    }
+    None
 }
 
 /// Whether `target` names an fd DIRECTORY itself (not a leaf):
