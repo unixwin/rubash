@@ -683,6 +683,62 @@ impl Executor {
                 return (Err(err), false, false);
             }
         }
+        // rubash#4440 (follow-up to the #4449 subject-scanner fix):
+        // GNU validates a `$(`/funsub body while the eval string's own
+        // yyparse runs — parse_comsub parses the body in place with
+        // shell_eof_token armed (parse.y:4519), and a body grammar
+        // failure jumps FORCE_EOF (parse.y:4588-4596), killing the
+        // shell before anything executes. The unclosed-shape probe
+        // above catches still-open bodies; a CLOSED body whose parse
+        // recorded the error as a marker node reached the execution
+        // path instead, and a definition like
+        // `eval 'f () { X=$(case $2 in b) [[ a == a ]] xyz :;; esac); }'`
+        // was ACCEPTED with the marker riding as a literal assignment
+        // inside the body — `export -f f` then serialized that marker
+        // text verbatim and every child shell failed the import
+        // re-parse, while GNU defines nothing and exits 1. Screen the
+        // freshly parsed unit with the same read-time verdict the
+        // script driver applies (rubash#2789), ahead of the unit
+        // voiding below for the same reason.
+        let saved_eval_context = self
+            .shell_state
+            .env_vars
+            .insert("__RUBASH_EVAL_CONTEXT".to_string(), "1".to_string());
+        if let Some((marker, body_text, funsub)) =
+            crate::executor::command_substitution::read_time_body_error(&ast.commands, 0)
+        {
+            // Park the eval string as the reader unit so the
+            // offending-line echo resolves the string's own line at
+            // the marker's caller-continued line (GNU print_offending_line
+            // over the parse_and_execute stream), then report in the
+            // read-time shape and exit 1 like the unclosed-shape
+            // ComsubBodyTokenError arm (no `command' gate, GNU probes
+            // p12a-c).
+            let saved_unit_source = self.shell_state.reader_unit_source.replace(Some((
+                std::rc::Rc::from(source),
+                caller_line.saturating_sub(1),
+            )));
+            self.report_comsub_body_parse_error(&marker, Some(&body_text), funsub);
+            self.shell_state
+                .reader_unit_source
+                .replace(saved_unit_source);
+            match saved_eval_context {
+                Some(previous) => {
+                    self.shell_state
+                        .env_vars
+                        .insert("__RUBASH_EVAL_CONTEXT".to_string(), previous);
+                }
+                None => {
+                    self.shell_state.env_vars.remove("__RUBASH_EVAL_CONTEXT");
+                }
+            }
+            self.exit_code = 1;
+            return (
+                Err(ExecuteError::ExitCode(1)),
+                !ast.commands.is_empty(),
+                true,
+            );
+        }
         crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
         // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
         // at EXECUTION_SUCCESS, so a string that parses to zero commands
@@ -705,10 +761,6 @@ impl Executor {
         // returning EXECUTION_SUCCESS, so the caller's $? must not
         // survive it (`false; eval ""; echo $?` -> 0).
         let no_commands = ast.commands.is_empty();
-        let saved_eval_context = self
-            .shell_state
-            .env_vars
-            .insert("__RUBASH_EVAL_CONTEXT".to_string(), "1".to_string());
         // eval re-reads its string as fresh parser input; the alias
         // expansion GNU applies there (parse.y alias_expand_token)
         // already ran on `source` above via comsub_body_alias_splice,

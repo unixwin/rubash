@@ -4005,7 +4005,9 @@ impl Executor {
 /// `${| cmds; }`): GNU's parse_comsub sets shell_eof_token to `}' for
 /// it (parse.y:4727 `closer = shell_eof_token = funsub ? '}' : ')'')
 /// instead of the `)' a `$(` body reports.
-fn read_time_body_error(
+/// `pub(crate)`: the eval string route screens freshly parsed units
+/// with the same read-time verdict (rubash#4440).
+pub(crate) fn read_time_body_error(
     commands: &[CommandNode],
     frame_offset: usize,
 ) -> Option<(CommandNode, String, bool)> {
