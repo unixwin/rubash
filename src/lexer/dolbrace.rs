@@ -317,7 +317,7 @@ fn skip_parenthesized(chars: &[char], mut cursor: usize) -> usize {
             }
             continue;
         }
-        if ch == char::from_u32(39).unwrap() || ch == char::from_u32(34).unwrap() {
+        if ch == '\'' || ch == '"' {
             quote = Some(ch);
             token_boundary = false;
         } else if ch == '(' {

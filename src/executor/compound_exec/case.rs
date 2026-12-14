@@ -662,7 +662,8 @@ fn escape_case_pattern_literal(value: &str) -> String {
         if (ch as u32) == RAW_BYTE_MARKER_ESCAPE {
             if let Some(&payload) = chars.peek() {
                 if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(payload as u32)) {
-                    escaped.push(chars.next().expect("peeked raw-byte payload"));
+                    escaped.push(payload);
+                    let _ = chars.next();
                 }
             }
         }

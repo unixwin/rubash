@@ -117,17 +117,14 @@ pub(in crate::executor) fn reassemble_extglob_args(args: &[String]) -> Vec<Strin
         {
             // Merge everything before the extglob with adjacent non-operator words
             // If the previous result entry is a non-operator word, merge with it
-            let mut merged = if let Some(prev) = result.last() {
-                if !is_conditional_operator(prev)
+            let mut merged = if result.last().is_some_and(|prev| {
+                !is_conditional_operator(prev)
                     && prev != "[["
                     && prev != "]]"
                     && prev != "("
                     && prev != ")"
-                {
-                    result.pop().unwrap()
-                } else {
-                    String::new()
-                }
+            }) {
+                result.pop().unwrap_or_default()
             } else {
                 String::new()
             };
