@@ -2213,7 +2213,9 @@ impl Executor {
         // Pure-function admission over the same slice: entry verified a bare
         // `:` body, so this re-derivation yields the same node (precedent:
         // the `changed implies present` expect).
-        let colon = for_body_is_bare_colon(body).expect("fast-loop entry admits only bare-`:`");
+        let Some(colon) = for_body_is_bare_colon(body) else {
+            return Ok(());
+        };
         let var = counter.var.clone();
         let mut current = counter.init;
         let mut iters: u64 = 0;
