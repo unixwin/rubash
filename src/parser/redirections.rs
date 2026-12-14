@@ -2,21 +2,17 @@ use super::*;
 use crate::executor::markers::{PREEXPANDED_STDIN_BODY, STORAGE_WORD_PREFIX_STR};
 use crate::lexer::{Token, TokenKind};
 
-/// The stored here-document delimiter: GNU make_cmd.c:540
-/// make_here_document stores `here_doc_eof = string_quote_removal(word)`
-/// — the fully dequoted delimiter text, used both for body-line matching
-/// and for the `delimited by end-of-file (wanted `%s')` warning
-/// (make_cmd.c:626). The token value is transport text, so every carrier
-/// family must be decoded here: CTLESC pairs reduce to their data char,
-/// the DATA_*/ANSI-C quote carriers become the literal characters they
-/// denote, PARAM_NAME_END_MARKER (the `$name` terminator the lexer
-/// appends inside quoted segments, e.g. `<<\"$D\"`) is dropped, and the
-/// ANSI_C_IFS_GUARD field-split transport is stripped. Stripping CTLESC
-/// alone leaked the \023 name terminator into the warning text
-/// (rubash#1151, the same marker-leak family as #1029/#1060).
-pub(crate) fn heredoc_delimiter_text(value: &str) -> String {
-    crate::executor::markers::decode_transport_word_text(value)
-}
+// The stored here-document delimiter is GNU make_cmd.c:540
+// `here_doc_eof = string_quote_removal(word)` — the fully dequoted
+// delimiter text, used for body-line matching and for the
+// `delimited by end-of-file (wanted `%s')` warning (make_cmd.c:626).
+// Every delimiter-text site runs lexer::dequote_heredoc_delimiter on the
+// RAW word: quote characters are syntax, never delimiter text, and
+// decoding the carrier-transport VALUE cannot answer the escape-or-literal
+// question the #2919 path-escape raises (it collapses `\X` and `\\X` to
+// the same carrier run). The #1151 carrier-leak family this used to solve
+// value-side (PARAM_NAME_END_MARKER, rubash#1029/#1060) never exists in
+// the raw word — those carriers are added when the VALUE is built.
 
 pub(super) fn collect_trailing_redirections(
     tokens: &[Token],
@@ -342,8 +338,12 @@ pub(super) fn collect_trailing_redirections(
                     // `here_doc_eof = string_quote_removal(word)` — the
                     // DEQUOTED delimiter; it is used both for body-line
                     // matching and for the `delimited by end-of-file
-                    // (wanted `%s')` warning, so decode all carriers here.
-                    command.heredoc_delimiter = Some(heredoc_delimiter_text(&target.value));
+                    // (wanted `%s')` warning. Quote removal runs on the
+                    // RAW word (the value's carrier transport collapses
+                    // `\X` and `\\X` to the same run, rubash#2919), so
+                    // decode the delimiter from the raw text here.
+                    command.heredoc_delimiter =
+                        Some(crate::lexer::dequote_heredoc_delimiter(&target.raw));
                 }
                 *index += 2;
                 continue;
@@ -1055,8 +1055,13 @@ pub(super) fn fill_pending_heredoc_body(
             cmd.heredoc = Some(body);
         }
         // GNU stores the dequoted delimiter (`here_doc_eof = redir_word`),
-        // so no carrier bytes may reach the warning text either.
-        cmd.heredoc_delimiter = Some(heredoc_delimiter_text(&redirect.delimiter));
+        // so no carrier bytes may reach the warning text either. The raw
+        // word (kept on the delimiter metadata) is the string_quote_removal
+        // input — the transport value cannot distinguish a #2919 path
+        // escape from an escaped backslash.
+        cmd.heredoc_delimiter = Some(crate::lexer::dequote_heredoc_delimiter(
+            &redirect.delimiter_metadata.raw,
+        ));
         cmd.heredoc_gather_line = Some(gather_line);
         // Physical end of the gather (closing-delimiter line, or the last
         // body line at EOF): the warning prefix line. Stored newlines can

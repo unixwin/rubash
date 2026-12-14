@@ -350,6 +350,25 @@ fn q22_name_start_byte(b: u8) -> bool {
     b == b'_' || b.is_ascii_alphabetic()
 }
 
+/// True when `s` is exactly an assignment prefix (`name=` or `name+=`):
+/// the text before an escape is then the start of the RHS, which counts
+/// as a word start for the rubash#2919 UNC rule.
+#[inline]
+fn q22_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty() && q22_name_start_byte(name[0]) && name.iter().all(|&c| q22_name_byte(c))
+}
+
 /// The raw->value dequote walk (GNU read_token_word quote removal,
 /// parse.y:5305+): `rest` walks the raw word byte-by-byte and runs of
 /// non-trigger bytes are pushed as one `&str` span.
@@ -547,7 +566,22 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         rest = &rest[2..];
                     }
                     b'\\' => {
+                        // rubash#2919: a leading `\\` pair is the UNC
+                        // prefix, not an escaped backslash, when a path
+                        // segment byte follows the pair — both backslashes
+                        // stay literal so `\\server\share` survives
+                        // verbatim. "Leading" is the start of the word or
+                        // the start of an assignment RHS (`P=\\srv\share`).
+                        let pos = raw.len() - rest.len();
+                        let unc_leading = (pos == 0 || q22_assignment_prefix(&raw[..pos]))
+                            && rest
+                                .as_bytes()
+                                .get(2)
+                                .is_some_and(|&b| q22_name_byte(b) || b == b'.');
                         out.push(crate::executor::markers::DATA_BACKSLASH);
+                        if unc_leading {
+                            out.push(crate::executor::markers::DATA_BACKSLASH);
+                        }
                         rest = &rest[2..];
                     }
                     // rubash#742: escaped IFS whitespace is quoted data. GNU's
@@ -562,6 +596,26 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         // is the glob-metacharacter region and the splitter
                         // does not consult it.
                         out.push_str(crate::executor::markers::ANSI_C_IFS_GUARD_STR);
+                        out.push(char::from(escaped));
+                        rest = &rest[2..];
+                    }
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' => {
+                        // rubash#2919 (owner-ruled deviation from GNU
+                        // parse.y:5366 read_token_word): a backslash before
+                        // a Windows path-segment byte (letter, digit, `.`,
+                        // `_`) is a literal path separator, not an escape.
+                        // Unquoted UNC (`\\server\share`), drive
+                        // (`C:\Users`) and relative (`..\..\foo`,
+                        // `.venv\Scripts\activate`) paths therefore survive
+                        // verbatim instead of silently collapsing to a
+                        // different path. The backslash travels as the
+                        // DATA_BACKSLASH carrier (the same literal the `\\`
+                        // arm emits), the follower as plain data. Escapes
+                        // before shell-meaningful bytes ($ ` " ' \ blank,
+                        // glob and operator punctuation) keep GNU semantics
+                        // in the sibling arms; the accepted cost is that a
+                        // non-path `\b` also stays literal (`a\b` -> `a\b`).
+                        out.push(crate::executor::markers::DATA_BACKSLASH);
                         out.push(char::from(escaped));
                         rest = &rest[2..];
                     }

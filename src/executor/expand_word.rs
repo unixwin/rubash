@@ -469,9 +469,12 @@ impl Executor {
         // word must not execute. The dequoted delimiter is the operand
         // value every consumer of this function means for a heredoc
         // entry (the parser computes the same value into
-        // `command.heredoc_delimiter` for the fd-less case).
+        // `command.heredoc_delimiter` for the fd-less case). Quote
+        // removal runs on the RAW target word (kept on the target
+        // metadata): the value's carrier transport collapses `\X` and
+        // `\\X` to the same run, rubash#2919.
         if redirect.kind == crate::parser::RedirectKind::HereDoc {
-            return crate::parser::heredoc_delimiter_text(&redirect.target);
+            return crate::lexer::dequote_heredoc_delimiter(&redirect.target_metadata.raw);
         }
         // GNU redir.c:298 redirection_expand → expand_words_no_vars →
         // subst.c:11349-11378 (`expand_word_internal`, cases '<'/'>'): a

@@ -306,7 +306,10 @@ fn last_comsub_heredoc_site(
         match tokens[index].kind {
             crate::lexer::TokenKind::HereDoc => {
                 if let Some(delimiter) = tokens.get(index + 1) {
-                    pending.push_back(crate::parser::heredoc_delimiter_text(&delimiter.value));
+                    // string_quote_removal on the RAW word (make_cmd.c:540):
+                    // the value's carrier transport cannot distinguish a
+                    // #2919 path escape from an escaped backslash.
+                    pending.push_back(crate::lexer::dequote_heredoc_delimiter(&delimiter.raw));
                     index += 1;
                 }
             }
