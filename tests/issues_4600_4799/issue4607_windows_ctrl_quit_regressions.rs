@@ -164,7 +164,7 @@ mod windows_faces {
         );
         assert_eq!(outcomes[0].accepted, Some(true));
         assert_eq!(outcomes[0].status, 131);
-        assert_eq!(outcomes[0].flow, Flow::Continue);
+        assert_eq!(outcomes[0].flow, Flow::Completed);
         assert!(
             read(&err_file).contains("Quit"),
             "expected Quit notice on stderr, got: {:?}",
@@ -196,7 +196,7 @@ mod windows_faces {
         );
         assert_eq!(outcomes[0].accepted, Some(true));
         assert_eq!(outcomes[0].status, 131);
-        assert_eq!(outcomes[0].flow, Flow::Continue);
+        assert_eq!(outcomes[0].flow, Flow::Completed);
         assert!(
             read(&err_file).contains("Quit"),
             "expected Quit notice on stderr, got: {:?}",
@@ -274,7 +274,7 @@ mod windows_faces {
         );
         assert_eq!(outcomes[0].accepted, Some(true));
         assert_eq!(outcomes[0].status, 131);
-        assert_eq!(outcomes[0].flow, Flow::Continue);
+        assert_eq!(outcomes[0].flow, Flow::Completed);
         assert!(
             read(&err_file).contains("Quit"),
             "expected Quit notice on stderr, got: {:?}",
