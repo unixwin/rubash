@@ -802,8 +802,7 @@ pub(crate) fn bash_assoc_order(
 
     let mut nbuckets: usize = nbuckets.max(1);
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); nbuckets];
-    let mut count = 0usize;
-    for &entry_index in &unique {
+    for (count, &entry_index) in unique.iter().enumerate() {
         if count >= nbuckets * 2 {
             let mut grown = vec![Vec::new(); nbuckets * 4];
             for old_bucket in &buckets {
@@ -817,7 +816,6 @@ pub(crate) fn bash_assoc_order(
         }
         let bucket = bash_hash_string(&entries[entry_index].0) as usize & (nbuckets - 1);
         buckets[bucket].insert(0, entry_index);
-        count += 1;
     }
 
     buckets

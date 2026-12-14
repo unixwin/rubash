@@ -358,22 +358,20 @@ impl Executor {
         raw: bool,
     ) -> Option<String> {
         let body = redirect.body.as_deref()?;
-        if let Some(carrier) = &redirect.body_carrier {
-            if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                let mut input = text.clone();
-                input.push('\n');
-                let (record, eof_no_delimiter) = slurped_record(
-                    input,
-                    delimiter,
-                    self.read_delim_word_byte,
-                    char_limit,
-                    exact_char_limit,
-                    escape_aware,
-                    raw,
-                );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
-                return Some(record);
-            }
+        if let Some(crate::parser::StdinBody::Preexpanded(text)) = &redirect.body_carrier {
+            let mut input = text.clone();
+            input.push('\n');
+            let (record, eof_no_delimiter) = slurped_record(
+                input,
+                delimiter,
+                self.read_delim_word_byte,
+                char_limit,
+                exact_char_limit,
+                escape_aware,
+                raw,
+            );
+            self.read_eof_no_delimiter |= eof_no_delimiter;
+            return Some(record);
         }
         if let Some(word) = body.strip_prefix(STORAGE_WORD_PREFIX) {
             let mut input =

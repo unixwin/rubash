@@ -4531,12 +4531,12 @@ impl Executor {
                 // Unnumbered `<<<` keeps its word in cmd.here_string; it is
                 // handled at the bottom of this function.
                 return cmd.here_string.as_ref().map(|word| {
-                    if let Some(carrier) = &cmd.here_string_carrier {
-                        if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                            let mut input = text.clone();
-                            input.push('\n');
-                            return input;
-                        }
+                    if let Some(crate::parser::StdinBody::Preexpanded(text)) =
+                        &cmd.here_string_carrier
+                    {
+                        let mut input = text.clone();
+                        input.push('\n');
+                        return input;
                     }
                     // rubash#4655: a here-string word undergoes quote removal
                     // (GNU redir.c:373 heredoc_expand), matching expand_here_string_mut.
@@ -4557,12 +4557,12 @@ impl Executor {
                         && redirect.fd_var.is_none()
                         && (redirect.fd.is_none() || redirect.fd == Some(0))
                 }) {
-                    if let Some(carrier) = &redirect.body_carrier {
-                        if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                            let mut input = text.clone();
-                            input.push('\n');
-                            return Some(input);
-                        }
+                    if let Some(crate::parser::StdinBody::Preexpanded(text)) =
+                        &redirect.body_carrier
+                    {
+                        let mut input = text.clone();
+                        input.push('\n');
+                        return Some(input);
                     }
                     if let Some(body) = redirect.body.as_deref() {
                         if let Some(word) =
@@ -4576,12 +4576,10 @@ impl Executor {
                         return Some(self.expand_heredoc_body_readback(body).text_lossy());
                     }
                 }
-                if let Some(carrier) = &cmd.heredoc_body {
-                    if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                        let mut input = text.clone();
-                        input.push('\n');
-                        return Some(input);
-                    }
+                if let Some(crate::parser::StdinBody::Preexpanded(text)) = &cmd.heredoc_body {
+                    let mut input = text.clone();
+                    input.push('\n');
+                    return Some(input);
                 }
                 if let Some(body) = &cmd.heredoc {
                     return Some(self.expand_heredoc_body_readback(body).text_lossy());
@@ -4962,12 +4960,10 @@ impl Executor {
         }
 
         let word = cmd.here_string.as_ref()?;
-        if let Some(carrier) = &cmd.here_string_carrier {
-            if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                let mut input = text.clone();
-                input.push('\n');
-                return Some(input);
-            }
+        if let Some(crate::parser::StdinBody::Preexpanded(text)) = &cmd.here_string_carrier {
+            let mut input = text.clone();
+            input.push('\n');
+            return Some(input);
         }
         // rubash#4655: a here-string word undergoes quote removal
         // (GNU redir.c:373 heredoc_expand), matching expand_here_string_mut.

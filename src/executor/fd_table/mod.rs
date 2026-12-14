@@ -2164,15 +2164,11 @@ impl FdTable {
     /// stream's shared offset, not at 0). No-op for other endpoint
     /// kinds.
     pub(crate) fn set_input_offset(&mut self, fd: u32, offset: usize) {
-        if let Some(entry) = self.entries.get(&fd) {
-            if let Some(read) = &entry.read {
-                if let FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) =
-                    read
-                {
-                    let mut input = input.borrow_mut();
-                    input.offset = offset.min(input.data.len());
-                }
-            }
+        if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
+            self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
+        {
+            let mut input = input.borrow_mut();
+            input.offset = offset.min(input.data.len());
         }
     }
 
@@ -2185,14 +2181,10 @@ impl FdTable {
         fd: u32,
         timing: super::timed_input::SharedTimedInput,
     ) {
-        if let Some(entry) = self.entries.get(&fd) {
-            if let Some(read) = &entry.read {
-                if let FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) =
-                    read
-                {
-                    input.borrow_mut().timing = Some(timing);
-                }
-            }
+        if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
+            self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
+        {
+            input.borrow_mut().timing = Some(timing);
         }
     }
 

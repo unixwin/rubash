@@ -3913,7 +3913,7 @@ impl Executor {
     /// path and runs the body with it as stdin).
     pub(in crate::executor) fn process_substitution_output_fd_word(
         &mut self,
-        temp: &PathBuf,
+        temp: &std::path::Path,
     ) -> String {
         let mut fd = 63u32;
         while fd > 3 && !self.fd_table_fd_free(fd) {

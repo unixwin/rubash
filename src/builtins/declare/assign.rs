@@ -81,12 +81,9 @@ pub(super) fn assign_declare_names(
     let binds_bashcompat = names
         .iter()
         .any(|name| crate::builtins::shopt::binds_bashcompat_operand(name));
-    let mut operand_index = 0usize;
-    for name in names {
-        // Taken before any `continue` below so every operand keeps its
-        // own index for the LocaleFunnelRecord.
-        let current_index = operand_index;
-        operand_index += 1;
+    for (current_index, &name) in names.iter().enumerate() {
+        // The enumerate index is taken before any `continue` below so
+        // every operand keeps its own index for the LocaleFunnelRecord.
         let Some((var_name, value)) = name.split_once('=') else {
             // GNU declare.def: a "name[subscript]" operand without '=' is a
             // declaration with a size hint; the subscript is discarded and

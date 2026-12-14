@@ -1569,43 +1569,41 @@ impl Executor {
             // that, on GNU's pipe, had not arrived by the deadline. The
             // take drains the stream exactly like the text serve does.
             let procsub_taken = self.procsub_stream_take_timed(&path);
-            if let Some((bytes, timing, base)) = &procsub_taken {
-                if let Some(timing) = timing {
-                    if let Some(shifted) = timing.borrow().shifted(*base) {
-                        if let Some(fd) = self.allocate_dynamic_fd() {
-                            self.fd_table.open_input(
-                                fd,
-                                FdReadEndpoint::process_substitution_bytes(bytes.clone()),
-                                true,
-                            );
-                            self.fd_table.set_input_timing(fd, shifted.shared());
-                            let line = self.fd_table.read_text(
-                                fd,
+            if let Some((bytes, Some(timing), base)) = &procsub_taken {
+                if let Some(shifted) = timing.borrow().shifted(*base) {
+                    if let Some(fd) = self.allocate_dynamic_fd() {
+                        self.fd_table.open_input(
+                            fd,
+                            FdReadEndpoint::process_substitution_bytes(bytes.clone()),
+                            true,
+                        );
+                        self.fd_table.set_input_timing(fd, shifted.shared());
+                        let line = self.fd_table.read_text(
+                            fd,
+                            delimiter,
+                            char_limit,
+                            exact_char_limit,
+                            escape_aware,
+                            raw,
+                        );
+                        self.fd_table.entries.remove(&fd);
+                        return Some(match line {
+                            Some(line) => trim_read_input(
+                                line,
                                 delimiter,
+                                self.read_delim_word_byte,
                                 char_limit,
                                 exact_char_limit,
                                 escape_aware,
                                 raw,
-                            );
-                            self.fd_table.entries.remove(&fd);
-                            return Some(match line {
-                                Some(line) => trim_read_input(
-                                    line,
-                                    delimiter,
-                                    self.read_delim_word_byte,
-                                    char_limit,
-                                    exact_char_limit,
-                                    escape_aware,
-                                    raw,
-                                ),
-                                None => {
-                                    if !self.fd_table.read_timed_out {
-                                        self.read_eof_no_delimiter = true;
-                                    }
-                                    String::new()
+                            ),
+                            None => {
+                                if !self.fd_table.read_timed_out {
+                                    self.read_eof_no_delimiter = true;
                                 }
-                            });
-                        }
+                                String::new()
+                            }
+                        });
                     }
                 }
             }

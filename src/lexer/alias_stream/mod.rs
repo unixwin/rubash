@@ -1069,8 +1069,7 @@ fn byte_offsets_to_char_offsets(text: &str, byte_offsets: &[usize]) -> Vec<usize
     }
     let mut char_offsets = Vec::with_capacity(byte_offsets.len());
     let mut next = 0usize;
-    let mut char_idx = 0usize;
-    for (byte_idx, _) in text.char_indices() {
+    for (char_idx, (byte_idx, _)) in text.char_indices().enumerate() {
         while next < byte_offsets.len() && byte_offsets[next] < byte_idx {
             next += 1;
         }
@@ -1078,7 +1077,6 @@ fn byte_offsets_to_char_offsets(text: &str, byte_offsets: &[usize]) -> Vec<usize
             char_offsets.push(char_idx);
             next += 1;
         }
-        char_idx += 1;
     }
     char_offsets
 }

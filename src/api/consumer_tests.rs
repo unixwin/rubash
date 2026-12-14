@@ -34,7 +34,7 @@ fn run(executor: &mut Executor, line: &str) -> i32 {
     crate::script_driver::run_source(executor, line, false)
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("output file written by the script")
 }
 
@@ -5122,7 +5122,7 @@ fn issue863_gap11_kinds(outcome: &CompletionOutcome) -> HashMap<String, Option<C
 /// and every expected key is built from this spelling, and
 /// `issue863_gap11_kinds` normalizes engine texts the same way
 /// before lookup. Linux is unaffected (no backslashes occur).
-fn issue863_gap11_slash_dir(dir: &PathBuf) -> String {
+fn issue863_gap11_slash_dir(dir: &Path) -> String {
     dir.display().to_string().replace('\\', "/")
 }
 

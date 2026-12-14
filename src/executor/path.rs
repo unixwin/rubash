@@ -770,19 +770,16 @@ pub fn find_user_command<S: BuildHasher>(
             }
         }
         if cache.fingerprint == fingerprint {
-            if let Some(result) = cache.results.get(name) {
+            if let Some(path) = cache.results.get(name).and_then(|result| result.as_ref()) {
                 // GNU findcmd.c:367-380: if check_hashed_filenames (the `checkhash`
                 // shopt) is active, stat the cached path on every hit; a file
                 // that no longer exists or is not executable is removed from the
                 // hash table and PATH search resumes.
-                if let Some(path) = result {
-                    if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path)
-                    {
-                        cache.results.remove(name);
-                        // fall through to re-search PATH below
-                    } else {
-                        return Some(path.clone());
-                    }
+                if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path) {
+                    cache.results.remove(name);
+                    // fall through to re-search PATH below
+                } else {
+                    return Some(path.clone());
                 }
                 // rubash#392: a memoized miss is no longer served — fall through
                 // to the PATH walk (GNU findcmd.c:623 re-walks for every unhashed

@@ -677,15 +677,11 @@ impl<W: Write + 'static> Server<W> {
             .get("stopOnEntry")
             .and_then(Json::as_bool)
             .unwrap_or(true);
-        if let Some(env) = arguments.get("env") {
-            if let Json::Object(pairs) = env {
-                self.launch_env = pairs
-                    .iter()
-                    .filter_map(|(name, value)| {
-                        value.as_str().map(|v| (name.clone(), v.to_string()))
-                    })
-                    .collect();
-            }
+        if let Some(Json::Object(pairs)) = arguments.get("env") {
+            self.launch_env = pairs
+                .iter()
+                .filter_map(|(name, value)| value.as_str().map(|v| (name.clone(), v.to_string())))
+                .collect();
         }
         self.launch_cwd = arguments
             .get("cwd")
