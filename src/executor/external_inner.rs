@@ -5526,6 +5526,7 @@ impl Executor {
                                 adopted: false,
                                 path: std::path::PathBuf::from("ambient:stdout"),
                                 is_socket: crate::fd::is_socket_handle(handle),
+                                datagram_buf: Default::default(),
                             })
                         })
                         .or_else(|| {

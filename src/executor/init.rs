@@ -2192,6 +2192,7 @@ impl Executor {
                     // restores as a SOCKET — mark it so close/dup take
                     // the Winsock primitives.
                     is_socket: crate::fd::is_socket_handle(handle),
+                    datagram_buf: Default::default(),
                 })
             });
             let write_rc = match write_h {
@@ -2207,6 +2208,7 @@ impl Executor {
                             adopted: false,
                             path: path.clone(),
                             is_socket: crate::fd::is_socket_handle(handle),
+                            datagram_buf: Default::default(),
                         }))
                     }
                 },

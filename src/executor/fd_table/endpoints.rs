@@ -88,7 +88,7 @@ impl Eq for PipeChannelEnd {}
 /// A real kernel object behind a file-backed fd. `Rc`-shared across dup'd
 /// slots and fork'd (cloned) fd tables so the file offset stays shared —
 /// POSIX open file description semantics (governance doc 3.6, P6/P10).
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(crate) struct FileFd {
     pub(crate) handle: crate::fd::HANDLE,
     /// rubash#3213: set once the kernel descriptor behind `handle`
@@ -128,9 +128,41 @@ pub(crate) struct FileFd {
     /// both spellings are the same syscall and the flag is pure
     /// bookkeeping.
     pub(crate) is_socket: bool,
+    /// rubash#4482: per-open-file-description overage buffer for datagram
+    /// sockets (`/dev/udp/...`). Winsock rejects a `recv` smaller than the
+    /// pending datagram with `WSAEMSGSIZE` (and POSIX truncates the tail),
+    /// so datagram reads pull a full datagram once and serve bytes from
+    /// this buffer until drained. `Rc<FileFd>` shares it across dup'd fds.
+    pub(crate) datagram_buf: std::cell::RefCell<std::collections::VecDeque<u8>>,
 }
 
+impl PartialEq for FileFd {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle == other.handle
+            && self.closed == other.closed
+            && self.adopted == other.adopted
+            && self.path == other.path
+            && self.is_socket == other.is_socket
+    }
+}
+impl Eq for FileFd {}
+
 impl FileFd {
+    /// rubash#4482: whether this descriptor backs a connected UDP datagram
+    /// socket (`/dev/udp/host/port`). GNU bash on Unix uses byte-wise
+    /// read(2) on /dev/udp (locked by
+    /// issue2793_udp_fd_sends_datagram_and_reads_reply). On Windows,
+    /// Winsock fails small-buffer recv() with WSAEMSGSIZE and discards
+    /// the entire datagram (#4482), so buffer full datagrams on Windows.
+    pub(crate) fn is_datagram(&self) -> bool {
+        cfg!(windows)
+            && self.is_socket
+            && self
+                .path
+                .to_str()
+                .is_some_and(|path| path.starts_with("/dev/udp/"))
+    }
+
     pub(crate) fn open_read(path: PathBuf) -> std::io::Result<Rc<Self>> {
         crate::fd::open_file_read(&path).map(|handle| {
             Rc::new(Self {
@@ -139,6 +171,7 @@ impl FileFd {
                 adopted: false,
                 path,
                 is_socket: false,
+                datagram_buf: Default::default(),
             })
         })
     }
@@ -161,6 +194,7 @@ impl FileFd {
             adopted: false,
             path,
             is_socket: false,
+            datagram_buf: Default::default(),
         }))
     }
 
@@ -172,6 +206,7 @@ impl FileFd {
                 adopted: false,
                 path,
                 is_socket: false,
+                datagram_buf: Default::default(),
             })
         })
     }
@@ -196,6 +231,7 @@ impl FileFd {
                     adopted: false,
                     path: path.clone(),
                     is_socket: false,
+                    datagram_buf: Default::default(),
                 }),
                 Rc::new(Self {
                     handle: write,
@@ -203,6 +239,7 @@ impl FileFd {
                     adopted: false,
                     path,
                     is_socket: false,
+                    datagram_buf: Default::default(),
                 }),
             ));
         }
@@ -251,6 +288,7 @@ impl FileFd {
             adopted: false,
             path,
             is_socket,
+            datagram_buf: Default::default(),
         })
     }
 
@@ -334,6 +372,7 @@ impl FileFd {
             adopted: false,
             path: self.path.clone(),
             is_socket: self.is_socket,
+            datagram_buf: Default::default(),
         }))
     }
 
