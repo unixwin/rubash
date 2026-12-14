@@ -10575,7 +10575,7 @@ impl Executor {
     /// donor's offset unmoved. Mirrors stage_fd_alias_source's
     /// winner search (the redirects list first, then the
     /// synthesized `redirect_in`); only consulted when that search
-
+    ///
     /// rubash#2003: leave the fd that element 0's payload was resolved
     /// from holding that payload as a buffered endpoint, so the stage's
     /// descriptor-channel consumers read the same bytes through the

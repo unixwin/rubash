@@ -86,8 +86,8 @@ pub(super) fn parse_conditional_command(
 
 /// parse.y cond_term/cond_and/cond_or (5038-5246) + cond_error (5013-5029)
 /// + report_syntax_error (6833-6900): run GNU's recursive-descent
-/// conditional grammar over the collected arguments and encode the exact
-/// diagnostic sequence GNU prints for `[[` syntax errors.
+///   conditional grammar over the collected arguments and encode the exact
+///   diagnostic sequence GNU prints for `[[` syntax errors.
 ///
 /// Marker spec for `__RUBASH_PARSE_ERROR_COND__` (PARSE_ERROR_FIELD_SEP):
 ///   `near` SEP near_token SEP near_line SEP (msg_line SOH msg)*

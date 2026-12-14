@@ -4244,7 +4244,7 @@ fn cp_declines(words: &[String]) -> bool {
 }
 
 /// cp's help text, scoped to the forms this implementation honours.
-
+///
 /// Whether an rm operand's target IS the root directory, for the
 /// preserve-root failsafe (rubash#1847). A bare symlink operand
 /// names the link itself — GNU unlinks it and never follows it to

@@ -89,7 +89,7 @@ const EX_USAGE: i32 = 2;
 /// module's non-executor entry hands in `PrologParts::Lib`, so
 /// every line of one call carries one prolog and a
 /// diagnostic-free call builds none (E4).
-
+///
 /// A diagnostic line that carries the prolog but NO builtin name —
 /// the `error.c` report family (`err_badarraysub`, the unqualified
 /// `warning:` lines). GNU writes these through `error.c`'s own

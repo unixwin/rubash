@@ -6,17 +6,17 @@
 //! GetConsoleMode/SetConsoleMode on stdin's console handle:
 //!
 //! - `raw`      — per-character unreflected input: LINE_INPUT, ECHO_INPUT
-//!                and PROCESSED_INPUT cleared (GNU raw turns off icanon,
-//!                echo and isig; PROCESSED_INPUT is the isig carrier).
+//!   and PROCESSED_INPUT cleared (GNU raw turns off icanon,
+//!   echo and isig; PROCESSED_INPUT is the isig carrier).
 //! - `-raw` / `cooked` / `sane` — the canonical set restored: PROCESSED,
-//!                LINE and ECHO set, everything else untouched.
+//!   LINE and ECHO set, everything else untouched.
 //! - `echo` / `-echo` — ECHO_INPUT bit. The console couples ECHO to LINE
-//!                (SetConsoleMode rejects ECHO without LINE), so `echo` on
-//!                a raw terminal also restores LINE — the closest honest
-//!                mapping of `stty echo`.
+//!   (SetConsoleMode rejects ECHO without LINE), so `echo` on
+//!   a raw terminal also restores LINE — the closest honest
+//!   mapping of `stty echo`.
 //! - `icanon` / `-icanon` — LINE_INPUT; `isig` / `-isig` —
-//!                PROCESSED_INPUT (the same carriers `raw`/`sane` use,
-//!                matching the WinuxCmd applet's effective-setting set).
+//!   PROCESSED_INPUT (the same carriers `raw`/`sane` use,
+//!   matching the WinuxCmd applet's effective-setting set).
 //! - `size`     — `rows cols` from the console screen buffer window.
 //! - `cols` / `columns` / `rows` — the single geometry value (GNU query
 //!   operands, served from the same screen-buffer query so the faces

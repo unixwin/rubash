@@ -1878,10 +1878,10 @@ impl Executor {
     /// - exactly one own frame: it is element 0 unless the seed pop
     ///   removes it, in which case the innermost inherited source is;
     /// - no own frames: the innermost inherited source, if any.
-    /// The nameref and UNSET_DYNAMIC_VARS gates are the same ones
-    /// the general view applies; a name that resolves AWAY from
-    /// BASH_SOURCE keeps the general path, which stays the single
-    /// implementation for every other shape.
+    ///   The nameref and UNSET_DYNAMIC_VARS gates are the same ones
+    ///   the general view applies; a name that resolves AWAY from
+    ///   BASH_SOURCE keeps the general path, which stays the single
+    ///   implementation for every other shape.
     pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
         match self.nameref_resolution("BASH_SOURCE") {
             NamerefResolution::Target(target) => {

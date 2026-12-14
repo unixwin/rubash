@@ -2277,16 +2277,16 @@ impl Executor {
     ///   pass for the forked `cmd &` child, whether the node still
     ///   carries its background marking or executes as the respawned
     ///   payload root (face 1 simple / face 4 compound).
-    /// True for the ordinary in-shell walks: face 0 (the main shell),
-    /// face 2 (inside a respawned `( ... ) &` body) and face 3 (inside
-    /// a respawned `<(...)` / `>(...)` body), whose commands run
-    /// do_redirections with RX_ACTIVE|RX_UNDOABLE exactly like the
-    /// parent shell would (execute_cmd.c:854/4268/5606) — the fork
-    /// already happened, so nothing inside the child replays the
-    /// RX_ACTIVE head pass. Face 4 is the one-shot async-compound
-    /// root: it reads false here and is consumed before the root's
-    /// body executes (with_command_input_redirects_inner), so nested
-    /// commands inside `{ ...; } &` are ordinary undoable walks.
+    ///   True for the ordinary in-shell walks: face 0 (the main shell),
+    ///   face 2 (inside a respawned `( ... ) &` body) and face 3 (inside
+    ///   a respawned `<(...)` / `>(...)` body), whose commands run
+    ///   do_redirections with RX_ACTIVE|RX_UNDOABLE exactly like the
+    ///   parent shell would (execute_cmd.c:854/4268/5606) — the fork
+    ///   already happened, so nothing inside the child replays the
+    ///   RX_ACTIVE head pass. Face 4 is the one-shot async-compound
+    ///   root: it reads false here and is consumed before the root's
+    ///   body executes (with_command_input_redirects_inner), so nested
+    ///   commands inside `{ ...; } &` are ordinary undoable walks.
     pub(in crate::executor) fn move_walk_is_undoable(&self, cmd: &CommandNode) -> bool {
         if cmd.pipe.is_some()
             || cmd.pipeline_command.is_some()
@@ -2310,9 +2310,9 @@ impl Executor {
     /// - disk/external commands apply redirects in the forked child
     ///   (execute_cmd.c:5884) — classified by the effective command
     ///   word exactly like command_word_runs_in_current_shell.
-    /// Everything else — builtins, functions, `exec`, null commands,
-    /// arithmetic/conditional commands — runs do_redirections with
-    /// RX_UNDOABLE in the current shell (execute_cmd.c:854/4268/5606).
+    ///   Everything else — builtins, functions, `exec`, null commands,
+    ///   arithmetic/conditional commands — runs do_redirections with
+    ///   RX_UNDOABLE in the current shell (execute_cmd.c:854/4268/5606).
     fn output_walk_is_undoable(&self, cmd: &CommandNode) -> bool {
         if !self.move_walk_is_undoable(cmd) {
             return false;
@@ -3795,9 +3795,9 @@ pub(in crate::executor) fn dup_source_fd_open(
 ///   r_duplicating_*_word arms).
 /// - r_duplicating_*_word names the operand word at redirectors 0/1
 ///   and `itos(redirector.dest)` otherwise (redir.c:163-176).
-/// `raw_word` is the unexpanded target with any `&` marker and no
-/// dash stripping: a trailing `-` is what make_cmd.c:704-716 turned
-/// into the move family, so it selects the word-move naming arm.
+///   `raw_word` is the unexpanded target with any `&` marker and no
+///   dash stripping: a trailing `-` is what make_cmd.c:704-716 turned
+///   into the move family, so it selects the word-move naming arm.
 pub(in crate::executor) fn dup_bad_fd_name(
     raw_word: &str,
     redirector: u32,

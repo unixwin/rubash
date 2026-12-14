@@ -2105,7 +2105,7 @@ impl Executor {
     /// hex encoding of the expanded key. The parser reads it back untouched
     /// (`lvalue::parse_assoc_subscript`), which is what keeps
     /// `A['$v']` → `$v` and `k='$w'; A[$k]` → `$w` from expanding twice.
-
+    ///
     /// `noexpand` models GNU's VA_NOEXPAND (expr.c:1171 `tflag` /
     /// expr.c:361-378 expr_skipsubscript): when the caller's operand is
     /// already word-expanded (`let`/`[[` — EXP_EXPANDED) and

@@ -1198,13 +1198,13 @@ impl Executor {
     ///   kernel pipes; in-memory channels still resolve);
     /// - every other kind (regular file, socket, directory, device)
     ///   declines: the existing arms own those opens.
-    /// rubash#2385: the pure predicate twin of
-    /// `fd_alias_complementary_write_endpoint` — whether a write-mode
-    /// spelling open of `fd` would mint a complementary end, without
-    /// performing the kernel-pipe magic open. Judgment faces (the
-    /// ordered walk's dup shortcut) consult it to decline shapes
-    /// that are opens, not dups; the resolver itself stays the only
-    /// place that mints the endpoint.
+    ///   rubash#2385: the pure predicate twin of
+    ///   `fd_alias_complementary_write_endpoint` — whether a write-mode
+    ///   spelling open of `fd` would mint a complementary end, without
+    ///   performing the kernel-pipe magic open. Judgment faces (the
+    ///   ordered walk's dup shortcut) consult it to decline shapes
+    ///   that are opens, not dups; the resolver itself stays the only
+    ///   place that mints the endpoint.
     pub(in crate::executor) fn fd_alias_complementary_write_available(&self, fd: u32) -> bool {
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::Text(_)) | Some(FdReadEndpoint::ProcessSubstitution(_)) => true,
@@ -1674,17 +1674,17 @@ impl Executor {
     /// - an entry the shell closed carries an empty value (the
     ///   /proc/self/fd/N ENOENT face). An fd with no entry at all was
     ///   never opened, where the marks are simply not consulted.
-    /// Rewritten fresh each call, like the other marks.
-    /// rubash#2132: the fd-alias fact of one of the process's own
-    /// stdio handles, classified by the handle itself — GNU's
-    /// sh_stataccess stats the descriptor the process actually holds
-    /// (eaccess.c:116), so an inherited /dev/null is a character
-    /// device, an inherited regular file answers from its referent,
-    /// and only a real pipe is a pipe. The judgments reuse the fd
-    /// layer's handle probes (console / pipe / socket / disk-file
-    /// path); on unix the char-device and directory faces resolve
-    /// through /proc/self/fd, and anything unclassifiable keeps the
-    /// historical pipe default (the common harness ambient).
+    ///   Rewritten fresh each call, like the other marks.
+    ///   rubash#2132: the fd-alias fact of one of the process's own
+    ///   stdio handles, classified by the handle itself — GNU's
+    ///   sh_stataccess stats the descriptor the process actually holds
+    ///   (eaccess.c:116), so an inherited /dev/null is a character
+    ///   device, an inherited regular file answers from its referent,
+    ///   and only a real pipe is a pipe. The judgments reuse the fd
+    ///   layer's handle probes (console / pipe / socket / disk-file
+    ///   path); on unix the char-device and directory faces resolve
+    ///   through /proc/self/fd, and anything unclassifiable keeps the
+    ///   historical pipe default (the common harness ambient).
     fn process_stdio_fact(&self, fd: u32) -> FdFactMark {
         let handle = crate::fd::process_std_handle(fd);
         if crate::fd::is_console_handle(handle) {

@@ -17,8 +17,8 @@
 //! * prolog — `Executor::diagnostic_prefix()`'s branches, which are
 //!   themselves `builtins/common.c:83-96` (`builtin_error_prolog`)
 //!   + `error.c:88-120` (`get_name_for_error`): interactive shells
-//!   print only the shell basename; script/`-c` shells print
-//!   `name: line N: ` (script file) or `name: line N: ` (`$0`).
+//!     print only the shell basename; script/`-c` shells print
+//!     `name: line N: ` (script file) or `name: line N: ` (`$0`).
 //! * the thirteen skeletons — `builtins/common.c:139-286`
 //!   (`sh_needarg`, `sh_neednumarg`, `sh_invalidopt`, …).
 //! * `usage()` — `builtins/common.c:128-137` (`builtin_usage`):

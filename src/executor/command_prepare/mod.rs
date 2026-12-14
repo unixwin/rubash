@@ -1816,12 +1816,12 @@ impl Executor {
     ///   with no byte in the current IFS (so unquoted field splitting is
     ///   provably the identity under any IFS, and pathname expansion sees
     ///   no metacharacters).
-    /// The resolution chain mirrors the walker's unquoted `$name` arm
-    /// (`dynamic_parameter_value` -> `shell_variable_value` ->
-    /// `session_env_var_exact`), minus the identity `shell_safe_value` clone
-    /// (provably a no-op on the admitted `[0-9-]` bytes — see below).
-    /// Construction mirrors `try_expand_literal_words_command`
-    /// field-for-field. A false negative only costs speed, never semantics.
+    ///   The resolution chain mirrors the walker's unquoted `$name` arm
+    ///   (`dynamic_parameter_value` -> `shell_variable_value` ->
+    ///   `session_env_var_exact`), minus the identity `shell_safe_value` clone
+    ///   (provably a no-op on the admitted `[0-9-]` bytes — see below).
+    ///   Construction mirrors `try_expand_literal_words_command`
+    ///   field-for-field. A false negative only costs speed, never semantics.
     pub(in crate::executor) fn try_expand_test_var_int_command(
         &self,
         cmd: &CommandNode,

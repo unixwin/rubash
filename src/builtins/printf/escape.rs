@@ -285,7 +285,7 @@ where
 }
 
 /// Format a `\u`/`\U` escape (format string).
-
+///
 /// Encode a parsed `\u`/`\U` code point under the active locale.
 ///
 /// GNU printf.def walks the value through u32cconv() (lib/sh/unicode.c) with

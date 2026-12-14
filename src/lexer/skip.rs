@@ -3978,22 +3978,22 @@ fn io_number_token(chars: &[char], redirect_index: usize) -> Option<String> {
 ///   never a reader abort (push_stream/pop_stream clear EOF_Reached per
 ///   stream, parse.y:1908/1915, so an eval-string parse error cannot stop
 ///   the outer script by itself).
-/// rubash#3405: a redirect operator inside an unclosed comsub body
-/// whose target word never arrives — the next meaningful character is
-/// the newline ending the operator's line or the end of the input.
-/// GNU's nested yyparse inside parse_comsub (parse.y:4549-4555) reads
-/// the body as a token stream, so the redirection production
-/// (parse.y:532) fails on that newline token BEFORE the matched-pair
-/// EOF is ever reached: report_syntax_error names `newline' with the
+///   rubash#3405: a redirect operator inside an unclosed comsub body
+///   whose target word never arrives — the next meaningful character is
+///   the newline ending the operator's line or the end of the input.
+///   GNU's nested yyparse inside parse_comsub (parse.y:4549-4555) reads
+///   the body as a token stream, so the redirection production
+///   (parse.y:532) fails on that newline token BEFORE the matched-pair
+///   EOF is ever reached: report_syntax_error names `newline' with the
 /// "while looking for matching `)'" suffix (parse.y:6858-6859). The
-/// scan re-walks the innermost unclosed comsub's body region with the
-/// same quote/comment/paren discipline as the shape scan and returns
-/// (char index, line) of the FIRST such operator at the body's own
-/// nesting depth. Heredoc operators are excluded (their next word is
-/// the delimiter by construction; an unterminated heredoc is the
-/// warning family), as are operators inside nested frames (an arith
-/// command's `>' is a comparison, and a nested frame's own streaming
-/// errors belong to that frame's parse).
+///   scan re-walks the innermost unclosed comsub's body region with the
+///   same quote/comment/paren discipline as the shape scan and returns
+///   (char index, line) of the FIRST such operator at the body's own
+///   nesting depth. Heredoc operators are excluded (their next word is
+///   the delimiter by construction; an unterminated heredoc is the
+///   warning family), as are operators inside nested frames (an arith
+///   command's `>' is a comparison, and a nested frame's own streaming
+///   errors belong to that frame's parse).
 fn comsub_body_dangling_redirect(
     chars: &[char],
     stack: &[(usize, usize, OpenerKind)],

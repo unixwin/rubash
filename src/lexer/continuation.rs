@@ -2397,20 +2397,20 @@ pub(crate) struct CompoundResidualPark {
 ///   the park re-derives the skip on the next line);
 /// - a unit that closed through an off-the-end `esac)` lookahead;
 /// - an unclosed backtick unit (early `return false`, same treatment).
-/// niubash#1152: a word made only of quoted/escaped spans (`"$X"`,
-/// `'x'`, `\x`, `$'x'`) never reaches `state.word` — the quote and
-/// backslash arms only flip flags — but it is still one completed word
-/// token (GNU read_token returns one word per token), and the case
-/// tracker must hear about it exactly as it hears about a buffered
-/// word: the tracker's impure branch fills the case subject slot and
-/// ends the directly-after-`in` window. Without this, a purely-quoted
-/// case subject never registers, `in` fills the subject slot itself,
-/// the pattern region never arms, and the first arm body's multi-line
-/// `name=(` misses `opens_compound` — the feeder then cuts the group
-/// mid-array and the parser meets an orphaned `)`. Because the buffer
-/// is empty, no bare keyword can be read out of the word, so quoted
-/// `esac`/`case`/`in` text stays data, never a keyword. Returns the
-/// tracker's esac verdict, always false for an unbuffered word.
+///   niubash#1152: a word made only of quoted/escaped spans (`"$X"`,
+///   `'x'`, `\x`, `$'x'`) never reaches `state.word` — the quote and
+///   backslash arms only flip flags — but it is still one completed word
+///   token (GNU read_token returns one word per token), and the case
+///   tracker must hear about it exactly as it hears about a buffered
+///   word: the tracker's impure branch fills the case subject slot and
+///   ends the directly-after-`in` window. Without this, a purely-quoted
+///   case subject never registers, `in` fills the subject slot itself,
+///   the pattern region never arms, and the first arm body's multi-line
+///   `name=(` misses `opens_compound` — the feeder then cuts the group
+///   mid-array and the parser meets an orphaned `)`. Because the buffer
+///   is empty, no bare keyword can be read out of the word, so quoted
+///   `esac`/`case`/`in` text stays data, never a keyword. Returns the
+///   tracker's esac verdict, always false for an unbuffered word.
 fn case_region_after_unbuffered_word(
     state: &mut CompoundResidualState,
     end_ch: char,
@@ -7607,9 +7607,9 @@ mod comsub_residual_incremental_tests {
     ///   1. the advance's end state equals the full scan of that prefix
     ///      (all fourteen fields), and
     ///   2. the open flag the join gate would read equals the full-scan flag.
-    /// The logical line is '\n'-joined like `push_main_line` appends (the
-    /// no-separator backslash-join is a feeder-level invalidation, covered by
-    /// the lexer tokenize tests).
+    ///      The logical line is '\n'-joined like `push_main_line` appends (the
+    ///      no-separator backslash-join is a feeder-level invalidation, covered by
+    ///      the lexer tokenize tests).
     fn assert_incremental_matches_full(lines: &[&str]) {
         let mut chars: Vec<char> = Vec::new();
         let mut resume = 0usize;
@@ -7818,9 +7818,9 @@ mod quotes_residual_incremental_tests {
     ///      (all six fields), and
     ///   2. the open flag the join gate would read equals the full-scan flag
     ///      (and the full-buffer oracle `has_unclosed_quotes`).
-    /// The logical line is '\n'-joined like `push_main_line` appends (the
-    /// no-separator backslash-join is a feeder-level invalidation, covered by
-    /// the lexer tokenize tests).
+    ///      The logical line is '\n'-joined like `push_main_line` appends (the
+    ///      no-separator backslash-join is a feeder-level invalidation, covered by
+    ///      the lexer tokenize tests).
     fn assert_incremental_matches_full(lines: &[&str]) {
         let mut chars: Vec<char> = Vec::new();
         let mut resume = 0usize;

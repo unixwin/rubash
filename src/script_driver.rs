@@ -460,8 +460,8 @@ fn expand_group_aliases_inner(
 /// (parse.y:2504), so those newlines must not advance the token line
 /// stamps (rubash#3605 run-nquote: `alias foo=$'echo foo\\n\\nquux\\n'`
 /// + `foo` on line N reports `quux` at line N, not N+2).
-/// Also records per-comsub-body expansion newline marks on `executor`
-/// (rubash#3838).
+///   Also records per-comsub-body expansion newline marks on `executor`
+///   (rubash#3838).
 pub(crate) fn expand_group_aliases_marked(
     executor: &mut Executor,
     source: &str,
@@ -1258,28 +1258,28 @@ impl ParkShadow {
 ///     re-lex producing byte-identical streams (parse.y:5466 gates
 ///     pattern chars per token; tokens snapshot the gate they were
 ///     lexed under, `Token::extglob_gate`).
-/// The trailing line-break separator the feeder emits per committed
-/// logical line is left in place; the caller pops it with the same rule
-/// `tokenize_comsub_body_with_origin` applies to the fresh stream.
-
-/// GNU `set -v` (verbose): echo input lines to stderr as they are
-/// READ, never at execution time (flags.c:284
-/// `echo_input_at_read = verbose_flag`; parse.y:2712 prints
-/// `shell_input_line` with `fprintf (stderr, "%s\n", ...)`). Every
-/// read point routes here: the grouped reader's per-line consumption
-/// ([`read_next_source_group`] — script files, `-c` strings and host
-/// submissions on the grouped route, plus the `source` builtin's
-/// groups), the stdin script reader's per-line read
-/// ([`run_stdin_script`]), and the whole-string read units whose
-/// callers hand over their full text at its single read boundary (the
-/// `-c` and Session whole-source routes — reached only when
-/// [`script_may_toggle_verbose`] shows no mid-text toggle, so the
-/// entry state is the state at every line's read — and
-/// parse_and_execute strings via `execute_eval_source`). The verbose
-/// state is sampled at the read
-/// moment: a `set -v` line is not itself echoed (the flag was off when
-/// it was read) and a `set +v` line still is (it was on) — execution
-/// never echoes (rubash#2773).
+///     The trailing line-break separator the feeder emits per committed
+///     logical line is left in place; the caller pops it with the same rule
+///     `tokenize_comsub_body_with_origin` applies to the fresh stream.
+///
+///     GNU `set -v` (verbose): echo input lines to stderr as they are
+///     READ, never at execution time (flags.c:284
+///     `echo_input_at_read = verbose_flag`; parse.y:2712 prints
+///     `shell_input_line` with `fprintf (stderr, "%s\n", ...)`). Every
+///     read point routes here: the grouped reader's per-line consumption
+///     ([`read_next_source_group`] — script files, `-c` strings and host
+///     submissions on the grouped route, plus the `source` builtin's
+///     groups), the stdin script reader's per-line read
+///     ([`run_stdin_script`]), and the whole-string read units whose
+///     callers hand over their full text at its single read boundary (the
+///     `-c` and Session whole-source routes — reached only when
+///     [`script_may_toggle_verbose`] shows no mid-text toggle, so the
+///     entry state is the state at every line's read — and
+///     parse_and_execute strings via `execute_eval_source`). The verbose
+///     state is sampled at the read
+///     moment: a `set -v` line is not itself echoed (the flag was off when
+///     it was read) and a `set +v` line still is (it was on) — execution
+///     never echoes (rubash#2773).
 pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
     if !executor
         .shell_state
@@ -6442,10 +6442,10 @@ pub fn bind_interactive_console_winsize(executor: &mut Executor) {
 ///   3. env COLUMNS / env LINES (getenv, not shell vars) when unset;
 ///   4. the 80x24 defaults (terminal.c:366-371), with `width <= 1 -> 80`
 ///      applied last so a degenerate 1-column console still binds 80.
-/// Windows has no termcap/tgetnum("co"/"li") step; the defaults 80/24
-/// replace it exactly (GNU with tgetent but no winsize also lands on
-/// 80/24, verified: no-ctty WSL GNU binds COLUMNS=80 LINES=24 at the
-/// first prompt while the rcfile still sees them unset).
+///      Windows has no termcap/tgetnum("co"/"li") step; the defaults 80/24
+///      replace it exactly (GNU with tgetent but no winsize also lands on
+///      80/24, verified: no-ctty WSL GNU binds COLUMNS=80 LINES=24 at the
+///      first prompt while the rcfile still sees them unset).
 pub fn bind_interactive_screen_size(executor: &mut Executor) {
     // terminal.c:318-319 with a working stdin ioctl: wc/ws_col, wr/ws_row.
     if let Some((rows, cols)) = stdin_console_size() {

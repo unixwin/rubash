@@ -10269,9 +10269,9 @@ impl Executor {
     ///   ordered walk, redir.c:237);
     /// - a close is performed in the table (the spawn face
     ///   performs the same records in its delivery prologue).
-    /// A dup whose source no earlier own-list entry binds keeps
-    /// the applier's ambient copy — already the at-position
-    /// binding.
+    ///   A dup whose source no earlier own-list entry binds keeps
+    ///   the applier's ambient copy — already the at-position
+    ///   binding.
     fn apply_script_fd_var_entry(
         &mut self,
         cmd: &CommandNode,
