@@ -2338,6 +2338,105 @@ impl Executor {
     /// (a clean integer literal; expansion-free assoc key text). Any
     /// other subscript returns `None` (undecidable): the caller skips
     /// the span and the real expansion's single fetch adjudicates it.
+    /// Pure (non-reporting) resolution of the target parameter name named by an
+    /// indirect expansion `!body`. Returns:
+    /// - `None` when `name` is not an indirect form (or is bare `!`),
+    /// - `Some(None)` when `name` is indirect but the source is unset or
+    ///   undecidable in scan mode,
+    /// - `Some(Some(target))` for the resolved target parameter name `t`.
+    /// Note: callers must check `nameref_target_name(body)` first if they want
+    /// GNU's `${!nameref}` target-name form instead of indirection.
+    pub(in crate::executor) fn scan_indirect_target_name(
+        &self,
+        name: &str,
+    ) -> Option<Option<String>> {
+        let body = self.indirect_parameter_body(name)?;
+        if body.is_empty() {
+            return None;
+        }
+        if matches!(body, "#" | "?" | "@" | "*") || body.parse::<usize>().is_ok() {
+            return Some(self.parameter_error_value(body));
+        }
+        if parse_array_subscript(body).is_some() {
+            return Some(self.pre_scan_operator_value(body).flatten());
+        }
+        Some(self.indirect_source_scalar_value(body))
+    }
+
+    /// Negative-length verdict for one operand name, resolving `!`-indirect
+    /// holders first (rubash#4447 follow-up). A `!src` operand whose source is
+    /// itself a nameref judges the TARGET NAME's length — GNU expands
+    /// `${!r}` on `r->s` to the target name `"s"` (subst.c:7883-7955), so
+    /// `${!r:0:-2}` errors against len("s")=1 while `${!p:1:-1}` on the plain
+    /// holder `p=s` still slices the target's own value (`bcd`). Plain
+    /// holders recurse to the resolved target; direct forms take the
+    /// storage-bound legs below.
+    fn substring_negative_length_is_invalid(
+        &self,
+        name: &str,
+        offset: isize,
+        length: isize,
+    ) -> bool {
+        if let Some(body) = self.indirect_parameter_body(name) {
+            if !body.is_empty() {
+                if let Some(target_name) = self.nameref_target_name(body) {
+                    return parameter_substring_has_negative_result(
+                        crate::executor::expand_braced_indices::parameter_char_length(&target_name),
+                        offset,
+                        length,
+                    );
+                }
+                let Some(Some(target)) = self.scan_indirect_target_name(name) else {
+                    return false;
+                };
+                if matches!(target.as_str(), "@" | "*") {
+                    // GNU parameter_brace_expand_indir: `${!p:off:-len}` with
+                    // `p=@`/`p=*` takes the NULL shortcut when `$@` is empty,
+                    // and errors when `$@` has elements.
+                    return !self.shell_state.positional_window().is_empty();
+                }
+                return self.substring_negative_length_is_invalid(&target, offset, length);
+            }
+        }
+        let array_form_base = name
+            .strip_suffix("[@]")
+            .or_else(|| name.strip_suffix("[*]"));
+        if matches!(name, "@" | "*") {
+            true
+        } else if let Some(base) = array_form_base {
+            if self.parameter_is_array_variable(base) {
+                // VT_ARRAYVAR: error exactly when the array has elements (its
+                // operator value is Some).
+                self.parameter_operator_value(name).is_some()
+            } else {
+                // Scalar (or unset) base under [@]/[*]: VT_VARIABLE rules over
+                // the base's own value.
+                self.parameter_error_value(base).is_some_and(|value| {
+                    parameter_substring_has_negative_result(
+                        crate::executor::expand_braced_indices::parameter_char_length(&value),
+                        offset,
+                        length,
+                    )
+                })
+            }
+        } else {
+            // rubash#2527: same single-fetch discipline as
+            // nested_operator_word_error — a subscripted element name is
+            // answered by the pure probe, never by an evaluating fetch the real
+            // expansion would repeat. rubash#2762: the probe is
+            // simulation-aware.
+            self.scan_operator_value(name)
+                .and_then(|value| value)
+                .is_some_and(|value| {
+                    parameter_substring_has_negative_result(
+                        crate::executor::expand_braced_indices::parameter_char_length(&value),
+                        offset,
+                        length,
+                    )
+                })
+        }
+    }
+
     pub(in crate::executor) fn pre_scan_operator_value(
         &self,
         name: &str,
@@ -2369,6 +2468,14 @@ impl Executor {
             };
         }
         if !name.contains('[') {
+            if self.shell_state.env_vars.attr_of(name).nameref {
+                return match self.nameref_resolution(name) {
+                    NamerefResolution::Target(target) => self.pre_scan_operator_value(&target),
+                    NamerefResolution::Circular => Some(self.circular_fallback_value(name)),
+                    NamerefResolution::MaxDepth | NamerefResolution::Unresolved => Some(None),
+                    NamerefResolution::NotNameref => Some(self.parameter_error_value(name)),
+                };
+            }
             return Some(self.parameter_error_value(name));
         }
         if name.ends_with("[@]") || name.ends_with("[*]") {
@@ -3831,79 +3938,94 @@ impl Executor {
                         // base (either spelling) and an array with no elements
                         // take parameter_brace_substring's early NULL return and
                         // never error.
-                        let array_form_base = verdict_name
-                            .strip_suffix("[@]")
-                            .or_else(|| verdict_name.strip_suffix("[*]"));
-                        let is_invalid = if matches!(verdict_name.as_str(), "@" | "*") {
-                            !self.substring_offset_out_of_range(&verdict_name, offset)
-                        } else if let Some(base) = array_form_base {
-                            // GNU find_variable follows namerefs
-                            // (rubash#4447): `declare -n r=x` judges the
-                            // RESOLVED base's value/type, never the cell
-                            // text — the cell text made `${r[@]:1:-1}`
-                            // false-error against a scalar target.
-                            let resolved_base = match self.nameref_resolution(base) {
-                                NamerefResolution::Target(target) => Some(target),
-                                NamerefResolution::NotNameref => Some(base.to_string()),
-                                // An unresolvable chain reads NULL:
-                                // parameter_brace_substring's early NULL
-                                // return never reaches the verdict.
-                                NamerefResolution::Unresolved
-                                | NamerefResolution::Circular
-                                | NamerefResolution::MaxDepth => None,
-                            };
-                            match resolved_base {
-                                None => false,
-                                Some(resolved_base) => {
-                                    let resolved_name =
-                                        format!("{resolved_base}{}", &verdict_name[base.len()..]);
-                                    if self.parameter_is_array_variable(&resolved_base) {
-                                        // VT_ARRAYVAR: the offset must first
-                                        // resolve in range (storage-count
-                                        // bound, no evaluating fetch), then
-                                        // the error fires exactly when the
-                                        // array has elements (its operator
-                                        // value is Some).
-                                        !self.substring_offset_out_of_range(&resolved_name, offset)
-                                            && self
+                        let is_invalid = if self.indirect_parameter_body(name).is_some() {
+                            // rubash#4447 follow-up: a `!src` operand is
+                            // adjudicated through the indirect scan — the
+                            // source's nameref arm judges the TARGET NAME's
+                            // length (GNU `${!r:0:-2}` on r->s errors against
+                            // len("s")=1 because `${!r}` expands to the name
+                            // `s`, subst.c:7883-7955), while plain holders
+                            // recurse to the target's own value/type rules.
+                            self.substring_negative_length_is_invalid(name, offset, length)
+                        } else {
+                            let array_form_base = verdict_name
+                                .strip_suffix("[@]")
+                                .or_else(|| verdict_name.strip_suffix("[*]"));
+                            if matches!(verdict_name.as_str(), "@" | "*") {
+                                !self.substring_offset_out_of_range(&verdict_name, offset)
+                            } else if let Some(base) = array_form_base {
+                                // GNU find_variable follows namerefs
+                                // (rubash#4447): `declare -n r=x` judges the
+                                // RESOLVED base's value/type, never the cell
+                                // text — the cell text made `${r[@]:1:-1}`
+                                // false-error against a scalar target.
+                                let resolved_base = match self.nameref_resolution(base) {
+                                    NamerefResolution::Target(target) => Some(target),
+                                    NamerefResolution::NotNameref => Some(base.to_string()),
+                                    // An unresolvable chain reads NULL:
+                                    // parameter_brace_substring's early NULL
+                                    // return never reaches the verdict.
+                                    NamerefResolution::Unresolved
+                                    | NamerefResolution::Circular
+                                    | NamerefResolution::MaxDepth => None,
+                                };
+                                match resolved_base {
+                                    None => false,
+                                    Some(resolved_base) => {
+                                        let resolved_name = format!(
+                                            "{resolved_base}{}",
+                                            &verdict_name[base.len()..]
+                                        );
+                                        if self.parameter_is_array_variable(&resolved_base) {
+                                            // VT_ARRAYVAR: the offset must first
+                                            // resolve in range (storage-count
+                                            // bound, no evaluating fetch), then
+                                            // the error fires exactly when the
+                                            // array has elements (its operator
+                                            // value is Some).
+                                            !self.substring_offset_out_of_range(
+                                                &resolved_name,
+                                                offset,
+                                            ) && self
                                                 .parameter_operator_value(&resolved_name)
                                                 .is_some()
-                                    } else {
-                                        // Scalar (or unset) base under [@]/[*]:
-                                        // VT_VARIABLE rules over the base's own value.
-                                        self.scan_substring_operand_value(&resolved_base)
-                                            .and_then(|value| value)
-                                            .is_some_and(|value| {
-                                                parameter_substring_has_negative_result(
-                                                    value.chars().count(),
-                                                    offset,
-                                                    length,
-                                                )
-                                            })
+                                        } else {
+                                            // Scalar (or unset) base under [@]/[*]:
+                                            // VT_VARIABLE rules over the base's own value.
+                                            self.scan_substring_operand_value(&resolved_base)
+                                                .and_then(|value| value)
+                                                .is_some_and(|value| {
+                                                    parameter_substring_has_negative_result(
+                                                        value.chars().count(),
+                                                        offset,
+                                                        length,
+                                                    )
+                                                })
+                                        }
                                     }
                                 }
+                            } else {
+                                // rubash#2527: same single-fetch discipline as
+                                // nested_operator_word_error — a subscripted
+                                // element name is answered by the pure probe,
+                                // never by an evaluating fetch the real
+                                // expansion would repeat. rubash#2762: the
+                                // probe is simulation-aware. rubash#4447: a
+                                // nameref operand resolves through
+                                // find_variable, so the verdict sees the
+                                // target's value length, not the cell text.
+                                self.scan_substring_operand_value(&verdict_name)
+                                    .and_then(|value| value)
+                                    .is_some_and(|value| {
+                                        parameter_substring_has_negative_result(
+                                            crate::executor::expand_braced_indices::parameter_char_length(
+                                                &value,
+                                            ),
+                                            offset,
+                                            length,
+                                        )
+                                    })
                             }
-                        } else {
-                            // rubash#2527: same single-fetch discipline as
-                            // nested_operator_word_error — a subscripted
-                            // element name is answered by the pure probe,
-                            // never by an evaluating fetch the real
-                            // expansion would repeat. rubash#2762: the probe
-                            // is simulation-aware. rubash#4447: a nameref
-                            // operand resolves through find_variable, so the
-                            // verdict sees the target's value length, not
-                            // the cell text.
-                            self.scan_substring_operand_value(&verdict_name)
-                                .and_then(|value| value)
-                                .is_some_and(|value| {
-                                    parameter_substring_has_negative_result(
-                                        crate::executor::expand_braced_indices::parameter_char_length(
-                                            &value,
-                                        ),
-                                        offset,
-                                        length,
-                                    )
-                                })
                         };
                         if is_invalid {
                             // GNU subst.c:8487/8502 reports the RAW length
@@ -5540,6 +5662,21 @@ impl Executor {
                 // storage string is non-empty for any non-empty array,
                 // so reading it directly made `${m:?}`/`${a:?}` on such
                 // arrays silently pass (rubash#1597).
+                if self.shell_state.env_vars.attr_of(name).nameref {
+                    return match self.nameref_resolution(name) {
+                        NamerefResolution::Target(target) => self.parameter_error_value(&target),
+                        NamerefResolution::Circular => self.circular_fallback_value(name),
+                        NamerefResolution::MaxDepth | NamerefResolution::Unresolved => None,
+                        NamerefResolution::NotNameref => {
+                            match self.shell_state.env_vars.get(name) {
+                                Some(value) if self.parameter_is_array_variable(name) => {
+                                    self.scalar_parameter_value(name, value)
+                                }
+                                value => value.cloned(),
+                            }
+                        }
+                    };
+                }
                 match self.shell_state.env_vars.get(name) {
                     Some(value) if self.parameter_is_array_variable(name) => {
                         self.scalar_parameter_value(name, value)

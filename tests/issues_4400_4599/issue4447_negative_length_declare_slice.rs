@@ -145,3 +145,169 @@ fn issue4447_declare_word_operator_still_claims_single_value() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "declare -a y=([0]=\"x y\")\n");
 }
+
+// ---- Indirect (`${!p:offset:length}`) and nameref (`declare -n r=...`) ----
+// ---- negative-length substring slices (follow-up gaps for #4447).      ----
+
+#[test]
+fn issue4447_indirect_list_and_positional_negative_length_errors() {
+    for (label, script) in [
+        (
+            "ind_pos_at",
+            "set -- a b c\np='@'\necho \"<${!p:1:-1}>\"\necho after",
+        ),
+        (
+            "ind_pos_star",
+            "set -- a b c\np='*'\necho \"<${!p:1:-1}>\"\necho after",
+        ),
+        (
+            "ind_arr_at",
+            "a=(a b c)\np='a[@]'\necho \"<${!p:1:-1}>\"\necho after",
+        ),
+        (
+            "ind_arr_star",
+            "a=(a b c)\np='a[*]'\necho \"<${!p:1:-1}>\"\necho after",
+        ),
+        (
+            "ind_assoc_at",
+            "declare -A m=([k]=v)\np='m[@]'\necho \"<${!p:0:-1}>\"\necho after",
+        ),
+        (
+            "ind_pos1_arr",
+            "a=(x y z)\nset -- 'a[@]'\necho \"<${!1:1:-1}>\"\necho after",
+        ),
+    ] {
+        let (stdout, stderr, code) = rubash(script);
+        assert_eq!(code, Some(0), "{label}: code");
+        assert_eq!(stdout, "after\n", "{label}: stdout");
+        assert!(
+            stderr.contains("-1: substring expression < 0"),
+            "{label}: stderr={stderr:?}"
+        );
+    }
+
+    // Empty array and empty $@ via indirect take GNU's NULL early return (no error).
+    for (label, script) in [
+        ("ind_arr_empty", "a=()\np='a[@]'\necho \"<${!p:0:-1}>\""),
+        ("ind_pos_empty", "set --\np='@'\necho \"<${!p:1:-1}>\""),
+    ] {
+        let (stdout, stderr, code) = rubash(script);
+        assert_eq!(code, Some(0), "{label}: code");
+        assert_eq!(stdout, "<>\n", "{label}: stdout");
+        assert_eq!(stderr, "", "{label}: stderr");
+    }
+}
+
+#[test]
+fn issue4447_indirect_scalar_and_nameref_name_negative_length() {
+    for (label, script, expected_err) in [
+        (
+            "ind_str_err",
+            "s=abcde\np=s\necho \"<${!p:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "ind_str_at_err",
+            "s=abcde\np='s[@]'\necho \"<${!p:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "ind_arr_elem_err",
+            "a=(abcde)\np='a[0]'\necho \"<${!p:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "ind_empty_str",
+            "s=''\np=s\necho \"<${!p:0:-1}>\"\necho after",
+            "-1: substring expression < 0",
+        ),
+        (
+            "ind_nameref_name_err",
+            "s=abcde\ndeclare -n r=s\necho \"<${!r:0:-2}>\"\necho after",
+            "-2: substring expression < 0",
+        ),
+        (
+            "ind_pos1_str",
+            "s=abcde\nset -- s\necho \"<${!1:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "ind_arr_src_str",
+            "s=abcde\np=(s)\necho \"<${!p[0]:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "ind_raw_len_expr",
+            "s=abcde\np=s\nn=3\necho \"<${!p:3: -n}>\"\necho after",
+            " -n: substring expression < 0",
+        ),
+    ] {
+        let (stdout, stderr, code) = rubash(script);
+        assert_eq!(code, Some(0), "{label}: code");
+        assert_eq!(stdout, "after\n", "{label}: stdout");
+        assert!(
+            stderr.contains(expected_err),
+            "{label}: expected {expected_err:?} in stderr={stderr:?}"
+        );
+    }
+
+    // Valid negative-length indirect scalar slice under both `s` and `s[@]`.
+    let (stdout, stderr, code) =
+        rubash("s=abcde\np=s\nq='s[@]'\necho \"<${!p:1:-1}><${!q:1:-1}>\"");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<bcd><bcd>\n");
+    assert_eq!(stderr, "");
+}
+
+#[test]
+fn issue4447_nameref_scalar_negative_length_dereferences_target() {
+    // Previously `parameter_error_value` read the nameref's cell text ("s",
+    // len 1) instead of dereferencing to `s` ("abcde", len 5), causing a false
+    // error on valid `${r:1:-1}`, silent clamping on invalid `${r:3:-3}`, and
+    // a false error on unset short targets (`unset x; declare -n r=x; ${r:0:-2}`).
+    let (stdout, stderr, code) = rubash("s=abcde\ndeclare -n r=s\necho \"<${r:1:-1}>\"");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<bcd>\n");
+    assert_eq!(stderr, "");
+
+    let (stdout, stderr, code) = rubash("unset x\ndeclare -n r=x\necho \"<${r:0:-2}>\"");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<>\n");
+    assert_eq!(stderr, "");
+
+    for (label, script, expected_err) in [
+        (
+            "nr_str_err",
+            "s=abcde\ndeclare -n r=s\necho \"<${r:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "nr_str_at_err",
+            "s=abcde\ndeclare -n r=s\necho \"<${r[@]:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "nr_chain_err",
+            "s=abcde\ndeclare -n r1=s\ndeclare -n r2=r1\necho \"<${r2:3:-3}>\"\necho after",
+            "-3: substring expression < 0",
+        ),
+        (
+            "nr_empty_str",
+            "s=''\ndeclare -n r=s\necho \"<${r:0:-1}>\"\necho after",
+            "-1: substring expression < 0",
+        ),
+        (
+            "nr_raw_len_expr",
+            "s=abcde\ndeclare -n r=s\nn=3\necho \"<${r:3: -n}>\"\necho after",
+            " -n: substring expression < 0",
+        ),
+    ] {
+        let (stdout, stderr, code) = rubash(script);
+        assert_eq!(code, Some(0), "{label}: code");
+        assert_eq!(stdout, "after\n", "{label}: stdout");
+        assert!(
+            stderr.contains(expected_err),
+            "{label}: expected {expected_err:?} in stderr={stderr:?}"
+        );
+    }
+}
