@@ -71,7 +71,7 @@ pub(in crate::executor) enum ProcsubSpawnFd {
 /// the same prefix plan to its in-process (persistent) consumers.
 #[derive(Debug, Clone, Default)]
 pub(in crate::executor) struct ProcsubSpawnPlan {
-    fds: Vec<(u32, ProcsubSpawnFd)>,
+    pub(super) fds: Vec<(u32, ProcsubSpawnFd)>,
 }
 
 impl ProcsubSpawnPlan {
@@ -89,7 +89,6 @@ impl ProcsubSpawnPlan {
         &self.fds
     }
 }
-
 
 /// rubash#3491: snapshot of one fd's table entry plus its per-fd
 /// ledger keys, for a temporary spawn-plan bind (see
