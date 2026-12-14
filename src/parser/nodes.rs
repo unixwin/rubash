@@ -1571,9 +1571,9 @@ fn apply_command_line_spans_inner(
     iter: &mut std::slice::Iter<'_, CommandLineSpan>,
 ) {
     for node in commands.iter_mut() {
-        let span = iter
-            .next()
-            .expect("span count pre-checked by apply_command_line_spans");
+        let Some(span) = iter.next() else {
+            return;
+        };
         node.line = span.line;
         node.end_line = span.end_line;
         node.logical_line = span.logical_line;

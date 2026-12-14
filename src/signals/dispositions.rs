@@ -341,21 +341,22 @@ pub(in crate::signals) mod kernel_signals {
 
     /// (word, shift) of `sig`'s 2-bit field in DISPOSITION_STATE (two
     /// bits per signal, in managed_signals() order).
-    fn state_slot(sig: i32) -> (usize, u32) {
-        let bits = 2 * managed_signals()
-            .iter()
-            .position(|&m| m == sig)
-            .expect("managed signal");
-        (bits / 64, (bits % 64) as u32)
+    fn state_slot(sig: i32) -> Option<(usize, u32)> {
+        let bits = 2 * managed_signals().iter().position(|&m| m == sig)?;
+        Some((bits / 64, (bits % 64) as u32))
     }
 
     fn current_state(sig: i32) -> u8 {
-        let (word, shift) = state_slot(sig);
+        let Some((word, shift)) = state_slot(sig) else {
+            return 0;
+        };
         ((DISPOSITION_STATE[word].load(Ordering::Relaxed) >> shift) & 0b11) as u8
     }
 
     fn store_state(sig: i32, state: u8) {
-        let (word, shift) = state_slot(sig);
+        let Some((word, shift)) = state_slot(sig) else {
+            return;
+        };
         let mask = 0b11u64 << shift;
         let previous = DISPOSITION_STATE[word].fetch_and(!mask, Ordering::SeqCst);
         DISPOSITION_STATE[word].fetch_or((state as u64) << shift, Ordering::SeqCst);
@@ -404,10 +405,10 @@ pub(in crate::signals) mod kernel_signals {
     }
 
     fn bit(sig: i32) -> u64 {
-        1 << managed_signals()
+        managed_signals()
             .iter()
             .position(|&m| m == sig)
-            .expect("managed signal")
+            .map_or(0, |pos| 1 << pos)
     }
 
     fn current_disposition_is_ignored(sig: i32) -> bool {
@@ -662,7 +663,10 @@ pub(in crate::signals) mod kernel_signals {
                         };
                         signals_guard = Some(guard);
                     }
-                    let signals = signals_guard.as_ref().expect("installed above");
+                    let Some(signals) = signals_guard.as_ref() else {
+                        all_applied = false;
+                        continue;
+                    };
                     if ensure_handler(signals, sig).is_err() {
                         all_applied = false;
                         continue;
