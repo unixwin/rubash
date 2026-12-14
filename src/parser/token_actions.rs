@@ -1002,9 +1002,12 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 if fd.is_none() {
                     // GNU stores `here_doc_eof` dequoted (make_cmd.c
                     // string_quote_removal); no carrier bytes may leak
-                    // into the `wanted `%s'` warning text.
-                    state.current_cmd.heredoc_delimiter =
-                        Some(super::redirections::heredoc_delimiter_text(&delimiter));
+                    // into the `wanted `%s'` warning text. Quote removal
+                    // runs on the RAW word (the value's carrier transport
+                    // collapses `\X` and `\\X`, rubash#2919).
+                    state.current_cmd.heredoc_delimiter = Some(
+                        crate::lexer::dequote_heredoc_delimiter(&delimiter_token.raw),
+                    );
                 }
                 correct_first_word_end_for_redirect_target(&mut state.current_cmd, delimiter_token);
                 *i += 1;

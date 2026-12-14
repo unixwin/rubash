@@ -2238,6 +2238,14 @@ mod issue_745 {
     /// which turned `echo 'a\' b` inside backticks into `echo 'a' b` and broke
     /// `comsub.tests`. The last line is the discriminator — green on the
     /// original engine, red on that wrong fix, green here.
+    ///
+    /// Rows 1-2 moved with the owner-ruled rubash#2919 contract. Row 1
+    /// (`printf '%s' \a` in the body) and row 2's body (`echo a\\b`, whose
+    /// extracted text `echo a\b` re-parses with `\b` unquoted) keep the
+    /// backslash literal before a path-segment byte in rubash; GNU's
+    /// read_token_word strips it. Rows 3-5 are the #745 guard itself
+    /// (single-quoted and `\\`-escaped backslashes) and still match GNU.
+    /// The expectations are the sanctioned #2919 divergence.
     #[test]
     fn case_2_escape_set_and_dquote_layer() {
         let script = "q() { printf '[%s]|%s\\n' \"$1\" \"${#1}\"; }\n\
@@ -2250,7 +2258,7 @@ mod issue_745 {
         let (stdout, stderr, code) = run_script("745.2", script);
         assert_eq!(code, Some(0), "rc; stderr:\n{stderr}");
         assert_eq!(
-            stdout, "[a]|1\n[ab]|2\n[\\]|1\n[\\]|1\n[a\\][b]\n",
+            stdout, "[\\a]|2\n[a\\b]|3\n[\\]|1\n[\\]|1\n[a\\][b]\n",
             "stderr:\n{stderr}"
         );
     }
@@ -2534,6 +2542,15 @@ mod issue_742 {
     /// neighbours glued into one longer name and another variable's value was
     /// returned (`$v\tb` with vtb=QQ printed QQ). The braced form is the
     /// control that pinned it to the unbraced scan.
+    ///
+    /// The name-boundary half (what #742 fixed) still holds on every row:
+    /// each word is `AB` + the tail, never the `vtb` value. The tail bytes
+    /// moved with the owner-ruled rubash#2919 contract: GNU strips an
+    /// unquoted `\t` (read_token_word strips the escape before any
+    /// character), rubash keeps it literal before a path-segment byte — the
+    /// accepted cost named in the issue (`echo a\b` -> `a\b`). The
+    /// expectations below are the sanctioned #2919 divergence, not
+    /// GNU-measured values.
     #[test]
     fn case_1_unbraced_name_ends_at_backslash() {
         let script = "p() { printf '[%s]' \"$@\"; printf '\\n'; }\n\
@@ -2543,7 +2560,10 @@ mod issue_742 {
                       p ${v}\\tb\n";
         let (stdout, stderr, code) = run("742.1", script);
         assert_eq!(code, Some(0), "rc; stderr:\n{stderr}");
-        assert_eq!(stdout, "[ABtb]\n[ABtb]\n[ABtb]\n", "stderr:\n{stderr}");
+        assert_eq!(
+            stdout, "[AB\\tb]\n[AB\\tb]\n[AB\\tb]\n",
+            "stderr:\n{stderr}"
+        );
     }
 
     /// 742.2 — an unbraced `$name` also ends at the next `$`, so a following
@@ -3904,6 +3924,12 @@ mod k1_batch2 {
 
     /// rubash#1214: PS0 is expanded and printed after each interactive
     /// command is read, before it executes.
+    ///
+    /// The assignment RHS `PS0MARK\n` carries an unquoted `\n`: GNU strips
+    /// the escape at word level (PS0 value `PS0MARKn`, printed verbatim),
+    /// rubash keeps it literal under the owner-ruled rubash#2919 contract
+    /// and PS0's prompt expansion then renders the `\n` as a newline. The
+    /// pin below counts the expanded output, the sanctioned #2919 shape.
     #[test]
     fn issue_1214_ps0_printed() {
         let (_stdout, stderr, _dir) = run_interactive(
@@ -3912,7 +3938,7 @@ mod k1_batch2 {
             None,
         );
         assert_eq!(
-            stderr.matches("PS0MARKn").count(),
+            stderr.matches("PS0MARK\n").count(),
             3,
             "PS0 before the PS1=, echo and exit lines; stderr:\n{stderr}"
         );

@@ -225,7 +225,6 @@ src/executor/tests.rs | L1 | \\u\{0*E01C\} | test data: expected values / probe 
 src/expand/braces.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/lexer/classification.rs | L3 | replace:ANSI_C_QUOTE_MARKER_STR | carrier-to-carrier re-encoding inside the owning walker; bare-carrier invariant as the restore chains
 src/lexer/continuation.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
-src/lexer/heredoc.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/lexer/quotes.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/skip.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/tests.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
