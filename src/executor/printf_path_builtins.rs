@@ -184,9 +184,7 @@ impl Executor {
         } else {
             self.exit_code
         };
-        let action = {
-            let row =
-                super::builtin_table::builtin_table_row("exit").expect("exit row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("exit") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::exit::execute_with_io(
                 row,
@@ -197,6 +195,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::exit::ExitAction::Exit(last_status)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         // GNU exit.def:147 (exit_or_logout -> bash_logout): once the

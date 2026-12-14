@@ -103,8 +103,12 @@ pub(super) const INVISIBLE_VARS: &str = "__RUBASH_INVISIBLE_VARS";
 pub fn set(args: &[String], env_vars: &mut crate::shell::var_table::VarTable) -> io::Result<i32> {
     let mut stdout = crate::executor::GlobalStdout;
     let mut stderr = io::stderr().lock();
-    let row =
-        crate::executor::builtin_table::builtin_table_row("set").expect("set row in BUILTIN_TABLE");
+    let Some(row) = crate::executor::builtin_table::builtin_table_row("set") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "set row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, &mut stderr);
     let status = set_with_io(
         row,

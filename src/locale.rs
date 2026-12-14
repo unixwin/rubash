@@ -1430,8 +1430,6 @@ pub fn decode_to_visible_text(text: &str) -> String {
     const HOISTED_SINGLE_QUOTE: char = crate::executor::markers::ASSIGN_HOISTED_SQUOTE;
     const HOISTED_BACKSLASH: char = crate::executor::markers::ASSIGN_HOISTED_BACKSLASH;
 
-    let byte_char = |code: u32| char::from_u32(code).expect("byte-char code point is valid");
-
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
@@ -1472,7 +1470,9 @@ pub fn decode_to_visible_text(text: &str) -> String {
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
                 {
                     chars.next();
-                    out.push(byte_char(next as u32 - RAW_BYTE_MARKER_FIRST));
+                    if let Some(decoded) = char::from_u32(next as u32 - RAW_BYTE_MARKER_FIRST) {
+                        out.push(decoded);
+                    }
                 }
                 // E000 + <non-payload char> is user data, not a marker:
                 // a literal U+E000 that reached the boundary unescaped
@@ -1523,7 +1523,9 @@ pub fn decode_to_visible_text(text: &str) -> String {
             crate::executor::markers::DATA_BACKTICK | DATA_BACKTICK => out.push('`'),
             crate::executor::markers::DATA_DOLLAR => out.push('$'),
             c if (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&(c as u32)) => {
-                out.push(byte_char(c as u32 - BYTE_CHAR_BASE));
+                if let Some(decoded) = char::from_u32(c as u32 - BYTE_CHAR_BASE) {
+                    out.push(decoded);
+                }
             }
             _ => out.push(ch),
         }

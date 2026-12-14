@@ -69,7 +69,9 @@ impl crate::executor::Executor {
             // (rubash#430). Existing elements in index order (GNU
             // array_to_argv walks the element list — sparse holes never
             // stop the walk), empties skipped (eval.c:296-298).
-            let storage = array_storage.unwrap();
+            let Some(storage) = array_storage else {
+                return None;
+            };
             let mut last = 0;
             for (_, element) in crate::executor::arrays::indexed_array_entries(&storage) {
                 let element = crate::executor::arrays::normalize_array_expanded_value(element);

@@ -121,7 +121,7 @@ fn dead_coproc_vars_disposed_after_loop_iterations() {
     let (stdout, stderr, _) = rubash_script(
         "coproc C { exit 7; }\n\
          t=$SECONDS\n\
-         while (( SECONDS == t )); do :; done\n\
+         while (( SECONDS < t + 2 )); do :; done\n\
          echo \"S=${C_PID:+BOUND}\"\n",
     );
     assert_eq!(stdout, "S=\n", "stderr: {stderr}");

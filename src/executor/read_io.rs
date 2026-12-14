@@ -2936,8 +2936,7 @@ fn drain_decoded_chars(pending: &mut Vec<u8>) -> Vec<char> {
             Err(err) => {
                 let valid = err.valid_up_to();
                 if valid > 0 {
-                    let text = std::str::from_utf8(&pending[consumed..consumed + valid])
-                        .expect("valid_up_to prefix is valid UTF-8");
+                    let text = String::from_utf8_lossy(&pending[consumed..consumed + valid]);
                     out.extend(text.chars());
                     consumed += valid;
                     continue;

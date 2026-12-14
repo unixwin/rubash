@@ -97,6 +97,7 @@ fn lone_invalid_byte_stays_one_octal_escape() {
 }
 
 #[test]
+#[allow(non_snake_case)]
 fn atQ_control_unchanged() {
     // ${x@Q} is a different quoter (already byte-correct on both shells).
     let script = "x=$'\\302\\202'; printf '%s\\n' \"${x@Q}\"\n";

@@ -1006,16 +1006,17 @@ fn encode_stdin_body_enq(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch == PREEXPANDED_STDIN_BODY {
-            output.push(
-                char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-                    .expect("sentinel is valid"),
-            );
-            output.push(
+            if let (Some(escape), Some(marker)) = (
+                char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE),
                 char::from_u32(
                     crate::executor::substitution_metadata::RAW_BYTE_MARKER_FIRST + 0x05,
-                )
-                .expect("marker char is valid"),
-            );
+                ),
+            ) {
+                output.push(escape);
+                output.push(marker);
+            } else {
+                output.push(ch);
+            }
         } else {
             output.push(ch);
         }

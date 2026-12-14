@@ -20,8 +20,12 @@ pub enum ExitAction {
 pub fn execute(args: &[String], last_status: i32) -> io::Result<ExitAction> {
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    let row = crate::executor::builtin_table::builtin_table_row("exit")
-        .expect("exit row in BUILTIN_TABLE");
+    let Some(row) = crate::executor::builtin_table::builtin_table_row("exit") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "exit row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, &mut stderr);
     let action = execute_with_io(row, args, last_status, &mut diag, &mut stdout)?;
     diag.flush_with(|| {

@@ -273,7 +273,10 @@ impl BigUint {
         while !work.is_zero() {
             chunks.push(work.divmod_small(1_000_000_000));
         }
-        let mut out = chunks.pop().unwrap().to_string();
+        let Some(first) = chunks.pop() else {
+            return "0".to_string();
+        };
+        let mut out = first.to_string();
         while let Some(chunk) = chunks.pop() {
             out.push_str(&format!("{chunk:09}"));
         }

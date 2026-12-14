@@ -3,6 +3,8 @@
 //! issue in this range as a module here, not as a new top-level
 //! `tests/issueNNNN_*.rs` stem.
 
+#[path = "issues_4400_4599/issue4418_printf_v_declared_unset.rs"]
+mod issue4418_printf_v_declared_unset;
 #[path = "issues_4400_4599/issue4419_quoted_at_slice.rs"]
 mod issue4419_quoted_at_slice;
 #[path = "issues_4400_4599/issue4421_pattern_escaped_backtick.rs"]
@@ -36,6 +38,8 @@ mod issue4513_patsub_quoted_brace_span;
 mod issue4518_ambient_text_and_coproc_fds;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
 mod issue4520_for_quoted_at_ctlesc_leak;
+#[path = "issues_4400_4599/issue4524_inline_tr_newline_set2.rs"]
+mod issue4524_inline_tr_newline_set2;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]

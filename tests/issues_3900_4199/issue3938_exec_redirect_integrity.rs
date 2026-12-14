@@ -46,17 +46,22 @@
 //! descriptor links and assert absence of EXTRA links naming the
 //! placed file.
 
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 struct ScratchDir(PathBuf);
 
+#[cfg(unix)]
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 fn scratch(case: &str) -> ScratchDir {
     let dir = std::env::temp_dir().join(format!("rubash-3938-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -64,6 +69,7 @@ fn scratch(case: &str) -> ScratchDir {
     ScratchDir(dir)
 }
 
+#[cfg(unix)]
 struct Run {
     stdout: String,
     stderr: String,
@@ -73,6 +79,7 @@ struct Run {
 /// Spawn rubash on `script` inside `dir` (the issue3640 shape: a fresh
 /// top-level `-c` shell per check, real inherited descriptors absent —
 /// the placement faces here do not need the hand-off harness).
+#[cfg(unix)]
 fn rubash_c(dir: &Path, script: &str) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .args(["-c", script])
@@ -92,6 +99,7 @@ fn rubash_c(dir: &Path, script: &str) -> Run {
     }
 }
 
+#[cfg(unix)]
 fn stdout_trimmed(run: &Run) -> &str {
     run.stdout.trim()
 }

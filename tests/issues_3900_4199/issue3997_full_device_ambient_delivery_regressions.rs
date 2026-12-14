@@ -22,10 +22,14 @@
 //! and stdout / status are exact (the same environment caveat as
 //! the #3312 cells in issue3311_exec_child_fd_delivery).
 
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 const RUBASH: &str = env!("CARGO_BIN_EXE_rubash");
 
 /// The failure must be the child's own write report on the
@@ -34,6 +38,7 @@ const RUBASH: &str = env!("CARGO_BIN_EXE_rubash");
 /// bash-as-sh says "No space left on device", dash renders the
 /// same ENOSPC write failure as "I/O error" — both prove the
 /// child held the descriptor and its write hit the device.
+#[cfg(unix)]
 fn assert_child_enospc(stderr: &str) {
     assert!(
         stderr.contains("No space left on device") || stderr.contains("I/O error"),
@@ -45,6 +50,7 @@ fn assert_child_enospc(stderr: &str) {
     );
 }
 
+#[cfg(unix)]
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rubash-issue3997-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -54,6 +60,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Run `body` as a script FILE under rubash with cwd = dir.
 /// Returns (stdout, stderr, status).
+#[cfg(unix)]
 fn rubash_script(dir: &Path, body: &str) -> (String, String, Option<i32>) {
     let script = dir.join("case.sh");
     fs::write(&script, body).expect("write script fixture");

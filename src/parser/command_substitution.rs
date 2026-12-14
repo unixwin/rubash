@@ -1027,7 +1027,13 @@ fn update_command_substitution_reserved_word_depth(
             true
         }
         _ => {
-            if !completing_after_case {
+            // rubash#4464: mirror the non-boundary arm and skip.rs — words
+            // inside a process/command substitution embedded in the case
+            // subject (e.g. `case a-b<(printf z) in *)`) arrive with
+            // word_boundary == true after `(`; resetting stage 2 here loses
+            // the preamble so `in` never arms the pattern region and a bare
+            // `*)` closes the outer `$(...)` prematurely.
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             return false;
@@ -1319,6 +1325,9 @@ mod case_reclassification_tests {
             "$(case ${a}${b} in d) echo hi;; esac)",
             "$(case ${a+b}${c+d} in d) echo hi;; esac)",
             "$(case x${a+b} in d) echo hi;; esac)",
+            "$(case a-b<(printf z) in *) echo ok ;; *) echo no ;; esac)",
+            "$(case a-b>(cat >/dev/null) in *) echo ok ;; *) echo no ;; esac)",
+            "$(case a<(echo $(printf y)) in *) echo ok ;; *) echo no ;; esac)",
         ] {
             let inner = &w[2..w.len() - 1];
             assert_eq!(extract(w).as_deref(), Some(inner), "input: {w}");

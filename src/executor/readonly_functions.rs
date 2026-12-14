@@ -282,8 +282,12 @@ impl Executor {
     {
         // Same Diag-over-the-face's-stderr shape as the export face
         // (Stage-2 ④ Phase 4).
-        let row =
-            crate::executor::builtin_table::builtin_table_row("readonly").expect("readonly row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("readonly") else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "readonly row missing from BUILTIN_TABLE",
+            ));
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         let mut print = false;
         let operands: Vec<&str> = {
