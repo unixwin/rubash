@@ -1064,6 +1064,29 @@ pub(in crate::signals) mod kernel_signals {
         reconcile(&[(libc::SIGINT as i32, target)]);
     }
 
+    /// rubash#4630: release the foreground SIGINT hold AND unconditionally
+    /// drain any SIGINT that arrived in the kernel signal_hook mailbox between
+    /// the waiter's last poll and `reconcile` restoring SIG_DFL. Any non-SIGINT
+    /// signals drained alongside are re-queued onto SELF_SIGNALS so no other
+    /// signal is lost.
+    pub(in crate::signals) fn release_fg_sigint_and_take_pending() -> bool {
+        release_fg_sigint();
+        let drained = drain();
+        let mut saw_sigint = false;
+        let mut rest = Vec::new();
+        for sig in drained {
+            if sig == libc::SIGINT as i32 {
+                saw_sigint = true;
+            } else {
+                rest.push(sig);
+            }
+        }
+        if !rest.is_empty() {
+            crate::signals::requeue_pending_signals(rest);
+        }
+        saw_sigint
+    }
+
     static ENTRY_CAPTURED: std::sync::Once = std::sync::Once::new();
 
     /// rubash#2084: whether the entry *policy* (SIGPIPE reset, SIGQUIT
@@ -2041,6 +2064,13 @@ pub fn child_pre_exec_unblock_sigpipe() -> std::io::Result<()> {
 #[cfg(unix)]
 pub fn release_fg_sigint() {
     kernel_signals::release_fg_sigint()
+}
+
+/// rubash#4630: release the foreground SIGINT hold and report whether a SIGINT
+/// landed in the kernel mailbox before `release_fg_sigint` restored SIG_DFL.
+#[cfg(unix)]
+pub fn release_fg_sigint_and_take_pending() -> bool {
+    kernel_signals::release_fg_sigint_and_take_pending()
 }
 
 #[cfg(all(test, unix))]

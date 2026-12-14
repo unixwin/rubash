@@ -82,8 +82,45 @@ fn own_login_shell() -> bool {
 static STARTUP_FILES_DONE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(unix)]
+fn mask_parked_initial_thread_signals() -> Option<libc::sigset_t> {
+    // rubash#4630: the initial OS thread only parks in `handle.join()` while
+    // the shell runs on `rubash-main`. If the parked thread leaves signals
+    // unblocked, Linux delivers process-directed signals (SIGINT/SIGTERM/...)
+    // to the parked thread first, racing with `rubash-main` across CPUs when a
+    // group SIGINT kills both the foreground child and the shell. Blocking
+    // async signals on the parked thread and restoring the original mask on
+    // `rubash-main` guarantees synchronous, single-threaded delivery semantics
+    // matching GNU bash.
+    unsafe {
+        let mut block: libc::sigset_t = std::mem::zeroed();
+        let mut old: libc::sigset_t = std::mem::zeroed();
+        if libc::sigfillset(&mut block) != 0 {
+            return None;
+        }
+        for sig in [
+            libc::SIGSEGV,
+            libc::SIGBUS,
+            libc::SIGFPE,
+            libc::SIGILL,
+            libc::SIGABRT,
+            libc::SIGTRAP,
+            libc::SIGSYS,
+        ] {
+            libc::sigdelset(&mut block, sig);
+        }
+        if libc::pthread_sigmask(libc::SIG_SETMASK, &block, &mut old) != 0 {
+            return None;
+        }
+        Some(old)
+    }
+}
+
 fn main() {
     drop_undecodable_environment_entries();
+
+    #[cfg(unix)]
+    let saved_sigmask = mask_parked_initial_thread_signals();
 
     let code = match std::thread::Builder::new()
         .name("rubash-main".to_string())
@@ -93,8 +130,15 @@ fn main() {
         // committed) covers func4.sub's FUNCNEST=0 recursion to f=201
         // with headroom for deeper user recursion.
         .stack_size(512 * 1024 * 1024)
-        .spawn(run_main)
-    {
+        .spawn(move || {
+            #[cfg(unix)]
+            if let Some(old) = saved_sigmask {
+                unsafe {
+                    libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
+                }
+            }
+            run_main()
+        }) {
         Ok(handle) => handle.join().unwrap_or(1),
         Err(err) => {
             eprintln!("rubash: failed to spawn main thread: {err}");

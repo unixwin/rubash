@@ -2352,7 +2352,6 @@ impl Executor {
         // written). GNU has no wrapper interposed: the delivery
         // reaches the script process and its trap runs. The guard
         // is inert outside wrapper-role processes (and off unix).
-        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
         #[cfg(not(unix))]
         {
             // jobs.c:3064 wait_for blocks in waitchld — reaping any
@@ -2429,6 +2428,15 @@ impl Executor {
             // dying mid-wait, and the wait's tail adjudicates it by
             // the child's outcome.
             let script_guard = ForegroundWaitSigintGuard::hold_for_script_wait(self);
+            // rubash#4630: publish the wrapper relay target AFTER
+            // `hold_for_script_wait` arms SIGINT on the mailbox handler.
+            // That keeps non-SIGINT signals (SIGTERM/SIGHUP/SIGUSR*) relayed
+            // to `child.id()` while letting `hold_for_script_wait` own SIGINT
+            // via WCE: a group `kill -SIGINT -- -$pid` delivers SIGINT once
+            // to `child` directly without the wrapper dying (PDEATHSIG) AND
+            // without the wrapper relaying a duplicate second SIGINT to `child`
+            // (which made `issue2983` run its INT trap twice).
+            let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
             self.note_foreground_wait();
             // rubash#1990: with the guard armed (interactive, untrapped),
             // wait in slices so a recorded terminal SIGINT can be
@@ -2441,6 +2449,14 @@ impl Executor {
             } else if script_guard.records_for_script() {
                 let mut sigint_received = false;
                 let status = wait_fg_child_recording(self, child, &mut sigint_received)?;
+                // rubash#4630: release the foreground SIGINT hold before
+                // adjudicating `sigint_received`, and drain any SIGINT that
+                // landed in the kernel mailbox between `waitpid` returning and
+                // `release_fg_sigint` restoring SIG_DFL.
+                let released_sigint = script_guard.release_and_take_sigint();
+                if released_sigint {
+                    sigint_received = true;
+                }
                 // jobs.c:4157-4163 + 4410ff wait_for cleanup: the
                 // recorded shell-side SIGINT acts only when the job
                 // itself died by SIGINT (child_caught_sigint == 0).
@@ -6738,6 +6754,15 @@ impl ForegroundWaitSigintGuard {
 
     pub(in crate::executor) fn sigint_epoch_at_arm(&self) -> u64 {
         self.sigint_epoch_at_arm
+    }
+
+    pub(in crate::executor) fn release_and_take_sigint(mut self) -> bool {
+        if self.held {
+            self.held = false;
+            crate::signals::release_fg_sigint_and_take_pending()
+        } else {
+            false
+        }
     }
 }
 
