@@ -108,7 +108,7 @@ src/executor/execution_misc.rs::(as_bytes\(\)\[0\] as char|out\.push\(byte as ch
 # guard — the byte is an ASCII drive letter by construction, never a
 # UTF-8 continuation byte (same shape as the cd.rs/pwd.rs drive entries).
 src/executor/external_file_builtins.rs::\*letter as char
-src/executor/init.rs::bytes\[0\] as char
+src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
