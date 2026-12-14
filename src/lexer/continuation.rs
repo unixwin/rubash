@@ -894,66 +894,67 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                 // `esac`, `]]`, a bare `)`, `(`/`{`) leave command
                 // position ready for `}' exactly like `;' does — the
                 // word tracker recovers the last token's class.
-                let d = stack.last_mut().unwrap();
-                if let Some(w) = funsub_words.last_mut() {
-                    match ch {
-                        ';' | '&' | '|' | '\n' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = true;
+                if let Some(d) = stack.last_mut() {
+                    if let Some(w) = funsub_words.last_mut() {
+                        match ch {
+                            ';' | '&' | '|' | '\n' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = true;
+                            }
+                            c if c.is_whitespace() => w.finish_into(&mut d.term_ready),
+                            // `(`/`)` are in reserved_word_acceptable
+                            // (parse.y:5907-5920); `{` is handled by its own
+                            // arm below (whole-token + open-context gate).
+                            '(' | ')' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = true;
+                            }
+                            // A lone `{` opens a brace group at command
+                            // position, at the FUNCTION/COPROC-name fallback
+                            // position, or under PST_ALLOWOPNBRC after
+                            // `function` (parse.y:3444-3451 `{'.tokstr ==
+                            // "{"' whole-token gate + parse.y:5940-5943);
+                            // `{x`-glued or mid-word `{` stays word text.
+                            '{' if !w.word_active()
+                                && (d.term_ready || w.brace_open_ctx())
+                                && crate::lexer::classification::brace_token_boundary_next(
+                                    chars.get(i + 1).copied(),
+                                ) =>
+                            {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_brace_open();
+                                d.term_ready = true;
+                            }
+                            // A `}' that reached here did not close
+                            // (term_ready was false and no name fallback):
+                            // it is word text.
+                            '}' => w.push('}', d.term_ready),
+                            // Redirect operators are not in
+                            // reserved_word_acceptable: the word after them
+                            // is the redirect target.
+                            '<' | '>' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = false;
+                            }
+                            // Quote/expansion openers are word material.
+                            '\'' | '"' | '`' | '$' | '\\' => {
+                                w.poison(d.term_ready);
+                                d.term_ready = false;
+                            }
+                            _ => {
+                                w.push(ch, d.term_ready);
+                                d.term_ready = false;
+                            }
                         }
-                        c if c.is_whitespace() => w.finish_into(&mut d.term_ready),
-                        // `(`/`)` are in reserved_word_acceptable
-                        // (parse.y:5907-5920); `{` is handled by its own
-                        // arm below (whole-token + open-context gate).
-                        '(' | ')' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = true;
+                    } else {
+                        match ch {
+                            ';' | '&' | '|' | '\n' => d.term_ready = true,
+                            c if !c.is_whitespace() => d.term_ready = false,
+                            _ => {}
                         }
-                        // A lone `{` opens a brace group at command
-                        // position, at the FUNCTION/COPROC-name fallback
-                        // position, or under PST_ALLOWOPNBRC after
-                        // `function` (parse.y:3444-3451 `{'.tokstr ==
-                        // "{"' whole-token gate + parse.y:5940-5943);
-                        // `{x`-glued or mid-word `{` stays word text.
-                        '{' if !w.word_active()
-                            && (d.term_ready || w.brace_open_ctx())
-                            && crate::lexer::classification::brace_token_boundary_next(
-                                chars.get(i + 1).copied(),
-                            ) =>
-                        {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_brace_open();
-                            d.term_ready = true;
-                        }
-                        // A `}' that reached here did not close
-                        // (term_ready was false and no name fallback):
-                        // it is word text.
-                        '}' => w.push('}', d.term_ready),
-                        // Redirect operators are not in
-                        // reserved_word_acceptable: the word after them
-                        // is the redirect target.
-                        '<' | '>' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = false;
-                        }
-                        // Quote/expansion openers are word material.
-                        '\'' | '"' | '`' | '$' | '\\' => {
-                            w.poison(d.term_ready);
-                            d.term_ready = false;
-                        }
-                        _ => {
-                            w.push(ch, d.term_ready);
-                            d.term_ready = false;
-                        }
-                    }
-                } else {
-                    match ch {
-                        ';' | '&' | '|' | '\n' => d.term_ready = true,
-                        c if !c.is_whitespace() => d.term_ready = false,
-                        _ => {}
                     }
                 }
             }
@@ -5916,66 +5917,67 @@ pub(crate) fn close_char_residuals_advance(
                 // position ready for `}' exactly like `;' does — the
                 // word tracker recovers the last token's class (mirror
                 // of the one-shot scan's arm; rubash#4017).
-                let d = state.stack.last_mut().unwrap();
-                if let Some(w) = state.funsub_words.last_mut() {
-                    match ch {
-                        ';' | '&' | '|' | '\n' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = true;
+                if let Some(d) = state.stack.last_mut() {
+                    if let Some(w) = state.funsub_words.last_mut() {
+                        match ch {
+                            ';' | '&' | '|' | '\n' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = true;
+                            }
+                            c if c.is_whitespace() => w.finish_into(&mut d.term_ready),
+                            // `(`/`)` are in reserved_word_acceptable
+                            // (parse.y:5907-5920); `{` is handled by its own
+                            // arm below (whole-token + open-context gate).
+                            '(' | ')' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = true;
+                            }
+                            // A lone `{` opens a brace group at command
+                            // position, at the FUNCTION/COPROC-name fallback
+                            // position, or under PST_ALLOWOPNBRC after
+                            // `function` (parse.y:3444-3451 `{'.tokstr ==
+                            // "{"' whole-token gate + parse.y:5940-5943);
+                            // `{x`-glued or mid-word `{` stays word text.
+                            '{' if !w.word_active()
+                                && (d.term_ready || w.brace_open_ctx())
+                                && crate::lexer::classification::brace_token_boundary_next(
+                                    chars.get(i + 1).copied(),
+                                ) =>
+                            {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_brace_open();
+                                d.term_ready = true;
+                            }
+                            // A `}' that reached here did not close
+                            // (term_ready was false and no name fallback):
+                            // it is word text.
+                            '}' => w.push('}', d.term_ready),
+                            // Redirect operators are not in
+                            // reserved_word_acceptable: the word after them
+                            // is the redirect target.
+                            '<' | '>' => {
+                                w.finish_into(&mut d.term_ready);
+                                w.note_hard_token();
+                                d.term_ready = false;
+                            }
+                            // Quote/expansion openers are word material.
+                            '\'' | '"' | '`' | '$' | '\\' => {
+                                w.poison(d.term_ready);
+                                d.term_ready = false;
+                            }
+                            _ => {
+                                w.push(ch, d.term_ready);
+                                d.term_ready = false;
+                            }
                         }
-                        c if c.is_whitespace() => w.finish_into(&mut d.term_ready),
-                        // `(`/`)` are in reserved_word_acceptable
-                        // (parse.y:5907-5920); `{` is handled by its own
-                        // arm below (whole-token + open-context gate).
-                        '(' | ')' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = true;
+                    } else {
+                        match ch {
+                            ';' | '&' | '|' | '\n' => d.term_ready = true,
+                            c if !c.is_whitespace() => d.term_ready = false,
+                            _ => {}
                         }
-                        // A lone `{` opens a brace group at command
-                        // position, at the FUNCTION/COPROC-name fallback
-                        // position, or under PST_ALLOWOPNBRC after
-                        // `function` (parse.y:3444-3451 `{'.tokstr ==
-                        // "{"' whole-token gate + parse.y:5940-5943);
-                        // `{x`-glued or mid-word `{` stays word text.
-                        '{' if !w.word_active()
-                            && (d.term_ready || w.brace_open_ctx())
-                            && crate::lexer::classification::brace_token_boundary_next(
-                                chars.get(i + 1).copied(),
-                            ) =>
-                        {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_brace_open();
-                            d.term_ready = true;
-                        }
-                        // A `}' that reached here did not close
-                        // (term_ready was false and no name fallback):
-                        // it is word text.
-                        '}' => w.push('}', d.term_ready),
-                        // Redirect operators are not in
-                        // reserved_word_acceptable: the word after them
-                        // is the redirect target.
-                        '<' | '>' => {
-                            w.finish_into(&mut d.term_ready);
-                            w.note_hard_token();
-                            d.term_ready = false;
-                        }
-                        // Quote/expansion openers are word material.
-                        '\'' | '"' | '`' | '$' | '\\' => {
-                            w.poison(d.term_ready);
-                            d.term_ready = false;
-                        }
-                        _ => {
-                            w.push(ch, d.term_ready);
-                            d.term_ready = false;
-                        }
-                    }
-                } else {
-                    match ch {
-                        ';' | '&' | '|' | '\n' => d.term_ready = true,
-                        c if !c.is_whitespace() => d.term_ready = false,
-                        _ => {}
                     }
                 }
             }
