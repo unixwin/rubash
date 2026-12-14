@@ -1135,6 +1135,7 @@ impl Executor {
         remove_session_env("__RUBASH_POSIX_MODE");
         remove_session_env("__RUBASH_SETOPT_posix");
         remove_session_env(RESPAWN_SPAWNER_PID_KEY);
+        remove_session_env(SPAWN_PPID_TRANSPORT_KEY);
         remove_session_env("__RUBASH_COPROC_CHILD");
         if !internal_respawn {
             remove_session_env("__RUBASH_SCRIPT_NAME");
@@ -2966,7 +2967,23 @@ impl Executor {
         // variables.c:970-982 set_ppid: PPID is the ONE managed name
         // that always loses its imported att_exported (VUNSETATTR
         // before the forced readonly-integer rebind).
-        env_vars.insert("PPID".to_string(), ppid_value());
+        // rubash#4446: an emulated-layer spawner stamps the
+        // shell-observable parent pid under SPAWN_PPID_TRANSPORT_KEY;
+        // adopt it only when the stamp's spawner field names our real
+        // parent (spawn_ppid_from_transport) — GNU's fork tree makes the
+        // child's getppid name the enclosing subshell fork, and the
+        // in-process layer emulation must present the same observable —
+        // and consume the key either way so it never surfaces as a
+        // variable or rides into grandchildren.
+        let spawn_ppid = env_vars
+            .get(SPAWN_PPID_TRANSPORT_KEY)
+            .and_then(|value| spawn_ppid_from_transport(value))
+            .map(|pid| pid.to_string());
+        env_vars.remove(SPAWN_PPID_TRANSPORT_KEY);
+        env_vars.insert(
+            "PPID".to_string(),
+            spawn_ppid.unwrap_or_else(|| ppid_value()),
+        );
         mark_env_name(env_vars, READONLY_VARS, "PPID");
         mark_env_name(env_vars, INTEGER_VARS, "PPID");
         unmark_env_name(env_vars, EXPORTED_VARS, "PPID");

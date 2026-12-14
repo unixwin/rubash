@@ -192,6 +192,46 @@ pub(in crate::executor) fn ppid_value() -> String {
         .unwrap_or_else(|| std::process::id().to_string())
 }
 
+/// rubash#4446 (modernish NONFORKSUBSH): transport key carrying the
+/// shell-observable parent pid to a spawned rubash child. GNU hands every
+/// external command a real fork tree, so `$PPID` inside a child spawned
+/// from inside `( ... )` names the subshell's own fork pid — that fork is
+/// what getpid(2) answers for the child. Rubash runs subshell layers
+/// in-process (bashpid_value fakes the fork-distinct pids), so a spawned
+/// child's real getppid() names the single hosting process no matter how
+/// deep the layer is, and the modernish capability probe
+/// (cap/NONFORKSUBSH.t — it compares `$PPID` of a direct child against one
+/// spawned from inside `( ...;:)`) concluded the engine's subshells never
+/// fork, a combination it treats as fatal off ksh93. The spawning
+/// executor stamps the layer's emulated pid whenever the layer is
+/// emulated (compose_child_environment); the child adopts the value at
+/// startup only when the real parent testifies it was the direct spawner
+/// ([`spawn_ppid_from_transport`], the same getppid cross-check
+/// RESPAWN_SPAWNER_PID_KEY uses), so a foreign or stale copy of the key
+/// can never move `$PPID`. Consumed in
+/// initialize_fresh_shell_env_vars, never surfaced as a shell variable.
+pub(in crate::executor) const SPAWN_PPID_TRANSPORT_KEY: &str = "__RUBASH_SPAWN_PPID";
+
+/// The value an executor inside an emulated subshell layer stamps under
+/// [`SPAWN_PPID_TRANSPORT_KEY`]: `<emulated_ppid>:<spawner_pid>` — the
+/// layer's bashpid_value (what GNU would make the child's getppid) and
+/// the real pid a direct child must observe to trust the claim.
+pub(in crate::executor) fn spawn_ppid_transport_value(emulated_ppid: u32) -> String {
+    format!("{}:{}", emulated_ppid, std::process::id())
+}
+
+/// Parse and validate a [`SPAWN_PPID_TRANSPORT_KEY`] stamp: the spawner
+/// field must name this process's real parent, otherwise the key is
+/// transport residue (a foreign parent's copy, or a copy that reached us
+/// through a non-rubash intermediary) and the child keeps the plain
+/// getppid.
+pub(in crate::executor) fn spawn_ppid_from_transport(value: &str) -> Option<u32> {
+    let (emulated, spawner) = value.split_once(':')?;
+    let emulated = emulated.parse::<u32>().ok()?;
+    let spawner = spawner.parse::<u32>().ok()?;
+    (parent_process_id() == Some(spawner)).then_some(emulated)
+}
+
 /// Real parent process id. Windows does not export a PPID environment
 /// variable, so walk the process table; Unix uses getppid(2).
 fn parent_process_id() -> Option<u32> {

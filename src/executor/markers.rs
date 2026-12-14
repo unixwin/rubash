@@ -742,6 +742,7 @@ pub(crate) const HASH_ENV_FIELD_SEP: char = SUBSCRIPT_CARRIER;
 // EXACT __RUBASH_SIGNAL_TRAP_STATUS - state key (signal trap status) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SOURCED_RC - state key (sourced rc) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SPAWNER_PID - state key (spawner pid) - serialized across the respawn/subshell boundary; see the owning subsystem
+// EXACT __RUBASH_SPAWN_PPID - spawn transport key (emulated parent pid, rubash#4446): "<layer bashpid>:<spawner real pid>" stamped by an executor inside an emulated subshell layer; child adopts it as $PPID when the spawner field names its real getppid - see support_names.rs
 // EXACT __RUBASH_STARTUP_FILES_DONE - state key (startup files done) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_STATE_FILE - state key (state file) - serialized across the respawn/subshell boundary; see the owning subsystem
 // EXACT __RUBASH_SUBSHELL_DEPTH - state key (subshell depth) - serialized across the respawn/subshell boundary; see the owning subsystem

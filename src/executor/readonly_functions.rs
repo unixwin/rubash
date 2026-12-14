@@ -543,6 +543,26 @@ impl Executor {
         for (name, value) in self.exported_function_env_pairs() {
             pairs.supercede(name, value);
         }
+        // rubash#4446 (modernish NONFORKSUBSH): from inside an emulated
+        // subshell layer a spawned child's real getppid names the hosting
+        // process, not the layer GNU's fork would (support_names.rs
+        // SPAWN_PPID_TRANSPORT_KEY) — stamp the shell-observable parent so
+        // the child binds $PPID from the layer's emulated pid, exactly the
+        // observable a real fork gives. The faces GNU exec-collapses — the
+        // nofork-marked body tail (rubash#3932's CMD_NO_FORK port, traps
+        // and redirects included) — take the enclosing fork's slot instead,
+        // so a spawn it covers stays unstamped and keeps reporting the
+        // real parent; top-level executors likewise (bashpid_value equals
+        // the process pid there). The bg wrapper respawn already realizes
+        // GNU's fork with a real process on both sides and spawns through
+        // its own serialized env, so it never sees this stamp.
+        let emulated_ppid = self.bashpid_value();
+        if emulated_ppid != std::process::id() && !self.nofork_spawn_adjust_allowed() {
+            pairs.supercede(
+                SPAWN_PPID_TRANSPORT_KEY.to_string(),
+                spawn_ppid_transport_value(emulated_ppid),
+            );
+        }
         pairs.into_pairs()
     }
 
