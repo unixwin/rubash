@@ -863,8 +863,10 @@ impl FdTable {
                         .is_some_and(|h| Some(h) == write_handle_now)
             });
             if !still_named {
-                unsafe {
-                    libc::close(write_handle_now.expect("shared write handle"));
+                if let Some(handle) = write_handle_now {
+                    unsafe {
+                        libc::close(handle);
+                    }
                 }
             }
         }
@@ -982,7 +984,9 @@ impl FdTable {
     /// at or above the current depth is a no-op.
     pub(crate) fn commit_placements(&mut self, mark: usize) {
         while self.placement_undo.len() > mark {
-            let undo = self.placement_undo.pop().expect("undo entry");
+            let Some(undo) = self.placement_undo.pop() else {
+                break;
+            };
             if let Some(saved) = undo.displaced {
                 #[cfg(unix)]
                 unsafe {
@@ -1006,7 +1010,9 @@ impl FdTable {
     /// files, which the kernel no longer holds on those numbers.
     pub(crate) fn rollback_placements(&mut self, mark: usize) {
         while self.placement_undo.len() > mark {
-            let undo = self.placement_undo.pop().expect("undo entry");
+            let Some(undo) = self.placement_undo.pop() else {
+                break;
+            };
             #[cfg(unix)]
             {
                 let target = undo.fd as crate::fd::HANDLE;
