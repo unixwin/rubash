@@ -4955,6 +4955,219 @@ impl Executor {
         Ok(Some(results))
     }
 
+    /// rubash#4474: spawn an async pipeline body's external members DIRECTLY
+    /// as children of this shell, the way GNU's async path runs `a | b &` —
+    /// execute_async_command forks every member off the main shell and `$!`
+    /// names the LAST member (jobs.c carries that fork's pid; kill.def's pid
+    /// arm signals exactly one process, so `kill $!` takes down only the
+    /// last stage while the earlier members keep running). The `rubash -c`
+    /// wrapper respawn instead makes `$!` the wrapper pid, so `kill $!`
+    /// tore down a pipeline-level supervisor identity no member shared.
+    ///
+    /// The resolved background stdio triple (resolve_background_stdio) is
+    /// the job's fd face: member 0's stdin, and the LAST member's
+    /// stdout/stderr, land on it; inter-member plumbing is real OS pipes
+    /// created here. Members are admitted by the same per-stage resolver the
+    /// foreground concurrent path uses (concurrent_external_stage_spec),
+    /// tightened to the shapes this spawner can wire faithfully: no
+    /// output-side redirects on any member (GNU applies a member's own
+    /// redirects inside its forked child — the sequential/concurrent stage
+    /// executors own those), no input-side payload carriers on member 0,
+    /// no /dev/fd or /proc operands (they need the materializers the
+    /// foreground spawner drives), and no piped stderr plan (its drain
+    /// threads are a foreground relay). Any declined shape returns None and
+    /// keeps the wrapper respawn, whose behavior is unchanged.
+    ///
+    /// Returns the spawned members in pipeline order; a member whose
+    /// CreateProcess failed after resolution is GNU's execve-dead fork
+    /// child (rubash#3091): its diagnostic rides the shell's stderr, the
+    /// pipeline keeps running, and no pid is recorded for the dead slot.
+    /// An empty result means every member failed — the caller records no
+    /// job and answers the last member's spawn status, like the foreground
+    /// concurrent path's all-dead verdict.
+    ///
+    /// Windows-only for now: unix keeps the make_child-shaped wrapper
+    /// (whose members carry PR_SET_PDEATHSIG), because a unix twin of this
+    /// path must also setpgid each member into the job's process group
+    /// under job control (jobs.c:2390) before it can claim GNU's shape —
+    /// a follow-up that needs its own unix-side differential run.
+    #[cfg(windows)]
+    pub(in crate::executor) fn spawn_async_external_pipeline_stages(
+        &mut self,
+        stages: &[CommandNode],
+        stdio: [crate::executor::compound_exec::BackgroundStdio; 3],
+    ) -> Result<Option<Vec<(u32, std::process::Child)>>, ExecuteError> {
+        // Persistent fd>=3 entries need the wrapper's __RUBASH_FD_* channel
+        // (rubash#180) — the same veto the bare-simple direct spawn applies.
+        if self
+            .fd_table
+            .entries
+            .iter()
+            .any(|(fd, entry)| *fd >= 3 && !entry.closed)
+        {
+            return Ok(None);
+        }
+        // A piped fd-2 plan needs the foreground drain-and-relay threads;
+        // the wrapper owns those shapes.
+        let stderr_plan = self.concurrent_pipeline_stderr_plan();
+        if matches!(stderr_plan, ConcurrentPipelineStderr::Piped) {
+            return Ok(None);
+        }
+        let mut specs = Vec::with_capacity(stages.len());
+        for (index, stage) in stages.iter().enumerate() {
+            let is_last = index + 1 == stages.len();
+            // Output-side redirects, heredoc/here-string carriers and any
+            // explicit redirect list keep the wrapper: this spawner wires
+            // only the plain pipe face between members.
+            if !stage.redirects.is_empty()
+                || stage.redirect_out.is_some()
+                || stage.append.is_some()
+                || stage.redirect_err.is_some()
+                || stage.redirect_err_append.is_some()
+                || stage.heredoc.is_some()
+                || stage.heredoc_body.is_some()
+                || stage.heredoc_delimiter.is_some()
+                || !stage.heredoc_redirects.is_empty()
+                || stage.here_string.is_some()
+                || stage.here_string_carrier.is_some()
+            {
+                return Ok(None);
+            }
+            let Some(spec) = self.concurrent_external_stage_spec(stage, index, is_last) else {
+                return Ok(None);
+            };
+            // /dev/fd and /proc operands need the materializer passes the
+            // foreground spawner drives (dev_fd_operands/proc_operands);
+            // decline instead of leaking the raw spelling into argv.
+            if spec
+                .2
+                .iter()
+                .any(|arg| arg.contains("/dev/") || arg.contains("/proc/"))
+            {
+                return Ok(None);
+            }
+            specs.push(spec);
+        }
+
+        let member_count = stages.len();
+        let mut pipes: Vec<(Option<os_pipe::PipeReader>, Option<os_pipe::PipeWriter>)> =
+            Vec::with_capacity(member_count - 1);
+        for _ in 0..member_count - 1 {
+            let (read, write) = self.create_pipeline_pipe()?;
+            pipes.push((Some(read), Some(write)));
+        }
+        let background_stdio =
+            |resolved: &crate::executor::compound_exec::BackgroundStdio| -> Result<Stdio, ExecuteError> {
+                Ok(match resolved {
+                    crate::executor::compound_exec::BackgroundStdio::Inherit => Stdio::inherit(),
+                    crate::executor::compound_exec::BackgroundStdio::Null => Stdio::null(),
+                    crate::executor::compound_exec::BackgroundStdio::File(file) => {
+                        file.try_clone()
+                            .map_err(ExecuteError::IoError)?
+                            .into_stdio()
+                    }
+                })
+            };
+        let member0_stdin = || background_stdio(&stdio[0]);
+        let last_stdout = || background_stdio(&stdio[1]);
+        let last_stderr = || background_stdio(&stdio[2]);
+        let current_exe = std::env::current_exe()?;
+        let mut spawned: Vec<(u32, std::process::Child)> = Vec::with_capacity(member_count);
+        let mut last_failure: Option<i32> = None;
+        for (index, (program, expanded_name, args)) in specs.iter().enumerate() {
+            let is_last = index + 1 == member_count;
+            let (mut process, _) = if let Some(name) = internal_pipeline_program_name(program) {
+                let mut process = std::process::Command::new(&current_exe);
+                process.arg(format!("--internal-{name}")).args(args);
+                (process, false)
+            } else {
+                external_command_for_named_program_with_exec_name(
+                    program,
+                    Some(expanded_name),
+                    args,
+                    &self.shell_state.env_vars,
+                    self.bash_argv0_env_supplied(&stages[index].assignments),
+                    crate::executor::path::spawn_exec_name(
+                        expanded_name,
+                        program,
+                        &self.shell_state.env_vars,
+                    )
+                    .as_deref(),
+                )
+            };
+            // rubash#3932: a direct async spawn exports live-1
+            // (execute_cmd.c:4553/5816) — same fold as the bare-simple path.
+            if self.nofork_spawn_adjust_allowed() {
+                process.env("SHLVL", self.nofork_spawn_adjusted_shlvl());
+            }
+            let saved_env = self.snapshot_spec_env(&stages[index]);
+            let prefix_arith_before = self.snapshot_arithmetic_error_flags();
+            self.apply_external_environment(&stages[index], &mut process, program);
+            let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
+            self.restore_spec_env_into_process(saved_env, &mut process);
+            if index == 0 {
+                process.stdin(member0_stdin()?);
+            } else {
+                let read = pipes[index - 1].0.take().ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "pipeline reader already transferred",
+                    ))
+                })?;
+                process.stdin(stdio_from_transferred_handle(read));
+            }
+            if is_last {
+                process.stdout(last_stdout()?);
+            } else {
+                let write = pipes[index].1.take().ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "pipeline writer already transferred",
+                    ))
+                })?;
+                process.stdout(stdio_from_transferred_handle(write));
+            }
+            // Every member's fd 2 is the job's resolved stderr (GNU: the
+            // async fork inherits the shell's fd 2 as redirected).
+            process.stderr(last_stderr()?);
+            self.stamp_spawn_cwd(&mut process);
+            suppress_orphan_console(&mut process);
+            if let Some(status) = prefix_arith_status {
+                // The diagnostic already printed once during composition;
+                // GNU discards the element, so the child must never spawn.
+                drop(process);
+                last_failure = Some(status);
+                continue;
+            }
+            match crate::fault_injection::spawn_command(&mut process) {
+                Ok(child) => {
+                    let pid = child.id();
+                    adopt_orphan_console(pid);
+                    spawned.push((pid, child));
+                }
+                Err(error) => {
+                    // rubash#3091: a dead member does not abort the
+                    // pipeline — the diagnostic rides the member's fd 2
+                    // face (here the shell's stderr) and the pipeline
+                    // continues; dropping the Command releases this
+                    // member's pipe ends, so the neighbors see EOF/EPIPE
+                    // exactly as they would around a child that exited.
+                    let (diagnostic, status) =
+                        self.member_spawn_failure(program, expanded_name, &error);
+                    let _ = self.write_default_stderr(
+                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                            &diagnostic,
+                        ),
+                    );
+                    last_failure = Some(status);
+                }
+            }
+        }
+        if spawned.is_empty() {
+            self.exit_code = last_failure.unwrap_or(0);
+            return Ok(Some(Vec::new()));
+        }
+        Ok(Some(spawned))
+    }
+
     /// rubash#761: an unbounded external producer chain feeding a pipeline
     /// whose RIGHTMOST stage is served in-shell (a builtin tail). GNU
     /// execute_cmd.c:2620 execute_pipeline forks every element on real

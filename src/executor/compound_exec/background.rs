@@ -458,6 +458,123 @@ impl Executor {
                 Err(error) => return Err(error.into()),
             }
         }
+        // rubash#4474: GNU's async path does not wrap a body that IS a
+        // pipeline in a second subshell — execute_async_command forks each
+        // member off the main shell, and $! names the LAST member
+        // (jobs.c carries that fork's pid; kill.def's pid arm signals one
+        // process, so `kill $!` ends only the last stage while the earlier
+        // members keep running). The wrapper respawn instead made $! the
+        // wrapper pid — a pipeline-level supervisor identity no member
+        // shared — so `kill $!` tore down segments the pid never named.
+        // When the body is exactly a pipeline of plain externals, spawn the
+        // members directly on the resolved job stdio (the same triple the
+        // bare-simple direct spawn consumes) and register the job with all
+        // member pids; $! lands on the last member and every kill/wait/jobs
+        // face sees real member pids. Any shape the direct spawner cannot
+        // wire faithfully (in-shell members, redirects on members, xtrace,
+        // capture plumbing, persistent fd>=3) keeps the wrapper below,
+        // whose behavior is unchanged. Windows-only for now — the unix
+        // wrapper keeps GNU's make_child face (members carry
+        // PR_SET_PDEATHSIG); a unix twin needs the per-member setpgid
+        // job-control arm (jobs.c:2390) before it can claim the same
+        // shape, so it stays on the wrapper until that follow-up lands.
+        #[cfg(windows)]
+        if !self.xtrace_enabled() && !captured_pipe_writer {
+            let mut payload = &background_command.command;
+            loop {
+                if let Some(inverted_command) = &payload.inverted_command {
+                    payload = &inverted_command.command;
+                } else if let Some(time_command) = &payload.time_command {
+                    payload = &time_command.command;
+                } else {
+                    break;
+                }
+            }
+            let is_bare_pipeline = payload.pipeline_command.is_some()
+                && payload.pipe.is_none()
+                && payload
+                    .pipeline_command
+                    .as_ref()
+                    .is_some_and(|pipeline| pipeline.stages.len() >= 2)
+                && payload.and_or_list.is_none()
+                && payload.and_or.is_none()
+                && payload.background_command.is_none()
+                && payload.inverted_command.is_none()
+                && !payload.subshell
+                && !payload.subshell_end
+                && payload.subshell_command.is_none()
+                && payload.brace_group.is_none()
+                && payload.for_command.is_none()
+                && payload.if_command.is_none()
+                && payload.loop_command.is_none()
+                && payload.select_command.is_none()
+                && payload.case_command.is_none()
+                && payload.conditional_command.is_none()
+                && payload.function_command.is_none()
+                && payload.arithmetic_command.is_none()
+                && payload.coproc_command.is_none()
+                && payload.assignments.is_empty()
+                && payload.compound_assignments.is_empty()
+                && payload.array_element_assignments.is_empty()
+                && payload.assignment_raws.is_empty()
+                && payload.words.is_empty()
+                && payload.redirects.is_empty()
+                && payload.redirect_in.is_none()
+                && payload.redirect_out.is_none()
+                && payload.append.is_none()
+                && payload.redirect_err.is_none()
+                && payload.redirect_err_append.is_none()
+                && payload.heredoc.is_none()
+                && payload.heredoc_body.is_none()
+                && payload.heredoc_delimiter.is_none()
+                && payload.heredoc_redirects.is_empty()
+                && payload.here_string.is_none()
+                && payload.here_string_carrier.is_none()
+                && payload.process_substitutions.is_empty();
+            if is_bare_pipeline {
+                if let Some(pipeline) = &payload.pipeline_command {
+                    let spawned =
+                        self.spawn_async_external_pipeline_stages(&pipeline.stages, stdio.clone())?;
+                    if let Some(mut members) = spawned {
+                        if members.is_empty() {
+                            // Every member failed to spawn (rubash#3091
+                            // modeling): no job is registered, the exit
+                            // code carries the last member's spawn status.
+                            return Ok(());
+                        }
+                        let pids: Vec<u32> = members.iter().map(|(pid, _)| *pid).collect();
+                        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
+                        let job_id = self.shell_state.job_table.register_pipeline_stages(
+                            pids.clone(),
+                            display_source.clone(),
+                            true,
+                            async_job_pgrp(pids[0], job_control),
+                            bash_job_stage_commands(&background_command.command),
+                        );
+                        self.shell_state
+                            .job_table
+                            .set_job_control(pids[0], job_control);
+                        // GNU execute_cmd.c: jobs.c records the async
+                        // pipeline's last fork as the pid $! carries
+                        // (the pid the job's DESCRIBE_PID notice names).
+                        let last_pid = pids.last().copied().unwrap_or(pids[0]);
+                        self.shell_state.last_background_pid = Some(last_pid);
+                        for (pid, child) in members.drain(..) {
+                            self.background_children
+                                .insert(pid, crate::fd::SpawnedChild::from(child));
+                        }
+                        self.notify_async_job_started(job_id, last_pid);
+                        // No substitution status may leak into the
+                        // parent's bands, same as the bare-simple direct
+                        // spawn above (GNU expands members' words inside
+                        // their forked children).
+                        self.last_command_substitution_status.set(None);
+                        self.exit_code = 0;
+                        return Ok(());
+                    }
+                }
+            }
+        }
         // rubash#3300: mint the respawn proof FIRST, before any
         // carrier dup is created (the stdio / fd>=3 dup loops below
         // take the lowest free fds; the mint's F_DUPFD_CLOEXEC >= 100
