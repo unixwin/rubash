@@ -4107,7 +4107,8 @@ impl Executor {
             ('(', ')', 3)
         } else if word.starts_with("$[") {
             ('[', ']', 2)
-        } else if let Some(stripped) = word.strip_prefix("((") {
+        } else {
+            let stripped = word.strip_prefix("((")?;
             // A command-position `((` word is parse_dparen's arithmetic
             // command when the inner group closes directly before `)` (GNU
             // accepts the arithmetic reading only then) or when the group
@@ -4120,8 +4121,6 @@ impl Executor {
                 return None;
             }
             return Some(word.len());
-        } else {
-            return None;
         };
         let mut depth = 1usize;
         let mut single = false;

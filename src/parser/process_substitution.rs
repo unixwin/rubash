@@ -634,7 +634,6 @@ fn collect_process_substitution_target_with_prefix(
     output: bool,
 ) -> Option<(ProcessSubstitution, usize)> {
     let mut index = source_start;
-    let source_start = index;
     let mut depth = 1usize;
     let mut case_depth = 0usize;
     while index < tokens.len() {

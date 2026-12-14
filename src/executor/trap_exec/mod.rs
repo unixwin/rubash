@@ -2442,7 +2442,6 @@ impl Executor {
             }
 
             let saved_exit = self.exit_code;
-            self.exit_code = saved_exit;
             self.signal_trap_running = true;
             let old_signal_status = self.shell_state.env_vars.insert(
                 "__RUBASH_SIGNAL_TRAP_STATUS".to_string(),

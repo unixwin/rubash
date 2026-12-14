@@ -683,11 +683,7 @@ impl Executor {
         let indices_len = number_len(list_len);
         max_elem_len += indices_len + RP_SPACE_LEN + 2;
 
-        let mut cols = if max_elem_len > 0 {
-            cols_width / max_elem_len
-        } else {
-            1
-        };
+        let mut cols = cols_width.checked_div(max_elem_len).unwrap_or(1);
         if cols == 0 {
             cols = 1;
         }

@@ -565,7 +565,7 @@ const LOOP_BODY_TERMINATOR: &str = "done-or-brace";
 /// any token value the stack otherwise holds.
 // rubash#728: the sentinel consts moved to src/executor/markers.rs —
 // governance 3.1's single declaration point. The doc comments live there.
-
+///
 /// The clause `)' that closes a pattern region: expected only when a
 /// pattern sentinel sits on top of the stack.
 fn case_pattern_state_step(tokens: &[Token], index: usize, stack: &mut Vec<&'static str>) -> bool {

@@ -32,8 +32,13 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Networking::WinSock::closesocket;
 
+// clippy::upper_case_acronyms: HANDLE/BOOL/DWORD keep the Win32 API
+// spelling every caller and doc reference uses.
+#[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = isize; // isize so FdEntry/FdTable are Send+Sync
+#[allow(clippy::upper_case_acronyms)]
 pub type BOOL = i32;
+#[allow(clippy::upper_case_acronyms)]
 pub type DWORD = u32;
 
 const INVALID_HANDLE_VALUE: HANDLE = -1;

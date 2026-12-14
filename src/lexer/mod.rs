@@ -2959,6 +2959,8 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
                         // substitution this completion models.
                         return None;
                     }
+                    // the is_some check at the branch head guarantees Some here
+                    #[allow(clippy::unnecessary_unwrap)]
                     let paren = facts.header_close_paren.unwrap();
                     if saved_double {
                         // The word is double-quoted around the substitution:

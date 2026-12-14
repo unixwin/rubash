@@ -1130,13 +1130,7 @@ fn expand_multi_globstar<S: BuildHasher>(
 // following symlinks, depth-first with each directory level sorted, self
 // first. Hidden directories are skipped unless dotglob.
 #[allow(dead_code)]
-fn star_descend<S: BuildHasher>(
-    logical: &str,
-    physical: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-    dotglob: bool,
-    env_vars: &std::collections::HashMap<String, String, S>,
-) {
+fn star_descend(logical: &str, physical: &Path, out: &mut Vec<(String, PathBuf)>, dotglob: bool) {
     // G-02: the walk carries the physical directory explicitly.
     let entries = match shell_directory_entries_in(physical) {
         Ok(entries) => entries,
@@ -1167,7 +1161,7 @@ fn star_descend<S: BuildHasher>(
         }
         let child_logical = join_path_segment(if logical == "." { "" } else { logical }, &name);
         out.push((child_logical.clone(), child_physical.clone()));
-        star_descend(&child_logical, &child_physical, out, dotglob, env_vars);
+        star_descend(&child_logical, &child_physical, out, dotglob);
     }
 }
 
@@ -1185,6 +1179,9 @@ fn star_descend<S: BuildHasher>(
 // GNU emits the dir verbatim (`x/**` → `x/`, `x//**` → `x//`) while a dir
 // reached by matching has no extra separator (`x/*/**` → `x/y`).
 #[allow(clippy::too_many_arguments)]
+// env_vars is only forwarded down the recursion; it stays so every glob
+// walker in this module shares the same traversal signature.
+#[allow(clippy::only_used_in_recursion)]
 fn collect_multi_globstar_paths<S: BuildHasher>(
     segments: &[&str],
     index: usize,
@@ -1458,7 +1455,7 @@ fn collect_multi_globstar<S: BuildHasher>(
             let mut expanded: Vec<(String, PathBuf)> = Vec::new();
             for (logical, physical) in &work {
                 expanded.push((logical.clone(), physical.clone()));
-                star_descend(logical, physical, &mut expanded, dotglob, env_vars);
+                star_descend(logical, physical, &mut expanded, dotglob);
             }
             work = expanded;
             if is_last {

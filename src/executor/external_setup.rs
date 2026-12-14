@@ -480,78 +480,6 @@ fn mapfile_drain_redirect_form(
     true
 }
 
-#[cfg(test)]
-mod mapfile_drain_redirect_form_tests {
-    use super::mapfile_drain_redirect_form;
-    use std::collections::HashMap;
-
-    fn words(list: &[&str]) -> Vec<String> {
-        list.iter().map(|word| word.to_string()).collect()
-    }
-
-    fn drain(list: &[&str]) -> bool {
-        mapfile_drain_redirect_form(&words(list), &HashMap::new())
-    }
-
-    #[test]
-    fn plain_and_option_forms_drain() {
-        assert!(drain(&["mapfile"]));
-        assert!(drain(&["mapfile", "arr"]));
-        assert!(drain(&["mapfile", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-t"]));
-        assert!(drain(&["readarray", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-d", "x", "arr"]));
-        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
-        assert!(drain(&["mapfile", "--", "arr"]));
-        // The `-n` here is -d's delimiter argument, not a bound.
-        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
-        assert!(drain(&["x=1", "mapfile", "arr"]));
-        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
-        assert!(drain(&["command", "mapfile", "arr"]));
-    }
-
-    #[test]
-    fn zero_bound_and_fd0_forms_drain() {
-        assert!(drain(&["mapfile", "-n", "0", "arr"]));
-        assert!(drain(&["mapfile", "-n0", "arr"]));
-        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u0", "arr"]));
-    }
-
-    #[test]
-    fn bounded_and_foreign_forms_decline() {
-        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-n1", "arr"]));
-        assert!(!drain(&["mapfile", "-n"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
-        assert!(!drain(&["mapfile", "-x", "arr"]));
-        assert!(!drain(&["cat"]));
-        assert!(!drain(&["read", "x"]));
-        assert!(!drain(&["builtin", "cat"]));
-        assert!(!drain(&["x=1"]));
-        assert!(!drain(&[]));
-    }
-
-    #[test]
-    fn function_shadow_declines() {
-        let mut functions = HashMap::new();
-        functions.insert(
-            "mapfile".to_string(),
-            std::rc::Rc::new(crate::parser::Ast {
-                commands: Vec::new(),
-            }),
-        );
-        assert!(!mapfile_drain_redirect_form(
-            &words(&["mapfile", "arr"]),
-            &functions
-        ));
-    }
-}
-
 fn dynamic_fd_word(word: &str) -> Option<&str> {
     let name = word.strip_prefix('{')?.strip_suffix('}')?;
     (!name.is_empty()
@@ -4282,3 +4210,75 @@ fn sync_ordered_redirect_targets(command: &mut CommandNode) {
 // solely in the parser (crate::parser::
 // raw_word_has_unquoted_process_substitution); this file used to carry a
 // verbatim copy of the same DFA.
+
+#[cfg(test)]
+mod mapfile_drain_redirect_form_tests {
+    use super::mapfile_drain_redirect_form;
+    use std::collections::HashMap;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn drain(list: &[&str]) -> bool {
+        mapfile_drain_redirect_form(&words(list), &HashMap::new())
+    }
+
+    #[test]
+    fn plain_and_option_forms_drain() {
+        assert!(drain(&["mapfile"]));
+        assert!(drain(&["mapfile", "arr"]));
+        assert!(drain(&["mapfile", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-t"]));
+        assert!(drain(&["readarray", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-d", "x", "arr"]));
+        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
+        assert!(drain(&["mapfile", "--", "arr"]));
+        // The `-n` here is -d's delimiter argument, not a bound.
+        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
+        assert!(drain(&["x=1", "mapfile", "arr"]));
+        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
+        assert!(drain(&["command", "mapfile", "arr"]));
+    }
+
+    #[test]
+    fn zero_bound_and_fd0_forms_drain() {
+        assert!(drain(&["mapfile", "-n", "0", "arr"]));
+        assert!(drain(&["mapfile", "-n0", "arr"]));
+        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u0", "arr"]));
+    }
+
+    #[test]
+    fn bounded_and_foreign_forms_decline() {
+        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-n1", "arr"]));
+        assert!(!drain(&["mapfile", "-n"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
+        assert!(!drain(&["mapfile", "-x", "arr"]));
+        assert!(!drain(&["cat"]));
+        assert!(!drain(&["read", "x"]));
+        assert!(!drain(&["builtin", "cat"]));
+        assert!(!drain(&["x=1"]));
+        assert!(!drain(&[]));
+    }
+
+    #[test]
+    fn function_shadow_declines() {
+        let mut functions = HashMap::new();
+        functions.insert(
+            "mapfile".to_string(),
+            std::rc::Rc::new(crate::parser::Ast {
+                commands: Vec::new(),
+            }),
+        );
+        assert!(!mapfile_drain_redirect_form(
+            &words(&["mapfile", "arr"]),
+            &functions
+        ));
+    }
+}

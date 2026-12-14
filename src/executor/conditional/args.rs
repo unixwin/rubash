@@ -111,7 +111,7 @@ pub(in crate::executor) fn reassemble_extglob_args(args: &[String]) -> Vec<Strin
         // Detect extglob: word ending with *?+@! followed by "("
         if i + 1 < args.len()
             && args[i + 1] == "("
-            && !(args[i] == "!" || args[i] == "!")
+            && args[i] != "!"
             && args[i].ends_with(['*', '?', '+', '@', '!'])
         {
             // Merge everything before the extglob with adjacent non-operator words
