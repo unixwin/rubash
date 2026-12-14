@@ -169,3 +169,128 @@ fn posix_non_comsub_list_alternates_stay_exempt() {
         "<a A>\n<B b>\n",
     );
 }
+
+// ---- modernish posparam.t / posparam_spc.t exact constructions ----
+//
+// The pins above assert through printf argument passing; the modernish
+// suite (the issue's acceptance harness) asserts through `set <expansion>`
+// under a null IFS, so the expanded list goes through field splitting
+// and the field count is the observable. BUG_PP_1ARG ("quoted "$@"
+// inside ${param+...}/${param-...} collapses to one field") is detected
+// exactly there: a collapsed expansion yields `n=1|p1=abc def ghi ...`
+// instead of one field per parameter.
+//
+// The suite runs with `set -o posix` (modernish adj/std.sh turns it on
+// during init), which is exactly where the pre-#4450 posix shortcut
+// collapsed these forms: at 2abb3031f (master before the #4450 merge)
+// the posix-mode `set` runs below yield n=1 for posparam.t 008/010 and
+// posparam_spc.t 008/009 — reproduced and pinned fail-first. Default
+// mode always routed through the segmenter and is pinned as a guard.
+// Every expectation below matches GNU bash byte-for-byte (Git Bash
+// 5.2.37 script-file differential, corroborated on WSL bash 5.2.21).
+
+/// modernish posparam.t 008 — the BUG_PP_1ARG detector itself: an
+/// unquoted `set ${1+"$@"}` under a null IFS keeps one field per
+/// parameter, including an element made of control bytes (the suite's
+/// `$CTRLs` = U+0001 U+0002 U+0003 U+007F). Collapsed shells yield
+/// `n=1|p1=abc def ghi <CTRLs>`.
+#[test]
+fn set_braced_plus_quoted_at_field_split() {
+    expect(
+        "set -o posix\nset -- abc \"def ghi\" \"\u{1}\u{2}\u{3}\u{7f}\"\nIFS=\nset ${1+\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1=abc|p2=def ghi|p3=\u{1}\u{2}\u{3}\u{7f}\n",
+    );
+    expect(
+        "set -- abc \"def ghi\" \"\u{1}\u{2}\u{3}\u{7f}\"\nIFS=\nset ${1+\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1=abc|p2=def ghi|p3=\u{1}\u{2}\u{3}\u{7f}\n",
+    );
+}
+
+/// modernish posparam.t 009 — the quoted-outer form `set "${1+$@}"`:
+/// the inner `$@` is bare (no inner quotes) but the whole word is
+/// double-quoted, and it still expands one field per parameter. This
+/// shape did not collapse pre-fix even under posix; pinned in the
+/// suite's own mode so the observable cannot drift.
+#[test]
+fn set_quoted_outer_braced_bare_at_field_split() {
+    expect(
+        "set -o posix\nset -- abc \"def ghi\" \"\u{1}\u{2}\u{3}\u{7f}\"\nIFS=\nset \"${1+$@}\"\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1=abc|p2=def ghi|p3=\u{1}\u{2}\u{3}\u{7f}\n",
+    );
+}
+
+/// modernish posparam.t 010 — the `-` form with an unset guard:
+/// `set ${novar-"$@"}` under a null IFS keeps three fields. Failed
+/// (collapsed, n=1) under posix on the pre-#4450 tree; the default-mode
+/// expect pins the route the alternate segmenter always takes.
+#[test]
+fn set_braced_minus_quoted_at_field_split() {
+    expect(
+        "set -o posix\nunset -v novar\nset -- abc \"def ghi\" \"\u{1}\u{2}\u{3}\u{7f}\"\nIFS=\nset ${novar-\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1=abc|p2=def ghi|p3=\u{1}\u{2}\u{3}\u{7f}\n",
+    );
+    expect(
+        "unset -v novar\nset -- abc \"def ghi\" \"\u{1}\u{2}\u{3}\u{7f}\"\nIFS=\nset ${novar-\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1=abc|p2=def ghi|p3=\u{1}\u{2}\u{3}\u{7f}\n",
+    );
+}
+
+/// modernish posparam_spc.t 008 — posparam.t 008 with leading/trailing
+/// spaces in every parameter value: padding is data and must survive
+/// into the fields (` abc `, ` def ghi `, ` jkl `). Failed (collapsed)
+/// under posix pre-#4450.
+#[test]
+fn posparam_spc_padded_braced_plus_quoted_at_keeps_padded_fields() {
+    expect(
+        "set -o posix\nset -- \" abc \" \" def ghi \" \" jkl \"\nIFS=\nset ${1+\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1= abc |p2= def ghi |p3= jkl \n",
+    );
+    expect(
+        "set -- \" abc \" \" def ghi \" \" jkl \"\nIFS=\nset ${1+\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1= abc |p2= def ghi |p3= jkl \n",
+    );
+}
+
+/// modernish posparam_spc.t 009 — the padded `-` form with an unset
+/// guard parameter. Failed (collapsed) under posix pre-#4450.
+#[test]
+fn posparam_spc_padded_braced_minus_quoted_at_keeps_padded_fields() {
+    expect(
+        "set -o posix\nunset -v novar\nset -- \" abc \" \" def ghi \" \" jkl \"\nIFS=\nset ${novar-\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1= abc |p2= def ghi |p3= jkl \n",
+    );
+    expect(
+        "unset -v novar\nset -- \" abc \" \" def ghi \" \" jkl \"\nIFS=\nset ${novar-\"$@\"}\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1= abc |p2= def ghi |p3= jkl \n",
+    );
+}
+
+/// modernish posparam_spc.t 041 — `set "${1+ foo: $@ bar }"`: unquoted
+/// `$@` with literal words on both sides, inside a quoted outer word.
+/// The text before `$@` attaches to the first field, the text after
+/// attaches to the last, and the middle fields pass through untouched:
+/// ` foo:  abc `, ` def ghi `, ` jkl  bar `. Collapsed shells yield a
+/// single ` foo:  abc  def ghi  jkl  bar ` field. This shape did not
+/// collapse pre-fix even under posix; pinned in the suite's own mode.
+#[test]
+fn posparam_spc_quoted_alternate_surrounding_words_keep_fields() {
+    expect(
+        "set -o posix\nset -- \" abc \" \" def ghi \" \" jkl \"\nIFS=\nset \"${1+ foo: $@ bar }\"\nprintf 'n=%s|p1=%s|p2=%s|p3=%s\\n' \"$#\" \"$1\" \"$2\" \"$3\"",
+        "n=3|p1= foo:  abc |p2= def ghi |p3= jkl  bar \n",
+    );
+}
+
+/// modernish posparam.t 058 — the posparam.t 057 heredoc `$*` case
+/// under a NON-space IFS (`IFS=@x`): the join character is the first
+/// character of IFS, so a null-IFS-correct shell yields
+/// `@@one@@thr ee@@@six@@@@ten@@@@`. GNU bash itself space-joins here
+/// (modernish BUG_PP_HERE_SP); rubash takes the suite's
+/// mustNotHave branch, which is the POSIX-correct behavior — pin the
+/// branch rubash takes so a future regression cannot silently flip it.
+#[test]
+fn heredoc_star_non_space_ifs_joins_on_first_ifs_char() {
+    expect(
+        "set -- '' '' one '' 'thr ee' '' '' six '' '' '' ten '' '' '' ''\nv=$(IFS=@x; cat <<EOF\n$*\nEOF\n)\nprintf '<%s>\\n' \"$v\"",
+        "<@@one@@thr ee@@@six@@@@ten@@@@>\n",
+    );
+}
