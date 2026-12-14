@@ -31,6 +31,10 @@ pub struct IdentityToolOutput {
 }
 
 /// uname(1). With no option, same as `-s` (coreutils uname.c).
+// clippy::needless_borrow: the reborrows of the local Strings are what
+// rustc 1.91 needs to infer the `push` closure's lifetime; newer rustc
+// relaxed that inference.
+#[allow(clippy::needless_borrow)]
 pub fn execute_uname(args: &[String]) -> IdentityToolOutput {
     let mut fields = Fields::default();
     let mut saw_option = false;
@@ -152,11 +156,11 @@ pub fn execute_uname(args: &[String]) -> IdentityToolOutput {
         push(identity::machine(), &mut first);
         let processor = identity::processor();
         if processor != "unknown" {
-            push(processor, &mut first);
+            push(&processor, &mut first);
         }
         let hardware_platform = identity::hardware_platform();
         if hardware_platform != "unknown" {
-            push(hardware_platform, &mut first);
+            push(&hardware_platform, &mut first);
         }
         push(&identity::operating_system(), &mut first);
     } else {
@@ -176,10 +180,10 @@ pub fn execute_uname(args: &[String]) -> IdentityToolOutput {
             push(identity::machine(), &mut first);
         }
         if fields.processor {
-            push(identity::processor(), &mut first);
+            push(&identity::processor(), &mut first);
         }
         if fields.hardware_platform {
-            push(identity::hardware_platform(), &mut first);
+            push(&identity::hardware_platform(), &mut first);
         }
         if fields.operating_system {
             push(&identity::operating_system(), &mut first);

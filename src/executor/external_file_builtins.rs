@@ -5913,6 +5913,11 @@ fn cp_copy_xattrs(source: &std::path::Path, target: &std::path::Path, context_on
 fn cp_apply_preserved(source: &CpNode, target: &CpNode, mode: bool, times: bool) {
     if source.is_plain() && target.is_plain() {
         cp_apply_preserved_paths(&source.eff_path(), &target.eff_path(), mode, times);
+        // load-bearing on unix: the cfg(unix) metadata block below must
+        // not also run for plain copies (clippy sees a needless tail
+        // return on windows-only builds).
+        #[allow(clippy::needless_return)]
+        return;
     }
     #[cfg(unix)]
     {
