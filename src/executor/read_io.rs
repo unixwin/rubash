@@ -40,12 +40,12 @@ fn remap_arrivals(
     tail: &str,
 ) -> Vec<(usize, std::time::Duration)> {
     let base_bytes =
-        substitution_metadata::decode_raw_byte_markers(input[..offset].as_bytes()).len();
+        substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..offset]).len();
     let cut = base_bytes + consumed_bytes;
     let mut mapped: Vec<(usize, std::time::Duration)> = Vec::new();
     for &(cum, elapsed) in timing.arrivals() {
         let byte_pos =
-            substitution_metadata::decode_raw_byte_markers(input[..cum].as_bytes()).len();
+            substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..cum]).len();
         if byte_pos <= cut {
             continue;
         }

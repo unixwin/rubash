@@ -586,9 +586,11 @@ impl Executor {
             } else {
                 ExternalStdioSlot::LiveStderr
             };
-            let is_default_slot = |slot: &ExternalStdioSlot| match (fd, slot) {
-                (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr) => true,
-                _ => false,
+            let is_default_slot = |slot: &ExternalStdioSlot| {
+                matches!(
+                    (fd, slot),
+                    (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr)
+                )
             };
             let Some(entry) = self.fd_table.entries.get(&fd) else {
                 slots.insert(fd, default_slot);
@@ -1349,7 +1351,7 @@ impl Executor {
                 let position = self.output_entry_position(cmd, 1, &stdout_target);
                 let file = match self.adopt_preopened_combined_target(
                     position,
-                    preopened.as_deref_mut(),
+                    preopened,
                     &stdout_target,
                     stdout_redirect,
                 )? {

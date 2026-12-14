@@ -2181,11 +2181,12 @@ impl Executor {
     }
 }
 
-/// GNU `[[ a -op b ]]` comparison verdict (test.c:357 arithcomp compares the
-/// two `intmax_t` results). Shared by the literal whitelist and the full
-/// expand+eval path so the two spellings cannot drift.
 #[cfg(test)]
 mod conditional_pattern_tests {
+    //! GNU `[[ a -op b ]]` comparison verdict (test.c:357 arithcomp compares
+    //! the two `intmax_t` results). Shared by the literal whitelist and the
+    //! full expand+eval path so the two spellings cannot drift.
+    //!
     //! rubash#1092: the unquoted `[[ == ]]` RHS keeps `\\` as a literal
     //! backslash for the matcher (GNU execute_cmd.c COND_BINARY
     //! patmatch arm + subst.c:4077 cond_expand_word special=1: no quote

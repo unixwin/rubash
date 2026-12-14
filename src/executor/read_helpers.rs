@@ -1966,7 +1966,7 @@ fn find_unescaped_read_delimiter<'a>(
         None
     };
     scan(needle)
-        .or_else(|| single.as_deref().and_then(&scan))
+        .or_else(|| single.as_deref().and_then(scan))
         .or_else(|| scan(&literal))
         .map(|index| &input[..index])
 }

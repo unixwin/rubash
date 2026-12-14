@@ -82,6 +82,12 @@ impl Drop for ProcMaterialization {
             if let Ok(metadata) = std::fs::metadata(temp) {
                 let mut permissions = metadata.permissions();
                 if permissions.readonly() {
+                    // clippy::permissions_set_readonly_false flags the Unix
+                    // world-writable fallout, but this path only clears the
+                    // Windows readonly attribute so the ephemeral snapshot
+                    // can be deleted immediately; a PermissionsExt chmod
+                    // would change the kept-for-removal shape.
+                    #[allow(clippy::permissions_set_readonly_false)]
                     permissions.set_readonly(false);
                     let _ = std::fs::set_permissions(temp, permissions);
                 }

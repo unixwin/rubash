@@ -969,8 +969,8 @@ impl Executor {
         // A nested `${...}` parameter inside the indirect name (eval
         // re-expansion: ${!${1}[@]}) expands first in GNU, so the tail
         // after the balanced group decides validity.
-        if expr.starts_with("${") {
-            if let Some(end) = matching_parameter_brace(&expr[2..]) {
+        if let Some(stripped) = expr.strip_prefix("${") {
+            if let Some(end) = matching_parameter_brace(stripped) {
                 let tail = &expr[end + 3..];
                 if tail.is_empty() {
                     return true;
@@ -4107,13 +4107,13 @@ impl Executor {
             ('(', ')', 3)
         } else if word.starts_with("$[") {
             ('[', ']', 2)
-        } else if word.starts_with("((") {
+        } else if let Some(stripped) = word.strip_prefix("((") {
             // A command-position `((` word is parse_dparen's arithmetic
             // command when the inner group closes directly before `)` (GNU
             // accepts the arithmetic reading only then) or when the group
             // never closes at all (the arith reading is still pending at
             // EOF); the nested-subshell reinterpretation keeps `${` live.
-            if let Some(span) = Self::balanced_group_span(&word[2..], '(', ')') {
+            if let Some(span) = Self::balanced_group_span(stripped, '(', ')') {
                 if word[2 + span..].starts_with(')') {
                     return Some(2 + span + 1);
                 }

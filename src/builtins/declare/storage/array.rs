@@ -270,7 +270,7 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
         .unwrap_or(rendered);
     let mut default_index = 0;
     split_storage_words(inner)
-        .filter_map(|part| {
+        .map(|part| {
             if let Some((left, right)) = part.split_once('=') {
                 if let Some(index) = left
                     .strip_prefix('[')
@@ -278,12 +278,12 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
                     .and_then(|value| value.parse::<usize>().ok())
                 {
                     default_index = index + 1;
-                    return Some((index, super::decode_ansic_storage_value(right)));
+                    return (index, super::decode_ansic_storage_value(right));
                 }
             }
             let index = default_index;
             default_index += 1;
-            Some((index, super::decode_ansic_storage_value(&part)))
+            (index, super::decode_ansic_storage_value(&part))
         })
         .collect()
 }

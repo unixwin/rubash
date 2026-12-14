@@ -1094,9 +1094,9 @@ fn quoted_span_at_list(content: &str, executor: &Executor) -> Option<bool> {
                     continue;
                 };
                 let inner: String = rest[..end].chars().collect();
-                if inner.starts_with('@') {
+                if let Some(stripped) = inner.strip_prefix('@') {
                     let positional = executor.shell_state.positional_window();
-                    return Some(match at_operator_kind(&inner[1..]) {
+                    return Some(match at_operator_kind(stripped) {
                         // `${@:-x}`-family: the operator yields a scalar
                         // word, not the positional list.
                         AtOperator::Scalar => false,

@@ -5854,12 +5854,10 @@ fn dparen_open_index(chars: &[char], open_line: usize) -> Option<usize> {
                 };
                 // parse_dollar_word consumes the unit opaquely; an
                 // unterminated unit swallows the rest of the input.
-                match dollar_word_group_len(chars, index + 1, open, close) {
-                    Some(end) => {
-                        line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                        index = end;
-                    }
-                    None => return None,
+                {
+                    let end = dollar_word_group_len(chars, index + 1, open, close)?;
+                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
+                    index = end;
                 }
                 in_word = true;
                 word_tracked = false;
@@ -5904,14 +5902,12 @@ fn dparen_open_index(chars: &[char], open_line: usize) -> Option<usize> {
                     if line == open_line {
                         return Some(index);
                     }
-                    match paren_group_close(chars, index + 2) {
-                        None => return None,
-                        Some(close) => {
-                            line += chars[index..=close].iter().filter(|c| **c == '\n').count();
-                            index = close + 1;
-                            if chars.get(index) == Some(&')') {
-                                index += 1;
-                            }
+                    {
+                        let close = paren_group_close(chars, index + 2)?;
+                        line += chars[index..=close].iter().filter(|c| **c == '\n').count();
+                        index = close + 1;
+                        if chars.get(index) == Some(&')') {
+                            index += 1;
                         }
                     }
                     command_position = false;

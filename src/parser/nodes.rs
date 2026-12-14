@@ -12,12 +12,12 @@ pub enum StdinBody {
     NeedsExpansion(String),
 }
 
-impl StdinBody {
-    /// Returns the string content for storage in the legacy body field.
-    pub fn to_string(&self) -> String {
+impl std::fmt::Display for StdinBody {
+    /// Renders the string content for storage in the legacy body field.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StdinBody::Preexpanded(s) => s.clone(),
-            StdinBody::NeedsExpansion(s) => s.clone(),
+            StdinBody::Preexpanded(s) => f.write_str(s),
+            StdinBody::NeedsExpansion(s) => f.write_str(s),
         }
     }
 }
@@ -1152,11 +1152,11 @@ pub enum CoprocBodyKind {
 /// `Executor::set_current_command` for `$BASH_COMMAND`). Resets on `Clone`
 /// so a cloned and mutated node never serves stale text.
 #[derive(Default)]
-pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<String>>);
+pub(crate) struct CachedCommandText(std::sync::OnceLock<String>);
 
 impl CachedCommandText {
     pub(crate) fn get_or_init(&self, init: impl FnOnce() -> String) -> &str {
-        self.0.get_or_init(|| Box::new(init())).as_str()
+        self.0.get_or_init(init).as_str()
     }
 }
 

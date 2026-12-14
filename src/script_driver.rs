@@ -8206,12 +8206,12 @@ fn bind_table_for<'a>(
         let vi = executor.bind_editing_mode().as_deref() == Some("vi");
         let in_family = |entry: &crate::shell::bind_registry::BindEntry| {
             let keymap = entry.keymap.as_deref().map(normalize_keymap_name);
-            match (vi, keymap) {
-                (_, None) => true,
-                (false, Some("emacs-standard" | "emacs-meta" | "emacs-ctlx")) => true,
-                (true, Some("vi-insert")) => true,
-                _ => false,
-            }
+            matches!(
+                (vi, keymap),
+                (_, None)
+                    | (false, Some("emacs-standard" | "emacs-meta" | "emacs-ctlx"))
+                    | (true, Some("vi-insert"))
+            )
         };
         let snapshot = executor.bind_registry_snapshot();
         let mut table: Vec<(Vec<char>, crate::shell::bind_registry::BindKind)> = snapshot

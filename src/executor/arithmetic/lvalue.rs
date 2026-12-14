@@ -385,8 +385,7 @@ impl ConditionalArithParser<'_> {
                         // genuinely empty (the pre-pass emits `[]` for the
                         // empty-token class, so a surviving marker here is the
                         // array_expand_once verbatim arm of an empty key).
-                        let decoded_raw =
-                            super::super::decode_arithmetic_assoc_key(&raw).map(|literal| literal);
+                        let decoded_raw = super::super::decode_arithmetic_assoc_key(&raw);
                         let bracket_text = decoded_raw.as_deref().unwrap_or(&raw);
                         let key = match &decoded_raw {
                             Some(literal) => literal.clone(),

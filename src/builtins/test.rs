@@ -1172,7 +1172,7 @@ pub(crate) fn valid_number(s: &str) -> Option<i64> {
     }
     // Rust's i64::from_str_radix matches strtoimax base 10 for valid digit
     // strings; it rejects overflow the same way.
-    i64::from_str_radix(trimmed, 10).ok()
+    trimmed.parse::<i64>().ok()
 }
 
 /// GNU `ANDOR(s)` (test.c:75): true when `s` is `-a` or `-o`.

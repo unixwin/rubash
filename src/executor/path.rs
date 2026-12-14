@@ -2645,6 +2645,9 @@ unsafe fn preserve_std_handles<F: FnOnce() -> bool>(f: F) -> bool {
 /// in-process via `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)` so
 /// the shell owns the hidden console before the first child even spawns.
 #[cfg(windows)]
+// b"...\0" byte literals match the `*const u8` form windows_sys declares the
+// Win32 ANSI-string parameters with; `c"..."` would need an i8 pointer cast.
+#[allow(clippy::manual_c_str_literals)]
 fn try_alloc_hidden_console() -> bool {
     #[repr(C)]
     struct AllocConsoleOptions {

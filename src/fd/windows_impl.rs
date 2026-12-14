@@ -225,10 +225,7 @@ unsafe fn sys_get_file_information_by_handle(
     h: HANDLE,
     info: *mut BY_HANDLE_FILE_INFORMATION,
 ) -> BOOL {
-    windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-        sys_handle(h),
-        info as *mut windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
-    )
+    windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(sys_handle(h), info)
 }
 
 #[inline]

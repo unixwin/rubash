@@ -565,8 +565,8 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
         // shields its body from the outer redirect entirely: GNU opens the
         // inner redirect before the body runs, so `{ { echo a; } >n1; } >n2`
         // sends `a` to n1 and never lets n2 reach the body (niubash#118).
-        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(&own_fd1)
-            || command.append.as_deref().is_some_and(&own_fd1)
+        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(own_fd1)
+            || command.append.as_deref().is_some_and(own_fd1)
             || command.redirects.iter().any(|existing| {
                 matches!(
                     existing.kind,
@@ -579,7 +579,7 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
                 ) && existing.fd.unwrap_or(1) == 1
                     && !is_injected_group_redirect(existing)
             });
-        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(&own_fd1)
+        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(own_fd1)
             && !command.append.as_deref().is_some_and(own_fd1);
         if own_output_is_fd_alias {
             command

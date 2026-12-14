@@ -5530,10 +5530,7 @@ impl Executor {
             }
         }
 
-        let mut tail_result = match tail_result? {
-            Some(triple) => triple,
-            None => (String::new(), String::new(), 0),
-        };
+        let mut tail_result = tail_result?.unwrap_or_default();
         // The in-shell tail's own fd-2 redirects (`2>/dev/null`, `2>file`,
         // `2>&1`) are routed here; the prefix producers already died on the
         // tail's dropped fd 0, so a discarded diagnostic cannot deadlock.
@@ -6096,10 +6093,7 @@ impl Executor {
             }
         }
 
-        let (shell_out, shell_err, shell_status) = match stage_result? {
-            Some(triple) => triple,
-            None => (String::new(), String::new(), 0),
-        };
+        let (shell_out, shell_err, shell_status) = stage_result?.unwrap_or_default();
         statuses[shell_index] = shell_status;
 
         let write_status = if last_is_process {

@@ -1036,7 +1036,7 @@ fn update_command_substitution_reserved_word_depth(
             if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
-            return false;
+            false
         }
     }
 }

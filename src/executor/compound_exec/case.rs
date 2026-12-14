@@ -1325,10 +1325,8 @@ impl Executor {
         let mut map = std::collections::HashMap::new();
         let mut rest = raw;
         while let Some((_, end, name)) = find_case_pattern_array_at(rest) {
-            map.entry(name.clone()).or_insert_with(|| {
-                let entry = self.case_pattern_array_at_first(&name);
-                entry
-            });
+            map.entry(name.clone())
+                .or_insert_with(|| self.case_pattern_array_at_first(&name));
             rest = &rest[end..];
         }
         map

@@ -70,9 +70,10 @@ fn present_source(source: &str) -> &str {
 pub fn render_caller(frames: &[FrameSnapshot], level: usize) -> Option<String> {
     let frame = frames.get(level + 1)?;
     Some(format!(
-        "{} {}",
+        "{} {} {}",
         frame.line,
-        format!("{} {}", frame.function, present_source(&frame.source))
+        frame.function,
+        present_source(&frame.source)
     ))
 }
 
