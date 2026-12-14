@@ -7,9 +7,7 @@ mod endpoints;
 
 pub(crate) use endpoints::*;
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::executor::substitution_metadata::bytes_to_shell_text;
