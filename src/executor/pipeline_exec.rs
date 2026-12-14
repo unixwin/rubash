@@ -3284,6 +3284,62 @@ impl Executor {
         !self.command_first_word_is_function(command)
     }
 
+    /// rubash#4445 follow-up: the inline echo/printf slot arms render
+    /// their payload in memory and hand the driver the whole stage
+    /// output, so the consumer-boundary reconstruction sees a payload
+    /// past the pipe capacity and rewrites the element to the SIGPIPE
+    /// shape (141) without ever consulting the disposition. GNU's
+    /// forked element instead writes into the reader-less pipe: past
+    /// the capacity the write fails EPIPE and the disposition decides
+    /// the verdict — SIGPIPE ignored (`trap '' PIPE`, the disposition
+    /// a fork inherits) folds the failure into the builtin's
+    /// sh_chkwrite verdict (`<builtin>: write error: Broken pipe`,
+    /// status 1 — the modernish BUG_PUTIOERR face), while the default
+    /// disposition and an inherited caught trap (reset in the element's
+    /// fork) die silently at 141 (oracle bash 5.3.20 probes: g1/g4
+    /// transcripts in the regression pins). Only fires when the driver
+    /// armed `pipeline_stage_dead_pipe` (the downstream slot never
+    /// reads stdin) and the payload passes the capacity — at or under
+    /// it the whole write completes and the element succeeds. The
+    /// payload truncates at the capacity in every verdict, exactly
+    /// what the dead-pipe capture budget admits for the compound and
+    /// builtin funnels, so the boundary reconstruction
+    /// (written > read + capacity) stays quiet and does not
+    /// double-handle this element.
+    ///
+    /// Returns `Some((kept_bytes, stderr_line, status))` when the
+    /// verdict applies; `None` leaves the arm's nominal result.
+    fn inline_slot_dead_pipe_verdict(
+        &self,
+        builtin: &str,
+        output_len: usize,
+    ) -> Option<(usize, String, i32)> {
+        if !self.pipeline_stage_dead_pipe
+            || output_len <= crate::executor::shell_options::DEAD_PIPE_CAPACITY
+        {
+            return None;
+        }
+        let kept = crate::executor::shell_options::DEAD_PIPE_CAPACITY;
+        match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE") {
+            // Ignored survives the fork: sh_chkwrite folds the failure
+            // into the builtin's status with the diagnostic. Returning
+            // it as the arm's stderr hands it to the driver's stage
+            // routing — the stage's own fd-2 binding, emitted before
+            // the next stage runs, the element-fork ordering.
+            Some(action) if action.is_empty() => {
+                let line = format!(
+                    "{}{builtin}: write error: Broken pipe\n",
+                    self.diagnostic_prefix()
+                );
+                Some((kept, line, 1))
+            }
+            // Default dies; an inherited caught trap was reset in the
+            // element's fork (execute_cmd.c reset_signal_handlers), so
+            // it dies too — both silently at 141, no trap dispatch.
+            _ => Some((kept, String::new(), 141)),
+        }
+    }
+
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
         let Some(word) = command.words.first() else {
             return false;
@@ -8860,6 +8916,18 @@ impl Executor {
                     args.iter().map(String::as_str),
                     &mut output,
                 )?;
+                // rubash#4445: the reader-less-pipe verdict for a payload
+                // past the pipe capacity (see inline_slot_dead_pipe_verdict).
+                if let Some((kept, stderr_line, status)) =
+                    self.inline_slot_dead_pipe_verdict("echo", output.len())
+                {
+                    output.truncate(kept);
+                    return Ok(Some((
+                        crate::executor::substitution_metadata::bytes_to_shell_text(&output),
+                        stderr_line,
+                        status,
+                    )));
+                }
                 Ok(Some((
                     crate::executor::substitution_metadata::bytes_to_shell_text(&output),
                     String::new(),
@@ -8874,7 +8942,7 @@ impl Executor {
                 // diagnostics (e.g. `printf '%d\n' 5 bad 7` prints 5,
                 // the `bad: invalid number` diagnostic, then 0, 7), and
                 // the two-Vec split loses that order.
-                let log = super::trap_stack_builtins::OrderedOutputLog::new();
+                let mut log = super::trap_stack_builtins::OrderedOutputLog::new();
                 // rubash#3453: tag printf's rendering pass boundaries
                 // into the log — the driver's stream routing drops the
                 // passes GNU's printf.def:819 ferror abort never
@@ -8888,6 +8956,26 @@ impl Executor {
                     &mut log.stderr_writer(),
                     Some(&mut pass_boundary),
                 )?;
+                // rubash#4445: the reader-less-pipe verdict for a payload
+                // past the pipe capacity (see inline_slot_dead_pipe_verdict).
+                // The fold runs on the ordered log so the stream routing
+                // sees the truncated fd-1 channel plus the trailing
+                // diagnostic chunk, keeping every transport consistent.
+                let mut status = status;
+                {
+                    let written: usize = log
+                        .chunks()
+                        .iter()
+                        .filter(|(fd, _)| *fd == 1)
+                        .map(|(_, bytes)| bytes.len())
+                        .sum();
+                    if let Some((kept, stderr_line, verdict)) =
+                        self.inline_slot_dead_pipe_verdict("printf", written)
+                    {
+                        log.truncate_stdout_channel(kept, stderr_line.as_bytes());
+                        status = verdict;
+                    }
+                }
                 let mut output = Vec::new();
                 let mut stderr = Vec::new();
                 let mut chunks = Vec::new();

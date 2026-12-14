@@ -89,6 +89,36 @@ impl OrderedOutputLog {
         self.chunks.borrow().is_empty()
     }
 
+    /// rubash#4445: cut the fd-1 channel at `keep` bytes total — the
+    /// reader-less pipe capacity the dead-pipe verdict admits — and
+    /// append `diagnostic` as the trailing fd-2 chunk (GNU sh_chkwrite
+    /// prints once, after the last successful output). Pass-boundary
+    /// markers survive; fd-1 chunks emptied by the cut are dropped.
+    pub(in crate::executor) fn truncate_stdout_channel(&mut self, keep: usize, diagnostic: &[u8]) {
+        let mut chunks = self.chunks.borrow_mut();
+        let mut remaining = keep;
+        let mut overflowed = false;
+        for (fd, bytes) in chunks.iter_mut() {
+            if *fd != 1 {
+                continue;
+            }
+            if overflowed {
+                bytes.clear();
+                continue;
+            }
+            if bytes.len() > remaining {
+                bytes.truncate(remaining);
+                overflowed = true;
+            } else {
+                remaining -= bytes.len();
+            }
+        }
+        chunks.retain(|(fd, bytes)| *fd == u8::MAX || !bytes.is_empty());
+        if !diagnostic.is_empty() {
+            chunks.push((2, diagnostic.to_vec()));
+        }
+    }
+
     pub(in crate::executor) fn chunks(&self) -> std::cell::Ref<'_, Vec<(u8, Vec<u8>)>> {
         self.chunks.borrow()
     }
