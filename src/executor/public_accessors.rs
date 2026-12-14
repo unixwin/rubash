@@ -2093,19 +2093,24 @@ impl Executor {
             // process, so a relative name is joined onto PWD before
             // canonicalizing (canonicalize then also makes it
             // physical, like getcwd-based realpath).
-            let path = if std::path::Path::new(&source).is_absolute() {
-                std::path::PathBuf::from(&source)
-            } else {
-                match self.shell_state.env_vars.get("PWD") {
-                    Some(pwd) if pwd.starts_with('/') => {
-                        std::path::PathBuf::from(pwd.as_str()).join(&source)
-                    }
-                    _ => self.resolve_shell_path(&source),
-                }
-            };
+            // The candidate handed to canonicalize must be a NATIVE
+            // path: the as-given name and $PWD are shell-domain
+            // spellings (`sub/s.sh`, `/c/...`), which native
+            // canonicalize cannot open on Windows, so this branch
+            // silently fell back to the name as given there
+            // (niubash#955 census; audit B4-F01 on Windows).
+            // anchored_file_operand is the G-02 resolution the file
+            // builtins share: translate the spelling, then anchor a
+            // relative result at the session cwd (the post-`cd`
+            // directory, not the process cwd). The result is rendered
+            // through shell_pwd_display_path -- the one display exit
+            // every PWD producer shares -- so the pushed entry
+            // composes with $PWD in a single path domain.
+            let path =
+                crate::executor::path::anchored_file_operand(&source, &self.shell_state.env_vars);
             std::fs::canonicalize(path)
                 .ok()
-                .map(|path| Self::debugger_source_path(&path))
+                .map(|path| crate::executor::path::shell_pwd_display_path(&path.to_string_lossy()))
                 .unwrap_or(source)
         } else {
             source
