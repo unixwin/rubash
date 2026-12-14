@@ -103,8 +103,7 @@ fn plain_dump_formats_match_rl_print_keybinding() {
 
 #[test]
 fn parse_unix_command_spec_colon_form() {
-    let (keyseq, command) =
-        parse_unix_command_spec(r#""\C-g": echo bound-c-g"#).expect("parses");
+    let (keyseq, command) = parse_unix_command_spec(r#""\C-g": echo bound-c-g"#).expect("parses");
     assert_eq!(keyseq, "\\C-g");
     assert_eq!(command, "echo bound-c-g");
 }
@@ -239,7 +238,8 @@ fn inputrc_old_style_lines_bind_and_diagnose() {
     // rl_parse_and_bind, so old-style keyname lines bind (with
     // the keymap stamp of the file's position) and their
     // diagnostics surface with file/line position.
-    let text = "Control-t: undo\nset editing-mode vi\nControl-y: \"echo hi\"\nControl-x: prefix-meta\n";
+    let text =
+        "Control-t: undo\nset editing-mode vi\nControl-y: \"echo hi\"\nControl-x: prefix-meta\n";
     let parsed = parse_inputrc_with_env(text, "rc", &InputrcEnv::default(), &mut |_| None);
     assert_eq!(parsed.bindings.len(), 3);
     assert_eq!(
