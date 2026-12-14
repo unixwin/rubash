@@ -96,11 +96,9 @@ pub(in crate::executor) fn parse_indirect_pattern_removal(
 /// stripping to empty). Mirrors the greedy pairing of
 /// shell_text_to_raw_bytes.
 pub(in crate::executor) fn marker_pair_split_points(value: &str) -> Vec<usize> {
-    if !value.contains(
-        char::from_u32(crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
-            .expect("sentinel is valid"),
-    ) && !value.contains(crate::executor::markers::LITERAL_CHAR_ESCAPE)
-    {
+    let has_raw = char::from_u32(crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel));
+    if !has_raw && !value.contains(crate::executor::markers::LITERAL_CHAR_ESCAPE) {
         return Vec::new();
     }
     let mut points = Vec::new();
@@ -294,10 +292,8 @@ pub(in crate::executor) fn remove_matching_suffix(
 
 /// Check if the pattern contains raw-byte marker sentinels (U+E000).
 fn pattern_has_raw_byte_markers(pattern: &str) -> bool {
-    pattern.contains(
-        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-            .expect("raw-byte sentinel is a valid char"),
-    )
+    let raw = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE);
+    raw.is_some_and(|sentinel| pattern.contains(sentinel))
 }
 
 /// Byte-level prefix removal for patterns containing raw-byte markers.

@@ -343,8 +343,10 @@ impl Executor {
             // CONTINUES — 5.2 exited here, but docs/architecture.md pins the
             // 5.3.0 baseline (probe D: `-c 'exit abc; echo AFTER'` prints
             // AFTER, $?=2).
-            let exit_row =
-                super::builtin_table::builtin_table_row("exit").expect("exit row in BUILTIN_TABLE");
+            let Some(exit_row) = super::builtin_table::builtin_table_row("exit") else {
+                self.exit_code = 1;
+                return Ok(Ok(()));
+            };
             if rest.first().is_some() {
                 // get_exitstat's acceptance rule is general.c:248
                 // valid_number (intmax_t): whitespace-padded numerics
@@ -450,9 +452,7 @@ impl Executor {
         // `builtins::command::execute` wrote straight to process stdio).
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("command") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::command::execute_with_io(
                 row,
@@ -462,6 +462,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::command::CommandAction::Complete(1)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         Ok(match action {
