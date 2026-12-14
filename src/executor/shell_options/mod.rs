@@ -4,7 +4,7 @@ use capture_io::*;
 pub(in crate::executor) use capture_io::{
     active_capture_stream, background_capture_write_end, begin_capture_timing,
     begin_stdout_capture, capture_stdout, capture_stdout_streamed, capture_timing_note_field,
-    capture_timing_note_thread, capture_timing_set_prefix, end_capture_timing, feed_child_stdin,
+    capture_timing_set_prefix, end_capture_timing, feed_child_stdin,
     is_broken_pipe_error, output_fifo_validation_via_anchor, probe_input_redirect_gate,
     probe_output_redirect, probe_output_redirect_append_file, probe_output_redirect_file,
     redirect_fifo_access_error, redirect_path_is_fifo, register_background_capture_writer,
