@@ -258,7 +258,6 @@ where
         // names outlive it; drop the machine first to release the
         // &mut Diag borrow before reading the scan status.
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             diag.flush_with(|| diag_prolog(env_vars));
@@ -388,7 +387,6 @@ where
             }
         }
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             diag.flush_with(|| diag_prolog(env_vars));

@@ -1304,9 +1304,7 @@ impl Executor {
                 crate::parser::RedirectKind::DuplicateInput
                 | crate::parser::RedirectKind::DuplicateOutput => {
                     let target = self.expand_redirect_target(redirect);
-                    let Some(source) = redirect_target_fd(&target) else {
-                        return None;
-                    };
+                    let source = redirect_target_fd(&target)?;
                     if seen.contains(&source) {
                         return None;
                     }

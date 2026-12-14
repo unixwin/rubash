@@ -185,9 +185,7 @@ fn whitespace_led_bad_substitution_word(word: &str) -> Option<String> {
     let mut rest = word;
     while let Some(start) = rest.find("${") {
         let after_start = &rest[start + 2..];
-        let Some(end) = matching_parameter_brace(after_start) else {
-            return None;
-        };
+        let end = matching_parameter_brace(after_start)?;
         if after_start.chars().next().is_some_and(char::is_whitespace) {
             return Some(word.to_string());
         }
@@ -3884,9 +3882,7 @@ impl Executor {
     ) -> Option<Vec<String>> {
         let was_quoted = word.starts_with(STORAGE_WORD_PREFIX);
         let word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
-        let Some(rest) = word.strip_prefix("${") else {
-            return None;
-        };
+        let rest = word.strip_prefix("${")?;
         // GNU parse.y's dolbrace state machine (POSIX mode, Austin Group
         // Interp 221) treats a single quote inside a double-quoted ${...}
         // as literal text, so the first `}` closes the expansion:

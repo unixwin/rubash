@@ -902,10 +902,7 @@ impl Executor {
                     // and stash it as the own binding, so the spawn
                     // stamps this one description at N and the dup
                     // shares it — GNU's open-then-dup2 shape.
-                    let Some((file, path)) = self.materialize_async_stdin_body(cmd, position)
-                    else {
-                        return None;
-                    };
+                    let (file, path) = self.materialize_async_stdin_body(cmd, position)?;
                     let bound = FileFd::from_file(file, path);
                     self.own_input_bindings.insert(fd, bound.clone());
                     return Some(bound);

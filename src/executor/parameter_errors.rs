@@ -457,9 +457,7 @@ impl Executor {
         let mut rest = word;
         while let Some(start) = rest.find("${") {
             let after_start = &rest[start + 2..];
-            let Some(end) = matching_parameter_brace(after_start) else {
-                return None;
-            };
+            let end = matching_parameter_brace(after_start)?;
             let inner = &after_start[..end];
             if let Some((name, require_non_empty)) = parse_parameter_assignment_operator(inner) {
                 // GNU only reports when the assignment is actually
@@ -557,9 +555,7 @@ impl Executor {
         let mut rest = word;
         while let Some(start) = rest.find("${") {
             let after_start = &rest[start + 2..];
-            let Some(end) = matching_parameter_brace(after_start) else {
-                return None;
-            };
+            let end = matching_parameter_brace(after_start)?;
             let inner = &after_start[..end];
             if let Some((name, require_non_empty)) = parse_parameter_assignment_operator(inner) {
                 if let Some(base) = name
@@ -4967,9 +4963,7 @@ impl Executor {
             if !base.is_empty() && base.chars().all(|c| c.is_ascii_digit())
                 || base.len() == 1 && matches!(base, "#" | "?" | "@" | "*")
             {
-                let Some(target) = self.indirect_holder_target_name(base) else {
-                    return None;
-                };
+                let target = self.indirect_holder_target_name(base)?;
                 if target.ends_with("[@]") || target.ends_with("[*]") {
                     return None;
                 }

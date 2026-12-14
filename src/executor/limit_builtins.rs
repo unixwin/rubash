@@ -699,9 +699,7 @@ fn kill_request(words: &[String]) -> Option<KillRequest> {
             {
                 return None;
             }
-            let Some(sigspec) = words.get(index + 1) else {
-                return None;
-            };
+            let sigspec = words.get(index + 1)?;
             signal = crate::signals::signal_number_for_spec(sigspec)?;
             check_only |= signal == 0;
             saw_signal = true;

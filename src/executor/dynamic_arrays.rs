@@ -955,9 +955,7 @@ impl Executor {
             // PIPESTATUS arm above.
             "BASH_ARGV0" => {
                 let cells = self.shell_state.dynamic_cells.borrow();
-                let Some(value) = cells.values.get("BASH_ARGV0") else {
-                    return None;
-                };
+                let value = cells.values.get("BASH_ARGV0")?;
                 let mut flags = String::new();
                 flags.push_str(readonly);
                 flags.push_str(exported);

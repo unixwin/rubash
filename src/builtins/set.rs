@@ -315,7 +315,6 @@ where
             }
         }
         let optopt = opt.optopt();
-        drop(opt);
         if diag.status() != 0 {
             // The machine already reported the character
             // (bashgetopt.c:99-101 sh_invalidopt + '?' return);

@@ -2952,9 +2952,7 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
                         }
                         line_start = line_end + 1;
                     };
-                    let Some(&(opener, saved_double)) = openers.last() else {
-                        return None;
-                    };
+                    let &(opener, saved_double) = openers.last()?;
                     if opener == usize::MAX {
                         // The innermost opener is a plain `(` group, not a
                         // `$(`: the header `)` would close the group, not a
@@ -2992,7 +2990,7 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
             _ => index += 1,
         }
     }
-    let Some((
+    let (
         opener,
         paren,
         header_end,
@@ -3001,10 +2999,7 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
         _strip_tabs,
         _quoted,
         terminated,
-    )) = candidate
-    else {
-        return None;
-    };
+    ) = candidate?;
     // The candidate must still be what keeps the line open: nothing may
     // have opened (nested substitution, quote) after it, and the
     // substitution itself must never have closed. The double flag rides

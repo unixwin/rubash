@@ -3694,7 +3694,6 @@ fn issue863_gap7_guard_sequential_attempts_share_live_state() {
         vec!["q1", "q2"],
         "the inner attempt through the same guard resolves the spec the outer attempt registered"
     );
-    drop(attempt);
     let outcome = session.run("compopt", &RunOptions::new()).expect("run");
     assert_eq!(
         outcome.status, 1,
@@ -3780,7 +3779,6 @@ fn issue863_gap8_finish_trap_step_observes_pending_status() {
     // into a consuming close used to fake.
     let mut finish = session.begin_finish(41);
     assert_eq!(finish.run_exit_trap(), 41);
-    drop(finish);
     assert_eq!(read(&dir, "trap_saw"), "saw=41\n");
 }
 
@@ -3795,7 +3793,6 @@ fn issue863_gap8_finish_trap_exit_overrides_pending_status() {
     assert_eq!(outcome.status, 7);
     assert!(outcome.trap_ran);
     assert!(outcome.duties_run);
-    drop(finish);
     drop(session);
 
     // The trap.c:1081 arm: plain completion keeps the pending

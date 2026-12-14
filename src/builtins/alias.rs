@@ -137,7 +137,6 @@ where
             }
         }
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             diag.flush_with(|| prolog.clone());
@@ -239,7 +238,6 @@ where
             }
         }
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             diag.flush_with(|| prolog.clone());

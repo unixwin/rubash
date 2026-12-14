@@ -825,9 +825,7 @@ fn parse_bre_atoms(
                             end += 1;
                         }
                         if pattern.get(end) == Some(&':') && pattern.get(end + 1) == Some(&']') {
-                            let Some(class_ranges) = named_char_class_ranges(&name) else {
-                                return None;
-                            };
+                            let class_ranges = named_char_class_ranges(&name)?;
                             ranges.extend(class_ranges);
                             index = end + 2;
                             continue;

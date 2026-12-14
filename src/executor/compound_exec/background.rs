@@ -1653,11 +1653,7 @@ impl Executor {
         }
         // Same PATH resolution execute_external_inner uses; a name that does
         // not resolve keeps today's child-side "command not found" behavior.
-        let Some(program) =
-            crate::executor::path::find_user_command(name, &self.shell_state.env_vars)
-        else {
-            return None;
-        };
+        let program = crate::executor::path::find_user_command(name, &self.shell_state.env_vars)?;
         // Script files need the shell fallback the wrapper's child provides.
         if crate::executor::path::should_run_with_shell(&program) {
             return None;

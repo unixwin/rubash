@@ -197,9 +197,7 @@ fn parse_if_command_after_condition(
                 },
                 SectionOutcome::Eof | SectionOutcome::AbortedThen => None,
             };
-        let Some((mut condition, elif_then)) = elif_condition else {
-            return None;
-        };
+        let (mut condition, elif_then) = elif_condition?;
         let elif_then_keyword = tokens[elif_then].value.clone();
         let elif_then_keyword_metadata = build_keyword_metadata(&tokens[elif_then]);
         let condition_terminator = condition_terminator_before(tokens, elif_then);

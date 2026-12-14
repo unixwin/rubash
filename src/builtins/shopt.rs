@@ -225,7 +225,6 @@ where
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
-        drop(opt);
         if scan_failed {
             // The machine reported the character; shopt.def's scan
             // switch adds the usage and returns EX_USAGE.

@@ -35,9 +35,7 @@ impl crate::executor::Executor {
         // declared variable still occupies env storage with an empty value,
         // and the empty-string check below covers eval.c:329-330's
         // `command_to_execute && *command_to_execute`.
-        let Some(value) = self.get_env("PROMPT_COMMAND").map(str::to_owned) else {
-            return None;
-        };
+        let value = self.get_env("PROMPT_COMMAND").map(str::to_owned)?;
         if value.trim().is_empty() {
             return None;
         }
@@ -69,9 +67,7 @@ impl crate::executor::Executor {
             // (rubash#430). Existing elements in index order (GNU
             // array_to_argv walks the element list — sparse holes never
             // stop the walk), empties skipped (eval.c:296-298).
-            let Some(storage) = array_storage else {
-                return None;
-            };
+            let storage = array_storage?;
             let mut last = 0;
             for (_, element) in crate::executor::arrays::indexed_array_entries(&storage) {
                 let element = crate::executor::arrays::normalize_array_expanded_value(element);

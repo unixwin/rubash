@@ -1672,9 +1672,7 @@ fn skip_command_substitution_heredoc_body(chars: &[(usize, char)], cursor: usize
     } else {
         header.trim_start()
     };
-    let Some(raw_delimiter) = trimmed.split_whitespace().next() else {
-        return None;
-    };
+    let raw_delimiter = trimmed.split_whitespace().next()?;
     let delimiter = raw_delimiter
         .trim_matches(['\'', '"'])
         .trim_start_matches('\\');

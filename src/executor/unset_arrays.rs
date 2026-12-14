@@ -575,9 +575,7 @@ impl Executor {
             // GNU variables.c:2064-2066: a missing or empty nameref cell
             // ends the search with NULL (vflags=0), so the caller skips the
             // nounset/readonly checks yet still unbinds NAME itself.
-            let Some(cell) = self.shell_state.env_vars.get(&last) else {
-                return None;
-            };
+            let cell = self.shell_state.env_vars.get(&last)?;
             if cell.is_empty() {
                 return None;
             }
@@ -680,13 +678,11 @@ impl Executor {
         // backtick keys here exactly as it did on the direct path (#3493).
         // Split verbatim when oneword, falling back to the quote-aware
         // scan exactly as unset_array_element's oneword arm does.
-        let Some((base, subscript)) = (if oneword {
+        let (base, subscript) = (if oneword {
             split_oneword_array_subscript(name).or_else(|| parse_array_subscript(name))
         } else {
             parse_array_subscript(name)
-        }) else {
-            return None;
-        };
+        })?;
         if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, base) {
             return None;
         }
@@ -708,14 +704,11 @@ impl Executor {
             }
             referent = cell;
         }
-        let Some(cell) = self
+        let cell = self
             .shell_state
             .env_vars
             .get(&referent)
-            .filter(|cell| is_shell_name(cell))
-        else {
-            return None;
-        };
+            .filter(|cell| is_shell_name(cell))?;
         let cell = cell.clone();
         // GNU builtins/set.def:887 + builtins/common.c:1050-1051: the
         // W_ARRAYREF word's vflags (VA_ONEWORD|VA_NOEXPAND) travel with
@@ -861,15 +854,13 @@ impl Executor {
         // quote-aware path already produces exactly that - keep it. It
         // also stays off for the array_expand_once (VA_NOEXPAND-only,
         // no VA_ONEWORD) call: only W_ARRAYREF gets the last-`]` close.
-        let Some((array_name, subscript)) = (if oneword {
+        let (array_name, subscript) = (if oneword {
             split_oneword_array_subscript(name)
                 .filter(|(base, _)| is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base))
                 .or_else(|| parse_array_subscript(name))
         } else {
             parse_array_subscript(name)
-        }) else {
-            return None;
-        };
+        })?;
         // rubash#3573: GNU variables.c:3839 — an unbound dynamic
         // variable's element unset is a silent no-op; the owner table
         // is a separate object and survives.
@@ -892,9 +883,7 @@ impl Executor {
             self.sync_dynamic_assoc_vars();
             return Some(0);
         }
-        let Some(current) = self.shell_state.env_vars.get(array_name).cloned() else {
-            return None;
-        };
+        let current = self.shell_state.env_vars.get(array_name).cloned()?;
 
         // GNU unset.def:975-977: with shell_compatibility_level <= 51
         // (BASH_COMPAT=51 or lower) unset passes VA_ALLOWALL, and
