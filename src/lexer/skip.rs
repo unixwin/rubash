@@ -177,9 +177,9 @@ impl<'a> Lexer<'a> {
             }
             // rubash#2784 pattern-content witness advance (mirror of
             // the oracle's advance in skip_parenthesized_unit_corrected).
-            if case_depth == 0 {
-                case_pattern_seen = false;
-            } else if c == ';' && matches!(next, Some(';') | Some('&')) && case_pattern_region {
+            if case_depth == 0
+                || (c == ';' && matches!(next, Some(';') | Some('&')) && case_pattern_region)
+            {
                 case_pattern_seen = false;
             } else if case_in_stage == 3
                 && case_pattern_region
@@ -2427,9 +2427,9 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
         // a `;;`-family re-arm starts a fresh list; any other
         // non-whitespace char (or an in-progress pattern word) while
         // the region is armed is pattern content.
-        if case_depth == 0 {
-            case_pattern_seen = false;
-        } else if ch == ';' && matches!(next, Some(';') | Some('&')) && case_pattern_region {
+        if case_depth == 0
+            || (ch == ';' && matches!(next, Some(';') | Some('&')) && case_pattern_region)
+        {
             case_pattern_seen = false;
         } else if case_in_stage == 3
             && case_pattern_region
@@ -4082,9 +4082,9 @@ fn comsub_body_dangling_redirect(
                     '>' if chars.get(end) == Some(&'>') => end += 1,
                     _ => {}
                 }
-                if matches!(chars.get(end), Some('&') | Some('|')) {
-                    end += 1;
-                } else if ch == '<' && chars.get(end) == Some(&'>') {
+                if matches!(chars.get(end), Some('&') | Some('|'))
+                    || (ch == '<' && chars.get(end) == Some(&'>'))
+                {
                     end += 1;
                 }
                 // Skip blanks and backslash-newline continuations: the

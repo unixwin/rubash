@@ -4636,9 +4636,7 @@ fn invalid_based_literal(expression: &str) -> Option<(String, &'static str)> {
         let token = &expression[start..token_end];
         let base = expression[start..digits_start - 1].parse::<u32>().ok();
         let digits = &expression[digits_start..index];
-        let error = if token_end != index {
-            ArithmeticLiteralError::InvalidNumber
-        } else if base == Some(0) {
+        let error = if token_end != index || base == Some(0) {
             ArithmeticLiteralError::InvalidNumber
         } else if base.is_none() || !base.is_some_and(|base| (2..=64).contains(&base)) {
             ArithmeticLiteralError::InvalidBase

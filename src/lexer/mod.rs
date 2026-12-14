@@ -1237,12 +1237,10 @@ impl GroupScanFeeder {
             if comparable == value {
                 found = true;
             } else if allow_closing_paren
-                && comparable.starts_with(value.as_str())
-                && comparable[value.len()..].contains(')')
+                && (strip_suffix_match
+                    || (comparable.starts_with(value.as_str())
+                        && comparable[value.len()..].contains(')')))
             {
-                found = true;
-                found_with_warning = true;
-            } else if allow_closing_paren && strip_suffix_match {
                 found = true;
                 found_with_warning = true;
             } else if self.in_comsub

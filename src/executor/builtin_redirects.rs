@@ -867,6 +867,10 @@ impl Executor {
             .map(|_| ())
     }
 
+    // clippy::if_same_then_else: the redirect dispatch chain uses
+    // deliberately empty no-op arms (an fd_var carrier or a closed target
+    // simply consume the redirect without writing).
+    #[allow(clippy::if_same_then_else)]
     pub(in crate::executor) fn apply_no_output_builtin_redirects_with_status(
         &mut self,
         cmd: &CommandNode,

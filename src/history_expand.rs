@@ -950,9 +950,7 @@ pub fn history_tokenize_word(string: &str, ind: usize, comment_char: char) -> us
     if i < len && member(chars[i], "<>;&|") {
         let peek = chars.get(i + 1).copied();
         if peek == Some(chars[i]) {
-            if peek == Some('<') && chars.get(i + 2) == Some(&'-') {
-                i += 1;
-            } else if peek == Some('<') && chars.get(i + 2) == Some(&'<') {
+            if peek == Some('<') && matches!(chars.get(i + 2), Some(&'-') | Some(&'<')) {
                 i += 1;
             }
             return i + 2;
@@ -1157,13 +1155,10 @@ pub fn history_expand(
             // The rest of the line is a comment: no expansion.
             break;
         } else if c == ctx.chars.expand {
-            if cc.is_none_or(|ch| member(ch, NO_EXPAND_CHARS)) {
-                i += 1;
-                continue;
-            } else if dquote && cc == Some('"') {
-                i += 1;
-                continue;
-            } else if bash_history_inhibit_expansion(&chars, i, ctx) {
+            if cc.is_none_or(|ch| member(ch, NO_EXPAND_CHARS))
+                || (dquote && cc == Some('"'))
+                || bash_history_inhibit_expansion(&chars, i, ctx)
+            {
                 i += 1;
                 continue;
             } else {

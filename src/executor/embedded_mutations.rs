@@ -2931,11 +2931,7 @@ impl Executor {
         // that a closing `)` was separated from the body's last
         // token by a blank (the conditional near-token walk).
         let raw_source = source;
-        let source = if has_heredoc {
-            source.trim()
-        } else {
-            source.trim()
-        };
+        let source = source.trim();
         // Store leading newlines for the heredoc path to adjust warning
         // line numbers: when `$(` is at end of line, the comsub body starts
         // on the next line, and the `cat` command line is
@@ -3606,9 +3602,9 @@ impl Executor {
         // substitution above — the trap below runs on the caught status.
         // rubash#1563: the param-assign DISCARD class folds there too
         // (see the AST substitution tail for the discriminator).
-        let body_status = if self.evalerror_exit_toomany_pending.get() {
-            1
-        } else if body_status == 2 && self.command_expansion_failed.get() {
+        let body_status = if self.evalerror_exit_toomany_pending.get()
+            || (body_status == 2 && self.command_expansion_failed.get())
+        {
             1
         } else {
             body_status

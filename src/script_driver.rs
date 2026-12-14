@@ -8799,9 +8799,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
     // variable's -1 form, "never ask", always lists).
     let list = if !insert {
         true
-    } else if candidates.len() <= 1 {
-        false
-    } else if query_items >= 0 && candidates.len() as i64 > query_items {
+    } else if candidates.len() <= 1 || (query_items >= 0 && candidates.len() as i64 > query_items) {
         false
     } else {
         show_all || (show_unmodified && !extended) || (!extended && was_tabbed)

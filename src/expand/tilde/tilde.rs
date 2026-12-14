@@ -212,9 +212,7 @@ pub fn special_tilde_expansion<S: BuildHasher>(
             // The virtual stack: the carrier when one exists, else
             // just the (unstored) current directory.
             let stack_len = if carrier.is_empty() { 1 } else { carrier.len() };
-            let dir = if count == 0 && !from_right {
-                env_vars.get("PWD")
-            } else if from_right && count == stack_len - 1 {
+            let dir = if (count == 0 && !from_right) || (from_right && count == stack_len - 1) {
                 env_vars.get("PWD")
             } else if from_right && count < stack_len - 1 {
                 // list[count] read oldest-first is virtual index

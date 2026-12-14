@@ -4962,12 +4962,11 @@ impl Executor {
                         }
                         index = end;
                     } else {
-                        let end = if ch == '$'
+                        let end = if (ch == '$'
                             && index + 1 < chars.len()
-                            && matches!(chars[index + 1], '(' | '{' | '`')
+                            && matches!(chars[index + 1], '(' | '{' | '`'))
+                            || ch == '`'
                         {
-                            balanced_alternate_span_end(&chars, index)
-                        } else if ch == '`' {
                             balanced_alternate_span_end(&chars, index)
                         } else {
                             index + 1

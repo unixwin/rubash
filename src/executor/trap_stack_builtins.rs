@@ -384,6 +384,10 @@ impl Executor {
         None
     }
 
+    // clippy::if_same_then_else: the buffered-write dispatch chain uses
+    // deliberately empty no-op arms (a closed target or an fd-redirect
+    // arm that already wrote simply consume the stage).
+    #[allow(clippy::if_same_then_else)]
     fn write_buffered_stdout_block(
         &mut self,
         cmd: &CommandNode,
@@ -432,6 +436,9 @@ impl Executor {
         Ok(())
     }
 
+    // clippy::if_same_then_else: see write_buffered_stdout_block — the
+    // buffered-write dispatch chain uses deliberately empty no-op arms.
+    #[allow(clippy::if_same_then_else)]
     fn write_buffered_stderr_block(
         &mut self,
         cmd: &CommandNode,

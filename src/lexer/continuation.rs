@@ -679,13 +679,12 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
         }
         // rubash#2784 pattern-content witness advance (mirror of the
         // skip.rs oracle's advance).
-        if case_depth == 0 {
-            case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(i + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && case_pattern_region
+        if case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && case_pattern_region)
         {
             case_pattern_seen = false;
         } else if case_in_stage == 3
@@ -4452,13 +4451,12 @@ fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) -> Option<(
         }
         // rubash#2784 pattern-content witness (mirror of the oracle's
         // advance in skip.rs).
-        if case_depth == 0 {
-            case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(index + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && case_pattern_region
+        if case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(index + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && case_pattern_region)
         {
             case_pattern_seen = false;
         } else if case_in_stage == 3
@@ -5745,13 +5743,12 @@ pub(crate) fn close_char_residuals_advance(
         }
         // rubash#2784 pattern-content witness advance (mirror of the
         // oracle's advance in unclosed_input_close_char_posix).
-        if state.case_depth == 0 {
-            state.case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(i + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && state.case_pattern_region
+        if state.case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && state.case_pattern_region)
         {
             state.case_pattern_seen = false;
         } else if state.case_in_stage == 3

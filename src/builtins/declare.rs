@@ -767,9 +767,7 @@ where
     if !print && !names.is_empty() {
         let conflict: Option<char> = if assoc && unset_assoc {
             Some('A')
-        } else if array && unset_array {
-            Some('a')
-        } else if assoc && array {
+        } else if (array && unset_array) || (assoc && array) {
             Some('a')
         } else {
             None

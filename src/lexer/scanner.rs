@@ -1234,10 +1234,7 @@ impl<'a> Lexer<'a> {
                 if self.peek() == Some('>') {
                     self.advance();
                     Some(Token::new(TokenKind::Append, self.slice(start), start))
-                } else if self.peek() == Some('&') {
-                    self.advance();
-                    Some(Token::new(TokenKind::RedirectOut, self.slice(start), start))
-                } else if self.peek() == Some('|') {
+                } else if matches!(self.peek(), Some('&') | Some('|')) {
                     self.advance();
                     Some(Token::new(TokenKind::RedirectOut, self.slice(start), start))
                 } else {
