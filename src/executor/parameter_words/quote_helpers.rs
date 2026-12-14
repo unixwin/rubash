@@ -56,7 +56,7 @@ pub(super) struct WordPrefixScanner {
 }
 
 impl WordPrefixScanner {
-    fn new(quoted_word: bool) -> Self {
+    pub(super) fn new(quoted_word: bool) -> Self {
         Self {
             next: 0,
             quote: if quoted_word {
@@ -68,7 +68,7 @@ impl WordPrefixScanner {
         }
     }
 
-    fn scan(&mut self, prefix: &str) -> (bool, bool) {
+    pub(super) fn scan(&mut self, prefix: &str) -> (bool, bool) {
         use PrefixQuote::*;
         let bytes = prefix.as_bytes();
         let mut i = self.next;
