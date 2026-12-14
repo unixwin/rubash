@@ -2368,6 +2368,7 @@ impl Executor {
             // a console ^Z addresses (jobs.c:2400 give_terminal_to);
             // see foreground_stop_window for when the channel is live.
             let stop_window = self.foreground_stop_window();
+            let quit_window = self.foreground_quit_window();
             const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
             loop {
                 if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
@@ -2404,6 +2405,17 @@ impl Executor {
                     .is_some_and(|window| window.take_request())
                 {
                     if let Some(status) = self.windows_stop_fg_child(child, command) {
+                        return Ok(status);
+                    }
+                }
+                // rubash#4607: the console Ctrl-\ reached this foreground
+                // child — terminate it as a SIGQUIT death ($?=131, Quit
+                // notice) while keeping the interactive shell alive.
+                if quit_window
+                    .as_ref()
+                    .is_some_and(|window| window.take_request())
+                {
+                    if let Some(status) = self.windows_quit_fg_child(child, command)? {
                         return Ok(status);
                     }
                 }
@@ -2566,6 +2578,32 @@ impl Executor {
         self.background_children
             .insert(pid, crate::fd::SpawnedChild::from_owned_handle(owned, pid));
         Some(std::process::ExitStatus::from_raw((128 + stop) as u32))
+    }
+
+    /// rubash#4607 (Windows only): terminate a foreground external child on
+    /// console `Ctrl-\` (`SIGQUIT`), emit the synchronous `Quit` notice, and
+    /// synthesize exit status `128 + SIGQUIT` (`131`). If the child already
+    /// exited in the race before termination, report its natural exit status.
+    #[cfg(not(unix))]
+    fn windows_quit_fg_child(
+        &mut self,
+        child: &mut std::process::Child,
+        command: &str,
+    ) -> Result<Option<std::process::ExitStatus>, ExecuteError> {
+        use std::os::windows::process::ExitStatusExt;
+        if let Some(natural) = child.try_wait().map_err(ExecuteError::IoError)? {
+            super::read_helpers::note_reaped_child_cpu(child);
+            return Ok(Some(natural));
+        }
+        let quit = crate::signals::SIGQUIT_NUMBER;
+        let pid = child.id();
+        let _ = child.kill();
+        let _ = child.wait();
+        super::read_helpers::note_reaped_child_cpu(child);
+        self.print_fg_signal_notice_now(pid, quit, command.to_string())?;
+        Ok(Some(std::process::ExitStatus::from_raw(
+            (128 + quit) as u32,
+        )))
     }
 
     /// rubash#2398: the interactive foreground wait with job control

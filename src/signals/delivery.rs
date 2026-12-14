@@ -108,6 +108,32 @@ pub(crate) fn note_console_ctrl_z() -> bool {
     }
 }
 
+/// Deliver a console `CTRL_\` (the host's `0x1c` keypress) — the quit face
+/// beside [`note_console_ctrl_c`] and [`note_console_ctrl_z`] (rubash#4607,
+/// companion to niubash#1215 DT3). Returns whether a quit-eligible foreground
+/// wait took it.
+///
+/// Interactive shells ignore `SIGQUIT` for themselves (GNU `sig.c:333`), so
+/// routing `Ctrl-\` into the shell's self-signal queue cannot kill a
+/// foreground job. Instead, the request goes to the console quit channel
+/// (`signals::console_quit`): the eligible foreground wait in progress
+/// terminates its job with `SIGQUIT` (`$? = 131`, `Quit` notice), while with
+/// no foreground wait open (or when `trap '' QUIT` is active) the request is
+/// dropped and `false` is returned.
+///
+/// Unix: no-op (returns `false`) — the kernel delivers `SIGQUIT` to the
+/// foreground process group itself and `waitpid` reports the death.
+pub(crate) fn note_console_ctrl_quit() -> bool {
+    #[cfg(not(unix))]
+    {
+        crate::signals::console_quit::console_quit_channel().request_quit()
+    }
+    #[cfg(unix)]
+    {
+        false
+    }
+}
+
 // rubash#375/perf3: the per-command signal-poll's Windows-port catch_flag.
 // GNU run_pending_traps (trap.c:336) is `if (catch_flag == 0) return;` —
 // one int test, because the KERNEL handler (sig.c trap_handler) sets
