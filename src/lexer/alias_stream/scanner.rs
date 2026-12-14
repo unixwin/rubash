@@ -346,7 +346,7 @@ impl<'a> MainAliasScanner<'a> {
             // Same sampling instant as the batch pass: once, when the
             // scan starts (nothing executes during a gather, so the
             // flag cannot move mid-scan).
-            extglob: super::parse_extended_glob(),
+            extglob: super::super::parse_extended_glob(),
             buf: Vec::new(),
             pos: 0,
             commit: 0,
