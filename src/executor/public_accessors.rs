@@ -2557,6 +2557,15 @@ impl Executor {
         // rubash#2897: the depth this restore returns to — an in-place
         // `( )` region's process save is tagged with exactly it.
         let saved_depth = saved_state.subshell_depth.get();
+        // rubash#4442: the layer leaving at saved_depth+1 owned the
+        // layer-addressed signal lane entries queued at its own depth. A
+        // kill as the body's last command (or an unwind that skips the
+        // remaining boundaries) leaves its delivery pending with no
+        // boundary left to run it — GNU's addressed process would die (or
+        // exit) in exactly that state and the action never runs. Drop the
+        // exiting layer's entries so they cannot misfire at a LATER
+        // sibling's boundary; entries of enclosing layers stay.
+        crate::signals::mailbox::drop_layer_addressed_signals_at_depth(saved_depth + 1);
         // rubash#3387: pop the CloneBoundary baseline this boundary's
         // clone_for_child_save pushed — only when the stack top is
         // that boundary (same kind and depth). A restore whose save

@@ -2212,47 +2212,78 @@ impl Executor {
                 return Err(ExecuteError::ExitCode(128 + signal));
             }
         }
-        if self.shell_state.subshell_depth.get() > 0 && self.shell_pid == std::process::id() {
-            return Ok(());
+        let in_flat_layer =
+            self.shell_state.subshell_depth.get() > 0 && self.shell_pid == std::process::id();
+
+        // rubash#4442: a flat layer's OWN kill deliveries (`kill $BASHPID`
+        // with a trap armed — the layer-addressed lane) adjudicate at this
+        // layer's boundaries, below, against the CURRENT layer table the
+        // way bash's run_pending_traps does. Everything else — the process
+        // mailbox, the ancestor lane — stays the parent's, exactly as the
+        // process-ownership rule above requires: the two branches never
+        // mix sources.
+        let mut queue: Vec<(i32, bool, Option<i32>, bool)> = Vec::new();
+        if in_flat_layer {
+            if !crate::signals::mailbox::layer_addressed_signals_pending() {
+                return Ok(());
+            }
+            let lane = crate::signals::mailbox::take_layer_addressed_signals(
+                self.shell_state.subshell_depth.get(),
+            );
+            if lane.is_empty() {
+                return Ok(());
+            }
+            // The fourth element marks layer-addressed entries: the
+            // verdict was fixed at kill time, so a trap disarmed between
+            // the kill and this boundary drops the pending delivery
+            // instead of taking the untrapped-termsig death cells below
+            // (bash run_pending_traps dispatches a pending delivery only
+            // while its trap is still armed at dispatch time).
+            queue.extend(lane.into_iter().map(|signal| (signal, false, None, true)));
+        } else {
+            // Unix kernel-disposition reconcile (rubash#226): mirror GNU's
+            // per-signal handler state before dispatching. trap.c trap_builtin
+            // installs one handler per trapped signal (sig.c:830, sa_flags=0 --
+            // no SA_RESTART); every other terminating signal stays SIG_DFL
+            // (sig.c:315-316: initialize_terminating_signals is
+            // interactive-only), so an untrapped signal kills the process at the
+            // KERNEL, never through this queue. The boundary poll (and the trap
+            // builtin's own mutation path) keeps the two in lockstep.
+            #[cfg(unix)]
+            crate::signals::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
+
+            // rubash#1654: deliveries a flat subshell addressed to the
+            // shell's own pid were queued for THIS layer's adjudication
+            // (kill.rs ANCESTOR_SIGNALS). They go first — in GNU the
+            // addressed (parent) process acts on them while the subshell
+            // is still its foreground job, ahead of anything that arrived
+            // later — and the stale-handler check does not apply: they
+            // were never routed through this layer's kernel dispositions,
+            // so the CURRENT (restored top-level) trap table below is
+            // their only judge (trapped -> run, ignored -> drop,
+            // untrapped -> the 128+sig death).
+            let signals = crate::signals::take_pending_signals(std::process::id())?;
+            // #682: with_capacity(4) heap-allocated at every command boundary
+            // even when no delivery is pending (the common case); Vec::new()
+            // defers the allocation to the first push — identical growth
+            // semantics, one malloc/free per command removed from the floor.
+            // The third element is the ancestor entry's sender-status
+            // snapshot (rubash#2352; kernel-lane entries carry None); the
+            // fourth marks rubash#4442's layer-addressed lane, which never
+            // carries entries on this branch.
+            #[cfg(unix)]
+            queue.extend(
+                crate::signals::take_ancestor_signals()
+                    .into_iter()
+                    .map(|(signal, sender_status)| (signal, false, Some(sender_status), false)),
+            );
+            queue.extend(
+                signals
+                    .into_iter()
+                    .map(|signal| (signal, true, None, false)),
+            );
         }
-
-        // Unix kernel-disposition reconcile (rubash#226): mirror GNU's
-        // per-signal handler state before dispatching. trap.c trap_builtin
-        // installs one handler per trapped signal (sig.c:830, sa_flags=0 --
-        // no SA_RESTART); every other terminating signal stays SIG_DFL
-        // (sig.c:315-316: initialize_terminating_signals is
-        // interactive-only), so an untrapped signal kills the process at the
-        // KERNEL, never through this queue. The boundary poll (and the trap
-        // builtin's own mutation path) keeps the two in lockstep.
-        #[cfg(unix)]
-        crate::signals::reconcile_kernel_trap_dispositions(&self.shell_state.env_vars);
-
-        // rubash#1654: deliveries a flat subshell addressed to the
-        // shell's own pid were queued for THIS layer's adjudication
-        // (kill.rs ANCESTOR_SIGNALS). They go first — in GNU the
-        // addressed (parent) process acts on them while the subshell
-        // is still its foreground job, ahead of anything that arrived
-        // later — and the stale-handler check does not apply: they
-        // were never routed through this layer's kernel dispositions,
-        // so the CURRENT (restored top-level) trap table below is
-        // their only judge (trapped -> run, ignored -> drop,
-        // untrapped -> the 128+sig death).
-        let signals = crate::signals::take_pending_signals(std::process::id())?;
-        // #682: with_capacity(4) heap-allocated at every command boundary
-        // even when no delivery is pending (the common case); Vec::new()
-        // defers the allocation to the first push — identical growth
-        // semantics, one malloc/free per command removed from the floor.
-        // The third element is the ancestor entry's sender-status
-        // snapshot (rubash#2352; kernel-lane entries carry None).
-        let mut queue: Vec<(i32, bool, Option<i32>)> = Vec::new();
-        #[cfg(unix)]
-        queue.extend(
-            crate::signals::take_ancestor_signals()
-                .into_iter()
-                .map(|(signal, sender_status)| (signal, false, Some(sender_status))),
-        );
-        queue.extend(signals.into_iter().map(|signal| (signal, true, None)));
-        for (signal, stale_check, sender_status) in queue {
+        for (signal, stale_check, sender_status, layer_addressed) in queue {
             // Stale registry flag from a disposition flip (trap cleared while
             // a delivery raced): a signal the kernel no longer routes here
             // cannot be a legitimate pending trap.
@@ -2265,6 +2296,15 @@ impl Executor {
             };
             let action =
                 crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &signal_name);
+            if layer_addressed && action.is_none() {
+                // rubash#4442: the verdict was fixed at kill time; a trap
+                // disarmed between the kill and this boundary drops the
+                // pending delivery (bash run_pending_traps dispatches a
+                // pending delivery only while its trap is still armed at
+                // dispatch time). Untrapped-lane entries never carry the
+                // death cells below — the kill builtin reported success.
+                continue;
+            }
             let Some(action) = action else {
                 // Bash's default disposition for SIGCHLD is to ignore it.
                 // Child completion/reaping notifications must not turn into
@@ -2567,6 +2607,13 @@ impl Executor {
                 Err(error @ ExecuteError::ExitCode(_)) => return Err(error),
                 Err(error) => return Err(error),
             }
+        }
+        if in_flat_layer {
+            // rubash#4442: a flat layer's poll consumed only its own lane;
+            // the WP-3 debugger stop service below was never reached from
+            // inside a layer before the lane existed, and its contract
+            // belongs to the owning (top-level) poll — keep it that way.
+            return Ok(());
         }
 
         // WP-3 (design 4.4; WP-1 gaps G-05/G-10; 150-c REPORT

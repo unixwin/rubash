@@ -180,6 +180,29 @@ fn parse_signal_lines(content: &str) -> Vec<i32> {
 /// executor's signal poll without any filesystem traffic.
 static SELF_SIGNALS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 
+/// rubash#4442: deliveries a flat subshell layer addressed to its OWN
+/// projected pid (`kill $BASHPID` inside `( … )` / `$( … )`) that the
+/// layer's trap table adjudicated at kill time. Each entry carries the
+/// layer depth the kill ran at. GNU's forked layer takes the signal then —
+/// the kernel accepts or absorbs it against the disposition present at
+/// kill(2) time (trap.c:545-627 `pending_traps[sig]++`) — and runs the
+/// action at the next execute_cmd.c:643 run_pending_traps boundary IN that
+/// layer. Raw delivery instead would push the PROJECTED pid (real pid +
+/// depth offset, an ownerless number — see
+/// docs/design/process-identity-projections.md rule 2) into the OS pid
+/// space, where it collides with whatever live process (the host shell's
+/// neighbor, a just-exited child's recycled id) sits at that address and
+/// kills it with 128+sig.
+static LAYER_SIGNALS: std::sync::Mutex<Vec<(usize, i32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Lock-free "at least one layer-addressed delivery may be waiting" flag,
+/// the LAYER_SIGNALS counterpart of PENDING_ANY: an in-process layer's
+/// per-command boundary poll skips the process mailbox entirely (its
+/// entries are the parent's), so without this flag the lane mutex would be
+/// taken on every command inside every `( … )` body just to find nothing.
+static LAYER_SIGNALS_PENDING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Lock-free "at least one signal may be waiting" flag (rubash#437). The
 /// per-command boundary poll (`run_pending_signal_traps`) runs once per
 /// loop iteration; before this flag, `take_all_signals` took the
@@ -261,6 +284,74 @@ fn take_self_signals() -> Vec<i32> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     std::mem::take(&mut *queue)
+}
+
+/// rubash#4442: record a delivery the kill builtin already adjudicated —
+/// the layer's CURRENT trap table held a trap for the signal — for replay
+/// at the layer's next command boundary. The verdict was taken at delivery
+/// time (trap armed -> the action will run; ignored -> absorbed), and the
+/// boundary dispatch re-reads the CURRENT table the way bash's
+/// run_pending_traps does, so a trap re-armed to different text between
+/// the kill and the boundary runs the newer text while a disarmed one
+/// drops the pending delivery.
+pub(crate) fn queue_layer_addressed_signal(depth: usize, signal: i32) {
+    LAYER_SIGNALS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push((depth, signal));
+    LAYER_SIGNALS_PENDING.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Drain the entries QUEUED AT EXACTLY `depth` — the calling layer's own
+/// deliveries. Entries from deeper nested layers are left for their own
+/// boundaries (an inner layer's exit funnel drops its leftovers), and the
+/// parent's process mailbox is untouched (the in-layer gate keeps this
+/// poll from ever consuming it).
+pub(crate) fn take_layer_addressed_signals(depth: usize) -> Vec<i32> {
+    let mut queue = LAYER_SIGNALS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut taken = Vec::new();
+    queue.retain(|(entry_depth, signal)| {
+        if *entry_depth == depth {
+            taken.push(*signal);
+            false
+        } else {
+            true
+        }
+    });
+    if queue.is_empty() {
+        LAYER_SIGNALS_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    }
+    taken
+}
+
+/// The in-layer boundary poll's cheap gate (the LAYER_SIGNALS counterpart
+/// of PENDING_ANY): true only when some layer-addressed delivery may be
+/// waiting, so the common no-signal command inside `( … )` skips the lane
+/// mutex entirely.
+pub(crate) fn layer_addressed_signals_pending() -> bool {
+    LAYER_SIGNALS_PENDING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// rubash#4442: a flat layer at `exited_depth` is leaving the process (the
+/// restore_flat_subshell funnel) without having consumed its own lane
+/// entries — the kill was the body's last command, or an unwind skipped the
+/// remaining boundaries. GNU's addressed process would die (or exit) with
+/// the delivery still pending and the action never runs; dropping the
+/// exiting layer's entries mirrors that. Deeper entries cannot exist past
+/// their own layer's exit funnel, and shallower ones belong to enclosing
+/// layers, so both stay.
+pub(crate) fn drop_layer_addressed_signals_at_depth(exited_depth: usize) {
+    let mut queue = LAYER_SIGNALS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Entries were stamped with the depth the kill RAN at, which is the
+    // exiting layer's own depth; drop exactly those.
+    queue.retain(|(entry_depth, _)| *entry_depth != exited_depth);
+    if queue.is_empty() {
+        LAYER_SIGNALS_PENDING.store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// rubash#1654: signals a flat subshell layer addressed to the shell's
