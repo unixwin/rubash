@@ -1006,6 +1006,8 @@ impl Executor {
         Some(entry)
     }
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn restore_temporary_assignments(
         &mut self,
         previous: Vec<(

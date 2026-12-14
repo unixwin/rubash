@@ -223,6 +223,8 @@ where
 /// the writes themselves, not a before/after state diff
 /// (rubash#2448; the shopt door's tracked twin is rubash#2435). The
 /// `-o` print form (no operand) writes nothing and records nothing.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn set_with_io_and_o_writes<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],
@@ -250,6 +252,8 @@ where
     )
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn set_with_io_tracked<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],

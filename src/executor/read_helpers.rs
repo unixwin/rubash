@@ -63,6 +63,8 @@ fn rusage_counters() -> RusageCounters {
 /// state-view work, not this fix). Lock poisoning is tolerated: the
 /// accumulator is a sum, not guarded data.
 #[cfg(windows)]
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 static REAPED_CHILDREN_CPU: std::sync::LazyLock<
     std::sync::Mutex<(std::collections::HashSet<(u32, u64)>, RusageCounters)>,
 > = std::sync::LazyLock::new(|| {
@@ -1673,6 +1675,8 @@ impl ConsoleLineDiscipline {
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(in crate::executor) fn read_stdin_until(
     deadline: Option<std::time::Instant>,
     silent: bool,

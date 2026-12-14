@@ -539,6 +539,8 @@ fn parse_spec_into(spec: &str, out: &mut [(u8, ArgKind); MAX_SPEC_PAIRS]) -> Opt
 fn parsed_spec(spec: &'static str) -> &'static [(u8, ArgKind)] {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: OnceLock<Mutex<HashMap<&'static str, &'static [(u8, ArgKind)]>>> =
         OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));

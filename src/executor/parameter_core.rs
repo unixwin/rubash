@@ -734,6 +734,8 @@ impl Executor {
     /// them exactly once via `queue_pending_subscript_writes`
     /// (rubash#3649). A caller whose parse is only a probe must use the
     /// plain parse instead.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn parse_parameter_substring_with_writes<'a>(
         &self,
         name: &'a str,

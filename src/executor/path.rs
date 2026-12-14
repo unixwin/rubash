@@ -988,6 +988,8 @@ fn listed_candidates(name: &str, extensions: &[String]) -> Vec<ListedCandidate> 
 /// `cache` must be the locked lookup cache; a fingerprint mismatch resets
 /// it first, same as the walk's own entry check.
 #[cfg(not(unix))]
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn path_scan_scaffold<S: BuildHasher>(
     cache: &mut CommandLookupCache,
     env_vars: &HashMap<String, String, S>,

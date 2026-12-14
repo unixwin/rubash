@@ -328,6 +328,8 @@ unsafe fn sys_nt_query_information_file(
 }
 
 #[inline]
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 unsafe fn sys_create_process_w(
     app: *const u16,
     cmd: *mut u16,

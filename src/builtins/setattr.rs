@@ -329,6 +329,8 @@ where
     Ok(status)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn readonly_with_io<'a, I, W>(
     args: I,
     env_vars: &mut crate::shell::var_table::VarTable,

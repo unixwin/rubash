@@ -2253,6 +2253,8 @@ mod tests {
 
         let before = locale_env_snapshot();
         let barrier = Arc::new(Barrier::new(2));
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let cases: [(&str, Vec<(&str, &str)>, bool, Ordering, char); 2] = [
             ("C", vec![("LC_ALL", "C")], false, Ordering::Less, '.'),
             (

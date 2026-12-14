@@ -584,6 +584,8 @@ where
 /// `variable_context` (declare.def:565). Rubash threads the executor's
 /// function depth through here so `typeset -n` inside a function warns and
 /// continues instead of erroring.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_io_named_in_context<'a, W>(
     command_name: &str,
     args: &'a [String],

@@ -902,6 +902,8 @@ pub(crate) fn find_body_parse_error(commands: &[CommandNode]) -> Option<CommandN
     None
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn function_command(
     name: String,
     name_raw: String,

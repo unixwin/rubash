@@ -594,6 +594,8 @@ pub enum CompletionBuiltin {
     Compopt,
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub fn execute_with_io<E>(
     builtin: CompletionBuiltin,
     args: &[String],
@@ -633,6 +635,8 @@ where
 /// but carries the pre-resolved dynamic candidates (-F function COMPREPLY,
 /// -C command output, -W expanded wordlist) that only the shell engine can
 /// produce (pcomplete.c:1251 gen_compspec_completions).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_compgen_with_dynamic<E>(
     args: &[String],
     env_vars: &crate::shell::var_table::VarTable,
@@ -762,6 +766,8 @@ fn pattern_uses_extglob(pattern: &str) -> bool {
 /// engine-side kind their generator knew (niubash#863 GAP-11);
 /// text-only consumers (compgen's printed output) project to
 /// `.text` and stay byte-identical.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_completion_actions(
     actions: u64,
     word: &str,
@@ -2251,6 +2257,8 @@ fn glob_unescape_word(word: &str) -> String {
     out
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn execute_compgen<E>(
     args: &[String],
     env_vars: &crate::shell::var_table::VarTable,

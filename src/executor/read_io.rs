@@ -278,6 +278,8 @@ impl Executor {
         self.fd_read_endpoint_is_pipe(fd)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn fd_read_endpoint_is_pipe(&self, fd: u32) -> bool {
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::CoprocStdout { .. })
@@ -290,6 +292,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_input_for_command(
         &mut self,
         cmd: &CommandNode,
@@ -657,6 +661,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_input_for_command_inner(
         &mut self,
         cmd: &CommandNode,
@@ -2212,6 +2218,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_virtual_fd_stdin(
         &mut self,
         fd: u32,

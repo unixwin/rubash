@@ -971,6 +971,8 @@ fn bre_match_pieces(
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn bre_match_repetitions(
     piece: &BrePiece,
     rest: &[BrePiece],

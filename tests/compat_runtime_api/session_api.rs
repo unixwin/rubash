@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rubash::api::{
@@ -30,7 +30,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("output file written by the script")
 }
 

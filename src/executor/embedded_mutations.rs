@@ -393,6 +393,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_mut_inner(
         &mut self,
         word: &str,
@@ -539,6 +541,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_ordered_mut(
         &mut self,
         word: &str,
@@ -2918,13 +2922,12 @@ impl Executor {
             crate::executor::expand_braced_indices::PendingSubscriptWritesGuard::new();
         // GNU make_cmd.c:602-611: a heredoc inside a command substitution
         // where the `)` closes on the delimiter line (e.g. `EOF)`) is
-        // "delimited by end-of-file" and gets a warning. The heredoc path
-        // needs the untrimmed source to detect this (trailing newline
-        // distinguishes `EOF)` from `EOF\n)`). Only trim for the non-heredoc
-        // path. Also count leading newlines to adjust the comsub start line
+        // "delimited by end-of-file" and gets a warning. Both heredoc and
+        // plain bodies trim here on master; the raw text still rides along
+        // to the body-error report (rubash#2785). Also count leading
+        // newlines to adjust the comsub start line
         // for heredoc warning line numbers (GNU reports the line of the
         // `cat` command, not the line of the outer `$(`).
-        let has_heredoc = source.contains("<<");
         let leading_newlines = source.chars().take_while(|ch| *ch == '\n').count();
         // rubash#2785: the untrimmed body text rides along to the
         // body-error report — trimming here destroyed the evidence
@@ -4804,6 +4807,8 @@ fn command_substitution_contains_heredoc(source: &str) -> bool {
 /// at a recognized `esac` (parse.y:3186). A single `;` inside a clause body
 /// does NOT re-arm it — GNU accepts a nested `case` there (probe 2026-10-02:
 /// `$(case b in (b) :; case b in (b) echo IN;; esac;; esac)` prints IN).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(in crate::executor) fn update_command_substitution_case_depth_region(
     ch: char,
     single: bool,

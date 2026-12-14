@@ -143,6 +143,8 @@ fn command_pos(last: Tok, last2: Tok) -> bool {
 /// open_brace_count, PST_CONDEXPR) and returns the token; None leaves the
 /// word a plain word. Shared by the posix PRE-alias check and the default
 /// POST-alias check (parse.y:5751-5769, rubash#414).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn check_reserved_word(
     word: &str,
     quoted: bool,
@@ -252,6 +254,8 @@ pub(crate) fn expand_aliases_in_source_marked(
 /// `expand_aliases_in_source_marked` plus `(body, byte_marks)` pairs
 /// for every `$(...)` / `${ ... }` / `${| ... }` body whose pre-pass
 /// alias expansion introduced newlines (rubash#3838).
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 pub(crate) fn expand_aliases_in_source_marked_with_comsubs(
     source: &str,
     lookup: &AliasLookup<'_>,
@@ -749,6 +753,8 @@ pub(crate) fn expand_aliases_in_source_marked_with_comsubs(
 /// shell_getc without the yy_readline_get line_number bump
 /// (parse.y:2504), so those newlines are non-advancing. Earlier marks
 /// shift by the splice delta exactly like `bounds`.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn splice_alias_value(
     buf: &mut Vec<char>,
     bounds: &mut Vec<Boundary>,
@@ -946,6 +952,8 @@ fn skip_backtick(buf: &[char], mut pos: usize) -> usize {
 /// can move the close paren (`case` protects a mid-body `)`, and an alias
 /// can contribute the closing `)` itself: `short='echo ok 8 )'`).
 /// `'` bodies and `\` escapes hide `$(`; `"` and `` ` `` interiors do not.
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn expand_comsub_alias_bodies_marked(
     source: &str,
     lookup: &AliasLookup<'_>,

@@ -33,6 +33,8 @@ pub(super) struct DeclareOptions {
     pub(super) unset_trace: bool,
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_declare_attrs(
     _command_name: &str,
     names: &[&str],

@@ -679,9 +679,13 @@ pub(in crate::executor) fn assoc_entries_cached(
     parsed
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn assoc_parse_cache() -> &'static std::sync::Mutex<
     std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>,
 > {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>>,
     > = std::sync::OnceLock::new();

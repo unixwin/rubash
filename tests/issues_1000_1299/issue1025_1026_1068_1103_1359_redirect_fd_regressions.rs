@@ -331,6 +331,8 @@ fn issue_1359_autofd_write_redirect_from_function_and_group() {
 /// to EOF finishes at once; whatever the client sends on that
 /// connection is recorded. Returns the port, the shared log, a stop
 /// flag, and the accept thread.
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn start_counting_server() -> (
     u16,
     std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,

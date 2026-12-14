@@ -2855,6 +2855,8 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
     // (parse.y:4174 `~P_DQUOTE`: the nested parse starts with the outer
     // double-quote state cleared).
     let mut openers: Vec<(usize, bool)> = Vec::new();
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     let mut candidate: Option<(usize, usize, usize, usize, String, bool, bool, bool)> = None;
     while index < chars.len() {
         let ch = chars[index];
@@ -3444,6 +3446,8 @@ fn tokenize_plain(
 /// checkpointed prefix the full pass would have lexed before `offset`).
 /// Shared by the boundary resume and the opener resume: both are the same
 /// deterministic-scanner argument (see `tokenize_with_boundary`'s docs).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn tokenize_resume_from(
     mut tokens: Vec<Token>,
     input: &str,
@@ -3518,6 +3522,8 @@ fn tokenize_resume_from(
 /// class changes: the re-lex starts at the opener instead of byte 0, so a
 /// group's fold pass pays the group's own text once instead of every byte
 /// accumulated before it.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn tokenize_with_boundary(
     checkpoint: Option<BoundaryCheckpoint>,
     opener: Option<BoundaryCheckpoint>,

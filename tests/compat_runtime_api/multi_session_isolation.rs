@@ -338,8 +338,8 @@ fn multi_session_isolation_matrix() {
         for d in &dirs {
             std::fs::create_dir_all(d).unwrap();
         }
-        for i in 0..n {
-            let _statuses = run_session_serial(i, &dirs[i]);
+        for (i, dir) in dirs.iter().enumerate() {
+            let _statuses = run_session_serial(i, dir);
             // Defensive only (post-G-02 cd no longer moves the process).
             let _ = std::env::set_current_dir(&_cwd.saved);
         }

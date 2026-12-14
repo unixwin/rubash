@@ -18,7 +18,7 @@
 #![cfg(windows)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn fixture_root(tag: &str) -> PathBuf {
@@ -34,7 +34,7 @@ fn fixture_root(tag: &str) -> PathBuf {
     root
 }
 
-fn run_rubash(root: &PathBuf, script: &str) -> (String, String, bool) {
+fn run_rubash(root: &Path, script: &str) -> (String, String, bool) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
         .arg(script)

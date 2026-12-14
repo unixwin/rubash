@@ -4,7 +4,7 @@
 //!
 //! GNU bash 5.3.20 oracle behavior (script-file probes, twice confirmed):
 //! - `a[5]=x; a[2]=y; declare -p a` -> `declare -a a=([2]="y" [5]="x")`
-//! The pre-fix build printed `([5]="x" [2]="y")`.
+//!   The pre-fix build printed `([5]="x" [2]="y")`.
 
 use std::process::Command;
 

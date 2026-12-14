@@ -2198,6 +2198,8 @@ impl FdTable {
     /// offset is shared across every duplicate of this file object, so
     /// prefetching would steal bytes from sibling slots (GNU zread reads
     /// one byte at a time off unbuffered fds for the same reason).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_file_bytes(
         &mut self,
         file: Rc<FileFd>,

@@ -54,6 +54,8 @@ impl LocaleFunnelRecord {
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn assign_declare_names(
     _command_name: &str,
     names: &[&str],

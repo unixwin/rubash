@@ -263,6 +263,8 @@ impl Executor {
     /// flushed-write check does (builtins/common.c:320 sh_chkwrite), into
     /// `diag` — the opposite stream, which the caller still routes through
     /// the resolved state afterwards.
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn write_stage_stream_to_target(
         &mut self,
         cmd: &CommandNode,

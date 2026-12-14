@@ -819,6 +819,8 @@ fn skip_command_substitution_heredoc(
     None
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth(
     chars: &[char],
     index: usize,

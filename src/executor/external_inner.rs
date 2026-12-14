@@ -4942,6 +4942,8 @@ impl Executor {
     /// stamp leaves the other channel's ambient value in place — a
     /// `>&N` dup then wrote through the at-position description
     /// while reads still served the ambient one (rubash#2562).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn stamp_child_fd_description(
         &mut self,
         process: &mut Command,
@@ -4996,6 +4998,8 @@ impl Executor {
     ///   only). GNU walks ONE ordered list in the child
     ///   (redir.c:237), so deliver_fd_var_dup resolves the source
     ///   here — own list first, then the ambient table.
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn deliver_fd_var_redirect(
         &mut self,
         cmd: &CommandNode,
@@ -5877,6 +5881,8 @@ impl Executor {
         Ok(pid as u32)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn spawn_external_process(
         &mut self,
         cmd: &CommandNode,

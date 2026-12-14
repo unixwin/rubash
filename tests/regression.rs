@@ -6662,10 +6662,10 @@ mod issue_1903 {
 ///      substitution value and stranded the writer, because the
 ///      comsub cat fast path plain-reads its operand instead of
 ///      taking the rendezvous.
-/// Plus the flush side of the same one-open contract: printf's
-/// pass-granular log flushes once per rendering pass (rubash#3453),
-/// and every flush of a fifo Path target was a fresh rendezvous open
-/// — pass one paired and EOFed the reader, pass two blocked forever.
+///      Plus the flush side of the same one-open contract: printf's
+///      pass-granular log flushes once per rendering pass (rubash#3453),
+///      and every flush of a fifo Path target was a fresh rendezvous open
+///      — pass one paired and EOFed the reader, pass two blocked forever.
 #[cfg(windows)]
 mod issue_4469 {
     use super::*;

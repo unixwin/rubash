@@ -1030,6 +1030,8 @@ impl Executor {
     /// referenced array carries the integer attribute) is written to that
     /// element of the referenced array (nameref23.sub: declare -in b="a[0]";
     /// b+=1 increments a[0]).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn apply_nameref_array_element_assignment(
         &mut self,
         elem_base: &str,

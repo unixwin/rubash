@@ -687,6 +687,8 @@ impl Executor {
         // so a deferral can roll each slot back to exactly the value
         // its surviving writes imply.
         let base_stdio = stdio.clone();
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let mut slot_writes: [Vec<(usize, BackgroundStdio, Option<u32>, bool)>; 3] =
             [Vec::new(), Vec::new(), Vec::new()];
         let mut deferred_fd = [false; 3];
@@ -1105,10 +1107,14 @@ impl Executor {
     /// staged heredoc: its parent-materialized temp file cannot be
     /// replayed from the child's source, so that fd mix keeps today's
     /// parent resolution.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn background_stdio_defer_fifo_fds(
         stdio: &mut [BackgroundStdio; 3],
         base_stdio: &[BackgroundStdio; 3],
-        slot_writes: &mut [Vec<(usize, BackgroundStdio, Option<u32>, bool)>; 3],
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)] slot_writes: &mut [Vec<(usize, BackgroundStdio, Option<u32>, bool)>;
+                 3],
         consumed: &mut [bool],
         deferred_fd: &mut [bool; 3],
         fds: &[usize],

@@ -128,6 +128,8 @@ fn declare_option_scan(
 /// pairs in scan order and the first invalid byte rendered lossy,
 /// or `None` when the spec is not flag-only (an argument-kind
 /// marker is present) and the caller must use the machine.
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn scan_flag_only_spec(
     spec: &'static str,
     args: &[String],

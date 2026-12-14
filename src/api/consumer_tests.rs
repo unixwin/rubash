@@ -15,7 +15,7 @@
 //! alignment table of the row-6 gate, enforced as a test.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use super::views::{InspectionSnapshot, VariableValue};
@@ -310,7 +310,11 @@ impl Drop for GateTestSpan {
 type StopHandler = Box<dyn FnMut(&mut DebugSession) -> StopLoopOutcome>;
 
 struct InspectLoop {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     stops: Rc<RefCell<Vec<(Option<u32>, InspectionSnapshot)>>>,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     command_texts: Rc<RefCell<Vec<(Option<u32>, Option<String>)>>>,
     handler: StopHandler,
 }
@@ -404,8 +408,12 @@ fn act2_inspection_snapshot_matches_debuggee_own_output() {
     std::fs::write(&script_path, &script).expect("write script");
     let script_path_text = script_path.to_string_lossy().into_owned();
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     let stops: Rc<RefCell<Vec<(Option<u32>, InspectionSnapshot)>>> =
         Rc::new(RefCell::new(Vec::new()));
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     let command_texts: Rc<RefCell<Vec<(Option<u32>, Option<String>)>>> =
         Rc::new(RefCell::new(Vec::new()));
     let file_for_bp = script_path_text.clone();
@@ -1454,7 +1462,7 @@ fn issue863_gap12_u3_child_scenario() {
 /// value script text observes, not a host-side view. This is the probe
 /// shape the Linux session used (A4/A8): `$COLUMNS` as the shell prints
 /// it.
-fn issue822_expansion(session: &mut Session, dir: &PathBuf, name: &str) -> String {
+fn issue822_expansion(session: &mut Session, dir: &Path, name: &str) -> String {
     session
         .run(
             &format!("printf '%s' \"${name}\" > \"$OUT/val.txt\""),
@@ -5131,14 +5139,14 @@ fn issue863_gap11_slash(text: &str) -> String {
     text.replace('\\', "/")
 }
 
-fn issue863_gap11_word(dir: &PathBuf, typed: &str) -> String {
+fn issue863_gap11_word(dir: &Path, typed: &str) -> String {
     format!("{}/{typed}", issue863_gap11_slash_dir(dir))
 }
 
 fn issue863_gap11_complete(
     session: &mut Session,
     cmd: &str,
-    dir: &PathBuf,
+    dir: &Path,
     typed: &str,
 ) -> CompletionOutcome {
     let line = format!("{cmd} {}", issue863_gap11_word(dir, typed));

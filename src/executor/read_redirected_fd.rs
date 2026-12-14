@@ -2,6 +2,8 @@ use super::*;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 impl Executor {
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_redirected_fd(
         &mut self,
         cmd: &CommandNode,
@@ -86,6 +88,8 @@ impl Executor {
         )
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_redirected_fd_entry(
         &mut self,
         redirect: &crate::parser::Redirect,
@@ -278,6 +282,8 @@ impl Executor {
         Some(record)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_heredoc_fd_input(
         &mut self,
         cmd: &CommandNode,

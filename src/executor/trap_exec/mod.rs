@@ -10271,6 +10271,8 @@ impl Executor {
     ///   A dup whose source no earlier own-list entry binds keeps
     ///   the applier's ambient copy — already the at-position
     ///   binding.
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn apply_script_fd_var_entry(
         &mut self,
         cmd: &CommandNode,
@@ -10443,6 +10445,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn execute_dynamic_fd_var_redirect(
         &mut self,
         redirect: &Redirect,

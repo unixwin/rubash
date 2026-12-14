@@ -1468,6 +1468,8 @@ impl Executor {
         // execute_background_ast_command). GNU execute_cmd.c
         // execute_in_subshell: fork copies the whole fd table. Collect and
         // strip the keys here so they never surface as shell variables.
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let mut inherited_fd_handles: BTreeMap<
             u32,
             (

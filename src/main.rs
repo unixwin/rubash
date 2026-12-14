@@ -1445,7 +1445,6 @@ use rubash::usage::{LONG_OPTIONS, LONG_OPTIONS_WITH_VALUE};
 /// (shell.c:966-971 reports any other character as an invalid option) now
 /// lives in `rubash::usage::SHORT_OPTIONS` / `is_short_option_letter`, the
 /// same table the product help is generated from.
-
 fn parse_long_options(
     executor: &mut Executor,
     args: &[String],

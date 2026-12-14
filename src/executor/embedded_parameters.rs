@@ -332,6 +332,8 @@ impl Executor {
         result
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_inner(
         &self,
         word: &str,

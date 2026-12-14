@@ -1151,12 +1151,15 @@ pub enum CoprocBodyKind {
 /// Lazily cached rendered source text for `CommandNode` (used by
 /// `Executor::set_current_command` for `$BASH_COMMAND`). Resets on `Clone`
 /// so a cloned and mutated node never serves stale text.
+// clippy::box_collection: the indirection keeps CommandNode inside its
+// size budget (parser::nodes::node_size_budget_tests::command_node_size_budget).
+#[allow(clippy::box_collection)]
 #[derive(Default)]
-pub(crate) struct CachedCommandText(std::sync::OnceLock<String>);
+pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<String>>);
 
 impl CachedCommandText {
     pub(crate) fn get_or_init(&self, init: impl FnOnce() -> String) -> &str {
-        self.0.get_or_init(init).as_str()
+        self.0.get_or_init(|| Box::new(init())).as_str()
     }
 }
 

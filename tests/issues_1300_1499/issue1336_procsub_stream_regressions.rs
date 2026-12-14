@@ -28,7 +28,7 @@
 //! neither is pinned here.)
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -87,7 +87,7 @@ fn rubash_deadline(
 
 /// The substitution body is a real child process; its file write can
 /// land a moment after the shell exits. Poll briefly for the content.
-fn wait_file(dir: &PathBuf, name: &str, expected: &str) -> String {
+fn wait_file(dir: &Path, name: &str, expected: &str) -> String {
     let path = dir.join(name);
     let t0 = Instant::now();
     loop {

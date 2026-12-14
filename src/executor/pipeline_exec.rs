@@ -2925,6 +2925,8 @@ impl Executor {
         saw_read.then_some((output, last_status))
     }
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn timed_read_options(
         &mut self,
         command: &CommandNode,
@@ -3012,6 +3014,8 @@ impl Executor {
     /// plain external `|` pipelines; builtins, compound commands, redirects,
     /// and `|&` retain the shell-aware path above.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -4522,6 +4526,8 @@ impl Executor {
     /// (rubash#2763) — the element died in its own do_redirections, and
     /// the sequential stage loop owns the dead-element verdict.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn spawn_wait_concurrent_external_stages(
         &mut self,
         commands: &[&CommandNode],
@@ -6189,6 +6195,8 @@ impl Executor {
     /// per-member statuses) or None when no >=2-member run precedes a
     /// shell-side tail.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         commands: &[&CommandNode],

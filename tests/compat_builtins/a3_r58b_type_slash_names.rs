@@ -7,7 +7,7 @@
 //! - `type ./bin/mycmd` -> `./bin/mycmd is ./bin/mycmd`
 //! - `type bin/mycmd`  -> `bin/mycmd is bin/mycmd`
 //! - `type -p ./bin/mycmd` and `command -v ./bin/mycmd` print `./bin/mycmd`
-//! The pre-fix build printed `<cwd>/./bin/mycmd is <cwd>/./bin/mycmd`.
+//!   The pre-fix build printed `<cwd>/./bin/mycmd is <cwd>/./bin/mycmd`.
 
 use std::path::PathBuf;
 use std::process::Command;

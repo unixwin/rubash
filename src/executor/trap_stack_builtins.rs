@@ -28,6 +28,8 @@ fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> Vec<u8> {
 /// for operand N+1. Each writer appends one chunk per `write` call,
 /// so the log preserves the production order across both fds.
 pub(in crate::executor) struct OrderedOutputLog {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     chunks: std::rc::Rc<std::cell::RefCell<Vec<(u8, Vec<u8>)>>>,
     // rubash#3921 (D1): printf's fd-1 chunks are FINAL bytes — its Text
     // segments already passed through `escape::raw_bytes`
@@ -126,6 +128,8 @@ impl OrderedOutputLog {
 
 pub(in crate::executor) struct OrderedChunkWriter {
     fd: u8,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     log: std::rc::Rc<std::cell::RefCell<Vec<(u8, Vec<u8>)>>>,
 }
 

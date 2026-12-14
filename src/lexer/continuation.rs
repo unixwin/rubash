@@ -6647,6 +6647,8 @@ fn skip_word_is_command_position_boundary(word: &str) -> bool {
     )
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth(
     chars: &[char],
     index: usize,
@@ -6685,6 +6687,8 @@ fn update_command_substitution_case_depth(
 /// boundaries — the unstaged machine loses the reserved-word boundary
 /// after the subject word and never counts the empty case's `esac`
 /// (perf19: `( case x in esac )` held the subshell open to EOF).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth_staged_chars(
     chars: &[char],
     index: usize,
@@ -6823,6 +6827,8 @@ fn update_command_substitution_case_depth_staged_chars(
         reserved_word_allows_next || command_substitution_separator_allows_reserved_word(ch);
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth_ex(
     chars: &[char],
     index: usize,

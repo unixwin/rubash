@@ -433,6 +433,8 @@ pub(crate) fn expand_group_aliases(executor: &Executor, source: &str) -> String 
     expand_group_aliases_inner(executor, source).0
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn expand_group_aliases_inner(
     executor: &Executor,
     source: &str,
@@ -1302,6 +1304,8 @@ pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
     }
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 pub(crate) fn read_next_source_group(
     executor: &Executor,
     raw_lines: &[&str],
@@ -2200,6 +2204,8 @@ impl GroupTextScans {
 /// Process one syntactically complete group: expand (when history expansion
 /// is on), record the delimited entry, then execute. Lines whose expansion
 /// fails or is print-only do not execute; print-only lines still record.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_history_group(
     executor: &mut Executor,
     session: &Rc<RefCell<SessionHistory>>,
@@ -4976,6 +4982,8 @@ fn run_source_prefix_diagnostic_owned(
 /// when the fatal fires: run that prefix first (the same prefix model as
 /// the delimiter-quote arm, rubash#351), then report and return 2. Nothing
 /// at or after the offending line runs.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn report_heredoc_overflow_fatal(
     executor: &mut Executor,
     input: &str,
@@ -5093,6 +5101,8 @@ fn apply_respawn_root_line_spans(executor: &mut Executor, commands: &mut [Comman
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_source_impl(
     executor: &mut Executor,
     input: &str,
@@ -5197,6 +5207,8 @@ fn run_source_impl_inner(
     result
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_source_impl_inner_body(
     executor: &mut Executor,
     input: &str,
@@ -7810,6 +7822,8 @@ struct EditState {
     /// family, cached against the registry generation
     /// (Executor::bind_registry_generation) so per-keystroke dispatch
     /// does not re-decode every written keyseq.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     bind_cache: Option<(u64, Vec<(Vec<char>, crate::shell::bind_registry::BindKind)>)>,
     /// rubash#2905: a completion attempt's match-list display, staged
     /// for the reader loop: the loops write it (ahead of the repaint

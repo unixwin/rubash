@@ -297,6 +297,8 @@ pub(crate) fn replace_process_image(
 /// widens from `io::Result` so the termsig unwind
 /// (`ExecuteError::ExitCode(128+sig)`) propagates to the dispatcher
 /// instead of collapsing into a status.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_io<W, E>(
     executor: Option<&mut Executor>,
     args: &[String],
@@ -1095,6 +1097,8 @@ fn in_subshell_paren(executor: Option<&crate::executor::Executor>) -> bool {
         .unwrap_or(false)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn external_exec_process(
     program: &std::path::Path,
     command_name: &str,

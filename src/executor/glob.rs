@@ -464,6 +464,8 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     PathnameExpansion::Matches(matches)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn pathname_expand_segments<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -504,6 +506,8 @@ fn pathname_expand_segments<S: BuildHasher>(
 /// split the pattern at the LAST unquoted `/` (glob_dirscan semantics), glob
 /// the directory part (recursing when it holds unquoted wildcards), then match
 /// the filename tail inside each directory found.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_filename_expand<S: BuildHasher>(
     pattern: &str,
     nocaseglob: bool,
@@ -605,6 +609,8 @@ fn glob_filename_expand<S: BuildHasher>(
 /// Port of glob.c glob_vector (glob.c:640-930) for one directory: either the
 /// stat fast path for a glob-free tail, or the skipname-filtered scan with the
 /// component matcher and the per-directory GLOBSORT application.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_vector_expand<S: BuildHasher>(
     pattern: &str,
     dir: &str,
@@ -854,6 +860,8 @@ fn case_pattern_matches_nocase(pattern: &str, word: &str) -> bool {
     super::case_pattern_matches(&pattern_lower, &word_lower)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn globstar_expand<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1019,6 +1027,8 @@ fn globstar_expand<S: BuildHasher>(
 // (e.g. **/a/**) expand as a concatenation over every directory matching
 // the prefix: each match contributes its own subtree copy, so results
 // repeat once per matching ancestor and nothing is deduplicated.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn expand_multi_globstar<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1548,6 +1558,8 @@ fn unmatched_expansion(word: &str, nullglob: bool, failglob: bool) -> PathnameEx
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn collect_globstar_matches<S: BuildHasher>(
     logical_dir: &str,
     physical_dir: &Path,
@@ -2320,6 +2332,8 @@ fn gmatch(
 
 /// Port of sm_loop.c EXTMATCH for one extglob group. `paren` is the index of
 /// the group's `(`; the operator is at `paren - 1`.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn extmatch(
     op: char,
     pattern: &[char],

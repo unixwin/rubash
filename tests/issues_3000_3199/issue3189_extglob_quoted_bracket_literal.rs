@@ -15,10 +15,10 @@
 //! - `extglob_split_alternatives` (extglob.rs) has no escape arm at all:
 //!   a quoted `|` splits the alternative (leaving a dangling CTLESC), and
 //!   quoted parens corrupt its depth count.
-//! The literal matchers themselves are correct: `extglob_match_literal_with_case`
-//! gained the CTLESC arm in #3098 (pattern.rs), and the ordinary matcher
-//! `case_pattern_atom_matches` already had it — which is why alternatives
-//! whose group scan is accidentally rescued by a later `]` do match.
+//!   The literal matchers themselves are correct: `extglob_match_literal_with_case`
+//!   gained the CTLESC arm in #3098 (pattern.rs), and the ordinary matcher
+//!   `case_pattern_atom_matches` already had it — which is why alternatives
+//!   whose group scan is accidentally rescued by a later `]` do match.
 //!
 //! GNU anchors: the case pattern is passed through
 //! `quote_string_for_globbing(..., QGLOB_CVTNULL|QGLOB_CTLESC)`
