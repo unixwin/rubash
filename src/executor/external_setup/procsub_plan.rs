@@ -520,7 +520,10 @@ impl Executor {
     /// stream's write end itself (the stage pipe), not the
     /// BG_CAPTURE ordering pipe. Returns None unless the stream
     /// is armed (no stream under plain $(...) capture).
-    pub(in crate::executor) fn capture_bound_stream_write_end(&self, fd: u32) -> Option<Rc<FileFd>> {
+    pub(in crate::executor) fn capture_bound_stream_write_end(
+        &self,
+        fd: u32,
+    ) -> Option<Rc<FileFd>> {
         if !self.capture_stdout_generation_matches(fd) {
             return None;
         }
@@ -535,7 +538,10 @@ impl Executor {
         }))
     }
 
-    pub(in crate::executor) fn capture_bound_stdout_write_end(&self, fd: u32) -> Option<Rc<FileFd>> {
+    pub(in crate::executor) fn capture_bound_stdout_write_end(
+        &self,
+        fd: u32,
+    ) -> Option<Rc<FileFd>> {
         if !self.capture_stdout_generation_matches(fd) {
             return None;
         }
