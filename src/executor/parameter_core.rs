@@ -679,7 +679,11 @@ impl Executor {
     /// bound; the offset is out of range when it then exceeds the bound
     /// or is still negative, and verify_substring_values returns -1
     /// BEFORE the length text is expanded or evaluated (rubash#2752).
-    fn substring_offset_out_of_range(&self, var_name: &str, offset: isize) -> bool {
+    pub(in crate::executor) fn substring_offset_out_of_range(
+        &self,
+        var_name: &str,
+        offset: isize,
+    ) -> bool {
         let Some(bound) = self.substring_offset_bound(var_name, offset) else {
             return false;
         };
