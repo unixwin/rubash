@@ -312,6 +312,9 @@ impl Executor {
         // target — element 0, most often "0" — as an unset variable
         // (rubash#1566). GNU's valid_number (general.c:248) accepts
         // leading zeros, so "007" designates $7 (rubash#3784).
+        if matches!(target_expr, "@" | "*") {
+            return self.shell_state.positional_window().to_vec();
+        }
         if let Ok(index) = target_expr.parse::<usize>() {
             return self.numeric_parameter_value(index).into_iter().collect();
         }
