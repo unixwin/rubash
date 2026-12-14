@@ -2453,6 +2453,55 @@ impl Executor {
         self.sync_dynamic_assoc_vars();
     }
 
+    /// The $BASHPID of the layer above this one — the pid a
+    /// fork-suppressed child of this layer reports as its $PPID
+    /// (the child occupies this layer's fork slot, so its parent is
+    /// the layer that created this one). Saturates to the bare pid
+    /// at the spawn-realized level: that level's parent lives in
+    /// another process and answers through getppid instead
+    /// (rubash#4446).
+    /// The fabricated BASHPID of the layer at `depth` in this process.
+    pub(in crate::executor) fn bashpid_at_depth(&self, depth: usize) -> u32 {
+        std::process::id().saturating_add(
+            u32::try_from(depth.saturating_sub(self.bashpid_origin_depth)).unwrap_or(u32::MAX),
+        )
+    }
+
+    /// rubash#4446: the BASHPID of the layer directly above the
+    /// current one — what a fork-suppressed spawn in the current
+    /// layer reports as $PPID before transparent layers are skipped.
+    pub(in crate::executor) fn parent_layer_bashpid_value(&self) -> u32 {
+        self.bashpid_at_depth(self.shell_state.subshell_depth.get().saturating_sub(1))
+    }
+
+    /// rubash#4446: like parent_layer_bashpid_value, but skipping
+    /// layers GNU never forked (ShellState::nofork_transparent_
+    /// depths): a `( ( cmd ) )` chain collapses to the nearest real
+    /// ancestor layer, whose BASHPID the suppressed spawn reports.
+    pub(in crate::executor) fn nofork_effective_parent_layer_pid(&self) -> u32 {
+        let depths = self.shell_state.nofork_transparent_depths.borrow();
+        let mut m = self.shell_state.subshell_depth.get();
+        while m >= 1 && depths.contains(&(m as u32)) {
+            m -= 1;
+        }
+        if m == 0 {
+            // Every layer above is transparent: the spawn takes this
+            // process's own image, so its parent is this shell's $PPID.
+            if let Some(ppid) = self
+                .shell_state
+                .env_vars
+                .get("PPID")
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                return ppid;
+            }
+            return super::support_names::ppid_value()
+                .parse()
+                .unwrap_or_else(|_| self.bashpid_at_depth(0));
+        }
+        self.bashpid_at_depth(m - 1)
+    }
+
     pub(in crate::executor) fn bashpid_value(&self) -> u32 {
         let pid = std::process::id();
         let depth = self.shell_state.subshell_depth.get();

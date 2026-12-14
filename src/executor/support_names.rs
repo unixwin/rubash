@@ -180,6 +180,45 @@ pub(in crate::executor) fn real_euid() -> u32 {
     0
 }
 
+/// rubash#4446: key stamped by a rubash parent into the environment
+/// of a directly spawned child when the spawn happens inside a
+/// fabricated fork level — an in-process subshell, command
+/// substitution, or pipeline-stage layer whose $BASHPID is
+/// pid + depth rather than a real process pid (bashpid_value). A real
+/// child process's getppid() can only ever name the one OS process
+/// hosting every layer, so without this stamp a child shell spawned
+/// inside such a layer reports the main shell's pid as $PPID and the
+/// layer presents as non-forking (modernish NONFORKSUBSH). The value
+/// spelling is "<emulated ppid>:<spawner real pid>"; the child
+/// adopts the emulated value only when its real parent pid equals
+/// the stamped spawner pid, so an intermediary process — or a foreign
+/// ambient copy — fails the check and the stamp is ignored.
+pub(in crate::executor) const SPAWN_PPID_KEY: &str = "__RUBASH_SPAWN_PPID";
+
+/// $PPID as bound at shell startup: the stamped emulated value when
+/// a valid SPAWN_PPID stamp is present (see SPAWN_PPID_KEY), else the
+/// real parent pid (ppid_value). GNU variables.c:970-982 set_ppid
+/// binds getppid(2) once; the stamp is the emulation channel for the
+/// fork rubash did not perform, and is honored only for the process
+/// the stamp was minted for.
+pub(in crate::executor) fn ppid_startup_value(
+    env_vars: &crate::shell::var_table::VarTable,
+) -> String {
+    if let Some(stamp) = env_vars.get(SPAWN_PPID_KEY) {
+        if let Some(value) = stamped_spawn_ppid(stamp) {
+            return value;
+        }
+    }
+    ppid_value()
+}
+
+fn stamped_spawn_ppid(stamp: &str) -> Option<String> {
+    let (emulated, spawner) = stamp.split_once(':')?;
+    let emulated: u32 = emulated.parse().ok()?;
+    let spawner: u32 = spawner.parse().ok()?;
+    (parent_process_id() == Some(spawner) && emulated != spawner).then(|| emulated.to_string())
+}
+
 pub(in crate::executor) fn ppid_value() -> String {
     // GNU variables.c:700 (initialize_shell_variables): set_ppid binds
     // $PPID from getppid(2) at startup — an imported PPID environment

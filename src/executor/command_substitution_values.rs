@@ -1031,6 +1031,23 @@ impl Executor {
         );
 
         self.apply_child_environment(&mut process);
+        // rubash#4446: the fork-suppressed child occupies the
+        // substitution fork's own slot (see the #3932 note below), so
+        // its parent is the layer that CREATED the substitution, not
+        // this substitution layer: GNU reports the creating shell's
+        // pid as the child's $PPID (`$(rubash -c 'echo $PPID')` at top
+        // level names the top shell). Restamp over the child-of-layer
+        // stamp apply_child_environment composed, or clear it when
+        // the creating layer is the real process level.
+        {
+            let real_pid = std::process::id();
+            let parent_layer = self.nofork_effective_parent_layer_pid();
+            if parent_layer != real_pid {
+                process.env(SPAWN_PPID_KEY, format!("{parent_layer}:{real_pid}"));
+            } else {
+                process.env_remove(SPAWN_PPID_KEY);
+            }
+        }
         // rubash#3932: the substitution body's single plain command takes
         // GNU's fork-suppression mark (evalstring.c:532 should_suppress_fork
         // in the forked comsub child) and exports live-1
