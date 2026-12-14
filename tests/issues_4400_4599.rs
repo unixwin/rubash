@@ -40,6 +40,9 @@ mod issue4442_bg_subshell_bashpid_trap_delivery;
 #[path = "issues_4400_4599/issue4475_ulimit_enforcement.rs"]
 mod issue4475_ulimit_enforcement;
 
+#[path = "issues_4400_4599/issue4470_dev_tty_enxio.rs"]
+mod issue4470_dev_tty_enxio;
+
 #[path = "issues_4400_4599/issue4479_dev_fd_glob.rs"]
 mod issue4479_dev_fd_glob;
 

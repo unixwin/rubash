@@ -222,6 +222,13 @@ impl FileFd {
     pub(crate) fn open_readwrite_pair(path: PathBuf) -> std::io::Result<(Rc<Self>, Rc<Self>)> {
         #[cfg(windows)]
         if crate::executor::execution_misc::is_con_device_path(&path) {
+            // rubash#4470: the console multiplex stands for /dev/tty
+            // (executor/path.rs maps the spelling here); with no
+            // controlling terminal the bind fails ENXIO like GNU's
+            // open("/dev/tty") — never a silent console bind.
+            if crate::fd::controlling_terminal_missing() {
+                return Err(crate::executor::shell_options::enxio_error());
+            }
             let read = crate::fd::open_file_read(std::path::Path::new("CONIN$"))?;
             let write = crate::fd::open_file_write(std::path::Path::new("CONOUT$"))?;
             return Ok((

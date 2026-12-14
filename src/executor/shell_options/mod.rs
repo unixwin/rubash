@@ -352,6 +352,24 @@ impl Executor {
                 }
             }
             SpecialPathClass::NullDevice | SpecialPathClass::Filesystem => {}
+            // rubash#4470: `<> /dev/tty` — the open is O_RDWR on the
+            // controlling terminal. Windows: with no controlling
+            // terminal, ENXIO (GNU open("/dev/tty") with no ctty); with
+            // one, the probe takes the console's input half exactly like
+            // the CON arm below (the real bind splits CONIN$/CONOUT$
+            // through FileFd::open_readwrite_pair). Unix falls through
+            // to the native device open, whose ENXIO the kernel owns.
+            #[cfg(windows)]
+            SpecialPathClass::ControllingTerminal => {
+                if crate::fd::controlling_terminal_missing() {
+                    // Raw: this face's contract — callers apply
+                    // posix_errors::path_error once.
+                    return Err(enxio_error());
+                }
+                return File::open("CONIN$").map(crate::fd::RedirectFile::from);
+            }
+            #[cfg(not(windows))]
+            SpecialPathClass::ControllingTerminal => {}
         }
         // The `<>` open creates (O_RDWR|O_CREAT): write intent, so
         // a machine-only /etc target is created on the user layer
@@ -636,6 +654,17 @@ impl Executor {
         // equivalent to opening the real device.
         if crate::special_paths::is_random_device(target) {
             return Some(Self::random_device_file(&target).map(crate::fd::RedirectFile::from));
+        }
+        // rubash#4470: `< /dev/tty` with no controlling terminal fails
+        // ENXIO — GNU's open("/dev/tty") resolves the process's
+        // controlling-terminal association and fails
+        // `No such device or address` when there is none. Without this
+        // gate the CON mapping bound the Windows console and a reader
+        // blocked forever on the console input buffer.
+        if crate::special_paths::is_controlling_terminal_device(target)
+            && crate::fd::controlling_terminal_missing()
+        {
+            return Some(Err(crate::posix_errors::path_error(target, enxio_error())));
         }
         // GNU redir.c resolves /dev/std*, /dev/fd/N, /proc/self/fd/N through
         // the OS fd-alias layer — an open of fd N's target, not a
@@ -2710,6 +2739,17 @@ impl Executor {
                 ))
                 .map(crate::fd::RedirectFile::from);
         }
+        // rubash#4470: `> /dev/tty` with no controlling terminal fails
+        // ENXIO (`No such device or address`, GNU open("/dev/tty")) —
+        // the CON mapping must not bind, or the write silently succeeds
+        // into whatever console the process happens to reach (observed
+        // as bytes landing on the captured stdout, rc=0). On Unix the
+        // gate is always open and the kernel answers the native open.
+        if crate::special_paths::is_controlling_terminal_device(target)
+            && crate::fd::controlling_terminal_missing()
+        {
+            return Err(crate::posix_errors::path_error(target, enxio_error()));
+        }
         // rubash#1898: /dev/full ACCEPTS the open — GNU fails only
         // the write (ENOSPC). The direct builtin faces route their
         // flush through OutputTarget::FullDevice, which owns the
@@ -3326,6 +3366,25 @@ impl Executor {
                         io::ErrorKind::NotFound,
                         "No such file or directory",
                     )),
+                }
+            }
+            // rubash#4470: `>> /dev/tty` — no controlling terminal fails
+            // ENXIO like the create face's gate above (GNU
+            // open("/dev/tty") with no ctty); with one, the CON device
+            // takes the plain write open the niubash#519 adaptation gives
+            // every stream device (O_APPEND is a no-op there), which is
+            // exactly what the filesystem tail below does for the mapped
+            // spelling.
+            SpecialPathClass::ControllingTerminal => {
+                if crate::fd::controlling_terminal_missing() {
+                    // Raw, like every arm of this face — the callers
+                    // apply posix_errors::path_error once.
+                    Err(enxio_error())
+                } else {
+                    crate::executor::execution_misc::open_redirect_append(
+                        &self.session_path(fs_path(target)),
+                    )
+                    .map(crate::fd::RedirectFile::from)
                 }
             }
             SpecialPathClass::Filesystem => {
