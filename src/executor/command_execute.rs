@@ -121,6 +121,23 @@ impl Executor {
         result
     }
 
+    /// Drop per-command redirect-target and assignment expansion memos so a
+    /// re-executed AST node (loop body, function body, consecutive `&` jobs)
+    /// expands fresh (GNU redir.c `do_redirections` / `redirection_expand`,
+    /// rubash#4586), and commit any deferred arithmetic writes queued by
+    /// `&self` redirect target expansion during the previous command.
+    pub(in crate::executor) fn clear_command_expansion_memos(&mut self) {
+        self.redirect_target_memo.borrow_mut().clear();
+        self.redirect_target_single_glob_match.borrow_mut().clear();
+        self.redirect_target_arith_error.borrow_mut().clear();
+        self.redirect_target_transport_spellings
+            .borrow_mut()
+            .clear();
+        self.redirect_target_node_spellings.borrow_mut().clear();
+        self.assignment_expansion_memo.borrow_mut().clear();
+        self.apply_pending_subscript_writes();
+    }
+
     fn execute_command_with_procsub_scope(
         &mut self,
         cmd: &CommandNode,
@@ -133,22 +150,7 @@ impl Executor {
         if super::exec_profile::P_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
             P_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        // GNU redir.c do_redirections expands each redirect word once per
-        // command execution; drop the previous command's target memo so a
-        // re-executed node (loop body, function body) expands fresh.
-        self.redirect_target_memo.borrow_mut().clear();
-        self.redirect_target_single_glob_match.borrow_mut().clear();
-        self.redirect_target_arith_error.borrow_mut().clear();
-        self.redirect_target_transport_spellings
-            .borrow_mut()
-            .clear();
-        self.redirect_target_node_spellings.borrow_mut().clear();
-        self.assignment_expansion_memo.borrow_mut().clear();
-        // Commit any deferred arithmetic writes queued by `&self` redirect
-        // target expansion during the previous command (GNU redirection_expand
-        // evaluates in the live environment; the queue exists only because
-        // `&self` expansions cannot write env_vars directly).
-        self.apply_pending_subscript_writes();
+        self.clear_command_expansion_memos();
         // Set the source line for every command, including commands inside a
         // DEBUG trap function. The trap action expands its call-site `$LINENO`
         // before entering that function, while the function body must see its

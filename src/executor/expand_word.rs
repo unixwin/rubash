@@ -1293,7 +1293,20 @@ impl Executor {
         // a `${...}` fragment handed to expand_word directly — is parser
         // text by construction (runtime strings always arrive through a
         // walker that records), so it cites canonical comsub spans.
-        let diagnostic_word = take_pending_diagnostic_word_for_display(word, false);
+        let pending_diag = take_pending_diagnostic_word_record();
+
+        // Plain identifier fast path (`${var}`): a valid shell identifier
+        // contains no quote, operator, subscript, or indirection, so all
+        // bad-substitution gates and operator arms below are provably inert.
+        if is_shell_name(name) {
+            return self
+                .dynamic_parameter_value(name)
+                .or_else(|| {
+                    self.shell_variable_value(name)
+                        .map(|value| shell_safe_value(&value))
+                })
+                .unwrap_or_default();
+        }
 
         // GNU subst.c:10272-10288 (parameter_brace_expand): the parameter
         // name is terminated by the first character that cannot be part of
@@ -1309,6 +1322,8 @@ impl Executor {
             // re-expanded on the stage scan, the dispatch arms, or a
             // speculative attempt must not print again.
             if self.bad_substitution_report_first() {
+                let diagnostic_word =
+                    format_taken_diagnostic_word_for_display(pending_diag, word, false);
                 self.write_diagnostic_fd2(
                     format!(
                         "{}{}: bad substitution\n",
@@ -1332,6 +1347,8 @@ impl Executor {
             // rubash#3499: one diagnostic per latch lifetime (see
             // bad_substitution_report_first).
             if self.bad_substitution_report_first() {
+                let diagnostic_word =
+                    format_taken_diagnostic_word_for_display(pending_diag, word, false);
                 self.write_diagnostic_fd2(
                     format!(
                         "{}{}: bad substitution\n",
@@ -1386,8 +1403,10 @@ impl Executor {
             return value;
         }
 
-        if let Some(value) = self.expand_braced_replacement_parameter(name) {
-            return value;
+        if name.as_bytes().contains(&b'/') {
+            if let Some(value) = self.expand_braced_replacement_parameter(name) {
+                return value;
+            }
         }
 
         // rubash#3581: the `${}` fragment's recorded quote context
@@ -1847,7 +1866,7 @@ pub(in crate::executor) fn braced_name_ends_on_quote(name: &str) -> bool {
 /// rubash#4211 soundness contract: a caller-controlled lifetime can never
 /// leave a dangling referent in the diagnostic slot.
 #[derive(Clone)]
-struct PendingDiagnosticWordRecord {
+pub(in crate::executor) struct PendingDiagnosticWordRecord {
     word: std::rc::Rc<str>,
     runtime_text: bool,
 }
@@ -1987,6 +2006,7 @@ pub(in crate::executor) fn declare_assoc_hint_contains(name: &str) -> bool {
 ///
 /// The thread-local record owns its text, so consuming it needs no lifetime
 /// or pointer invariant beyond the scope restoration documented above.
+#[cfg(test)]
 pub(in crate::executor) fn take_pending_diagnostic_word() -> Option<(String, bool)> {
     PENDING_DIAGNOSTIC_WORD.with(|slot| {
         slot.take()
@@ -2006,17 +2026,41 @@ pub(in crate::executor) fn take_pending_diagnostic_word() -> Option<(String, boo
 /// `fallback_runtime_text` is the caller's own runtime classification of
 /// `fallback_word` for the no-record case (a record, when present, carries
 /// its own flag; a rebuilt word is a parser word by construction).
-pub(in crate::executor) fn take_pending_diagnostic_word_for_display(
+/// Consume the raw one-shot pending diagnostic record without formatting it.
+/// Hot braced-parameter paths call this to preserve the one-shot consumption
+/// contract while deferring `bad_substitution_display` and raw-word rebuilds
+/// to the error branches.
+pub(in crate::executor) fn take_pending_diagnostic_word_record(
+) -> Option<PendingDiagnosticWordRecord> {
+    PENDING_DIAGNOSTIC_WORD.with(|slot| slot.take())
+}
+
+/// Format a previously consumed pending diagnostic record for `bad substitution`
+/// display, falling back to `PENDING_DIAGNOSTIC_RAW` or `fallback_word`.
+pub(in crate::executor) fn format_taken_diagnostic_word_for_display(
+    taken: Option<PendingDiagnosticWordRecord>,
     fallback_word: &str,
     fallback_runtime_text: bool,
 ) -> String {
-    if let Some((word, runtime_text)) = take_pending_diagnostic_word() {
-        return bad_substitution_display(&word, runtime_text);
+    if let Some(record) = taken {
+        return bad_substitution_display(&record.word, record.runtime_text);
     }
     if let Some(rendered) = diagnostic_word_for_fragment(0) {
         return bad_substitution_display(&rendered, false);
     }
     bad_substitution_display(fallback_word, fallback_runtime_text)
+}
+
+#[cfg(test)]
+pub(in crate::executor) fn take_pending_diagnostic_word_for_display(
+    fallback_word: &str,
+    fallback_runtime_text: bool,
+) -> String {
+    format_taken_diagnostic_word_for_display(
+        take_pending_diagnostic_word_record(),
+        fallback_word,
+        fallback_runtime_text,
+    )
 }
 
 /// Compute the GNU-accurate diagnostic word for fragment `frag_index` from the
@@ -3356,5 +3400,34 @@ mod expand_shell_words_tests {
     fn empty_line_stays_empty() {
         let executor = Executor::new();
         assert_eq!(executor.expand_shell_words(""), "");
+    }
+}
+
+#[cfg(test)]
+mod expw_fastpath_equiv_tests {
+    use super::*;
+
+    #[test]
+    fn lazy_diagnostic_record_matches_eager_display() {
+        let cases = [
+            ("A${x[0]y}B", false, "${x[0]y}", false),
+            ("${x:-$(echo hi)}", true, "${x:-$(echo hi)}", true),
+            ("plain", false, "${bad'quote}", false),
+        ];
+        for (pending, runtime_text, fallback, fallback_rt) in cases {
+            let legacy = with_pending_diagnostic_word(pending, runtime_text, || {
+                take_pending_diagnostic_word_for_display(fallback, fallback_rt)
+            });
+            let lazy = with_pending_diagnostic_word(pending, runtime_text, || {
+                let taken = take_pending_diagnostic_word_record();
+                format_taken_diagnostic_word_for_display(taken, fallback, fallback_rt)
+            });
+            assert_eq!(lazy, legacy, "mismatch for pending={pending:?}");
+        }
+        // Fallback when no pending word is installed
+        let legacy = take_pending_diagnostic_word_for_display("${bad'q}", false);
+        let taken = take_pending_diagnostic_word_record();
+        let lazy = format_taken_diagnostic_word_for_display(taken, "${bad'q}", false);
+        assert_eq!(lazy, legacy);
     }
 }

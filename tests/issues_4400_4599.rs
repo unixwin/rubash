@@ -26,11 +26,17 @@ mod issue4452_conditional_data_operand_dequote;
 #[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
 mod issue4447_negative_length_declare_slice;
 
+#[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
+mod issue4481_bad_interpreter_diagnostic;
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
+#[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
+mod issue4513_patsub_quoted_brace_span;
 #[path = "issues_4400_4599/issue4518_ambient_text_and_coproc_fds.rs"]
 mod issue4518_ambient_text_and_coproc_fds;
 #[path = "issues_4400_4599/issue4520_for_quoted_at_ctlesc_leak.rs"]
 mod issue4520_for_quoted_at_ctlesc_leak;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
+#[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
+mod issue4586_background_loop_redirect_memo;

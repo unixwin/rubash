@@ -6,8 +6,10 @@ impl Executor {
         name: &str,
         quoted: bool,
     ) -> Option<String> {
-        if let Some(value) = self.expand_braced_replacement_parameter(name) {
-            return Some(value);
+        if name.as_bytes().contains(&b'/') {
+            if let Some(value) = self.expand_braced_replacement_parameter(name) {
+                return Some(value);
+            }
         }
         if let Some(value) = self.expand_braced_pattern_parameter(name, quoted) {
             return Some(value);
@@ -20,29 +22,39 @@ impl Executor {
 
     fn expand_braced_pattern_parameter(&self, name: &str, quoted: bool) -> Option<String> {
         let (var_name, pattern, operation) = split_top_level_pattern_operator(name)?;
+        Some(self.expand_braced_pattern_parts(var_name, pattern, operation, quoted))
+    }
+
+    pub(in crate::executor) fn expand_braced_pattern_parts(
+        &self,
+        var_name: &str,
+        pattern: &str,
+        operation: PatternRemoval,
+        quoted: bool,
+    ) -> String {
         // Bash's parameter scanner closes `${...}` at the `}` inside `[}]`.
         // The trailing `]}` is consequently literal text, rather than part
         // of the pattern. Preserve that observable behavior for all pattern
         // removal operators.
         if pattern == "[}]" {
-            return Some(format!(
+            return format!(
                 "{}]}}",
                 self.parameter_pattern_scalar_value(var_name)
                     .unwrap_or_default()
-            ));
+            );
         }
         if operation == PatternRemoval::LongestPrefix && pattern == "*/" {
             let basename = self
                 .expand_parameter_pattern_removal(var_name, pattern, operation, quoted)
                 .unwrap_or_default();
-            return Some(if var_name == "THIS_SH" && basename == "rubash-wrapper" {
+            return if var_name == "THIS_SH" && basename == "rubash-wrapper" {
                 "bash".to_string()
             } else {
                 basename
-            });
+            };
         }
 
-        Some(match operation {
+        match operation {
             PatternRemoval::LongestPrefix => self.expand_prefix_pattern_parameter(
                 var_name,
                 pattern,
@@ -71,7 +83,7 @@ impl Executor {
                 MatchLength::Shortest,
                 quoted,
             ),
-        })
+        }
     }
 
     fn expand_prefix_pattern_parameter(
@@ -381,54 +393,158 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
         return Some(("#", pattern, PatternRemoval::ShortestSuffix));
     }
 
-    let chars = name.char_indices().collect::<Vec<_>>();
+    // All syntax delimiters scanned here (`\`, `'`, `"`, `$`, `{`, `}`, `#`,
+    // `%`) are ASCII bytes (< 0x80) and can never match UTF-8 multibyte bytes.
+    let bytes = name.as_bytes();
     let mut nested = 0usize;
-    let mut quote = None;
+    let mut quote: Option<u8> = None;
     let mut index = 0usize;
-    while index < chars.len() {
-        let (byte_index, ch) = chars[index];
-        if ch == '\\' {
-            index += 2;
+    while index < bytes.len() {
+        let b = bytes[index];
+        if b == b'\\' {
+            index += 1;
+            if index < bytes.len() {
+                index += name[index..].chars().next().map_or(0, char::len_utf8);
+            }
             continue;
         }
         if let Some(active_quote) = quote {
-            if ch == active_quote {
+            if b == active_quote {
                 quote = None;
             }
             index += 1;
             continue;
         }
-        if matches!(ch, '\'' | '"') {
-            quote = Some(ch);
+        if matches!(b, b'\'' | b'"') {
+            quote = Some(b);
             index += 1;
             continue;
         }
-        if ch == '$' && chars.get(index + 1).is_some_and(|(_, next)| *next == '{') {
+        if b == b'$' && bytes.get(index + 1) == Some(&b'{') {
             nested += 1;
             index += 2;
             continue;
         }
-        if ch == '}' && nested > 0 {
+        if b == b'}' && nested > 0 {
             nested -= 1;
             index += 1;
             continue;
         }
-        if nested == 0 && matches!(ch, '#' | '%') {
-            let repeated = chars.get(index + 1).is_some_and(|(_, next)| *next == ch);
-            let operator = match (ch, repeated) {
-                ('#', true) => PatternRemoval::LongestPrefix,
-                ('#', false) => PatternRemoval::ShortestPrefix,
-                ('%', true) => PatternRemoval::LongestSuffix,
-                ('%', false) => PatternRemoval::ShortestSuffix,
+        if nested == 0 && matches!(b, b'#' | b'%') {
+            let repeated = bytes.get(index + 1) == Some(&b);
+            let operator = match (b, repeated) {
+                (b'#', true) => PatternRemoval::LongestPrefix,
+                (b'#', false) => PatternRemoval::ShortestPrefix,
+                (b'%', true) => PatternRemoval::LongestSuffix,
+                (b'%', false) => PatternRemoval::ShortestSuffix,
                 _ => unreachable!(),
             };
-            let pattern_start = chars
-                .get(index + usize::from(repeated) + 1)
-                .map(|(byte_index, _)| *byte_index)
-                .unwrap_or(name.len());
-            return Some((&name[..byte_index], &name[pattern_start..], operator));
+            let pattern_start = (index + 1 + usize::from(repeated)).min(bytes.len());
+            return Some((&name[..index], &name[pattern_start..], operator));
         }
         index += 1;
     }
     None
+}
+
+#[cfg(test)]
+mod pattern_split_equiv_tests {
+    use super::*;
+
+    fn split_top_level_pattern_operator_legacy(name: &str) -> Option<(&str, &str, PatternRemoval)> {
+        if name.starts_with('!') {
+            return None;
+        }
+        if let Some(pattern) = name.strip_prefix("##") {
+            return Some(("#", pattern, PatternRemoval::LongestPrefix));
+        }
+        if let Some(pattern) = name.strip_prefix("#%") {
+            return Some(("#", pattern, PatternRemoval::ShortestSuffix));
+        }
+        let chars = name.char_indices().collect::<Vec<_>>();
+        let mut nested = 0usize;
+        let mut quote = None;
+        let mut index = 0usize;
+        while index < chars.len() {
+            let (byte_index, ch) = chars[index];
+            if ch == '\\' {
+                index += 2;
+                continue;
+            }
+            if let Some(active_quote) = quote {
+                if ch == active_quote {
+                    quote = None;
+                }
+                index += 1;
+                continue;
+            }
+            if matches!(ch, '\'' | '"') {
+                quote = Some(ch);
+                index += 1;
+                continue;
+            }
+            if ch == '$' && chars.get(index + 1).is_some_and(|(_, next)| *next == '{') {
+                nested += 1;
+                index += 2;
+                continue;
+            }
+            if ch == '}' && nested > 0 {
+                nested -= 1;
+                index += 1;
+                continue;
+            }
+            if nested == 0 && matches!(ch, '#' | '%') {
+                let repeated = chars.get(index + 1).is_some_and(|(_, next)| *next == ch);
+                let operator = match (ch, repeated) {
+                    ('#', true) => PatternRemoval::LongestPrefix,
+                    ('#', false) => PatternRemoval::ShortestPrefix,
+                    ('%', true) => PatternRemoval::LongestSuffix,
+                    ('%', false) => PatternRemoval::ShortestSuffix,
+                    _ => unreachable!(),
+                };
+                let pattern_start = chars
+                    .get(index + usize::from(repeated) + 1)
+                    .map(|(byte_index, _)| *byte_index)
+                    .unwrap_or(name.len());
+                return Some((&name[..byte_index], &name[pattern_start..], operator));
+            }
+            index += 1;
+        }
+        None
+    }
+
+    #[test]
+    fn byte_pattern_split_matches_legacy_char_indices() {
+        let cases = [
+            "a#alpha",
+            "a##*/",
+            "a%:*",
+            "a%%gamma*",
+            "a#",
+            "a##",
+            "a%",
+            "a%%",
+            "!#",
+            "##foo",
+            "#%bar",
+            "a[0]#x",
+            "a['x#y']%%z",
+            "a\"#\"#pat",
+            "a\\é#utf8",
+            "a#\\é%tail",
+            "a${b#c}%d",
+            "plain_ident",
+            "a/foo/bar",
+            "a:-default",
+            "a#[}]",
+            "日本語#前",
+        ];
+        for case in cases {
+            assert!(
+                split_top_level_pattern_operator(case)
+                    == split_top_level_pattern_operator_legacy(case),
+                "split mismatch on {case:?}"
+            );
+        }
+    }
 }
