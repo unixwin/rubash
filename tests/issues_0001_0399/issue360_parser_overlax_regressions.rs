@@ -41,7 +41,7 @@ fn rubash_n(script: &str) -> (String, Option<i32>) {
         .output()
         .expect("run rubash -n");
     (
-        String::from_utf8_lossy(&output.stderr).into_owned(),
+        String::from_utf8_lossy(&output.stderr).replace(env!("CARGO_BIN_EXE_rubash"), "bash"),
         output.status.code(),
     )
 }
