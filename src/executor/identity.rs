@@ -69,7 +69,7 @@ pub fn ostype() -> String {
         if cfg!(target_env = "gnu") {
             return format!("{}-gnu", std::env::consts::OS);
         }
-        return std::env::consts::OS.to_string();
+        std::env::consts::OS.to_string()
     }
     #[cfg(not(unix))]
     {
@@ -156,7 +156,7 @@ pub fn sysname() -> String {
     {
         // coreutils uname -s prints uname(2) utsname.sysname verbatim
         // ("Linux", capital L) — not the lowercase Rust target OS name.
-        return unix_utsname_field(|u| &u.sysname);
+        unix_utsname_field(|u| &u.sysname)
     }
     #[cfg(not(unix))]
     {
@@ -190,7 +190,7 @@ pub fn release() -> String {
     {
         // coreutils uname -r prints uname(2) utsname.release verbatim
         // (WSL probe: 5.10.16.3-microsoft-standard-WSL2).
-        return unix_utsname_field(|u| &u.release);
+        unix_utsname_field(|u| &u.release)
     }
     #[cfg(not(unix))]
     {
@@ -211,7 +211,7 @@ pub fn kernel_version() -> String {
     {
         // coreutils uname -v prints uname(2) utsname.version verbatim
         // (WSL probe: "#1 SMP Fri Apr 2 22:23:49 UTC 2021").
-        return unix_utsname_field(|u| &u.version);
+        unix_utsname_field(|u| &u.version)
     }
     #[cfg(not(unix))]
     {
@@ -233,7 +233,7 @@ pub fn nodename() -> String {
         // coreutils uname -n prints uname(2) utsname.nodename (the kernel
         // hostname, sethostname(2)) — HOSTNAME is an interactive-bash
         // variable and is absent from non-interactive script environments.
-        return unix_utsname_field(|u| &u.nodename);
+        unix_utsname_field(|u| &u.nodename)
     }
     #[cfg(not(unix))]
     {
@@ -317,7 +317,7 @@ pub fn operating_system() -> String {
         if cfg!(target_os = "linux") {
             return "GNU/Linux".to_string();
         }
-        return std::env::consts::OS.to_string();
+        std::env::consts::OS.to_string()
     }
     #[cfg(not(unix))]
     {

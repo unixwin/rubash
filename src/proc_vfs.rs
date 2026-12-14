@@ -1594,6 +1594,11 @@ fn cpu_count() -> usize {
         .unwrap_or(1)
 }
 
+#[cfg(not(windows))]
+pub fn list_pids() -> Vec<u32> {
+    Vec::new()
+}
+
 #[cfg(windows)]
 fn cpu_count() -> usize {
     std::thread::available_parallelism()
@@ -2549,9 +2554,4 @@ mod tests {
             assert!(entries.iter().any(|e| e == "root"), "{entries:?}");
         }
     }
-}
-
-#[cfg(not(windows))]
-pub fn list_pids() -> Vec<u32> {
-    Vec::new()
 }

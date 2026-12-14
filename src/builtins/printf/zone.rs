@@ -692,7 +692,7 @@ fn system_timezone() -> Option<TimeZoneRule> {
     // local_time() delegate per-epoch to localtime_r (tm_gmtoff/tm_zone).
     #[cfg(unix)]
     {
-        return Some(TimeZoneRule {
+        Some(TimeZoneRule {
             standard_name: String::new(),
             daylight_name: None,
             standard_offset: 0,
@@ -701,7 +701,7 @@ fn system_timezone() -> Option<TimeZoneRule> {
             end_rule: None,
             system_local: true,
             tzif: None,
-        });
+        })
     }
     #[cfg(not(unix))]
     {

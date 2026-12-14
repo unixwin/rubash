@@ -384,9 +384,7 @@ mod plat {
         virtualized: bool,
     ) -> io::Result<(u64, u64)> {
         if option == 'p' {
-            let configured = unsafe {
-                libc::pathconf(b".\0".as_ptr() as *const libc::c_char, libc::_PC_PIPE_BUF)
-            };
+            let configured = unsafe { libc::pathconf(c".".as_ptr(), libc::_PC_PIPE_BUF) };
             let pipe_buf: u64 = if configured >= 0 {
                 configured as u64
             } else {
@@ -429,10 +427,7 @@ mod plat {
             let (cur_soft, cur_hard) = env_vars
                 .get(&key(option))
                 .map(|cell| parse_limit_cell(cell))
-                .map_or_else(
-                    || rlimit_get(resource(option)).unwrap_or((0, 0)),
-                    |pair| pair,
-                );
+                .unwrap_or_else(|| rlimit_get(resource(option)).unwrap_or((0, 0)));
             let soft = if mode & LIMIT_SOFT != 0 {
                 newlim
             } else {
@@ -578,11 +573,16 @@ mod plat {
     /// Darwin's setrlimit counts as a hard-limit RAISE above the real
     /// maximum and fails EPERM for a non-root `ulimit -f unlimited`
     /// that GNU treats as a no-op.
+    // clippy::absurd_extreme_comparisons: on platforms where rlim_t is
+    // unsigned and RLIM_INFINITY is the type max the bound is vacuous,
+    // but the guard mirrors the signed-rlim_t contract shared with the
+    // Darwin port and must stay one shape.
+    #[allow(clippy::absurd_extreme_comparisons)]
     fn norm_in(value: libc::rlim_t) -> u64 {
         if value >= libc::RLIM_INFINITY {
             UNLIMITED
         } else {
-            value as u64
+            value
         }
     }
 

@@ -1487,7 +1487,7 @@ fn take_untrapped_sigint() -> bool {
             }
         }
         crate::signals::requeue_pending_signals(rest);
-        return interrupted;
+        interrupted
     }
     #[cfg(not(unix))]
     false

@@ -947,7 +947,7 @@ fn stty_dimension_unix(stdout: &mut Vec<u8>, rows: bool) -> Result<(), ()> {
 /// otherwise.
 #[cfg(unix)]
 fn visible_cc(cc: u8) -> String {
-    if cc == libc::_POSIX_VDISABLE as u8 {
+    if cc == libc::_POSIX_VDISABLE {
         return "<undef>".to_string();
     }
     let mut out = String::new();
@@ -1034,8 +1034,8 @@ fn display_all_unix(stdout: &mut Vec<u8>) -> Result<(), ()> {
     stdout.extend_from_slice(
         format!(
             "min = {}; time = {};\n",
-            term.c_cc[libc::VMIN as usize],
-            term.c_cc[libc::VTIME as usize]
+            term.c_cc[libc::VMIN],
+            term.c_cc[libc::VTIME]
         )
         .as_bytes(),
     );

@@ -194,7 +194,7 @@ fn run_script(ctx: &Ctx, tree: &Tree, script: &str) -> (String, String, Option<i
     std::fs::set_permissions(&case, std::fs::Permissions::from_mode(0o644)).expect("chmod fixture");
     let shell = env!("CARGO_BIN_EXE_rubash");
     let mut cmd = Command::new(
-        &ctx.prefix
+        ctx.prefix
             .first()
             .cloned()
             .unwrap_or_else(|| shell.to_string()),
@@ -272,13 +272,13 @@ fn issue3788_cd_no_search_permission_refused() {
     let (stdout, stderr, code) = run_script(
         &ctx,
         &tree,
-        &format!("cd \"$PWD/d000\"; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n"),
+        "cd \"$PWD/d000\"; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n",
     );
     assert_refused(&stdout, &stderr, code, &work, "cd", &format!("{work}/d000"));
     let (stdout, stderr, code) = run_script(
         &ctx,
         &tree,
-        &format!("cd -P d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n"),
+        "cd -P d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n",
     );
     assert_refused(&stdout, &stderr, code, &work, "cd", "d000");
 
@@ -380,7 +380,7 @@ fn issue3788_pushd_no_search_permission_refused() {
     let (stdout, stderr, code) = run_script(
         &ctx,
         &tree,
-        &format!("pushd \"$PWD/d444\" >/dev/null; echo \"rc=$?\"; dirs; echo \"PWD=$PWD\"\n"),
+        "pushd \"$PWD/d444\" >/dev/null; echo \"rc=$?\"; dirs; echo \"PWD=$PWD\"\n",
     );
     let mut lines = stdout.lines();
     assert_eq!(lines.next(), Some("rc=1"), "stdout was: {stdout:?}");
@@ -427,9 +427,7 @@ fn issue3788_cdpath_skips_unsearchable_candidate() {
     let (stdout, stderr, code) = run_script(
         &ctx,
         &tree,
-        &format!(
-            "CDPATH=\"$PWD/else1:$PWD/else2\"; cd d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n"
-        ),
+        "CDPATH=\"$PWD/else1:$PWD/else2\"; cd d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n",
     );
     let expect = format!("{work}/else2/d000");
     let mut lines = stdout.lines();
@@ -465,9 +463,7 @@ fn issue3788_cdable_vars_tried_after_unsearchable_operand() {
     let (stdout, stderr, code) = run_script(
         &ctx,
         &tree,
-        &format!(
-            "shopt -s cdable_vars; d000=\"$PWD/d555\"; cd d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n"
-        ),
+        "shopt -s cdable_vars; d000=\"$PWD/d555\"; cd d000; echo \"rc=$?\"; pwd; echo \"PWD=$PWD\"\n",
     );
     let expect = format!("{work}/d555");
     let mut lines = stdout.lines();

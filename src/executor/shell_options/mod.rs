@@ -1110,7 +1110,7 @@ impl Executor {
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::FileTypeExt;
-                    return meta.file_type().is_char_device();
+                    meta.file_type().is_char_device()
                 }
                 #[cfg(not(unix))]
                 {
@@ -3488,15 +3488,12 @@ impl Executor {
     }
 
     pub(in crate::executor) fn output_fd_redirects_to_stdout(&self, target: &str) -> bool {
-        if redirect_target_fd(target).is_some_and(|fd| {
+        redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table.output_endpoint(fd),
                 Some(FdWriteEndpoint::Stdout)
             )
-        }) {
-            return true;
-        }
-        false
+        })
     }
 
     /// GNU redir.c opens `/dev/std*`, `/dev/fd/N` and `/proc/self/fd/N`
@@ -3688,19 +3685,16 @@ impl Executor {
     }
 
     pub(in crate::executor) fn output_fd_redirects_to_stderr(&self, target: &str) -> bool {
-        if redirect_target_fd(target).is_some_and(|fd| {
+        redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table.output_endpoint(fd),
                 Some(FdWriteEndpoint::Stderr)
             )
-        }) {
-            return true;
-        }
-        false
+        })
     }
 
     pub(in crate::executor) fn input_fd_redirects_to_process_stdin(&self, target: &str) -> bool {
-        if redirect_target_fd(target).is_some_and(|fd| {
+        redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table
                     .entries
@@ -3708,10 +3702,7 @@ impl Executor {
                     .and_then(|entry| entry.read.as_ref()),
                 Some(FdReadEndpoint::InheritedProcessStdin)
             )
-        }) {
-            return true;
-        }
-        false
+        })
     }
 
     /// Whether a broken pipe met by THIS process is the respawned

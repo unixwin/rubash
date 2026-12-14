@@ -341,7 +341,7 @@ impl Executor {
     pub fn hangup_death_pending(&self) -> bool {
         #[cfg(unix)]
         {
-            self.termsig_death_pending == Some(libc::SIGHUP as i32)
+            self.termsig_death_pending == Some(libc::SIGHUP)
         }
         #[cfg(not(unix))]
         {
@@ -355,7 +355,7 @@ impl Executor {
     pub fn take_hangup_death_pending(&mut self) -> bool {
         #[cfg(unix)]
         {
-            if self.termsig_death_pending == Some(libc::SIGHUP as i32) {
+            if self.termsig_death_pending == Some(libc::SIGHUP) {
                 self.termsig_death_pending = None;
                 return true;
             }

@@ -881,8 +881,7 @@ fn report_exec_spawn_failure<E: Write>(
     error: &io::Error,
     stderr: &mut E,
 ) -> io::Result<i32> {
-    let (message, status, sys_error) =
-        crate::executor::spawn_error_diagnostic(&program.to_path_buf(), cwd, error);
+    let (message, status, sys_error) = crate::executor::spawn_error_diagnostic(program, cwd, error);
     let prefix = if sys_error {
         sys_error_prefix(env_vars)
     } else {

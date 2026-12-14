@@ -256,28 +256,28 @@ pub(in crate::signals) mod kernel_signals {
     /// trap.c:838 set_signal installs the deferring handler for them
     /// exactly as for every other trapped signal.
     const MANAGED_CORE: &[i32] = &[
-        libc::SIGHUP as i32,
-        libc::SIGINT as i32,
-        libc::SIGQUIT as i32,
-        libc::SIGTERM as i32,
-        libc::SIGUSR1 as i32,
-        libc::SIGUSR2 as i32,
-        libc::SIGPIPE as i32,
-        libc::SIGTRAP as i32,
-        libc::SIGABRT as i32,
-        libc::SIGALRM as i32,
-        libc::SIGXCPU as i32,
-        libc::SIGXFSZ as i32,
-        libc::SIGVTALRM as i32,
-        libc::SIGPROF as i32,
-        libc::SIGIO as i32,
-        libc::SIGSYS as i32,
-        libc::SIGURG as i32,
-        libc::SIGWINCH as i32,
-        libc::SIGTSTP as i32,
-        libc::SIGTTIN as i32,
-        libc::SIGTTOU as i32,
-        libc::SIGCONT as i32,
+        libc::SIGHUP,
+        libc::SIGINT,
+        libc::SIGQUIT,
+        libc::SIGTERM,
+        libc::SIGUSR1,
+        libc::SIGUSR2,
+        libc::SIGPIPE,
+        libc::SIGTRAP,
+        libc::SIGABRT,
+        libc::SIGALRM,
+        libc::SIGXCPU,
+        libc::SIGXFSZ,
+        libc::SIGVTALRM,
+        libc::SIGPROF,
+        libc::SIGIO,
+        libc::SIGSYS,
+        libc::SIGURG,
+        libc::SIGWINCH,
+        libc::SIGTSTP,
+        libc::SIGTTIN,
+        libc::SIGTTOU,
+        libc::SIGCONT,
     ];
 
     /// Linux/Android-only managed additions: SIGSTKFLT and SIGPWR
@@ -287,8 +287,8 @@ pub(in crate::signals) mod kernel_signals {
     /// none, where GNU's signames.c compiles the block out too).
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn extend_managed(signals: &mut Vec<i32>) {
-        signals.push(libc::SIGSTKFLT as i32);
-        signals.push(libc::SIGPWR as i32);
+        signals.push(libc::SIGSTKFLT);
+        signals.push(libc::SIGPWR);
         let lo = libc::SIGRTMIN();
         let hi = libc::SIGRTMAX();
         if lo > 0 && hi >= lo {
@@ -633,7 +633,7 @@ pub(in crate::signals) mod kernel_signals {
             // reconcile from observe_signals_while_blocked would flip
             // the routing back to SIG_DFL mid-sleep.
             if FG_INT_HOLD.load(Ordering::Relaxed)
-                && sig == libc::SIGINT as i32
+                && sig == libc::SIGINT
                 && matches!(want, Disposition::Default)
             {
                 continue;
@@ -681,14 +681,13 @@ pub(in crate::signals) mod kernel_signals {
                     // rubash#2347: a reverted entry-ignored SIGINT takes
                     // the fatal default, not the entry-ignore base
                     // (trap.def:228-251 REVERT special case).
-                    let base =
-                        if sig == libc::SIGINT as i32 && SIGINT_REVERTED.load(Ordering::Relaxed) {
-                            libc::SIG_DFL
-                        } else if entry_ignored || sig == libc::SIGQUIT as i32 {
-                            libc::SIG_IGN
-                        } else {
-                            libc::SIG_DFL
-                        };
+                    let base = if sig == libc::SIGINT && SIGINT_REVERTED.load(Ordering::Relaxed) {
+                        libc::SIG_DFL
+                    } else if entry_ignored || sig == libc::SIGQUIT {
+                        libc::SIG_IGN
+                    } else {
+                        libc::SIG_DFL
+                    };
                     set_kernel_handler(sig, base);
                     HANDLER_SET.fetch_and(!bit(sig), Ordering::SeqCst);
                     // A delivery that raced the flip may have left the
@@ -729,7 +728,7 @@ pub(in crate::signals) mod kernel_signals {
     /// The stop class: SIGTSTP/SIGTTIN/SIGTTOU, whose default action
     /// is to stop the process (SIGCONT is their resume counterpart).
     pub(in crate::signals) fn is_stop_class(sig: i32) -> bool {
-        sig == libc::SIGTSTP as i32 || sig == libc::SIGTTIN as i32 || sig == libc::SIGTTOU as i32
+        sig == libc::SIGTSTP || sig == libc::SIGTTIN || sig == libc::SIGTTOU
     }
 
     /// rubash#2347: set once `trap - SIGINT` runs against an
@@ -760,9 +759,9 @@ pub(in crate::signals) mod kernel_signals {
     pub(in crate::signals) fn revert_sigint(interactive: bool) {
         SIGINT_REVERTED.store(true, Ordering::Relaxed);
         if !interactive {
-            set_kernel_handler(libc::SIGINT as i32, libc::SIG_DFL);
-            HANDLER_SET.fetch_and(!bit(libc::SIGINT as i32), Ordering::SeqCst);
-            store_state(libc::SIGINT as i32, 0);
+            set_kernel_handler(libc::SIGINT, libc::SIG_DFL);
+            HANDLER_SET.fetch_and(!bit(libc::SIGINT), Ordering::SeqCst);
+            store_state(libc::SIGINT, 0);
         }
     }
 
@@ -779,7 +778,7 @@ pub(in crate::signals) mod kernel_signals {
     /// deferring handler if a layer trapped the signal, the SIG_DFL
     /// stop otherwise) is the faithful outcome.
     pub(in crate::signals) fn adjudicable(sig: i32) -> bool {
-        (is_managed(sig) && !is_stop_class(sig) && sig != libc::SIGCONT as i32)
+        (is_managed(sig) && !is_stop_class(sig) && sig != libc::SIGCONT)
             || fatal_index(sig).is_some()
     }
 
@@ -815,12 +814,7 @@ pub(in crate::signals) mod kernel_signals {
     ///     Chain to the disposition saved at install time — in practice
     ///     the runtime's overflow handler — so stack-overflow detection
     ///     and genuine-fault death keep working byte for byte.
-    const FATAL: [i32; 4] = [
-        libc::SIGSEGV as i32,
-        libc::SIGBUS as i32,
-        libc::SIGILL as i32,
-        libc::SIGFPE as i32,
-    ];
+    const FATAL: [i32; 4] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGFPE];
 
     /// Queued SENT deliveries per fatal signal (handler increments,
     /// drain_fatal swaps out; a plain atomic add is async-signal-safe).
@@ -1034,7 +1028,7 @@ pub(in crate::signals) mod kernel_signals {
         if !FG_INT_HOLD.swap(true, Ordering::SeqCst) {
             FG_INT_WAS_DEFAULT.store(sigint_at_default(), Ordering::SeqCst);
         }
-        reconcile(&[(libc::SIGINT as i32, Disposition::Handler)]);
+        reconcile(&[(libc::SIGINT, Disposition::Handler)]);
     }
 
     /// Release the hold: clear the flag first so the recorded wish
@@ -1061,7 +1055,7 @@ pub(in crate::signals) mod kernel_signals {
         } else {
             Disposition::Handler
         };
-        reconcile(&[(libc::SIGINT as i32, target)]);
+        reconcile(&[(libc::SIGINT, target)]);
     }
 
     /// rubash#4630: release the foreground SIGINT hold AND unconditionally
@@ -1116,7 +1110,7 @@ pub(in crate::signals) mod kernel_signals {
             // sets SIG_IGN before main() on every process, whatever
             // the parent did).
             for &sig in managed_signals() {
-                if sig == libc::SIGPIPE as i32 {
+                if sig == libc::SIGPIPE {
                     continue;
                 }
                 if current_disposition_is_ignored(sig) {
@@ -1142,16 +1136,16 @@ pub(in crate::signals) mod kernel_signals {
         // ignore: write errors now surface as the signal, exactly as
         // under GNU. Applied here rather than in the capture so the
         // entry *facts* stay one-shot while the policy is restorable.
-        set_kernel_handler(libc::SIGPIPE as i32, libc::SIG_DFL);
-        store_state(libc::SIGPIPE as i32, 0);
+        set_kernel_handler(libc::SIGPIPE, libc::SIG_DFL);
+        store_state(libc::SIGPIPE, 0);
         // sig.c:102 initialize_signals -> sig.c:333: every shell
         // ignores SIGQUIT (script shells do not die on ^\).
-        if ENTRY_IGNORED.load(Ordering::Relaxed) & bit(libc::SIGQUIT as i32) == 0
-            && !current_disposition_is_ignored(libc::SIGQUIT as i32)
+        if ENTRY_IGNORED.load(Ordering::Relaxed) & bit(libc::SIGQUIT) == 0
+            && !current_disposition_is_ignored(libc::SIGQUIT)
         {
-            set_kernel_handler(libc::SIGQUIT as i32, libc::SIG_IGN);
+            set_kernel_handler(libc::SIGQUIT, libc::SIG_IGN);
         }
-        store_state(libc::SIGQUIT as i32, 1);
+        store_state(libc::SIGQUIT, 1);
         // rubash#1475: replace the runtime's SIGSEGV/SIGBUS handlers
         // with the fatal-pair handler (see install_fatal_handlers).
         install_fatal_handlers();
@@ -1163,6 +1157,8 @@ pub(in crate::signals) mod kernel_signals {
     /// acquire/snapshot and release/restore are atomic against
     /// disposition reconciles and env writes of concurrent sessions.
     /// `(live root count, pre-policy snapshot)`.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static SESSION_POLICY: Mutex<(u64, Option<Vec<(i32, libc::sigaction)>>)> =
         Mutex::new((0, None));
 
@@ -1445,7 +1441,7 @@ pub(in crate::signals) mod kernel_signals {
             let action = if ENTRY_IGNORED.load(Ordering::Relaxed) & bit(sig) != 0 {
                 // Ignored at shell entry: POSIX keeps it ignored for children.
                 libc::SIG_IGN
-            } else if sig == libc::SIGQUIT as i32 {
+            } else if sig == libc::SIGQUIT {
                 // The sig.c:333 policy ignore is shell-only; the entry
                 // disposition (SIG_DFL here, entry-ignored handled above)
                 // is what children exec with.
@@ -1486,28 +1482,28 @@ fn managed_trap_keys() -> &'static [(i32, String, String)] {
         let push = |keys: &mut Vec<(i32, String, String)>, sig: i32, short: &str| {
             keys.push((sig, short.to_string(), format!("__RUBASH_TRAP_SIG{short}")));
         };
-        push(&mut keys, libc::SIGHUP as i32, "HUP");
-        push(&mut keys, libc::SIGINT as i32, "INT");
-        push(&mut keys, libc::SIGQUIT as i32, "QUIT");
-        push(&mut keys, libc::SIGTERM as i32, "TERM");
-        push(&mut keys, libc::SIGUSR1 as i32, "USR1");
-        push(&mut keys, libc::SIGUSR2 as i32, "USR2");
-        push(&mut keys, libc::SIGPIPE as i32, "PIPE");
-        push(&mut keys, libc::SIGTRAP as i32, "TRAP");
-        push(&mut keys, libc::SIGABRT as i32, "ABRT");
-        push(&mut keys, libc::SIGALRM as i32, "ALRM");
-        push(&mut keys, libc::SIGXCPU as i32, "XCPU");
-        push(&mut keys, libc::SIGXFSZ as i32, "XFSZ");
-        push(&mut keys, libc::SIGVTALRM as i32, "VTALRM");
-        push(&mut keys, libc::SIGPROF as i32, "PROF");
-        push(&mut keys, libc::SIGIO as i32, "IO");
-        push(&mut keys, libc::SIGSYS as i32, "SYS");
-        push(&mut keys, libc::SIGURG as i32, "URG");
-        push(&mut keys, libc::SIGWINCH as i32, "WINCH");
-        push(&mut keys, libc::SIGTSTP as i32, "TSTP");
-        push(&mut keys, libc::SIGTTIN as i32, "TTIN");
-        push(&mut keys, libc::SIGTTOU as i32, "TTOU");
-        push(&mut keys, libc::SIGCONT as i32, "CONT");
+        push(&mut keys, libc::SIGHUP, "HUP");
+        push(&mut keys, libc::SIGINT, "INT");
+        push(&mut keys, libc::SIGQUIT, "QUIT");
+        push(&mut keys, libc::SIGTERM, "TERM");
+        push(&mut keys, libc::SIGUSR1, "USR1");
+        push(&mut keys, libc::SIGUSR2, "USR2");
+        push(&mut keys, libc::SIGPIPE, "PIPE");
+        push(&mut keys, libc::SIGTRAP, "TRAP");
+        push(&mut keys, libc::SIGABRT, "ABRT");
+        push(&mut keys, libc::SIGALRM, "ALRM");
+        push(&mut keys, libc::SIGXCPU, "XCPU");
+        push(&mut keys, libc::SIGXFSZ, "XFSZ");
+        push(&mut keys, libc::SIGVTALRM, "VTALRM");
+        push(&mut keys, libc::SIGPROF, "PROF");
+        push(&mut keys, libc::SIGIO, "IO");
+        push(&mut keys, libc::SIGSYS, "SYS");
+        push(&mut keys, libc::SIGURG, "URG");
+        push(&mut keys, libc::SIGWINCH, "WINCH");
+        push(&mut keys, libc::SIGTSTP, "TSTP");
+        push(&mut keys, libc::SIGTTIN, "TTIN");
+        push(&mut keys, libc::SIGTTOU, "TTOU");
+        push(&mut keys, libc::SIGCONT, "CONT");
         extend_trap_keys(&mut keys);
         keys
     })
@@ -1520,12 +1516,12 @@ fn managed_trap_keys() -> &'static [(i32, String, String)] {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn extend_trap_keys(keys: &mut Vec<(i32, String, String)>) {
     keys.push((
-        libc::SIGSTKFLT as i32,
+        libc::SIGSTKFLT,
         "STKFLT".to_string(),
         "__RUBASH_TRAP_SIGSTKFLT".to_string(),
     ));
     keys.push((
-        libc::SIGPWR as i32,
+        libc::SIGPWR,
         "PWR".to_string(),
         "__RUBASH_TRAP_SIGPWR".to_string(),
     ));
@@ -1783,7 +1779,7 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
             // Ignore on every boundary reconcile. Non-interactive it
             // sits at the fatal default; interactive it rides the
             // SIGINT pin (GNU's sigint_sighandler).
-            _ if *sig == libc::SIGINT as i32 && kernel_signals::sigint_reverted() => {
+            _ if *sig == libc::SIGINT && kernel_signals::sigint_reverted() => {
                 if interactive {
                     Disposition::Handler
                 } else {
@@ -1815,7 +1811,7 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
             // 128+SIGINT abort instead. Entry-ignored SIGINT stays
             // ignored (the pin must not un-ignore it).
             None if interactive
-                && *sig == libc::SIGINT as i32
+                && *sig == libc::SIGINT
                 && (!kernel_signals::entry_ignored(*sig) || kernel_signals::sigint_reverted()) =>
             {
                 Disposition::Handler
@@ -1833,10 +1829,7 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
             // finish_shell's funnel. Entry-ignored SIGHUP stays
             // ignored (the pin must not un-ignore it), exactly like
             // the SIGINT pin above.
-            None if interactive
-                && *sig == libc::SIGHUP as i32
-                && !kernel_signals::entry_ignored(*sig) =>
-            {
+            None if interactive && *sig == libc::SIGHUP && !kernel_signals::entry_ignored(*sig) => {
                 Disposition::Handler
             }
             // The same sig.c block: an interactive shell also ignores
@@ -1846,7 +1839,7 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
             // via the reroute arm above (Handler), and a user trap on
             // TERM is unaffected (the Some arms).
             None if interactive
-                && *sig == libc::SIGTERM as i32
+                && *sig == libc::SIGTERM
                 && !kernel_signals::entry_ignored(*sig) =>
             {
                 Disposition::Ignore
@@ -1897,20 +1890,14 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
         None => Disposition::Default,
     };
     kernel_signals::reconcile_fatal(&[
+        (libc::SIGSEGV, fatal_want("SEGV", "__RUBASH_TRAP_SIGSEGV")),
+        (libc::SIGBUS, fatal_want("BUS", "__RUBASH_TRAP_SIGBUS")),
         (
-            libc::SIGSEGV as i32,
-            fatal_want("SEGV", "__RUBASH_TRAP_SIGSEGV"),
-        ),
-        (
-            libc::SIGBUS as i32,
-            fatal_want("BUS", "__RUBASH_TRAP_SIGBUS"),
-        ),
-        (
-            libc::SIGILL as i32,
+            libc::SIGILL,
             fatal_want_rerouted("ILL", "__RUBASH_TRAP_SIGILL"),
         ),
         (
-            libc::SIGFPE as i32,
+            libc::SIGFPE,
             fatal_want_rerouted("FPE", "__RUBASH_TRAP_SIGFPE"),
         ),
     ]);
@@ -1939,10 +1926,10 @@ pub fn reconcile_kernel_trap_dispositions(env_vars: &crate::shell::var_table::Va
 /// the shell (rubash#2344). rubash#1511.
 #[cfg(unix)]
 pub(crate) fn exit_reroutes(sig: i32) -> bool {
-    if sig == libc::SIGURG as i32
-        || sig == libc::SIGWINCH as i32
+    if sig == libc::SIGURG
+        || sig == libc::SIGWINCH
         || kernel_signals::is_stop_class(sig)
-        || sig == libc::SIGCONT as i32
+        || sig == libc::SIGCONT
     {
         return false;
     }
@@ -2083,7 +2070,7 @@ mod kernel_signal_tests {
         // (GNU leaves non-interactive terminating signals SIG_DFL), so the
         // test must install one first or the raise below would kill the test
         // process through the kernel default action.
-        let sig = libc::SIGUSR1 as i32;
+        let sig = libc::SIGUSR1;
         super::kernel_signals::reconcile(&[(sig, super::kernel_signals::Disposition::Handler)]);
         assert!(super::kernel_signals::handler_installed(sig));
         unsafe { libc::kill(std::process::id() as libc::pid_t, libc::SIGUSR1) };
@@ -2120,7 +2107,7 @@ mod kernel_signal_tests {
         // (id, generation 1, epoch) and B's reconcile was skipped.
         use crate::shell::var_table::VarTable;
         let _lock = GATE_PIN_LOCK.lock().unwrap();
-        let sig = libc::SIGUSR2 as i32;
+        let sig = libc::SIGUSR2;
         let base = VarTable::default();
         let mut a = base.clone();
         let mut b = base.clone();
@@ -2155,7 +2142,7 @@ mod kernel_signal_tests {
         use crate::shell::var_table::VarTable;
         use std::sync::atomic::Ordering;
         let _lock = GATE_PIN_LOCK.lock().unwrap();
-        let sig = libc::SIGUSR2 as i32;
+        let sig = libc::SIGUSR2;
         // Establish a known kernel state without touching the gate.
         super::kernel_signals::reconcile(&[(sig, super::kernel_signals::Disposition::Default)]);
         assert!(!super::kernel_signals::handler_installed(sig));
@@ -2220,8 +2207,8 @@ mod kernel_signal_tests {
         use crate::shell::var_table::VarTable;
         use std::sync::atomic::Ordering;
         let _lock = GATE_PIN_LOCK.lock().unwrap();
-        let term = libc::SIGTERM as i32;
-        let tstp = libc::SIGTSTP as i32;
+        let term = libc::SIGTERM;
+        let tstp = libc::SIGTSTP;
         // Session A: trap '' on TERM and the stop class.
         let mut a = VarTable::default();
         a.insert("__RUBASH_TRAP_SIGTERM".to_string(), String::new());

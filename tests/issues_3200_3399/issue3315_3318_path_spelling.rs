@@ -137,7 +137,7 @@ fn bash_var_keeps_invocation_path() {
             dir.to_string_lossy(),
             "/usr/bin:/bin"
         ))
-        .arg(&link_name)
+        .arg(link_name)
         .arg("-c")
         .arg("echo $BASH")
         .output()

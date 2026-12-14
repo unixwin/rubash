@@ -1964,7 +1964,7 @@ impl Executor {
     #[cfg(unix)]
     fn termsig_death_armed(&self, signal: i32) -> bool {
         let interactive = self.invocation_interactive();
-        if interactive && signal == libc::SIGINT as i32 {
+        if interactive && signal == libc::SIGINT {
             return false;
         }
         if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT").is_some()
@@ -1972,7 +1972,7 @@ impl Executor {
         {
             return true;
         }
-        interactive && signal == libc::SIGHUP as i32
+        interactive && signal == libc::SIGHUP
     }
 
     /// rubash#2233, generalized by rubash#2346: the untrapped
@@ -2035,14 +2035,14 @@ impl Executor {
     ///     the DISCARD classification the dispatch already records
     ///     (rubash#1662); an interactive shell also ignores SIGTERM
     ///     outright (sig.c:337-341).
-    /// The signal universe is the same terminating set as
-    /// exit_reroutes: the default-ignore pair (URG/WINCH), the stop
-    /// class, SIGCONT and the realtime block have no SIG_DFL death
-    /// to enact; SIGQUIT never reaches here (the dispatch drops it
-    /// above — bash ignores QUIT for itself, sig.c:333).
+    ///     The signal universe is the same terminating set as
+    ///     exit_reroutes: the default-ignore pair (URG/WINCH), the stop
+    ///     class, SIGCONT and the realtime block have no SIG_DFL death
+    ///     to enact; SIGQUIT never reaches here (the dispatch drops it
+    ///     above — bash ignores QUIT for itself, sig.c:333).
     #[cfg(unix)]
     pub(crate) fn note_routed_untrapped_termsig(&mut self, signal: i32) -> bool {
-        if signal == libc::SIGINT as i32
+        if signal == libc::SIGINT
             || self.invocation_interactive()
             || crate::signals::direct_child_route_active()
             || !crate::signals::exit_reroutes(signal)
@@ -2124,7 +2124,7 @@ impl Executor {
         let mut found = false;
         let mut saw_sighup = false;
         for signal in signals {
-            if signal == libc::SIGHUP as i32 {
+            if signal == libc::SIGHUP {
                 saw_sighup = true;
                 if !found
                     && crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGHUP")
@@ -2145,8 +2145,8 @@ impl Executor {
             // note_untrapped_termsig — the reader's exit_code here
             // is still the last completed command's status.
             self.termsig_death_trap_status = Some(self.exit_code);
-            self.exit_code = 128 + libc::SIGHUP as i32;
-            self.termsig_death_pending = Some(libc::SIGHUP as i32);
+            self.exit_code = 128 + libc::SIGHUP;
+            self.termsig_death_pending = Some(libc::SIGHUP);
         }
         (found, saw_sighup)
     }
@@ -2413,7 +2413,7 @@ impl Executor {
                 // below), as do interactive shells (DISCARD, #1662).
                 #[cfg(unix)]
                 if !stale_check
-                    && signal == libc::SIGINT as i32
+                    && signal == libc::SIGINT
                     && !self.invocation_interactive()
                     && !crate::signals::direct_child_route_active()
                 {
@@ -2728,7 +2728,7 @@ impl Executor {
             // GNU's wait_sigint_handler records; its dispatch is the
             // wait tail's, by the child's outcome.
             #[cfg(unix)]
-            if signal == libc::SIGINT as i32 {
+            if signal == libc::SIGINT {
                 if let Some(sink) = record_sigint.as_deref_mut() {
                     *sink = true;
                     continue;
@@ -2821,10 +2821,10 @@ impl Executor {
     /// child (pin term-comsub died at 5.05s on head ddd41e5c).
     #[cfg(unix)]
     fn comsub_parent_termsig_armed(&self, signal: i32) -> bool {
-        if self.invocation_interactive() && signal == libc::SIGINT as i32 {
+        if self.invocation_interactive() && signal == libc::SIGINT {
             return false;
         }
-        if self.invocation_interactive() && signal == libc::SIGHUP as i32 {
+        if self.invocation_interactive() && signal == libc::SIGHUP {
             return true;
         }
         let exit_armed = self.comsub_parent_exit_armed.get()
@@ -2909,7 +2909,7 @@ impl Executor {
                     self.comsub_termsig_pending.set(Some(signal));
                 } else {
                     #[cfg(unix)]
-                    let sigint = signal == libc::SIGINT as i32;
+                    let sigint = signal == libc::SIGINT;
                     #[cfg(not(unix))]
                     let sigint = signal == 2;
                     #[cfg(unix)]

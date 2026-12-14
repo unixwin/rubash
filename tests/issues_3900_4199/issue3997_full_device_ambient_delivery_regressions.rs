@@ -315,8 +315,8 @@ fn issue3997_inshell_write_face_unchanged() {
 /// witness: its directory descriptor takes the lowest free
 /// number (4 with fd 3 bound, 3 with fd 3 closed), and no slot
 /// >= 10 may appear. Byte-verified against GNU bash 5.3.20 and
-/// pristine c885c5a5 (which passes by accident — the symbolic
-/// endpoint was dropped before it could be delivered).
+/// > pristine c885c5a5 (which passes by accident — the symbolic
+/// > endpoint was dropped before it could be delivered).
 #[cfg(unix)]
 fn snapshot_inheritable_fds() -> std::collections::BTreeSet<i32> {
     let mut fds = std::collections::BTreeSet::new();

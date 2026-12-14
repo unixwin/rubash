@@ -1244,9 +1244,8 @@ impl Executor {
                         // the substitution child (see
                         // wait_fg_child_draining); an interrupted
                         // block re-runs the verdict check above.
-                        match crate::fd::waitpid_blocking(spawned.id()) {
-                            Ok(status) => break status,
-                            Err(_) => {}
+                        if let Ok(status) = crate::fd::waitpid_blocking(spawned.id()) {
+                            break status;
                         }
                     }
                     Err(_) => return None,

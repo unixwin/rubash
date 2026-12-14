@@ -7483,7 +7483,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                 operate_and_get_next,
                             } => {
                                 guard.restore();
-                                eprint!("\n");
+                                eprintln!();
                                 accept_line!(&line);
                                 operate_next = operate_and_get_next;
                                 break 'tty_read;
@@ -9944,7 +9944,7 @@ impl<'e> FinishPass<'e> {
         // dying by another terminating signal — dies by the
         // signal without it.
         #[cfg(unix)]
-        if termsig_death == Some(libc::SIGHUP as i32) && self.executor.invocation_interactive() {
+        if termsig_death == Some(libc::SIGHUP) && self.executor.invocation_interactive() {
             self.executor.hangup_all_jobs();
         }
         // rubash#1853: end-of-stream job notifications. The
@@ -10153,7 +10153,7 @@ impl<'e> FinishPass<'e> {
         let termsig_death = match self.executor.take_termsig_death_pending() {
             Some(late) => {
                 if self.termsig_death.is_none()
-                    && late == libc::SIGHUP as i32
+                    && late == libc::SIGHUP
                     && self.executor.invocation_interactive()
                 {
                     self.executor.hangup_all_jobs();

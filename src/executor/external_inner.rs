@@ -1,5 +1,6 @@
 use super::*;
 use std::hash::BuildHasher;
+use std::path::Path;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -40,8 +41,7 @@ impl AmbientDevicePin {
     pub(in crate::executor) fn full_device(readable: bool, slot: u32) -> Self {
         /// SAFETY: the byte string is NUL-terminated with no
         /// interior NUL.
-        const PATH: &std::ffi::CStr =
-            unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(b"/dev/full\0") };
+        const PATH: &std::ffi::CStr = c"/dev/full";
         Self {
             path: PATH,
             readable,
@@ -564,7 +564,7 @@ fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
     // Widened through u32 like the sibling checks in src/fd/unix.rs:
     // bionic (Android) types the S_IF* constants as u16 while st_mode
     // is u32, so the raw comparison does not compile there.
-    (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFIFO)
+    (stat.st_mode & libc::S_IFMT) == libc::S_IFIFO
 }
 
 /// The (dev, inode) identity of the anonymous pipe `fd` names, if
@@ -578,7 +578,7 @@ fn pipe_identity(fd: std::os::unix::io::RawFd) -> Option<(u64, u64)> {
         return None;
     }
     // Widened through u32 like fd_is_anonymous_pipe above (bionic).
-    if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) != u32::from(libc::S_IFIFO) {
+    if (stat.st_mode & libc::S_IFMT) != libc::S_IFIFO {
         return None;
     }
     // Identity fields are widened to u64: the raw stat field types
@@ -2964,7 +2964,7 @@ impl Executor {
     fn exec_replace_tail_ready(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         dev_ops: &crate::executor::dev_fd_operands::DevOperandMaterialization,
     ) -> bool {
         // rubash#4211: process replacement is a process-owner-only
@@ -3632,9 +3632,7 @@ impl Executor {
         operand: &std::path::Path,
     ) -> Option<bool> {
         match self.fstatat_via_cwd_anchor(operand) {
-            Some(Ok(stat)) => Some(
-                (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFIFO),
-            ),
+            Some(Ok(stat)) => Some((stat.st_mode & libc::S_IFMT) == libc::S_IFIFO),
             _ => None,
         }
     }
@@ -3709,10 +3707,7 @@ impl Executor {
                 // Widened through u32 like fd_is_anonymous_pipe:
                 // st_mode and the S_IF* constants disagree in width
                 // across libc targets (bionic/darwin).
-                Some(Ok(stat))
-                    if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT))
-                        == u32::from(libc::S_IFIFO) =>
-                {
+                Some(Ok(stat)) if (stat.st_mode & libc::S_IFMT) == libc::S_IFIFO => {
                     let anchor_fd = self.anchor_fd_for_dead_cwd()?;
                     let operand = if operand.as_os_str().is_empty() {
                         std::path::Path::new(".")
@@ -5812,7 +5807,7 @@ impl Executor {
         // would print for the same command).
         let fail_prefix = format!("{}{}: ", self.error_prefix(), exec_path.display());
         let (enoent_message, enoent_status, enoent_sys_error) = spawn_error_diagnostic(
-            &exec_path.to_path_buf(),
+            exec_path,
             cwd,
             &std::io::Error::from_raw_os_error(libc::ENOENT),
         );
@@ -5886,7 +5881,7 @@ impl Executor {
     fn spawn_external_process(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         mut process: Command,
         used_shell: bool,
         mut dev_ops: crate::executor::dev_fd_operands::DevOperandMaterialization,
@@ -6585,7 +6580,7 @@ impl Executor {
     pub(in crate::executor) fn exec_format_refusal(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
     ) -> Option<(String, i32)> {
         let sample = std::fs::read(program).ok()?;
         if sample.len() >= 2 && sample[0] == b'#' && sample[1] == b'!' {
@@ -6681,7 +6676,7 @@ impl Executor {
     fn report_external_spawn_error(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         error: io::Error,
     ) -> Result<(), ExecuteError> {
         let mut stderr = Vec::new();
@@ -7292,7 +7287,7 @@ impl Drop for ForegroundBuiltinSigintGuard {
 /// line segment, rubash#2755) and every sibling classification
 /// through internal_error / file_error (error_prolog(1)).
 pub(crate) fn spawn_error_diagnostic(
-    program: &PathBuf,
+    program: &Path,
     cwd: &std::path::Path,
     error: &io::Error,
 ) -> (String, i32, bool) {
@@ -7332,7 +7327,7 @@ pub(crate) fn spawn_error_diagnostic(
     // different file and misclassifies a missing recorded target as
     // a bad interpreter.
     let probe = if program.is_absolute() {
-        program.clone()
+        program.to_path_buf()
     } else {
         cwd.join(program)
     };
@@ -7477,8 +7472,7 @@ unsafe fn raw_fork_async_child(
     }
     for target in 0..3 {
         if stdio_null[target] {
-            let fd =
-                unsafe { libc::open(b"/dev/null\0".as_ptr() as *const libc::c_char, libc::O_RDWR) };
+            let fd = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
             if fd >= 0 {
                 unsafe {
                     libc::dup2(fd, target as libc::c_int);

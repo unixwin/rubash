@@ -464,7 +464,7 @@ impl FdTable {
     fn evict_adopted_copy_from(&mut self, target: crate::fd::HANDLE) -> bool {
         let mut victims: Vec<Rc<FileFd>> = Vec::new();
         for entry in self.entries.values() {
-            for file in [
+            for f in [
                 match &entry.read {
                     Some(FdReadEndpoint::File(f)) => Some(f),
                     _ => None,
@@ -473,15 +473,16 @@ impl FdTable {
                     Some(FdWriteEndpoint::File(f)) => Some(f),
                     _ => None,
                 },
-            ] {
-                if let Some(f) = file {
-                    if f.adopted
-                        && !f.is_retired()
-                        && f.handle == target
-                        && !victims.iter().any(|v| Rc::ptr_eq(v, f))
-                    {
-                        victims.push(f.clone());
-                    }
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if f.adopted
+                    && !f.is_retired()
+                    && f.handle == target
+                    && !victims.iter().any(|v| Rc::ptr_eq(v, f))
+                {
+                    victims.push(f.clone());
                 }
             }
         }
@@ -601,8 +602,8 @@ impl FdTable {
             // st_mode and the S_IF* constants disagree in width on
             // some targets (u32 vs u16 on linux/android) — compare
             // through u32 like external_file_builtins does.
-            let mode = u32::from(st.st_mode) & u32::from(libc::S_IFMT);
-            if mode == u32::from(libc::S_IFDIR) || mode == u32::from(libc::S_IFSOCK) {
+            let mode = st.st_mode & libc::S_IFMT;
+            if mode == libc::S_IFDIR || mode == libc::S_IFSOCK {
                 return None;
             }
         }
@@ -734,8 +735,8 @@ impl FdTable {
         }
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(to, &mut st) } == 0 {
-            let mode = u32::from(st.st_mode) & u32::from(libc::S_IFMT);
-            if mode == u32::from(libc::S_IFDIR) || mode == u32::from(libc::S_IFSOCK) {
+            let mode = st.st_mode & libc::S_IFMT;
+            if mode == libc::S_IFDIR || mode == libc::S_IFSOCK {
                 return (read, write, false);
             }
         }
@@ -1086,7 +1087,7 @@ impl FdTable {
     ) -> (FdReadEndpoint, bool) {
         #[cfg(unix)]
         {
-            return match endpoint {
+            match endpoint {
                 FdReadEndpoint::File(file) => match self.place_persistent_file(fd, &file) {
                     Some(placed) => (FdReadEndpoint::File(placed), true),
                     None => (FdReadEndpoint::File(file), false),
@@ -1098,7 +1099,7 @@ impl FdTable {
                     }
                 }
                 other => (other, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1116,7 +1117,7 @@ impl FdTable {
     ) -> (FdWriteEndpoint, bool) {
         #[cfg(unix)]
         {
-            return match endpoint {
+            match endpoint {
                 FdWriteEndpoint::File(file) => match self.place_persistent_file(fd, &file) {
                     Some(placed) => (FdWriteEndpoint::File(placed), true),
                     None => (FdWriteEndpoint::File(file), false),
@@ -1128,7 +1129,7 @@ impl FdTable {
                     }
                 }
                 other => (other, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1177,7 +1178,7 @@ impl FdTable {
                     _ => return (read, write, false),
                 },
             };
-            return match self.place_persistent_file(fd, &file) {
+            match self.place_persistent_file(fd, &file) {
                 Some(placed) => {
                     let read = match read {
                         FdReadEndpoint::File(f) if Rc::ptr_eq(&f, &file) => {
@@ -1194,7 +1195,7 @@ impl FdTable {
                     (read, write, true)
                 }
                 None => (read, write, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1215,7 +1216,7 @@ impl FdTable {
             if fd < Self::SHELL_FD_BASE {
                 return endpoint;
             }
-            return match endpoint {
+            match endpoint {
                 FdReadEndpoint::File(file) => match Self::materialized_handle(fd, file.handle) {
                     Some(handle) => {
                         // rubash#3917: when the descriptor already
@@ -1258,7 +1259,7 @@ impl FdTable {
                     }
                 }
                 other => other,
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1275,7 +1276,7 @@ impl FdTable {
             if fd < Self::SHELL_FD_BASE {
                 return endpoint;
             }
-            return match endpoint {
+            match endpoint {
                 FdWriteEndpoint::File(file) => match Self::materialized_handle(fd, file.handle) {
                     Some(handle) => {
                         // rubash#3917: see materialize_read_endpoint.
@@ -1312,7 +1313,7 @@ impl FdTable {
                     }
                 }
                 other => other,
-            };
+            }
         }
         #[cfg(not(unix))]
         {

@@ -199,7 +199,7 @@ fn current_mask<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u32 {
         unsafe {
             let mask = libc::umask(0);
             libc::umask(mask);
-            return mask as u32;
+            mask as u32
         }
     }
     #[cfg(not(unix))]

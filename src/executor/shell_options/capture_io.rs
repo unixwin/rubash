@@ -524,9 +524,9 @@ pub(in crate::executor) fn redirect_path_is_fifo(path: &std::path::Path) -> bool
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt;
-        return std::fs::metadata(path)
+        std::fs::metadata(path)
             .map(|meta| meta.file_type().is_fifo())
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(windows)]
     {
@@ -619,9 +619,9 @@ pub(in crate::executor) fn output_fifo_validation_via_anchor(
         if !fs_operand.is_relative() {
             return None;
         }
-        return executor
+        executor
             .output_fifo_probe_via_anchor(&fs_operand)
-            .map(|verdict| verdict.map_err(|e| crate::posix_errors::path_error(target, e)));
+            .map(|verdict| verdict.map_err(|e| crate::posix_errors::path_error(target, e)))
     }
     #[cfg(not(unix))]
     {

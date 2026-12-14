@@ -306,15 +306,13 @@ fn first_entry_failure_is_clean() {
 fn fd3_partial_bind_restored() {
     let (stdout, stderr, rc) = run_driver(
         "fd3",
-        &format!(
-            "printf 'g3a\\ng3b\\n' > f3.txt\n\
+        "printf 'g3a\\ng3b\\n' > f3.txt\n\
              printf 'f9a\\nf9b\\n' > f9.txt\n\
              exec 3<f3.txt\n\
              exec 9<f9.txt\n\
-             {{ :; }} 3<f9.txt 7</non/nope\n\
+             { :; } 3<f9.txt 7</non/nope\n\
              IFS= read -r r3 <&3\n\
-             echo \"fd3=[$r3]\"\n"
-        ),
+             echo \"fd3=[$r3]\"\n",
     );
     assert_eq!(rc, Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "fd3=[g3a]\n", "stdout: {stdout:?}");

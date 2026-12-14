@@ -6197,6 +6197,8 @@ impl Executor {
     #[cfg(windows)]
     // nested aggregate named by its use sites; an alias would only restate it
     #[allow(clippy::type_complexity)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -6260,6 +6262,8 @@ impl Executor {
     /// keeps handling mixed pipelines. Full-materialization avoidance for
     /// Unix is the #206 follow-up.
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         _commands: &[&CommandNode],
@@ -6327,6 +6331,8 @@ impl Executor {
     /// control the terminal belongs to the job, so a terminal ^C never
     /// reaches the shell — the members' SIGINT death is the interrupt.
     #[cfg(unix)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn wait_pipeline_job_control(
         &mut self,
         processes: Vec<std::process::Child>,
@@ -6601,7 +6607,7 @@ impl Executor {
         error: &io::Error,
     ) -> (String, i32) {
         let (message, status, sys_error) = crate::executor::external_inner::spawn_error_diagnostic(
-            &program.to_path_buf(),
+            program,
             &self.shell_state.cwd,
             error,
         );
@@ -6652,6 +6658,8 @@ impl Executor {
     }
 
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -6931,7 +6939,7 @@ impl Executor {
             );
             dev_ops.exclude_std_fd_records();
             let (mut process, _) = external_command_for_named_program_with_exec_name(
-                &program,
+                program,
                 // The spec's already-expanded first field; re-reading
                 // words[0] with expand_word would re-strip data quotes
                 // (rubash#205) and re-run side effects.
@@ -6943,16 +6951,16 @@ impl Executor {
                 // shell-writer spawn above).
                 crate::executor::path::spawn_exec_name(
                     expanded_name,
-                    &program,
+                    program,
                     &self.shell_state.env_vars,
                 )
                 .as_deref(),
             );
             // Same tempenv application as the os_pipe path above.
             // rubash#1564: tempenv bracket, as in spawn_wait above.
-            let saved_env = self.snapshot_spec_env(&commands[index]);
+            let saved_env = self.snapshot_spec_env(commands[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&commands[index], &mut process, program);
+            self.apply_external_environment(commands[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
@@ -6989,7 +6997,7 @@ impl Executor {
             stderr_plan.wire(&mut process)?;
 
             // rubash#1688: pin the ambient descriptors for the stage.
-            let mut parent_side_dups = self.attach_ambient_fd_pins(&commands[index], &mut process);
+            let mut parent_side_dups = self.attach_ambient_fd_pins(commands[index], &mut process);
             // rubash#2589: the operand pass's descriptor deliveries
             // (fresh-open handles, endpoint pipes) pin AFTER the
             // ambient pins so they win their own slots — the order
@@ -6999,7 +7007,7 @@ impl Executor {
             // (heredoc bodies have no handle to pin); the parent-side
             // dups live until this stage's spawn resolves.
             parent_side_dups
-                .extend(self.attach_ambient_text_delivery(&commands[index], &mut process));
+                .extend(self.attach_ambient_text_delivery(commands[index], &mut process));
             self.stamp_spawn_cwd(&mut process);
             suppress_orphan_console(&mut process);
             // rubash#2836 slice 4: under job control every stage joins
@@ -7358,12 +7366,12 @@ impl Executor {
                 crate::executor::wait_status::process_exit_status(&status),
             );
         }
-        return self.finish_concurrent_pipeline_results(
+        self.finish_concurrent_pipeline_results(
             commands,
             results,
             intermediate_stderr,
             capture_intermediate_stderr,
-        );
+        )
     }
 
     /// Shared tail of the Unix concurrent pipeline path (rubash#2836
@@ -7376,6 +7384,8 @@ impl Executor {
     /// drops at the caller's scope end, after this returns — that is the
     /// ordering the #2589/#2602 comment below records.
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn finish_concurrent_pipeline_results(
         &mut self,
         commands: &[&CommandNode],
@@ -7425,7 +7435,7 @@ impl Executor {
             if !stderr.is_empty() {
                 if let Some(capture) = &mut self.stderr_capture {
                     capture.write_all(
-                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&stderr),
+                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(stderr),
                     )?;
                 } else {
                     // rubash#3308: the last stage's collected stderr is

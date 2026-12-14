@@ -208,7 +208,7 @@ impl Executor {
             Ok(()) => false,
             Err(ExecuteError::ExitCode(code)) => {
                 let sig = code - 128;
-                if sig == libc::SIGINT as i32 {
+                if sig == libc::SIGINT {
                     if self.termsig_death_pending() == Some(sig) {
                         let _ = self.take_termsig_death_pending();
                         self.termsig_death_trap_status.take();
@@ -1452,8 +1452,8 @@ impl Executor {
             let anchored_is_file = anchored_operand.as_ref().is_some_and(|operand| {
                 matches!(
                     self.fstatat_via_cwd_anchor(operand),
-                    Some(Ok(stat)) if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT))
-                        == u32::from(libc::S_IFREG)
+                    Some(Ok(stat)) if (stat.st_mode & libc::S_IFMT)
+                        == libc::S_IFREG
                 )
             });
             #[cfg(not(unix))]
@@ -1650,8 +1650,10 @@ impl Executor {
                         // ladder) serves the bytes when the anchor
                         // applies; any other failure keeps the plain
                         // decline.
+                        #[cfg(not(unix))]
+                        return None;
                         #[cfg(unix)]
-                        if let Some(text) = anchored_operand.as_ref().and_then(|operand| {
+                        anchored_operand.as_ref().and_then(|operand| {
                             self.read_session_anchored(operand, &path)
                                 .ok()
                                 .map(|bytes| {
@@ -1659,13 +1661,7 @@ impl Executor {
                                         &bytes,
                                     )
                                 })
-                        }) {
-                            text
-                        } else {
-                            return None;
-                        }
-                        #[cfg(not(unix))]
-                        return None;
+                        })?
                     }
                 }
             };

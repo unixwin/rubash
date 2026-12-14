@@ -1051,7 +1051,7 @@ mod tests {
     #[test]
     fn tilde_user_resolves_via_getpwnam_on_unix() {
         let expected = unsafe {
-            let entry = libc::getpwnam(b"root\0".as_ptr().cast());
+            let entry = libc::getpwnam(c"root".as_ptr());
             assert!(!entry.is_null(), "no passwd entry for root on this host");
             std::ffi::CStr::from_ptr((*entry).pw_dir)
                 .to_string_lossy()

@@ -98,7 +98,6 @@ fn cancelled_sleep_returns_promptly() {
     #[cfg(unix)]
     {
         eprintln!("skipped on unix: sleep dispatches as an external child");
-        return;
     }
     #[cfg(not(unix))]
     {

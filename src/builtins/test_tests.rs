@@ -4,7 +4,7 @@ use std::io::IsTerminal;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
-use std::path::PathBuf;
+use std::path::Path;
 
 #[cfg(unix)]
 fn make_fifo(path: &str) {
@@ -307,7 +307,7 @@ fn unix_file_unary_operators_check_file_types_and_mode_bits() {
 }
 
 #[cfg(unix)]
-fn path_arg(path: &PathBuf) -> String {
+fn path_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 

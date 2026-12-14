@@ -31,9 +31,9 @@ fn stopped_long_text(stop_signal: Option<i32>) -> Option<&'static str> {
     #[cfg(unix)]
     {
         match stop_signal {
-            Some(sig) if sig == libc::SIGSTOP as i32 => return Some("Stopped (signal)"),
-            Some(sig) if sig == libc::SIGTTIN as i32 => return Some("Stopped (tty input)"),
-            Some(sig) if sig == libc::SIGTTOU as i32 => return Some("Stopped (tty output)"),
+            Some(sig) if sig == libc::SIGSTOP => return Some("Stopped (signal)"),
+            Some(sig) if sig == libc::SIGTTIN => return Some("Stopped (tty input)"),
+            Some(sig) if sig == libc::SIGTTOU => return Some("Stopped (tty output)"),
             _ => {}
         }
     }
@@ -1438,7 +1438,7 @@ impl Executor {
                 self.shell_state.job_table.procsub_placeholders.remove(&pid);
                 return true;
             }
-            return false;
+            false
         }
         #[cfg(not(unix))]
         {

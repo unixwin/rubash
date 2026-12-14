@@ -158,7 +158,7 @@ pub(in crate::executor) fn open_spawn_full_device(target: &str, append: bool) ->
     #[cfg(unix)]
     {
         let opened = if append {
-            OpenOptions::new().write(true).append(true).open(target)
+            OpenOptions::new().append(true).open(target)
         } else {
             OpenOptions::new().write(true).open(target)
         };
