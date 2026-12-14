@@ -91,7 +91,12 @@ where
     // shape as setattr's with_io fns): the executor passes this
     // command's own buffered stderr, so a diagnostic lands in the
     // command's redirection (A3-R1, rubash#2707).
-    let row = builtin_table_row("unset").expect("unset row exists");
+    let Some(row) = builtin_table_row("unset") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "unset row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     let args: Vec<String> = args.into_iter().map(str::to_string).collect();
     // GNU set.def unset_builtin scans with internal_getopt over

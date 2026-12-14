@@ -108,8 +108,12 @@ where
     W: Write,
     E: Write,
 {
-    let row = crate::executor::builtin_table::builtin_table_row("shopt")
-        .expect("shopt row in BUILTIN_TABLE");
+    let Some(row) = crate::executor::builtin_table::builtin_table_row("shopt") else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "shopt row missing from BUILTIN_TABLE",
+        ));
+    };
     let mut diag = Diag::new(row, stderr);
     let status = execute_with_io_tracked(row, args, env_vars, &mut diag, stdout, None, None);
     diag.flush_with(|| prolog_for_env(env_vars));
