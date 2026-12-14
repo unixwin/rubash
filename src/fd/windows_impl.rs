@@ -2174,7 +2174,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
 
     let mut env_pairs: Vec<(String, String)> = spec.env.clone();
     // The Unicode environment block must be sorted (case-insensitive).
-    env_pairs.sort_by(|a, b| a.0.to_uppercase().cmp(&b.0.to_uppercase()));
+    env_pairs.sort_by_key(|a| a.0.to_uppercase());
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in &env_pairs {
         env_block.extend(format!("{k}={v}").encode_utf16());
@@ -2409,6 +2409,74 @@ impl SpawnedChild {
             },
         }
     }
+}
+
+/// Take ownership of a pipe end as a raw HANDLE (coproc endpoints).
+pub fn into_handle(pipe: impl std::os::windows::io::IntoRawHandle) -> HANDLE {
+    pipe.into_raw_handle() as HANDLE
+}
+
+/// Single-handle physical-path resolution for the `$(cd X && pwd)` command
+/// substitution fast path (rubash#375). `std::fs::canonicalize` +
+/// `Path::is_dir` pay two `CreateFileW` round trips per call (~120µs measured
+/// on NTFS under a DEBUG-trap loop); this opens the target ONCE with
+/// `FILE_FLAG_BACKUP_SEMANTICS` and reads both the directory attribute and
+/// the final (symlink-resolved, verbatim `\\?\`) path off that handle — the
+/// same two facts `canonicalize` + `is_dir` deliver.
+///
+/// Output parity with `fs::canonicalize`:
+///   - `GetFinalPathNameByHandleW` (flags 0 = FILE_NAME_NORMALIZED |
+///     VOLUME_NAME_DOS) yields the `\\?\C:\...` verbatim form canonicalize
+///     returns, with symlinks/reparse points resolved and 8.3 short names
+///     expanded to the on-disk long name.
+///   - A missing target fails `CreateFileW` exactly where `canonicalize`
+///     errors; an existing non-directory keeps the handle open fine (backup
+///     semantics) and reports `is_dir == false`, mirroring canonicalize-Ok +
+///     `is_dir() == false`.
+pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        sys_create_file_w(
+            wide.as_ptr(),
+            0, // query attributes only; no access rights to conflict with locks
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            0,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle == 0 {
+        return None;
+    }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let is_dir = unsafe { sys_get_file_information_by_handle(handle, &mut info) } != 0
+        && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    let mut buf: Vec<u16> = vec![0u16; 1024];
+    let n = loop {
+        let n = unsafe {
+            sys_get_final_path_name_by_handle_w(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0)
+        };
+        if n > 0 && n as usize > buf.len() {
+            // Required size (excluding the NUL) — grow and retry.
+            buf.resize(n as usize + 1, 0);
+            continue;
+        }
+        break n;
+    };
+    unsafe { close_handle_raw(handle) };
+    if n == 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    Some((
+        std::path::PathBuf::from(String::from_utf16_lossy(&buf)),
+        is_dir,
+    ))
 }
 
 #[cfg(test)]
@@ -2754,72 +2822,4 @@ mod tests {
         let n = accepted.read(&mut buf).unwrap();
         assert_eq!(&buf[..n], b"ping");
     }
-}
-
-/// Take ownership of a pipe end as a raw HANDLE (coproc endpoints).
-pub fn into_handle(pipe: impl std::os::windows::io::IntoRawHandle) -> HANDLE {
-    pipe.into_raw_handle() as HANDLE
-}
-
-/// Single-handle physical-path resolution for the `$(cd X && pwd)` command
-/// substitution fast path (rubash#375). `std::fs::canonicalize` +
-/// `Path::is_dir` pay two `CreateFileW` round trips per call (~120µs measured
-/// on NTFS under a DEBUG-trap loop); this opens the target ONCE with
-/// `FILE_FLAG_BACKUP_SEMANTICS` and reads both the directory attribute and
-/// the final (symlink-resolved, verbatim `\\?\`) path off that handle — the
-/// same two facts `canonicalize` + `is_dir` deliver.
-///
-/// Output parity with `fs::canonicalize`:
-///   - `GetFinalPathNameByHandleW` (flags 0 = FILE_NAME_NORMALIZED |
-///     VOLUME_NAME_DOS) yields the `\\?\C:\...` verbatim form canonicalize
-///     returns, with symlinks/reparse points resolved and 8.3 short names
-///     expanded to the on-disk long name.
-///   - A missing target fails `CreateFileW` exactly where `canonicalize`
-///     errors; an existing non-directory keeps the handle open fine (backup
-///     semantics) and reports `is_dir == false`, mirroring canonicalize-Ok +
-///     `is_dir() == false`.
-pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let handle = unsafe {
-        sys_create_file_w(
-            wide.as_ptr(),
-            0, // query attributes only; no access rights to conflict with locks
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            0,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE || handle == 0 {
-        return None;
-    }
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    let is_dir = unsafe { sys_get_file_information_by_handle(handle, &mut info) } != 0
-        && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    let mut buf: Vec<u16> = vec![0u16; 1024];
-    let n = loop {
-        let n = unsafe {
-            sys_get_final_path_name_by_handle_w(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0)
-        };
-        if n > 0 && n as usize > buf.len() {
-            // Required size (excluding the NUL) — grow and retry.
-            buf.resize(n as usize + 1, 0);
-            continue;
-        }
-        break n;
-    };
-    unsafe { close_handle_raw(handle) };
-    if n == 0 {
-        return None;
-    }
-    buf.truncate(n as usize);
-    Some((
-        std::path::PathBuf::from(String::from_utf16_lossy(&buf)),
-        is_dir,
-    ))
 }

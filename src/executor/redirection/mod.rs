@@ -2863,7 +2863,7 @@ impl Executor {
                 // only stdout's ferror — rubash#699 R1.3). Route stdout
                 // through the state first so it is not lost with stderr.
                 self.write_state_output_or_diagnostic(cmd, &state, 1, stdout)?;
-                let _ = self.write_state_output_or_diagnostic(cmd, &state, 2, stderr)?;
+                self.write_state_output_or_diagnostic(cmd, &state, 2, stderr)?;
                 return Ok(true);
             }
             if !stdout.is_empty()
@@ -2996,7 +2996,7 @@ impl Executor {
                 // only stdout's ferror — rubash#699 R1.3). Route stdout
                 // through the state first so it is not lost with stderr.
                 self.write_state_output_or_diagnostic(cmd, &state, 1, &stdout)?;
-                let _ = self.write_state_output_or_diagnostic(cmd, &state, 2, &stderr)?;
+                self.write_state_output_or_diagnostic(cmd, &state, 2, &stderr)?;
                 return Ok(true);
             }
             if !stdout.is_empty()
@@ -3665,7 +3665,7 @@ impl OutputFdState {
                     OutputTarget::FullDevice => "No space left on device",
                     _ => "Invalid argument",
                 };
-                Err(std::io::Error::new(std::io::ErrorKind::Other, reason_text).into())
+                Err(std::io::Error::other(reason_text).into())
             }
             OutputTarget::CoprocStdin(fd) => {
                 if let Some(pipe) = executor.coproc_write_file(fd) {

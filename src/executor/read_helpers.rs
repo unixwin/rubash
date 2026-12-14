@@ -898,11 +898,10 @@ pub(in crate::executor) fn joined_delimiter_scan_applies(
             match units.next() {
                 Some((_, payload))
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST)
-                        .contains(&(payload as u32)) =>
+                        .contains(&(payload as u32))
+                        && (payload as u32 - RAW_BYTE_MARKER_FIRST) as u8 == delim_byte =>
                 {
-                    if (payload as u32 - RAW_BYTE_MARKER_FIRST) as u8 == delim_byte {
-                        return false;
-                    }
+                    return false;
                 }
                 _ => {}
             }
@@ -1278,12 +1277,13 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
     let mut escaped = false;
     while cursor < chars.len() {
         let (index, ch) = chars[cursor];
-        if !exact_char_limit && !escaped && !(escape_aware && ch == '\\') {
-            if read_delimiter_match_len(&input[index..], &needle, single.as_deref(), delimiter)
+        if !exact_char_limit
+            && !escaped
+            && !(escape_aware && ch == '\\')
+            && read_delimiter_match_len(&input[index..], &needle, single.as_deref(), delimiter)
                 .is_some()
-            {
-                return false;
-            }
+        {
+            return false;
         }
         let pair = ch as u32 == RAW_BYTE_MARKER_ESCAPE
             && chars.get(cursor + 1).is_some_and(|&(_, payload)| {
@@ -1858,10 +1858,8 @@ pub(in crate::executor) fn read_stdin_until(
         // record's trailing CR afterwards, so a CRLF pipe is NOT byte-GNU
         // end to end (`printf 'x\r\n' | read x; ${#x}` = 5 vs GNU 6) — see
         // the trim layer's NOTE below; pre-existing, cr-816 NIT-2.
-        if onechar.is_some() && delimiter == '\n' {
-            if matches!(unit, StdinUnit::Char('\r')) {
-                unit = StdinUnit::Char('\n');
-            }
+        if onechar.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
+            unit = StdinUnit::Char('\n');
         }
         if manual_echo {
             echo_unit(&unit);
@@ -1968,7 +1966,7 @@ fn find_unescaped_read_delimiter<'a>(
         None
     };
     scan(needle)
-        .or_else(|| single.as_deref().and_then(|form| scan(form)))
+        .or_else(|| single.as_deref().and_then(&scan))
         .or_else(|| scan(&literal))
         .map(|index| &input[..index])
 }
@@ -2393,12 +2391,11 @@ impl Executor {
         // through the same route, under the same gate as
         // read_byte_domain (single-byte locale, non-ASCII involved);
         // multibyte locales and pure-ASCII records are untouched.
-        let value =
-            if !crate::locale::is_multi_byte_active() && value.chars().any(|ch| !ch.is_ascii()) {
-                crate::executor::read_split::byte_domain_value(&value)
-            } else {
-                value
-            };
+        let value = if !crate::locale::is_multi_byte_active() && !value.is_ascii() {
+            crate::executor::read_split::byte_domain_value(&value)
+        } else {
+            value
+        };
         let mut status = 0i32;
         for (index, name) in names.iter().enumerate() {
             let value = if index == 0 {

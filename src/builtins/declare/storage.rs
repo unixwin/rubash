@@ -353,10 +353,8 @@ fn gnu_sh_contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }

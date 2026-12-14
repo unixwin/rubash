@@ -2330,10 +2330,9 @@ pub(in crate::executor) fn wholly_single_quoted_literal(text: &str) -> Option<St
             (inner, '\'')
         } else if let Some(inner) = rest.strip_prefix(ASSIGN_HOISTED_SQUOTE) {
             (inner, ASSIGN_HOISTED_SQUOTE)
-        } else if let Some(inner) = rest.strip_prefix(crate::executor::markers::DATA_SQUOTE) {
-            (inner, crate::executor::markers::DATA_SQUOTE)
         } else {
-            return None;
+            let inner = rest.strip_prefix(crate::executor::markers::DATA_SQUOTE)?;
+            (inner, crate::executor::markers::DATA_SQUOTE)
         };
         let end = inner.find(close)?;
         out.push_str(&inner[..end]);

@@ -139,7 +139,7 @@ fn matching_subscript_end(word: &str, open: usize) -> Option<usize> {
             // substitution text, never the subscript close
             // (`A[$(echo ])]=v` keys on `]`).
             if ch == '`' {
-                while let Some((_, inner)) = iter.next() {
+                for (_, inner) in iter.by_ref() {
                     if inner == '`' {
                         break;
                     }
@@ -154,7 +154,7 @@ fn matching_subscript_end(word: &str, open: usize) -> Option<usize> {
                 };
                 iter.next();
                 let mut sub_depth = 1usize;
-                while let Some((_, inner)) = iter.next() {
+                for (_, inner) in iter.by_ref() {
                     if inner == open_ch {
                         sub_depth += 1;
                     } else if inner == close_ch {

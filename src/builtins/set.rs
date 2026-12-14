@@ -345,8 +345,8 @@ where
             return Ok(EXECUTION_SUCCESS);
         }
 
-        let mut chars = options.chars();
-        while let Some(option) = chars.next() {
+        let chars = options.chars();
+        for option in chars {
             if option == 'o' {
                 match args.get(index + 1) {
                     Some(name)
@@ -729,10 +729,8 @@ fn contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }

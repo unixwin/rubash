@@ -211,8 +211,8 @@ fn tempdir(tag: &str) -> PathBuf {
 fn run_script(dir: &Path, executor: &mut rubash::executor::Executor, script: &str) -> String {
     let code = rubash::script_driver::run_source(executor, script, true);
     assert_eq!(code, 0, "script status");
-    let out = std::fs::read_to_string(dir.join("out.txt")).expect("history output");
-    out
+
+    std::fs::read_to_string(dir.join("out.txt")).expect("history output")
 }
 
 fn has_stamp_line(content: &str) -> bool {

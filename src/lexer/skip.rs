@@ -159,11 +159,7 @@ impl<'a> Lexer<'a> {
                     }
                     '&' => {
                         // `;&` is a clause terminator, not pattern content.
-                        if self.input[..self.position - c.len_utf8()]
-                            .chars()
-                            .next_back()
-                            != Some(';')
-                        {
+                        if !self.input[..self.position - c.len_utf8()].ends_with(';') {
                             case_pattern_content = true;
                         }
                     }
@@ -1368,7 +1364,7 @@ impl<'a> Lexer<'a> {
             }
         }
         if !lookahead_truncated {
-            if let Some(cache) = cache.as_deref_mut() {
+            if let Some(cache) = cache {
                 cache.record_brace(
                     brace_offset,
                     BraceScanEntry::Unclosed(scan.clone().into_resume(self.position)),
@@ -1385,9 +1381,9 @@ impl<'a> Lexer<'a> {
         &self,
         brace_offset: usize,
         comment_start: Option<usize>,
-        mut cache: Option<&mut BraceScanCache>,
+        cache: Option<&mut BraceScanCache>,
     ) {
-        if let Some(cache) = cache.as_deref_mut() {
+        if let Some(cache) = cache {
             cache.record_brace(
                 brace_offset,
                 BraceScanEntry::Closed {
@@ -3135,14 +3131,12 @@ pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<us
                 // The `$[...]` legacy-arithmetic body is a grouping
                 // scan of its own (parse.y:5527); its EOF belongs to
                 // the dollar-bracket family.
-                match dollar_word_group_len(&chars, index + 1, '[', ']') {
-                    Some(end) => {
-                        line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                        index = end;
-                        word.clear();
-                        continue;
-                    }
-                    None => return None,
+                {
+                    let end = dollar_word_group_len(&chars, index + 1, '[', ']')?;
+                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
+                    index = end;
+                    word.clear();
+                    continue;
                 }
             }
             '$' if chars.get(index + 1) == Some(&'(') => {
@@ -3160,14 +3154,12 @@ pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<us
             '`' => {
                 // Old-style substitution: skip the balanced unit; an
                 // unclosed one is the backquote family's own EOF.
-                match skip_backtick_corrected(&chars, index) {
-                    Some(end) => {
-                        line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                        index = end;
-                        word.clear();
-                        continue;
-                    }
-                    None => return None,
+                {
+                    let end = skip_backtick_corrected(&chars, index)?;
+                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
+                    index = end;
+                    word.clear();
+                    continue;
                 }
             }
             '\n' => {
@@ -3212,19 +3204,17 @@ pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<us
                 // parse_matched_pair ('[', ']'): the span is word
                 // data (parse.y:5635-5651). An unclosed span is the
                 // subscript family's own EOF — do not claim.
-                match arraysub_span_len(&chars[index..]) {
-                    Some(len) => {
-                        line += chars[index..index + len]
-                            .iter()
-                            .filter(|c| **c == '\n')
-                            .count();
-                        index += len;
-                        word.clear();
-                        element_start = false;
-                        command_position = false;
-                        continue;
-                    }
-                    None => return None,
+                {
+                    let len = arraysub_span_len(&chars[index..])?;
+                    line += chars[index..index + len]
+                        .iter()
+                        .filter(|c| **c == '\n')
+                        .count();
+                    index += len;
+                    word.clear();
+                    element_start = false;
+                    command_position = false;
+                    continue;
                 }
             }
             '(' => {
@@ -3533,14 +3523,12 @@ fn unclosed_array_subscript_walk(
             && matches!(ch, '@' | '*' | '+' | '?' | '!')
             && chars.get(index + 1) == Some(&'(')
         {
-            match skip_extglob_group_chars(&chars, index + 1) {
-                Some(end) => {
-                    word.push(ch);
-                    word.push('(');
-                    index = end;
-                    continue;
-                }
-                None => return None,
+            {
+                let end = skip_extglob_group_chars(&chars, index + 1)?;
+                word.push(ch);
+                word.push('(');
+                index = end;
+                continue;
             }
         }
         // `[` opens a subscript when the word prefix is a pure shell
@@ -3631,15 +3619,10 @@ fn unclosed_array_subscript_walk(
                     // verdict to the generic close-char scan which names the
                     // innermost pending construct.
                     '$' if chars.get(scan + 1) == Some(&'(') => {
-                        match skip_parenthesized_unit_corrected(&chars, scan + 1) {
-                            Some(end) => {
-                                scan_line +=
-                                    chars[scan..end].iter().filter(|c| **c == '\n').count();
-                                scan = end;
-                                continue;
-                            }
-                            None => return None,
-                        }
+                        let end = skip_parenthesized_unit_corrected(&chars, scan + 1)?;
+                        scan_line += chars[scan..end].iter().filter(|c| **c == '\n').count();
+                        scan = end;
+                        continue;
                     }
                     '$' if chars.get(scan + 1) == Some(&'{') => {
                         let (end, newlines, closed) = skip_braced_unit_scan(&chars, scan + 1);
@@ -3650,14 +3633,12 @@ fn unclosed_array_subscript_walk(
                         }
                         return None;
                     }
-                    '`' => match skip_backtick_corrected(&chars, scan) {
-                        Some(end) => {
-                            scan_line += chars[scan..end].iter().filter(|c| **c == '\n').count();
-                            scan = end;
-                            continue;
-                        }
-                        None => return None,
-                    },
+                    '`' => {
+                        let end = skip_backtick_corrected(&chars, scan)?;
+                        scan_line += chars[scan..end].iter().filter(|c| **c == '\n').count();
+                        scan = end;
+                        continue;
+                    }
                     '[' => depth += 1,
                     ']' => {
                         depth -= 1;
@@ -3742,13 +3723,11 @@ fn unclosed_array_subscript_walk(
             if matches!(word.chars().last(), Some('@' | '*' | '+' | '?' | '!'))
                 && !(word == "!" && command_position)
             {
-                match skip_extglob_group_chars(&chars, index) {
-                    Some(end) => {
-                        word.push('(');
-                        index = end;
-                        continue;
-                    }
-                    None => return None,
+                {
+                    let end = skip_extglob_group_chars(&chars, index)?;
+                    word.push('(');
+                    index = end;
+                    continue;
                 }
             }
             // `name=(` opens a compound-assignment list; any other `(` is a
@@ -5702,8 +5681,8 @@ pub(crate) fn dparen_subshell_reparse_compound_eof(input: &str, open_line: usize
             ')' => {
                 if compassign_depth > 0 {
                     compassign_depth -= 1;
-                } else if paren_depth > 0 {
-                    paren_depth -= 1;
+                } else {
+                    paren_depth = paren_depth.saturating_sub(1);
                 }
                 word.clear();
                 element_start = false;
@@ -5875,7 +5854,7 @@ fn dparen_open_index(chars: &[char], open_line: usize) -> Option<usize> {
                 };
                 // parse_dollar_word consumes the unit opaquely; an
                 // unterminated unit swallows the rest of the input.
-                match dollar_word_group_len(&chars, index + 1, open, close) {
+                match dollar_word_group_len(chars, index + 1, open, close) {
                     Some(end) => {
                         line += chars[index..end].iter().filter(|c| **c == '\n').count();
                         index = end;
@@ -5925,7 +5904,7 @@ fn dparen_open_index(chars: &[char], open_line: usize) -> Option<usize> {
                     if line == open_line {
                         return Some(index);
                     }
-                    match paren_group_close(&chars, index + 2) {
+                    match paren_group_close(chars, index + 2) {
                         None => return None,
                         Some(close) => {
                             line += chars[index..=close].iter().filter(|c| **c == '\n').count();
@@ -6043,9 +6022,9 @@ fn paren_group_close(chars: &[char], from: usize) -> Option<usize> {
                     '{' => ('{', '}'),
                     _ => ('[', ']'),
                 };
-                match dollar_word_group_len(chars, scan + 1, open, close) {
-                    Some(end) => scan = end,
-                    None => return None,
+                {
+                    let end = dollar_word_group_len(chars, scan + 1, open, close)?;
+                    scan = end
                 }
                 continue;
             }
@@ -6977,11 +6956,7 @@ fn db_scan_comsub_body(
             }
             continue;
         }
-        if ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>') {
-            comment_start = true;
-        } else {
-            comment_start = false;
-        }
+        comment_start = ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>');
         // Top-level heredoc inside the body: the body is raw text.
         if ch == '<' && chars.get(i + 1) == Some(&'<') && chars.get(i + 2) != Some(&'<') {
             let (next, _closure) =
@@ -7274,11 +7249,7 @@ pub fn unclosed_dollar_bracket_eof(input: &str) -> Option<DollarBracketEof> {
             }
             continue;
         }
-        if ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>') {
-            comment_start = true;
-        } else {
-            comment_start = false;
-        }
+        comment_start = ch.is_whitespace() || matches!(ch, ';' | '&' | '|' | '(' | ')' | '<' | '>');
         // Heredoc bodies are raw text (make_cmd.c:512) — a `$[` inside never
         // opens a hunt (a8).
         if ch == '<' && chars.get(i + 1) == Some(&'<') && chars.get(i + 2) != Some(&'<') {

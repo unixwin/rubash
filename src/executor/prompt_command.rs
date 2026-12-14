@@ -323,7 +323,7 @@ mod tests {
         let mut executor = Executor::new();
         executor.set_env("PROMPT_COMMAND", "exit 3");
         assert_eq!(executor.execute_prompt_command(), Some(3));
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 3);
         // The nohist marker must not leak past an exiting run either.
         assert_eq!(executor.get_env(Executor::PROMPT_COMMAND_NOHIST), None);
@@ -341,7 +341,7 @@ mod tests {
         // The longjmp unwound execute_array_command: the later element never
         // ran and the jump is armed for the reader.
         assert_eq!(executor.get_env("__pc_c"), None);
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 7);
     }
 
@@ -357,7 +357,7 @@ mod tests {
         // values, and NO exit jump is armed — the shell must prompt again.
         assert_eq!(executor.last_exit_code(), 0);
         assert_eq!(executor.shell_state.pipestatus, vec![(0, 0)]);
-        assert_eq!(executor.exit_jump_pending.get(), false);
+        assert!(!executor.exit_jump_pending.get());
     }
 
     #[test]
@@ -368,7 +368,7 @@ mod tests {
         let mut executor = Executor::new();
         seed(&mut executor, "PROMPT_COMMAND='set -e; false'");
         assert_eq!(executor.execute_prompt_command(), Some(1));
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 1);
     }
 

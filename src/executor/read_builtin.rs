@@ -2469,7 +2469,7 @@ impl Executor {
                     return self.finish_read_error(cmd, &stderr, 1);
                 }
                 if !invalid_name {
-                    let _ = replace_typed_indexed_array(
+                    replace_typed_indexed_array(
                         &mut self.shell_state.variables,
                         &name,
                         std::iter::empty::<String>(),
@@ -2561,7 +2561,7 @@ impl Executor {
                 (None, Some(text)) => text.clone(),
                 (None, None) => {
                     if !invalid_name {
-                        let _ = replace_typed_indexed_array(
+                        replace_typed_indexed_array(
                             &mut self.shell_state.variables,
                             &name,
                             std::iter::empty::<String>(),
@@ -2598,7 +2598,7 @@ impl Executor {
                     .map(|value| self.convert_array_element_value(&name, &value))
                     .collect();
                 let value = read_array_storage(&values);
-                let _ = replace_typed_indexed_array(&mut self.shell_state.variables, &name, values);
+                replace_typed_indexed_array(&mut self.shell_state.variables, &name, values);
                 self.shell_state.env_vars.insert(name.clone(), value);
                 mark_env_name(&mut self.shell_state.env_vars, "__RUBASH_ARRAY_VARS", &name);
             }

@@ -1093,7 +1093,7 @@ impl Executor {
                 .tempenv_propagated_names
                 .iter()
                 .find(|(propagated, _)| propagated == &name)
-                .map(|(_, attrs)| attrs.clone())
+                .map(|(_, attrs)| *attrs)
             {
                 deferred_attrs.push((name, attrs));
                 continue;

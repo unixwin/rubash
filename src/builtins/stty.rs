@@ -612,8 +612,8 @@ fn console_resize(rows: Option<u32>, cols: Option<u32>) -> Result<(), ()> {
     // cursor must stay inside).
     let buf_x = (info.dwSize.X as u16).max(new_cols as u16);
     let buf_y = (info.dwSize.Y as u16).max(new_rows as u16);
-    if buf_x != (info.dwSize.X as u16) || buf_y != (info.dwSize.Y as u16) {
-        if unsafe {
+    if (buf_x != (info.dwSize.X as u16) || buf_y != (info.dwSize.Y as u16))
+        && unsafe {
             SetConsoleScreenBufferSize(
                 console_out,
                 COORD {
@@ -622,12 +622,11 @@ fn console_resize(rows: Option<u32>, cols: Option<u32>) -> Result<(), ()> {
                 },
             )
         } == 0
-        {
-            unsafe {
-                CloseHandle(console_out);
-            }
-            return Err(());
+    {
+        unsafe {
+            CloseHandle(console_out);
         }
+        return Err(());
     }
     let window = SMALL_RECT {
         Left: 0,

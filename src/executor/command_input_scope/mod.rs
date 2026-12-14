@@ -176,7 +176,7 @@ impl Executor {
                     .fd_var
                     .as_deref()
                     .and_then(|name| self.dynamic_fd_variable_value(name));
-                let prior_open = prior_value.map_or(false, |fd| self.fd_table.is_open(fd));
+                let prior_open = prior_value.is_some_and(|fd| self.fd_table.is_open(fd));
                 let name = redirect.fd_var.as_deref().unwrap_or_default();
                 let is_close = matches!(
                     redirect.kind,
@@ -2724,14 +2724,8 @@ impl Executor {
                     return Some(HeredocBodyFailure::Comsub { close, line });
                 }
                 '$' if rest[1..].starts_with('{') => {
-                    match heredoc_parameter_span_end(rest, &self.shell_state.aliases) {
-                        Some(len) => pos += len,
-                        // An unterminated `${` fails in the parameter
-                        // layer (subst.c string_extract, bad
-                        // substitution), which diagnoses it downstream;
-                        // this scan does not claim it.
-                        None => return None,
-                    }
+                    let len = heredoc_parameter_span_end(rest, &self.shell_state.aliases)?;
+                    pos += len
                 }
                 _ => pos += ch.len_utf8(),
             }

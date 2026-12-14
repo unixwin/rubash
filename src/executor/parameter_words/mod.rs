@@ -1866,10 +1866,13 @@ impl Executor {
             // glob metacharacters are dropped (an assignment never undergoes
             // pathname expansion), and the IFS_GLUE sentinel is data-less
             // once the value no longer field-splits.
-            return self
-                .expand_parameter_word_mut(value)
-                .replace(crate::executor::markers::CTLESC, "")
-                .replace(crate::executor::markers::IFS_GLUE, "");
+            return self.expand_parameter_word_mut(value).replace(
+                [
+                    crate::executor::markers::CTLESC,
+                    crate::executor::markers::IFS_GLUE,
+                ],
+                "",
+            );
         }
         // 0x0e is unused by every other sentinel layer (the lexer's
         // PARAM_NAME_END_MARKER is 0x13); protect/restore is local to this

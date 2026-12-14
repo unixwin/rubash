@@ -129,9 +129,8 @@ impl Executor {
             .args
             .iter()
             .zip(&command.arg_metadata)
-            .filter_map(|(arg, metadata)| {
-                (!metadata.raw.is_empty()).then(|| (arg.clone(), metadata.raw.clone()))
-            })
+            .filter(|&(_arg, metadata)| !metadata.raw.is_empty())
+            .map(|(arg, metadata)| (arg.clone(), metadata.raw.clone()))
             .collect();
         let _raw_guard = ConditionalArgRawsGuard::push(raw_entries);
         let saved_span_targets =
@@ -629,7 +628,7 @@ impl Executor {
                     // happens in
                     // execute_conditional_command_with_redirects.
                     let line = format!("{}{}: {}\n", self.diagnostic_prefix(), name, message);
-                    let _ = self.write_diagnostic_fd2(line.as_bytes());
+                    self.write_diagnostic_fd2(line.as_bytes());
                     self.exit_code = status;
                     // rubash#439: expansion error, not a failed command.
                     self.command_expansion_failed.set(true);
@@ -638,7 +637,7 @@ impl Executor {
                 }
                 if status == Self::FATAL_PARAMETER_EXPANSION_STATUS {
                     let line = format!("{}{}: {}\n", self.diagnostic_prefix(), name, message);
-                    let _ = self.write_diagnostic_fd2(line.as_bytes());
+                    self.write_diagnostic_fd2(line.as_bytes());
                     self.exit_code = if self.expansion_error_is_interactive_discard() {
                         self.note_unit_expansion_error_discard();
                         1
@@ -2168,7 +2167,7 @@ impl Executor {
             name,
             "unbound variable"
         );
-        let _ = self.write_diagnostic_fd2(line.as_bytes());
+        self.write_diagnostic_fd2(line.as_bytes());
         self.exit_code = if self.expansion_error_is_interactive_discard() {
             self.note_unit_expansion_error_discard();
             1

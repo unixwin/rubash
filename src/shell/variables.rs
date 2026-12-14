@@ -76,7 +76,7 @@ impl VariableStore {
 
     pub fn set(&mut self, name: impl Into<String>, variable: Variable) -> Result<(), &'static str> {
         let name = name.into();
-        if self.get(&name).map_or(false, |old| old.readonly) {
+        if self.get(&name).is_some_and(|old| old.readonly) {
             return Err("readonly variable");
         }
         let is_cell = matches!(
@@ -478,7 +478,7 @@ impl VariableStore {
     }
 
     pub fn unset(&mut self, name: &str) -> Result<Option<Variable>, &'static str> {
-        if self.get(name).map_or(false, |variable| variable.readonly) {
+        if self.get(name).is_some_and(|variable| variable.readonly) {
             return Err("readonly variable");
         }
         self.drop_cell_candidate(name);

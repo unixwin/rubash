@@ -420,9 +420,10 @@ pub(super) fn assign_declare_names(
                         // as a one-element array (its value sits at index
                         // 0 in the snapshot above); an empty or unset
                         // array has no maximum and always fails.
-                        let wrapped = entries.keys().max().and_then(|max| {
-                            usize::try_from(*max as i128 + 1 + i128::from(value)).ok()
-                        });
+                        let wrapped = entries
+                            .keys()
+                            .max()
+                            .and_then(|max| usize::try_from(*max as i128 + 1 + value).ok());
                         if wrapped.is_none() {
                             let word = written_element_word(name, written_hints);
                             bare_diag_line(
@@ -530,7 +531,7 @@ pub(super) fn assign_declare_names(
         if !append
             && !var_name.contains('[')
             && variables.is_marked(NAMEREF_VARS, var_name)
-            && variables.get(var_name).map_or(true, |cell| cell.is_empty())
+            && variables.get(var_name).is_none_or(|cell| cell.is_empty())
         {
             if variables.is_marked(DECLARED_UNSET_VARS, var_name) {
                 unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
@@ -711,7 +712,7 @@ pub(super) fn assign_declare_names(
                 // too, so pass None rather than "". See append_baseline_mirror.
                 let present = variables.contains_key(var_name);
                 let baseline = append_baseline_mirror(
-                    present.then(|| current.as_str()),
+                    present.then_some(current.as_str()),
                     variables.is_marked(DECLARED_UNSET_VARS, var_name),
                 );
                 match append_array_value(&baseline, value, integer, variables, oob_word) {
@@ -1072,7 +1073,7 @@ fn assoc_bare_element(value: &str) -> Option<String> {
                 && token
                     .trim_end_matches(']')
                     .rfind(']')
-                    .map_or(false, |i| token.find('=').map_or(false, |e| i < e))
+                    .is_some_and(|i| token.find('=').is_some_and(|e| i < e))
         })
         .unwrap_or(false);
     if !strict_mode {
@@ -1083,7 +1084,7 @@ fn assoc_bare_element(value: &str) -> Option<String> {
         let eq = token.find('=');
         let is_subscript = token.starts_with('[')
             && token.contains('=')
-            && subscript_end.map_or(false, |i| eq.map_or(false, |e| i < e));
+            && subscript_end.is_some_and(|i| eq.is_some_and(|e| i < e));
         if !is_subscript {
             return Some(token.clone());
         }
@@ -1138,7 +1139,7 @@ fn expand_compound_array_value(
         .unwrap_or(value);
 
     let mut result = String::from("(");
-    let mut remaining = &inner[..];
+    let mut remaining = inner;
 
     while let Some(dollar_pos) = remaining.find("${") {
         // GNU arrayfunc.c:581 parse_string_to_word_list re-parses the
@@ -1223,10 +1224,9 @@ fn expand_array_parameter(
     // Look for [@] or [*] suffix
     let (name, is_at) = if let Some(at) = inner.rfind("[@]") {
         (&inner[..at], true)
-    } else if let Some(star) = inner.rfind("[*]") {
-        (&inner[..star], false)
     } else {
-        return None;
+        let star = inner.rfind("[*]")?;
+        (&inner[..star], false)
     };
 
     // Look up the array variable

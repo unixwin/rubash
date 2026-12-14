@@ -3274,14 +3274,14 @@ fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobFlip {
                         ExtglobFlip::Disable
                     };
                 }
-            } else if token.kind == TokenKind::Word && token.value == "set" {
-                if tokens[index + 1..]
+            } else if token.kind == TokenKind::Word
+                && token.value == "set"
+                && tokens[index + 1..]
                     .iter()
                     .take_while(|next| next.kind == TokenKind::Word)
                     .any(|next| next.value == "-n")
-                {
-                    result = ExtglobFlip::ExecutionOff;
-                }
+            {
+                result = ExtglobFlip::ExecutionOff;
             }
         }
         command_start = false;

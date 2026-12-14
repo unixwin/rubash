@@ -1516,7 +1516,7 @@ impl<'a> Lexer<'a> {
                     if self.input[start + 1..]
                         .chars()
                         .next()
-                        .map_or(true, |ch| "()<>;&| \t\n\r".contains(ch))
+                        .is_none_or(|ch| "()<>;&| \t\n\r".contains(ch))
                     {
                         self.position = start + 1;
                         return Some(Token::new(TokenKind::Keyword, "{", start));

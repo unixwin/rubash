@@ -1116,13 +1116,13 @@ impl Executor {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.read.is_some())
+                .is_some_and(|entry| entry.read.is_some())
         };
         let snapshot_carries_write = |fd: &u32| {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.write.is_some())
+                .is_some_and(|entry| entry.write.is_some())
         };
         let mut extra_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut fd_shared_dups: HashMap<usize, crate::fd::HANDLE> = HashMap::new();

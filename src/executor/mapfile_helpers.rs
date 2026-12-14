@@ -653,7 +653,7 @@ impl Executor {
             }
             let target = start + kept;
             kept += 1;
-            if kept % callback_quantum == 0 {
+            if kept.is_multiple_of(callback_quantum) {
                 // GNU syncs the fd offset to the consumed boundary
                 // before run_callback when reads are buffered
                 // (zsyncfd, mapfile.def:195) — a callback reading the

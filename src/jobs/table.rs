@@ -1095,7 +1095,7 @@ impl JobTable {
     }
 
     pub fn take_coproc_endpoint(&mut self, job_id: JobId, fd: u32) -> bool {
-        self.jobs.get_mut(&job_id).map_or(false, |job| {
+        self.jobs.get_mut(&job_id).is_some_and(|job| {
             let before = job.coproc_endpoints.len();
             job.coproc_endpoints.retain(|candidate| *candidate != fd);
             before != job.coproc_endpoints.len()

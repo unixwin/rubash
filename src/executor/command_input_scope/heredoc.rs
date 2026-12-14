@@ -112,10 +112,10 @@ pub(super) fn heredoc_parameter_span_end(
             }
             // Inside `${...}` a single quote is a real quote whose
             // content is literal (a backslash inside it quotes nothing).
-            '\'' => match rest[1..].find('\'') {
-                Some(offset) => pos += 1 + offset + 1,
-                None => return None,
-            },
+            '\'' => {
+                let offset = rest[1..].find('\'')?;
+                pos += 1 + offset + 1
+            }
             '"' => pos += heredoc_double_quote_span_end(rest, aliases)?,
             '`' => pos += heredoc_backquote_span_end(rest)?,
             '$' if rest[1..].starts_with('(') => pos += heredoc_comsub_span_end(rest, aliases)?,
@@ -195,7 +195,7 @@ pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> Str
         for _ in 0..(slash_count / 2) {
             output.push(crate::executor::markers::DATA_BACKSLASH);
         }
-        if slash_count % 2 == 0 {
+        if slash_count.is_multiple_of(2) {
             continue;
         }
 
@@ -561,19 +561,13 @@ impl Executor {
             // arm is needed here.
             crate::executor::shell_options::probe_input_redirect_gate(&path).err()
         };
-        match probe_error {
-            None => None,
-            // rubash#2024: path_error shapes the GNU redirection failure
-            // text (`<target>: <strerror>`) and maps the
-            // ERROR_INVALID_NAME a `<`/`>`-bearing literal target
-            // (`"<(echo hi)"`) provokes on Windows to GNU's ENOENT —
-            // redirection_error (redir.c:135) prints the strerror text.
-            Some(error) => Some(format!(
+        probe_error.map(|error| {
+            format!(
                 "{}{}",
                 self.compound_redirect_error_prefix(cmd),
                 crate::posix_errors::path_error(&target, error)
-            )),
-        }
+            )
+        })
     }
 }
 
@@ -692,7 +686,7 @@ impl Executor {
         }
         let mut prefix_cmd = cmd.clone();
         prefix_cmd.redirects.truncate(index);
-        let _ = self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
+        self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
         self.exit_code = 1;
         // The compound command is terminated without running: its result is
         // the default (the same shape as the stdin open failure path in

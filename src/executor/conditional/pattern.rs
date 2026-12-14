@@ -749,64 +749,6 @@ fn case_pattern_atom_matches(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{case_pattern_matches, case_pattern_matches_nocase};
-
-    #[test]
-    fn wildcard_matching_handles_long_words_without_recursion() {
-        let word = "x".repeat(32 * 1024);
-
-        assert!(case_pattern_matches("*x*", &word));
-        assert!(!case_pattern_matches("*missing*", &word));
-    }
-
-    #[test]
-    fn wildcard_matching_backtracks_after_a_partial_literal_match() {
-        assert!(case_pattern_matches("*ab", "aab"));
-        assert!(case_pattern_matches_nocase("*foo*", "PATH_FOO_VALUE"));
-    }
-
-    /// exp.tests exp5.sub pins `${red//\\[\\e/}` -> `[0;31m\]` and the
-    /// follow-up `${foo//[0;31m\\/}` -> `]`. Both patterns carry the
-    /// literal-backslash marker (\x18), which trips the byte-char gate, so
-    /// these exercise the flattened path end to end. The #729 rewrite
-    /// mapped the marker through the generic C0 arm to byte 0x18 (which
-    /// matches nothing) and both substitutions went silent; the marker
-    /// must normalize to the backslash byte.
-    #[test]
-    fn flattened_literal_backslash_marker_matches_backslash() {
-        assert!(case_pattern_matches("\u{18}[\u{18}e", "\\[\\e"));
-        assert!(!case_pattern_matches("\u{18}[\u{18}e", "\\[\\E"));
-        assert!(case_pattern_matches("[0;31m\u{18}", "[0;31m\\"));
-        assert!(!case_pattern_matches("[0;31m\u{18}", "[0;31m]"));
-    }
-
-    /// GNU matches bytes, not chars (subst.c glob_pattern_patscan walks
-    /// unsigned char buffers): a word carrying a raw-byte marker pair for
-    /// a single byte must match a single-char pattern. Regression test
-    /// for the word-side blind spot in the byte-spelling gate: previously
-    /// only the pattern side was checked, so `[[ $x == ? ]]` with a
-    /// carried 0x11 byte fell through to the plain char-wise matcher and
-    /// wrongly failed (the two-char marker spelling never equals one `?`).
-    #[test]
-    fn carried_byte_matches_single_char_pattern() {
-        // \u{e000}\u{e012} is the stored spelling of byte 0x11
-        // (RAW_BYTE_MARKER_ESCAPE + FIRST + byte).
-        let carried = "\u{e000}\u{e012}";
-        assert!(case_pattern_matches("?", carried));
-        assert!(case_pattern_matches_nocase("?", carried));
-        assert!(case_pattern_matches("*", carried));
-        assert!(!case_pattern_matches("??", carried));
-        assert!(!case_pattern_matches("x", carried));
-        // Plain words without marker spellings keep the old behavior.
-        assert!(case_pattern_matches("?", "q"));
-        assert!(!case_pattern_matches("??", "q"));
-        assert!(case_pattern_matches("a", "a"));
-        assert!(!case_pattern_matches("a", "b"));
-    }
-}
-
 pub(in crate::executor) fn extglob_match_literal(
     pattern: &[char],
     p: usize,
@@ -1239,3 +1181,61 @@ fn posix_class_matches(class: &str, candidate: char) -> bool {
     }
 }
 use super::extglob::extglob_matches_at_with_case;
+
+#[cfg(test)]
+mod tests {
+    use super::{case_pattern_matches, case_pattern_matches_nocase};
+
+    #[test]
+    fn wildcard_matching_handles_long_words_without_recursion() {
+        let word = "x".repeat(32 * 1024);
+
+        assert!(case_pattern_matches("*x*", &word));
+        assert!(!case_pattern_matches("*missing*", &word));
+    }
+
+    #[test]
+    fn wildcard_matching_backtracks_after_a_partial_literal_match() {
+        assert!(case_pattern_matches("*ab", "aab"));
+        assert!(case_pattern_matches_nocase("*foo*", "PATH_FOO_VALUE"));
+    }
+
+    /// exp.tests exp5.sub pins `${red//\\[\\e/}` -> `[0;31m\]` and the
+    /// follow-up `${foo//[0;31m\\/}` -> `]`. Both patterns carry the
+    /// literal-backslash marker (\x18), which trips the byte-char gate, so
+    /// these exercise the flattened path end to end. The #729 rewrite
+    /// mapped the marker through the generic C0 arm to byte 0x18 (which
+    /// matches nothing) and both substitutions went silent; the marker
+    /// must normalize to the backslash byte.
+    #[test]
+    fn flattened_literal_backslash_marker_matches_backslash() {
+        assert!(case_pattern_matches("\u{18}[\u{18}e", "\\[\\e"));
+        assert!(!case_pattern_matches("\u{18}[\u{18}e", "\\[\\E"));
+        assert!(case_pattern_matches("[0;31m\u{18}", "[0;31m\\"));
+        assert!(!case_pattern_matches("[0;31m\u{18}", "[0;31m]"));
+    }
+
+    /// GNU matches bytes, not chars (subst.c glob_pattern_patscan walks
+    /// unsigned char buffers): a word carrying a raw-byte marker pair for
+    /// a single byte must match a single-char pattern. Regression test
+    /// for the word-side blind spot in the byte-spelling gate: previously
+    /// only the pattern side was checked, so `[[ $x == ? ]]` with a
+    /// carried 0x11 byte fell through to the plain char-wise matcher and
+    /// wrongly failed (the two-char marker spelling never equals one `?`).
+    #[test]
+    fn carried_byte_matches_single_char_pattern() {
+        // \u{e000}\u{e012} is the stored spelling of byte 0x11
+        // (RAW_BYTE_MARKER_ESCAPE + FIRST + byte).
+        let carried = "\u{e000}\u{e012}";
+        assert!(case_pattern_matches("?", carried));
+        assert!(case_pattern_matches_nocase("?", carried));
+        assert!(case_pattern_matches("*", carried));
+        assert!(!case_pattern_matches("??", carried));
+        assert!(!case_pattern_matches("x", carried));
+        // Plain words without marker spellings keep the old behavior.
+        assert!(case_pattern_matches("?", "q"));
+        assert!(!case_pattern_matches("??", "q"));
+        assert!(case_pattern_matches("a", "a"));
+        assert!(!case_pattern_matches("a", "b"));
+    }
+}

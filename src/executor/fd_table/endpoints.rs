@@ -683,7 +683,7 @@ pub(crate) fn delimiter_seq_ending_at(
 ) -> Option<usize> {
     for i in 0..seqs.count {
         let len = seqs.lens[i];
-        if len <= end && &bytes[end - len..end] == &seqs.seqs[i][..len] {
+        if len <= end && bytes[end - len..end] == seqs.seqs[i][..len] {
             return Some(len);
         }
     }

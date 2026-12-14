@@ -1342,7 +1342,7 @@ impl Executor {
                                 self.posix_mode_enabled(),
                             )
                         {
-                            let value = self.parameter_error_value(&error_name);
+                            let value = self.parameter_error_value(error_name);
                             let is_error = if require_non_empty {
                                 value.as_deref().map(str::is_empty).unwrap_or(true)
                             } else {
@@ -1365,7 +1365,7 @@ impl Executor {
                                     // decode it through the sanctioned
                                     // visible-text face before printing.
                                     crate::locale::decode_to_visible_text(
-                                        &self.expand_parameter_word(&message),
+                                        &self.expand_parameter_word(message),
                                     )
                                 };
                                 // rubash#3499: one diagnostic per latch
@@ -2163,8 +2163,13 @@ impl Executor {
 fn decode_backtick_substitution_source(source: &str) -> String {
     source
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
-        .replace(crate::executor::markers::CTLESC, "")
-        .replace(crate::lexer::PARAM_NAME_END_MARKER, "")
+        .replace(
+            [
+                crate::executor::markers::CTLESC,
+                crate::lexer::PARAM_NAME_END_MARKER,
+            ],
+            "",
+        )
         .replace(DATA_DOLLAR, "$")
         .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
 }

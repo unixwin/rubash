@@ -246,7 +246,7 @@ pub(crate) fn decode_signal_name_for_platform(
 /// loop must adjudicate them by the kernel's ESRCH-before-EINVAL
 /// order (kill.def:194-216) instead of delivering them.
 pub(crate) fn is_trap_pseudo_signal(signal: i32) -> bool {
-    matches!(signal, 65 | 66 | 67)
+    matches!(signal, 65..=67)
 }
 
 /// GNU trap.c:236 decode_signal, whole spec: a valid_number is the
@@ -269,8 +269,7 @@ pub(crate) fn decode_signal_spec_for_platform(
         if number == 0 {
             return Some(0);
         }
-        return (number >= 1
-            && number <= 64
+        return ((1..=64).contains(&number)
             && signal_name_for_platform(platform, number as i32).is_some())
         .then_some(number as i32);
     }

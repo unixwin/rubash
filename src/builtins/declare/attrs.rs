@@ -142,7 +142,7 @@ pub(super) fn apply_declare_attrs(
                     .trim_end_matches('+');
                 !(variables.is_marked(NAMEREF_VARS, base)
                     && !variables.is_marked(super::DECLARED_UNSET_VARS, base)
-                    && variables.get(base).map_or(true, |cell| cell.is_empty()))
+                    && variables.get(base).is_none_or(|cell| cell.is_empty()))
             })
             .collect()
     };
@@ -209,7 +209,7 @@ pub(super) fn apply_declare_attrs(
                 // attribute from a readonly nameref that still carries a
                 // cell is refused; a readonly valueless nameref may drop it.
                 if variables.is_marked(READONLY_VARS, name)
-                    && variables.get(name).map_or(false, |cell| !cell.is_empty())
+                    && variables.get(name).is_some_and(|cell| !cell.is_empty())
                 {
                     diag.error(DiagKind::Readonly(name.to_string()));
                     attr_status = EXECUTION_FAILURE;

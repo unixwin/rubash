@@ -431,7 +431,7 @@ fn dollar_command_substitution(
             }
         }
         update_command_substitution_case_depth(
-            &chars,
+            chars,
             index,
             ch,
             single,
@@ -976,7 +976,7 @@ fn update_command_substitution_reserved_word_depth(
         return false;
     }
 
-    let result = match word {
+    match word {
         "case" => {
             *case_depth += 1;
             *case_in_stage = 1;
@@ -1038,8 +1038,7 @@ fn update_command_substitution_reserved_word_depth(
             }
             return false;
         }
-    };
-    result
+    }
 }
 
 fn command_substitution_separator_allows_reserved_word(ch: char) -> bool {

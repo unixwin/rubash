@@ -343,10 +343,10 @@ where
             )?;
             failed = true;
         } else {
-            set_shell_env(env_vars, "PWD", shell_pwd_display_path(&logical_dir));
+            set_shell_env(env_vars, "PWD", shell_pwd_display_path(logical_dir));
         }
-        refresh_dirstack_top(env_vars, cwd, &shell_pwd_display_path(&logical_dir));
-        *logical_cwd = Some(shell_pwd_display_path(&logical_dir));
+        refresh_dirstack_top(env_vars, cwd, &shell_pwd_display_path(logical_dir));
+        *logical_cwd = Some(shell_pwd_display_path(logical_dir));
         env_vars.insert("__RUBASH_PHYSICAL_PWD".to_string(), logical_dir.to_string());
         match target.print {
             PrintPath::Always | PrintPath::CdPath => writeln!(stdout, "{logical_dir}")?,

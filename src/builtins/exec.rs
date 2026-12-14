@@ -82,7 +82,7 @@ pub fn execute(args: &[String], env_vars: &crate::shell::var_table::VarTable) ->
         // fail with an I/O error here (spawn/write/wait); any other
         // variant would come from a session wait, which `None` never
         // takes. Map it to a generic I/O error rather than panicking.
-        other => io::Error::new(io::ErrorKind::Other, other.to_string()),
+        other => io::Error::other(other.to_string()),
     })
 }
 
@@ -1243,9 +1243,9 @@ fn external_exec_process(
 /// builtin's child environment: an absent, empty, or unparseable
 /// SHLVL counts as 0, the level drops by 1, and clamps at 0. The
 /// >= 1000 warning-and-reset-to-1 arm is not reproduced here — it
-/// is likewise absent from the sibling ports (initialize_shell_level,
-/// exec_replace_adjusted_shlvl), so a one-face warning would split
-/// the spelling; see REPORT.md.
+/// > is likewise absent from the sibling ports (initialize_shell_level,
+/// > exec_replace_adjusted_shlvl), so a one-face warning would split
+/// > the spelling; see REPORT.md.
 fn exec_decremented_shlvl(env_vars: &crate::shell::var_table::VarTable) -> String {
     let current = env_vars
         .get("SHLVL")

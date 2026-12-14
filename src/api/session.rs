@@ -868,7 +868,7 @@ impl Session {
         if let Some(node) = ast
             .commands
             .iter()
-            .find_map(|command| script_driver::first_parse_error_node(command))
+            .find_map(script_driver::first_parse_error_node)
         {
             let diagnostic = diagnostic_from_error_node(&node, source_name);
             if let Some(sink) = self.diagnostic_sink.as_mut() {

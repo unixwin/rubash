@@ -946,7 +946,7 @@ fn posix_run_expands_aliases_defined_in_the_same_submission() {
         "do echo foo=$foo bar=$bar\n",
         "done >out.txt"
     );
-    let outcome = session.run(&script, &opts()).expect("run");
+    let outcome = session.run(script, &opts()).expect("run");
     assert_eq!(outcome.status, 0, "{:?}", outcome.classification);
     assert_eq!(read(&dir, "out.txt"), "foo=v bar=\n");
 }
@@ -996,7 +996,7 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
                         );
                     }
                     reads += 1;
-                    if reads % 64 == 0 {
+                    if reads.is_multiple_of(64) {
                         std::thread::yield_now();
                     }
                 }

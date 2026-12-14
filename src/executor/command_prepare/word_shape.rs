@@ -269,7 +269,7 @@ pub(in crate::executor) struct BraceExpansionWord {
 /// the parens are word text and the tail runs to the real end
 /// (`declare -a h=({a..A}x)y` reports `` `x)y ``). Only the diagnostic
 /// text changes; the verdict is identical either way.
-fn compound_paren_diagnostic_tail<'a>(text: &'a str, index: usize) -> &'a str {
+fn compound_paren_diagnostic_tail(text: &str, index: usize) -> &str {
     let bytes = text.as_bytes();
     let Some(open) = bytes.iter().position(|&b| b == b'(') else {
         return &text[index..];
@@ -512,7 +512,7 @@ pub(in crate::executor) fn raw_word_suppresses_pathname_expansion(
     // inside the group). The recorded-patterns half stays as the
     // suppression for words whose glob characters were all quoted away.
     raw_word_is_quoted(raw)
-        && !raw.is_some_and(|raw| raw_has_unquoted_extglob_operator(raw))
+        && !raw.is_some_and(raw_has_unquoted_extglob_operator)
         && !raw
             .is_some_and(|raw| raw_has_unquoted_expansion(raw) && !raw_has_quoted_glob_chars(raw))
         && metadata
@@ -1227,9 +1227,8 @@ pub(super) fn alternate_contains_braced_at_list_reference(alternate: &str) -> bo
     let mut search_from = 0usize;
     while let Some(found) = alternate[search_from..].find("[@]") {
         let after = search_from + found + "[@]".len();
-        match alternate[after..].chars().next() {
-            Some('}' | ':' | '#' | '%' | '/' | '^' | ',') => return true,
-            _ => {}
+        if let Some('}' | ':' | '#' | '%' | '/' | '^' | ',') = alternate[after..].chars().next() {
+            return true;
         }
         search_from += found + 1;
     }

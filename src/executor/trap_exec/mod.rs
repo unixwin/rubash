@@ -218,7 +218,7 @@ fn trap_action_unclosed_eof(
     // `if true; then` above an unclosed quote reports the quote).
     if commands
         .iter()
-        .any(|command| crate::script_driver::command_tree_has_hard_parse_error(command))
+        .any(crate::script_driver::command_tree_has_hard_parse_error)
     {
         return None;
     }
@@ -285,7 +285,7 @@ fn trap_action_prefix_incomplete(prefix: &str) -> bool {
         crate::parser::parse_with_options(&tokens, crate::parser::ParseLoopOptions::default());
     ast.commands
         .iter()
-        .any(|command| crate::script_driver::command_tree_has_eof_parse_error(command))
+        .any(crate::script_driver::command_tree_has_eof_parse_error)
 }
 
 /// Emit the deferred unclosed-pair diagnostic for a trap action whose
@@ -690,9 +690,9 @@ impl Executor {
                 return Ok(());
             }
             let read_file = if crate::special_paths::is_random_device(target) {
-                Self::random_device_file(&target)?
+                Self::random_device_file(target)?
             } else {
-                Self::zero_device_file(&target)?
+                Self::zero_device_file(target)?
             };
             let read_fd = FileFd::from_file(read_file, target.into());
             // rubash#3655: one description, one install (see above).
@@ -1181,7 +1181,7 @@ impl Executor {
         // instead; the C-level nesting bookkeeping behind the difference
         // is not settled by the vendored source, so this cell is pinned
         // behaviorally).
-        let prev_saved_exit = std::mem::replace(&mut self.trap_saved_exit_value, Some(exit_status));
+        let prev_saved_exit = self.trap_saved_exit_value.replace(exit_status);
         let prev_saved_context = std::mem::replace(&mut self.trap_saved_exit_context, usize::MAX);
         // A trap action is fresh parser input (parse.y alias_expand_token
         // applies at its read); expand at stream level and mark the batch
@@ -1652,8 +1652,7 @@ impl Executor {
         let action = action.to_owned();
         // GNU trap.c:367: the RETURN fire saves the pre-trap $? for a bare
         // `exit`/`return` inside the action (interp 1602).
-        let prev_saved_exit =
-            std::mem::replace(&mut self.trap_saved_exit_value, Some(self.exit_code));
+        let prev_saved_exit = self.trap_saved_exit_value.replace(self.exit_code);
         let prev_saved_context = std::mem::replace(
             &mut self.trap_saved_exit_context,
             self.shell_state.function_depth + self.source_nest_depth,
@@ -3400,7 +3399,7 @@ impl Executor {
         // as trap_return_context. A bare `exit` inside the action resolves
         // to the saved value (builtins/common.c get_exitstat, POSIX interp
         // 1602) — commands inside the action cannot change it.
-        let prev_saved_exit = std::mem::replace(&mut self.trap_saved_exit_value, Some(saved_exit));
+        let prev_saved_exit = self.trap_saved_exit_value.replace(saved_exit);
         let prev_saved_context = std::mem::replace(
             &mut self.trap_saved_exit_context,
             self.shell_state.function_depth + self.source_nest_depth,
@@ -6538,7 +6537,7 @@ impl Executor {
             }
             let target = self.expand_redirect_target(redirect);
             if crate::executor::support_names::is_injected_group_redirect(redirect) {
-                let fd = redirect.fd.unwrap_or_else(|| match redirect.kind {
+                let fd = redirect.fd.unwrap_or(match redirect.kind {
                     crate::parser::RedirectKind::Input
                     | crate::parser::RedirectKind::ReadWrite
                     | crate::parser::RedirectKind::DuplicateInput
@@ -8316,10 +8315,10 @@ impl Executor {
             .shell_state
             .env_vars
             .iter()
-            .filter_map(|(name, value)| {
-                (name.ends_with("_PID") && value.parse::<u32>().ok() == Some(pid))
-                    .then(|| name.trim_end_matches("_PID").to_string())
+            .filter(|&(name, value)| {
+                name.ends_with("_PID") && value.parse::<u32>().ok() == Some(pid)
             })
+            .map(|(name, _value)| name.trim_end_matches("_PID").to_string())
             .collect();
         for name in names {
             let Some(storage) = self.shell_state.env_vars.get(&name).cloned() else {
@@ -9928,10 +9927,7 @@ impl Executor {
             let prefix = self.error_prefix();
             let payload =
                 format!("{name}: readonly variable\n{prefix}{name}: cannot assign fd to variable");
-            return Err(ExecuteError::IoError(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                payload,
-            )));
+            return Err(ExecuteError::IoError(std::io::Error::other(payload)));
         }
         let close_after_command = auto_close
             && crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "varredir_close");
@@ -9953,10 +9949,9 @@ impl Executor {
             .open_input(fd, FdReadEndpoint::text(&body), true);
         if !self.set_dynamic_fd_variable(name, fd) {
             self.close_persistent_fd(fd)?;
-            return Err(ExecuteError::IoError(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("{name}: cannot assign fd to variable"),
-            )));
+            return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                "{name}: cannot assign fd to variable"
+            ))));
         }
         if close_after_command {
             // rubash#1646: defer to the owning command's completion like
@@ -10355,8 +10350,7 @@ impl Executor {
                                     // redir_varassign failure closes
                                     // the just-duplicated fd.
                                     self.close_persistent_fd(fd)?;
-                                    return Err(ExecuteError::IoError(std::io::Error::new(
-                                        std::io::ErrorKind::Other,
+                                    return Err(ExecuteError::IoError(std::io::Error::other(
                                         format!("{name}: cannot assign fd to variable"),
                                     )));
                                 }
@@ -10557,10 +10551,7 @@ impl Executor {
             let prefix = self.error_prefix();
             let payload =
                 format!("{name}: readonly variable\n{prefix}{name}: cannot assign fd to variable");
-            return Err(ExecuteError::IoError(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                payload,
-            )));
+            return Err(ExecuteError::IoError(std::io::Error::other(payload)));
         }
         let close_after_command = auto_close
             && crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "varredir_close");
@@ -10583,10 +10574,9 @@ impl Executor {
                 // the fd to close comes from redir_varvalue — an unset or
                 // non-numeric variable is an ambiguous redirect.
                 if self.dynamic_fd_variable_value(name).is_none() {
-                    return Err(ExecuteError::IoError(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("{name}: ambiguous redirect"),
-                    )));
+                    return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                        "{name}: ambiguous redirect"
+                    ))));
                 }
                 // rubash#2272: on the funnel path the close is only
                 // recorded (see the defer_closes parameter) — GNU
@@ -10601,10 +10591,9 @@ impl Executor {
             }
             crate::parser::RedirectKind::CloseOutput => {
                 if self.dynamic_fd_variable_value(name).is_none() {
-                    return Err(ExecuteError::IoError(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("{name}: ambiguous redirect"),
-                    )));
+                    return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                        "{name}: ambiguous redirect"
+                    ))));
                 }
                 if defer_closes {
                     self.record_fd_var_pending_close(name, position);
@@ -10657,10 +10646,9 @@ impl Executor {
                         // GNU redir.c:1161-1166: redir_varassign failure
                         // closes the just-duplicated fd — no slot leak.
                         self.close_persistent_fd(fd)?;
-                        return Err(ExecuteError::IoError(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("{name}: cannot assign fd to variable"),
-                        )));
+                        return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                            "{name}: cannot assign fd to variable"
+                        ))));
                     }
                     if move_source {
                         // rubash#2272: the move close is scoped to
@@ -10712,10 +10700,9 @@ impl Executor {
                     self.copy_persistent_output_fd(fd, source_fd);
                     if !self.set_dynamic_fd_variable(name, fd) {
                         self.close_persistent_fd(fd)?;
-                        return Err(ExecuteError::IoError(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("{name}: cannot assign fd to variable"),
-                        )));
+                        return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                            "{name}: cannot assign fd to variable"
+                        ))));
                     }
                     if move_source {
                         if defer_closes {
@@ -10791,10 +10778,9 @@ impl Executor {
                         }
                         if !self.set_dynamic_fd_variable(name, fd) {
                             self.close_persistent_fd(fd)?;
-                            return Err(ExecuteError::IoError(std::io::Error::new(
-                                std::io::ErrorKind::Other,
-                                format!("{name}: cannot assign fd to variable"),
-                            )));
+                            return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                                "{name}: cannot assign fd to variable"
+                            ))));
                         }
                         close_after_success(self, fd)?;
                         return Ok(true);
@@ -10847,8 +10833,7 @@ impl Executor {
                                     self.copy_persistent_input_fd(fd, slot);
                                     if !self.set_dynamic_fd_variable(name, fd) {
                                         self.close_persistent_fd(fd)?;
-                                        return Err(ExecuteError::IoError(std::io::Error::new(
-                                            std::io::ErrorKind::Other,
+                                        return Err(ExecuteError::IoError(std::io::Error::other(
                                             format!("{name}: cannot assign fd to variable"),
                                         )));
                                     }
@@ -10874,10 +10859,9 @@ impl Executor {
                         .map_err(|io| crate::posix_errors::path_error(&target, io))?;
                     if !self.set_dynamic_fd_variable(name, fd) {
                         self.close_persistent_fd(fd)?;
-                        return Err(ExecuteError::IoError(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("{name}: cannot assign fd to variable"),
-                        )));
+                        return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                            "{name}: cannot assign fd to variable"
+                        ))));
                     }
                     close_after_success(self, fd)?;
                     return Ok(true);
@@ -10933,10 +10917,9 @@ impl Executor {
                 }
                 if !self.set_dynamic_fd_variable(name, fd) {
                     self.close_persistent_fd(fd)?;
-                    return Err(ExecuteError::IoError(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("{name}: cannot assign fd to variable"),
-                    )));
+                    return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                        "{name}: cannot assign fd to variable"
+                    ))));
                 }
                 close_after_success(self, fd)?;
                 return Ok(true);
@@ -10960,10 +10943,9 @@ impl Executor {
                     if self.open_persistent_output_process_substitution(fd, &target)? {
                         if !self.set_dynamic_fd_variable(name, fd) {
                             self.close_persistent_fd(fd)?;
-                            return Err(ExecuteError::IoError(std::io::Error::new(
-                                std::io::ErrorKind::Other,
-                                format!("{name}: cannot assign fd to variable"),
-                            )));
+                            return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                                "{name}: cannot assign fd to variable"
+                            ))));
                         }
                         close_after_success(self, fd)?;
                         return Ok(true);
@@ -10997,10 +10979,9 @@ impl Executor {
                 }
                 if !self.set_dynamic_fd_variable(name, fd) {
                     self.close_persistent_fd(fd)?;
-                    return Err(ExecuteError::IoError(std::io::Error::new(
-                        std::io::ErrorKind::Other,
-                        format!("{name}: cannot assign fd to variable"),
-                    )));
+                    return Err(ExecuteError::IoError(std::io::Error::other(format!(
+                        "{name}: cannot assign fd to variable"
+                    ))));
                 }
                 close_after_success(self, fd)?;
                 return Ok(true);
@@ -11261,7 +11242,7 @@ impl Executor {
         // A routed write that itself fails (closed fd 2) is lost like
         // GNU's fprintf(stderr) — never a second diagnostic.
         let _ = self.write_default_stderr(line1.as_bytes());
-        std::io::Error::new(std::io::ErrorKind::Other, format!("{target}: {errno}"))
+        std::io::Error::other(format!("{target}: {errno}"))
     }
 
     /// rubash#2272: record the descriptor a `{var}<&-` / `{var}>&-`

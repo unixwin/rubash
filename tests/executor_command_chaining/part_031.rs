@@ -123,8 +123,7 @@ fn test_disabled_status_and_state_builtins_use_external_commands() {
         )
         .unwrap();
     }
-    let input = format!(
-        "enable -n true false hash umask; \
+    let input = "enable -n true false hash umask; \
          true > target/rubash-disabled-true-output.txt; \
          false > target/rubash-disabled-false-output.txt; \
          hash > target/rubash-disabled-hash-output.txt; \
@@ -134,7 +133,7 @@ fn test_disabled_status_and_state_builtins_use_external_commands() {
          command hash > target/rubash-disabled-command-hash-output.txt; \
          command umask > target/rubash-disabled-command-umask-output.txt; \
          enable true false hash umask"
-    );
+        .to_string();
     let tokens = tokenize(&input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();

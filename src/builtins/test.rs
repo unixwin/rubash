@@ -73,7 +73,7 @@ where
         return Ok(EXECUTION_FAILURE);
     }
 
-    match eval_expr_with_bracket(&args, bracket, env_vars, positional_count) {
+    match eval_expr_with_bracket(args, bracket, env_vars, positional_count) {
         Ok(true) => Ok(EXECUTION_SUCCESS),
         Ok(false) => Ok(EXECUTION_FAILURE),
         Err(message) => {
@@ -997,7 +997,7 @@ pub(crate) fn fast_decimal(s: &str) -> Option<i64> {
     }
     let (negative, digits) = match bytes[0] {
         b'-' => (true, &bytes[1..]),
-        b'0'..=b'9' => (false, &bytes[..]),
+        b'0'..=b'9' => (false, bytes),
         _ => return None,
     };
     if digits.is_empty() || digits.len() > 18 {

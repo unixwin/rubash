@@ -11,7 +11,7 @@ use crate::lexer::dolbrace::{scan_braced_parameter_body, BraceContext, DolbraceS
 /// dequote_escapes keeps CTLESC-escaped quotes as data). The embedded
 /// walker still tracks DATA_DOUBLE_QUOTE as a "..." region boundary for
 /// its in_double state so `$'` inside it stays literal (issue #109).
-pub(in crate::executor) const DATA_DOUBLE_QUOTE: &'static str =
+pub(in crate::executor) const DATA_DOUBLE_QUOTE: &str =
     crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
 /// Whitelist bytes needing no expansion on an assignment RHS (#609).
 pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
@@ -252,11 +252,10 @@ pub(in crate::executor) fn hoist_data_double_quotes(value: &str, marker: &str) -
 /// Sentinels for expansion-trigger characters inside a hoisted `'...'`
 /// span (GNU W_QUOTED - the span content never expands). Restored by the
 /// same callers that restore the quote `marker`.
-pub(in crate::executor) const SQ_DOLLAR_DATA: &'static str =
-    crate::executor::markers::ASSIGN_SQ_DOLLAR_STR;
-pub(in crate::executor) const SQ_BACKTICK_DATA: &'static str =
+pub(in crate::executor) const SQ_DOLLAR_DATA: &str = crate::executor::markers::ASSIGN_SQ_DOLLAR_STR;
+pub(in crate::executor) const SQ_BACKTICK_DATA: &str =
     crate::executor::markers::ASSIGN_SQ_BACKTICK_STR;
-pub(in crate::executor) const SQ_BACKSLASH_DATA: &'static str =
+pub(in crate::executor) const SQ_BACKSLASH_DATA: &str =
     crate::executor::markers::ASSIGN_SQ_BACKSLASH_STR;
 
 pub(in crate::executor) fn restore_sq_content_markers(value: String) -> String {
@@ -340,7 +339,7 @@ pub(in crate::executor) fn hoist_data_single_quotes(value: &str, marker: &str) -
                 out.push_str(&value[chars_vec[idx].0..body_start + close + 1]);
                 idx = chars_vec
                     .iter()
-                    .position(|(offset, _)| *offset >= body_start + close + 1)
+                    .position(|(offset, _)| *offset > body_start + close)
                     .unwrap_or(chars_vec.len());
                 continue;
             }
@@ -415,7 +414,7 @@ pub(in crate::executor) fn hoist_data_backslashes(value: &str, marker: &str) -> 
                 out.push_str(&value[chars[idx].0..body_start + close + 1]);
                 idx = chars
                     .iter()
-                    .position(|(offset, _)| *offset >= body_start + close + 1)
+                    .position(|(offset, _)| *offset > body_start + close)
                     .unwrap_or(chars.len());
                 continue;
             }
@@ -868,11 +867,11 @@ impl Executor {
         {
             return self.expand_assignment_value_inner(name, value);
         }
-        const DQ_DATA: &'static str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
+        const DQ_DATA: &str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
         // NOTE: \u{E303}/\u{E304} are already taken below by DATA_BACKTICK /
         // DATA_ESCAPED_DQUOTE; these sentinels must use free codepoints.
-        const SQ_DATA: &'static str = crate::executor::markers::ASSIGN_HOISTED_SQUOTE_STR;
-        const BS_DATA: &'static str = crate::executor::markers::ASSIGN_HOISTED_BACKSLASH_STR;
+        const SQ_DATA: &str = crate::executor::markers::ASSIGN_HOISTED_SQUOTE_STR;
+        const BS_DATA: &str = crate::executor::markers::ASSIGN_HOISTED_BACKSLASH_STR;
         // GNU arrayfunc.c:581 parse_string_to_word_list preserves the
         // W_QUOTED flag on each compound-assignment word; the expansion pass
         // expands words individually. Rubash expands the whole body as one
@@ -939,7 +938,7 @@ impl Executor {
     }
 
     fn expand_compound_element_tilde(&self, token: &str, expand_after_colon: bool) -> String {
-        const DQ_DATA: &'static str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
+        const DQ_DATA: &str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
         // rubash#391: the `[k]=` split must mirror read_token_word's
         // element arm (parse.y:5635-5651) — the subscript ends at the
         // quote-aware matched `]` (parse_matched_pair P_ARRAYSUB: a quoted
@@ -1316,7 +1315,7 @@ impl Executor {
                 return expanded;
             }
         }
-        let _apply_result = self.apply_parameter_assignment_expansions_in_word(value);
+        self.apply_parameter_assignment_expansions_in_word(value);
         // Compound-claim gate (rubash#3034): the two functions below
         // implement GNU expand_compound_array_assignment (arrayfunc.c:557),
         // which only ever runs on a genuine compound assignment — a decision
@@ -1414,9 +1413,13 @@ impl Executor {
             // `${var@P}` reaches prompt_expansion; ordinary shell escapes
             // still undergo the normal assignment quote-removal pass.
             {
-                let mut restored = preserve_prompt_escapes(&expanded_value)
-                    .replace(crate::executor::markers::CTLESC, "")
-                    .replace(crate::executor::markers::IFS_GLUE, "");
+                let mut restored = preserve_prompt_escapes(&expanded_value).replace(
+                    [
+                        crate::executor::markers::CTLESC,
+                        crate::executor::markers::IFS_GLUE,
+                    ],
+                    "",
+                );
                 if value.contains([
                     crate::executor::markers::PROTECTED_ESCAPED_SQUOTE,
                     crate::executor::markers::DATA_SQUOTE,
@@ -1432,8 +1435,13 @@ impl Executor {
                     // `'^([^\''`...` stores `^([^\'` with the backslash
                     // (rubash#144; collapsing it lost the backslash).
                     restored = restored
-                        .replace(crate::executor::markers::PROTECTED_ESCAPED_SQUOTE, "'")
-                        .replace(crate::executor::markers::DATA_SQUOTE, "'")
+                        .replace(
+                            [
+                                crate::executor::markers::PROTECTED_ESCAPED_SQUOTE,
+                                crate::executor::markers::DATA_SQUOTE,
+                            ],
+                            "'",
+                        )
                         .replace(crate::executor::markers::DATA_DQUOTE, "\"");
                 }
                 restored
@@ -1448,8 +1456,7 @@ impl Executor {
             // removal into the stored value (`x=a\'b` stores `a'b`). Hoist the
             // markers out of the quote-removal pass so the data quotes they
             // become are not re-stripped as syntax, then restore them.
-            const DATA_SINGLE_QUOTE: &'static str =
-                crate::executor::markers::ASSIGN_DATA_SQUOTE_STR;
+            const DATA_SINGLE_QUOTE: &str = crate::executor::markers::ASSIGN_DATA_SQUOTE_STR;
             // GNU parse.y/arrayfunc.c: a compound array assignment preserves
             // the raw parenthesized text so split_storage_words sees the
             // original quoting. The embedded parameter walker treats a bare
@@ -2541,12 +2548,14 @@ impl Executor {
                 if element_values.is_empty() {
                     values.push(store!(&token, token_raw));
                 } else {
-                    let pattern = self.expand_parameter_pattern_word(
-                        &pattern
-                            .replace(r"\/", "/")
-                            .replace(crate::executor::markers::DATA_BACKSLASH, "/")
-                            .replace(crate::executor::markers::DATA_DQUOTE, "/"),
-                    );
+                    let pattern =
+                        self.expand_parameter_pattern_word(&pattern.replace(r"\/", "/").replace(
+                            [
+                                crate::executor::markers::DATA_BACKSLASH,
+                                crate::executor::markers::DATA_DQUOTE,
+                            ],
+                            "/",
+                        ));
                     let replacement = self.expand_patsub_replacement_text(replacement);
                     changed = true;
                     // GNU expand_words_no_vars (arrayfunc.c:557): an UNQUOTED
@@ -3122,15 +3131,13 @@ impl Executor {
         };
         let members: Vec<String> = if list_body == "$@" || list_body == "${@}" {
             self.shell_state.positional_window_cloned()
-        } else if let Some(array_name) = whole_word_braced_parameter_body(list_body)
-            .and_then(|name| name.strip_suffix("[@]"))
-            .filter(|name| is_shell_name(name))
-        {
+        } else {
+            let array_name = whole_word_braced_parameter_body(list_body)
+                .and_then(|name| name.strip_suffix("[@]"))
+                .filter(|name| is_shell_name(name))?;
             self.parameter_array_storage(array_name)
                 .map(|storage| array_values(&storage))
                 .unwrap_or_default()
-        } else {
-            return None;
         };
         let value = self.parameter_operator_value(var_name);
         let word_used = if use_when_set {
@@ -3157,10 +3164,7 @@ impl Executor {
                     .collect(),
             ),
             (name, false)
-                if name.ends_with("[@]")
-                    && name
-                        .strip_suffix("[@]")
-                        .is_some_and(|base| is_shell_name(base)) =>
+                if name.ends_with("[@]") && name.strip_suffix("[@]").is_some_and(is_shell_name) =>
             {
                 Some(
                     self.parameter_array_storage(name.strip_suffix("[@]").unwrap_or(name))
@@ -3750,7 +3754,7 @@ impl Executor {
         }
         let unquoted_inner = strip_matching_quotes(inner);
         let is_quoted = unquoted_inner != inner;
-        let parameter = if is_quoted { &unquoted_inner } else { inner };
+        let parameter = if is_quoted { unquoted_inner } else { inner };
         let fields = self.whole_word_parameter_compound_fields(parameter, is_quoted)?;
         Some(format!("({})", fields.join(" ")))
     }
@@ -3992,7 +3996,7 @@ impl Executor {
     ) -> Option<Vec<String>> {
         let dq_wrapped = token.starts_with(ASSIGN_DATA_DQUOTE)
             && crate::executor::markers::ends_with_bare_sentinel(
-                &token,
+                token,
                 crate::executor::markers::ASSIGN_DATA_DQUOTE,
             );
         let core = crate::executor::markers::trim_bare_sentinel_suffix(
@@ -4138,7 +4142,7 @@ impl Executor {
             }
         }
         let name = body;
-        match self.array_element_parameter_value(&name) {
+        match self.array_element_parameter_value(name) {
             Some(value) => Some(value),
             None => {
                 // Indexed `${arr[*]}`: array_element_parameter_value returns
@@ -4152,11 +4156,11 @@ impl Executor {
                     .strip_suffix("[*]")
                     .filter(|name| is_shell_name(name))?;
                 // rubash#375: dynamic stack arrays join from the live view.
-                if let Some(joined) = self.dynamic_array_joined(&name) {
+                if let Some(joined) = self.dynamic_array_joined(name) {
                     return Some(joined);
                 }
                 let storage = self.parameter_array_storage(array_name)?;
-                Some(self.join_array_parameter_values(&storage, &name))
+                Some(self.join_array_parameter_values(&storage, name))
             }
         }
     }
@@ -4506,12 +4510,11 @@ fn find_glued_list_span(chars: &[char], from: usize) -> Option<GluedListSpan> {
                         continue;
                     }
                     if chars[inner] == '$' && chars.get(inner + 1) == Some(&'(') {
-                        match crate::lexer::skip_parenthesized_unit_corrected(chars, inner + 1) {
-                            Some(end) => {
-                                inner = end;
-                                continue;
-                            }
-                            None => return None,
+                        {
+                            let end =
+                                crate::lexer::skip_parenthesized_unit_corrected(chars, inner + 1)?;
+                            inner = end;
+                            continue;
                         }
                     }
                     if chars[inner] == '$' {
@@ -4523,12 +4526,10 @@ fn find_glued_list_span(chars: &[char], from: usize) -> Option<GluedListSpan> {
                             });
                         }
                         if chars.get(inner + 1) == Some(&'{') {
-                            match skip_braced_case_pattern_unit(chars, inner + 1) {
-                                Some(close) => {
-                                    inner = close + 1;
-                                    continue;
-                                }
-                                None => return None,
+                            {
+                                let close = skip_braced_case_pattern_unit(chars, inner + 1)?;
+                                inner = close + 1;
+                                continue;
                             }
                         }
                     }

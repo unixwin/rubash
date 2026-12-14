@@ -187,7 +187,7 @@ ubash-signal-hint-";
                 event_name(pid).as_ptr(),
             )
         };
-        (!handle.is_null()).then(|| HintHandle(handle))
+        (!handle.is_null()).then_some(HintHandle(handle))
     }
 
     fn hint_handle() -> Option<HANDLE> {

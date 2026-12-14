@@ -78,7 +78,7 @@ pub(in crate::builtins) fn append_array_value(
         // keeps its quote characters, but [subscript]=value detection must
         // see through outer quotes (array19.sub: "0)]=1" is a bare element,
         // not a [0)]= assignment; "[2]=2]" IS a [2]= assignment).
-        let unquoted_token = unquote_storage_value(&token);
+        let unquoted_token = unquote_storage_value(token);
         // GNU arrayfunc.c:557 expand_compound_array_assignment runs the real
         // pathname expansion on every element word that is not an
         // assignment word (W_NOGLOB): nullglob removes unmatched words,

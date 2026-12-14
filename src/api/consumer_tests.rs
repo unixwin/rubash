@@ -5381,7 +5381,7 @@ fn issue863_gap11_provider_merge_keeps_engine_mark_and_provider_kind() {
     let engine_plain =
         issue863_gap11_texts(&issue863_gap11_complete(&mut probe, "mycmd", &dir, ""))
             .into_iter()
-            .find(|text| issue863_gap11_slash(&text).ends_with("/plain.txt"))
+            .find(|text| issue863_gap11_slash(text).ends_with("/plain.txt"))
             .expect("engine produced plain.txt");
     let provider = Gap11Provider {
         candidates: vec![

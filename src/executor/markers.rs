@@ -921,7 +921,7 @@ pub(crate) const MARKERS: &[MarkerInfo] = &[
     },
     MarkerInfo {
         name: "RAW_BYTE_MARKER_ESCAPE",
-        code: RAW_BYTE_MARKER_ESCAPE as u32,
+        code: RAW_BYTE_MARKER_ESCAPE,
         boundaries: &[Boundary::Output, Boundary::Storage],
         user_reachable: false,
     },
@@ -1639,7 +1639,7 @@ pub(crate) fn decode_bare_sentinels_keep_raw_byte_pairs(
 /// and strips it, leaving a dangling E400 introducer where GNU keeps the
 /// user char (rubash#840). A leading pair can never collide (the head
 /// char is E400, not the sentinel), so `trim_start_matches` stays safe.
-pub(crate) fn trim_bare_sentinel_suffix<'a>(value: &'a str, sentinel: char) -> &'a str {
+pub(crate) fn trim_bare_sentinel_suffix(value: &str, sentinel: char) -> &str {
     if !value.ends_with(sentinel) {
         return value;
     }

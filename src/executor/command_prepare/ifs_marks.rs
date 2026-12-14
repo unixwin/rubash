@@ -566,9 +566,7 @@ fn copy_comsub_body_verbatim_for_ifs_marking(
             }
             ')' if case_depth == 0 || nested_case_subst > 0 => {
                 depth = depth.saturating_sub(1);
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     break;
                 }
@@ -1244,7 +1242,7 @@ pub(super) fn skip_raw_braced_parameter(chars: &[char], mut index: usize) -> usi
                 continue;
             }
             '`' => {
-                index = skip_raw_backtick(&chars, index + 1);
+                index = skip_raw_backtick(chars, index + 1);
                 continue;
             }
             '$' if chars.get(index + 1) == Some(&'{') => {
@@ -1253,7 +1251,7 @@ pub(super) fn skip_raw_braced_parameter(chars: &[char], mut index: usize) -> usi
                 continue;
             }
             '$' if chars.get(index + 1) == Some(&'(') => {
-                index = skip_raw_command_substitution(&chars, index + 2);
+                index = skip_raw_command_substitution(chars, index + 2);
                 continue;
             }
             '$' if chars.get(index + 1) == Some(&'\'') => {
@@ -1438,11 +1436,11 @@ pub(super) fn segment_alternate_raw(raw: &str, squotes_literal: bool) -> Vec<Alt
 /// End offset of a `$(...)`, `${...}` or backtick span starting at index.
 pub(super) fn balanced_alternate_span_end(chars: &[char], index: usize) -> usize {
     match chars[index] {
-        '`' => skip_raw_backtick(&chars, index + 1),
+        '`' => skip_raw_backtick(chars, index + 1),
         '$' if chars.get(index + 1) == Some(&'(') => {
-            skip_raw_command_substitution(&chars, index + 2)
+            skip_raw_command_substitution(chars, index + 2)
         }
-        '$' if chars.get(index + 1) == Some(&'{') => skip_raw_braced_parameter(&chars, index + 2),
+        '$' if chars.get(index + 1) == Some(&'{') => skip_raw_braced_parameter(chars, index + 2),
         _ => index + 1,
     }
 }
@@ -1457,7 +1455,7 @@ pub(super) fn unquoted_list_token_end(chars: &[char], index: usize) -> Option<us
     match chars.get(index + 1) {
         Some('@') | Some('*') => Some(index + 2),
         Some('{') => {
-            let end = skip_raw_braced_parameter(&chars, index + 2);
+            let end = skip_raw_braced_parameter(chars, index + 2);
             if end <= index + 2 {
                 return None;
             }

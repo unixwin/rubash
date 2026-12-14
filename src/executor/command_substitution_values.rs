@@ -164,7 +164,7 @@ impl Executor {
         if word == "${@}" {
             return Some(self.shell_state.positional_window_cloned());
         }
-        if word == "$@" && kind.map_or(true, |kind| *kind == TokenKind::Word) {
+        if word == "$@" && kind.is_none_or(|kind| *kind == TokenKind::Word) {
             return Some(self.shell_state.positional_window_cloned());
         }
         if let Some(name) = whole_word_braced_parameter_body(word) {
@@ -499,13 +499,7 @@ impl Executor {
         if quoted && var_name == "*" {
             if transform == ParameterTransform::Assignment {
                 let mut rendered = String::from("set -- ");
-                rendered.push_str(
-                    &values[2..]
-                        .iter()
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(&self.ifs_first_char_separator()),
-                );
+                rendered.push_str(&values[2..].to_vec().join(&self.ifs_first_char_separator()));
                 return Some(vec![rendered]);
             }
             return Some(vec![values.join(&self.ifs_first_char_separator())]);
@@ -1757,7 +1751,7 @@ fn at_modified_segment_body(inner: &str) -> bool {
             || var_name
                 .strip_suffix("[@]")
                 .or_else(|| var_name.strip_suffix("[*]"))
-                .is_some_and(|name| is_shell_name(name))
+                .is_some_and(is_shell_name)
     };
     if let Some((var_name, _, _)) = parse_indirect_pattern_removal(inner) {
         return target_ok(var_name);
@@ -2318,75 +2312,71 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                     // with no positional parameters and one word per
                     // parameter otherwise).
                     let rest: String = body[index + 2..].iter().collect();
-                    match super::parameter_ops::matching_parameter_brace(&rest) {
-                        Some(end_byte) => {
-                            // `@`-slice word-list source inside the quoted
-                            // body (`"A|${a[@]:1:2}|B"`, rubash#1011): the
-                            // brace-aware true inner keeps the @-list
-                            // boundaries (subst.c:9050
-                            // parameter_brace_substring), so affixes attach
-                            // to the first/last element word. The naive `}`
-                            // above may sit inside a nested expansion in the
-                            // offset (`${a[@]:${i}}`), hence the re-scan —
-                            // the shape gate below runs on the true span.
-                            let true_inner = &rest[..end_byte];
-                            if let Some(target) = at_slice_segment_body(true_inner) {
-                                push_body_piece(&mut segments, &body[piece_start..index], true)?;
-                                segments.push(match target {
-                                    AtSliceTarget::Array => {
-                                        QuotedPositionalAtSegment::ArrayAtSlice(
-                                            true_inner.to_string(),
-                                            true,
-                                        )
-                                    }
-                                    AtSliceTarget::Positional => {
-                                        QuotedPositionalAtSegment::PositionalAtSlice(
-                                            true_inner.to_string(),
-                                            true,
-                                        )
-                                    }
-                                });
-                                saw_positional_at = true;
-                                index += 2 + rest[..=end_byte].chars().count();
-                                piece_start = index;
-                                continue;
-                            }
-                            // Per-element-operator word-list source
-                            // inside the quoted body
-                            // (`"pre${arr[@]%.txt}"`, rubash#1456): same
-                            // brace-aware true inner, same chk_atstar
-                            // anchor as the slice gate above.
-                            if at_modified_segment_body(true_inner) {
-                                push_body_piece(&mut segments, &body[piece_start..index], true)?;
-                                segments.push(QuotedPositionalAtSegment::AtModified(
+                    {
+                        let end_byte = super::parameter_ops::matching_parameter_brace(&rest)?;
+                        // `@`-slice word-list source inside the quoted
+                        // body (`"A|${a[@]:1:2}|B"`, rubash#1011): the
+                        // brace-aware true inner keeps the @-list
+                        // boundaries (subst.c:9050
+                        // parameter_brace_substring), so affixes attach
+                        // to the first/last element word. The naive `}`
+                        // above may sit inside a nested expansion in the
+                        // offset (`${a[@]:${i}}`), hence the re-scan —
+                        // the shape gate below runs on the true span.
+                        let true_inner = &rest[..end_byte];
+                        if let Some(target) = at_slice_segment_body(true_inner) {
+                            push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                            segments.push(match target {
+                                AtSliceTarget::Array => QuotedPositionalAtSegment::ArrayAtSlice(
                                     true_inner.to_string(),
                                     true,
-                                ));
-                                saw_positional_at = true;
-                                index += 2 + rest[..=end_byte].chars().count();
-                                piece_start = index;
-                                continue;
-                            }
-                            // Embedded alternate rhs word-list source
-                            // (`"pre${v- x:"$@" }post"`, rubash#3605):
-                            // parameter_brace_expand_rhs splices the rhs
-                            // fields into the enclosing quoted word.
-                            if super::command_prepare::embedded_braced_alternate_parts(true_inner)
-                                .is_some()
-                            {
-                                push_body_piece(&mut segments, &body[piece_start..index], true)?;
-                                segments.push(QuotedPositionalAtSegment::BracedAlternate(
-                                    true_inner.to_string(),
-                                    true,
-                                ));
-                                saw_positional_at = true;
-                                index += 2 + rest[..=end_byte].chars().count();
-                                piece_start = index;
-                                continue;
-                            }
+                                ),
+                                AtSliceTarget::Positional => {
+                                    QuotedPositionalAtSegment::PositionalAtSlice(
+                                        true_inner.to_string(),
+                                        true,
+                                    )
+                                }
+                            });
+                            saw_positional_at = true;
                             index += 2 + rest[..=end_byte].chars().count();
+                            piece_start = index;
+                            continue;
                         }
-                        None => return None,
+                        // Per-element-operator word-list source
+                        // inside the quoted body
+                        // (`"pre${arr[@]%.txt}"`, rubash#1456): same
+                        // brace-aware true inner, same chk_atstar
+                        // anchor as the slice gate above.
+                        if at_modified_segment_body(true_inner) {
+                            push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                            segments.push(QuotedPositionalAtSegment::AtModified(
+                                true_inner.to_string(),
+                                true,
+                            ));
+                            saw_positional_at = true;
+                            index += 2 + rest[..=end_byte].chars().count();
+                            piece_start = index;
+                            continue;
+                        }
+                        // Embedded alternate rhs word-list source
+                        // (`"pre${v- x:"$@" }post"`, rubash#3605):
+                        // parameter_brace_expand_rhs splices the rhs
+                        // fields into the enclosing quoted word.
+                        if super::command_prepare::embedded_braced_alternate_parts(true_inner)
+                            .is_some()
+                        {
+                            push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                            segments.push(QuotedPositionalAtSegment::BracedAlternate(
+                                true_inner.to_string(),
+                                true,
+                            ));
+                            saw_positional_at = true;
+                            index += 2 + rest[..=end_byte].chars().count();
+                            piece_start = index;
+                            continue;
+                        }
+                        index += 2 + rest[..=end_byte].chars().count();
                     }
                 } else {
                     return None;
@@ -2846,11 +2836,9 @@ fn skip_double_quote(chars: &[char], mut index: usize) -> Option<usize> {
                 // expansion word does not close the outer span
                 // (`"${1-"$@"}"`).
                 let sub: String = chars[index + 2..].iter().collect();
-                match matching_parameter_brace(&sub) {
-                    Some(end_byte) => {
-                        index += 2 + sub[..end_byte].chars().count() + 1;
-                    }
-                    None => return None,
+                {
+                    let end_byte = matching_parameter_brace(&sub)?;
+                    index += 2 + sub[..end_byte].chars().count() + 1;
                 }
             }
             '$' if chars.get(index + 1) == Some(&'(') => {

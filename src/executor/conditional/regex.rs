@@ -558,10 +558,8 @@ pub(super) fn posix_ere_has_extended_group(pattern: &str) -> bool {
             '\\' => index += 1,
             '[' if !in_class => in_class = true,
             ']' if in_class => in_class = false,
-            '(' if !in_class => {
-                if chars.get(index + 1) == Some(&'?') {
-                    return true;
-                }
+            '(' if !in_class && chars.get(index + 1) == Some(&'?') => {
+                return true;
             }
             _ => {}
         }

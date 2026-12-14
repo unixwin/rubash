@@ -308,7 +308,7 @@ fn embedded_procsub_close(chars: &[char], open: usize) -> Option<usize> {
             // this file: a backquote group stays active inside
             // double quotes. An unclosed group falls through to the
             // plain walk below.
-            if let Some(end) = backquote_group_end(&chars, index) {
+            if let Some(end) = backquote_group_end(chars, index) {
                 index = end;
                 continue;
             }

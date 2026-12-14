@@ -758,7 +758,7 @@ fn alias_time_source(
         }
         let command_source = alias_reparse_command_source(next_command);
         if !command_source.is_empty() {
-            source.push_str(" ");
+            source.push(' ');
             source.push_str(&command_source);
         }
         next_index += 1;

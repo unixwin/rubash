@@ -487,10 +487,9 @@ impl Executor {
         // fds 1/2, so without the list the sync answers its fd-0
         // predicates from the superseded ambient binding. Restored
         // below once the evaluation is done, on every exit path.
-        let saved_conditional_redirects = std::mem::replace(
-            &mut self.current_conditional_redirects,
-            Some(cmd.redirects.clone()),
-        );
+        let saved_conditional_redirects = self
+            .current_conditional_redirects
+            .replace(cmd.redirects.clone());
         // rubash#545 (cells 2+3): the `[[ ]]` command owns any input-procsub
         // fds realized for its operands and any `>(...)` bodies queued
         // during evaluation — close/run them at the command's end, the same
@@ -654,7 +653,7 @@ impl Executor {
         let recorded_span = cmd
             .redirects
             .iter()
-            .any(|redirect| super::external_setup::redirect_target_span_is_recorded(redirect))
+            .any(super::external_setup::redirect_target_span_is_recorded)
             || [
                 &cmd.redirect_in,
                 &cmd.redirect_out,
@@ -3549,7 +3548,7 @@ impl Executor {
             //   (`export BK_V$i=x` / `unset BK_V$i`: unquoted, default
             //   IFS, no IFS bytes).
             let literal_marks_possible = ifs_literal_marks_possible(ifs);
-            let raw_has_quote_bytes = raw.is_some_and(|raw| raw_has_ifs_quote_bytes(raw));
+            let raw_has_quote_bytes = raw.is_some_and(raw_has_ifs_quote_bytes);
             if !literal_marks_possible && !raw_has_quote_bytes {
                 word
             } else {
@@ -3765,16 +3764,15 @@ impl Executor {
                 Vec::new()
             }
         } else if raw_word_contains_process_substitution(raw)
-            && expanded_word_has_process_substitution(&expanded)
+            && expanded_word_has_process_substitution(expanded)
         {
-            vec![strip_ifs_protection_markers(&expanded).into_owned()]
-        } else if let Some(values) = self.field_split_word_with_quoted_empty_suffix(raw, &expanded)
-        {
+            vec![strip_ifs_protection_markers(expanded).into_owned()]
+        } else if let Some(values) = self.field_split_word_with_quoted_empty_suffix(raw, expanded) {
             values
         } else if self.splits_unquoted_expanded_word(
             cmd,
             index,
-            &decode_command_substitution_payload_cow(&expanded),
+            &decode_command_substitution_payload_cow(expanded),
         ) {
             // Command-substitution output arrives payload-protected (control
             // bytes such as \n ride U+E319<hex>; sentinel payloads, rubash#840).
@@ -3785,7 +3783,7 @@ impl Executor {
             // Borrowed when the word carries no payload (the common
             // loop-operand case): the owned decode below only runs for
             // real substitution output.
-            let decoded = decode_command_substitution_payload_cow(&expanded);
+            let decoded = decode_command_substitution_payload_cow(expanded);
             // GNU field-splits the expanded value without interpreting its
             // backslashes: a value like a\ b keeps the backslash in the
             // field and still splits on the space (a\ + b), whereas
@@ -3802,7 +3800,7 @@ impl Executor {
                 self.shell_state.env_vars.get("IFS").map(String::as_str),
             )
         } else {
-            vec![strip_ifs_protection_markers(&expanded).into_owned()]
+            vec![strip_ifs_protection_markers(expanded).into_owned()]
         }
     }
 
@@ -4130,12 +4128,14 @@ impl Executor {
                         );
                     }
                 }
-                Some(ifs) => {
-                    if alternate == "$@" || alternate == "${@}" {
-                        let joined = self.shell_state.positional_window().join(" ");
-                        return Some(field_split_values_with_ifs(&joined, Some(ifs)));
-                    }
+                Some(ifs) if (alternate == "$@" || alternate == "${@}") => {
+                    let joined = self.shell_state.positional_window().join(" ");
+                    return Some(field_split_values_with_ifs(&joined, Some(ifs)));
                 }
+                // the guard above collapses a nested `if`; other non-empty
+                // IFS values fall through unchanged (GNU leaves the word on
+                // the per-parameter path)
+                Some(_) => {}
                 None => {}
             }
         }
@@ -4448,7 +4448,7 @@ impl Executor {
                             self.shell_variable_value(base).is_none()
                                 && self
                                     .dynamic_stack_array_values(base)
-                                    .map_or(true, |values| values.is_empty())
+                                    .is_none_or(|values| values.is_empty())
                         }
                     };
                     if empty_list {
@@ -4721,7 +4721,7 @@ impl Executor {
         let use_rhs = if use_when_set {
             value.is_some_and(|v| !require_non_empty || !v.is_empty())
         } else {
-            value.map_or(true, |v| require_non_empty && v.is_empty())
+            value.is_none_or(|v| require_non_empty && v.is_empty())
         };
         if use_rhs {
             let fields = self.expand_alternate_word_fragment(rhs, true);
@@ -5388,7 +5388,7 @@ impl Executor {
         self.preexpand_redirect_targets(&materialized_cmd);
         let assignment_raws = (materialized_cmd.assignment_raws.len()
             == materialized_cmd.assignments.len())
-        .then(|| materialized_cmd.assignment_raws.as_slice());
+        .then_some(materialized_cmd.assignment_raws.as_slice());
         let (temporary_assignments, assignments_failed) = self.apply_temporary_assignments(
             &materialized_cmd.assignments,
             assignment_raws,
@@ -5701,7 +5701,7 @@ impl Executor {
         // Textual order: the peeled leading plain run (cmd.assignments)
         // precedes every word left in cmd.words.
         let raws = (cmd.assignment_raws.len() == cmd.assignments.len())
-            .then(|| cmd.assignment_raws.as_slice());
+            .then_some(cmd.assignment_raws.as_slice());
         if !cmd.assignments.is_empty() && !self.apply_permanent_assignments(&cmd.assignments, raws)
         {
             return true;

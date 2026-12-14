@@ -137,7 +137,6 @@ fn cancelled_sleep_on_unix_does_not_preempt_the_child() {
     #[cfg(not(unix))]
     {
         eprintln!("unix-only: the in-process sleep emulation is the prompt-return pin above");
-        return;
     }
     #[cfg(unix)]
     {
@@ -253,7 +252,6 @@ fn cancellation_does_not_preempt_an_external_wait() {
     #[cfg(not(unix))]
     {
         eprintln!("unix-only: the waited-for child is a real external child");
-        return;
     }
     #[cfg(unix)]
     {

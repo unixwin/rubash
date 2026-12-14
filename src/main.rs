@@ -781,11 +781,12 @@ fn run_args(
         if let Some(long) = arg.strip_prefix("--") {
             expanded_args.push(arg.clone());
             let long_name = long.split('=').next().unwrap_or(long);
-            if !long.contains('=') && matches!(long_name, "init-file" | "rcfile") {
-                if index < args.len() {
-                    expanded_args.push(args[index].clone());
-                    index += 1;
-                }
+            if !long.contains('=')
+                && matches!(long_name, "init-file" | "rcfile")
+                && index < args.len()
+            {
+                expanded_args.push(args[index].clone());
+                index += 1;
             }
             continue;
         }
@@ -806,11 +807,10 @@ fn run_args(
                 && plus_flags[..plus_flags.len() - 1].chars().all(|flag| {
                     flag == 'l' || flag == 'i' || flag == 's' || cli_shell_flag_name(flag).is_some()
                 })
+                && index < args.len()
             {
-                if index < args.len() {
-                    expanded_args.push(args[index].clone());
-                    index += 1;
-                }
+                expanded_args.push(args[index].clone());
+                index += 1;
             }
             continue;
         }
@@ -1380,7 +1380,7 @@ fn apply_startup_job_control(executor: &mut Executor) {
     if rubash::executor::RESPAWNED_CHILD.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+    let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
     if interactive {
         // jobs.c:4869 `change_flag ('m', job_control ? '-' : '+')`: for
         // interactive shells the letter is initialize_job_control's
@@ -1402,7 +1402,7 @@ fn apply_startup_job_control(executor: &mut Executor) {
     // shell_option_enabled semantics via the option's env key (options.rs:323
     // shell_option_key); monitor defaults off (options.rs:66-69), so "1" is
     // an explicit enable (-m or -o monitor).
-    if executor.get_env("__RUBASH_SETOPT_monitor").as_deref() != Some("1") {
+    if executor.get_env("__RUBASH_SETOPT_monitor") != Some("1") {
         return;
     }
     if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
@@ -1659,7 +1659,7 @@ fn run_pretty_print(executor: &mut Executor, script: &str) -> i32 {
 /// identically; this wrapper owns the executor-side parse-error
 /// report and the exit code.
 fn run_pretty_print_text(executor: &mut Executor, contents: &str) -> i32 {
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let outcome = rubash::parser::ast_print::pretty_print_input(contents, posix);
     if let Some(command) = &outcome.parse_error {
         // GNU eval.c:215-253 pretty_print_loop: read_command's parse
@@ -1752,10 +1752,10 @@ fn run_command_string_with_init(
     // chain; `exit` in a startup file terminates before the command runs.
     // shell.c:764: start_debugger precedes run_one_command, so the starter
     // file lands before both the rc chain and the -c string.
-    if executor.get_env("__RUBASH_DEBUGGER_MODE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_DEBUGGER_MODE") == Some("1") {
         start_debugger(executor);
     }
-    let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+    let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
     if let Some(status) = run_startup_files(executor, init_file) {
         return finish_shell(executor, status, interactive);
     }
@@ -1766,7 +1766,7 @@ fn run_command_string_with_init(
         // `bash --rcfile rc -i -c 'echo XC'` with `exit 7` in rc -> `A`
         // only, rc 7 — the -c string is never executed).
         if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
             return finish_shell(executor, status, interactive);
         }
     }
@@ -1792,7 +1792,7 @@ fn run_command_string_with_init(
         .get_env("__RUBASH_LINE_OFFSET")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
-    let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+    let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
     // bash -c text goes through the same grouped driver when it enables
     // aliases or history: `bash -c 'alias a=b\na'` must see the definition
     // before the reader expands `a` (GNU reads command-by-command,
@@ -2028,7 +2028,7 @@ fn run_script_file_with_init(
     // (rubash#487): `bash -l script` reads the profile chain first.
     // shell.c:795: start_debugger gates scripts too, before any body
     // command runs.
-    if executor.get_env("__RUBASH_DEBUGGER_MODE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_DEBUGGER_MODE") == Some("1") {
         start_debugger(executor);
     }
     // shell.c:546-547: forced_interactive (`-i script`) reaches
@@ -2038,10 +2038,10 @@ fn run_script_file_with_init(
     // defaults the history option or HISTFILE on the script-file path,
     // and after the niubash#661 removal of the post-startup re-default
     // the session would neither load nor save at all.
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         apply_interactive_history_defaults(executor);
     }
-    let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+    let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
     if let Some(status) = run_startup_files(executor, init_file) {
         return finish_shell(executor, status, interactive);
     }
@@ -2050,7 +2050,7 @@ fn run_script_file_with_init(
         // rubash#297: `exit` in the rcfile terminates the shell before the
         // script body runs (GNU builtins/exit.def -> exit_shell).
         if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
             return finish_shell(executor, status, interactive);
         }
     }
@@ -2058,7 +2058,7 @@ fn run_script_file_with_init(
     // init_interactive and the interactive history setup, so `$-` gains
     // H (rubash#151: previously missing on this path; empirical GNU:
     // `bash -i p.sh` -> `himBH`).
-    let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+    let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
     if interactive {
         prepare_interactive_history(executor);
     }
@@ -2085,8 +2085,8 @@ fn run_script_file_with_init(
     // reads monitor's) — needs the grouped reader's per-unit
     // consultation (eval.c:206-207); the whole-file fast path has no
     // unit boundary to consult at.
-    let uses_onecmd = script_may_set_onecmd(&contents)
-        || executor.get_env("__RUBASH_SETOPT_onecmd").as_deref() == Some("1");
+    let uses_onecmd =
+        script_may_set_onecmd(&contents) || executor.get_env("__RUBASH_SETOPT_onecmd") == Some("1");
     // rubash#2773: `set -v` echo is a READ-time effect (flags.c:284
     // echo_input_at_read = verbose_flag; parse.y:2712 prints the line
     // as read, under the flag state then in effect). A script that
@@ -2103,8 +2103,8 @@ fn run_script_file_with_init(
         run_source(executor, &contents, interactive)
     };
     executor.remove_env("__RUBASH_INTERACTIVE_FLAG_OFF");
-    let fin = finish_shell(executor, status, interactive);
-    fin
+
+    finish_shell(executor, status, interactive)
 }
 
 /// shell.c:1830-1842 init_interactive: `-i` forces the interactive
@@ -2141,10 +2141,10 @@ fn apply_init_interactive_defaults(executor: &mut Executor) {
     if executor.get_env("__RUBASH_SETOPT_histexpand").is_none() {
         executor.set_shell_option("histexpand", true);
     }
-    if executor.get_env("__RUBASH_NO_EDITING").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_NO_EDITING") == Some("1") {
         return;
     }
-    if executor.get_env("__RUBASH_SETOPT_vi").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_SETOPT_vi") == Some("1") {
         return;
     }
     executor.set_shell_option("emacs", true);
@@ -2173,7 +2173,7 @@ fn apply_interactive_history_defaults(executor: &mut Executor) {
     }
     // The remember_on_history gate: the option default above just armed
     // the carrier when absent, so the carrier now reads "1"/"0".
-    if executor.get_env("__RUBASH_SETOPT_history").as_deref() != Some("1") {
+    if executor.get_env("__RUBASH_SETOPT_history") != Some("1") {
         return;
     }
     if executor.get_env("HISTFILE").is_none() {
@@ -2186,7 +2186,7 @@ fn apply_interactive_history_defaults(executor: &mut Executor) {
 }
 
 fn apply_interactive_alias_default(executor: &mut Executor, explicit: Option<bool>) {
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         executor.set_shopt_option("expand_aliases", explicit.unwrap_or(true));
     }
 }
@@ -2217,7 +2217,7 @@ fn run_no_script_with_init(
     apply_interactive_alias_default(executor, alias_expansion_override);
     executor.inherit_process_stdin();
     apply_startup_job_control(executor);
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         apply_init_interactive_defaults(executor);
     }
     // shell.c:722 run_startup_files before the rcfile/reader (rubash#487):
@@ -2226,8 +2226,8 @@ fn run_no_script_with_init(
     // shell.c:795: start_debugger fires here too, but only when this shell
     // is NOT interactive (`reading_shell_script || interactive_shell == 0`)
     // — a piped-stdin bare invocation is exactly GNU's plain-script case.
-    if executor.get_env("__RUBASH_DEBUGGER_MODE").as_deref() == Some("1")
-        && executor.get_env("__RUBASH_INTERACTIVE").as_deref() != Some("1")
+    if executor.get_env("__RUBASH_DEBUGGER_MODE") == Some("1")
+        && executor.get_env("__RUBASH_INTERACTIVE") != Some("1")
     {
         start_debugger(executor);
     }
@@ -2247,7 +2247,7 @@ fn run_no_script_with_init(
             return finish_shell(executor, status, true);
         }
     }
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         // shell.c:806-811 runs after the startup files; the -i no-arg
         // fallback previously did this before them (main.rs call site).
         prepare_interactive_history(executor);
@@ -2257,7 +2257,7 @@ fn run_no_script_with_init(
     // whose prompt stream is stderr — for the tty (console) case just as
     // for the piped one. The old branch here ran a placeholder banner +
     // hardcoded `$ ` reader instead (rubash#419).
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         run_interactive_stdin(executor)
     } else {
         run_stdin_script(executor)
@@ -2291,13 +2291,13 @@ fn run_stdin_script_with_init(
     // `$-` gains H (rubash#151; empirical GNU: `echo 'echo $-' | bash -i -s`
     // -> `himBHs`).
     apply_startup_job_control(executor);
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         apply_init_interactive_defaults(executor);
     }
     // shell.c:722 run_startup_files before the rcfile/stdin reader
     // (rubash#487), same branch structure as the no-script driver.
     // shell.c:795's gate covers the stdin script reader as well.
-    if executor.get_env("__RUBASH_DEBUGGER_MODE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_DEBUGGER_MODE") == Some("1") {
         start_debugger(executor);
     }
     if let Some(status) = run_startup_files(executor, init_file) {
@@ -2309,11 +2309,11 @@ fn run_stdin_script_with_init(
         // stdin reader starts (GNU builtins/exit.def -> exit_shell; verified
         // `bash --rcfile rc -i -s < stdin` -> `A`, rc 7, stdin unread).
         if executor.take_exit_jump_pending() {
-            let interactive = executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1");
+            let interactive = executor.get_env("__RUBASH_INTERACTIVE") == Some("1");
             return finish_shell(executor, status, interactive);
         }
     }
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         prepare_interactive_history(executor);
     }
     // Interactive (-i forced, or the `-s` tty pair above): GNU reads the
@@ -2321,7 +2321,7 @@ fn run_stdin_script_with_init(
     // yy_readline_get; verified WSL GNU 5.3.0: `printf 'echo $-\n' | bash
     // -i -s` renders PS1 on stderr before the echo). Non-interactive `-s`
     // with piped stdin stays the promptless script driver.
-    if executor.get_env("__RUBASH_INTERACTIVE").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_INTERACTIVE") == Some("1") {
         run_interactive_stdin(executor)
     } else {
         run_stdin_script(executor)
@@ -2348,7 +2348,7 @@ fn run_stdin_script_with_init(
 /// reopen any of the four closed doors (rubash#2436; the interactive
 /// $ENV-arm door was rubash#2412).
 fn init_file_needs_direct_run(executor: &Executor, init_file: &str) -> bool {
-    if executor.get_env("__RUBASH_SOURCED_RC").as_deref() == Some(init_file) {
+    if executor.get_env("__RUBASH_SOURCED_RC") == Some(init_file) {
         return false;
     }
     if !own_interactive_shell() {
@@ -2357,7 +2357,7 @@ fn init_file_needs_direct_run(executor: &Executor, init_file: &str) -> bool {
     if own_login_shell() {
         return false;
     }
-    if executor.get_env("__RUBASH_NO_RC").as_deref() == Some("1") {
+    if executor.get_env("__RUBASH_NO_RC") == Some("1") {
         return false;
     }
     if own_act_like_sh() || executor.shell_option_enabled("posix") {
@@ -2621,8 +2621,8 @@ fn run_startup_files(executor: &mut Executor, rc_override: Option<&str>) -> Opti
     if !act_like_sh && !posix {
         diagnose_bash_env_directory(executor, interactive);
     }
-    let no_profile = executor.get_env("__RUBASH_NO_PROFILE").as_deref() == Some("1");
-    let no_rc = executor.get_env("__RUBASH_NO_RC").as_deref() == Some("1");
+    let no_profile = executor.get_env("__RUBASH_NO_PROFILE") == Some("1");
+    let no_rc = executor.get_env("__RUBASH_NO_RC") == Some("1");
     let home = executor.get_env("HOME").unwrap_or_default();
     // The profile/rc branches need HOME; the $BASH_ENV branch below does
     // not (GNU sources it with HOME unset), so an empty HOME only empties
@@ -2639,13 +2639,13 @@ fn run_startup_files(executor: &mut Executor, rc_override: Option<&str>) -> Opti
         // the profile chain — interactive it reads $ENV (the env-file
         // step below), non-interactive it reads nothing (rubash#2411).
         if login && !posix {
-            login_profile_branch(&home, no_profile, exists)
+            login_profile_branch(home, no_profile, exists)
         } else if interactive && !no_rc && !act_like_sh && !posix {
             // GNU shell.c:1235-1239 / 1242-1245: the bashrc chain is
             // the plain-bash interactive arm only — an interactive
             // shell invoked as `sh` or in posix mode sources $ENV
             // (the env-file step below) instead of any rc file.
-            rubash::invocation::nonlogin_interactive_files(&home, rc_override, exists)
+            rubash::invocation::nonlogin_interactive_files(home, rc_override, exists)
         } else {
             Vec::new()
         }
@@ -2733,7 +2733,7 @@ fn diagnose_bash_env_directory(executor: &mut Executor, interactive: bool) {
     else {
         return;
     };
-    let path = executor.resolve_shell_path(&bash_env);
+    let path = executor.resolve_shell_path(bash_env);
     if std::fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
         // GNU shell.c maybe_execute_env_file reports startup-file
         // failures with the shell's $0 and the lowercase strerror text
@@ -2889,7 +2889,7 @@ mod login_shell_tests {
         std::env::remove_var("__RUBASH_LOGIN_SHELL");
         let mut executor = Executor::new_process_exit();
         apply_invocation_shell_mode(&mut executor, Some(argv0));
-        executor.get_env("__RUBASH_LOGIN_SHELL").as_deref() == Some("1")
+        executor.get_env("__RUBASH_LOGIN_SHELL") == Some("1")
     }
 
     #[test]
@@ -2912,9 +2912,6 @@ mod login_shell_tests {
         // marker is stripped (shell.c maybe_make_restricted).
         let mut executor = Executor::new_process_exit();
         apply_invocation_shell_mode(&mut executor, Some("-rbash"));
-        assert_eq!(
-            executor.get_env("__RUBASH_LOGIN_SHELL").as_deref(),
-            Some("1")
-        );
+        assert_eq!(executor.get_env("__RUBASH_LOGIN_SHELL"), Some("1"));
     }
 }

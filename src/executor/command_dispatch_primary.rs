@@ -347,7 +347,7 @@ impl Executor {
                 self.exit_code = 1;
                 return Ok(Ok(()));
             };
-            if rest.first().is_some() {
+            if !rest.is_empty() {
                 // get_exitstat's acceptance rule is general.c:248
                 // valid_number (intmax_t): whitespace-padded numerics
                 // pass (rubash#1339), out-of-range fails (rubash#1403) —

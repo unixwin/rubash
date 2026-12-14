@@ -371,10 +371,8 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
             '\\' if !in_single => escaped = true,
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            ']' if !in_single && !in_double => {
-                if subscript_open || i > 0 {
-                    subscript_open = false;
-                }
+            ']' if !in_single && !in_double && (subscript_open || i > 0) => {
+                subscript_open = false;
             }
             // A `[` only opens a subscript at word start
             // (arrayfunc.c assign_compound_array_list): a bare `[` inside a
@@ -1417,11 +1415,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
                 // The \x1c expansion-whitespace tag (embedded_mutations
                 // expansion_ws_marked) marks the whitespace itself as
                 // data; strip the tag and keep the character it protected.
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                // PARAM_NAME_END_MARKER is transport-only (a quote boundary
-                // terminating an unbraced `$name`); a stored value never
-                // keeps it.
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+                .replace(
+                    [
+                        crate::executor::markers::IFS_GLUE,
+                        crate::executor::markers::PARAM_NAME_END_MARKER,
+                    ],
+                    "",
+                ),
             // Expansion-result protection carriers (GNU subst.c:11862
             // add_quoted_string port of the preserve walker) decode after
             // the quote removal so no earlier pass read their
@@ -1526,9 +1526,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
         // typed `$'\uE3xx'` riding an E400 pair survives as user data —
         // only BARE carriers decode (rubash#840).
         return crate::executor::markers::restore_bare_sentinels(
-            &decoded
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+            &decoded.replace(
+                [
+                    crate::executor::markers::IFS_GLUE,
+                    crate::executor::markers::PARAM_NAME_END_MARKER,
+                ],
+                "",
+            ),
             &[
                 (crate::executor::markers::COMPOUND_EXPANSION_WS_TAG, ""),
                 (crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH, "\\"),

@@ -342,10 +342,10 @@ pub(in crate::executor) fn dev_operand_targets_fd(arg: &str, fd: u32) -> bool {
 /// it carries it after `=` under an option-looking key. `value_ok`
 /// judges whether a (whole or post-`=`) word is the pass's operand
 /// spelling.
-pub(in crate::executor) fn split_keyed_operand<'a>(
-    arg: &'a str,
+pub(in crate::executor) fn split_keyed_operand(
+    arg: &str,
     value_ok: impl Fn(&str) -> bool,
-) -> Option<(&'a str, &'a str)> {
+) -> Option<(&str, &str)> {
     if value_ok(arg) {
         return Some(("", arg));
     }
@@ -464,7 +464,7 @@ fn paths_name_same_file(first: &Path, second: &Path) -> bool {
 /// kind's default descriptor), while `2>` is kept only in `redirect_err`.
 /// The list wins on overlap because it preserves the do_redirections
 /// left-to-right order the dedicated fields flatten.
-fn command_redirect_for_fd<'c>(cmd: &'c CommandNode, fd: u32) -> Option<&'c Redirect> {
+fn command_redirect_for_fd(cmd: &CommandNode, fd: u32) -> Option<&Redirect> {
     cmd.redirects
         .iter()
         .rev()
@@ -717,29 +717,26 @@ fn spawn_procsub_fifo_pump(path: PathBuf, source: crate::fd::HANDLE) -> ProcsubF
         // involved in that wait. The token is the materialization's close
         // channel: without it a consumer that never arrives parked this
         // helper forever (rubash#4211).
-        match crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&path, &|| {
+        if let Ok(sink) = crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&path, &|| {
             open_cancel.load(Ordering::Acquire)
         }) {
-            Ok(sink) => {
-                use std::os::windows::io::IntoRawHandle;
-                let sink = sink.into_raw_handle() as crate::fd::HANDLE;
-                loop {
-                    if copy_cancel.load(Ordering::Acquire) {
-                        break;
-                    }
-                    match crate::fd::read_some(source, 65536) {
-                        Ok(chunk) if chunk.is_empty() => break,
-                        Ok(chunk) => {
-                            if crate::fd::write_all(sink, &chunk).is_err() {
-                                break;
-                            }
-                        }
-                        Err(_) => break,
-                    }
+            use std::os::windows::io::IntoRawHandle;
+            let sink = sink.into_raw_handle() as crate::fd::HANDLE;
+            loop {
+                if copy_cancel.load(Ordering::Acquire) {
+                    break;
                 }
-                crate::fd::close_handle(sink);
+                match crate::fd::read_some(source, 65536) {
+                    Ok(chunk) if chunk.is_empty() => break,
+                    Ok(chunk) => {
+                        if crate::fd::write_all(sink, &chunk).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
             }
-            Err(_) => {}
+            crate::fd::close_handle(sink);
         }
         crate::fd::close_handle(source);
     });
@@ -973,20 +970,19 @@ impl Executor {
                     },
                     1 => match &stdout {
                         DevOperandStdout::Path(path) => Some(path.to_string_lossy().into_owned()),
-                        DevOperandStdout::PipeWriter(handle) => {
-                            dev_operand_temp(&[], &mut m).map(|temp| {
+                        DevOperandStdout::PipeWriter(handle) => dev_operand_temp(&[], &mut m)
+                            .inspect(|temp| {
                                 m.flushes.push((
-                                    PathBuf::from(&temp),
+                                    PathBuf::from(temp),
                                     DevOperandFlush::OwnedHandle(*handle),
                                 ));
-                                temp
+                            }),
+                        DevOperandStdout::Capture => {
+                            dev_operand_temp(&[], &mut m).inspect(|temp| {
+                                m.flushes
+                                    .push((PathBuf::from(temp), DevOperandFlush::Capture));
                             })
                         }
-                        DevOperandStdout::Capture => dev_operand_temp(&[], &mut m).map(|temp| {
-                            m.flushes
-                                .push((PathBuf::from(&temp), DevOperandFlush::Capture));
-                            temp
-                        }),
                         DevOperandStdout::FdTable => {
                             self.dev_fd_table_operand(fd, &mut m, consumer_program)
                         }

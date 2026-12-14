@@ -597,8 +597,8 @@ pub fn take_pending_signals(pid: u32) -> io::Result<Vec<i32>> {
         // tolerate.
         const HINT_POLL_PERIOD: u64 = 8;
         if signals.is_empty()
-            && (tick % fallback_period == 0
-                || (tick % HINT_POLL_PERIOD == 0 && signal_hint::signaled()))
+            && (tick.is_multiple_of(fallback_period)
+                || (tick.is_multiple_of(HINT_POLL_PERIOD) && signal_hint::signaled()))
         {
             signals = take_file_signals(pid)?;
         }

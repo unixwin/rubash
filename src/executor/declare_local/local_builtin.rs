@@ -244,7 +244,7 @@ impl Executor {
             if !local_blocked.is_empty() {
                 args.retain(|arg| {
                     local_assignment_name(arg)
-                        .map_or(true, |name| !local_blocked.iter().any(|b| b == name))
+                        .is_none_or(|name| !local_blocked.iter().any(|b| b == name))
                 });
             }
             // GNU variables.c:2654-2665 (make_local_variable): an
@@ -263,9 +263,8 @@ impl Executor {
                 };
             if !noassign_blocked.is_empty() {
                 args.retain(|arg| {
-                    local_assignment_name(arg).map_or(true, |name| {
-                        !noassign_blocked.iter().any(|(b, _)| b == name)
-                    })
+                    local_assignment_name(arg)
+                        .is_none_or(|name| !noassign_blocked.iter().any(|(b, _)| b == name))
                 });
             }
             // GNU builtins/declare.def (local is declare with

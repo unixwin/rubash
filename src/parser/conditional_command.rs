@@ -25,11 +25,11 @@ pub(super) fn parse_conditional_command(
         .enumerate()
         .map(|(index, (arg, raw))| build_word_metadata(index, arg, raw))
         .collect::<Vec<_>>();
-    let expression_arg_parts = merged_args
-        .last()
-        .is_some_and(|(arg, _, _, _)| arg == "]]")
-        .then(|| &merged_args[..merged_args.len() - 1])
-        .unwrap_or(merged_args.as_slice());
+    let expression_arg_parts = if merged_args.last().is_some_and(|(arg, _, _, _)| arg == "]]") {
+        &merged_args[..merged_args.len() - 1]
+    } else {
+        merged_args.as_slice()
+    };
     let expression_args: Vec<(String, String)> = expression_arg_parts
         .iter()
         .map(|(value, raw, _, _)| (value.clone(), raw.clone()))
@@ -1529,8 +1529,7 @@ fn collect_conditional_args(tokens: &[Token], mut index: usize, end: usize) -> V
             // merge_pattern_rhs_fragments' operator predicate: a `=~'
             // whose own predecessor is not a structural token opens a
             // single-word regexp RHS (parse.y:5166 PST_REGEXP).
-            regexp_rhs_pending =
-                value == "=~" && !args.last().is_some_and(|prev| is_cond_structure(prev));
+            regexp_rhs_pending = value == "=~" && !args.last().is_some_and(is_cond_structure);
             args.push((value, raw, ws, tokens[index].position));
             index = next_i;
             continue;

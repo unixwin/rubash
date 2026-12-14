@@ -676,7 +676,7 @@ impl Executor {
         if let Some(value) = self.array_element_parameter_value(name) {
             return Some(value);
         }
-        self.parameter_error_value(&name)
+        self.parameter_error_value(name)
     }
 
     /// GNU subst.c:9917 want_indir + subst.c:122 VALID_INDIR_PARAM: a `!`
@@ -1869,11 +1869,9 @@ impl Executor {
     /// subshells (execute_in_subshell keeps the pre-set status,
     /// execute_cmd.c:1821-1825) never fold.
     pub(in crate::executor) fn discard_fold_frame(&self) -> bool {
-        let has = self
-            .shell_state
+        self.shell_state
             .env_vars
-            .contains_key("__RUBASH_COMSUB_BODY");
-        has
+            .contains_key("__RUBASH_COMSUB_BODY")
     }
 
     /// rubash#1563: GNU's dynamic `exit_immediately_on_error`
@@ -2883,8 +2881,8 @@ impl Executor {
     /// - the verdict is POSIX-fatal: subst.c:10285-10286 makes a bad
     ///   substitution FORCE_EOF when POSIX + non-interactive + compat
     ///   > 43, which the scan's status 1 cannot express (audit
-    ///   B4-F08). The predicate mirrors the fatal arm in
-    ///   command_execute.rs.
+    ///   > B4-F08). The predicate mirrors the fatal arm in
+    ///   > command_execute.rs.
     ///
     /// Every deferral restores the pre-#3855 behavior for that slice:
     /// the scan returns nothing here and the real expansion reports
@@ -4573,13 +4571,13 @@ impl Executor {
         if let Some((tbase, tsub)) = parse_array_subscript(target) {
             if tsub == "@" || tsub == "*" {
                 true
-            } else if self.is_assoc_parameter_array(&tbase) {
-                let key = self.assoc_subscript_key(&tsub);
-                self.parameter_array_storage(&tbase)
+            } else if self.is_assoc_parameter_array(tbase) {
+                let key = self.assoc_subscript_key(tsub);
+                self.parameter_array_storage(tbase)
                     .and_then(|storage| assoc_value_at(&storage, &key))
                     .is_some()
             } else {
-                !self.nounset_indexed_element_absent(&tbase, &tsub)
+                !self.nounset_indexed_element_absent(tbase, tsub)
             }
         } else if let Ok(index) = target.parse::<usize>() {
             index == 0
@@ -4809,14 +4807,14 @@ impl Executor {
         let word_expanded = match op {
             b'-' | b'=' => {
                 if colon {
-                    value.as_deref().map_or(true, |v| v.is_empty())
+                    value.as_deref().is_none_or(|v| v.is_empty())
                 } else {
                     value.is_none()
                 }
             }
             _ => {
                 if colon {
-                    value.as_deref().map_or(false, |v| !v.is_empty())
+                    value.as_deref().is_some_and(|v| !v.is_empty())
                 } else {
                     value.is_some()
                 }

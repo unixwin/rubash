@@ -1200,11 +1200,9 @@ impl Executor {
                                 process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
                                 return Ok(());
                             }
-                            return Err(io::Error::new(
-                                io::ErrorKind::Other,
-                                format!("{fd}: Bad file descriptor"),
-                            )
-                            .into());
+                            return Err(
+                                io::Error::other(format!("{fd}: Bad file descriptor")).into()
+                            );
                         }
                     }
                 }
@@ -2405,7 +2403,7 @@ impl Executor {
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
-                line: line,
+                line,
                 spawn_plan: ProcsubSpawnPlan::default(),
             });
         }
@@ -2915,9 +2913,7 @@ impl Executor {
             ..
         } = fold;
         let consumed = if handed_out {
-            file.seek(std::io::SeekFrom::Current(0))
-                .ok()
-                .map(|pos| pos as usize)
+            file.stream_position().ok().map(|pos| pos as usize)
         } else {
             None
         };
@@ -2989,7 +2985,7 @@ impl Executor {
         let folds = std::mem::take(&mut self.pending_own_binding_folds);
         for mut fold in folds {
             use std::io::Seek;
-            let Ok(position) = fold.file.seek(std::io::SeekFrom::Current(0)) else {
+            let Ok(position) = fold.file.stream_position() else {
                 continue;
             };
             let target = fold.base_offset.saturating_add(position as usize);

@@ -1510,7 +1510,7 @@ impl Executor {
                 .map(|m| m.is_file())
                 .unwrap_or(anchored_is_file)
             {
-                let Ok(file) = FileFd::open_read(path.clone()).or_else(|error| {
+                let Ok(file) = FileFd::open_read(path.clone()).map_err(|error| {
                     // rubash#3268: the plain open died with the joined
                     // spelling — when the anchor applies, its openat
                     // is the bind's one open.
@@ -1528,7 +1528,7 @@ impl Executor {
                     #[cfg(not(unix))]
                     {
                         let _ = &anchored_operand;
-                        Err(error)
+                        error
                     }
                 }) else {
                     return None;
@@ -2794,10 +2794,8 @@ impl Executor {
             // `trim_read_input_literal`'s wave-2 pop still strips a record's
             // trailing CR afterwards (CRLF pipes are not byte-GNU end to
             // end) — see the trim layer's NOTE; cr-816 NIT-2.
-            if onechar.is_some() && delimiter == '\n' {
-                if matches!(unit, StdinUnit::Char('\r')) {
-                    unit = StdinUnit::Char('\n');
-                }
+            if onechar.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
+                unit = StdinUnit::Char('\n');
             }
             if manual_echo {
                 echo_stdin_unit(&onechar, &unit);

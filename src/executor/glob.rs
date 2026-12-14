@@ -1254,10 +1254,8 @@ fn collect_multi_globstar_paths<S: BuildHasher>(
         // is empty. The `**` then must consume at least one real level:
         // `**//e.txt` yields `sub/deep/e.txt`, never `e.txt` itself,
         // while `**/e.txt` still matches at depth zero (rubash#2709).
-        let cwd_self_blocked = logical == "."
-            && segments
-                .get(index + 1)
-                .map_or(false, |next| next.is_empty());
+        let cwd_self_blocked =
+            logical == "." && segments.get(index + 1).is_some_and(|next| next.is_empty());
         if !cwd_self_blocked {
             collect_multi_globstar_paths(
                 segments,
@@ -2026,13 +2024,11 @@ fn patscan_group_end(pattern: &[char], open_idx: usize) -> Option<usize> {
                     pnest += 1;
                 }
             }
-            ')' => {
-                if bnest == 0 {
-                    if pnest <= 0 {
-                        return Some(i);
-                    }
-                    pnest -= 1;
+            ')' if bnest == 0 => {
+                if pnest <= 0 {
+                    return Some(i);
                 }
+                pnest -= 1;
             }
             _ => {}
         }
@@ -2367,12 +2363,11 @@ fn extmatch(
                 return true;
             }
             for srest in s..=name.len() {
-                if alternatives.iter().any(|alt| alt_matches(alt, srest)) {
-                    if rest_matches(srest, xflags(srest))
-                        || (srest != s && group_repeat_matches(srest, xflags(srest)))
-                    {
-                        return true;
-                    }
+                if alternatives.iter().any(|alt| alt_matches(alt, srest))
+                    && (rest_matches(srest, xflags(srest))
+                        || (srest != s && group_repeat_matches(srest, xflags(srest))))
+                {
+                    return true;
                 }
             }
             false
@@ -2451,13 +2446,13 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         return p == c;
     }
     if let Some(p) = pattern_byte {
-        return p as u32 == candidate as u32;
+        return p == candidate as u32;
     }
     if let Some(c) = candidate_byte {
         // Only an ASCII literal can name the same byte (GNU compares
         // bytes; a multibyte literal like U+00E9 is bytes C3 A9 in GNU and
         // never equals a lone carried 0xE9).
-        return pattern.is_ascii() && pattern as u32 == c as u32;
+        return pattern.is_ascii() && pattern as u32 == c;
     }
     if nocase {
         if pattern.is_ascii() && candidate.is_ascii() {

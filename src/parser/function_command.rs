@@ -316,12 +316,12 @@ pub(super) fn parse_function_command_with_diagnostic(
         // rubash#131: re-parse the folded body under the gate of the pass
         // that folded it (Token::extglob_gate) — GNU decides at read time.
         let saved_extglob = crate::lexer::parse_extended_glob();
-        let group_gate = tokens.get(i).map_or(true, |token| token.extglob_gate);
+        let group_gate = tokens.get(i).is_none_or(|token| token.extglob_gate);
         crate::lexer::set_parse_extended_glob(group_gate);
         // rubash#1544: same read-time discipline for the posix mode —
         // the folded body re-lexes under its fold pass's mode, locked
         // (see Token::posix_gate).
-        let group_posix_gate = tokens.get(i).map_or(false, |token| token.posix_gate);
+        let group_posix_gate = tokens.get(i).is_some_and(|token| token.posix_gate);
         let mut body_tokens = crate::lexer::tokenize_locked_body(inner, group_posix_gate);
         // GNU parse.y:1264-1290 list grammar, same gate as
         // parse_brace_group_command: a body whose last significant token is

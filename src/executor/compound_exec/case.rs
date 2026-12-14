@@ -76,7 +76,7 @@ fn case_pattern_raw_has_outside_quotes(raw: &str) -> bool {
             && chars.get(index + 1) == Some(&'(')
             && index
                 .checked_sub(1)
-                .map_or(true, |prev| chars[prev] != chars[index])
+                .is_none_or(|prev| chars[prev] != chars[index])
         {
             if let Some(close) = crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
             {
@@ -1022,11 +1022,11 @@ impl Executor {
                     } else if nocasematch {
                         case_pattern_matches_nocase_with_word_chars(
                             &stripped,
-                            &word,
+                            word,
                             &mut word_chars,
                         )
                     } else {
-                        case_pattern_matches_with_word_chars(&stripped, &word, &mut word_chars)
+                        case_pattern_matches_with_word_chars(&stripped, word, &mut word_chars)
                     }
                 });
             if let Some(error) = pattern_error.take() {
@@ -1325,10 +1325,10 @@ impl Executor {
         let mut map = std::collections::HashMap::new();
         let mut rest = raw;
         while let Some((_, end, name)) = find_case_pattern_array_at(rest) {
-            if !map.contains_key(&name) {
+            map.entry(name.clone()).or_insert_with(|| {
                 let entry = self.case_pattern_array_at_first(&name);
-                map.insert(name, entry);
-            }
+                entry
+            });
             rest = &rest[end..];
         }
         map

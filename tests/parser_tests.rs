@@ -4319,7 +4319,7 @@ mod word_quote_tests {
                     .iter()
                     .map(|metadata| metadata.raw.as_str()),
             )
-            .flat_map(|raw| rubash::parser::word_quotes_in_raw_public(raw))
+            .flat_map(rubash::parser::word_quotes_in_raw_public)
             .collect()
     }
 

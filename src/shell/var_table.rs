@@ -683,7 +683,7 @@ impl VarTable {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
-        if let Some(_) = VarAttrs::default().flag(key) {
+        if VarAttrs::default().flag(key).is_some() {
             // Ten-key family: rebuild the structured bits. Clear the bit
             // for every name not in the new list, set it for every name
             // that is.
@@ -957,7 +957,7 @@ mod tests {
         assert!(t.is_marked(NAMEREF_VARS, "z"));
         assert!(!t.is_marked(EXPORTED_VARS, "z"));
         // Non-attribute keys keep working through the same helpers.
-        assert!(t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f") == false);
+        assert!(!t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f"));
     }
 
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
         t.track_cell("b");
         assert!(t.cell_is_fresh("a"));
         if let Some(slot) = t.get_mut("a") {
-            slot.push_str("x");
+            slot.push('x');
         }
         assert!(!t.cell_is_fresh("a"));
         assert!(t.cell_is_fresh("b"));

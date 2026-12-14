@@ -95,12 +95,13 @@ impl Executor {
         }
         // GNU subst.c match_upattern applies FNMATCH_IGNCASE when nocasematch
         // is set, so pattern substitution honors the shopt (bash 4.3+).
-        let pattern = self.expand_parameter_pattern_word(
-            &pattern
-                .replace(r"\/", "/")
-                .replace(crate::executor::markers::DATA_BACKSLASH, "/")
-                .replace(crate::executor::markers::DATA_DQUOTE, "/"),
-        );
+        let pattern = self.expand_parameter_pattern_word(&pattern.replace(r"\/", "/").replace(
+            [
+                crate::executor::markers::DATA_BACKSLASH,
+                crate::executor::markers::DATA_DQUOTE,
+            ],
+            "/",
+        ));
         let replacement = self.expand_patsub_replacement_text(replacement);
         if let Some(value) =
             self.indirect_replacement_parameter(var_name, &pattern, &replacement, global)

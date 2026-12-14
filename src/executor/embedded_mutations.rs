@@ -3719,7 +3719,7 @@ pub(in crate::executor) fn collect_dollar_paren_arithmetic_expansion(
     let mut double = false;
     let mut escaped = false;
 
-    while let Some(ch) = chars.next() {
+    for ch in chars.by_ref() {
         if escaped {
             escaped = false;
             expression.push(ch);
@@ -3866,8 +3866,13 @@ pub(in crate::executor) fn collect_dollar_bracket_arithmetic_expansion(
     }
     let decoded = expression
         .replace(crate::executor::markers::ASSIGN_DATA_DQUOTE, "\"")
-        .replace(crate::executor::markers::ASSIGN_DATA_SQUOTE, "'")
-        .replace(crate::executor::markers::ASSIGN_HOISTED_SQUOTE, "'")
+        .replace(
+            [
+                crate::executor::markers::ASSIGN_DATA_SQUOTE,
+                crate::executor::markers::ASSIGN_HOISTED_SQUOTE,
+            ],
+            "'",
+        )
         .replace(crate::executor::markers::ASSIGN_DATA_BACKTICK, "`")
         .replace(crate::executor::markers::DATA_DQUOTE, "\"")
         .replace(crate::executor::markers::DATA_SQUOTE, "'")
@@ -4356,7 +4361,7 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 }
                 if !delimiter.is_empty() {
                     let mut body_line = String::new();
-                    while let Some(body_ch) = chars.next() {
+                    for body_ch in chars.by_ref() {
                         // GNU make_cmd.c:605-611 (PST_EOFTOKEN): a heredoc
                         // body line that starts with the delimiter and
                         // carries the eof token `)` later on ends the
@@ -4479,7 +4484,7 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 chars.next();
                 source.push('\'');
                 let mut ansi_escaped = false;
-                while let Some(ansi_ch) = chars.next() {
+                for ansi_ch in chars.by_ref() {
                     source.push(ansi_ch);
                     if ansi_escaped {
                         ansi_escaped = false;

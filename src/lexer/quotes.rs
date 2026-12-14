@@ -32,9 +32,8 @@ pub(crate) const ANSI_C_DQUOTE_MARKER: char = crate::executor::markers::ANSI_C_D
 
 /// `&str` forms for the `.replace(...)` restore sites, whose receivers are
 /// already `String` and therefore require `&str` arguments.
-pub(crate) const ANSI_C_QUOTE_MARKER_STR: &'static str =
-    crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
-pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &'static str =
+pub(crate) const ANSI_C_QUOTE_MARKER_STR: &str = crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
+pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &str =
     crate::executor::markers::ANSI_C_DQUOTE_MARKER_STR;
 
 pub(crate) fn remove_shell_quotes(raw: &str) -> String {
@@ -1502,9 +1501,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
                 // underflows/wraps identically (never observed on real
                 // scripts; the case_depth tracker owns pattern parens).
                 depth -= 1;
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     return &rest[idx..];
                 }
@@ -3123,7 +3120,7 @@ fn copy_dollar_paren_body_raw(
             continue;
         }
         if ch == '#' && token_boundary {
-            while let Some(comment) = chars.next() {
+            for comment in chars.by_ref() {
                 out.push(comment);
                 if comment == '\n' {
                     break;
@@ -3269,9 +3266,7 @@ fn copy_dollar_paren_body_raw(
             }
             ')' if case_depth == 0 || nested_case_subst > 0 => {
                 depth = depth.saturating_sub(1);
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     break;
                 }

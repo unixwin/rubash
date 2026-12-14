@@ -701,7 +701,7 @@ impl Executor {
             // creates there while a create aimed into the dead
             // directory itself keeps the kernel's ENOENT; every
             // other shape keeps the plain joined path.
-            let native = shell_path_to_windows(&expanded, &self.shell_state.env_vars);
+            let native = shell_path_to_windows(expanded, &self.shell_state.env_vars);
             let joined = self.session_path(native.clone());
             let node = CpNode::at_root(self.cp_operand_root(&native, &joined));
             // rubash#3333: -p walks the operand component by
@@ -2209,15 +2209,16 @@ impl Executor {
             // keeps the plain existence error (or the -f silence) GNU
             // gives it, and without -r the operand still earns the plain
             // `Is a directory` refusal.
-            if recursive && rm_operand_is_dot_or_dotdot(expanded) {
-                if node.stat().is_ok_and(|meta| meta.is_dir) {
-                    status = 1;
-                    writeln!(
-                        &mut stderr,
-                        "rm: refusing to remove '.' or '..' directory: skipping '{expanded}'"
-                    )?;
-                    continue;
-                }
+            if recursive
+                && rm_operand_is_dot_or_dotdot(expanded)
+                && node.stat().is_ok_and(|meta| meta.is_dir)
+            {
+                status = 1;
+                writeln!(
+                    &mut stderr,
+                    "rm: refusing to remove '.' or '..' directory: skipping '{expanded}'"
+                )?;
+                continue;
             }
             // coreutils remove.c preserve-root failsafe (rubash#1847):
             // a recursive removal whose operand IS the root directory
@@ -2319,14 +2320,14 @@ impl Executor {
                         && (error.kind() == io::ErrorKind::NotFound
                             || error.kind() == io::ErrorKind::NotADirectory
                             || (cfg!(windows)
-                                && contains_windows_forbidden_posix_filename_char(&expanded))) => {}
+                                && contains_windows_forbidden_posix_filename_char(expanded))) => {}
                 Err(error) => {
                     status = 1;
                     let message = if matches!(
                         error.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
                     ) || (cfg!(windows)
-                        && contains_windows_forbidden_posix_filename_char(&expanded))
+                        && contains_windows_forbidden_posix_filename_char(expanded))
                     {
                         "No such file or directory".to_string()
                     } else if cfg!(windows) && error.raw_os_error() == Some(145) {
@@ -2643,7 +2644,7 @@ impl Executor {
                 // bytes (shared offset); a regular-file endpoint re-opens
                 // fresh and serves the whole file (rubash#2256, inside
                 // dev_fd_operand_bytes / dev_fd_operand_live_file).
-                if let Some(fd) = crate::executor::dev_fd_operands::dev_operand_fd(&target) {
+                if let Some(fd) = crate::executor::dev_fd_operands::dev_operand_fd(target) {
                     // rubash#1952: an identity cat over a live File
                     // endpoint (a process substitution's pipe, a FIFO)
                     // streams chunk-wise as bytes arrive — GNU cat.c's
@@ -2706,7 +2707,7 @@ impl Executor {
                             // the spelling-open (a socket endpoint), the
                             // reason is its ENXIO, not ENOENT.
                             let reason =
-                                match crate::executor::dev_fd_operands::dev_operand_fd(&target)
+                                match crate::executor::dev_fd_operands::dev_operand_fd(target)
                                     .and_then(|fd| self.fd_alias_spelling_open_error(fd))
                                 {
                                     Some(error) => crate::posix_errors::message(&error),
@@ -2720,7 +2721,7 @@ impl Executor {
                 }
                 // Q11 /proc P1 (docs/proc-vfs-plan.md hook B2): synthetic
                 // files are served before the filesystem.
-                if let Some(bytes) = crate::special_paths::synthetic_proc_content(&target) {
+                if let Some(bytes) = crate::special_paths::synthetic_proc_content(target) {
                     output.extend(bytes);
                     continue;
                 }
@@ -2731,7 +2732,7 @@ impl Executor {
                 if let Some(link) = {
                     let (cwd_forms, root_forms) = self.proc_link_forms();
                     crate::special_paths::synthetic_link_target(
-                        &target,
+                        target,
                         Some(&cwd_forms),
                         Some(&root_forms),
                     )
@@ -2746,8 +2747,8 @@ impl Executor {
                             writeln!(
                                 &mut diagnostics,
                                 "{prog}: {}: {}",
-                                super::command_substitution::gnu_cat_quoted_operand(&target),
-                                crate::posix_errors::path_strerror(&target, &error)
+                                super::command_substitution::gnu_cat_quoted_operand(target),
+                                crate::posix_errors::path_strerror(target, &error)
                             )?;
                             status = 1;
                         }
@@ -2765,7 +2766,7 @@ impl Executor {
                 // itself; procsub carrier paths are absolute and pass
                 // through unchanged.
                 let native = crate::executor::path::windows_operand_file_path(
-                    shell_path_to_windows(&target, &self.shell_state.env_vars),
+                    shell_path_to_windows(target, &self.shell_state.env_vars),
                     &self.shell_state.env_vars,
                 );
                 let win = self.session_path(native.clone());
@@ -2855,8 +2856,8 @@ impl Executor {
                         writeln!(
                             &mut diagnostics,
                             "{prog}: {}: {}",
-                            super::command_substitution::gnu_cat_quoted_operand(&target),
-                            crate::posix_errors::path_strerror(&target, &error)
+                            super::command_substitution::gnu_cat_quoted_operand(target),
+                            crate::posix_errors::path_strerror(target, &error)
                         )?;
                         status = 1;
                     }
@@ -2972,7 +2973,7 @@ impl Executor {
             {
                 return self.stream_inherited_cat(cmd, &options);
             }
-            return Ok(false);
+            Ok(false)
         }
     }
 
@@ -4001,10 +4002,8 @@ fn touch_declines(words: &[String]) -> bool {
             if let LongResolution::Matched(entry) = resolve_long_option(typed, TOUCH_LONG_OPTIONS) {
                 match entry.name {
                     "no-dereference" => return true,
-                    "date" | "reference" | "time" => {
-                        if attached.is_none() {
-                            index += 1;
-                        }
+                    "date" | "reference" | "time" if attached.is_none() => {
+                        index += 1;
                     }
                     _ => {}
                 }
@@ -4216,10 +4215,8 @@ fn cp_declines(words: &[String]) -> bool {
                         },
                     }
                 }
-                "target-directory" => {
-                    if value.is_none() {
-                        index += 1;
-                    }
+                "target-directory" if value.is_none() => {
+                    index += 1;
                 }
                 _ => {}
             }
@@ -4344,9 +4341,7 @@ fn cp_confirm_overwrite(target_display: &str) -> bool {
     let mut answer = String::new();
     match std::io::stdin().lock().read_line(&mut answer) {
         Ok(0) => false,
-        Ok(_) => answer
-            .trim_start()
-            .starts_with(|c: char| c == 'y' || c == 'Y'),
+        Ok(_) => answer.trim_start().starts_with(['y', 'Y']),
         Err(_) => false,
     }
 }
@@ -5385,7 +5380,7 @@ impl CpNode {
 /// copy_dir's `ok &=` shape), so the payload is never rendered
 /// (rubash#3635).
 fn cp_diagnosed() -> io::Error {
-    io::Error::new(io::ErrorKind::Other, "cp: failure already diagnosed")
+    io::Error::other("cp: failure already diagnosed")
 }
 
 /// Copy one non-directory node, honoring --preserve=links: a source
@@ -5918,7 +5913,6 @@ fn cp_copy_xattrs(source: &std::path::Path, target: &std::path::Path, context_on
 fn cp_apply_preserved(source: &CpNode, target: &CpNode, mode: bool, times: bool) {
     if source.is_plain() && target.is_plain() {
         cp_apply_preserved_paths(&source.eff_path(), &target.eff_path(), mode, times);
-        return;
     }
     #[cfg(unix)]
     {

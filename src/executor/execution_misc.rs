@@ -712,7 +712,7 @@ pub(in crate::executor) fn copy_command_substitution_heredoc(
         return;
     }
 
-    while let Some(ch) = chars.next() {
+    for ch in chars.by_ref() {
         source.push(ch);
         if ch == '\n' {
             break;
@@ -1403,8 +1403,13 @@ pub(in crate::executor) fn restore_command_substitution_output(value: &str) -> S
     value
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
         .replace(DATA_DOLLAR, "$")
-        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-        .replace(crate::executor::markers::DATA_BACKSLASH, "\\")
+        .replace(
+            [
+                crate::executor::markers::PROTECTED_BACKSLASH,
+                crate::executor::markers::DATA_BACKSLASH,
+            ],
+            "\\",
+        )
         // A `"` that was data inside single quotes travels as DATA_DQUOTE
         // (lexer quotes.rs single-quote arm; registry: Output boundary).
         // The sequential pipeline stage / argv paths decode carriers here,
@@ -1461,7 +1466,7 @@ fn escape_deferred_compound_body_data(value: &str) -> std::borrow::Cow<'_, str> 
         if ch == escape {
             escape_run += 1;
         } else {
-            if ch == deferred && escape_run % 2 == 0 {
+            if ch == deferred && escape_run.is_multiple_of(2) {
                 output.push(escape);
             }
             escape_run = 0;
@@ -1564,7 +1569,7 @@ pub(in crate::executor) fn decode_command_substitution_payload_cow(
     }
     // Tail of the legacy decoder below, factored so both spellings share
     // one implementation (the owned wrapper above delegates here).
-    return std::borrow::Cow::Owned(decode_payload_slow(value));
+    std::borrow::Cow::Owned(decode_payload_slow(value))
 }
 
 fn decode_payload_slow(value: &str) -> String {

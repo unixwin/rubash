@@ -46,7 +46,7 @@ impl Executor {
         // values; the named-command path below is untouched and keeps
         // the pre-binding expansion.
         let assignment_raws_pre = (cmd.assignment_raws.len() == cmd.assignments.len())
-            .then(|| cmd.assignment_raws.as_slice());
+            .then_some(cmd.assignment_raws.as_slice());
         if standalone_assignments {
             let applied = self.apply_permanent_assignments(&cmd.assignments, assignment_raws_pre);
             if !applied && self.posix_assignment_failure_is_fatal() {
@@ -66,7 +66,7 @@ impl Executor {
             self.preexpand_redirect_targets(cmd);
         }
         let assignment_raws = (cmd.assignment_raws.len() == cmd.assignments.len())
-            .then(|| cmd.assignment_raws.as_slice());
+            .then_some(cmd.assignment_raws.as_slice());
         let temporary_assignments = if standalone_assignments {
             // rubash#2718: the standalone bindings were already applied
             // above, ahead of the reject gate (GNU binds a null

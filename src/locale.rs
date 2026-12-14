@@ -54,7 +54,7 @@ impl AnsiLexLocaleGuard {
 
 impl Drop for AnsiLexLocaleGuard {
     fn drop(&mut self) {
-        let previous = std::mem::replace(&mut self.previous, None);
+        let previous = self.previous.take();
         let _ = ANSI_LEX_LOCALE_OVERRIDE.try_with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 *slot = previous;
@@ -193,19 +193,19 @@ impl ShellLocaleGuard {
 
 impl Drop for ShellLocaleGuard {
     fn drop(&mut self) {
-        let previous = std::mem::replace(&mut self.previous, None);
+        let previous = self.previous.take();
         let _ = SHELL_LOCALE_OVERRIDE.try_with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 *slot = previous;
             }
         });
-        let previous_numeric = std::mem::replace(&mut self.previous_numeric, None);
+        let previous_numeric = self.previous_numeric.take();
         let _ = SHELL_NUMERIC_LOCALE_OVERRIDE.try_with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 *slot = previous_numeric;
             }
         });
-        let previous_table = std::mem::replace(&mut self.previous_table, None);
+        let previous_table = self.previous_table.take();
         let _ = SHELL_LOCALE_TABLE_OVERRIDE.try_with(|cell| {
             if let Ok(mut slot) = cell.try_borrow_mut() {
                 *slot = previous_table;
@@ -1199,7 +1199,7 @@ pub fn locale_assignment_warning(
     // so GNU's failing-setlocale warning has no counterpart there.
     #[cfg(not(unix))]
     {
-        return None;
+        None
     }
     #[cfg(unix)]
     {
@@ -1660,7 +1660,7 @@ pub fn collation_is_c() -> bool {
 /// one locale resolution per sort (see collation_is_c).
 pub fn sort_collated(names: &mut [String]) {
     if collation_is_c() {
-        names.sort_by(|a, b| a.cmp(b));
+        names.sort();
     } else {
         names.sort_by(|a, b| strcoll_posixcmp(a, b));
     }

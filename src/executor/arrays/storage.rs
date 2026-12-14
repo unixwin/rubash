@@ -740,7 +740,7 @@ pub(in crate::executor) fn array_store_enabled(
 ) -> bool {
     env_vars
         .get("RUBASH_ARRAY_STORE")
-        .map_or(true, |value| value.as_str() != "0")
+        .is_none_or(|value| value.as_str() != "0")
 }
 
 /// rubash#616 (1a): runtime array replacers (mapfile, compgen -V, the
@@ -882,10 +882,8 @@ pub(in crate::executor) fn sh_contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }

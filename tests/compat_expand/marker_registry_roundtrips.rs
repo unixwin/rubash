@@ -80,7 +80,7 @@ fn registry_typed_data_roundtrips_core_shapes() {
 
     let mut codes: BTreeSet<u32> = BTreeSet::new();
     for info in MARKERS {
-        let cp = info.code as u32;
+        let cp = info.code;
         if cp == 0 {
             // NUL sentinels (CASE_PATTERN_*): a NUL cannot be
             // typed into a shell string in GNU either — there is

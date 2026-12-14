@@ -1752,12 +1752,11 @@ impl Executor {
         let current = &self.shell_state.env_vars;
         let mut changed: Vec<String> = Vec::new();
         for key in saved_table.keys().chain(current.keys()) {
-            if saved_table.get(key) != current.get(key)
-                || saved_table.attr_of(key) != current.attr_of(key)
+            if (saved_table.get(key) != current.get(key)
+                || saved_table.attr_of(key) != current.attr_of(key))
+                && !changed.contains(key)
             {
-                if !changed.contains(key) {
-                    changed.push(key.clone());
-                }
+                changed.push(key.clone());
             }
         }
         for key in &changed {
@@ -3691,9 +3690,9 @@ impl Executor {
             // rubash#1564: the tempenv application expands the
             // element's assignment values on this shared executor —
             // bracket it so binds land only in the child's env.
-            let saved_env = self.snapshot_spec_env(&consumers[index]);
+            let saved_env = self.snapshot_spec_env(consumers[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&consumers[index], &mut process, program);
+            self.apply_external_environment(consumers[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
             // Consumer j's stdin is pipe[j]'s read end.
@@ -3722,7 +3721,7 @@ impl Executor {
                 // Piped-plan member without one keeps the capture pipe
                 // the drain below relays through the fd-table face.
                 stderr_plan.wire(&mut process)?;
-                self.configure_stage_stderr(&consumers[index], &mut process, outgoing_stdout)?;
+                self.configure_stage_stderr(consumers[index], &mut process, outgoing_stdout)?;
                 // Consumer j's stdout is pipe[j+1]'s write end.
                 let (_, write) = &mut pipes[index + 1];
                 process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
@@ -4725,9 +4724,9 @@ impl Executor {
             // rubash#1564: the application expands the values on this
             // shared executor — bracket it so binds land only in the
             // child's env (see restore_spec_env_into_process).
-            let saved_env = self.snapshot_spec_env(&commands[index]);
+            let saved_env = self.snapshot_spec_env(commands[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&commands[index], &mut process, program);
+            self.apply_external_environment(commands[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
@@ -4758,7 +4757,7 @@ impl Executor {
                 stderr_plan.wire(&mut process)?;
                 // The member's own `2>...`/`2>&1` claims its stderr; wire
                 // it before the stdout pipe writer is transferred below.
-                self.configure_stage_stderr(&commands[index], &mut process, outgoing_stdout)?;
+                self.configure_stage_stderr(commands[index], &mut process, outgoing_stdout)?;
                 let (_, write) = &mut pipes[index];
                 process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
                     || {
@@ -4780,12 +4779,12 @@ impl Executor {
             // diagnostic — a bare `line 1: Unknown error` hid which stage's
             // CreateProcess failed (and with which binary).
             // rubash#1688: pin the ambient descriptors for the stage.
-            let mut parent_side_dups = self.attach_ambient_fd_pins(&commands[index], &mut process);
+            let mut parent_side_dups = self.attach_ambient_fd_pins(commands[index], &mut process);
             // rubash#2308: the Text half of the ambient delivery
             // (heredoc bodies have no handle to pin); the parent-side
             // dups live until this stage's spawn resolves.
             parent_side_dups
-                .extend(self.attach_ambient_text_delivery(&commands[index], &mut process));
+                .extend(self.attach_ambient_text_delivery(commands[index], &mut process));
             self.stamp_spawn_cwd(&mut process);
             suppress_orphan_console(&mut process);
             // rubash#3456: a fatal arithmetic error in this member's
@@ -7537,14 +7536,12 @@ impl Executor {
             metadata.push(entry);
         }
         rebuilt.word_metadata = metadata;
-        rebuilt.word_kinds = std::iter::repeat(crate::lexer::TokenKind::Word)
-            .take(fields.len())
+        rebuilt.word_kinds = std::iter::repeat_n(crate::lexer::TokenKind::Word, fields.len())
             .chain(command.word_kinds.iter().skip(lead_idx + 1).cloned())
             .collect();
         if command.word_start_lines.len() == command.words.len() {
             let head_line = command.word_start_lines[lead_idx];
-            rebuilt.word_start_lines = std::iter::repeat(head_line)
-                .take(fields.len())
+            rebuilt.word_start_lines = std::iter::repeat_n(head_line, fields.len())
                 .chain(command.word_start_lines[lead_idx + 1..].iter().copied())
                 .collect();
         }
@@ -10878,16 +10875,14 @@ pub(in crate::executor) fn parse_head_line_count(args: &[String]) -> Option<Head
             value
         } else if let Some(value) = arg.strip_prefix("-n") {
             value
-        } else if let Some(value) = arg.strip_prefix('-') {
+        } else {
+            let value = arg.strip_prefix('-')?;
             if value.is_empty() || !value.chars().all(|ch| ch.is_ascii_digit()) {
                 return None;
             }
             count = Some(HeadLineCount::First(value.parse::<usize>().ok()?));
             index += 1;
             continue;
-        } else {
-            // A bare operand (file or `-`) is not representable inline.
-            return None;
         };
         count = Some(parse_head_count_operand(value)?);
         index += 1;
@@ -11452,7 +11447,7 @@ fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
     {
         return command;
     }
-    let group_stderr: Vec<_> = command.redirects.iter().cloned().collect();
+    let group_stderr: Vec<_> = command.redirects.to_vec();
     if group_stderr.is_empty() {
         return command;
     }

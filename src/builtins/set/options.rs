@@ -199,7 +199,7 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
             buf[end] = if byte == b'-' { b'_' } else { byte };
             end += 1;
         }
-        if let Some(key) = std::str::from_utf8(&buf[..end]).ok() {
+        if let Ok(key) = std::str::from_utf8(&buf[..end]) {
             return match env_vars.get(key) {
                 Some(value) => value == "1",
                 None => shell_option_default(name),

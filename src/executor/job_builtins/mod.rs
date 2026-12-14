@@ -3527,15 +3527,11 @@ impl Executor {
                     },
                 });
             // Apply state-based filters
-            if options.running_only {
-                if !state_text_opt.as_ref().map_or(false, |s| s == "Running") {
-                    continue;
-                }
+            if options.running_only && !state_text_opt.as_ref().is_some_and(|s| s == "Running") {
+                continue;
             }
-            if options.stopped_only {
-                if !state_text_opt.as_ref().map_or(false, |s| s == "Stopped") {
-                    continue;
-                }
+            if options.stopped_only && !state_text_opt.as_ref().is_some_and(|s| s == "Stopped") {
+                continue;
             }
             let job_id = self.shell_state.job_table.pid_to_job.get(&pid).copied();
             // GNU jobs.c J_NOTIFIED is a per-job flag, not a positional

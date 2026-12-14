@@ -283,7 +283,7 @@ pub(crate) fn parent_process_id() -> Option<u32> {
             }
             CloseHandle(snapshot);
         }
-        return result;
+        result
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -459,7 +459,7 @@ fn stamped_spawner_gone(pid: u32, stamp_start: Option<u64>) -> bool {
         // STILL_ACTIVE: the spawner has not exited yet.
         let live = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0 && exit_code == 259;
         unsafe { CloseHandle(handle) };
-        return !live;
+        !live
     }
     #[cfg(not(any(unix, windows)))]
     {

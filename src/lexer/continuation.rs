@@ -981,13 +981,8 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                 }
                 continue;
             }
-            if ch.is_whitespace()
-                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>')
-            {
-                comment_start = true;
-            } else {
-                comment_start = false;
-            }
+            comment_start = ch.is_whitespace()
+                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>');
             match ch {
                 // `(` is excluded: the push arm below gates on the state
                 // BEFORE it — a mid-command `(` must not mark itself as
@@ -2139,7 +2134,7 @@ pub(crate) fn quotes_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(QuotesResidualPark {
                         pos: index,
@@ -3566,7 +3561,7 @@ pub(crate) fn comsub_residuals_advance(
             continue;
         }
         if state.depth > 0 && ch == '`' && !state.single {
-            index = skip_backtick_substitution(&chars, index);
+            index = skip_backtick_substitution(chars, index);
             state.comment_start = false;
             continue;
         }
@@ -3705,7 +3700,7 @@ pub(crate) fn comsub_residuals_advance(
             && chars.get(index + 1) == Some(&'(')
             && !state.parameter_single
         {
-            if let Some((end, unit_decided)) = skip_parenthesized_unit_ex(&chars, index + 1) {
+            if let Some((end, unit_decided)) = skip_parenthesized_unit_ex(chars, index + 1) {
                 // rubash#292: the unit closed, but through an `esac)`
                 // lookahead that ran off the end of the buffer undecided —
                 // future text can move the closure point, so park at this
@@ -3731,7 +3726,7 @@ pub(crate) fn comsub_residuals_advance(
                 });
             }
             if chars.get(index + 2) == Some(&'(') {
-                if let Some(end) = skip_arithmetic_substitution(&chars, index + 3) {
+                if let Some(end) = skip_arithmetic_substitution(chars, index + 3) {
                     index = end;
                     state.comment_start = false;
                     continue;
@@ -3784,7 +3779,7 @@ pub(crate) fn comsub_residuals_advance(
             // a parked `$(` fallback below it), so its undecided status is
             // deliberately ignored here.
             update_command_substitution_case_depth(
-                &chars,
+                chars,
                 index,
                 ch,
                 &mut state.word,
@@ -3803,7 +3798,7 @@ pub(crate) fn comsub_residuals_advance(
             continue;
         }
         if state.depth > 0 && ch == '<' && chars.get(index + 1) == Some(&'<') {
-            let (next, closes) = skip_heredoc_in_chars_with_closure(&chars, index);
+            let (next, closes) = skip_heredoc_in_chars_with_closure(chars, index);
             if closes.is_some() {
                 state.depth = state.depth.saturating_sub(1);
                 if state.depth == 0 {
@@ -3830,7 +3825,7 @@ pub(crate) fn comsub_residuals_advance(
             // closing quote and backquote as delimiter/body text. (The
             // single-quoted span needs no gate here: the `state.single`
             // inert arm above consumes its chars before this arm.)
-            let (next, _closes, terminator_found) = skip_heredoc_in_chars_decided(&chars, index);
+            let (next, _closes, terminator_found) = skip_heredoc_in_chars_decided(chars, index);
             // rubash#292 + perf17: park ONLY while the terminator line has
             // not arrived. Once it has, the heredoc's resume index is
             // prefix-stable — the terminator search compares whole lines
@@ -3887,7 +3882,7 @@ pub(crate) fn comsub_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(ComsubResidualPark {
                         pos: index,
@@ -4847,7 +4842,7 @@ pub(crate) fn balanced_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(BalancedResidualPark {
                         pos: index,
@@ -5046,7 +5041,7 @@ pub(crate) fn subscript_residuals_advance(
         // the terminator has not arrived (perf17 prefix-stable rule);
         // empty delimiter keeps the fall-through.
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(SubscriptResidualPark {
                         pos: index,
@@ -5291,7 +5286,7 @@ pub(crate) fn subscript_residuals_advance(
                     // generic close-char path names it); only a balanced
                     // unit is skipped atomically.
                     '$' if chars.get(scan + 1) == Some(&'(') => {
-                        match super::skip::skip_parenthesized_unit_corrected(&chars, scan + 1) {
+                        match super::skip::skip_parenthesized_unit_corrected(chars, scan + 1) {
                             Some(end) => {
                                 scan = end;
                                 continue;
@@ -5306,7 +5301,7 @@ pub(crate) fn subscript_residuals_advance(
                     }
                     '$' if chars.get(scan + 1) == Some(&'{') => {
                         let (end, _nl, closed) =
-                            super::skip::skip_braced_unit_scan(&chars, scan + 1);
+                            super::skip::skip_braced_unit_scan(chars, scan + 1);
                         if closed {
                             scan = end;
                             continue;
@@ -5316,7 +5311,7 @@ pub(crate) fn subscript_residuals_advance(
                             snapshot,
                         }));
                     }
-                    '`' => match super::skip::skip_backtick_corrected(&chars, scan) {
+                    '`' => match super::skip::skip_backtick_corrected(chars, scan) {
                         Some(end) => {
                             scan = end;
                             continue;
@@ -5784,7 +5779,7 @@ pub(crate) fn close_char_residuals_advance(
             && !(top.is_some_and(|d| d.close == '`')
                 && (state.backquote_single || state.backquote_double))
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, i) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, i) {
                 if !terminator_found && park.is_none() {
                     park = Some(CloseCharResidualPark {
                         pos: i,
@@ -6059,13 +6054,8 @@ pub(crate) fn close_char_residuals_advance(
                 }
                 continue;
             }
-            if ch.is_whitespace()
-                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>')
-            {
-                state.comment_start = true;
-            } else {
-                state.comment_start = false;
-            }
+            state.comment_start = ch.is_whitespace()
+                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>');
             match ch {
                 // `(` is excluded: the push arm below gates on the state
                 // BEFORE it — a mid-command `(` must not mark itself as
@@ -6471,7 +6461,7 @@ pub(crate) fn close_char_residuals_advance(
                 // it is word text, unclosed it is a pending `)` whose
                 // opener line the driver suppresses whole
                 // (parse.y:3901-3912).
-                match super::skip::skip_extglob_group_chars(&chars, i) {
+                match super::skip::skip_extglob_group_chars(chars, i) {
                     Some(end) => {
                         state.line += chars[i..end].iter().filter(|c| **c == '\n').count();
                         i = end - 1;
@@ -6562,7 +6552,7 @@ pub(crate) fn close_char_residuals_advance(
                     && !procsub
                     && !top.is_some_and(|d| d.array_list)
                     && !(state.case_depth > 0 && state.case_pattern_region)
-                    && nested_compassign_opener(&chars, i);
+                    && nested_compassign_opener(chars, i);
                 state.stack.push(UnclosedDelim {
                     close: ')',
                     open_line: if arith_group {

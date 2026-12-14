@@ -689,7 +689,7 @@ impl Executor {
                     let was_recorded = if edited.is_empty() {
                         false
                     } else {
-                        shell.record(&edited, &control, &ignore, histsize, comment_char_armed)
+                        shell.record(&edited, control, ignore, histsize, comment_char_armed)
                     };
                     shell.last_line_added = was_recorded;
                 }
@@ -762,7 +762,7 @@ impl Executor {
                             shell.entries.pop();
                             shell.timestamps.pop();
                         }
-                        shell.record(&command, &control, &ignore, histsize, comment_char_armed)
+                        shell.record(&command, control, ignore, histsize, comment_char_armed)
                     };
                     shell.last_line_added = was_recorded;
                 }

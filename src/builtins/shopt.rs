@@ -742,7 +742,7 @@ fn apply_shopt_compat_change(
     let new_level = if enabled {
         level_for_flag(name).unwrap_or(DEFAULT_COMPAT_LEVEL)
     } else {
-        first_set_compat_level(env_vars).unwrap_or_else(|| {
+        first_set_compat_level(env_vars).unwrap_or({
             if old_level > 44 && old_level < DEFAULT_COMPAT_LEVEL {
                 old_level
             } else {

@@ -168,7 +168,7 @@ impl Executor {
         if !variable_only {
             for (_, name) in &names {
                 let variable_exists = self.shell_state.env_vars.contains_key(*name)
-                    || self.shell_state.variables.get(*name).is_some();
+                    || self.shell_state.variables.get(name).is_some();
                 if !function_only && variable_exists {
                     continue;
                 }
@@ -180,9 +180,9 @@ impl Executor {
                     function_status = 1;
                     continue;
                 }
-                self.shell_state.functions.remove(*name);
-                self.shell_state.function_definition_redirects.remove(*name);
-                self.shell_state.function_def_infos.remove(*name);
+                self.shell_state.functions.remove(name);
+                self.shell_state.function_definition_redirects.remove(name);
+                self.shell_state.function_def_infos.remove(name);
                 unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_FUNCTIONS, name);
                 unmark_env_name(
                     &mut self.shell_state.env_vars,
@@ -216,7 +216,7 @@ impl Executor {
             // itself a nameref, so scalars and `a[sub]` names are a silent
             // no-op. Element/nameref-target unbinding must not run here.
             if nameref_only {
-                if let Some(checked) = self.last_nameref_for_unset(&name) {
+                if let Some(checked) = self.last_nameref_for_unset(name) {
                     if matches!(checked.as_str(), "BASH_LINENO" | "BASH_SOURCE")
                         && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, &checked)
                     {
@@ -230,12 +230,12 @@ impl Executor {
                         continue;
                     }
                 }
-                if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, &name)
-                    && !self.unset_outer_local_variable(&name)
+                if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
+                    && !self.unset_outer_local_variable(name)
                 {
-                    self.shell_state.env_vars.remove(&name);
-                    crate::executor::local_helpers::remove_session_env(&name);
-                    self.shell_state.variables.remove(&name);
+                    self.shell_state.env_vars.remove(name);
+                    crate::executor::local_helpers::remove_session_env(name);
+                    self.shell_state.variables.remove(name);
                     for key in [
                         EXPORTED_VARS,
                         READONLY_VARS,
@@ -248,7 +248,7 @@ impl Executor {
                         NAMEREF_VARS,
                         DECLARED_UNSET_VARS,
                     ] {
-                        unmark_env_name(&mut self.shell_state.env_vars, key, &name);
+                        unmark_env_name(&mut self.shell_state.env_vars, key, name);
                     }
                 }
                 continue;
@@ -274,11 +274,11 @@ impl Executor {
                     // VA_ONEWORD|VA_NOEXPAND vflags reach the resolved
                     // element unbind, so quote/backslash/backtick keys
                     // split verbatim through the nameref too.
-                    if let Some(status) = self.unset_through_nameref(&name, true, &mut diag) {
+                    if let Some(status) = self.unset_through_nameref(name, true, &mut diag) {
                         element_status = element_status.max(i32::from(status));
                         continue;
                     }
-                    if let Some(status) = self.unset_array_element(&name, true, true, &mut diag) {
+                    if let Some(status) = self.unset_array_element(name, true, true, &mut diag) {
                         element_status = element_status.max(i32::from(status));
                         continue;
                     }
@@ -309,7 +309,7 @@ impl Executor {
                 let gnu_flag0_scan =
                     !(noexpand && is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base));
                 if !crate::executor::subscript_expansion::valid_array_reference_env(
-                    &name,
+                    name,
                     noexpand,
                     false,
                     &self.shell_state.env_vars,
@@ -329,7 +329,7 @@ impl Executor {
             // array's element (unset n[0] with n->v removes v[0]); a plain
             // nameref whose cell is an array reference unbinds that element
             // while keeping the nameref itself.
-            if let Some(status) = self.unset_through_nameref(&name, false, &mut diag) {
+            if let Some(status) = self.unset_through_nameref(name, false, &mut diag) {
                 element_status = element_status.max(i32::from(status));
                 continue;
             }
@@ -341,11 +341,11 @@ impl Executor {
                 &self.shell_state.env_vars,
                 "array_expand_once",
             );
-            if let Some(status) = self.unset_array_element(&name, verbatim, false, &mut diag) {
+            if let Some(status) = self.unset_array_element(name, verbatim, false, &mut diag) {
                 element_status = element_status.max(i32::from(status));
                 continue;
             }
-            if self.unset_outer_local_variable(&name) {
+            if self.unset_outer_local_variable(name) {
                 continue;
             }
             // GNU builtins/set.def:928 + variables.h:161 non_unsettable_p:
@@ -364,14 +364,14 @@ impl Executor {
             if matches!(
                 name,
                 "BASH_SOURCE" | "BASH_LINENO" | "BASH_ARGC" | "BASH_ARGV"
-            ) && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, &name)
+            ) && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name)
             {
                 diag.free(format_args!("{name}: cannot unset"));
                 element_status = element_status.max(1);
                 continue;
             }
-            if !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, &name)
-                && (self.dynamic_parameter_is_set(&name)
+            if !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name)
+                && (self.dynamic_parameter_is_set(name)
                     // DIRSTACK's dynamic value is not served by
                     // dynamic_parameter_is_set (its faces are the
                     // carrier-derived array views), but its unbind is
@@ -390,7 +390,7 @@ impl Executor {
                     // serving the owner view for a plain post-unset bind.
                     || matches!(name, "BASH_ALIASES" | "BASH_CMDS"))
             {
-                mark_env_name(&mut self.shell_state.env_vars, UNSET_DYNAMIC_VARS, &name);
+                mark_env_name(&mut self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name);
                 // unbind_variable destroys the BASH_ARGV0 cell itself
                 // (variables.c:3839): the value a read stored into it is
                 // gone with the cell, and a later `BASH_ARGV0=` bind
@@ -403,7 +403,7 @@ impl Executor {
                         .borrow_mut()
                         .values
                         .remove("BASH_ARGV0");
-                    unmark_env_name(&mut self.shell_state.env_vars, INVISIBLE_VARS, &name);
+                    unmark_env_name(&mut self.shell_state.env_vars, INVISIBLE_VARS, name);
                 }
             }
             pushed[arg_index] = Some(name);
@@ -863,7 +863,7 @@ impl Executor {
         // no VA_ONEWORD) call: only W_ARRAYREF gets the last-`]` close.
         let Some((array_name, subscript)) = (if oneword {
             split_oneword_array_subscript(name)
-                .filter(|(base, _)| is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, *base))
+                .filter(|(base, _)| is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base))
                 .or_else(|| parse_array_subscript(name))
         } else {
             parse_array_subscript(name)
@@ -940,11 +940,11 @@ impl Executor {
             // the key `$x\ty` and the `$'...'`-written cell SURVIVES
             // (rubash#847; the divergence #839 pinned as CR Nit 2).
             let deferred =
-                crate::executor::subscript_expansion::quote_remove_ansi_c_spans(&subscript);
+                crate::executor::subscript_expansion::quote_remove_ansi_c_spans(subscript);
             let source = if arrayref {
                 // VA_NOEXPAND: akey = sub verbatim (arrayfunc.c:1166) — the
                 // `'`/`"` inside `dict["$k"]` already dequoted to data.
-                SubscriptSource::Protected(&subscript)
+                SubscriptSource::Protected(subscript)
             } else {
                 SubscriptSource::ExpandedOnce(&deferred)
             };
@@ -1013,9 +1013,9 @@ impl Executor {
                 return Some(0);
             }
             let index = match self.eval_indexed_subscript(if arrayref {
-                SubscriptSource::Protected(&subscript)
+                SubscriptSource::Protected(subscript)
             } else {
-                SubscriptSource::ExpandedOnce(&subscript)
+                SubscriptSource::ExpandedOnce(subscript)
             }) {
                 IndexedSubscript::Index(index) => index,
                 // GNU: a literally empty `unset 'a[]'` is a silent
@@ -1081,9 +1081,9 @@ impl Executor {
             return None;
         }
         match self.eval_indexed_subscript(if arrayref {
-            SubscriptSource::Protected(&subscript)
+            SubscriptSource::Protected(subscript)
         } else {
-            SubscriptSource::ExpandedOnce(&subscript)
+            SubscriptSource::ExpandedOnce(subscript)
         }) {
             IndexedSubscript::Index(0) => {}
             IndexedSubscript::Index(_) => return None,

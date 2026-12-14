@@ -152,9 +152,9 @@ fn registry_zone_pua_user_data_roundtrips_declare_p() {
         "x=$'\\uE301Y'; declare -p x\nx=$'\\uE30AY'; declare -p x\nx=$'\\uE401W'; declare -p x\n";
     let run = run(script);
     assert_clean(&run, "PUA declare -p");
-    let expected = format!(
+    let expected =
         "declare -- x=\"\u{E301}Y\"\ndeclare -- x=\"\u{E30A}Y\"\ndeclare -- x=\"\u{E401}W\"\n"
-    );
+            .to_string();
     assert_eq!(run.stdout, expected.as_bytes().to_vec(), "GNU oracle bytes");
 }
 

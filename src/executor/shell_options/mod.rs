@@ -67,7 +67,7 @@ pub(in crate::executor) fn enxio_error() -> io::Error {
     }
     #[cfg(not(unix))]
     {
-        io::Error::new(io::ErrorKind::Other, "No such device or address")
+        io::Error::other("No such device or address")
     }
 }
 
@@ -283,7 +283,7 @@ impl Executor {
             // and discards writes; <> on /dev/full reads zeros (the
             // probe's File is dropped by every caller).
             SpecialPathClass::ZeroDevice => {
-                return Self::zero_device_file(&target).map(crate::fd::RedirectFile::from);
+                return Self::zero_device_file(target).map(crate::fd::RedirectFile::from);
             }
             // rubash#3985: the probe open is the device itself
             // (O_RDWR, r_input_output) where the platform has it.
@@ -294,7 +294,7 @@ impl Executor {
             // stream and discards writes (the probe's File is dropped
             // by every caller, exactly like the zero arm above).
             SpecialPathClass::RandomDevice => {
-                return Self::random_device_file(&target).map(crate::fd::RedirectFile::from);
+                return Self::random_device_file(target).map(crate::fd::RedirectFile::from);
             }
             SpecialPathClass::FdAlias(fd) => {
                 if super::redirection::dup_source_fd_open(
@@ -328,14 +328,15 @@ impl Executor {
                 }
             }
             SpecialPathClass::SyntheticLink => {
-                match {
+                let res = {
                     let (cwd_forms, root_forms) = self.proc_link_forms();
                     crate::special_paths::synthetic_link_target(
                         target,
                         Some(&cwd_forms),
                         Some(&root_forms),
                     )
-                } {
+                };
+                match res {
                     Some(link) => {
                         return OpenOptions::new()
                             .read(true)
@@ -597,7 +598,7 @@ impl Executor {
             // address in order, like _netopen6's res loop) so the
             // connect below can only fail at connect time, never at
             // resolution time.
-            let stream = std::net::TcpStream::connect(addrs.as_slice()).map_err(|error| {
+            let stream = std::net::TcpStream::connect(addrs.as_slice()).inspect_err(|error| {
                 // GNU netopen reports a refused connect through sys_error
                 // with the script name only (no line segment) BEFORE the
                 // redirection_error line the caller adds:
@@ -605,7 +606,6 @@ impl Executor {
                 if error.kind() == io::ErrorKind::ConnectionRefused {
                     eprintln!("{}connect: Connection refused", self.script_name_prefix());
                 }
-                error
             })?;
             Ok(NetStream::Tcp(stream))
         }
@@ -646,14 +646,14 @@ impl Executor {
         if crate::special_paths::is_zero_device(target)
             || crate::special_paths::is_full_device(target)
         {
-            return Some(Self::zero_device_file(&target).map(crate::fd::RedirectFile::from));
+            return Some(Self::zero_device_file(target).map(crate::fd::RedirectFile::from));
         }
         // niubash#758: the entropy devices read as an unbounded
         // CSPRNG stream — the pump-fed random source (a real handle,
         // like the zero source). On Unix the construction is
         // equivalent to opening the real device.
         if crate::special_paths::is_random_device(target) {
-            return Some(Self::random_device_file(&target).map(crate::fd::RedirectFile::from));
+            return Some(Self::random_device_file(target).map(crate::fd::RedirectFile::from));
         }
         // rubash#4470: `< /dev/tty` with no controlling terminal fails
         // ENXIO — GNU's open("/dev/tty") resolves the process's
@@ -946,9 +946,7 @@ impl Executor {
             if let Some(bytes) = self.procsub_stream_take(&win_path) {
                 let path = self
                     .write_process_substitution_temp_bytes(&bytes)
-                    .map_err(|_| {
-                        io::Error::new(io::ErrorKind::Other, "failed to materialize input")
-                    })?;
+                    .map_err(|_| io::Error::other("failed to materialize input"))?;
                 // rubash#1691: this fresh carrier backs the returned
                 // File only — park the path so the per-command procsub
                 // finish removes it once the consumer is done.
@@ -1094,17 +1092,16 @@ impl Executor {
             // fails below, so the complementary-end shapes keep the
             // dup serve (the engine's remaining model gap — the
             // pipe's other end exists only in the kernel).
-            let path =
-                crate::fd::disk_file_path(crate::fd::process_std_handle(0)).or_else(|| {
-                    #[cfg(unix)]
-                    {
-                        std::fs::read_link("/proc/self/fd/0").ok()
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        None
-                    }
-                })?;
+            let path = crate::fd::disk_file_path(crate::fd::process_std_handle(0)).or({
+                #[cfg(unix)]
+                {
+                    std::fs::read_link("/proc/self/fd/0").ok()
+                }
+                #[cfg(not(unix))]
+                {
+                    None
+                }
+            })?;
             let stdin_reopens = std::fs::metadata(&path).is_ok_and(|meta| {
                 if meta.is_file() {
                     return true;
@@ -1116,7 +1113,7 @@ impl Executor {
                 }
                 #[cfg(not(unix))]
                 {
-                    return false;
+                    false
                 }
             });
             if stdin_reopens {
@@ -1401,9 +1398,7 @@ impl Executor {
                 self.fd_table.drain_input_to_eof(fd);
                 let path = self
                     .write_process_substitution_temp_bytes(&bytes)
-                    .map_err(|_| {
-                        io::Error::new(io::ErrorKind::Other, "failed to materialize fd input")
-                    })?;
+                    .map_err(|_| io::Error::other("failed to materialize fd input"))?;
                 // rubash#1691: same ad-hoc carrier bookkeeping as
                 // open_input_redirect's consume branch.
                 self.shell_state
@@ -1479,10 +1474,7 @@ impl Executor {
         use std::io::Read as _;
         let mut buf = Vec::new();
         if file.read_to_end(&mut buf).is_err() && buf.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "failed to read fd endpoint",
-            ));
+            return Err(io::Error::other("failed to read fd endpoint"));
         }
         Ok(buf)
     }
@@ -1801,7 +1793,7 @@ impl Executor {
             let mut class = 'f';
             let mut can_r = false;
             let mut can_w = false;
-            let can_x;
+
             let mut target: Option<String> = None;
             // A DOS device binding (NUL for /dev/null, CONIN$ for a
             // console stdin) has no stat-able path — the bind may store
@@ -2082,7 +2074,7 @@ impl Executor {
                     .insert(format!("{FD_TARGET_PREFIX}{fd}"), target);
                 continue;
             }
-            can_x = class == 'd';
+            let can_x = class == 'd';
             let mut value = String::new();
             value.push(class);
             if can_r {
@@ -3083,7 +3075,7 @@ impl Executor {
             &self.redirect_output_path_target(target),
             &self.shell_state.env_vars,
         ));
-        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path.into());
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path);
         let position = self.redirect_list_position(cmd, redirect);
         self.store_pending_preopened(position, target, file_fd);
     }
@@ -3220,7 +3212,6 @@ impl Executor {
         };
         if is_null_device(&path.to_string_lossy()) {
             return OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
@@ -3274,7 +3265,6 @@ impl Executor {
         match crate::special_paths::classify_special_path(target) {
             SpecialPathClass::NetRedirect => self.open_net_redirect_raw(target),
             SpecialPathClass::NullDevice => OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
@@ -3287,7 +3277,6 @@ impl Executor {
             // succeeds, GNU fails only the write; the direct
             // builtin faces own that shape via OutputTarget).
             SpecialPathClass::ZeroDevice => OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
@@ -3297,7 +3286,6 @@ impl Executor {
             // niubash#758: entropy-device appends discard like the
             // null device — the write side of every random face.
             SpecialPathClass::RandomDevice => OpenOptions::new()
-                .write(true)
                 .append(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
@@ -3350,14 +3338,15 @@ impl Executor {
                 }
             }
             SpecialPathClass::SyntheticLink => {
-                match {
+                let res = {
                     let (cwd_forms, root_forms) = self.proc_link_forms();
                     crate::special_paths::synthetic_link_target(
                         target,
                         Some(&cwd_forms),
                         Some(&root_forms),
                     )
-                } {
+                };
+                match res {
                     Some(link) => crate::executor::execution_misc::open_redirect_append(
                         &std::path::PathBuf::from(&link.native),
                     )
@@ -3481,13 +3470,13 @@ impl Executor {
                 // fails ENOSPC; the payload carries the strerror so
                 // the sh_chkwrite rendering is exact on every
                 // platform (Windows' error table has no ENOSPC).
-                return Err(io::Error::new(io::ErrorKind::Other, "No space left on device").into());
+                return Err(io::Error::other("No space left on device").into());
             }
             FdWriteEndpoint::ProcContentWrite => {
                 // rubash#2042: every write to a 0644-class synthetic
                 // /proc binding fails EINVAL (procfs content without
                 // a write handler), same payload contract.
-                return Err(io::Error::new(io::ErrorKind::Other, "Invalid argument").into());
+                return Err(io::Error::other("Invalid argument").into());
             }
             FdWriteEndpoint::ProcessSubstitution { path, .. } => {
                 let mut file = OpenOptions::new().create(true).append(true).open(path)?;
@@ -3498,7 +3487,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn output_fd_redirects_to_stdout(&self, target: &str) -> bool {
-        if redirect_target_fd(target).map_or(false, |fd| {
+        if redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table.output_endpoint(fd),
                 Some(FdWriteEndpoint::Stdout)
@@ -3698,7 +3687,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn output_fd_redirects_to_stderr(&self, target: &str) -> bool {
-        if redirect_target_fd(target).map_or(false, |fd| {
+        if redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table.output_endpoint(fd),
                 Some(FdWriteEndpoint::Stderr)
@@ -3710,7 +3699,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn input_fd_redirects_to_process_stdin(&self, target: &str) -> bool {
-        if redirect_target_fd(target).map_or(false, |fd| {
+        if redirect_target_fd(target).is_some_and(|fd| {
             matches!(
                 self.fd_table
                     .entries
@@ -3948,13 +3937,13 @@ impl Executor {
                 // fails ENOSPC; the payload carries the strerror so
                 // the sh_chkwrite rendering is exact on every
                 // platform (Windows' error table has no ENOSPC).
-                return Err(io::Error::new(io::ErrorKind::Other, "No space left on device").into());
+                return Err(io::Error::other("No space left on device").into());
             }
             FdWriteEndpoint::ProcContentWrite => {
                 // rubash#2042: every write to a 0644-class synthetic
                 // /proc binding fails EINVAL (procfs content without
                 // a write handler), same payload contract.
-                return Err(io::Error::new(io::ErrorKind::Other, "Invalid argument").into());
+                return Err(io::Error::other("Invalid argument").into());
             }
             FdWriteEndpoint::ProcessSubstitution { path, .. } => {
                 let mut file = OpenOptions::new().create(true).append(true).open(path)?;
@@ -4540,19 +4529,19 @@ impl Executor {
                 }
                 // Unnumbered `<<<` keeps its word in cmd.here_string; it is
                 // handled at the bottom of this function.
-                return cmd.here_string.as_ref().and_then(|word| {
+                return cmd.here_string.as_ref().map(|word| {
                     if let Some(carrier) = &cmd.here_string_carrier {
                         if let crate::parser::StdinBody::Preexpanded(text) = carrier {
                             let mut input = text.clone();
                             input.push('\n');
-                            return Some(input);
+                            return input;
                         }
                     }
                     // rubash#4655: a here-string word undergoes quote removal
                     // (GNU redir.c:373 heredoc_expand), matching expand_here_string_mut.
                     let mut input = self.expand_here_string(word);
                     input.push('\n');
-                    Some(input)
+                    input
                 });
             }
             // A later `< file` / `<&N` / `<>` outranks stdin bodies.

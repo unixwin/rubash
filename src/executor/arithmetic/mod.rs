@@ -5014,10 +5014,7 @@ fn logical_rhs_assignment_token(expression: &str) -> Option<String> {
         let mut from = 0;
         while let Some(at) = expression[from..].find(op) {
             let rest = expression[from + at + op.len()..].trim_start();
-            let first = match rest.chars().next() {
-                Some(ch) => ch,
-                None => return None,
-            };
+            let first = rest.chars().next()?;
             if !(first.is_ascii_alphabetic() || first == '_') {
                 from += at + op.len();
                 continue;
@@ -5501,11 +5498,7 @@ fn fast_arith_ticket_shape(expression: &str) -> Option<ArithTicketShape> {
                 index += 1;
             }
             let name = &expression[start..index];
-            if name.starts_with("__RUBASH_")
-                || ARITH_DYNAMIC_CONTEXT_NAMES
-                    .iter()
-                    .any(|dynamic| *dynamic == name)
-            {
+            if name.starts_with("__RUBASH_") || ARITH_DYNAMIC_CONTEXT_NAMES.contains(&name) {
                 return None;
             }
         } else {

@@ -230,7 +230,7 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
     } else {
         ' '
     };
-    let padding: String = std::iter::repeat(pad_char).take(pad).collect();
+    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
 
     if spec.left_adjust {
         format!("{value}{padding}")
@@ -322,7 +322,7 @@ fn apply_integer_precision(mut digits: String, is_zero: bool, precision: Option<
     }
     let len = digits.chars().count();
     if len < precision {
-        let padding: String = std::iter::repeat('0').take(precision - len).collect();
+        let padding: String = std::iter::repeat_n('0', precision - len).collect();
         digits = format!("{padding}{digits}");
     }
     digits
@@ -344,7 +344,7 @@ pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
     } else {
         ' '
     };
-    let padding: String = std::iter::repeat(pad_char).take(pad).collect();
+    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
 
     if spec.left_adjust {
         format!("{value}{padding}")

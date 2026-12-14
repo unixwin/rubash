@@ -1172,7 +1172,7 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
             // non-empty, even-length UTF-16 string of bounded size;
             // anything else means the offsets addressed the wrong
             // layout (cross-bitness) and the read is void.
-            if length == 0 || length % 2 != 0 || length > 32766 || buffer_addr == 0 {
+            if length == 0 || !length.is_multiple_of(2) || length > 32766 || buffer_addr == 0 {
                 return None;
             }
             let mut raw = vec![0u8; length];
@@ -1180,7 +1180,9 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
                 return None;
             }
             Some(
-                raw.chunks_exact(2)
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
                     .collect(),
             )
@@ -1206,7 +1208,9 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
                     }
                     units.extend(
                         chunk
-                            .chunks_exact(2)
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
                             .map(|pair| u16::from_ne_bytes([pair[0], pair[1]])),
                     );
                     if let Some(end) = units.windows(2).position(|pair| pair == [0, 0]) {
@@ -1524,7 +1528,7 @@ fn pid_stat(pid: u32, image: &str, ppid: u32, threads: u32, facts: &ProcessFacts
         .take(15)
         .collect();
     if comm.is_empty() {
-        comm.push_str("?");
+        comm.push('?');
     }
     const PAGE: u64 = 4096;
     let mut fields: Vec<String> = vec![
@@ -2041,6 +2045,37 @@ fn cpuid_identity() -> (&'static str, u32, u32, u32, String, u64) {
     )
 }
 
+/// Pids to list for `/proc` enumeration (ToolHelp snapshot), ascending.
+/// Empty on non-Windows (the real procfs lists itself there).
+#[cfg(windows)]
+pub fn list_pids() -> Vec<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        Process32FirstW, Process32NextW, PROCESSENTRY32W,
+    };
+    let Some(snapshot) = open_process_snapshot() else {
+        return Vec::new();
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    let mut pids = Vec::new();
+    unsafe {
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                pids.push(entry.th32ProcessID);
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    pids.sort_unstable();
+    pids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2198,7 +2233,7 @@ mod tests {
             }
             assert!(root.iter().any(|e| e == "self"));
             let own = std::process::id().to_string();
-            assert!(root.iter().any(|e| *e == own), "root missing own pid");
+            assert!(root.contains(&own), "root missing own pid");
             // 4294967294 cannot be a live pid (outside the pid space the
             // allocator hands out), so its directory must not enumerate,
             // its files must not generate, and its links must not classify.
@@ -2514,37 +2549,6 @@ mod tests {
             assert!(entries.iter().any(|e| e == "root"), "{entries:?}");
         }
     }
-}
-
-/// Pids to list for `/proc` enumeration (ToolHelp snapshot), ascending.
-/// Empty on non-Windows (the real procfs lists itself there).
-#[cfg(windows)]
-pub fn list_pids() -> Vec<u32> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    };
-    let Some(snapshot) = open_process_snapshot() else {
-        return Vec::new();
-    };
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..unsafe { std::mem::zeroed() }
-    };
-    let mut pids = Vec::new();
-    unsafe {
-        if Process32FirstW(snapshot, &mut entry) != 0 {
-            loop {
-                pids.push(entry.th32ProcessID);
-                if Process32NextW(snapshot, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snapshot);
-    }
-    pids.sort_unstable();
-    pids
 }
 
 #[cfg(not(windows))]

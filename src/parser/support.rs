@@ -276,7 +276,7 @@ pub(super) fn push_command_word(cmd: &mut CommandNode, token: &Token) {
     if cmd.words.is_empty() && token.value == "time" && token.kind == TokenKind::Word {
         cmd.time_head_plain_word = true;
     }
-    if token.value == "time" {}
+
     cmd.words.push(token.value.clone());
     // rubash#4190: stamp the word's physical start line beside the word
     // (Token::position, the start counterpart of the #3028 end-line

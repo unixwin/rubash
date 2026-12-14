@@ -824,11 +824,11 @@ impl<W: Write + 'static> Server<W> {
         }
         input.push('\n');
 
-        let detached;
-        let status;
-        if self.no_debug {
-            status = crate::script_driver::run_source(&mut executor, &input, false);
-            detached = false;
+        let (status, detached) = if self.no_debug {
+            (
+                crate::script_driver::run_source(&mut executor, &input, false),
+                false,
+            )
         } else {
             let session = self.session.take().unwrap_or_default();
             let stop_loop = DapStopLoop::new(self.shared.clone());
@@ -841,9 +841,11 @@ impl<W: Write + 'static> Server<W> {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.async_stop_flag());
             let driver = SessionDriver::new(session, Box::new(stop_loop));
             executor.install_debug_session(driver);
-            status = crate::script_driver::run_source(&mut executor, &input, false);
-            detached = executor.debug_driver().is_none();
-        }
+            (
+                crate::script_driver::run_source(&mut executor, &input, false),
+                executor.debug_driver().is_none(),
+            )
+        };
         self.shared
             .borrow_mut()
             .bridge

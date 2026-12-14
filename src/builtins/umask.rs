@@ -434,7 +434,7 @@ mod tests {
         // GNU: flags must precede the mode operand (rubash#1381: trailing
         // flags after the mode are ignored, not parsed).
         let status = run_args(
-            &vec!["-S".to_string(), mode.to_string()],
+            &["-S".to_string(), mode.to_string()],
             &mut env,
             &mut stdout,
             &mut stderr,

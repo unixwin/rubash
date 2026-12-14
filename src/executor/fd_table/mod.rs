@@ -1588,8 +1588,8 @@ impl FdTable {
             // materializing the new one — dup2 onto fd closes whatever
             // descriptor held that number, and dropping the old FileFd
             // afterwards would close the new descriptor a second time.
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1633,8 +1633,8 @@ impl FdTable {
             let entry = self.entry_mut(fd, dynamic);
             // rubash#3213: drop the previous endpoints BEFORE
             // materializing the new one (see open_input).
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1688,8 +1688,8 @@ impl FdTable {
             let entry = self.entry_mut(fd, dynamic);
             // rubash#3213: drop the previous endpoints BEFORE
             // materializing the new ones (see open_input).
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1818,8 +1818,8 @@ impl FdTable {
             // target closes whatever descriptor held that number, and
             // dropping the old FileFd afterwards would close the new
             // descriptor a second time.
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             #[cfg(unix)]
             if dup_placed {
                 entry.read = read;
@@ -1912,7 +1912,7 @@ impl FdTable {
     pub(crate) fn close_coproc_endpoints_for_subshell(&mut self) {
         let fds: Vec<u32> = self.entries.keys().copied().collect();
         for fd in fds {
-            let has_coproc_arm = self.entries.get(&fd).map_or(false, |entry| {
+            let has_coproc_arm = self.entries.get(&fd).is_some_and(|entry| {
                 matches!(entry.read, Some(FdReadEndpoint::CoprocStdout { .. }))
                     || matches!(entry.write, Some(FdWriteEndpoint::CoprocStdin { .. }))
             });
@@ -1933,28 +1933,28 @@ impl FdTable {
     pub(crate) fn is_open_for_read(&self, fd: u32) -> bool {
         self.entries
             .get(&fd)
-            .map_or(false, |entry| !entry.closed && entry.read.is_some())
+            .is_some_and(|entry| !entry.closed && entry.read.is_some())
     }
 
     pub(crate) fn is_open_for_write(&self, fd: u32) -> bool {
         self.entries
             .get(&fd)
-            .map_or(false, |entry| !entry.closed && entry.write.is_some())
+            .is_some_and(|entry| !entry.closed && entry.write.is_some())
     }
 
     /// Open in either direction — POSIX descriptors are not directional.
     pub(crate) fn is_open(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| {
-            !entry.closed && (entry.read.is_some() || entry.write.is_some())
-        })
+        self.entries
+            .get(&fd)
+            .is_some_and(|entry| !entry.closed && (entry.read.is_some() || entry.write.is_some()))
     }
 
     pub(crate) fn is_closed(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| entry.closed)
+        self.entries.get(&fd).is_some_and(|entry| entry.closed)
     }
 
     pub(crate) fn is_dynamic(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| entry.dynamic)
+        self.entries.get(&fd).is_some_and(|entry| entry.dynamic)
     }
 
     pub(crate) fn has_entry(&self, fd: u32) -> bool {

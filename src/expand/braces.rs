@@ -783,9 +783,9 @@ pub(crate) fn unclosed_backquote_index(text: &str) -> Option<usize> {
             b'\'' => {
                 // Plain single quote: everything to the next `'` (or to
                 // the end of the word) is quoted data.
-                match bytes[i + 1..].iter().position(|&b| b == b'\'') {
-                    Some(offset) => i += offset + 2,
-                    None => return None,
+                {
+                    let offset = bytes[i + 1..].iter().position(|&b| b == b'\'')?;
+                    i += offset + 2
                 }
             }
             b'"' => match double_quoted_unclosed_backquote(bytes, i + 1) {
@@ -992,21 +992,12 @@ fn expand_range_tagged(s: &str) -> Option<Vec<BraceProduct>> {
         let abs_incr = step;
         let incr: i64 = if start <= end { abs_incr } else { -abs_incr };
         let prevn: i64 = if start < end {
-            match end.checked_sub(start) {
-                Some(v) => v,
-                None => return None,
-            }
+            end.checked_sub(start)?
         } else {
-            match start.checked_sub(end) {
-                Some(v) => v,
-                None => return None,
-            }
+            start.checked_sub(end)?
         };
         let count: usize = match usize::try_from(prevn / abs_incr) {
-            Ok(q) => match q.checked_add(1) {
-                Some(c) => c,
-                None => return None,
-            },
+            Ok(q) => q.checked_add(1)?,
             Err(_) => return None,
         };
         let mut result = Vec::with_capacity(count);
