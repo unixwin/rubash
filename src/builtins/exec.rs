@@ -1170,7 +1170,11 @@ fn external_exec_process(
     // the spawn on the dead spelling.
     match cwd_stamp {
         crate::executor::ChildCwdStamp::Path => {
-            process.current_dir(cwd);
+            // rubash#4471: the exec stamp crosses the same
+            // CreateProcessW lpCurrentDirectory boundary as the
+            // Command faces — a deep session cwd takes the shallow
+            // junction alias (a shallow cwd passes through unchanged).
+            process.current_dir(crate::executor::spawn_cwd_for_command(cwd));
         }
         crate::executor::ChildCwdStamp::AnchorFd(fd) => {
             #[cfg(unix)]
