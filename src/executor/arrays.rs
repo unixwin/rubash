@@ -1871,7 +1871,15 @@ pub(super) fn slice_array_values(
     length: Option<usize>,
 ) -> Vec<String> {
     let start = if offset < 0 {
-        values.len().saturating_sub(offset.unsigned_abs())
+        // GNU array slices: a negative offset counts back from the end and
+        // one reaching past the start selects NOTHING — an out-of-range
+        // negative offset is an empty slice, never a clamp to element 0
+        // (rubash#4447: `${!y: -9:-1}` on y="arr[@]" printed the whole
+        // array). Same rule as positional_parameter_substring's checked_sub.
+        values
+            .len()
+            .checked_sub(offset.unsigned_abs())
+            .unwrap_or(values.len())
     } else {
         offset as usize
     };

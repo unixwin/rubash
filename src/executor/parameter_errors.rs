@@ -2318,6 +2318,32 @@ impl Executor {
         &self,
         name: &str,
     ) -> Option<Option<String>> {
+        // A `!`-indirect operand resolves t = the parameter the source's
+        // value names (parameter_brace_expand_indir, subst.c:7883-7955)
+        // BEFORE any operator test or substring verdict runs on it — the
+        // same first step parameter_operator_value takes for the real
+        // expansion (rubash#4447: the raw `!src` spelling has no env cell,
+        // so the scan's null probe read every `!src` operand as unset and
+        // the substring parse short-circuited to the empty (0, Some(0))
+        // sentinel before the negative-length verdict ever saw the length).
+        // Set-ness goes through parameter_error_value, which natively
+        // answers the t kinds find_indir can land on: `@`/`*` positionals,
+        // digits, specials, `arr[@]` joins, plain scalars. The bare `!`
+        // parameter and the posix-mode `!?`/`!#` spellings
+        // (indirect_parameter_body declines them) keep the plain fetch.
+        if let Some(body) = self
+            .indirect_parameter_body(name)
+            .filter(|body| !body.is_empty())
+        {
+            return match self.indirect_holder_target_name(body) {
+                Some(target) if Self::is_valid_indirect_target(&target) => {
+                    Some(self.parameter_error_value(&target))
+                }
+                // An unresolvable or invalid target is no temp: the
+                // operator adjudicates an unset parameter.
+                _ => Some(None),
+            };
+        }
         if !name.contains('[') {
             return Some(self.parameter_error_value(name));
         }
@@ -2473,6 +2499,25 @@ impl Executor {
             ScanValue::Unset => Some(None),
             ScanValue::Set(value) => Some(Some(value)),
             ScanValue::SetUnknown | ScanValue::Undecidable => None,
+        }
+    }
+
+    /// The substring negative-length verdict's operand value, with GNU
+    /// find_variable's nameref resolution (rubash#4447): a nameref operand
+    /// reads its RESOLVED target's value — `declare -n r=x` must see x's
+    /// length, not the cell text "x" (the cell text made `${r:1:-1}`
+    /// false-error on any offset >= 1 and `${r:1:-6}` false-pass on a
+    /// 7-character target name). An unresolvable chain reads NULL
+    /// (parameter_brace_substring's early NULL return never reaches
+    /// verify_substring_values), and everything else defers to
+    /// [`Executor::scan_operator_value`] (simulation + #2527 pure probe).
+    fn scan_substring_operand_value(&self, name: &str) -> Option<Option<String>> {
+        match self.nameref_resolution(name) {
+            NamerefResolution::NotNameref => self.scan_operator_value(name),
+            NamerefResolution::Target(target) => self.scan_operator_value(&target),
+            NamerefResolution::Unresolved
+            | NamerefResolution::Circular
+            | NamerefResolution::MaxDepth => Some(None),
         }
     }
 
@@ -3716,74 +3761,142 @@ impl Executor {
             if let Some((name, offset, Some(length))) =
                 self.parse_parameter_substring_for_scan(inner)
             {
-                if length < 0 {
-                    // GNU subst.c:8395 verify_substring_values, reached from
-                    // parameter_brace_substring (subst.c:9050) only when the
-                    // parameter's value is non-NULL: a negative length is an
-                    // unconditional error for VT_POSPARMS (@/*) and for
-                    // VT_ARRAYVAR. The [@]/[*] spelling alone does NOT make
-                    // the operand an array — get_var_and_type resolves a
-                    // scalar base to VT_VARIABLE, so the length is adjusted
-                    // by the string length and errors only when the adjusted
-                    // end still precedes the start (rubash#1600). An unset
-                    // base (either spelling) and an array with no elements
-                    // take parameter_brace_substring's early NULL return and
-                    // never error.
-                    let array_form_base = name
-                        .strip_suffix("[@]")
-                        .or_else(|| name.strip_suffix("[*]"));
-                    let is_invalid = if matches!(name, "@" | "*") {
-                        true
-                    } else if let Some(base) = array_form_base {
-                        if self.parameter_is_array_variable(base) {
-                            // VT_ARRAYVAR: error exactly when the array
-                            // has elements (its operator value is Some).
-                            self.parameter_operator_value(name).is_some()
+                // GNU parameter_brace_find_indir (subst.c:7839-7881): a
+                // `!src` operand resolves t = the parameter the source's
+                // value names, and verify_substring_values runs on THAT
+                // parameter's value and type — not on the raw `!src`
+                // spelling (rubash#4447: the scan's fetch of `!src` itself
+                // is always unset, so a negative length silently clamped
+                // in the expansion; `${!y:1:-6}` with y=x must error
+                // exactly like `${x:1:-6}`). An unresolvable or invalid
+                // target (`a b c: invalid variable name` is that arm's own
+                // diagnostic) never reaches the substring verdict.
+                let verdict_name = match self.indirect_parameter_body(name) {
+                    Some(body) if !body.is_empty() => self
+                        .indirect_holder_target_name(body)
+                        .filter(|target| Self::is_valid_indirect_target(target)),
+                    _ => Some(name.to_string()),
+                };
+                // The parse's offset bounds check ran on the RAW name, so a
+                // `!src` operand reaches the verdict with its offset
+                // unnormalized. The offset precondition therefore rides
+                // ONLY on the unconditional-error legs below, where the
+                // bound comes from storage (positional/array element
+                // counts, no evaluating fetch): an out-of-range offset
+                // returns -1 BEFORE the length is examined (subst.c:8459;
+                // `${!y: -9:-1}` on y="arr[@]" is empty, not an error).
+                // Direct forms were already normalized to the
+                // (0, Some(0)) sentinel by the parse, and the scalar legs
+                // need no gate at all — parameter_substring_start's None
+                // answer already keeps has_negative_result false out of
+                // range. No fetch happens outside `length < 0`: a probe
+                // that evaluates (and reports) for every parsed substring
+                // would multiply the real expansion's single diagnostic
+                // (rubash#3225).
+                if let Some(verdict_name) = verdict_name {
+                    if length < 0 {
+                        // GNU subst.c:8395 verify_substring_values, reached from
+                        // parameter_brace_substring (subst.c:9050) only when the
+                        // parameter's value is non-NULL: a negative length is an
+                        // unconditional error for VT_POSPARMS (@/*) and for
+                        // VT_ARRAYVAR. The [@]/[*] spelling alone does NOT make
+                        // the operand an array — get_var_and_type resolves a
+                        // scalar base to VT_VARIABLE, so the length is adjusted
+                        // by the string length and errors only when the adjusted
+                        // end still precedes the start (rubash#1600). An unset
+                        // base (either spelling) and an array with no elements
+                        // take parameter_brace_substring's early NULL return and
+                        // never error.
+                        let array_form_base = verdict_name
+                            .strip_suffix("[@]")
+                            .or_else(|| verdict_name.strip_suffix("[*]"));
+                        let is_invalid = if matches!(verdict_name.as_str(), "@" | "*") {
+                            !self.substring_offset_out_of_range(&verdict_name, offset)
+                        } else if let Some(base) = array_form_base {
+                            // GNU find_variable follows namerefs
+                            // (rubash#4447): `declare -n r=x` judges the
+                            // RESOLVED base's value/type, never the cell
+                            // text — the cell text made `${r[@]:1:-1}`
+                            // false-error against a scalar target.
+                            let resolved_base = match self.nameref_resolution(base) {
+                                NamerefResolution::Target(target) => Some(target),
+                                NamerefResolution::NotNameref => Some(base.to_string()),
+                                // An unresolvable chain reads NULL:
+                                // parameter_brace_substring's early NULL
+                                // return never reaches the verdict.
+                                NamerefResolution::Unresolved
+                                | NamerefResolution::Circular
+                                | NamerefResolution::MaxDepth => None,
+                            };
+                            match resolved_base {
+                                None => false,
+                                Some(resolved_base) => {
+                                    let resolved_name =
+                                        format!("{resolved_base}{}", &verdict_name[base.len()..]);
+                                    if self.parameter_is_array_variable(&resolved_base) {
+                                        // VT_ARRAYVAR: the offset must first
+                                        // resolve in range (storage-count
+                                        // bound, no evaluating fetch), then
+                                        // the error fires exactly when the
+                                        // array has elements (its operator
+                                        // value is Some).
+                                        !self.substring_offset_out_of_range(&resolved_name, offset)
+                                            && self
+                                                .parameter_operator_value(&resolved_name)
+                                                .is_some()
+                                    } else {
+                                        // Scalar (or unset) base under [@]/[*]:
+                                        // VT_VARIABLE rules over the base's own value.
+                                        self.scan_substring_operand_value(&resolved_base)
+                                            .and_then(|value| value)
+                                            .is_some_and(|value| {
+                                                parameter_substring_has_negative_result(
+                                                    value.chars().count(),
+                                                    offset,
+                                                    length,
+                                                )
+                                            })
+                                    }
+                                }
+                            }
                         } else {
-                            // Scalar (or unset) base under [@]/[*]:
-                            // VT_VARIABLE rules over the base's own value.
-                            self.parameter_error_value(base).is_some_and(|value| {
-                                parameter_substring_has_negative_result(
-                                    value.chars().count(),
-                                    offset,
-                                    length,
-                                )
-                            })
+                            // rubash#2527: same single-fetch discipline as
+                            // nested_operator_word_error — a subscripted
+                            // element name is answered by the pure probe,
+                            // never by an evaluating fetch the real
+                            // expansion would repeat. rubash#2762: the probe
+                            // is simulation-aware. rubash#4447: a nameref
+                            // operand resolves through find_variable, so the
+                            // verdict sees the target's value length, not
+                            // the cell text.
+                            self.scan_substring_operand_value(&verdict_name)
+                                .and_then(|value| value)
+                                .is_some_and(|value| {
+                                    parameter_substring_has_negative_result(
+                                        crate::executor::expand_braced_indices::parameter_char_length(
+                                            &value,
+                                        ),
+                                        offset,
+                                        length,
+                                    )
+                                })
+                        };
+                        if is_invalid {
+                            // GNU subst.c:8487/8502 reports the RAW length
+                            // slice (text after the separator colon, verbatim)
+                            // in this diagnostic, not the evaluated number:
+                            // `${arr[@]: 1: -1}` reads ` -1: substring
+                            // expression < 0` with the leading blank kept
+                            // (rubash#2713). The evaluated value remains the
+                            // fallback for any shape the raw split cannot see.
+                            let display = Self::parameter_substring_raw_length_text(inner)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| length.to_string());
+                            return (
+                                Some((display, "substring expression < 0".to_string(), 1)),
+                                false,
+                            );
                         }
-                    } else {
-                        // rubash#2527: same single-fetch discipline as
-                        // nested_operator_word_error — a subscripted
-                        // element name is answered by the pure probe,
-                        // never by an evaluating fetch the real
-                        // expansion would repeat. rubash#2762: the probe
-                        // is simulation-aware.
-                        self.scan_operator_value(name)
-                            .and_then(|value| value)
-                            .is_some_and(|value| {
-                                parameter_substring_has_negative_result(
-                                    crate::executor::expand_braced_indices::parameter_char_length(
-                                        &value,
-                                    ),
-                                    offset,
-                                    length,
-                                )
-                            })
-                    };
-                    if is_invalid {
-                        // GNU subst.c:8487/8502 reports the RAW length
-                        // slice (text after the separator colon, verbatim)
-                        // in this diagnostic, not the evaluated number:
-                        // `${arr[@]: 1: -1}` reads ` -1: substring
-                        // expression < 0` with the leading blank kept
-                        // (rubash#2713). The evaluated value remains the
-                        // fallback for any shape the raw split cannot see.
-                        let display = Self::parameter_substring_raw_length_text(inner)
-                            .map(str::to_string)
-                            .unwrap_or_else(|| length.to_string());
-                        return (
-                            Some((display, "substring expression < 0".to_string(), 1)),
-                            false,
-                        );
                     }
                 }
             }
