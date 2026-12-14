@@ -279,21 +279,32 @@ pub fn synthetic_proc_content(target: &str) -> Option<Vec<u8>> {
     crate::proc_vfs::proc_file_content(target)
 }
 
-/// The registry's exact-spelling face for the top-level synthetic
-/// files: the canonical entry name when `target` is exactly
-/// `/proc/<name>` for a generated top-level file, else None. The
-/// spawn-boundary operand materialization (rubash#1905) rewrites only
-/// these spellings: their content depends on no reader and no process,
-/// so a snapshot taken at spawn time is faithful. Per-pid spellings
-/// (whose referent is a process that may exit, or `self`, whose
-/// referent is the READER) and sub-path shapes deliberately answer
-/// None here even where the content generator would answer Some —
-/// classification breadth is for the shell's own faces; operand
-/// hand-off to a child is a narrower contract. Crate-internal: the
-/// host faces have no consumer for this judgment, so the public API
-/// (and its ledger) does not grow.
-pub(crate) fn synthetic_proc_top_level_name(target: &str) -> Option<&'static str> {
-    crate::proc_vfs::top_level_file_name(target)
+/// The registry's exact-spelling face for the spawn-boundary operand
+/// materialization (rubash#1905, widened by rubash#4473): the temp-name
+/// label when `target` is a /proc spelling a child without its own
+/// /proc layer can be handed as a snapshot — top-level files, per-pid
+/// content files (including `self`, anchored by the simulation to the
+/// shell's own process), `/proc/net/dev`, and the enumerable
+/// directories (`/proc`, `/proc/net`, `/proc/self`, a live
+/// `/proc/<pid>`) — else None. Link entries, fd tails, dead pids and
+/// non-canonical shapes answer None: the child keeps the literal word
+/// and fails loudly there. Crate-internal: the host faces have no
+/// consumer for this judgment, so the public API (and its ledger) does
+/// not grow.
+pub(crate) fn synthetic_proc_operand_label(target: &str) -> Option<String> {
+    crate::proc_vfs::proc_operand_plan_label(target)
+}
+
+/// The snapshot plan behind [`synthetic_proc_operand_label`]: the file
+/// bytes or directory population the operand pass writes at the spawn
+/// boundary. Fresh snapshots per call, matching procfs read-time
+/// generation. None when the generator declines a spelling the label
+/// face admitted (liveness lost mid-pass) or off Windows — the caller
+/// keeps the literal word.
+pub(crate) fn synthetic_proc_operand_plan(
+    target: &str,
+) -> Option<crate::proc_vfs::ProcOperandPlan> {
+    crate::proc_vfs::proc_operand_plan(target)
 }
 
 /// Whether a write-direction open of a synthetic /proc content entry

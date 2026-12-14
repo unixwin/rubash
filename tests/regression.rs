@@ -6904,13 +6904,140 @@ mod issue_1905 {
         // it): it keeps the literal spelling, resolves it through its
         // own /proc, and `self` is the reader — the status must name
         // cat, never the shell. This pins both the verbatim child
-        // class and the ruling that /proc/self is never materialized
-        // from the shell's side.
+        // class and the ruling that a child WITH a /proc layer keeps
+        // the literal word (the #4473 widening serves only children
+        // without a layer of their own).
         let (stdout, stderr, code) =
             run_script("1905-self", "cat /proc/self/status | grep \"^Name:\"\n");
         assert_eq!(code, Some(0), "stderr:\n{stderr}");
         assert!(stdout.contains("Name:"), "stdout:\n{stdout}");
         assert!(stdout.contains("cat"), "stdout:\n{stdout}");
+    }
+}
+
+/// rubash#4473: a child without a /proc layer of its own can open the
+/// synthetic /proc spellings it is handed — previously ONLY the
+/// top-level content files materialized (rubash#1905), so `ls /proc`,
+/// `cat /proc/self/status`, `grep ... /proc/$$/status` all failed
+/// ENOENT in the child while the shell's own read faces served the
+/// same spellings. The spawn boundary now materializes the per-pid
+/// and directory faces too. System32's findstr and cmd.exe are the
+/// regression PATH's native (layerless) children, exactly the class
+/// the #1905 tests use; a child with its own layer (Git's MSYS tools)
+/// keeps the literal spelling and is pinned by the #1905 module.
+#[cfg(windows)]
+mod issue_4473 {
+    use super::*;
+
+    fn run_script(case: &str, script: &str) -> (String, String, Option<i32>) {
+        let dir = case_scratch(case);
+        std::fs::write(dir.join("case.sh"), script).expect("write case script");
+        let out = run_rubash_in(&dir, &["case.sh"], Duration::from_secs(30));
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.code,
+        )
+    }
+
+    #[test]
+    fn issue4473_native_child_reads_proc_self_status() {
+        // The issue's literal repro shape: `cat /proc/self/status`
+        // failed ENOENT in every child. The simulation anchors `self`
+        // to the spawning shell on every face (proc_vfs's standing
+        // alias), so the snapshot names the shell — the same answer
+        // the shell's own read faces serve for the spelling.
+        let (stdout, stderr, code) = run_script(
+            "4473-self",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/self/status\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(stdout.starts_with("Name:"), "stdout:\n{stdout}");
+        assert!(stdout.contains("rubash"), "stdout:\n{stdout}");
+    }
+
+    #[test]
+    fn issue4473_native_child_reads_own_pid_status() {
+        // `grep '^Name:' /proc/$$/status`: the per-pid spelling of the
+        // shell's own pid. GNU serves the shell's status there; the
+        // materialized snapshot answers the same.
+        let (stdout, stderr, code) = run_script(
+            "4473-ownpid",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/$$/status\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(stdout.starts_with("Name:"), "stdout:\n{stdout}");
+        assert!(stdout.contains("rubash"), "stdout:\n{stdout}");
+    }
+
+    #[test]
+    fn issue4473_native_child_enumerates_proc_root() {
+        // `ls /proc` failed ENOENT in every child. The root operand
+        // materializes as a populated temp dir: the top-level file
+        // names, the net and self subtrees, and every live pid as a
+        // directory. cmd's dir is the layerless enumerator the
+        // regression PATH owns (System32 keeps precedence over Git's
+        // MSYS ls, whose own /proc would answer anyway).
+        let (stdout, stderr, code) =
+            run_script("4473-root", "C:/Windows/System32/cmd.exe /c dir /b /proc\n");
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let names: Vec<&str> = stdout.lines().map(str::trim).collect();
+        for expected in ["stat", "meminfo", "net", "self"] {
+            assert!(
+                names.iter().any(|name| *name == expected),
+                "{expected} not listed; stdout:\n{stdout}"
+            );
+        }
+        assert!(
+            names
+                .iter()
+                .any(|name| name.chars().all(|ch| ch.is_ascii_digit()) && !name.is_empty()),
+            "no pid directory listed; stdout:\n{stdout}"
+        );
+    }
+
+    #[test]
+    fn issue4473_native_child_enumerates_proc_self_dir() {
+        // The per-pid directory spelling itself (`ls /proc/self`):
+        // the materialized dir carries the five per-pid content
+        // entries the generator serves.
+        let (stdout, stderr, code) = run_script(
+            "4473-selfdir",
+            "C:/Windows/System32/cmd.exe /c dir /b /proc/self\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let names: Vec<&str> = stdout.lines().map(str::trim).collect();
+        for expected in ["status", "stat", "cmdline"] {
+            assert!(
+                names.iter().any(|name| *name == expected),
+                "{expected} not listed; stdout:\n{stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue4473_dead_pid_stays_literal_and_fails_loudly() {
+        // The procfs dir-vanish rule keeps its child-side shape: a
+        // dead pid's spelling (the reserved zero pid cannot be alive)
+        // must fail ENOENT in the child, never answer from a stale
+        // snapshot.
+        let (stdout, stderr, code) = run_script(
+            "4473-dead",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/0/status\n",
+        );
+        assert_ne!(code, Some(0), "stdout:\n{stdout}");
+        // The message body is locale-dependent on the runner, but
+        // findstr always echoes the path it failed to open: the
+        // LITERAL word must be what failed — that is the loud
+        // no-snapshot failure this face pins.
+        assert!(
+            stderr.contains("/proc/0/status"),
+            "findstr must fail against the literal word; stderr:\n{stderr}"
+        );
+        assert!(
+            !stdout.contains("Name:"),
+            "a stale snapshot must not answer; stdout:\n{stdout}"
+        );
     }
 }
 
