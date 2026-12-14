@@ -405,7 +405,12 @@ struct OutputFdState {
     /// rubash#2121: flush-open cache keyed by the sharing ROOT fd (the
     /// fd an alias chain resolves to): the handle the first alias's
     /// flush opened, reused by every other alias of the same binding.
-    path_handle_cache: std::cell::RefCell<HashMap<u32, std::rc::Rc<crate::fd::RedirectFile>>>,
+    /// rubash#4469: the entry carries the binding's Path string so a
+    /// FIFO binding's flushes can share one open too — the path is
+    /// re-verified on every lookup, so a rebind to another target
+    /// opens fresh instead of reusing the stale handle.
+    path_handle_cache:
+        std::cell::RefCell<HashMap<u32, (String, std::rc::Rc<crate::fd::RedirectFile>)>>,
     /// rubash#3828: the walk's own opens, by redirect-list position —
     /// the FileFd each plain-file output entry opened (the SharedFile
     /// arm below). GNU opens each redirect target exactly once per
@@ -3403,7 +3408,10 @@ impl OutputFdState {
     }
 
     fn cached_shared_handle(&self, owner: u32) -> Option<std::rc::Rc<crate::fd::RedirectFile>> {
-        self.path_handle_cache.borrow().get(&owner).cloned()
+        self.path_handle_cache
+            .borrow()
+            .get(&owner)
+            .map(|(_, file)| file.clone())
     }
 
     /// rubash#2121: the flush open for a Path target. A shared binding
@@ -3411,7 +3419,9 @@ impl OutputFdState {
     /// so `> /dev/tcp/... 2>&1` connects a single time no matter which
     /// alias flushes first — and the handle is cached under the root
     /// fd for every other alias. An unshared binding opens fresh, the
-    /// long-standing behavior.
+    /// long-standing behavior — except a FIFO binding, whose flush
+    /// opens are rendezvous opens: rubash#4469 caches its one open
+    /// under the fd below.
     fn open_flush_file(
         &self,
         executor: &mut Executor,
@@ -3425,7 +3435,49 @@ impl OutputFdState {
             let file = std::rc::Rc::new(executor.open_append_target(path)?);
             self.path_handle_cache
                 .borrow_mut()
-                .insert(owner, file.clone());
+                .insert(owner, (path.to_string(), file.clone()));
+            return Ok(file);
+        }
+        // rubash#4469: a FIFO binding shares ONE flush open across the
+        // whole walk state. The buffered builtins flush once per output
+        // chunk (printf's pass-granular log — rubash#3453 — writes
+        // every rendering pass separately), and on a fifo every flush
+        // open is a full rendezvous open: the first pass pairs the
+        // reader, its handle drop EOFs the reader, and the second pass
+        // then blocks forever on a pairing that can never arrive —
+        // `printf 'a\n%.0s' 1 2 3 > fifo` hangs with one line
+        // delivered where GNU streams the whole render through the
+        // descriptor its single redir.c do_redirections open created.
+        // The cached handle lives exactly as long as the state (one
+        // command execution), the binding's own one-open scope; the
+        // path re-check retires it if this fd rebinds mid-command. The
+        // cache answers first so a later pass does not even spend the
+        // fifo classification stat.
+        if let Some((cached_path, handle)) = self.path_handle_cache.borrow().get(&fd) {
+            if cached_path == path {
+                return Ok(handle.clone());
+            }
+        }
+        let resolved =
+            executor.session_path(shell_path_to_windows(path, &executor.shell_state.env_vars));
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut is_fifo = crate::executor::shell_options::redirect_path_is_fifo(&resolved);
+        // rubash#3286: the joined-path check misses from a deleted cwd —
+        // the anchor's fstatat classifies there, mirroring the
+        // empty-stream pairing open's classification.
+        #[cfg(unix)]
+        {
+            if !is_fifo {
+                let fs_operand = executor.redirect_target_filesystem_path(path);
+                is_fifo = fs_operand.is_relative()
+                    && executor.anchor_operand_is_fifo(&fs_operand) == Some(true);
+            }
+        }
+        if is_fifo {
+            let file = std::rc::Rc::new(executor.open_append_target(path)?);
+            self.path_handle_cache
+                .borrow_mut()
+                .insert(fd, (path.to_string(), file.clone()));
             return Ok(file);
         }
         Ok(std::rc::Rc::new(executor.open_append_target(path)?))
@@ -3469,7 +3521,7 @@ impl OutputFdState {
                             let pairing = executor.open_net_redirect(&path)?;
                             self.path_handle_cache
                                 .borrow_mut()
-                                .insert(owner, std::rc::Rc::new(pairing));
+                                .insert(owner, (path.clone(), std::rc::Rc::new(pairing)));
                         }
                         return Ok(());
                     }
@@ -3503,10 +3555,15 @@ impl OutputFdState {
                             let pairing = executor.open_append_target(&path)?;
                             self.path_handle_cache
                                 .borrow_mut()
-                                .insert(owner, std::rc::Rc::new(pairing));
+                                .insert(owner, (path.clone(), std::rc::Rc::new(pairing)));
                         }
                     } else {
-                        let _pairing = executor.open_append_target(&path)?;
+                        // rubash#4469: an unshared empty stream pairs
+                        // through the same cached one-open rule the
+                        // non-empty flush uses (open_flush_file), so an
+                        // empty chunk and a later render do not open
+                        // twice.
+                        let _pairing = self.open_flush_file(executor, fd, &path)?;
                     }
                 }
             }

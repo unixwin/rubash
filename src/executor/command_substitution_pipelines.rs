@@ -952,6 +952,20 @@ impl Executor {
                 &self.shell_state.env_vars,
             );
             let joined = self.session_path(native.clone());
+            // rubash#4469: the plain read below would return a WinuxCmd
+            // fifo marker's 7 on-disk bytes as the substitution value
+            // and strand a writer parked in its own rendezvous open —
+            // the issue's `got=$(cat fifo)` face. A marker operand is
+            // the read side of the named-pipe rendezvous (the same
+            // #1903 bridge the emulated cat's operand serve and the
+            // read/mapfile slurps take), blocking until the writer's
+            // close like GNU's command substitution reading a fifo.
+            #[cfg(windows)]
+            if let Some(result) =
+                crate::winuxcmd_fifo::slurp_marker_bytes(&joined, &self.shell_state.env_vars)
+            {
+                return result;
+            }
             self.read_session_anchored(&native, &joined)
         }
     }

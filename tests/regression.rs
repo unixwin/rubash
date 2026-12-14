@@ -6620,6 +6620,183 @@ mod issue_1903 {
     }
 }
 
+/// rubash#4469: the fifo bridge only tolerated one read/one write pair.
+/// Three faces, GNU's behavior the oracle (WSL bash on real fifos;
+/// redir.c do_redirections_internal / redir_open open each redirect
+/// target once and the open blocks until the peer arrives):
+///   1. concurrent openers were REJECTED — `exec 3>fifo` (and an async
+///      child's own `> fifo` bind, which replays through the same
+///      persistent bind) died "Permission denied" because the bind's
+///      CREATE_ALWAYS open fails the marker's FILE_ATTRIBUTE_SYSTEM,
+///      and a held fifo's second open must block/pair, never refuse;
+///   2. `exec N>fifo` must be usable end to end (open blocks for a
+///      reader, `>&3` delivers, `3>&-` EOFs it);
+///   3. `got=$(cat fifo)` read the marker's 7 on-disk bytes as the
+///      substitution value and stranded the writer, because the
+///      comsub cat fast path plain-reads its operand instead of
+///      taking the rendezvous.
+/// Plus the flush side of the same one-open contract: printf's
+/// pass-granular log flushes once per rendering pass (rubash#3453),
+/// and every flush of a fifo Path target was a fresh rendezvous open
+/// — pass one paired and EOFed the reader, pass two blocked forever.
+#[cfg(windows)]
+mod issue_4469 {
+    use super::*;
+
+    /// Per-invocation bound for every rubash child this module spawns
+    /// (the issue1903 module's headroom rule: the shapes below complete
+    /// in well under a second when the rendezvous pairs).
+    const BOUND: Duration = Duration::from_secs(20);
+
+    fn spawn_script(dir: &Path, script_name: &str, script: &str) -> Child {
+        let path = dir.join(script_name);
+        std::fs::write(&path, script).expect("write probe script");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubash"));
+        cmd.arg(path.to_str().expect("utf8 scratch path"))
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", minimal_path())
+            .env("HOME", dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in [
+            "SystemRoot",
+            "SystemDrive",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
+            "OS",
+            "TEMP",
+            "TMP",
+        ] {
+            if let Ok(value) = std::env::var(name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.spawn().expect("spawn rubash")
+    }
+
+    fn run(dir: &Path, script: &str) -> (String, String, Option<i32>) {
+        let mut child = spawn_script(dir, "case.sh", script);
+        let out = wait_bounded(&mut child, BOUND);
+        assert!(
+            !out.timed_out,
+            "rubash pid {} still running after {BOUND:?} — subprocess state: \
+             partial stdout:\n{}\npartial stderr:\n{}",
+            out.pid,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.code,
+        )
+    }
+
+    /// Spawn a shell that is expected to BLOCK (its fifo open has no
+    /// peer yet); see the issue1903 module's drain-start rationale.
+    fn spawn_blocked(dir: &Path, script: &str) -> Child {
+        spawn_script(dir, "blocked.sh", script)
+    }
+
+    fn assert_still_blocked(child: &mut Child, what: &str) {
+        std::thread::sleep(Duration::from_millis(2000));
+        assert!(
+            matches!(child.try_wait(), Ok(None)),
+            "{what}: completed without a peer — the fifo open did not block"
+        );
+    }
+
+    fn marker_bytes(path: &Path) -> Vec<u8> {
+        std::fs::read(path).expect("read marker")
+    }
+
+    #[test]
+    fn issue4469_exec_fd_write_blocks_then_delivers() {
+        // AC 2, both halves: `exec 3>f` with no reader blocks like GNU's
+        // redir_open (never refuses), and once a reader arrives the
+        // payload flows through >&3 and 3>&- EOFs the reader.
+        let dir = case_scratch("4469-exec-block");
+        let (_, stderr, code) = run(&dir, "mkfifo f\n");
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let mut writer = spawn_blocked(&dir, "exec 3>f\necho hi >&3\nexec 3>&-\n");
+        assert_still_blocked(&mut writer, "exec 3>f with no reader");
+        let (stdout, stderr, code) = run(&dir, "cat f\n");
+        assert_eq!(code, Some(0), "reader stderr:\n{stderr}");
+        assert_eq!(stdout, "hi\n");
+        assert!(stderr.is_empty(), "exec 3>f must not refuse: {stderr}");
+        let out = wait_bounded(&mut writer, BOUND);
+        assert!(!out.timed_out, "exec writer never completed");
+        assert_eq!(out.code, Some(0));
+    }
+
+    #[test]
+    fn issue4469_async_child_fifo_bind_delivers() {
+        // Face 1's rejection arm: an async child's own `> fifo` bind used
+        // to die "f: Permission denied" (CREATE_ALWAYS on the marker)
+        // before any rendezvous. The child pairs with the shell's comsub
+        // reader and the data crosses once.
+        let dir = case_scratch("4469-async-bind");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf 'x'; sleep 1 ) > f &\nsleep 0.5\nout=$(cat f)\necho \"got=[$out]\"\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(
+            !stderr.contains("Permission denied"),
+            "the async bind must not be rejected: {stderr}"
+        );
+        assert_eq!(stdout, "got=[x]\n");
+        // The writer went through the pipe, not into the marker.
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+
+    #[test]
+    fn issue4469_comsub_cat_reads_rendezvous_not_marker() {
+        // AC 3, writer-first order (the patrol's shape): the writer is
+        // already parked in its pairing open when the substitution's
+        // cat runs. The comsub fast path must take the read side of the
+        // rendezvous — the marker bytes themselves are never content.
+        let dir = case_scratch("4469-comsub-writer-first");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf payload > f ) &\nsleep 0.5\ngot=$(cat f)\necho got=$got\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=payload\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+        // Reader-first order: the comsub cat blocks until the writer
+        // arrives, then reads through the pipe.
+        let dir = case_scratch("4469-comsub-reader-first");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( sleep 1; printf payload > f ) &\ngot=$(cat f)\necho got=$got\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=payload\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+
+    #[test]
+    fn issue4469_printf_passes_share_one_fifo_open() {
+        // The flush face: printf's per-pass chunks each opened the fifo
+        // afresh — pass one carried one line and its close EOFed the
+        // reader, pass two blocked forever. GNU streams the whole
+        // render through the descriptor its single open created, so
+        // every line crosses and the writer succeeds.
+        let dir = case_scratch("4469-printf-passes");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf 'a\\n%.0s' 1 2 3 4 5 > f ) &\nsleep 0.5\nout=$(cat f)\necho \"got=[$out]\"\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=[a\na\na\na\na]\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+}
+
 /// rubash#1905: synthetic /proc operands handed to external children.
 /// The engine's /proc lives only inside the shell; a child without a
 /// /proc layer of its own (System32's native findstr is the regression

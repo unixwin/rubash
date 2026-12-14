@@ -981,6 +981,32 @@ impl Executor {
                 }
             }
         }
+        // rubash#4469: on Windows a WinuxCmd fifo marker is neither a
+        // create/truncate nor an append target — FileFd::open_write's
+        // CREATE_ALWAYS fails the marker's FILE_ATTRIBUTE_SYSTEM with
+        // EACCES ("f: Permission denied") before any rendezvous, and an
+        // append open would bind the marker FILE itself and write into
+        // it. `exec 3>fifo` and an async child's own `> fifo` bind (the
+        // spawned child replays its redirects through this persistent
+        // bind) refused instantly where GNU's redir_open blocks until a
+        // reader arrives (the issue's `exec N>fifo` face). The open is
+        // the write side of the named-pipe rendezvous — the same shape
+        // create_redirect_output_for binds for a plain `> fifo`
+        // (rubash#1903) — interruptible through the pending-signal
+        // queue like every other fifo wait. Unix keeps the anchor arm
+        // above: its openat IS the blocking rendezvous open (O_TRUNC
+        // is a no-op on a fifo).
+        #[cfg(windows)]
+        if anchor_file.is_none() && crate::winuxcmd_fifo::path_is_winuxcmd_fifo(&path) {
+            anchor_file = Some(
+                crate::winuxcmd_fifo::open_winuxcmd_fifo_write(&path, &|| {
+                    crate::winuxcmd_fifo::fifo_wait_interrupted(&self.shell_state.env_vars)
+                })
+                .map(crate::fd::RedirectFile::from)
+                .map(|file| FileFd::from_redirect_file(file, path.clone()))
+                .map_err(|e| crate::posix_errors::path_error(&target, e))?,
+            );
+        }
         let file = match anchor_file {
             Some(file) => file,
             None => FileFd::open_write(path, append, false)
