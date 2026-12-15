@@ -319,6 +319,112 @@ pub struct RunOutcome {
     pub classification: RunClassification,
 }
 
+/// How one AST execution through the contract's executor faces
+/// ([`Session::execute_ast`] / [`Session::poll_pending_traps`],
+/// rubash#4249 Phase 1) ended. The contract-shaped classification
+/// of the executor's error enum, so a host routes on this value
+/// and never names the engine's error type: one variant per
+/// error class a host routes distinctly, everything else
+/// collapsed into [`AstRunOutcome::Failed`] with the message
+/// rendered exactly as the engine displays it.
+///
+/// The unwind variants mirror [`Flow`]'s stop classes for the
+/// same reason the run routes carry them: an `exit` jump, a
+/// top-level `return`, a fatal word-expansion error, a fatal
+/// function-definition error, the rubash#1639 SIGINT DISCARD
+/// verdict, and rubash#2810's cooperative cancellation (which
+/// is deliberately NOT a signal outcome here either — no trap
+/// fires and no 128+N status is synthesized).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AstRunOutcome {
+    /// The program ran to its end; `$?` is the session's last
+    /// status ([`Session::set_last_status`] already holds it).
+    Completed,
+    /// A top-level unwind with this status: an `exit` jump, the
+    /// errexit break, or an untrapped termsig death (128 +
+    /// signal). The status is settled (the engine recorded it);
+    /// the host mirrors it into its own `$?` view if it keeps
+    /// one.
+    ExitCode(i32),
+    /// A top-level `return` unwound the program with this
+    /// status.
+    Return(i32),
+    /// A fatal word-expansion error aborted the program with
+    /// this status.
+    ExpansionFailure(i32),
+    /// A fatal function-definition error unwound the program
+    /// with this status.
+    FatalFunctionError(i32),
+    /// The rubash#1639 DISCARD verdict: an untrapped SIGINT
+    /// killed the foreground job and the input was discarded.
+    /// The host settles `$?` at 130 and prompts again; no
+    /// diagnostic, no session jump.
+    SigintUnwind,
+    /// rubash#2810: the program ended on the session's
+    /// cooperative cancellation token. Not a signal: no trap
+    /// fired, no 128+N status was synthesized. The host ends
+    /// the current input quietly and calls
+    /// [`CancelToken::reset`] before the next run.
+    Cancelled,
+    /// The command was not found; the host prints the
+    /// diagnostic (GNU's `command not found` face is the
+    /// host's to render).
+    CommandNotFound(String),
+    /// Any other engine error, rendered as the engine displays
+    /// it. `broken_pipe` marks a write to a closed pipe (the
+    /// std kind, Windows ERROR_NO_DATA 232, or an engine
+    /// message carrying either spelling), which hosts keep
+    /// quiet.
+    Failed { message: String, broken_pipe: bool },
+}
+
+impl AstRunOutcome {
+    /// The classification the executor faces build: one arm per
+    /// error class a host routes distinctly, everything else
+    /// collapsed into [`AstRunOutcome::Failed`] with the
+    /// message rendered exactly as the engine's `Display`
+    /// renders it for the drivers.
+    fn classify(result: Result<(), crate::executor::ExecuteError>) -> AstRunOutcome {
+        match result {
+            Ok(()) => AstRunOutcome::Completed,
+            Err(crate::executor::ExecuteError::ExitCode(code)) => AstRunOutcome::ExitCode(code),
+            Err(crate::executor::ExecuteError::Return(code)) => AstRunOutcome::Return(code),
+            Err(crate::executor::ExecuteError::ExpansionFailure(code)) => {
+                AstRunOutcome::ExpansionFailure(code)
+            }
+            Err(crate::executor::ExecuteError::FatalFunctionError(code)) => {
+                AstRunOutcome::FatalFunctionError(code)
+            }
+            Err(crate::executor::ExecuteError::SigintUnwind) => AstRunOutcome::SigintUnwind,
+            Err(crate::executor::ExecuteError::HostCancelled) => AstRunOutcome::Cancelled,
+            Err(crate::executor::ExecuteError::CommandNotFound(command)) => {
+                AstRunOutcome::CommandNotFound(command)
+            }
+            Err(error) => AstRunOutcome::Failed {
+                broken_pipe: is_broken_pipe(&error),
+                message: error.to_string(),
+            },
+        }
+    }
+}
+
+/// A write that failed because the reader went away: the std
+/// kind, Windows ERROR_NO_DATA (232), or an engine message
+/// carrying either spelling (an `io::Error` whose os code was
+/// folded into a wrapped rendering keeps the 232 in its text).
+fn is_broken_pipe(error: &crate::executor::ExecuteError) -> bool {
+    match error {
+        crate::executor::ExecuteError::IoError(error) => {
+            error.kind() == std::io::ErrorKind::BrokenPipe || error.raw_os_error() == Some(232)
+        }
+        _ => {
+            let message = error.to_string();
+            message.contains("os error 232") || message.contains("管道正在被关闭")
+        }
+    }
+}
+
 /// What [`Session::close_with_report`] reports (the close
 /// boundary as a value, rubash#2039): the exit path's final
 /// status plus the session state at the close boundary, read
@@ -851,6 +957,59 @@ impl Session {
     }
 
     // ----------------------------------------------------------
+    // AST execution faces (rubash#4249 Phase 1)
+    // ----------------------------------------------------------
+
+    /// Execute a parse the host produced through the engine's
+    /// own list walker (rubash#4249 Phase 1): the contract face
+    /// for the parse→transform→execute routes recorded as the
+    /// consumption audit's §3.2 gap. A host that must rewrite a
+    /// parse between `parse` and execution (a platform
+    /// normalization pass over the AST) runs its rewritten
+    /// [`crate::parser::Ast`] here instead of driving the
+    /// executor through the tier-C seam, and routes on the
+    /// contract's [`AstRunOutcome`] classification instead of
+    /// the engine's error enum.
+    ///
+    /// This is the walker face, not [`Session::run`]: no run
+    /// classification is adjudicated, no history is recorded,
+    /// and no diagnostic sink is fed — the caller owns every
+    /// such tail, exactly as the driver routes' callers do. The
+    /// engine's command-boundary signal poll runs at the walk's
+    /// tail as it does for every driver route.
+    pub fn execute_ast(&mut self, ast: &crate::parser::Ast) -> AstRunOutcome {
+        AstRunOutcome::classify(self.executor.execute_ast(ast))
+    }
+
+    /// Give the engine one command-boundary signal poll with
+    /// nothing to run (rubash#4249 Phase 1): the contract face
+    /// for the silent pending-trap drain hosts used to spell as
+    /// an empty [`crate::parser::Ast`] through the tier-C seam.
+    /// Nothing executes, nothing is recorded, and no DEBUG trap
+    /// or hook observes a synthetic command; only the poll at
+    /// the walk's tail runs, dispatching whatever signal
+    /// deliveries are pending (a trapped action runs, an
+    /// untrapped termsig death unwinds as
+    /// [`AstRunOutcome::ExitCode`]).
+    pub fn poll_pending_traps(&mut self) -> AstRunOutcome {
+        let empty = crate::parser::Ast {
+            commands: Vec::new(),
+        };
+        self.execute_ast(&empty)
+    }
+
+    /// The next command-source line when fd 0 has been
+    /// retargeted (rubash#4249 Phase 1): the contract face for
+    /// the script reader a host runs after a permanent
+    /// `exec 0<file` (input.c bash_input). `None` while fd 0 is
+    /// still the process's real stdin (the caller reads it
+    /// itself), `Some(n)` for a line of `n` bytes appended to
+    /// `output`, `Some(0)` at end of input.
+    pub fn script_fd0_line(&mut self, output: &mut String) -> Option<usize> {
+        self.executor.script_fd0_line(output)
+    }
+
+    // ----------------------------------------------------------
     // Key bindings (niubash#863 GAP-3)
     // ----------------------------------------------------------
 
@@ -943,6 +1102,25 @@ impl Session {
     /// inside the engine).
     pub fn is_known_keymap(&self, name: &str) -> bool {
         crate::shell::bind_registry::KEYMAP_NAMES.contains(&name)
+    }
+
+    /// Run a `bind -x` command for a keypress (rubash#4249
+    /// Phase 1): the contract face of the READLINE_* protocol
+    /// (bashline.c:4593 bash_execute_unix_command).
+    /// READLINE_LINE / READLINE_POINT / READLINE_MARK are bound
+    /// for the command's duration (`point` and `mark` are
+    /// character offsets into `line`) and read back afterwards;
+    /// the return value is the engine's own read-back
+    /// ([`BindXRunOutcome`]) under GNU's protocol
+    /// (bashline.c:4692-4703).
+    pub fn run_bind_x_command(
+        &mut self,
+        command: &str,
+        line: &str,
+        point: usize,
+        mark: usize,
+    ) -> crate::executor::BindXRunOutcome {
+        self.executor.run_bind_x_command(command, line, point, mark)
     }
 
     // ----------------------------------------------------------
@@ -1163,6 +1341,17 @@ impl Session {
         crate::executor::shell_pwd_display_path(path)
     }
 
+    /// The `$PATH` search for a script operand (rubash#4249
+    /// Phase 1): the contract face of the script-operand PATH
+    /// lookup (shell.c:1587-1601 open_shell_script) — `name` is
+    /// searched as given first, and slash-less misses fall back
+    /// to the session's `$PATH` entries. `None` when nothing
+    /// executable is found; the caller renders GNU's own
+    /// diagnostic.
+    pub fn find_script_on_path(&self, name: &str) -> Option<PathBuf> {
+        self.executor.find_script_on_path(name)
+    }
+
     // ----------------------------------------------------------
     // Functions (§5.2 / §5.3)
     // ----------------------------------------------------------
@@ -1272,6 +1461,33 @@ impl Session {
     /// [`RunOutcome::status`] as 128 + signal.
     pub fn inject_signal(&mut self, sig: i32) {
         self.executor.inject_signal(sig);
+    }
+
+    /// Whether the last submission recorded an untrapped
+    /// hangup death (rubash#2233, rubash#4249 Phase 1): the
+    /// contract face of the non-consuming read hosts use to
+    /// defer the session finish on a stopped-jobs exit until
+    /// the mark resolves. Non-consuming: the engine's finish
+    /// ([`Session::begin_finish`]) takes the mark.
+    pub fn hangup_death_pending(&self) -> bool {
+        self.executor.hangup_death_pending()
+    }
+
+    /// The `Send + Sync` console-signal injection handle
+    /// (rubash#4249 Phase 1): the contract face for the
+    /// cross-thread console notes hosts used to take from the
+    /// driver module directly. [`Session`] is `!Send`, and
+    /// [`Session::interrupt`] / [`Session::inject_signal`]
+    /// need `&mut` — but a console control handler, a
+    /// console-close funnel or an input watch runs on a thread
+    /// that holds no session at all. The handle is the
+    /// thread-safe form of those notes; clones are freely
+    /// `Send`able. The underlying channels are the engine's
+    /// process-level ones, so a handle obtained from any
+    /// session of this process reaches the same channels (see
+    /// [`ConsoleSignalHandle`]).
+    pub fn console_signal_handle(&self) -> super::signal::ConsoleSignalHandle {
+        super::signal::ConsoleSignalHandle::new()
     }
 
     // ----------------------------------------------------------

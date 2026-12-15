@@ -1054,3 +1054,281 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
         }
     });
 }
+
+// ---------------------------------------------------------------------------
+// rubash#4249 Phase 1: the AST-execution faces (the
+// parse-transform-execute gap and the pending-trap poll), the
+// Send+Sync console-signal handle, the script-route admission
+// predicates, the builtin-table export, the HISTSIZE value rule,
+// and the scattered executor faces as contract values. This section
+// is the unixwin/niubash#1121 seam-closure gate on the engine side:
+// a host drives every one of these through rubash::api alone, and
+// this file proves the contract shapes carry the facts.
+// ---------------------------------------------------------------------------
+
+mod phase1_faces {
+    use rubash::api::{
+        builtin_command_names, history_size_limit, AstRunOutcome, ConsoleSignalHandle, Session,
+    };
+    use rubash::lexer::tokenize;
+    use rubash::parser::parse;
+
+    fn parse_line(source: &str) -> rubash::parser::Ast {
+        parse(&tokenize(source))
+    }
+
+    #[test]
+    fn execute_ast_carries_completed_and_exit_classes() {
+        let mut session = Session::builder().build().expect("session builds");
+
+        // Completed: the walk settles the engine's own $?.
+        assert_eq!(
+            session.execute_ast(&parse_line("printf ''")),
+            AstRunOutcome::Completed
+        );
+        assert_eq!(session.last_status(), 0);
+
+        // A plain failing command is a Completed walk with a
+        // nonzero status (the same shape a driver route reports):
+        // ExitCode is the UNWIND class, not the status channel.
+        assert_eq!(
+            session.execute_ast(&parse_line("false")),
+            AstRunOutcome::Completed
+        );
+        assert_eq!(session.last_status(), 1);
+
+        // `exit N` unwinds the walk as ExitCode(N).
+        assert_eq!(
+            session.execute_ast(&parse_line("exit 5")),
+            AstRunOutcome::ExitCode(5)
+        );
+
+        // A bare top-level `return` is GNU's usage error (return.def:
+        // can only `return' from a function or sourced script) — the
+        // walk completes at the builtin's status 2. The
+        // [`AstRunOutcome::Return`] variant stays in the contract for
+        // the nested contexts (a sourced unit's own return-catch)
+        // that re-raise the unwind to their driver.
+        assert_eq!(
+            session.execute_ast(&parse_line("return 4")),
+            AstRunOutcome::Completed
+        );
+        assert_eq!(session.last_status(), 2);
+
+        // A fatal word-expansion error (the `${var:?}` class,
+        // subst.c:10416-10418) ends the run: GNU's non-interactive
+        // shell exits on it, so the top-level walk classifies the
+        // unwind as ExitCode(1) and "after" never runs. The
+        // [`AstRunOutcome::ExpansionFailure`] variant stays in the
+        // contract for the nested contexts (the eval/source bodies'
+        // DISCARD re-jump, evalstring.c:427-450) that re-raise the
+        // expansion class to their caller.
+        assert_eq!(
+            session.execute_ast(&parse_line("echo ${unset_var_xyz:?boom}")),
+            AstRunOutcome::ExitCode(1)
+        );
+        assert_eq!(
+            session.last_status(),
+            1,
+            "the fatal expansion settles the engine's $?"
+        );
+    }
+
+    #[test]
+    fn execute_ast_reports_command_not_found_as_127_at_top_level() {
+        let mut session = Session::builder().build().expect("session builds");
+        // The walker's top-level arm renders the diagnostic itself
+        // (GNU: the shell prints `name: cmd: command not found`) and
+        // keeps going at 127; the walk classifies Completed. The
+        // [`AstRunOutcome::CommandNotFound`] variant stays in the
+        // contract for the nested contexts that re-raise the error
+        // to their caller.
+        assert_eq!(
+            session.execute_ast(&parse_line("definitely_not_a_command_xyz")),
+            AstRunOutcome::Completed
+        );
+        assert_eq!(session.last_status(), 127);
+    }
+
+    #[test]
+    fn poll_pending_traps_runs_nothing_and_leaves_no_trace() {
+        let mut session = Session::builder().build().expect("session builds");
+        session.set_last_status(9);
+
+        // The empty-program poll dispatches nothing: no trap, no
+        // hook, no synthetic command, and the seeded status stands.
+        assert_eq!(session.poll_pending_traps(), AstRunOutcome::Completed);
+        assert_eq!(session.last_status(), 9);
+    }
+
+    #[test]
+    fn console_signal_handle_is_send_sync_and_inert_without_a_wait() {
+        let session = Session::builder().build().expect("session builds");
+        let handle = session.console_signal_handle();
+
+        // The reason the handle exists: it crosses thread
+        // boundaries, where the !Send Session cannot.
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<ConsoleSignalHandle>();
+
+        // The stop/quit offers are accept handshakes over the
+        // engine's foreground-wait windows: with no wait armed
+        // (the shell holds the terminal) both refuse, on every
+        // platform, and a refused offer enqueues nothing.
+        // console_interrupt is deliberately not called here: it
+        // notes the process-level mailbox, and this suite's other
+        // tests run sessions on parallel threads — the engine's
+        // own driver tests cover the note behind their arm lock.
+        assert!(!handle.offer_console_stop());
+        assert!(!handle.offer_console_quit());
+
+        // Direct construction reaches the same process-level
+        // channels (the handle is not pinned to a session).
+        let direct = ConsoleSignalHandle::new();
+        assert!(!direct.offer_console_stop());
+    }
+
+    #[test]
+    fn script_route_predicates_mirror_the_engine_gates() {
+        // The heredoc arm: a quoted delimiter whose quote never
+        // closes is an unclosed read; a closed heredoc is not.
+        assert!(rubash::api::syntax::heredoc_delimiter_unclosed(
+            "cat <<'EOFX"
+        ));
+        assert!(!rubash::api::syntax::heredoc_delimiter_unclosed(
+            "cat <<'EOFX'\nbody\nEOFX"
+        ));
+
+        assert!(rubash::api::syntax::has_unclosed_input_syntax(
+            "echo \"unclosed",
+            false
+        ));
+        assert!(!rubash::api::syntax::has_unclosed_input_syntax(
+            "echo \"closed\"",
+            false
+        ));
+
+        assert!(rubash::api::syntax::script_uses_history(
+            "set -H\nhistory -s x"
+        ));
+        assert!(!rubash::api::syntax::script_uses_history("echo plain"));
+
+        // Defining an alias does not by itself need read-time
+        // expansion (GNU: the definition is executor-side); turning
+        // the shopt on in the text does.
+        assert!(rubash::api::syntax::script_uses_aliases(
+            "shopt -s expand_aliases",
+            false
+        ));
+        assert!(
+            rubash::api::syntax::script_uses_aliases("g status", true),
+            "alias live at reader start needs read-time expansion"
+        );
+        assert!(!rubash::api::syntax::script_uses_aliases(
+            "echo plain",
+            false
+        ));
+    }
+
+    #[test]
+    fn builtin_table_export_is_sorted_and_names_builtins() {
+        let names = builtin_command_names();
+        assert!(!names.is_empty());
+        assert!(
+            names.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the exported table stays sorted (binary-search ready)"
+        );
+        assert!(names.contains(&"echo"));
+    }
+
+    #[test]
+    fn history_size_limit_is_the_histsize_value_rule() {
+        assert_eq!(history_size_limit(None), None);
+        assert_eq!(history_size_limit(Some("")), None);
+        assert_eq!(history_size_limit(Some("not-a-number")), None);
+        assert_eq!(history_size_limit(Some("-3")), None);
+        assert_eq!(history_size_limit(Some("500")), Some(500));
+    }
+
+    #[test]
+    fn script_path_and_fd0_faces_answer_off_the_session() {
+        let mut session = Session::builder().build().expect("session builds");
+
+        // A slash-less miss that exists on PATH resolves; a name
+        // with a separator is not PATH-searched; a slash-less miss
+        // that exists nowhere is None.
+        let probe = if cfg!(windows) { "cmd" } else { "sh" };
+        let found = session.find_script_on_path(probe);
+        assert!(found.is_some(), "{probe} resolves through PATH");
+        assert!(session
+            .find_script_on_path("definitely_missing_script_xyz")
+            .is_none());
+
+        // fd 0 is the process's real stdin here: the face reports
+        // None and the caller keeps reading for itself.
+        let mut line = String::new();
+        assert_eq!(session.script_fd0_line(&mut line), None);
+
+        // A pure read: no hangup mark pending on a fresh session.
+        assert!(!session.hangup_death_pending());
+    }
+
+    #[test]
+    fn bind_helpers_publish_through_the_api_module() {
+        // The re-exports are the builtin's own parsers and tables:
+        // a host parses a binding spec and formats a dump line with
+        // the same code `bind` runs.
+        let spec = rubash::api::bind::parse_unix_command_spec("\"\\C-r\": printf 'hi\\n'");
+        assert!(spec.is_ok());
+
+        let positional =
+            rubash::api::bind::parse_positional_binding("\"\\C-a\": beginning-of-line");
+        assert!(positional.is_ok());
+
+        assert_eq!(
+            rubash::api::bind::format_macro_plain("\\C-t", "text"),
+            "\\C-t outputs text"
+        );
+        assert_eq!(
+            rubash::api::bind::format_variable_plain("editing-mode", "emacs"),
+            "editing-mode is set to `emacs'"
+        );
+
+        assert!(rubash::api::bind::READLINE_FUNCTIONS.contains(&"beginning-of-line"));
+        assert!(
+            !rubash::api::bind::DEFAULT_FUNCTION_BINDINGS.is_empty(),
+            "the default function table carries the GNU defaults"
+        );
+
+        // The inputrc reader runs offline: an env snapshot and an
+        // include loader, no session.
+        let env = rubash::api::bind::InputrcEnv {
+            term: Some("xterm"),
+            editing_mode: None,
+        };
+        let parsed = rubash::api::bind::parse_inputrc_with_env(
+            "set editing-mode vi\nControl-a: beginning-of-line\n",
+            "fixture-inputrc",
+            &env,
+            &mut |_| None,
+        );
+        assert_eq!(
+            parsed
+                .variables
+                .iter()
+                .find(|(name, _)| name == "editing-mode"),
+            Some(&("editing-mode".to_string(), "vi".to_string())),
+            "the inputrc body parses to variables and bindings"
+        );
+
+        // The offline reader's set-keyword rule.
+        assert_eq!(
+            rubash::api::bind::strip_set_keyword("set editing-mode vi"),
+            Some("editing-mode vi")
+        );
+        assert_eq!(
+            rubash::api::bind::strip_set_keyword("Control-a: beginning-of-line"),
+            None
+        );
+    }
+}
