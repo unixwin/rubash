@@ -178,15 +178,42 @@ fn rm_missing_operand_is_an_error() {
 }
 
 #[test]
-fn rm_force_still_reports_missing_operand() {
-    let (out, dir) = run_in_scratch("rm -f", "no-operand-force");
-    clean(dir);
-    assert_eq!(out.status, 1, "stderr={:?}", out.stderr);
-    assert!(
-        out.stderr.contains("missing operand"),
-        "stderr={:?}",
-        out.stderr
-    );
+fn rm_force_with_no_operands_exits_zero_silently() {
+    // POSIX / GNU coreutils `rm`: `-f` / `--force` with no operands exits 0
+    // silently (autoconf checks `rm -f` / `rm -fr`; unixwin/niubash#1291).
+    for (idx, cmd) in [
+        "rm -f",
+        "rm -fr",
+        "rm -rf",
+        "rm --force",
+        "rm -f --",
+        "rm -fv",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (out, dir) = run_in_scratch(cmd, &format!("no-operand-force-{idx}"));
+        clean(dir);
+        assert_eq!(
+            out.status, 0,
+            "cmd={cmd:?} stdout={:?} stderr={:?}",
+            out.stdout, out.stderr
+        );
+        assert!(out.stdout.is_empty(), "cmd={cmd:?} stdout={:?}", out.stdout);
+        assert!(out.stderr.is_empty(), "cmd={cmd:?} stderr={:?}", out.stderr);
+    }
+
+    // Without `-f`, missing operands still report an error and exit 1.
+    for (idx, cmd) in ["rm -r", "rm --"].iter().enumerate() {
+        let (out, dir) = run_in_scratch(cmd, &format!("no-operand-noforce-{idx}"));
+        clean(dir);
+        assert_eq!(out.status, 1, "cmd={cmd:?} stderr={:?}", out.stderr);
+        assert!(
+            out.stderr.contains("missing operand"),
+            "cmd={cmd:?} stderr={:?}",
+            out.stderr
+        );
+    }
 }
 
 #[test]
