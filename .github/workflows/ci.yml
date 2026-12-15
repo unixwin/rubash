@@ -118,7 +118,9 @@ jobs:
       # gate (unlike the cli_tests lane, which runs in the separate
       # visible-but-not-yet-gating cli-tests job below).
       - name: Run marker leak golden tests
-        run: cargo nextest run --test marker_leak_golden --test issue824_marker_decode_boundary_regressions --profile ci
+        run: >-
+          cargo nextest run --test marker_leak_golden --test issues_0600_0999
+          issue824_marker_decode_boundary_regressions --profile ci
 
       # rubash#2036 S5: the three-way sync corpus for the 34
       # builtin/WinuxCmd conflict names (tests/difftest/cases-2036).
@@ -129,9 +131,9 @@ jobs:
       # battery, pkg10 H cell).
       - name: Run 2036 sync corpus tests
         run: >-
-          cargo nextest run --test issue2036_s5_sync_corpus
-          --test issue2043_sync_a_class_regressions
-          --test issue2046_sync_b_class_regressions --profile ci
+          cargo nextest run --test issues_2000_2299
+          issue2036_s5_sync_corpus issue2043_sync_a_class_regressions
+          issue2046_sync_b_class_regressions --profile ci
 
       # rubash#2250: the PIPESTATUS wait-race pins
       # (tests/issue2250_pipestatus_wait_race_regressions.rs) assert a
@@ -351,11 +353,13 @@ jobs:
 
       # rubash#1026 hard gate (RC audit item 6, ruled 2026-10-28): the live
       # /dev/tcp loopback pin (exec 3<> + read -u 3) lives in
-      # tests/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs,
-      # which no CI job executes — its Windows face was never CI-proven.
-      # Run it as its own step so a red here fails this job on its own.
+      # tests/issues_1000_1299/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs
+      # (rubash#4202 fold; the stem was a top-level target when the gate was
+      # ruled), which no other CI job executes — its Windows face was never
+      # CI-proven. Run it as its own step so a red here fails this job on
+      # its own.
       - name: Run issue1026 dev/tcp loopback pin (hard gate)
-        run: cargo test --test issue1025_1026_1068_1103_1359_redirect_fd_regressions issue_1026_dev_tcp_live_endpoint_round_trips -- --exact
+        run: cargo test --test issues_1000_1299 issue1025_1026_1068_1103_1359_redirect_fd_regressions::issue_1026_dev_tcp_live_endpoint_round_trips -- --exact
 
       # Re-record protocol runner leg (see tests/regression.rs module
       # header): record the suite snapshots with THIS runner's engine and

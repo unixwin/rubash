@@ -32,6 +32,8 @@ mod issue2036_s2_introspection_windows;
 mod issue2036_s3_posix_source_special;
 #[path = "issues_2000_2299/issue2036_s4_projection_regressions.rs"]
 mod issue2036_s4_projection_regressions;
+#[path = "issues_2000_2299/issue2036_s5_sync_corpus.rs"]
+mod issue2036_s5_sync_corpus;
 #[path = "issues_2000_2299/issue2039_close_final_state_regressions.rs"]
 mod issue2039_close_final_state_regressions;
 #[path = "issues_2000_2299/issue2040_optionsview_flagonly_regressions.rs"]
@@ -40,8 +42,12 @@ mod issue2040_optionsview_flagonly_regressions;
 mod issue2042_filefd_test_r_regressions;
 #[path = "issues_2000_2299/issue2042_proc_write_einval_regressions.rs"]
 mod issue2042_proc_write_einval_regressions;
+#[path = "issues_2000_2299/issue2043_sync_a_class_regressions.rs"]
+mod issue2043_sync_a_class_regressions;
 #[path = "issues_2000_2299/issue2046_s6_four_cells.rs"]
 mod issue2046_s6_four_cells;
+#[path = "issues_2000_2299/issue2046_sync_b_class_regressions.rs"]
+mod issue2046_sync_b_class_regressions;
 #[path = "issues_2000_2299/issue2053_coproc_wait_race_regressions.rs"]
 mod issue2053_coproc_wait_race_regressions;
 #[path = "issues_2000_2299/issue2057_coproc_exec_close_race_regressions.rs"]
