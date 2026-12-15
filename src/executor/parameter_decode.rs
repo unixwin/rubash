@@ -602,7 +602,34 @@ fn decode_parameter_pattern_quotes_impl(pattern: &str, source_quotes: bool) -> S
 /// escaped form -- the embedded expander turns `\$` / \` / `\"` into data
 /// characters instead of opening a substitution or a quote span.
 fn push_literal_pattern_str(output: &mut String, value: &str) {
-    for ch in value.chars() {
+    use crate::executor::markers::{COMSUB_PAYLOAD_SENTINEL, LITERAL_CHAR_ESCAPE};
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        // rubash#4653: preserve U+E400 literal-escape pairs and
+        // `U+E319<hex><hex>;` comsub payload carriers intact so CTLESC is not
+        // injected between the hex digits and `;` (which would prevent the
+        // pattern matcher's `decode_payload_sentinels_to_pairs` from decoding
+        // control bytes like `\001`).
+        if ch == LITERAL_CHAR_ESCAPE {
+            output.push(ch);
+            if let Some(next) = chars.next() {
+                output.push(next);
+            }
+            continue;
+        }
+        if ch == COMSUB_PAYLOAD_SENTINEL {
+            let mut probe = chars.clone();
+            if let (Some(high), Some(low), Some(';')) = (probe.next(), probe.next(), probe.next()) {
+                if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() {
+                    output.push(ch);
+                    output.push(high);
+                    output.push(low);
+                    output.push(';');
+                    chars = probe;
+                    continue;
+                }
+            }
+        }
         push_literal_pattern_char(output, ch);
     }
 }
