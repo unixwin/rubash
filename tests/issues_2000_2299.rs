@@ -194,6 +194,8 @@ mod issue2234_chained_output_procsub_regressions;
 mod issue2235_list_input_procsub_regressions;
 #[path = "issues_2000_2299/issue2236_nested_signal_death_regressions.rs"]
 mod issue2236_nested_signal_death_regressions;
+#[path = "issues_2000_2299/issue2237_bracket_word_expansion.rs"]
+mod issue2237_bracket_word_expansion;
 #[path = "issues_2000_2299/issue2238_external_stdin_drain_regressions.rs"]
 mod issue2238_external_stdin_drain_regressions;
 #[path = "issues_2000_2299/issue2239_function_heredoc_redirected_frame_regressions.rs"]
@@ -208,6 +210,8 @@ mod issue2244_compound_pipeline_deadlock_regressions;
 mod issue2246_compound_redirect_entry_binding_regressions;
 #[path = "issues_2000_2299/issue2249_function_readwrite_fd0_regressions.rs"]
 mod issue2249_function_readwrite_fd0_regressions;
+#[path = "issues_2000_2299/issue2250_pipestatus_wait_race_regressions.rs"]
+mod issue2250_pipestatus_wait_race_regressions;
 #[path = "issues_2000_2299/issue2255_pipeline_stage_redirects.rs"]
 mod issue2255_pipeline_stage_redirects;
 #[path = "issues_2000_2299/issue2256_devfd_fresh_open_regressions.rs"]
