@@ -16,3 +16,5 @@ mod issue4635_cd_physical_collapse_slashes;
 mod issue4653_pattern_comsub_quoting;
 #[path = "issues_4600_4799/issue4655_comsub_herestring_quotes.rs"]
 mod issue4655_comsub_herestring_quotes;
+#[path = "issues_4600_4799/issue4661_sleep_fastpath_redirects.rs"]
+mod issue4661_sleep_fastpath_redirects;

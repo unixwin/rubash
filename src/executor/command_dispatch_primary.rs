@@ -165,6 +165,15 @@ impl Executor {
                         &mut self.shell_state.env_vars,
                         "sleep",
                     );
+                    // rubash#4661: apply the command's redirections before
+                    // sleeping, matching GNU (`sleep 0 > f` creates `f`,
+                    // `2>`/`>>`/`&>`/`3>` open their targets, and a failed open
+                    // such as `sleep 0 > no/f` reports the error and exits 1
+                    // without sleeping).
+                    if self.apply_no_output_builtin_redirects_with_status(cmd)? {
+                        self.exit_code = 1;
+                        return Ok(Some(Ok(())));
+                    }
                     // GNU sleep is an external child process, so the waiting
                     // shell is interruptible: a caught signal is recorded
                     // (trap.c:545 trap_handler -> trap.c:537 set_trap_state)
