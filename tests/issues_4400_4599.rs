@@ -47,6 +47,8 @@ mod issue4479_dev_fd_glob;
 mod issue4472_proc_self_environ_redirect;
 #[path = "issues_4400_4599/issue4474_bg_pipeline_bang_last_member.rs"]
 mod issue4474_bg_pipeline_bang_last_member;
+#[path = "issues_4400_4599/issue4476_patsub_quoted_braced_replacement.rs"]
+mod issue4476_patsub_quoted_braced_replacement;
 #[path = "issues_4400_4599/issue4480_compgen_drive_root.rs"]
 mod issue4480_compgen_drive_root;
 #[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
