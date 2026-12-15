@@ -1864,7 +1864,11 @@ mod registry_consistency {
     const SRC_EXTERNAL_FILE: &str = include_str!("external_file_builtins.rs");
     const SRC_EXTERNAL_INNER: &str = include_str!("external_inner.rs");
     const SRC_PIPELINE: &str = include_str!("pipeline_exec.rs");
-    const SRC_COMSUB: &str = include_str!("command_substitution.rs");
+    const SRC_COMSUB: &str = concat!(
+        include_str!("command_substitution/mod.rs"),
+        include_str!("command_substitution/body_scan.rs"),
+        include_str!("command_substitution/layout.rs"),
+    );
     const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");
     const SRC_COMSUB_VALUES: &str = include_str!("command_substitution_values.rs");
     const SRC_LOOKUP_PATHS: &str = include_str!("lookup_paths.rs");
