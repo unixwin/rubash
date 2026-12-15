@@ -68,7 +68,7 @@ impl ArithDynamicContext {
             "FUNCNAME" => self.funcname_top.clone(),
             // groups_words() is the single GROUPS source (general.c
             // get_groupset port); keep both readers on it.
-            "GROUPS" => Some(groups_words().get(0).cloned().unwrap_or_default()),
+            "GROUPS" => Some(groups_words().first().cloned().unwrap_or_default()),
             "BASH_COMMAND" => Some(
                 self.debug_trap_command
                     .clone()

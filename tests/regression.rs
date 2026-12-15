@@ -7011,7 +7011,7 @@ mod issue_4473 {
         let names: Vec<&str> = stdout.lines().map(str::trim).collect();
         for expected in ["stat", "meminfo", "net", "self"] {
             assert!(
-                names.iter().any(|name| *name == expected),
+                names.contains(&expected),
                 "{expected} not listed; stdout:\n{stdout}"
             );
         }
@@ -7036,7 +7036,7 @@ mod issue_4473 {
         let names: Vec<&str> = stdout.lines().map(str::trim).collect();
         for expected in ["status", "stat", "cmdline"] {
             assert!(
-                names.iter().any(|name| *name == expected),
+                names.contains(&expected),
                 "{expected} not listed; stdout:\n{stdout}"
             );
         }

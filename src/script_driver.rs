@@ -442,7 +442,7 @@ fn expand_group_aliases_inner(
     if !executor.alias_expansion_enabled() || executor.shell_state.aliases.is_empty() {
         return (source.to_string(), Vec::new(), Vec::new());
     }
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let lookup = move |word: &str| {
         executor.shell_state.aliases.get(word).map(|alias| {
             (
@@ -1327,7 +1327,7 @@ pub(crate) fn read_next_source_group(
     let mut heredoc_scan_state = HeredocScanState::default();
     let mut group: Vec<(String, bool)> = Vec::new();
     let start_line = *index + 1;
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     // rubash#3205: the extglob parse gate at this group's entry,
     // captured before the gather's feeder can land any of the
     // group's own flips at its unit boundaries. Callers that
@@ -1447,7 +1447,7 @@ pub(crate) fn read_next_source_group(
             }
             Front::None => {
                 let declared =
-                    stdin_heredoc_line_declarations(&expanded_line, &mut heredoc_scan_state);
+                    stdin_heredoc_line_declarations(expanded_line, &mut heredoc_scan_state);
                 saw_heredoc = saw_heredoc
                     || (!declared.is_empty()
                         && (expanded_line.contains("$(")
@@ -1457,7 +1457,7 @@ pub(crate) fn read_next_source_group(
             }
         }
         if !is_body {
-            paren_depth += line_paren_delta(&expanded_line);
+            paren_depth += line_paren_delta(expanded_line);
         }
         group.push((text.to_string(), is_body));
         pending.push_str(raw);
@@ -2217,8 +2217,8 @@ fn run_history_group(
     entry_extended_glob: Option<bool>,
     trailing_newline: bool,
 ) -> i32 {
-    let history_on = executor.get_env("__RUBASH_SETOPT_history").as_deref() == Some("1");
-    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand").as_deref() == Some("1");
+    let history_on = executor.get_env("__RUBASH_SETOPT_history") == Some("1");
+    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand") == Some("1");
     // SEVAL_NOHIST contexts (PROMPT_COMMAND runner, eval.c:305 ->
     // execute_variable_command -> parse_and_execute): the runner text is
     // not a readline line — GNU neither history-expands nor records it, and
@@ -2226,10 +2226,8 @@ fn run_history_group(
     // inside PROMPT_COMMAND still act on the live session list. Skipping
     // the record here is what keeps a theme's `history -a` from flushing
     // the runner itself into $HISTFILE on every prompt.
-    let seval_nohist = executor
-        .get_env(crate::executor::Executor::PROMPT_COMMAND_NOHIST)
-        .as_deref()
-        == Some("1");
+    let seval_nohist =
+        executor.get_env(crate::executor::Executor::PROMPT_COMMAND_NOHIST) == Some("1");
     let history_on = history_on && !seval_nohist;
     let histexpand_on = histexpand_on && !seval_nohist;
     // rubash#2072: respawn transport text (a respawned `&`/coproc/procsub
@@ -2247,7 +2245,7 @@ fn run_history_group(
         crate::executor::RESPAWNED_CHILD.load(std::sync::atomic::Ordering::Relaxed);
     let history_on = history_on && !respawn_transport;
     let histexpand_on = histexpand_on && !respawn_transport;
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let cmdhist = shopt_state_enabled(executor, "cmdhist", true);
     let lithist = shopt_state_enabled(executor, "lithist", false);
     let histverify = shopt_state_enabled(executor, "histverify", false);
@@ -2740,10 +2738,10 @@ pub(crate) fn unclosed_compound_open_line(text: &str) -> Option<usize> {
                     stack.pop();
                 }
             }
-            "esac" | "fi" | "done" | "}" => {
-                if stack.last().map(|(closer, _)| *closer) == Some(token.value.as_str()) {
-                    stack.pop();
-                }
+            "esac" | "fi" | "done" | "}"
+                if stack.last().map(|(closer, _)| *closer) == Some(token.value.as_str()) =>
+            {
+                stack.pop();
             }
             _ => {}
         }
@@ -4007,11 +4005,7 @@ impl CommentAwareScan {
             return false;
         }
         // parse.y:3937: `#` opens a comment only at word start.
-        if ch == '#'
-            && !self.double
-            && self
-                .prev
-                .map_or(true, |p| p == '\n' || p == ' ' || p == '\t')
+        if ch == '#' && !self.double && self.prev.is_none_or(|p| p == '\n' || p == ' ' || p == '\t')
         {
             self.in_comment = true;
             self.prev = Some(ch);
@@ -4877,11 +4871,7 @@ pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNod
 /// returns ExitCode(2), with none of its unit-mates running. Returns
 /// true when a parse error was found (and the list rewritten).
 pub(crate) fn apply_parse_error_unit_voiding(ast: &mut crate::parser::Ast) -> bool {
-    let Some(err_pos) = ast
-        .commands
-        .iter()
-        .position(|command| command_tree_has_parse_error(command))
-    else {
+    let Some(err_pos) = ast.commands.iter().position(command_tree_has_parse_error) else {
         return false;
     };
     let error_node = first_parse_error_node(&ast.commands[err_pos])
@@ -5246,7 +5236,7 @@ fn run_source_impl_inner_body(
     // The heredoc collector must see the complete script before command
     // substitution balance is checked: parentheses in a heredoc body are
     // literal data, not shell syntax.
-    let parse_posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let parse_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     // rubash#351: a `<<` whose delimiter word carries an unterminated quote
     // fails the WORD read at EOF — GNU read_token_word (parse.y:5419-5437)
     // reports `unexpected EOF while looking for matching `q'' and gathers
@@ -9647,7 +9637,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
             ));
         }
 
-        let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+        let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
         if !pending_heredocs.is_empty() || stdin_source_needs_more_posix(&pending, stdin_posix) {
             continue;
         }
@@ -9781,7 +9771,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
 /// line between `set -o history' and the first `history' builtin was
 /// silently dropped (rubash#1629, #1668).
 fn record_stdin_group_if_armed(executor: &mut Executor, pending: &str) {
-    if executor.get_env("__RUBASH_SETOPT_history").as_deref() != Some("1") {
+    if executor.get_env("__RUBASH_SETOPT_history") != Some("1") {
         return;
     }
     let Some(session) = executor.ensure_session_history() else {
@@ -9800,7 +9790,7 @@ fn record_stdin_group_if_armed(executor: &mut Executor, pending: &str) {
         || executor.get_env("HISTTIMEFORMAT").is_some();
     session
         .borrow_mut()
-        .record(trimmed, &control, &ignore, histsize, comment_char_armed);
+        .record(trimmed, control, ignore, histsize, comment_char_armed);
 }
 
 /// Whether a finish pass's stream-end duties write the engine
@@ -10011,8 +10001,7 @@ impl<'e> FinishPass<'e> {
             // NOT gated on interactivity: a non-interactive shell that ran
             // `set -o history` appends its session lines at exit too
             // (rubash#1049 — the save used to sit inside `if interactive`).
-            let remember_on_history =
-                self.executor.get_env("__RUBASH_SETOPT_history").as_deref() == Some("1");
+            let remember_on_history = self.executor.get_env("__RUBASH_SETOPT_history") == Some("1");
             if remember_on_history {
                 if let Some(session) = self.executor.get_session_history() {
                     let write_ts = self.executor.get_env("HISTTIMEFORMAT").is_some();
@@ -10298,7 +10287,7 @@ pub enum InteractiveExpansion {
 /// HISTEXPAND_DEFAULT (bashhist.c:288): on. Expansion state (histexpand.c
 /// statics) persists in the shell state across calls.
 pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> InteractiveExpansion {
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let chars = executor.get_env("histchars").unwrap_or("!^#");
     let mut chars = chars.chars();
     let ctx = HistCtx {
@@ -10327,7 +10316,7 @@ pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> Inte
     let wants_expansion = line.contains(ctx.chars.expand) || line.contains(ctx.chars.subst);
     // bashhist.c:574 gate on history_expansion; `set +H` writes the flag
     // off, unset means the interactive default (bashhist.c:288).
-    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand").as_deref() != Some("0");
+    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand") != Some("0");
     if !wants_expansion || !histexpand_on {
         return InteractiveExpansion::Execute(line.to_string());
     }
@@ -10359,7 +10348,6 @@ pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> Inte
             // report_prolog via get_name_for_error).
             let name = executor
                 .get_env("__RUBASH_SHELL_NAME")
-                .as_deref()
                 .unwrap_or("bash")
                 .to_string();
             eprintln!("{name}: {}", result.text);
