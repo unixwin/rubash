@@ -7,6 +7,9 @@ mod c_stub_regressions;
 #[path = "compat_windows/console_window_gate.rs"]
 mod console_window_gate;
 
+#[path = "compat_windows/dual_layer_etc_fallback_regressions.rs"]
+mod dual_layer_etc_fallback_regressions;
+
 #[path = "compat_windows/ms_stopbleed_regressions.rs"]
 mod ms_stopbleed_regressions;
 

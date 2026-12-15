@@ -10,6 +10,9 @@ mod a3_f4_mapfile_callback_modifies;
 #[path = "compat_builtins/a3_r58b_type_slash_names.rs"]
 mod a3_r58b_type_slash_names;
 
+#[path = "compat_builtins/empty_operand_funnel_regressions.rs"]
+mod empty_operand_funnel_regressions;
+
 #[path = "compat_builtins/help_pages.rs"]
 mod help_pages;
 
@@ -18,6 +21,9 @@ mod help_pattern_scan_regressions;
 
 #[path = "compat_builtins/pr2822_compgen_directory_symlinks_regressions.rs"]
 mod pr2822_compgen_directory_symlinks_regressions;
+
+#[path = "compat_builtins/readonly_mark_alloc_regressions.rs"]
+mod readonly_mark_alloc_regressions;
 
 #[path = "compat_builtins/rm_directory_semantics.rs"]
 mod rm_directory_semantics;
