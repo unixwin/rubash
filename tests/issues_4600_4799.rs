@@ -12,3 +12,5 @@ mod issue4641_path_shell_form;
 
 #[path = "issues_4600_4799/issue4653_pattern_comsub_quoting.rs"]
 mod issue4653_pattern_comsub_quoting;
+#[path = "issues_4600_4799/issue4655_comsub_herestring_quotes.rs"]
+mod issue4655_comsub_herestring_quotes;

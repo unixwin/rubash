@@ -4548,13 +4548,9 @@ impl Executor {
                             return Some(input);
                         }
                     }
-                    // Legacy fallback (should not be reached with typed carrier)
-                    let mut input = if let Some(pre) = preexpanded_stdin_body(word) {
-                        pre.to_string()
-                    } else {
-                        decode_ansi_c_quoted_word(word)
-                            .unwrap_or_else(|| self.expand_embedded_parameters_for_heredoc(word))
-                    };
+                    // rubash#4655: a here-string word undergoes quote removal
+                    // (GNU redir.c:373 heredoc_expand), matching expand_here_string_mut.
+                    let mut input = self.expand_here_string(word);
                     input.push('\n');
                     Some(input)
                 });
@@ -4982,13 +4978,9 @@ impl Executor {
                 return Some(input);
             }
         }
-        // Legacy fallback (should not be reached with typed carrier)
-        let mut input = if let Some(pre) = preexpanded_stdin_body(word) {
-            pre.to_string()
-        } else {
-            decode_ansi_c_quoted_word(word)
-                .unwrap_or_else(|| self.expand_embedded_parameters_for_heredoc(word))
-        };
+        // rubash#4655: a here-string word undergoes quote removal
+        // (GNU redir.c:373 heredoc_expand), matching expand_here_string_mut.
+        let mut input = self.expand_here_string(word);
         input.push('\n');
         Some(input)
     }

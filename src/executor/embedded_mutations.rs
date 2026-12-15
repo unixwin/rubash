@@ -320,41 +320,36 @@ impl Executor {
         // marker introducers before the body is staged; literal user 0x11
         // bytes entered through source are raw-byte-marker tagged and are
         // not affected (rubash#3816).
-        let carrier_decoded = crate::executor::markers::decode_word_position_carriers(&expanded);
-        let dequoted = crate::executor::markers::dequote_ctlesc_pairs_cow(&carrier_decoded);
-        let sentinel_stripped = crate::executor::markers::strip_split_on_spaces_sentinel(&dequoted);
-        let decoded = crate::executor::execution_misc::decode_command_substitution_payload(
-            &crate::executor::markers::restore_bare_sentinels(
-                &sentinel_stripped,
-                &[
-                    (crate::executor::markers::DATA_BACKSLASH, "\\"),
-                    (crate::executor::markers::PROTECTED_BACKSLASH, "\\"),
-                ],
-            ),
-        );
-        crate::executor::execution_misc::decode_stdin_body_enq(&decoded)
+        finalize_here_string_expansion(&expanded)
     }
 
-    /// Segment walker for the here-string word: a top-level `'...'` span is
-    /// literal (GNU subst.c:11882-11886); `$'...'` gets ANSI-C decoding;
-    /// `"..."` spans and unquoted segments go through the heredoc-mode
-    /// expansion walker, where a `'` inside double quotes is data (parse.y
-    /// read_token_word's double-quote scanner never opens single-quote
-    /// state). Substitution units (`$(...)`, `${...}`, `` `...` ``) own
-    /// their internal quoting (parse.y parse_matched_pair), so the bare-
-    /// segment scanner skips them whole instead of reading their quotes as
-    /// span delimiters.
-    fn expand_here_string_segments(&mut self, raw: &str) -> String {
-        let chars: Vec<char> = raw.chars().collect();
-        let mut output = String::new();
-        let mut index = 0usize;
+    /// Read-only (`&self`) twin of `expand_here_string_mut` used by
+    /// `stdin_string_for_command` (e.g. `cat <<< "3"` inside arithmetic
+    /// expansion `$(( ... ))`, rubash#4655). Shares the exact segment walker
+    /// and value-boundary marker finalizer so single quotes, double quotes,
+    /// ANSI-C quotes, and backslash escapes undergo quote removal identically
+    /// to GNU `redir.c:373 heredoc_expand`.
+    pub(in crate::executor) fn expand_here_string(&self, word: &str) -> String {
+        if let Some(pre) = preexpanded_stdin_body(word) {
+            return crate::executor::execution_misc::decode_stdin_body_enq(pre);
+        }
+        let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
+        let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
+        let expanded = crate::executor::expand_braced_replacement::with_assignment_rhs(|| {
+            expand_here_string_segments_with(word, |segment, sink| {
+                sink.push_str(&self.expand_embedded_parameters_for_heredoc(segment));
+            })
+        });
+        finalize_here_string_expansion(&expanded)
+    }
 
-        let expand_segment = |executor: &mut Self, segment: &str, sink: &mut String| {
+    fn expand_here_string_segments(&mut self, raw: &str) -> String {
+        expand_here_string_segments_with(raw, |segment, sink| {
             // rubash#2676: a here-string word expands at the same
             // do_redirections point as a heredoc body (redir.c:373
             // heredoc_expand, r_reading_string), in the same single
             // left-to-right pass — walk it in order too.
-            sink.push_str(&executor.expand_embedded_parameters_mut_inner(
+            sink.push_str(&self.expand_embedded_parameters_mut_inner(
                 segment,
                 SubstitutionQuoteContext::Unquoted,
                 true,
@@ -367,132 +362,7 @@ impl Executor {
                 false,
                 false,
             ));
-        };
-
-        while index < chars.len() {
-            if chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')) {
-                let quote = chars[index + 1];
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 2,
-                    quote,
-                    quote == '\'',
-                ) {
-                    let body: String = chars[index + 2..end].iter().collect();
-                    if quote == '\'' {
-                        output.push_str(&crate::executor::parse_helpers::decode_ansi_c_escapes(
-                            &body,
-                        ));
-                    } else {
-                        expand_segment(self, &body, &mut output);
-                    }
-                    index = end + 1;
-                    continue;
-                } else {
-                    // Unclosed unit: advance as data rather than spin.
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            if chars[index] == '\'' {
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 1,
-                    '\'',
-                    false,
-                ) {
-                    output.push_str(&chars[index + 1..end].iter().collect::<String>());
-                    index = end + 1;
-                    continue;
-                } else {
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            if chars[index] == '"' {
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 1,
-                    '"',
-                    false,
-                ) {
-                    let body: String = chars[index + 1..end].iter().collect();
-                    expand_segment(self, &body, &mut output);
-                    index = end + 1;
-                    continue;
-                } else {
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            let mut pending_start = index;
-            while index < chars.len()
-                && chars[index] != '\''
-                && chars[index] != '"'
-                && !(chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')))
-            {
-                if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
-                    if let Some(close) =
-                        crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
-                    {
-                        index = close.min(chars.len());
-                        continue;
-                    }
-                }
-                if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
-                    if let Some(close) =
-                        crate::executor::compound_exec::skip_braced_case_pattern_unit(
-                            &chars,
-                            index + 1,
-                        )
-                    {
-                        index = close + 1;
-                        continue;
-                    }
-                }
-                if chars[index] == '`' {
-                    index += 1;
-                    while index < chars.len() && chars[index] != '`' {
-                        if chars[index] == '\\' && index + 1 < chars.len() {
-                            index += 1;
-                        }
-                        index += 1;
-                    }
-                    if index < chars.len() {
-                        index += 1;
-                    }
-                    continue;
-                }
-                if chars[index] == '\\' && index + 1 < chars.len() {
-                    // GNU parse.y:5366-5398 read_token_word: an unquoted
-                    // backslash quotes exactly the next character, which
-                    // survives as a quoted literal (got_escaped_character,
-                    // parse.y:5694-5706). Flush the pending expandable run,
-                    // then emit the escaped character as data.
-                    if pending_start < index {
-                        let segment: String = chars[pending_start..index].iter().collect();
-                        expand_segment(self, &segment, &mut output);
-                    }
-                    output.push(chars[index + 1]);
-                    index += 2;
-                    pending_start = index;
-                    continue;
-                }
-                index += 1;
-            }
-            if pending_start < index {
-                let segment: String = chars[pending_start..index].iter().collect();
-                expand_segment(self, &segment, &mut output);
-            }
-        }
-
-        output
+        })
     }
 
     /// Expands a here-string from a typed carrier. Returns the preexpanded
@@ -5206,4 +5076,161 @@ mod case_pattern_region_tests {
             (0, false)
         );
     }
+}
+
+fn finalize_here_string_expansion(expanded: &str) -> String {
+    let carrier_decoded = crate::executor::markers::decode_word_position_carriers(expanded);
+    let dequoted = crate::executor::markers::dequote_ctlesc_pairs_cow(&carrier_decoded);
+    let sentinel_stripped = crate::executor::markers::strip_split_on_spaces_sentinel(&dequoted);
+    let ansi_stripped = crate::executor::markers::strip_ansi_c_ifs_guard(&sentinel_stripped);
+    let decoded = crate::executor::execution_misc::decode_command_substitution_payload(
+        &crate::executor::markers::restore_bare_sentinels(
+            &ansi_stripped,
+            &[
+                (crate::executor::markers::DATA_BACKSLASH, "\\"),
+                (crate::executor::markers::PROTECTED_BACKSLASH, "\\"),
+            ],
+        ),
+    );
+    crate::executor::execution_misc::decode_stdin_body_enq(&decoded)
+}
+
+/// Segment walker for the here-string word: a top-level `'...'` span is
+/// literal (GNU subst.c:11882-11886); `$'...'` gets ANSI-C decoding;
+/// `"..."` spans and unquoted segments go through the heredoc-mode
+/// expansion walker, where a `'` inside double quotes is data (parse.y
+/// read_token_word's double-quote scanner never opens single-quote
+/// state). Substitution units (`$(...)`, `${...}`, `` `...` ``) own
+/// their internal quoting (parse.y parse_matched_pair), so the bare-
+/// segment scanner skips them whole instead of reading their quotes as
+/// span delimiters.
+fn expand_here_string_segments_with(
+    raw: &str,
+    mut expand_segment: impl FnMut(&str, &mut String),
+) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut output = String::new();
+    let mut index = 0usize;
+
+    while index < chars.len() {
+        if chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')) {
+            let quote = chars[index + 1];
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 2,
+                quote,
+                quote == '\'',
+            ) {
+                let body: String = chars[index + 2..end].iter().collect();
+                if quote == '\'' {
+                    output.push_str(&crate::executor::parse_helpers::decode_ansi_c_escapes(
+                        &body,
+                    ));
+                } else {
+                    expand_segment(&body, &mut output);
+                }
+                index = end + 1;
+                continue;
+            } else {
+                // Unclosed unit: advance as data rather than spin.
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        if chars[index] == '\'' {
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 1,
+                '\'',
+                false,
+            ) {
+                output.push_str(&chars[index + 1..end].iter().collect::<String>());
+                index = end + 1;
+                continue;
+            } else {
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        if chars[index] == '"' {
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 1,
+                '"',
+                false,
+            ) {
+                let body: String = chars[index + 1..end].iter().collect();
+                expand_segment(&body, &mut output);
+                index = end + 1;
+                continue;
+            } else {
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        let mut pending_start = index;
+        while index < chars.len()
+            && chars[index] != '\''
+            && chars[index] != '"'
+            && !(chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')))
+        {
+            if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
+                if let Some(close) =
+                    crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
+                {
+                    index = close.min(chars.len());
+                    continue;
+                }
+            }
+            if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
+                if let Some(close) =
+                    crate::executor::compound_exec::skip_braced_case_pattern_unit(&chars, index + 1)
+                {
+                    index = close + 1;
+                    continue;
+                }
+            }
+            if chars[index] == '`' {
+                index += 1;
+                while index < chars.len() && chars[index] != '`' {
+                    if chars[index] == '\\' && index + 1 < chars.len() {
+                        index += 1;
+                    }
+                    index += 1;
+                }
+                if index < chars.len() {
+                    index += 1;
+                }
+                continue;
+            }
+            if chars[index] == '\\' && index + 1 < chars.len() {
+                // GNU parse.y:5366-5398 read_token_word: an unquoted
+                // backslash quotes exactly the next character, which
+                // survives as a quoted literal (got_escaped_character,
+                // parse.y:5694-5706). Flush the pending expandable run,
+                // then emit the escaped character as data.
+                if pending_start < index {
+                    let segment: String = chars[pending_start..index].iter().collect();
+                    expand_segment(&segment, &mut output);
+                }
+                output.push(chars[index + 1]);
+                index += 2;
+                pending_start = index;
+                continue;
+            }
+            index += 1;
+        }
+        if pending_start < index {
+            let segment: String = chars[pending_start..index].iter().collect();
+            expand_segment(&segment, &mut output);
+        }
+    }
+
+    output
 }
