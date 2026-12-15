@@ -4966,123 +4966,6 @@ pub(in crate::executor) fn update_command_substitution_case_depth_region(
 fn command_substitution_separator_allows_reserved_word(ch: char) -> bool {
     matches!(ch, ';' | '&' | '|' | '(' | ')' | '\n')
 }
-#[cfg(test)]
-mod case_pattern_region_tests {
-    use super::update_command_substitution_case_depth_region;
-
-    /// Drive the word machine over `source`, one char per call, and return
-    /// the final (case_depth, case_pattern_region).
-    fn scan(source: &str) -> (usize, bool) {
-        let mut word = String::new();
-        let mut case_depth = 0usize;
-        let mut word_boundary = true;
-        let mut current_word_boundary = true;
-        let mut case_in_stage = 0u8;
-        let mut region = false;
-        // rubash#380: the `esac` previous-token witness — the last
-        // significant char fed before the current one.
-        let mut prev_sig: Option<char> = None;
-        // The machine completes a word only AT a delimiter character, so a
-        // source that ends with the bare final word never closes it — append
-        // the newline separator a real comsub body's `)` supplies.
-        let mut source = source.to_string();
-        source.push('\n');
-        let chars: Vec<char> = source.chars().collect();
-        for (index, ch) in chars.iter().copied().enumerate() {
-            let rest: String = chars[index + 1..].iter().collect();
-            update_command_substitution_case_depth_region(
-                ch,
-                false,
-                false,
-                &mut word,
-                &mut case_depth,
-                &mut word_boundary,
-                &mut current_word_boundary,
-                &rest,
-                &mut case_in_stage,
-                &mut region,
-                prev_sig,
-            );
-            if crate::lexer::esac_prev_token_char(ch) {
-                prev_sig = Some(ch);
-            }
-        }
-        (case_depth, region)
-    }
-
-    #[test]
-    fn pattern_position_case_is_not_the_keyword() {
-        // rubash#380: `$(case y in (b|case) echo x;; esac)` — the pattern
-        // `case` must not inflate case_depth (GNU parse.y:3177-3186
-        // PST_CASEPAT).
-        assert_eq!(scan("case y in (b|case) echo x;; esac"), (0, false));
-        assert_eq!(scan("case y in (case) echo x;; esac"), (0, false));
-        assert_eq!(scan("case y in case) echo x;; esac"), (0, false));
-        assert_eq!(scan("case y in b|case) echo x;; esac"), (0, false));
-    }
-
-    #[test]
-    fn plain_case_clauses_still_count() {
-        assert_eq!(scan("case y in (b) echo x;; esac"), (0, false));
-        assert_eq!(scan("case y in b) echo x;; esac"), (0, false));
-        // Nested case in a clause body stays balanced.
-        assert_eq!(
-            scan("case y in (b) case q in (c) :;; esac;; esac"),
-            (0, false)
-        );
-    }
-
-    #[test]
-    fn empty_case_and_clause_terminators() {
-        // `case WORD in esac` closes at the directly-after-in esac
-        // (parse.y:3433-3441)...
-        assert_eq!(scan("case y in esac"), (0, false));
-        // ...but `(esac` is a pattern (phantom rule 4, parse.y:3183) —
-        // the count stays open until the real esac.
-        assert_eq!(scan("case y in (esac) :;; esac"), (0, false));
-        // A clause terminator re-arms the region: a keyword in the NEXT
-        // pattern list is a pattern.
-        assert_eq!(scan("case y in (a) :;; (case) :;; esac"), (0, false));
-        assert_eq!(scan("case y in b) :;; case*|z) :;; esac"), (0, false));
-    }
-
-    /// rubash#380 `esac` previous-token rule (parse.y:3177-3186
-    /// CHECK_FOR_RESERVED_WORD): `esac' is WORD data only when the
-    /// previous token is `|' (Posix rule 4) or the pattern-list `('
-    /// (phantom rule 4); every other boundary `esac' — after `;;', at a
-    /// clause-body start — is the ESAC keyword. The old
-    /// `)`-then-evidence forward lookahead misjudged `;; esac)` whenever
-    /// a construct outside the case supplied the evidence (nested comsub
-    /// bodies). GNU-verified vs WSL bash 5.3.0.
-    #[test]
-    fn esac_after_pipe_or_pattern_paren_is_pattern_text() {
-        // `a|esac` / `(esac)` / `(case|esac)`: pattern text — the depth
-        // only returns at the final keyword `esac`.
-        assert_eq!(scan("case b in a|esac) x;; esac"), (0, false));
-        assert_eq!(scan("case b in (esac) x;; esac"), (0, false));
-        assert_eq!(scan("case y in (case|esac) x;; esac"), (0, false));
-        // Word characters of the completing word are NOT the previous
-        // token: `(case|esac)` must not read `esac` as following a word.
-        assert_eq!(scan("case y in (b|case) x;; esac"), (0, false));
-    }
-
-    #[test]
-    fn esac_after_clause_separator_is_the_keyword() {
-        // After `;;` (region re-armed) the `esac` closes the case.
-        assert_eq!(scan("case b in (b) n;; esac"), (0, false));
-        // Clause-body start (`x) esac`): PST_CASEPAT is off, the `esac`
-        // is the keyword (GNU errors later on the stray `;;` — the depth
-        // must return here).
-        assert_eq!(scan("case b in x) esac;; esac"), (0, false));
-        // The nested-comsub shape from the issue: the inner `;;` before
-        // the inner `esac` belongs to the INNER case, not evidence for a
-        // forward lookahead.
-        assert_eq!(
-            scan("case y in (b) echo $(case b in (b) n;; esac);; esac"),
-            (0, false)
-        );
-    }
-}
 
 fn finalize_here_string_expansion(expanded: &str) -> String {
     let carrier_decoded = crate::executor::markers::decode_word_position_carriers(expanded);
@@ -5100,7 +4983,6 @@ fn finalize_here_string_expansion(expanded: &str) -> String {
     );
     crate::executor::execution_misc::decode_stdin_body_enq(&decoded)
 }
-
 /// Segment walker for the here-string word: a top-level `'...'` span is
 /// literal (GNU subst.c:11882-11886); `$'...'` gets ANSI-C decoding;
 /// `"..."` spans and unquoted segments go through the heredoc-mode
@@ -5239,4 +5121,122 @@ fn expand_here_string_segments_with(
     }
 
     output
+}
+
+#[cfg(test)]
+mod case_pattern_region_tests {
+    use super::update_command_substitution_case_depth_region;
+
+    /// Drive the word machine over `source`, one char per call, and return
+    /// the final (case_depth, case_pattern_region).
+    fn scan(source: &str) -> (usize, bool) {
+        let mut word = String::new();
+        let mut case_depth = 0usize;
+        let mut word_boundary = true;
+        let mut current_word_boundary = true;
+        let mut case_in_stage = 0u8;
+        let mut region = false;
+        // rubash#380: the `esac` previous-token witness — the last
+        // significant char fed before the current one.
+        let mut prev_sig: Option<char> = None;
+        // The machine completes a word only AT a delimiter character, so a
+        // source that ends with the bare final word never closes it — append
+        // the newline separator a real comsub body's `)` supplies.
+        let mut source = source.to_string();
+        source.push('\n');
+        let chars: Vec<char> = source.chars().collect();
+        for (index, ch) in chars.iter().copied().enumerate() {
+            let rest: String = chars[index + 1..].iter().collect();
+            update_command_substitution_case_depth_region(
+                ch,
+                false,
+                false,
+                &mut word,
+                &mut case_depth,
+                &mut word_boundary,
+                &mut current_word_boundary,
+                &rest,
+                &mut case_in_stage,
+                &mut region,
+                prev_sig,
+            );
+            if crate::lexer::esac_prev_token_char(ch) {
+                prev_sig = Some(ch);
+            }
+        }
+        (case_depth, region)
+    }
+
+    #[test]
+    fn pattern_position_case_is_not_the_keyword() {
+        // rubash#380: `$(case y in (b|case) echo x;; esac)` — the pattern
+        // `case` must not inflate case_depth (GNU parse.y:3177-3186
+        // PST_CASEPAT).
+        assert_eq!(scan("case y in (b|case) echo x;; esac"), (0, false));
+        assert_eq!(scan("case y in (case) echo x;; esac"), (0, false));
+        assert_eq!(scan("case y in case) echo x;; esac"), (0, false));
+        assert_eq!(scan("case y in b|case) echo x;; esac"), (0, false));
+    }
+
+    #[test]
+    fn plain_case_clauses_still_count() {
+        assert_eq!(scan("case y in (b) echo x;; esac"), (0, false));
+        assert_eq!(scan("case y in b) echo x;; esac"), (0, false));
+        // Nested case in a clause body stays balanced.
+        assert_eq!(
+            scan("case y in (b) case q in (c) :;; esac;; esac"),
+            (0, false)
+        );
+    }
+
+    #[test]
+    fn empty_case_and_clause_terminators() {
+        // `case WORD in esac` closes at the directly-after-in esac
+        // (parse.y:3433-3441)...
+        assert_eq!(scan("case y in esac"), (0, false));
+        // ...but `(esac` is a pattern (phantom rule 4, parse.y:3183) —
+        // the count stays open until the real esac.
+        assert_eq!(scan("case y in (esac) :;; esac"), (0, false));
+        // A clause terminator re-arms the region: a keyword in the NEXT
+        // pattern list is a pattern.
+        assert_eq!(scan("case y in (a) :;; (case) :;; esac"), (0, false));
+        assert_eq!(scan("case y in b) :;; case*|z) :;; esac"), (0, false));
+    }
+
+    /// rubash#380 `esac` previous-token rule (parse.y:3177-3186
+    /// CHECK_FOR_RESERVED_WORD): `esac' is WORD data only when the
+    /// previous token is `|' (Posix rule 4) or the pattern-list `('
+    /// (phantom rule 4); every other boundary `esac' — after `;;', at a
+    /// clause-body start — is the ESAC keyword. The old
+    /// `)`-then-evidence forward lookahead misjudged `;; esac)` whenever
+    /// a construct outside the case supplied the evidence (nested comsub
+    /// bodies). GNU-verified vs WSL bash 5.3.0.
+    #[test]
+    fn esac_after_pipe_or_pattern_paren_is_pattern_text() {
+        // `a|esac` / `(esac)` / `(case|esac)`: pattern text — the depth
+        // only returns at the final keyword `esac`.
+        assert_eq!(scan("case b in a|esac) x;; esac"), (0, false));
+        assert_eq!(scan("case b in (esac) x;; esac"), (0, false));
+        assert_eq!(scan("case y in (case|esac) x;; esac"), (0, false));
+        // Word characters of the completing word are NOT the previous
+        // token: `(case|esac)` must not read `esac` as following a word.
+        assert_eq!(scan("case y in (b|case) x;; esac"), (0, false));
+    }
+
+    #[test]
+    fn esac_after_clause_separator_is_the_keyword() {
+        // After `;;` (region re-armed) the `esac` closes the case.
+        assert_eq!(scan("case b in (b) n;; esac"), (0, false));
+        // Clause-body start (`x) esac`): PST_CASEPAT is off, the `esac`
+        // is the keyword (GNU errors later on the stray `;;` — the depth
+        // must return here).
+        assert_eq!(scan("case b in x) esac;; esac"), (0, false));
+        // The nested-comsub shape from the issue: the inner `;;` before
+        // the inner `esac` belongs to the INNER case, not evidence for a
+        // forward lookahead.
+        assert_eq!(
+            scan("case y in (b) echo $(case b in (b) n;; esac);; esac"),
+            (0, false)
+        );
+    }
 }
