@@ -176,11 +176,7 @@ fn issue2514_registry_names_describe_as_path_file() {
         "{}",
         out.stdout
     );
-    assert!(
-        lines.iter().any(|l| *l == "sed is /usr/bin/sed"),
-        "{}",
-        out.stdout
-    );
+    assert!(lines.contains(&"sed is /usr/bin/sed"), "{}", out.stdout);
     assert!(!out.stdout.contains("emulation"), "{}", out.stdout);
 }
 

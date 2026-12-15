@@ -41,8 +41,7 @@ pub(in crate::executor) fn split_mapfile_input(
             .all(|b| !is_assignment_carrier_byte(u32::from(b)) && b != 0xEE)
     {
         let strip = trim_delimiter;
-        let mut values = Vec::new();
-        values.reserve(std::cmp::min(input.len() / 8, 65_536) + 1);
+        let mut values = Vec::with_capacity(std::cmp::min(input.len() / 8, 65_536) + 1);
         let mut start = 0;
         for (index, &byte) in input.as_bytes().iter().enumerate() {
             if byte != delim {
@@ -74,8 +73,7 @@ pub(in crate::executor) fn split_mapfile_input(
         return Vec::new();
     }
     let strip = trim_delimiter || delim == 0;
-    let mut values = Vec::new();
-    values.reserve(std::cmp::min(bytes.len() / 8, 65_536) + 1);
+    let mut values = Vec::with_capacity(std::cmp::min(bytes.len() / 8, 65_536) + 1);
     let mut start = 0;
     for (index, &byte) in bytes.iter().enumerate() {
         if byte != delim {

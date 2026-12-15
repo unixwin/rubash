@@ -98,9 +98,7 @@ pub(in crate::executor) fn conditional_regex_operands(args: &[String]) -> Option
 /// evaluation).
 pub(in crate::executor) fn needs_extglob_reassembly(args: &[String]) -> bool {
     args.windows(2).any(|pair| {
-        pair[1] == "("
-            && pair[0] != "!"
-            && pair[0].ends_with(|c: char| matches!(c, '*' | '?' | '+' | '@' | '!'))
+        pair[1] == "(" && pair[0] != "!" && pair[0].ends_with(['*', '?', '+', '@', '!'])
     })
 }
 
@@ -113,8 +111,8 @@ pub(in crate::executor) fn reassemble_extglob_args(args: &[String]) -> Vec<Strin
         // Detect extglob: word ending with *?+@! followed by "("
         if i + 1 < args.len()
             && args[i + 1] == "("
-            && !(args[i] == "!" || args[i] == "!")
-            && args[i].ends_with(|c: char| matches!(c, '*' | '?' | '+' | '@' | '!'))
+            && args[i] != "!"
+            && args[i].ends_with(['*', '?', '+', '@', '!'])
         {
             // Merge everything before the extglob with adjacent non-operator words
             // If the previous result entry is a non-operator word, merge with it

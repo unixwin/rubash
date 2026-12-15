@@ -1103,14 +1103,14 @@ impl Executor {
                             .map(|value| parameter_char_length(&value).to_string())
                             .unwrap_or_else(|| "0".to_string());
                     }
-                    return parameter_char_length(&target_value).to_string();
+                    return parameter_char_length(target_value).to_string();
                 }
                 if let Some(crate::shell::Variable {
                     value: crate::shell::ShellValue::Scalar(scalar),
                     ..
                 }) = self.shell_state.variables.get(&cell)
                 {
-                    return parameter_char_length(&scalar).to_string();
+                    return parameter_char_length(scalar).to_string();
                 }
                 return "0".to_string();
             }
@@ -1130,7 +1130,7 @@ impl Executor {
                         .map(|value| parameter_char_length(&value).to_string())
                         .unwrap_or_else(|| "0".to_string());
                 }
-                if let Some(index) = key.parse::<usize>().ok() {
+                if let Ok(index) = key.parse::<usize>() {
                     return self
                         .shell_state
                         .env_vars
@@ -1160,7 +1160,7 @@ impl Executor {
                         .map(|value| parameter_char_length(&value).to_string())
                         .unwrap_or_else(|| "0".to_string())
                 } else {
-                    parameter_char_length(&value).to_string()
+                    parameter_char_length(value).to_string()
                 }
             })
             .unwrap_or_else(|| "0".to_string())

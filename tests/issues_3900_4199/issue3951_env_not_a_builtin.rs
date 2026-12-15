@@ -49,6 +49,9 @@ fn shell_bin() -> PathBuf {
 struct Output {
     stdout: String,
     stderr: String,
+    // clippy::dead_code: mirrors the oracle's Output shape; the pins
+    // below assert stdout/stderr only.
+    #[allow(dead_code)]
     code: Option<i32>,
 }
 

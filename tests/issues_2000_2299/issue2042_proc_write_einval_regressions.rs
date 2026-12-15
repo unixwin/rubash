@@ -39,10 +39,10 @@ const ENTRY: &str = "/proc/self/status";
 fn host_proc_open_denies_write() -> bool {
     #[cfg(unix)]
     {
-        match std::fs::OpenOptions::new().write(true).open(ENTRY) {
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => true,
-            _ => false,
-        }
+        matches!(
+            std::fs::OpenOptions::new().write(true).open(ENTRY),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied
+        )
     }
     #[cfg(not(unix))]
     {

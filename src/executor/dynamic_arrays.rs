@@ -68,7 +68,7 @@ impl ArithDynamicContext {
             "FUNCNAME" => self.funcname_top.clone(),
             // groups_words() is the single GROUPS source (general.c
             // get_groupset port); keep both readers on it.
-            "GROUPS" => Some(groups_words().get(0).cloned().unwrap_or_default()),
+            "GROUPS" => Some(groups_words().first().cloned().unwrap_or_default()),
             "BASH_COMMAND" => Some(
                 self.debug_trap_command
                     .clone()
@@ -955,9 +955,7 @@ impl Executor {
             // PIPESTATUS arm above.
             "BASH_ARGV0" => {
                 let cells = self.shell_state.dynamic_cells.borrow();
-                let Some(value) = cells.values.get("BASH_ARGV0") else {
-                    return None;
-                };
+                let value = cells.values.get("BASH_ARGV0")?;
                 let mut flags = String::new();
                 flags.push_str(readonly);
                 flags.push_str(exported);
@@ -1878,10 +1876,10 @@ impl Executor {
     /// - exactly one own frame: it is element 0 unless the seed pop
     ///   removes it, in which case the innermost inherited source is;
     /// - no own frames: the innermost inherited source, if any.
-    /// The nameref and UNSET_DYNAMIC_VARS gates are the same ones
-    /// the general view applies; a name that resolves AWAY from
-    /// BASH_SOURCE keeps the general path, which stays the single
-    /// implementation for every other shape.
+    ///   The nameref and UNSET_DYNAMIC_VARS gates are the same ones
+    ///   the general view applies; a name that resolves AWAY from
+    ///   BASH_SOURCE keeps the general path, which stays the single
+    ///   implementation for every other shape.
     pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
         match self.nameref_resolution("BASH_SOURCE") {
             NamerefResolution::Target(target) => {

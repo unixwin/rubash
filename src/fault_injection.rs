@@ -68,9 +68,9 @@ mod active {
                 WriteFaultKind::Enospc => {
                     // Matches rubash#1898's /dev/full ENOSPC payload so
                     // sh_chkwrite renders "No space left on device" on all platforms.
-                    io::Error::new(io::ErrorKind::Other, "No space left on device")
+                    io::Error::other("No space left on device")
                 }
-                WriteFaultKind::Eio => io::Error::new(io::ErrorKind::Other, "Input/output error"),
+                WriteFaultKind::Eio => io::Error::other("Input/output error"),
             }
         }
     }

@@ -1803,7 +1803,7 @@ fn command_allows_compound_start(command: &CommandNode) -> bool {
 /// (one token, no subshell); with extglob off it errors like the rest.
 /// (An earlier reading of audit #452 generalized that lexer fact into
 /// a parser admission — that is what this fixes.)
-
+///
 /// Compound-body re-parse that keeps the enclosing parse's diagnostic
 /// context. Body token slices carry absolute script-line positions, and
 /// GNU yyerror echoes the whole physical input line (parse.y:6813-6824

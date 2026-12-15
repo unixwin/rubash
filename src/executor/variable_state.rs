@@ -1006,6 +1006,8 @@ impl Executor {
         Some(entry)
     }
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn restore_temporary_assignments(
         &mut self,
         previous: Vec<(
@@ -1093,7 +1095,7 @@ impl Executor {
                 .tempenv_propagated_names
                 .iter()
                 .find(|(propagated, _)| propagated == &name)
-                .map(|(_, attrs)| attrs.clone())
+                .map(|(_, attrs)| *attrs)
             {
                 deferred_attrs.push((name, attrs));
                 continue;

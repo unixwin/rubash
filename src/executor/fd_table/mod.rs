@@ -464,7 +464,7 @@ impl FdTable {
     fn evict_adopted_copy_from(&mut self, target: crate::fd::HANDLE) -> bool {
         let mut victims: Vec<Rc<FileFd>> = Vec::new();
         for entry in self.entries.values() {
-            for file in [
+            for f in [
                 match &entry.read {
                     Some(FdReadEndpoint::File(f)) => Some(f),
                     _ => None,
@@ -473,15 +473,16 @@ impl FdTable {
                     Some(FdWriteEndpoint::File(f)) => Some(f),
                     _ => None,
                 },
-            ] {
-                if let Some(f) = file {
-                    if f.adopted
-                        && !f.is_retired()
-                        && f.handle == target
-                        && !victims.iter().any(|v| Rc::ptr_eq(v, f))
-                    {
-                        victims.push(f.clone());
-                    }
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if f.adopted
+                    && !f.is_retired()
+                    && f.handle == target
+                    && !victims.iter().any(|v| Rc::ptr_eq(v, f))
+                {
+                    victims.push(f.clone());
                 }
             }
         }
@@ -577,6 +578,9 @@ impl FdTable {
     /// matching GNU's `exec 3>file` and the #3213 materialized
     /// handles.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     fn place_persistent_file(&mut self, fd: u32, file: &Rc<FileFd>) -> Option<Rc<FileFd>> {
         if !self.kernel_place_persistent {
             return None;
@@ -688,6 +692,9 @@ impl FdTable {
     /// (dup2 closed whatever held the number) and installs the arms
     /// without the free-only materialization step.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     fn place_persistent_dup_arms(
         &mut self,
         target: u32,
@@ -1086,7 +1093,7 @@ impl FdTable {
     ) -> (FdReadEndpoint, bool) {
         #[cfg(unix)]
         {
-            return match endpoint {
+            match endpoint {
                 FdReadEndpoint::File(file) => match self.place_persistent_file(fd, &file) {
                     Some(placed) => (FdReadEndpoint::File(placed), true),
                     None => (FdReadEndpoint::File(file), false),
@@ -1098,7 +1105,7 @@ impl FdTable {
                     }
                 }
                 other => (other, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1116,7 +1123,7 @@ impl FdTable {
     ) -> (FdWriteEndpoint, bool) {
         #[cfg(unix)]
         {
-            return match endpoint {
+            match endpoint {
                 FdWriteEndpoint::File(file) => match self.place_persistent_file(fd, &file) {
                     Some(placed) => (FdWriteEndpoint::File(placed), true),
                     None => (FdWriteEndpoint::File(file), false),
@@ -1128,7 +1135,7 @@ impl FdTable {
                     }
                 }
                 other => (other, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1177,7 +1184,7 @@ impl FdTable {
                     _ => return (read, write, false),
                 },
             };
-            return match self.place_persistent_file(fd, &file) {
+            match self.place_persistent_file(fd, &file) {
                 Some(placed) => {
                     let read = match read {
                         FdReadEndpoint::File(f) if Rc::ptr_eq(&f, &file) => {
@@ -1194,7 +1201,7 @@ impl FdTable {
                     (read, write, true)
                 }
                 None => (read, write, false),
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1215,7 +1222,7 @@ impl FdTable {
             if fd < Self::SHELL_FD_BASE {
                 return endpoint;
             }
-            return match endpoint {
+            match endpoint {
                 FdReadEndpoint::File(file) => match Self::materialized_handle(fd, file.handle) {
                     Some(handle) => {
                         // rubash#3917: when the descriptor already
@@ -1258,7 +1265,7 @@ impl FdTable {
                     }
                 }
                 other => other,
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1275,7 +1282,7 @@ impl FdTable {
             if fd < Self::SHELL_FD_BASE {
                 return endpoint;
             }
-            return match endpoint {
+            match endpoint {
                 FdWriteEndpoint::File(file) => match Self::materialized_handle(fd, file.handle) {
                     Some(handle) => {
                         // rubash#3917: see materialize_read_endpoint.
@@ -1312,7 +1319,7 @@ impl FdTable {
                     }
                 }
                 other => other,
-            };
+            }
         }
         #[cfg(not(unix))]
         {
@@ -1588,8 +1595,8 @@ impl FdTable {
             // materializing the new one — dup2 onto fd closes whatever
             // descriptor held that number, and dropping the old FileFd
             // afterwards would close the new descriptor a second time.
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1633,8 +1640,8 @@ impl FdTable {
             let entry = self.entry_mut(fd, dynamic);
             // rubash#3213: drop the previous endpoints BEFORE
             // materializing the new one (see open_input).
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1688,8 +1695,8 @@ impl FdTable {
             let entry = self.entry_mut(fd, dynamic);
             // rubash#3213: drop the previous endpoints BEFORE
             // materializing the new ones (see open_input).
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             // rubash#3917: the replace-dup2 already closed the
             // outgoing descriptor that held this number — mark it
             // retired so the retire step below cannot close the new
@@ -1818,8 +1825,8 @@ impl FdTable {
             // target closes whatever descriptor held that number, and
             // dropping the old FileFd afterwards would close the new
             // descriptor a second time.
-            outgoing_read = std::mem::replace(&mut entry.read, None);
-            outgoing_write = std::mem::replace(&mut entry.write, None);
+            outgoing_read = entry.read.take();
+            outgoing_write = entry.write.take();
             #[cfg(unix)]
             if dup_placed {
                 entry.read = read;
@@ -1912,7 +1919,7 @@ impl FdTable {
     pub(crate) fn close_coproc_endpoints_for_subshell(&mut self) {
         let fds: Vec<u32> = self.entries.keys().copied().collect();
         for fd in fds {
-            let has_coproc_arm = self.entries.get(&fd).map_or(false, |entry| {
+            let has_coproc_arm = self.entries.get(&fd).is_some_and(|entry| {
                 matches!(entry.read, Some(FdReadEndpoint::CoprocStdout { .. }))
                     || matches!(entry.write, Some(FdWriteEndpoint::CoprocStdin { .. }))
             });
@@ -1933,28 +1940,28 @@ impl FdTable {
     pub(crate) fn is_open_for_read(&self, fd: u32) -> bool {
         self.entries
             .get(&fd)
-            .map_or(false, |entry| !entry.closed && entry.read.is_some())
+            .is_some_and(|entry| !entry.closed && entry.read.is_some())
     }
 
     pub(crate) fn is_open_for_write(&self, fd: u32) -> bool {
         self.entries
             .get(&fd)
-            .map_or(false, |entry| !entry.closed && entry.write.is_some())
+            .is_some_and(|entry| !entry.closed && entry.write.is_some())
     }
 
     /// Open in either direction — POSIX descriptors are not directional.
     pub(crate) fn is_open(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| {
-            !entry.closed && (entry.read.is_some() || entry.write.is_some())
-        })
+        self.entries
+            .get(&fd)
+            .is_some_and(|entry| !entry.closed && (entry.read.is_some() || entry.write.is_some()))
     }
 
     pub(crate) fn is_closed(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| entry.closed)
+        self.entries.get(&fd).is_some_and(|entry| entry.closed)
     }
 
     pub(crate) fn is_dynamic(&self, fd: u32) -> bool {
-        self.entries.get(&fd).map_or(false, |entry| entry.dynamic)
+        self.entries.get(&fd).is_some_and(|entry| entry.dynamic)
     }
 
     pub(crate) fn has_entry(&self, fd: u32) -> bool {
@@ -2164,15 +2171,11 @@ impl FdTable {
     /// stream's shared offset, not at 0). No-op for other endpoint
     /// kinds.
     pub(crate) fn set_input_offset(&mut self, fd: u32, offset: usize) {
-        if let Some(entry) = self.entries.get(&fd) {
-            if let Some(read) = &entry.read {
-                if let FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) =
-                    read
-                {
-                    let mut input = input.borrow_mut();
-                    input.offset = offset.min(input.data.len());
-                }
-            }
+        if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
+            self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
+        {
+            let mut input = input.borrow_mut();
+            input.offset = offset.min(input.data.len());
         }
     }
 
@@ -2185,14 +2188,10 @@ impl FdTable {
         fd: u32,
         timing: super::timed_input::SharedTimedInput,
     ) {
-        if let Some(entry) = self.entries.get(&fd) {
-            if let Some(read) = &entry.read {
-                if let FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) =
-                    read
-                {
-                    input.borrow_mut().timing = Some(timing);
-                }
-            }
+        if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
+            self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
+        {
+            input.borrow_mut().timing = Some(timing);
         }
     }
 
@@ -2206,6 +2205,8 @@ impl FdTable {
     /// offset is shared across every duplicate of this file object, so
     /// prefetching would steal bytes from sibling slots (GNU zread reads
     /// one byte at a time off unbuffered fds for the same reason).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_file_bytes(
         &mut self,
         file: Rc<FileFd>,

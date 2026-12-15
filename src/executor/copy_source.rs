@@ -11,6 +11,6 @@ pub(in crate::executor) fn require_directory_contents_source(source: &CpNode) ->
     if source.stat()?.is_dir {
         Ok(())
     } else {
-        Err(io::Error::new(io::ErrorKind::Other, "Not a directory"))
+        Err(io::Error::other("Not a directory"))
     }
 }

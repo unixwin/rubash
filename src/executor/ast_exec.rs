@@ -1443,7 +1443,7 @@ impl Executor {
             // so a nested walk's lines never move it.
             if !noexec && self.at_discard_boundary() {
                 if let Some(line) = command.logical_line.or(command.line) {
-                    if prev_top_line.map_or(false, |previous| line > previous) {
+                    if prev_top_line.is_some_and(|previous| line > previous) {
                         self.report_pending_signal_notices_at_line(line)?;
                     }
                     prev_top_line = Some(line);
@@ -1646,8 +1646,7 @@ impl Executor {
                 // Feed subshell group stdin redirect to all body commands;
                 // FUNCTION_STDIN lives in env_vars, so the wholesale state
                 // restore at the boundary reverts it.
-                for fwd in index + 1..commands.len() {
-                    let c = &commands[fwd];
+                for c in &commands[index + 1..] {
                     if c.subshell_end {
                         if let Some(input) = self.command_input_redirect(c) {
                             self.shell_state

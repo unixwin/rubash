@@ -1466,8 +1466,8 @@ fn adjacent_run_has_process_substitution(tokens: &[Token], start: usize) -> bool
     false
 }
 
-fn collect_adjacent_assignment_process_substitution<'a>(
-    tokens: &'a [Token],
+fn collect_adjacent_assignment_process_substitution(
+    tokens: &[Token],
     current: usize,
     assignment: &Token,
 ) -> Option<(String, String, usize)> {

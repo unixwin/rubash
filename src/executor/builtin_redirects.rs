@@ -194,7 +194,7 @@ impl Executor {
                 &self.shell_state.env_vars,
             ),
         });
-        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path.into());
+        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path);
         self.store_pending_preopened(position, target, file_fd);
     }
 
@@ -867,6 +867,10 @@ impl Executor {
             .map(|_| ())
     }
 
+    // clippy::if_same_then_else: the redirect dispatch chain uses
+    // deliberately empty no-op arms (an fd_var carrier or a closed target
+    // simply consume the redirect without writing).
+    #[allow(clippy::if_same_then_else)]
     pub(in crate::executor) fn apply_no_output_builtin_redirects_with_status(
         &mut self,
         cmd: &CommandNode,

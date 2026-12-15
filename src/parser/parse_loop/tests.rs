@@ -5,11 +5,7 @@ mod stray_close_tests {
     fn marker_source(ast: &Ast) -> String {
         ast.commands
             .iter()
-            .find_map(|command| {
-                command
-                    .get_assignment("__RUBASH_PARSE_SOURCE__")
-                    .map(|value| value.clone())
-            })
+            .find_map(|command| command.get_assignment("__RUBASH_PARSE_SOURCE__").cloned())
             .unwrap_or_default()
     }
 

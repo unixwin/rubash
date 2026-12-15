@@ -431,7 +431,7 @@ fn dollar_command_substitution(
             }
         }
         update_command_substitution_case_depth(
-            &chars,
+            chars,
             index,
             ch,
             single,
@@ -819,6 +819,8 @@ fn skip_command_substitution_heredoc(
     None
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth(
     chars: &[char],
     index: usize,
@@ -976,7 +978,7 @@ fn update_command_substitution_reserved_word_depth(
         return false;
     }
 
-    let result = match word {
+    match word {
         "case" => {
             *case_depth += 1;
             *case_in_stage = 1;
@@ -1036,10 +1038,9 @@ fn update_command_substitution_reserved_word_depth(
             if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
-            return false;
+            false
         }
-    };
-    result
+    }
 }
 
 fn command_substitution_separator_allows_reserved_word(ch: char) -> bool {

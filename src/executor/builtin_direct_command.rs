@@ -29,19 +29,16 @@ impl Executor {
         let (help, operands) = {
             let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, &mut diag, false);
             let mut help = false;
-            loop {
-                match opt.next() {
-                    super::builtin_opt::OptEvent::Help => {
-                        help = true;
-                        break;
-                    }
-                    super::builtin_opt::OptEvent::End => break,
-                    // The row's spec is `""`: no option character
-                    // (and no argument-taking option) can ever arrive.
-                    super::builtin_opt::OptEvent::Opt(_)
-                    | super::builtin_opt::OptEvent::OptArg(_, _) => {
-                        unreachable!("builtin spec is \"\"")
-                    }
+            match opt.next() {
+                super::builtin_opt::OptEvent::Help => {
+                    help = true;
+                }
+                super::builtin_opt::OptEvent::End => {}
+                // The row's spec is `""`: no option character
+                // (and no argument-taking option) can ever arrive.
+                super::builtin_opt::OptEvent::Opt(_)
+                | super::builtin_opt::OptEvent::OptArg(_, _) => {
+                    unreachable!("builtin spec is \"\"")
                 }
             }
             let operands: Vec<String> = opt.operands().iter().map(|s| s.to_string()).collect();

@@ -709,7 +709,7 @@ pub(crate) fn seed_startup_traps(env_vars: &mut VarTable) {
         // exec-like bodies still arrive hard via the ORIG_IGN transport.
         #[cfg(unix)]
         if crate::signals::async_child_entry()
-            && (number == libc::SIGINT as i32 || number == libc::SIGQUIT as i32)
+            && (number == libc::SIGINT || number == libc::SIGQUIT)
         {
             continue;
         }

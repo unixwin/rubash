@@ -380,10 +380,8 @@ pub(in crate::executor) fn pattern_uses_extglob_syntax(pattern: &str) -> bool {
                 index += 2;
                 continue;
             }
-            '+' | '*' | '?' | '@' | '!' => {
-                if chars.get(index + 1) == Some(&'(') {
-                    return true;
-                }
+            '+' | '*' | '?' | '@' | '!' if chars.get(index + 1) == Some(&'(') => {
+                return true;
             }
             _ => {}
         }
@@ -541,7 +539,7 @@ fn decode_parameter_pattern_quotes_impl(pattern: &str, source_quotes: bool) -> S
                     index += 1;
                     continue;
                 }
-                if !chars[index + 1..].iter().any(|ch| *ch == '"') {
+                if !chars[index + 1..].contains(&'"') {
                     output.push('"');
                     index += 1;
                     continue;

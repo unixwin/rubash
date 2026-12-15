@@ -53,7 +53,7 @@ pub(crate) fn exit_status_signal(
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
-        return status.signal();
+        status.signal()
     }
     #[cfg(not(unix))]
     {

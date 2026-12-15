@@ -10,7 +10,7 @@
 //!   current line binds.
 //! - `cb() { unset arr; }; mapfile -C cb -c 1 -t arr` on a/b lines
 //!   -> n=1, arr=([1]="b").
-//! The pre-fix build printed n=3 [a b c] and n=2 respectively.
+//!   The pre-fix build printed n=3 [a b c] and n=2 respectively.
 
 use std::process::Command;
 

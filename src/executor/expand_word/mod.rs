@@ -1018,13 +1018,13 @@ pub(in crate::executor) fn braced_name_ends_on_quote(name: &str) -> bool {
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
         i += 1;
     }
-    if i == 0 {
-        if matches!(
+    if i == 0
+        && matches!(
             bytes.first(),
             Some(b'!' | b'@' | b'*' | b'#' | b'?' | b'$' | b'-')
-        ) {
-            i = 1;
-        }
+        )
+    {
+        i = 1;
     }
     if i < bytes.len() && bytes[i] == b'[' {
         // The name extraction this verdict mirrors is string_extract

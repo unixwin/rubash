@@ -457,9 +457,7 @@ impl Executor {
         let mut rest = word;
         while let Some(start) = rest.find("${") {
             let after_start = &rest[start + 2..];
-            let Some(end) = matching_parameter_brace(after_start) else {
-                return None;
-            };
+            let end = matching_parameter_brace(after_start)?;
             let inner = &after_start[..end];
             if let Some((name, require_non_empty)) = parse_parameter_assignment_operator(inner) {
                 // GNU only reports when the assignment is actually
@@ -557,9 +555,7 @@ impl Executor {
         let mut rest = word;
         while let Some(start) = rest.find("${") {
             let after_start = &rest[start + 2..];
-            let Some(end) = matching_parameter_brace(after_start) else {
-                return None;
-            };
+            let end = matching_parameter_brace(after_start)?;
             let inner = &after_start[..end];
             if let Some((name, require_non_empty)) = parse_parameter_assignment_operator(inner) {
                 if let Some(base) = name
@@ -676,7 +672,7 @@ impl Executor {
         if let Some(value) = self.array_element_parameter_value(name) {
             return Some(value);
         }
-        self.parameter_error_value(&name)
+        self.parameter_error_value(name)
     }
 
     /// GNU subst.c:9917 want_indir + subst.c:122 VALID_INDIR_PARAM: a `!`
@@ -973,8 +969,8 @@ impl Executor {
         // A nested `${...}` parameter inside the indirect name (eval
         // re-expansion: ${!${1}[@]}) expands first in GNU, so the tail
         // after the balanced group decides validity.
-        if expr.starts_with("${") {
-            if let Some(end) = matching_parameter_brace(&expr[2..]) {
+        if let Some(stripped) = expr.strip_prefix("${") {
+            if let Some(end) = matching_parameter_brace(stripped) {
                 let tail = &expr[end + 3..];
                 if tail.is_empty() {
                     return true;
@@ -1869,11 +1865,9 @@ impl Executor {
     /// subshells (execute_in_subshell keeps the pre-set status,
     /// execute_cmd.c:1821-1825) never fold.
     pub(in crate::executor) fn discard_fold_frame(&self) -> bool {
-        let has = self
-            .shell_state
+        self.shell_state
             .env_vars
-            .contains_key("__RUBASH_COMSUB_BODY");
-        has
+            .contains_key("__RUBASH_COMSUB_BODY")
     }
 
     /// rubash#1563: GNU's dynamic `exit_immediately_on_error`
@@ -2346,6 +2340,7 @@ impl Executor {
     /// - `Some(None)` when `name` is indirect but the source is unset or
     ///   undecidable in scan mode,
     /// - `Some(Some(target))` for the resolved target parameter name `t`.
+    ///
     /// Note: callers must check `nameref_target_name(body)` first if they want
     /// GNU's `${!nameref}` target-name form instead of indirection.
     pub(in crate::executor) fn scan_indirect_target_name(
@@ -2883,8 +2878,8 @@ impl Executor {
     /// - the verdict is POSIX-fatal: subst.c:10285-10286 makes a bad
     ///   substitution FORCE_EOF when POSIX + non-interactive + compat
     ///   > 43, which the scan's status 1 cannot express (audit
-    ///   B4-F08). The predicate mirrors the fatal arm in
-    ///   command_execute.rs.
+    ///   > B4-F08). The predicate mirrors the fatal arm in
+    ///   > command_execute.rs.
     ///
     /// Every deferral restores the pre-#3855 behavior for that slice:
     /// the scan returns nothing here and the real expansion reports
@@ -4113,21 +4108,20 @@ impl Executor {
             ('(', ')', 3)
         } else if word.starts_with("$[") {
             ('[', ']', 2)
-        } else if word.starts_with("((") {
+        } else {
+            let stripped = word.strip_prefix("((")?;
             // A command-position `((` word is parse_dparen's arithmetic
             // command when the inner group closes directly before `)` (GNU
             // accepts the arithmetic reading only then) or when the group
             // never closes at all (the arith reading is still pending at
             // EOF); the nested-subshell reinterpretation keeps `${` live.
-            if let Some(span) = Self::balanced_group_span(&word[2..], '(', ')') {
+            if let Some(span) = Self::balanced_group_span(stripped, '(', ')') {
                 if word[2 + span..].starts_with(')') {
                     return Some(2 + span + 1);
                 }
                 return None;
             }
             return Some(word.len());
-        } else {
-            return None;
         };
         let mut depth = 1usize;
         let mut single = false;
@@ -4573,13 +4567,13 @@ impl Executor {
         if let Some((tbase, tsub)) = parse_array_subscript(target) {
             if tsub == "@" || tsub == "*" {
                 true
-            } else if self.is_assoc_parameter_array(&tbase) {
-                let key = self.assoc_subscript_key(&tsub);
-                self.parameter_array_storage(&tbase)
+            } else if self.is_assoc_parameter_array(tbase) {
+                let key = self.assoc_subscript_key(tsub);
+                self.parameter_array_storage(tbase)
                     .and_then(|storage| assoc_value_at(&storage, &key))
                     .is_some()
             } else {
-                !self.nounset_indexed_element_absent(&tbase, &tsub)
+                !self.nounset_indexed_element_absent(tbase, tsub)
             }
         } else if let Ok(index) = target.parse::<usize>() {
             index == 0
@@ -4809,14 +4803,14 @@ impl Executor {
         let word_expanded = match op {
             b'-' | b'=' => {
                 if colon {
-                    value.as_deref().map_or(true, |v| v.is_empty())
+                    value.as_deref().is_none_or(|v| v.is_empty())
                 } else {
                     value.is_none()
                 }
             }
             _ => {
                 if colon {
-                    value.as_deref().map_or(false, |v| !v.is_empty())
+                    value.as_deref().is_some_and(|v| !v.is_empty())
                 } else {
                     value.is_some()
                 }
@@ -4969,9 +4963,7 @@ impl Executor {
             if !base.is_empty() && base.chars().all(|c| c.is_ascii_digit())
                 || base.len() == 1 && matches!(base, "#" | "?" | "@" | "*")
             {
-                let Some(target) = self.indirect_holder_target_name(base) else {
-                    return None;
-                };
+                let target = self.indirect_holder_target_name(base)?;
                 if target.ends_with("[@]") || target.ends_with("[*]") {
                     return None;
                 }

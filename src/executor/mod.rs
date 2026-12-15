@@ -330,6 +330,8 @@ pub struct HostExternalCommandOutput {
     pub status: i32,
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 struct HostExternalCommandHandler(
     Box<dyn FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>>,
 );
@@ -1162,6 +1164,8 @@ pub struct Executor {
     /// holding the first binder's saves and land on a different
     /// slot). Both binder restores clear the field. None outside
     /// that bracket.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     compound_binder_saves: Option<(usize, usize, Vec<(usize, u32, u32)>)>,
     /// rubash#3998 (rework): the fd slots the CURRENT exec walk
     /// (execute_stdio_only_exec_redirect) has materialized as undo
@@ -2077,6 +2081,8 @@ pub struct Executor {
     /// materialize the very file the discarded element must never
     /// create. Same shape as `pipeline_stage_restricted_refused` above.
     pipeline_stage_bad_substitution_discarded: Cell<bool>,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pipeline_stage_word_memo:
         RefCell<Option<HashMap<(usize, String, Option<String>), Vec<String>>>>,
     pipeline_stage_added_errexit_suppression: Cell<bool>,
@@ -2240,6 +2246,8 @@ pub struct Executor {
     /// `cmd.redirects` position. The tuple's String is the expanded
     /// target the producing walk saw — a consumer adopts only on an
     /// exact match, so a stale entry can never bind the wrong file.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(crate) pending_preopened_redirects: std::cell::RefCell<
         std::collections::HashMap<
             usize,
@@ -2538,6 +2546,8 @@ pub struct Executor {
     /// close record (`{var}<&-`), whose variable still names the
     /// CALLER's descriptor: undo must close the former, never the
     /// latter (rubash#2281).
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fd_var_external_undo: Vec<(
         String,
         Option<String>,

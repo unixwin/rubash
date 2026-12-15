@@ -42,7 +42,7 @@
 //! the body: `(`, `((`, `;`, `&`, `|`. The lone GNU exception is
 //! `time`, which survives as the timespec keyword (parse.y:1416);
 //! rubash keeps the #1653 pinned `time: command not found` shape
-//! for now — a disclosed anti-GNU residual.
+//! > for now — a disclosed anti-GNU residual.
 
 use std::process::Command;
 

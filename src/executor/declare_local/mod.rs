@@ -128,6 +128,8 @@ fn declare_option_scan(
 /// pairs in scan order and the first invalid byte rendered lossy,
 /// or `None` when the spec is not flag-only (an argument-kind
 /// marker is present) and the caller must use the machine.
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn scan_flag_only_spec(
     spec: &'static str,
     args: &[String],
@@ -334,12 +336,12 @@ impl Executor {
         let traced_functions = marked_env_names(&self.shell_state.env_vars, FUNC_TRACE_FUNCTIONS);
         if names.is_empty() {
             let mut functions: Vec<_> = self.shell_state.functions.iter().collect();
-            functions.sort_by(|(left, _), (right, _)| left.cmp(right));
+            functions.sort_by_key(|(left, _)| *left);
             for (name, body) in functions {
-                if exported_only && !exported_functions.iter().any(|exported| *exported == *name) {
+                if exported_only && !exported_functions.contains(name) {
                     continue;
                 }
-                if readonly && !readonly_functions.iter().any(|rn| *rn == *name) {
+                if readonly && !readonly_functions.contains(name) {
                     continue;
                 }
                 if function_names_only {
@@ -355,9 +357,9 @@ impl Executor {
                     // facet 1). The exported_only/readonly call flags
                     // above only FILTER which functions are listed
                     // (setattr.def:337 `var->attributes & attribute').
-                    let is_exported = exported_functions.iter().any(|exported| *exported == *name);
-                    let is_readonly = readonly_functions.iter().any(|rn| *rn == *name);
-                    let is_traced = traced_functions.iter().any(|tn| *tn == *name);
+                    let is_exported = exported_functions.contains(name);
+                    let is_readonly = readonly_functions.contains(name);
+                    let is_traced = traced_functions.contains(name);
                     let mut flags = String::from("-f");
                     if is_readonly {
                         flags.push('r');
@@ -1566,7 +1568,7 @@ impl Executor {
         if !local_blocked.is_empty() {
             args.retain(|arg| {
                 local_assignment_name(arg)
-                    .map_or(true, |name| !local_blocked.iter().any(|b| b == name))
+                    .is_none_or(|name| !local_blocked.iter().any(|b| b == name))
             });
         }
         // GNU variables.c:2654-2665 (make_local_variable): an
@@ -1584,9 +1586,8 @@ impl Executor {
         };
         if !noassign_blocked.is_empty() {
             args.retain(|arg| {
-                local_assignment_name(arg).map_or(true, |name| {
-                    !noassign_blocked.iter().any(|(b, _)| b == name)
-                })
+                local_assignment_name(arg)
+                    .is_none_or(|name| !noassign_blocked.iter().any(|(b, _)| b == name))
             });
         }
         // Names that were already local at this frame BEFORE this command's

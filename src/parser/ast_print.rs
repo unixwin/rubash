@@ -1703,6 +1703,10 @@ pub fn pretty_print_input(contents: &str, posix: bool) -> PrettyPrintOutcome {
 /// Returns the updated last_was_newline state, or the parse-error
 /// command node when one was read (GNU aborts pretty-printing there
 /// after the parser's stderr diagnostic).
+// clippy::result_large_err: the Err variant deliberately carries the
+// parse-error CommandNode; boxing it would reshape the internal API for
+// one cold pretty-print path.
+#[allow(clippy::result_large_err)]
 fn flush_pretty_print_chunk(
     chunk: &str,
     posix: bool,

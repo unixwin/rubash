@@ -100,9 +100,7 @@ fn issue192_temp_assignment_prefix_inside_comsub() {
 fn issue289_command_builtin_forms_stay_captured() {
     let s = Scratch::new("i289");
     let sed = sed_path();
-    let script = format!(
-        "a=$(command -V 'sed')\necho \"a=[$a]\"\nb=$(command 'echo' hi)\necho \"b=[$b]\"\nc=z$(command -v 'sed')z\necho \"c=[$c]\"\nd=$(PATH=/usr/bin; command -v sed)\necho \"d=[$d]\"\n"
-    );
+    let script = "a=$(command -V 'sed')\necho \"a=[$a]\"\nb=$(command 'echo' hi)\necho \"b=[$b]\"\nc=z$(command -v 'sed')z\necho \"c=[$c]\"\nd=$(PATH=/usr/bin; command -v sed)\necho \"d=[$d]\"\n".to_string();
     let (out, err, rc) = s.run(&script);
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(

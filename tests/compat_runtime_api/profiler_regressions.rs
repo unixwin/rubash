@@ -266,7 +266,7 @@ r=$(echo cap)
     let temp = TempScript::new("text", body);
     let text_path = temp.dir.join("report.txt");
     let collapsed_path = temp.dir.join("report.txt.collapsed");
-    let argv = vec![
+    let argv = [
         "--profile".to_string(),
         "--profile-output".to_string(),
         text_path.to_string_lossy().into_owned(),
@@ -397,7 +397,7 @@ fn fixture_text_tree_matches_normalized_output() {
     let fixture_body = include_str!("../fixtures/profiler/demo.sh");
     let temp = TempScript::new("fixture-text", fixture_body);
     let text_path = temp.dir.join("demo.txt");
-    let argv = vec![
+    let argv = [
         "--profile".to_string(),
         "--profile-output".to_string(),
         text_path.to_string_lossy().into_owned(),

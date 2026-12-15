@@ -12,12 +12,12 @@ pub enum StdinBody {
     NeedsExpansion(String),
 }
 
-impl StdinBody {
-    /// Returns the string content for storage in the legacy body field.
-    pub fn to_string(&self) -> String {
+impl std::fmt::Display for StdinBody {
+    /// Renders the string content for storage in the legacy body field.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StdinBody::Preexpanded(s) => s.clone(),
-            StdinBody::NeedsExpansion(s) => s.clone(),
+            StdinBody::Preexpanded(s) => f.write_str(s),
+            StdinBody::NeedsExpansion(s) => f.write_str(s),
         }
     }
 }
@@ -1151,6 +1151,9 @@ pub enum CoprocBodyKind {
 /// Lazily cached rendered source text for `CommandNode` (used by
 /// `Executor::set_current_command` for `$BASH_COMMAND`). Resets on `Clone`
 /// so a cloned and mutated node never serves stale text.
+// clippy::box_collection: the indirection keeps CommandNode inside its
+// size budget (parser::nodes::node_size_budget_tests::command_node_size_budget).
+#[allow(clippy::box_collection)]
 #[derive(Default)]
 pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<String>>);
 

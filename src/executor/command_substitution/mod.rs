@@ -922,7 +922,7 @@ impl Executor {
             } else {
                 Ok(1)
             }
-            .unwrap_or_else(|_| 1); // Vec<u8> writes are infallible
+            .unwrap_or(1); // Vec<u8> writes are infallible
             #[cfg(unix)]
             unsafe {
                 libc::umask(saved_mask);
@@ -955,7 +955,7 @@ impl Executor {
                 &mut out,
                 &mut err,
             )
-            .unwrap_or_else(|_| 1); // Vec<u8> writes are infallible
+            .unwrap_or(1); // Vec<u8> writes are infallible
             let _ = std::io::stderr().write_all(&err);
             self.last_command_substitution_status.set(Some(status));
             return String::from_utf8_lossy(&out)

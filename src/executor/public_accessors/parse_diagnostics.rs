@@ -417,6 +417,7 @@ impl Executor {
     /// The echo line is the physical line of the enclosing input at
     /// the error's line, read from the reader unit text the driver
     /// parks on the shell state (see [`Self::comsub_body_echo_source`]);
+    ///
     /// routes with no parked unit text keep the stored body fragment.
     pub(crate) fn report_comsub_body_parse_error(
         &self,

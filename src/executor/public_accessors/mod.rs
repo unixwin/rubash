@@ -341,7 +341,7 @@ impl Executor {
     pub fn hangup_death_pending(&self) -> bool {
         #[cfg(unix)]
         {
-            self.termsig_death_pending == Some(libc::SIGHUP as i32)
+            self.termsig_death_pending == Some(libc::SIGHUP)
         }
         #[cfg(not(unix))]
         {
@@ -355,7 +355,7 @@ impl Executor {
     pub fn take_hangup_death_pending(&mut self) -> bool {
         #[cfg(unix)]
         {
-            if self.termsig_death_pending == Some(libc::SIGHUP as i32) {
+            if self.termsig_death_pending == Some(libc::SIGHUP) {
                 self.termsig_death_pending = None;
                 return true;
             }
@@ -492,10 +492,10 @@ impl Executor {
     /// GNU execute_cmd.c:4886-4888: mark the running simple command as
     /// a failed POSIX special builtin (the builtin returned an
     /// > EX_SHERRBASE error class — EX_USAGE for the caller here); the
-    /// dispatch gate in execute_materialized_command converts the mark
-    /// into the non-interactive POSIX exit (execute_cmd.c:1004-1017).
-    /// For builtin-layer code that holds the Executor across the module
-    /// boundary (builtins/source.rs) and cannot touch the field.
+    /// > dispatch gate in execute_materialized_command converts the mark
+    /// > into the non-interactive POSIX exit (execute_cmd.c:1004-1017).
+    /// > For builtin-layer code that holds the Executor across the module
+    /// > boundary (builtins/source.rs) and cannot touch the field.
     pub(crate) fn mark_special_builtin_failed(&self) {
         self.special_builtin_failed.set(true);
     }
@@ -716,7 +716,8 @@ impl Executor {
         let rl_settings = crate::builtins::complete::ReadlineCompletionSettings::from_bind_registry(
             &self.shell_state.bind_registry.borrow(),
         );
-        let outcome = crate::builtins::complete::complete_line_candidates_with_dynamic_detailed(
+
+        crate::builtins::complete::complete_line_candidates_with_dynamic_detailed(
             line,
             cursor,
             &self.shell_state.completion_specs,
@@ -726,8 +727,7 @@ impl Executor {
             &job_names,
             dynamic,
             &rl_settings,
-        );
-        outcome
+        )
     }
 
     /// The canonical list of shell builtin command names (mirrors

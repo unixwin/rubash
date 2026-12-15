@@ -480,78 +480,6 @@ fn mapfile_drain_redirect_form(
     true
 }
 
-#[cfg(test)]
-mod mapfile_drain_redirect_form_tests {
-    use super::mapfile_drain_redirect_form;
-    use std::collections::HashMap;
-
-    fn words(list: &[&str]) -> Vec<String> {
-        list.iter().map(|word| word.to_string()).collect()
-    }
-
-    fn drain(list: &[&str]) -> bool {
-        mapfile_drain_redirect_form(&words(list), &HashMap::new())
-    }
-
-    #[test]
-    fn plain_and_option_forms_drain() {
-        assert!(drain(&["mapfile"]));
-        assert!(drain(&["mapfile", "arr"]));
-        assert!(drain(&["mapfile", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-t"]));
-        assert!(drain(&["readarray", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-d", "x", "arr"]));
-        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
-        assert!(drain(&["mapfile", "--", "arr"]));
-        // The `-n` here is -d's delimiter argument, not a bound.
-        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
-        assert!(drain(&["x=1", "mapfile", "arr"]));
-        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
-        assert!(drain(&["command", "mapfile", "arr"]));
-    }
-
-    #[test]
-    fn zero_bound_and_fd0_forms_drain() {
-        assert!(drain(&["mapfile", "-n", "0", "arr"]));
-        assert!(drain(&["mapfile", "-n0", "arr"]));
-        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u0", "arr"]));
-    }
-
-    #[test]
-    fn bounded_and_foreign_forms_decline() {
-        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-n1", "arr"]));
-        assert!(!drain(&["mapfile", "-n"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
-        assert!(!drain(&["mapfile", "-x", "arr"]));
-        assert!(!drain(&["cat"]));
-        assert!(!drain(&["read", "x"]));
-        assert!(!drain(&["builtin", "cat"]));
-        assert!(!drain(&["x=1"]));
-        assert!(!drain(&[]));
-    }
-
-    #[test]
-    fn function_shadow_declines() {
-        let mut functions = HashMap::new();
-        functions.insert(
-            "mapfile".to_string(),
-            std::rc::Rc::new(crate::parser::Ast {
-                commands: Vec::new(),
-            }),
-        );
-        assert!(!mapfile_drain_redirect_form(
-            &words(&["mapfile", "arr"]),
-            &functions
-        ));
-    }
-}
-
 fn dynamic_fd_word(word: &str) -> Option<&str> {
     let name = word.strip_prefix('{')?.strip_suffix('}')?;
     (!name.is_empty()
@@ -878,6 +806,7 @@ impl Executor {
                             .read(true)
                             .write(true)
                             .create(true)
+                            .truncate(false)
                             .open(&path)
                             .map(crate::fd::RedirectFile::from)
                     } else {
@@ -902,10 +831,7 @@ impl Executor {
                     // and stash it as the own binding, so the spawn
                     // stamps this one description at N and the dup
                     // shares it — GNU's open-then-dup2 shape.
-                    let Some((file, path)) = self.materialize_async_stdin_body(cmd, position)
-                    else {
-                        return None;
-                    };
+                    let (file, path) = self.materialize_async_stdin_body(cmd, position)?;
                     let bound = FileFd::from_file(file, path);
                     self.own_input_bindings.insert(fd, bound.clone());
                     return Some(bound);
@@ -1200,11 +1126,9 @@ impl Executor {
                                 process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
                                 return Ok(());
                             }
-                            return Err(io::Error::new(
-                                io::ErrorKind::Other,
-                                format!("{fd}: Bad file descriptor"),
-                            )
-                            .into());
+                            return Err(
+                                io::Error::other(format!("{fd}: Bad file descriptor")).into()
+                            );
                         }
                     }
                 }
@@ -1298,6 +1222,7 @@ impl Executor {
                     crate::fd::RedirectFile::from(
                         OpenOptions::new()
                             .create(true)
+                            .truncate(false)
                             .read(true)
                             .write(true)
                             .open(&path)?,
@@ -2405,7 +2330,7 @@ impl Executor {
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
-                line: line,
+                line,
                 spawn_plan: ProcsubSpawnPlan::default(),
             });
         }
@@ -2915,9 +2840,7 @@ impl Executor {
             ..
         } = fold;
         let consumed = if handed_out {
-            file.seek(std::io::SeekFrom::Current(0))
-                .ok()
-                .map(|pos| pos as usize)
+            file.stream_position().ok().map(|pos| pos as usize)
         } else {
             None
         };
@@ -2989,7 +2912,7 @@ impl Executor {
         let folds = std::mem::take(&mut self.pending_own_binding_folds);
         for mut fold in folds {
             use std::io::Seek;
-            let Ok(position) = fold.file.seek(std::io::SeekFrom::Current(0)) else {
+            let Ok(position) = fold.file.stream_position() else {
                 continue;
             };
             let target = fold.base_offset.saturating_add(position as usize);
@@ -3990,7 +3913,7 @@ impl Executor {
     /// path and runs the body with it as stdin).
     pub(in crate::executor) fn process_substitution_output_fd_word(
         &mut self,
-        temp: &PathBuf,
+        temp: &std::path::Path,
     ) -> String {
         let mut fd = 63u32;
         while fd > 3 && !self.fd_table_fd_free(fd) {
@@ -4287,3 +4210,75 @@ fn sync_ordered_redirect_targets(command: &mut CommandNode) {
 // solely in the parser (crate::parser::
 // raw_word_has_unquoted_process_substitution); this file used to carry a
 // verbatim copy of the same DFA.
+
+#[cfg(test)]
+mod mapfile_drain_redirect_form_tests {
+    use super::mapfile_drain_redirect_form;
+    use std::collections::HashMap;
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn drain(list: &[&str]) -> bool {
+        mapfile_drain_redirect_form(&words(list), &HashMap::new())
+    }
+
+    #[test]
+    fn plain_and_option_forms_drain() {
+        assert!(drain(&["mapfile"]));
+        assert!(drain(&["mapfile", "arr"]));
+        assert!(drain(&["mapfile", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-t"]));
+        assert!(drain(&["readarray", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-d", "x", "arr"]));
+        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
+        assert!(drain(&["mapfile", "--", "arr"]));
+        // The `-n` here is -d's delimiter argument, not a bound.
+        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
+        assert!(drain(&["x=1", "mapfile", "arr"]));
+        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
+        assert!(drain(&["command", "mapfile", "arr"]));
+    }
+
+    #[test]
+    fn zero_bound_and_fd0_forms_drain() {
+        assert!(drain(&["mapfile", "-n", "0", "arr"]));
+        assert!(drain(&["mapfile", "-n0", "arr"]));
+        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u0", "arr"]));
+    }
+
+    #[test]
+    fn bounded_and_foreign_forms_decline() {
+        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-n1", "arr"]));
+        assert!(!drain(&["mapfile", "-n"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
+        assert!(!drain(&["mapfile", "-x", "arr"]));
+        assert!(!drain(&["cat"]));
+        assert!(!drain(&["read", "x"]));
+        assert!(!drain(&["builtin", "cat"]));
+        assert!(!drain(&["x=1"]));
+        assert!(!drain(&[]));
+    }
+
+    #[test]
+    fn function_shadow_declines() {
+        let mut functions = HashMap::new();
+        functions.insert(
+            "mapfile".to_string(),
+            std::rc::Rc::new(crate::parser::Ast {
+                commands: Vec::new(),
+            }),
+        );
+        assert!(!mapfile_drain_redirect_form(
+            &words(&["mapfile", "arr"]),
+            &functions
+        ));
+    }
+}

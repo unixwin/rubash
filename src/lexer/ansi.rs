@@ -513,8 +513,8 @@ fn push_ansi_c_codepoint(output: &mut String, value: u32) {
 /// values >= 0x80 are single bytes, not UTF-8 encodings (nquote4.tests
 /// `$'ab\x{cd}e'` -> `ab\xcd e`). Rubash words are Rust Strings, so bytes
 /// >= 0x80 travel as the owner-tagged U+E000 raw-byte marker pair and are
-/// decoded exactly once at the output boundary
-/// (write_buffered_builtin_output / pipeline materialization).
+/// > decoded exactly once at the output boundary
+/// > (write_buffered_builtin_output / pipeline materialization).
 ///
 /// A decoded control byte that collides with one of the assignment walker's
 /// C0 carriers must be tagged the same way. `$'\037'` is a genuine U+001F

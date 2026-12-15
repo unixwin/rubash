@@ -174,6 +174,9 @@ fn respawn_proof_validated() -> bool {
 /// any pipe a hostile parent still holds open. Returns false on every
 /// failure shape; never closes `fd` (the caller owns that decision).
 #[cfg(unix)]
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 fn validate_respawn_proof_fd(fd: std::os::unix::io::RawFd, nonce_hex: &str) -> bool {
     let Some(want) = crate::fd::respawn_proof_nonce_bytes(nonce_hex) else {
         return false;
@@ -250,7 +253,7 @@ pub(crate) fn parent_process_id() -> Option<u32> {
         if pid > 0 {
             return Some(pid as u32);
         }
-        return None;
+        None
     }
     #[cfg(windows)]
     {
@@ -283,7 +286,7 @@ pub(crate) fn parent_process_id() -> Option<u32> {
             }
             CloseHandle(snapshot);
         }
-        return result;
+        result
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -459,7 +462,7 @@ fn stamped_spawner_gone(pid: u32, stamp_start: Option<u64>) -> bool {
         // STILL_ACTIVE: the spawner has not exited yet.
         let live = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0 && exit_code == 259;
         unsafe { CloseHandle(handle) };
-        return !live;
+        !live
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1468,6 +1471,8 @@ impl Executor {
         // execute_background_ast_command). GNU execute_cmd.c
         // execute_in_subshell: fork copies the whole fd table. Collect and
         // strip the keys here so they never surface as shell variables.
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let mut inherited_fd_handles: BTreeMap<
             u32,
             (

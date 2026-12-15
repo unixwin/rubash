@@ -2105,7 +2105,7 @@ impl Executor {
     /// hex encoding of the expanded key. The parser reads it back untouched
     /// (`lvalue::parse_assoc_subscript`), which is what keeps
     /// `A['$v']` → `$v` and `k='$w'; A[$k]` → `$w` from expanding twice.
-
+    ///
     /// `noexpand` models GNU's VA_NOEXPAND (expr.c:1171 `tflag` /
     /// expr.c:361-378 expr_skipsubscript): when the caller's operand is
     /// already word-expanded (`let`/`[[` — EXP_EXPANDED) and
@@ -4636,9 +4636,7 @@ fn invalid_based_literal(expression: &str) -> Option<(String, &'static str)> {
         let token = &expression[start..token_end];
         let base = expression[start..digits_start - 1].parse::<u32>().ok();
         let digits = &expression[digits_start..index];
-        let error = if token_end != index {
-            ArithmeticLiteralError::InvalidNumber
-        } else if base == Some(0) {
+        let error = if token_end != index || base == Some(0) {
             ArithmeticLiteralError::InvalidNumber
         } else if base.is_none() || !base.is_some_and(|base| (2..=64).contains(&base)) {
             ArithmeticLiteralError::InvalidBase
@@ -5014,10 +5012,7 @@ fn logical_rhs_assignment_token(expression: &str) -> Option<String> {
         let mut from = 0;
         while let Some(at) = expression[from..].find(op) {
             let rest = expression[from + at + op.len()..].trim_start();
-            let first = match rest.chars().next() {
-                Some(ch) => ch,
-                None => return None,
-            };
+            let first = rest.chars().next()?;
             if !(first.is_ascii_alphabetic() || first == '_') {
                 from += at + op.len();
                 continue;
@@ -5501,11 +5496,7 @@ fn fast_arith_ticket_shape(expression: &str) -> Option<ArithTicketShape> {
                 index += 1;
             }
             let name = &expression[start..index];
-            if name.starts_with("__RUBASH_")
-                || ARITH_DYNAMIC_CONTEXT_NAMES
-                    .iter()
-                    .any(|dynamic| *dynamic == name)
-            {
+            if name.starts_with("__RUBASH_") || ARITH_DYNAMIC_CONTEXT_NAMES.contains(&name) {
                 return None;
             }
         } else {

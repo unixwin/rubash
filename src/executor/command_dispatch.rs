@@ -46,7 +46,7 @@ impl Executor {
         // values; the named-command path below is untouched and keeps
         // the pre-binding expansion.
         let assignment_raws_pre = (cmd.assignment_raws.len() == cmd.assignments.len())
-            .then(|| cmd.assignment_raws.as_slice());
+            .then_some(cmd.assignment_raws.as_slice());
         if standalone_assignments {
             let applied = self.apply_permanent_assignments(&cmd.assignments, assignment_raws_pre);
             if !applied && self.posix_assignment_failure_is_fatal() {
@@ -66,7 +66,7 @@ impl Executor {
             self.preexpand_redirect_targets(cmd);
         }
         let assignment_raws = (cmd.assignment_raws.len() == cmd.assignments.len())
-            .then(|| cmd.assignment_raws.as_slice());
+            .then_some(cmd.assignment_raws.as_slice());
         let temporary_assignments = if standalone_assignments {
             // rubash#2718: the standalone bindings were already applied
             // above, ahead of the reject gate (GNU binds a null
@@ -422,6 +422,8 @@ impl Executor {
         // absorption / posix merge rebind through the underlying
         // variable). Built before the restore below consumes the
         // vector; only kept commands can convert a binding.
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let tempenv_saved: std::collections::HashMap<
             String,
             (
@@ -1257,6 +1259,8 @@ impl Executor {
     /// element-0 rule for an absorbed array tempvar is a separate
     /// surface); names without a saved binding (fresh tempvars)
     /// persist as the shadow they are.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn merge_converted_tempenv_bindings(
         &mut self,
         names: &std::collections::HashSet<String>,

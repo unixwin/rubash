@@ -322,12 +322,10 @@ impl Executor {
         let pre_attrs = self.shell_state.env_vars.attr_of(array_name);
         let storage_owned: String;
         let storage_name: &str = if pre_attrs.nameref {
-            match self.resolved_variable_name(array_name) {
-                Some(resolved) => {
-                    storage_owned = resolved;
-                    &storage_owned
-                }
-                None => return None,
+            {
+                let resolved = self.resolved_variable_name(array_name)?;
+                storage_owned = resolved;
+                &storage_owned
             }
         } else {
             array_name
@@ -409,7 +407,7 @@ impl Executor {
                 return Some(
                     assoc_hash_ordered_values(
                         &self.parameter_array_storage(array_name).unwrap_or_default(),
-                        assoc_nbuckets(&self.shell_state.env_vars, &storage_name),
+                        assoc_nbuckets(&self.shell_state.env_vars, storage_name),
                     )
                     .join(&self.ifs_first_char_separator()),
                 );
@@ -461,7 +459,7 @@ impl Executor {
                 if let Some(cell_value) = self
                     .shell_state
                     .variables
-                    .associative_element(&storage_name, &key)
+                    .associative_element(storage_name, &key)
                 {
                     let typed = cell_value.to_string();
                     // Safety net (debug builds = the test suite): the cell
@@ -540,10 +538,8 @@ impl Executor {
                 || self.shell_state.env_vars.cell_is_fresh(storage_name))
         {
             if let Some(negative) = clean_negative_literal_subscript(key) {
-                if let Some((_, Some(max_index))) = self
-                    .shell_state
-                    .variables
-                    .indexed_array_shape(&storage_name)
+                if let Some((_, Some(max_index))) =
+                    self.shell_state.variables.indexed_array_shape(storage_name)
                 {
                     let normalized = max_index
                         .checked_add(1)
@@ -553,7 +549,7 @@ impl Executor {
                             if let Some(cell_value) = self
                                 .shell_state
                                 .variables
-                                .indexed_element(&storage_name, normalized)
+                                .indexed_element(storage_name, normalized)
                             {
                                 let typed = crate::executor::arrays::normalize_array_expanded_value(
                                     cell_value.to_string(),
@@ -603,7 +599,7 @@ impl Executor {
                     if let Some(cell_value) = self
                         .shell_state
                         .variables
-                        .indexed_element(&storage_name, typed_index)
+                        .indexed_element(storage_name, typed_index)
                     {
                         let typed = crate::executor::arrays::normalize_array_expanded_value(
                             cell_value.to_string(),
@@ -953,7 +949,7 @@ impl Executor {
                 if let Some(cell_value) = self
                     .shell_state
                     .variables
-                    .indexed_element(&storage_name, typed_index)
+                    .indexed_element(storage_name, typed_index)
                 {
                     let typed = crate::executor::arrays::normalize_array_expanded_value(
                         cell_value.to_string(),
@@ -1012,7 +1008,7 @@ impl Executor {
         let storage = storage_opt.unwrap_or_default();
         if !assoc_marked
             && dynamic_values.is_none()
-            && !self.parameter_is_array_variable(&storage_name)
+            && !self.parameter_is_array_variable(storage_name)
         {
             // GNU subst.c get_var_and_type: a scalar base is VT_VARIABLE, so
             // element 0 is the whole string and no other element exists.
@@ -1039,7 +1035,7 @@ impl Executor {
             // any other missing element. A set-but-empty scalar keeps
             // its empty element 0.
             if index == 0 {
-                if let Some(dynamic) = self.dynamic_parameter_value(&storage_name) {
+                if let Some(dynamic) = self.dynamic_parameter_value(storage_name) {
                     return Some(dynamic);
                 }
                 if storage_is_none {
@@ -1056,8 +1052,8 @@ impl Executor {
             eprintln!("{}{}: bad array subscript", self.error_prefix(), array_name);
             return None;
         };
-        let result = array_value_at(&storage, index);
-        result
+
+        array_value_at(&storage, index)
     }
 
     pub(in crate::executor) fn array_length(&self, name: &str) -> usize {
@@ -1919,7 +1915,7 @@ fn array_value_transform_splits_words(transform: ParameterTransform) -> bool {
 fn assignment_transform_split_separator_from_ifs(ifs: Option<&str>) -> String {
     match ifs {
         None => " \t\n".to_string(),
-        Some(value) if value.is_empty() => " ".to_string(),
+        Some("") => " ".to_string(),
         Some(value) => value.to_string(),
     }
 }

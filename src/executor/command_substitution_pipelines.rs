@@ -201,7 +201,7 @@ fn heredoc_header_closes_command_substitution(source: &str) -> bool {
 fn mktemp_command_substitution_display_path(path: &std::path::Path) -> String {
     #[cfg(windows)]
     {
-        return windows_mktemp_display_path(path);
+        windows_mktemp_display_path(path)
     }
 
     #[cfg(not(windows))]
@@ -1156,6 +1156,25 @@ impl Executor {
     }
 }
 
+/// rubash#320 admission predicate for the `cat` heredoc comsub shortcut:
+/// GNU binds file redirections (and fd duplications) before the command
+/// runs (redir.c do_redirection_internal), so `cat <<EOF > /dev/null`
+/// captures nothing. The shortcut only models heredoc/here-string input
+/// (`<<`, `<<-`, `<<<` operators — input plumbing), so any other redirect
+/// operator disqualifies the command and it falls through to the real
+/// executor.
+fn command_has_file_redirect(command: &CommandNode) -> bool {
+    command
+        .redirects
+        .iter()
+        .any(|r| !r.operator.starts_with("<<"))
+        || command.redirect_in.is_some()
+        || command.redirect_out.is_some()
+        || command.append.is_some()
+        || command.redirect_err.is_some()
+        || command.redirect_err_append.is_some()
+}
+
 #[cfg(test)]
 mod mktemp_display_path_tests {
     use super::*;
@@ -1178,23 +1197,4 @@ mod mktemp_display_path_tests {
             );
         }
     }
-}
-
-/// rubash#320 admission predicate for the `cat` heredoc comsub shortcut:
-/// GNU binds file redirections (and fd duplications) before the command
-/// runs (redir.c do_redirection_internal), so `cat <<EOF > /dev/null`
-/// captures nothing. The shortcut only models heredoc/here-string input
-/// (`<<`, `<<-`, `<<<` operators — input plumbing), so any other redirect
-/// operator disqualifies the command and it falls through to the real
-/// executor.
-fn command_has_file_redirect(command: &CommandNode) -> bool {
-    command
-        .redirects
-        .iter()
-        .any(|r| !r.operator.starts_with("<<"))
-        || command.redirect_in.is_some()
-        || command.redirect_out.is_some()
-        || command.append.is_some()
-        || command.redirect_err.is_some()
-        || command.redirect_err_append.is_some()
 }

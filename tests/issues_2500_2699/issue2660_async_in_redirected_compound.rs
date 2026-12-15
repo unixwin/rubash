@@ -1,9 +1,9 @@
 //! Issue rubash#2660: a background job started inside a redirected
 //! compound command kept the OUTER stdout — `( echo bg-out & wait )
 //! >/dev/null` printed `bg-out` to the real stdout. Async children of
-//! a compound command did not inherit the compound's redirections
-//! (the run-read suite's read2.sub produced ~2000 leaked lines this
-//! way).
+//! > a compound command did not inherit the compound's redirections
+//! > (the run-read suite's read2.sub produced ~2000 leaked lines this
+//! > way).
 //!
 //! GNU semantics: the compound's redirections are applied to the
 //! shell's own descriptors before the body runs (execute_cmd.c:1576

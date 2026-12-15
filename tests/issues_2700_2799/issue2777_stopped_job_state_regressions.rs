@@ -242,7 +242,7 @@ fn b4_session_exit_says_stopped_jobs() {
     let stdout = &transcript;
     let stderr = &transcript;
     assert_eq!(
-        count(&stderr, "There are stopped jobs."),
+        count(stderr, "There are stopped jobs."),
         2,
         "both typed exits defer for the stopped job:\ntranscript={transcript}"
     );
@@ -259,7 +259,7 @@ fn b4_session_exit_says_stopped_jobs() {
     // failed to list, more means listings beyond the two
     // deferrals.
     assert!(
-        (2..=3).contains(&count(&stdout, "Stopped")),
+        (2..=3).contains(&count(stdout, "Stopped")),
         "checkjobs on: each deferral lists the stopped job:\ntranscript={transcript}"
     );
     assert!(

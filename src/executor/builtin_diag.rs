@@ -17,8 +17,8 @@
 //! * prolog — `Executor::diagnostic_prefix()`'s branches, which are
 //!   themselves `builtins/common.c:83-96` (`builtin_error_prolog`)
 //!   + `error.c:88-120` (`get_name_for_error`): interactive shells
-//!   print only the shell basename; script/`-c` shells print
-//!   `name: line N: ` (script file) or `name: line N: ` (`$0`).
+//!     print only the shell basename; script/`-c` shells print
+//!     `name: line N: ` (script file) or `name: line N: ` (`$0`).
 //! * the thirteen skeletons — `builtins/common.c:139-286`
 //!   (`sh_needarg`, `sh_neednumarg`, `sh_invalidopt`, …).
 //! * `usage()` — `builtins/common.c:128-137` (`builtin_usage`):
@@ -660,7 +660,7 @@ mod tests {
         diag.error(DiagKind::Restricted(Some("set".to_string())));
         diag.error(DiagKind::TooManyArgs);
         assert_eq!(diag.status(), EX_USAGE);
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         let out = String::from_utf8(sink).unwrap();
         let expected = concat!(
             "t.sh: line 1: cd: -z: invalid option\n",
@@ -686,7 +686,7 @@ mod tests {
         let mut sink = Vec::new();
         let mut diag = Diag::new(builtin_table_row("shopt").unwrap(), &mut sink);
         diag.error(DiagKind::InvalidOpt("+z".to_string()));
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
             "t.sh: line 1: shopt: +z: invalid option\n"
@@ -698,7 +698,7 @@ mod tests {
         let mut sink = Vec::new();
         let mut diag = Diag::new(cd_row(), &mut sink);
         diag.usage();
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
             "cd: usage: cd [-L|[-P [-e]]] [-@] [dir]\n"
@@ -731,7 +731,7 @@ mod tests {
             None
         );
         assert_eq!(diag.numeric_arg(&w(&["2", "3"]), NumericFatal::Soft), None);
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         let out = String::from_utf8(sink).unwrap();
         assert!(out.contains("break: 9999999999999999999999: numeric argument required\n"));
         assert!(out.contains("break: too many arguments\n"));
@@ -774,7 +774,7 @@ mod tests {
         assert!(!diag.check_identifier(""));
         assert!(!diag.check_identifier("a-b"));
         assert!(!diag.check_identifier("é"));
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
             concat!(
@@ -791,7 +791,7 @@ mod tests {
         let mut sink = Vec::new();
         let mut diag = Diag::new(cd_row(), &mut sink);
         diag.os_error("/nonexistent", &io::Error::from_raw_os_error(2));
-        diag.flush_with(|| prolog_script());
+        diag.flush_with(prolog_script);
         let out = String::from_utf8(sink).unwrap();
         assert_eq!(
             out,
@@ -805,7 +805,7 @@ mod tests {
         let mut sink = Vec::new();
         let mut diag = Diag::new(cd_row(), &mut sink);
         diag.free(format_args!("cannot cd to {}", "/tmp"));
-        diag.flush_with(|| prolog_interactive());
+        diag.flush_with(prolog_interactive);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
             "bash: cd: cannot cd to /tmp\n"

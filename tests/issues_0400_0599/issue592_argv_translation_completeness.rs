@@ -264,7 +264,7 @@ fn data_primaries_stay_verbatim_while_paths_translate() {
     // dirname.c/basename.c never stat their operand) — the GNU string
     // contract pins the POSIX display text (issue71).
     let (code, stdout, stderr) = run_rubash(
-        &format!("echo \"$(dirname /a/b/c.txt)|$(basename /a/b/c.txt .txt)\""),
+        "echo \"$(dirname /a/b/c.txt)|$(basename /a/b/c.txt .txt)\"",
         &env,
     );
     assert_eq!(code, Some(0), "dirname/basename rc: {stderr:?}");

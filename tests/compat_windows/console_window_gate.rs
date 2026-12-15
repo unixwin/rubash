@@ -432,10 +432,7 @@ fn create_no_window_parent_reuses_caller_hidden_console() {
 fn detached_scaling_timing_gate_avoids_per_spawn_console_tax() {
     let cmd = "C:/Windows/System32/hostname.exe >NUL";
     let script_1 = cmd.to_string();
-    let script_10 = std::iter::repeat(cmd)
-        .take(10)
-        .collect::<Vec<_>>()
-        .join("; ");
+    let script_10 = std::iter::repeat_n(cmd, 10).collect::<Vec<_>>().join("; ");
 
     let _ = run_and_observe_rubash(&["-c", &script_1], DETACHED_PROCESS);
 

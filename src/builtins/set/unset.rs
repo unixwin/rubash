@@ -127,7 +127,6 @@ where
             }
         }
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             diag.flush_with(|| diag_prolog(env_vars));
@@ -267,7 +266,7 @@ fn unset_name(
     if unset_name == "BASH_COMPAT" {
         crate::builtins::shopt::clear_compat_flags(env_vars);
     }
-    env_vars.remove(&unset_name);
+    env_vars.remove(unset_name);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
     // unbinding PATH empties the command hash table too (verified
     // oracle: `unset PATH` leaves `hash` empty).
@@ -278,10 +277,10 @@ fn unset_name(
     // ordinary names were never mirrored by writes, but an inherited copy
     // predates the mirror and must be dropped so table-miss fallbacks do
     // not resurrect it. Runs before the unmark calls below.
-    crate::executor::local_helpers::unset_session_env(&unset_name);
+    crate::executor::local_helpers::unset_session_env(unset_name);
     // #916: one attrs.remove clears all SHELL_VAR bits instead of ten
     // attr_of + write_flag round-trips (ASSOC_128 string dropped inside).
-    env_vars.remove_unset_marks(&unset_name);
+    env_vars.remove_unset_marks(unset_name);
     Ok(EXECUTION_SUCCESS)
 }
 

@@ -187,7 +187,7 @@ where
 pub(crate) fn execute_with_io_and_store<'a, I, W, E>(
     args: I,
     env_vars: &mut crate::shell::var_table::VarTable,
-    mut variables: Option<&mut VariableStore>,
+    variables: Option<&mut VariableStore>,
     stdout: &mut W,
     stderr: &mut E,
     pass_boundary: Option<&mut dyn Write>,
@@ -319,13 +319,8 @@ where
         for error in rendered.errors() {
             writeln!(stderr, "{error}")?;
         }
-        assign_status = assign_printf_output(
-            env_vars,
-            name,
-            rendered.output_text(),
-            variables.as_deref_mut(),
-            stderr,
-        )?;
+        assign_status =
+            assign_printf_output(env_vars, name, rendered.output_text(), variables, stderr)?;
     } else {
         let mut pass_boundary = pass_boundary;
         for segment in &rendered.segments {
@@ -538,7 +533,7 @@ fn assign_printf_output(
     // identifier `` and fails (nameref11.sub lines 34/39).
     if valid_identifier(name)
         && is_marked(env_vars, "__RUBASH_NAMEREF_VARS", name)
-        && env_vars.get(name).map_or(true, |cell| cell.is_empty())
+        && env_vars.get(name).is_none_or(|cell| cell.is_empty())
     {
         if !valid_identifier(&output) && parse_printf_array_target(&output).is_none() {
             writeln!(
@@ -653,7 +648,7 @@ fn assign_printf_output(
     // printf_output_to_storage) applies after the attribute transform,
     // at the last step before storage.
     let output = printf_output_to_storage(&printf_attribute_value(env_vars, name, output));
-    if let Some(store) = variables.as_deref_mut() {
+    if let Some(store) = variables {
         let _ = store.set_scalar(name, output.clone());
     }
     env_vars.insert(name.to_string(), output);

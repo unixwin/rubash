@@ -187,7 +187,7 @@ ubash-signal-hint-";
                 event_name(pid).as_ptr(),
             )
         };
-        (!handle.is_null()).then(|| HintHandle(handle))
+        (!handle.is_null()).then_some(HintHandle(handle))
     }
 
     fn hint_handle() -> Option<HANDLE> {
@@ -878,12 +878,12 @@ pub fn background_wrapper_role_armed() -> bool {
 ///     replaces could wake after the body had run on into the next
 ///     commands, which is what made `kill -USR1 $BASHPID` in an
 ///     async body's first commands print output it must never reach.
-/// A trap installed by the wrapper's own body therefore keeps
-/// priority over the proxy (the reconcile replaces the relay
-/// handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
-/// keep the standing rubash#737 contract — PDEATHSIG still arms
-/// for wrapper-spawned children, so an uncatchable wrapper death
-/// behaves exactly as it did before this relay existed.
+///     A trap installed by the wrapper's own body therefore keeps
+///     priority over the proxy (the reconcile replaces the relay
+///     handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
+///     keep the standing rubash#737 contract — PDEATHSIG still arms
+///     for wrapper-spawned children, so an uncatchable wrapper death
+///     behaves exactly as it did before this relay existed.
 ///
 /// The set is the asynchronous, externally addressable kill
 /// family. Deliberately excluded: SIGKILL/SIGSTOP (uncatchable),
@@ -1568,7 +1568,7 @@ mod pdeathsig_expected_parent_tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo ARMED-ALIVE"]);
         unsafe {
-            cmd.pre_exec(|| child_pre_exec_reset());
+            cmd.pre_exec(child_pre_exec_reset);
         }
         cmd.status().expect("spawn armed child")
     }

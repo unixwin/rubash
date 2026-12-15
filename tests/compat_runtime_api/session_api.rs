@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rubash::api::{
@@ -30,7 +30,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("output file written by the script")
 }
 
@@ -615,7 +615,7 @@ const EMBEDDED_TERMSIG_DIR_ENV: &str = "RUBASH_SESSION_API_EMBEDDED_TERMSIG_DIR"
 /// mode (death by SIGTERM) is observable as the child's wait status
 /// instead of killing the whole integration-test harness.
 #[cfg(unix)]
-fn embedded_termsig_close_child(dir: &PathBuf) {
+fn embedded_termsig_close_child(dir: &Path) {
     let expected = 128 + libc::SIGTERM;
     let mut session = Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
@@ -946,7 +946,7 @@ fn posix_run_expands_aliases_defined_in_the_same_submission() {
         "do echo foo=$foo bar=$bar\n",
         "done >out.txt"
     );
-    let outcome = session.run(&script, &opts()).expect("run");
+    let outcome = session.run(script, &opts()).expect("run");
     assert_eq!(outcome.status, 0, "{:?}", outcome.classification);
     assert_eq!(read(&dir, "out.txt"), "foo=v bar=\n");
 }
@@ -996,7 +996,7 @@ fn concurrent_sessions_and_host_env_var_readers_do_not_cross_talk() {
                         );
                     }
                     reads += 1;
-                    if reads % 64 == 0 {
+                    if reads.is_multiple_of(64) {
                         std::thread::yield_now();
                     }
                 }

@@ -10,9 +10,10 @@
 //!   when it is glued to the conditional's end;
 //! - exactly ONE diagnostic prints, however deep the nesting — there
 //!   is no per-level `syntax error in command substitution' line.
+//!
 //! A backtick body instead runs in the parse_and_execute child
 //! (subst.c:7413), whose reports carry the `command substitution:'
-//! prefix, let the enclosing command continue, and exit 0.
+//!   prefix, let the enclosing command continue, and exit 0.
 //!
 //! The `-c` exit status for the `$(` shapes (GNU 127 vs rubash 2) is
 //! an OWNER-DECISION item and deliberately NOT pinned here; every

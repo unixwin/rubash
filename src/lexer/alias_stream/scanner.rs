@@ -105,13 +105,13 @@ impl<'a> ComsubAliasScanner<'a> {
             let pos = self.pos;
             // The `$` arms below read one and two chars ahead; a `$` at
             // the very edge of the fed text has no decidable arm yet.
-            if self.chars[pos] == '$' && !final_pass {
-                if pos + 1 >= self.chars.len()
-                    || (self.chars[pos + 1] == '{' && pos + 2 >= self.chars.len())
-                {
-                    self.parked = true;
-                    break;
-                }
+            if self.chars[pos] == '$'
+                && !final_pass
+                && (pos + 1 >= self.chars.len()
+                    || (self.chars[pos + 1] == '{' && pos + 2 >= self.chars.len()))
+            {
+                self.parked = true;
+                break;
             }
             match self.chars[pos] {
                 ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>' => {
@@ -1070,6 +1070,7 @@ impl<'a> AliasStreamScanner<'a> {
     ///     rubash#2653 defect: the gather swallowed the rest of the
     ///     script into one read unit behind a multi-line alias
     ///     definition whose closing line it never re-scanned.
+    ///
     /// Every other park is current and leaves an unterminated unit IN
     /// the batch expansion itself (an open quote, backtick, word,
     /// compound assignment, or `((` in the produced text, an operator

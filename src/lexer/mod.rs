@@ -1237,12 +1237,10 @@ impl GroupScanFeeder {
             if comparable == value {
                 found = true;
             } else if allow_closing_paren
-                && comparable.starts_with(value.as_str())
-                && comparable[value.len()..].contains(')')
+                && (strip_suffix_match
+                    || (comparable.starts_with(value.as_str())
+                        && comparable[value.len()..].contains(')')))
             {
-                found = true;
-                found_with_warning = true;
-            } else if allow_closing_paren && strip_suffix_match {
                 found = true;
                 found_with_warning = true;
             } else if self.in_comsub
@@ -2857,6 +2855,8 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
     // (parse.y:4174 `~P_DQUOTE`: the nested parse starts with the outer
     // double-quote state cleared).
     let mut openers: Vec<(usize, bool)> = Vec::new();
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     let mut candidate: Option<(usize, usize, usize, usize, String, bool, bool, bool)> = None;
     while index < chars.len() {
         let ch = chars[index];
@@ -2952,15 +2952,15 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
                         }
                         line_start = line_end + 1;
                     };
-                    let Some(&(opener, saved_double)) = openers.last() else {
-                        return None;
-                    };
+                    let &(opener, saved_double) = openers.last()?;
                     if opener == usize::MAX {
                         // The innermost opener is a plain `(` group, not a
                         // `$(`: the header `)` would close the group, not a
                         // substitution this completion models.
                         return None;
                     }
+                    // the is_some check at the branch head guarantees Some here
+                    #[allow(clippy::unnecessary_unwrap)]
                     let paren = facts.header_close_paren.unwrap();
                     if saved_double {
                         // The word is double-quoted around the substitution:
@@ -2992,7 +2992,7 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
             _ => index += 1,
         }
     }
-    let Some((
+    let (
         opener,
         paren,
         header_end,
@@ -3001,10 +3001,7 @@ fn complete_comsub_heredoc_header_close(input: &str) -> Option<String> {
         _strip_tabs,
         _quoted,
         terminated,
-    )) = candidate
-    else {
-        return None;
-    };
+    ) = candidate?;
     // The candidate must still be what keeps the line open: nothing may
     // have opened (nested substitution, quote) after it, and the
     // substitution itself must never have closed. The double flag rides
@@ -3274,14 +3271,14 @@ fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobFlip {
                         ExtglobFlip::Disable
                     };
                 }
-            } else if token.kind == TokenKind::Word && token.value == "set" {
-                if tokens[index + 1..]
+            } else if token.kind == TokenKind::Word
+                && token.value == "set"
+                && tokens[index + 1..]
                     .iter()
                     .take_while(|next| next.kind == TokenKind::Word)
                     .any(|next| next.value == "-n")
-                {
-                    result = ExtglobFlip::ExecutionOff;
-                }
+            {
+                result = ExtglobFlip::ExecutionOff;
             }
         }
         command_start = false;
@@ -3449,6 +3446,8 @@ fn tokenize_plain(
 /// checkpointed prefix the full pass would have lexed before `offset`).
 /// Shared by the boundary resume and the opener resume: both are the same
 /// deterministic-scanner argument (see `tokenize_with_boundary`'s docs).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn tokenize_resume_from(
     mut tokens: Vec<Token>,
     input: &str,
@@ -3523,6 +3522,8 @@ fn tokenize_resume_from(
 /// class changes: the re-lex starts at the opener instead of byte 0, so a
 /// group's fold pass pays the group's own text once instead of every byte
 /// accumulated before it.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn tokenize_with_boundary(
     checkpoint: Option<BoundaryCheckpoint>,
     opener: Option<BoundaryCheckpoint>,

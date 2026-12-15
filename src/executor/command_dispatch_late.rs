@@ -102,10 +102,8 @@ impl Executor {
             if current.starts_with("/dev/fd/")
                 || current.starts_with("/proc/self/fd/")
                 || current.starts_with("/dev/std")
-            {
-                has_fd_alias = true;
-            } else if current.starts_with("/proc/")
-                && crate::special_paths::fd_alias_target(current).is_some()
+                || (current.starts_with("/proc/")
+                    && crate::special_paths::fd_alias_target(current).is_some())
             {
                 has_fd_alias = true;
             }

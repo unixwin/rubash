@@ -45,9 +45,9 @@ pub(crate) fn flush_process_stdout() {
 pub(crate) fn write_real_stdout_uncaptured(output: &[u8]) -> io::Result<()> {
     #[cfg(windows)]
     {
-        return trace_stdio_write("stdout", output.len(), || {
+        trace_stdio_write("stdout", output.len(), || {
             windows_raw_stdio::write_stdout(output)
-        });
+        })
     }
 
     #[cfg(not(windows))]
@@ -524,13 +524,13 @@ pub(in crate::executor) fn redirect_path_is_fifo(path: &std::path::Path) -> bool
     #[cfg(unix)]
     {
         use std::os::unix::fs::FileTypeExt;
-        return std::fs::metadata(path)
+        std::fs::metadata(path)
             .map(|meta| meta.file_type().is_fifo())
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(windows)]
     {
-        return crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path);
+        crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -619,9 +619,9 @@ pub(in crate::executor) fn output_fifo_validation_via_anchor(
         if !fs_operand.is_relative() {
             return None;
         }
-        return executor
+        executor
             .output_fifo_probe_via_anchor(&fs_operand)
-            .map(|verdict| verdict.map_err(|e| crate::posix_errors::path_error(target, e)));
+            .map(|verdict| verdict.map_err(|e| crate::posix_errors::path_error(target, e)))
     }
     #[cfg(not(unix))]
     {
@@ -1005,7 +1005,7 @@ pub(in crate::executor) fn capture_stdout_streamed<R>(
 pub(crate) fn write_stderr_bytes(output: &[u8]) -> io::Result<()> {
     #[cfg(windows)]
     {
-        return windows_raw_stdio::write_stderr(output);
+        windows_raw_stdio::write_stderr(output)
     }
 
     #[cfg(not(windows))]

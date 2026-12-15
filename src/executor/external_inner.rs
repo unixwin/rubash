@@ -1,5 +1,6 @@
 use super::*;
 use std::hash::BuildHasher;
+use std::path::Path;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -40,8 +41,7 @@ impl AmbientDevicePin {
     pub(in crate::executor) fn full_device(readable: bool, slot: u32) -> Self {
         /// SAFETY: the byte string is NUL-terminated with no
         /// interior NUL.
-        const PATH: &std::ffi::CStr =
-            unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(b"/dev/full\0") };
+        const PATH: &std::ffi::CStr = c"/dev/full";
         Self {
             path: PATH,
             readable,
@@ -556,6 +556,9 @@ pub(in crate::executor) fn pin_ambient_fds_and_close_carriers(
 
 /// Whether `fd` is currently open in this process as an anonymous pipe.
 #[cfg(unix)]
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -572,6 +575,8 @@ fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
 /// is what lets the pin guard tell the spawn's own fd arrangement
 /// apart from std's exec-error channel (a pipe of its own).
 #[cfg(unix)]
+// clippy::useless_conversion: see fd_is_anonymous_pipe above.
+#[allow(clippy::useless_conversion)]
 fn pipe_identity(fd: std::os::unix::io::RawFd) -> Option<(u64, u64)> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -2964,7 +2969,7 @@ impl Executor {
     fn exec_replace_tail_ready(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         dev_ops: &crate::executor::dev_fd_operands::DevOperandMaterialization,
     ) -> bool {
         // rubash#4211: process replacement is a process-owner-only
@@ -3101,6 +3106,10 @@ impl Executor {
             // cwd crosses this boundary as a shallow junction alias (a
             // shallow cwd passes through unchanged).
             process.current_dir(spawn_cwd_for_command(&cwd));
+            // load-bearing on unix: the cfg(unix) anchor block below must
+            // not run once the cwd was stamped by path (clippy sees this
+            // as a needless tail return on windows-only builds).
+            #[allow(clippy::needless_return)]
             return;
         }
         // The path no longer resolves. Spend the anchor if it names
@@ -3627,6 +3636,9 @@ impl Executor {
     /// a FIFO (background defer, procsub decline) key on this; the
     /// probe below adds the access verdict.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn anchor_operand_is_fifo(
         &self,
         operand: &std::path::Path,
@@ -3698,6 +3710,9 @@ impl Executor {
     /// real openat (a consume open of a FIFO blocks until a writer
     /// arrives, as GNU's single open does).
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn open_input_redirect_via_anchor(
         &self,
         operand: &std::path::Path,
@@ -4128,7 +4143,7 @@ impl Executor {
     pub(in crate::executor) fn collect_external_fd_delivery(
         &mut self,
         cmd: &CommandNode,
-        mut process: &mut Command,
+        process: &mut Command,
         stage_stdio: Option<&StageStdioContext>,
         mut preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
@@ -4205,7 +4220,7 @@ impl Executor {
                     _ => None,
                 }),
                 false,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
@@ -4215,7 +4230,7 @@ impl Executor {
                     _ => None,
                 }),
                 true,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
@@ -4238,7 +4253,7 @@ impl Executor {
                     if usable {
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
                             process.env(format!("__RUBASH_FD_HANDLE_{fd}"), format!("{dup:#x}"));
-                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label.to_string());
+                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label);
                             parent_side_dups.push(dup);
                             fd_carriers.push((dup, *fd));
                         }
@@ -4283,7 +4298,7 @@ impl Executor {
                     if usable {
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
                             process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
-                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label.to_string());
+                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label);
                             parent_side_dups.push(dup);
                             fd_carriers.push((dup, *fd));
                         }
@@ -4320,7 +4335,7 @@ impl Executor {
                     };
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
-                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full".to_string());
+                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full");
                         parent_side_dups.push(dup);
                         fd_carriers.push((dup, *fd));
                     }
@@ -4361,7 +4376,7 @@ impl Executor {
         // the walk owns — see deliver_ambient_text_endpoints).
         self.deliver_ambient_text_endpoints(
             cmd,
-            &mut process,
+            process,
             &mut command_fd_pins,
             &mut parent_side_dups,
             &mut fd_carriers,
@@ -4379,7 +4394,7 @@ impl Executor {
                 pending_close_idx += 1;
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4393,7 +4408,7 @@ impl Executor {
                     cmd,
                     position,
                     redirect,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut parent_side_dups,
                     &mut fd_carriers,
@@ -4492,7 +4507,7 @@ impl Executor {
                         redirect,
                         fd,
                         source_fd,
-                        &mut process,
+                        process,
                         &mut command_fd_pins,
                         &mut parent_side_dups,
                         &mut fd_carriers,
@@ -4548,7 +4563,7 @@ impl Executor {
                     ) {
                         let raw = file.as_raw();
                         self.stamp_child_fd_handle(
-                            &mut process,
+                            process,
                             &mut command_fd_pins,
                             &mut parent_side_dups,
                             &mut fd_carriers,
@@ -4595,7 +4610,7 @@ impl Executor {
             if is_closed_redirect_target(&target) {
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4812,7 +4827,7 @@ impl Executor {
             pending_close_idx += 1;
             apply_pending_close_at(
                 self,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut walk_opened,
                 &mut numbered_dup_bindings,
@@ -4837,7 +4852,7 @@ impl Executor {
             self.deliver_fd_var_text_binding(
                 var_fd,
                 var_fd,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut parent_side_dups,
                 &mut fd_carriers,
@@ -4942,6 +4957,8 @@ impl Executor {
     /// stamp leaves the other channel's ambient value in place — a
     /// `>&N` dup then wrote through the at-position description
     /// while reads still served the ambient one (rubash#2562).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn stamp_child_fd_description(
         &mut self,
         process: &mut Command,
@@ -4996,6 +5013,8 @@ impl Executor {
     ///   only). GNU walks ONE ordered list in the child
     ///   (redir.c:237), so deliver_fd_var_dup resolves the source
     ///   here — own list first, then the ambient table.
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn deliver_fd_var_redirect(
         &mut self,
         cmd: &CommandNode,
@@ -5464,7 +5483,7 @@ impl Executor {
                     );
                     process.env(
                         format!("__RUBASH_FD_{}PATH_{fd}", if write { "W" } else { "" }),
-                        label.to_string(),
+                        label,
                     );
                     parent_side_dups.push(dup);
                     fd_carriers.push((dup, fd));
@@ -5645,7 +5664,7 @@ impl Executor {
                                         "__RUBASH_FD_{}PATH_{fd}",
                                         if write { "W" } else { "" }
                                     ),
-                                    label.to_string(),
+                                    label,
                                 );
                                 parent_side_dups.push(dup);
                                 fd_carriers.push((dup, fd));
@@ -5808,7 +5827,7 @@ impl Executor {
         // would print for the same command).
         let fail_prefix = format!("{}{}: ", self.error_prefix(), exec_path.display());
         let (enoent_message, enoent_status, enoent_sys_error) = spawn_error_diagnostic(
-            &exec_path.to_path_buf(),
+            exec_path,
             cwd,
             &std::io::Error::from_raw_os_error(libc::ENOENT),
         );
@@ -5877,10 +5896,12 @@ impl Executor {
         Ok(pid as u32)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn spawn_external_process(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         mut process: Command,
         used_shell: bool,
         mut dev_ops: crate::executor::dev_fd_operands::DevOperandMaterialization,
@@ -5937,17 +5958,12 @@ impl Executor {
                 cmd,
                 &mut scratch,
                 None,
-                preopened.as_mut().map(|opened| &mut **opened),
+                preopened.as_deref_mut(),
             );
             delivery.pins.register(&mut process);
             delivery.parent_side_dups
         } else {
-            self.apply_external_fd_delivery(
-                cmd,
-                &mut process,
-                None,
-                preopened.as_mut().map(|opened| &mut **opened),
-            )
+            self.apply_external_fd_delivery(cmd, &mut process, None, preopened.as_deref_mut())
         };
         // rubash#2398: the job-control channel (see job_control_wait)
         // claims a plain interactive foreground spawn end to end —
@@ -6507,7 +6523,7 @@ impl Executor {
                                 if let Err(error) = self.apply_external_redirects(
                                     cmd,
                                     &mut exe_process,
-                                    preopened.as_mut().map(|opened| &mut **opened),
+                                    preopened.as_deref_mut(),
                                 ) {
                                     dev_ops.disarm_finish();
                                     return Err(error);
@@ -6540,7 +6556,7 @@ impl Executor {
                         if let Err(error) = self.apply_external_redirects(
                             cmd,
                             &mut shell_process,
-                            preopened.as_mut().map(|opened| &mut **opened),
+                            preopened.as_deref_mut(),
                         ) {
                             dev_ops.disarm_finish();
                             return Err(error);
@@ -6579,7 +6595,7 @@ impl Executor {
     pub(in crate::executor) fn exec_format_refusal(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
     ) -> Option<(String, i32)> {
         let sample = std::fs::read(program).ok()?;
         if sample.len() >= 2 && sample[0] == b'#' && sample[1] == b'!' {
@@ -6675,7 +6691,7 @@ impl Executor {
     fn report_external_spawn_error(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         error: io::Error,
     ) -> Result<(), ExecuteError> {
         let mut stderr = Vec::new();
@@ -7286,7 +7302,7 @@ impl Drop for ForegroundBuiltinSigintGuard {
 /// line segment, rubash#2755) and every sibling classification
 /// through internal_error / file_error (error_prolog(1)).
 pub(crate) fn spawn_error_diagnostic(
-    program: &PathBuf,
+    program: &Path,
     cwd: &std::path::Path,
     error: &io::Error,
 ) -> (String, i32, bool) {
@@ -7326,7 +7342,7 @@ pub(crate) fn spawn_error_diagnostic(
     // different file and misclassifies a missing recorded target as
     // a bad interpreter.
     let probe = if program.is_absolute() {
-        program.clone()
+        program.to_path_buf()
     } else {
         cwd.join(program)
     };
@@ -7471,8 +7487,7 @@ unsafe fn raw_fork_async_child(
     }
     for target in 0..3 {
         if stdio_null[target] {
-            let fd =
-                unsafe { libc::open(b"/dev/null\0".as_ptr() as *const libc::c_char, libc::O_RDWR) };
+            let fd = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
             if fd >= 0 {
                 unsafe {
                     libc::dup2(fd, target as libc::c_int);

@@ -1270,7 +1270,7 @@ mod tests {
         // A 3-byte character sequence: cutting two bytes must land mid-way
         // through the first character rather than back off to a boundary.
         let value = "ಇಳಿಕೆ";
-        let byte_total = value.as_bytes().len();
+        let byte_total = value.len();
         let cut = parameter_substring_bytes(value, 0, Some(2));
         assert_eq!(
             crate::executor::substitution_metadata::shell_text_to_raw_bytes(&cut),

@@ -178,7 +178,7 @@ fn command_substitution_merged_capture_keeps_order() {
     assert_eq!(stderr, "");
     assert_eq!(code, Some(0));
     assert_eq!(
-        ordered_lines(&stdout.replace('[', "").replace(']', "")),
+        ordered_lines(&stdout.replace(['[', ']'], "")),
         vec!["E1", "O2", "E3"]
     );
 }

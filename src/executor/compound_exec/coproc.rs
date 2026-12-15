@@ -514,9 +514,11 @@ impl Executor {
         let mut candidate = 63u32;
         while reserved.len() < 4 && candidate >= 10 {
             let free = !reserved.contains(&candidate)
-                && self.fd_table.entries.get(&candidate).map_or(true, |e| {
-                    e.closed || (e.read.is_none() && e.write.is_none())
-                });
+                && self
+                    .fd_table
+                    .entries
+                    .get(&candidate)
+                    .is_none_or(|e| e.closed || (e.read.is_none() && e.write.is_none()));
             if free {
                 reserved.push(candidate);
             }
@@ -1033,7 +1035,7 @@ impl Executor {
                     .as_ref()
                     .and_then(|body| body.first())
                     .and_then(first_leaf_command_line)
-                    .or_else(|| cmd.line)
+                    .or(cmd.line)
                     .map(|line| line.to_string())
                     .or_else(|| {
                         self.shell_state

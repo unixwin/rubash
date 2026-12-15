@@ -82,7 +82,7 @@ fn run_source_groups(
         if exec_text.trim().is_empty() {
             continue;
         }
-        let parse_posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+        let parse_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
         // A group that ran to EOF while still incomplete (unclosed quote,
         // unterminated compound) needs run_source_with_line_offset's
         // unclosed-input diagnostics and prefix execution.

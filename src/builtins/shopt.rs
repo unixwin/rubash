@@ -225,7 +225,6 @@ where
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
-        drop(opt);
         if scan_failed {
             // The machine reported the character; shopt.def's scan
             // switch adds the usage and returns EX_USAGE.
@@ -742,7 +741,7 @@ fn apply_shopt_compat_change(
     let new_level = if enabled {
         level_for_flag(name).unwrap_or(DEFAULT_COMPAT_LEVEL)
     } else {
-        first_set_compat_level(env_vars).unwrap_or_else(|| {
+        first_set_compat_level(env_vars).unwrap_or({
             if old_level > 44 && old_level < DEFAULT_COMPAT_LEVEL {
                 old_level
             } else {

@@ -78,7 +78,7 @@ pub(in crate::builtins) fn append_array_value(
         // keeps its quote characters, but [subscript]=value detection must
         // see through outer quotes (array19.sub: "0)]=1" is a bare element,
         // not a [0)]= assignment; "[2]=2]" IS a [2]= assignment).
-        let unquoted_token = unquote_storage_value(&token);
+        let unquoted_token = unquote_storage_value(token);
         // GNU arrayfunc.c:557 expand_compound_array_assignment runs the real
         // pathname expansion on every element word that is not an
         // assignment word (W_NOGLOB): nullglob removes unmatched words,
@@ -270,7 +270,7 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
         .unwrap_or(rendered);
     let mut default_index = 0;
     split_storage_words(inner)
-        .filter_map(|part| {
+        .map(|part| {
             if let Some((left, right)) = part.split_once('=') {
                 if let Some(index) = left
                     .strip_prefix('[')
@@ -278,12 +278,12 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
                     .and_then(|value| value.parse::<usize>().ok())
                 {
                     default_index = index + 1;
-                    return Some((index, super::decode_ansic_storage_value(right)));
+                    return (index, super::decode_ansic_storage_value(right));
                 }
             }
             let index = default_index;
             default_index += 1;
-            Some((index, super::decode_ansic_storage_value(&part)))
+            (index, super::decode_ansic_storage_value(&part))
         })
         .collect()
 }

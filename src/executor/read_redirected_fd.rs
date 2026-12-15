@@ -2,6 +2,8 @@ use super::*;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 impl Executor {
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_redirected_fd(
         &mut self,
         cmd: &CommandNode,
@@ -86,6 +88,8 @@ impl Executor {
         )
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_redirected_fd_entry(
         &mut self,
         redirect: &crate::parser::Redirect,
@@ -229,6 +233,7 @@ impl Executor {
         if redirect.append {
             let _ = OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .open(&path);
@@ -277,6 +282,8 @@ impl Executor {
         Some(record)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_heredoc_fd_input(
         &mut self,
         cmd: &CommandNode,
@@ -357,22 +364,20 @@ impl Executor {
         raw: bool,
     ) -> Option<String> {
         let body = redirect.body.as_deref()?;
-        if let Some(carrier) = &redirect.body_carrier {
-            if let crate::parser::StdinBody::Preexpanded(text) = carrier {
-                let mut input = text.clone();
-                input.push('\n');
-                let (record, eof_no_delimiter) = slurped_record(
-                    input,
-                    delimiter,
-                    self.read_delim_word_byte,
-                    char_limit,
-                    exact_char_limit,
-                    escape_aware,
-                    raw,
-                );
-                self.read_eof_no_delimiter |= eof_no_delimiter;
-                return Some(record);
-            }
+        if let Some(crate::parser::StdinBody::Preexpanded(text)) = &redirect.body_carrier {
+            let mut input = text.clone();
+            input.push('\n');
+            let (record, eof_no_delimiter) = slurped_record(
+                input,
+                delimiter,
+                self.read_delim_word_byte,
+                char_limit,
+                exact_char_limit,
+                escape_aware,
+                raw,
+            );
+            self.read_eof_no_delimiter |= eof_no_delimiter;
+            return Some(record);
         }
         if let Some(word) = body.strip_prefix(STORAGE_WORD_PREFIX) {
             let mut input =

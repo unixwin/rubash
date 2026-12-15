@@ -11,9 +11,9 @@
 //!
 //! Expectations cross-checked against GNU bash 5.3.20 (E1 differential
 //! + direct probes, master `854eed80`). The long forms in the LEADING
-//! position already work on both shells (`type -path echo`,
-//! `type --type echo` are SAME) — only words after a scan-stopping
-//! `-`/`--` diverge.
+//!   position already work on both shells (`type -path echo`,
+//!   `type --type echo` are SAME) — only words after a scan-stopping
+//!   `-`/`--` diverge.
 
 use std::path::PathBuf;
 use std::process::Command;

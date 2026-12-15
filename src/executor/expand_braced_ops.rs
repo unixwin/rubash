@@ -349,10 +349,10 @@ impl Executor {
 /// at the top level of the braced parameter body; an `=` inside a subscript
 /// like `${_ENV[(_=1)]}` is an arithmetic assignment, not a `${var=word}`
 /// operator (new-exp.tests line 45).
-pub(in crate::executor) fn split_once_outside_subscript<'a>(
-    name: &'a str,
+pub(in crate::executor) fn split_once_outside_subscript(
+    name: &str,
     op: char,
-) -> Option<(&'a str, &'a str)> {
+) -> Option<(&str, &str)> {
     let op_byte = op as u8;
     split_once_outside_subscript_impl(name, &[op_byte])
 }
@@ -409,7 +409,7 @@ pub(in crate::executor) struct TopLevelOpIndex {
     first_pairs: [u32; 4],
 }
 
-const PAIR_SECONDS: [u8; 4] = [b'-', b'=', b'+', b'?'];
+const PAIR_SECONDS: [u8; 4] = *b"-=+?";
 const NO_POS: u32 = u32::MAX;
 
 impl TopLevelOpIndex {
@@ -600,10 +600,12 @@ fn split_once_outside_subscript_impl<'a>(name: &'a str, op: &[u8]) -> Option<(&'
             index += 1;
             continue;
         }
-        if bracket_depth == 0 && brace_depth == 0 && index + op.len() <= bytes.len() {
-            if bytes[index..index + op.len()] == *op {
-                return Some((&name[..index], &name[index + op.len()..]));
-            }
+        if bracket_depth == 0
+            && brace_depth == 0
+            && index + op.len() <= bytes.len()
+            && bytes[index..index + op.len()] == *op
+        {
+            return Some((&name[..index], &name[index + op.len()..]));
         }
         index += 1;
     }

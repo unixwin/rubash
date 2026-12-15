@@ -701,7 +701,7 @@ impl Executor {
             // creates there while a create aimed into the dead
             // directory itself keeps the kernel's ENOENT; every
             // other shape keeps the plain joined path.
-            let native = shell_path_to_windows(&expanded, &self.shell_state.env_vars);
+            let native = shell_path_to_windows(expanded, &self.shell_state.env_vars);
             let joined = self.session_path(native.clone());
             let node = CpNode::at_root(self.cp_operand_root(&native, &joined));
             // rubash#3333: -p walks the operand component by
@@ -1375,7 +1375,11 @@ fn local_utc_offset_seconds(epoch: i64) -> i64 {
     if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
         0
     } else {
-        i64::from(tm.tm_gmtoff)
+        // clippy::useless_conversion: tm_gmtoff is c_long (i64) on the
+        // 64-bit linux targets; the widening is real on armv7 bionic.
+        #[allow(clippy::useless_conversion)]
+        let offset = i64::from(tm.tm_gmtoff);
+        offset
     }
 }
 
@@ -2209,15 +2213,16 @@ impl Executor {
             // keeps the plain existence error (or the -f silence) GNU
             // gives it, and without -r the operand still earns the plain
             // `Is a directory` refusal.
-            if recursive && rm_operand_is_dot_or_dotdot(expanded) {
-                if node.stat().is_ok_and(|meta| meta.is_dir) {
-                    status = 1;
-                    writeln!(
-                        &mut stderr,
-                        "rm: refusing to remove '.' or '..' directory: skipping '{expanded}'"
-                    )?;
-                    continue;
-                }
+            if recursive
+                && rm_operand_is_dot_or_dotdot(expanded)
+                && node.stat().is_ok_and(|meta| meta.is_dir)
+            {
+                status = 1;
+                writeln!(
+                    &mut stderr,
+                    "rm: refusing to remove '.' or '..' directory: skipping '{expanded}'"
+                )?;
+                continue;
             }
             // coreutils remove.c preserve-root failsafe (rubash#1847):
             // a recursive removal whose operand IS the root directory
@@ -2319,14 +2324,14 @@ impl Executor {
                         && (error.kind() == io::ErrorKind::NotFound
                             || error.kind() == io::ErrorKind::NotADirectory
                             || (cfg!(windows)
-                                && contains_windows_forbidden_posix_filename_char(&expanded))) => {}
+                                && contains_windows_forbidden_posix_filename_char(expanded))) => {}
                 Err(error) => {
                     status = 1;
                     let message = if matches!(
                         error.kind(),
                         io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
                     ) || (cfg!(windows)
-                        && contains_windows_forbidden_posix_filename_char(&expanded))
+                        && contains_windows_forbidden_posix_filename_char(expanded))
                     {
                         "No such file or directory".to_string()
                     } else if cfg!(windows) && error.raw_os_error() == Some(145) {
@@ -2643,7 +2648,7 @@ impl Executor {
                 // bytes (shared offset); a regular-file endpoint re-opens
                 // fresh and serves the whole file (rubash#2256, inside
                 // dev_fd_operand_bytes / dev_fd_operand_live_file).
-                if let Some(fd) = crate::executor::dev_fd_operands::dev_operand_fd(&target) {
+                if let Some(fd) = crate::executor::dev_fd_operands::dev_operand_fd(target) {
                     // rubash#1952: an identity cat over a live File
                     // endpoint (a process substitution's pipe, a FIFO)
                     // streams chunk-wise as bytes arrive — GNU cat.c's
@@ -2706,7 +2711,7 @@ impl Executor {
                             // the spelling-open (a socket endpoint), the
                             // reason is its ENXIO, not ENOENT.
                             let reason =
-                                match crate::executor::dev_fd_operands::dev_operand_fd(&target)
+                                match crate::executor::dev_fd_operands::dev_operand_fd(target)
                                     .and_then(|fd| self.fd_alias_spelling_open_error(fd))
                                 {
                                     Some(error) => crate::posix_errors::message(&error),
@@ -2720,7 +2725,7 @@ impl Executor {
                 }
                 // Q11 /proc P1 (docs/proc-vfs-plan.md hook B2): synthetic
                 // files are served before the filesystem.
-                if let Some(bytes) = crate::special_paths::synthetic_proc_content(&target) {
+                if let Some(bytes) = crate::special_paths::synthetic_proc_content(target) {
                     output.extend(bytes);
                     continue;
                 }
@@ -2731,7 +2736,7 @@ impl Executor {
                 if let Some(link) = {
                     let (cwd_forms, root_forms) = self.proc_link_forms();
                     crate::special_paths::synthetic_link_target(
-                        &target,
+                        target,
                         Some(&cwd_forms),
                         Some(&root_forms),
                     )
@@ -2746,8 +2751,8 @@ impl Executor {
                             writeln!(
                                 &mut diagnostics,
                                 "{prog}: {}: {}",
-                                super::command_substitution::gnu_cat_quoted_operand(&target),
-                                crate::posix_errors::path_strerror(&target, &error)
+                                super::command_substitution::gnu_cat_quoted_operand(target),
+                                crate::posix_errors::path_strerror(target, &error)
                             )?;
                             status = 1;
                         }
@@ -2765,7 +2770,7 @@ impl Executor {
                 // itself; procsub carrier paths are absolute and pass
                 // through unchanged.
                 let native = crate::executor::path::windows_operand_file_path(
-                    shell_path_to_windows(&target, &self.shell_state.env_vars),
+                    shell_path_to_windows(target, &self.shell_state.env_vars),
                     &self.shell_state.env_vars,
                 );
                 let win = self.session_path(native.clone());
@@ -2855,8 +2860,8 @@ impl Executor {
                         writeln!(
                             &mut diagnostics,
                             "{prog}: {}: {}",
-                            super::command_substitution::gnu_cat_quoted_operand(&target),
-                            crate::posix_errors::path_strerror(&target, &error)
+                            super::command_substitution::gnu_cat_quoted_operand(target),
+                            crate::posix_errors::path_strerror(target, &error)
                         )?;
                         status = 1;
                     }
@@ -2972,7 +2977,7 @@ impl Executor {
             {
                 return self.stream_inherited_cat(cmd, &options);
             }
-            return Ok(false);
+            Ok(false)
         }
     }
 
@@ -3415,7 +3420,7 @@ impl Executor {
         #[cfg(not(windows))]
         {
             let _ = cmd;
-            return Ok(false);
+            Ok(false)
         }
         #[cfg(windows)]
         {
@@ -4001,10 +4006,8 @@ fn touch_declines(words: &[String]) -> bool {
             if let LongResolution::Matched(entry) = resolve_long_option(typed, TOUCH_LONG_OPTIONS) {
                 match entry.name {
                     "no-dereference" => return true,
-                    "date" | "reference" | "time" => {
-                        if attached.is_none() {
-                            index += 1;
-                        }
+                    "date" | "reference" | "time" if attached.is_none() => {
+                        index += 1;
                     }
                     _ => {}
                 }
@@ -4216,10 +4219,8 @@ fn cp_declines(words: &[String]) -> bool {
                         },
                     }
                 }
-                "target-directory" => {
-                    if value.is_none() {
-                        index += 1;
-                    }
+                "target-directory" if value.is_none() => {
+                    index += 1;
                 }
                 _ => {}
             }
@@ -4247,7 +4248,7 @@ fn cp_declines(words: &[String]) -> bool {
 }
 
 /// cp's help text, scoped to the forms this implementation honours.
-
+///
 /// Whether an rm operand's target IS the root directory, for the
 /// preserve-root failsafe (rubash#1847). A bare symlink operand
 /// names the link itself — GNU unlinks it and never follows it to
@@ -4344,9 +4345,7 @@ fn cp_confirm_overwrite(target_display: &str) -> bool {
     let mut answer = String::new();
     match std::io::stdin().lock().read_line(&mut answer) {
         Ok(0) => false,
-        Ok(_) => answer
-            .trim_start()
-            .starts_with(|c: char| c == 'y' || c == 'Y'),
+        Ok(_) => answer.trim_start().starts_with(['y', 'Y']),
         Err(_) => false,
     }
 }
@@ -4484,15 +4483,20 @@ fn cp_stat_from_metadata(metadata: &fs::Metadata) -> CpStat {
 
 #[cfg(unix)]
 fn cp_stat_from_libc(st: &libc::stat) -> CpStat {
-    let mode = u32::from(st.st_mode);
-    CpStat {
-        is_dir: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR),
-        is_symlink: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFLNK),
-        mode,
-        dev: st.st_dev as u64,
-        ino: st.st_ino as u64,
-        accessed: cp_stat_time(i64::from(st.st_atime), cp_stat_atime_nsec(st)),
-        modified: cp_stat_time(i64::from(st.st_mtime), cp_stat_mtime_nsec(st)),
+    // The widenings are load-bearing off linux (macOS mode_t is u16,
+    // dev_t is i32); linux clippy alone sees them as redundant.
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    {
+        let mode = u32::from(st.st_mode);
+        CpStat {
+            is_dir: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR),
+            is_symlink: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFLNK),
+            mode,
+            dev: st.st_dev as u64,
+            ino: st.st_ino as u64,
+            accessed: cp_stat_time(i64::from(st.st_atime), cp_stat_atime_nsec(st)),
+            modified: cp_stat_time(i64::from(st.st_mtime), cp_stat_mtime_nsec(st)),
+        }
     }
 }
 
@@ -4513,6 +4517,9 @@ fn cp_stat_time(sec: i64, nsec: i64) -> SystemTime {
     unix,
     any(target_os = "android", all(target_os = "linux", target_env = "gnu"))
 ))]
+// clippy::useless_conversion: the field is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 fn cp_stat_atime_nsec(st: &libc::stat) -> i64 {
     // glibc and bionic both flatten the nanoseconds into their own
     // field; its width follows the target's c_long (i32 on armv7).
@@ -4523,6 +4530,8 @@ fn cp_stat_atime_nsec(st: &libc::stat) -> i64 {
     unix,
     any(target_os = "android", all(target_os = "linux", target_env = "gnu"))
 ))]
+// clippy::useless_conversion: see cp_stat_atime_nsec above.
+#[allow(clippy::useless_conversion)]
 fn cp_stat_mtime_nsec(st: &libc::stat) -> i64 {
     i64::from(st.st_mtime_nsec)
 }
@@ -4795,6 +4804,7 @@ impl CpNode {
                 while prefix.pop() {
                     match cp_fstatat(dir.as_raw_fd(), &prefix, true) {
                         Ok(st) => {
+                            #[allow(clippy::useless_conversion)]
                             let is_dir = u32::from(st.st_mode) & u32::from(libc::S_IFMT)
                                 == u32::from(libc::S_IFDIR);
                             return if is_dir { error } else { not_a_directory() };
@@ -5385,7 +5395,7 @@ impl CpNode {
 /// copy_dir's `ok &=` shape), so the payload is never rendered
 /// (rubash#3635).
 fn cp_diagnosed() -> io::Error {
-    io::Error::new(io::ErrorKind::Other, "cp: failure already diagnosed")
+    io::Error::other("cp: failure already diagnosed")
 }
 
 /// Copy one non-directory node, honoring --preserve=links: a source
@@ -5918,6 +5928,10 @@ fn cp_copy_xattrs(source: &std::path::Path, target: &std::path::Path, context_on
 fn cp_apply_preserved(source: &CpNode, target: &CpNode, mode: bool, times: bool) {
     if source.is_plain() && target.is_plain() {
         cp_apply_preserved_paths(&source.eff_path(), &target.eff_path(), mode, times);
+        // load-bearing on unix: the cfg(unix) metadata block below must
+        // not also run for plain copies (clippy sees a needless tail
+        // return on windows-only builds).
+        #[allow(clippy::needless_return)]
         return;
     }
     #[cfg(unix)]

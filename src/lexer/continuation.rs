@@ -679,13 +679,12 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
         }
         // rubash#2784 pattern-content witness advance (mirror of the
         // skip.rs oracle's advance).
-        if case_depth == 0 {
-            case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(i + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && case_pattern_region
+        if case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && case_pattern_region)
         {
             case_pattern_seen = false;
         } else if case_in_stage == 3
@@ -981,13 +980,8 @@ pub(crate) fn unclosed_input_close_char_posix(input: &str, posix: bool) -> Optio
                 }
                 continue;
             }
-            if ch.is_whitespace()
-                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>')
-            {
-                comment_start = true;
-            } else {
-                comment_start = false;
-            }
+            comment_start = ch.is_whitespace()
+                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>');
             match ch {
                 // `(` is excluded: the push arm below gates on the state
                 // BEFORE it — a mid-command `(` must not mark itself as
@@ -2139,7 +2133,7 @@ pub(crate) fn quotes_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(QuotesResidualPark {
                         pos: index,
@@ -2402,20 +2396,20 @@ pub(crate) struct CompoundResidualPark {
 ///   the park re-derives the skip on the next line);
 /// - a unit that closed through an off-the-end `esac)` lookahead;
 /// - an unclosed backtick unit (early `return false`, same treatment).
-/// niubash#1152: a word made only of quoted/escaped spans (`"$X"`,
-/// `'x'`, `\x`, `$'x'`) never reaches `state.word` — the quote and
-/// backslash arms only flip flags — but it is still one completed word
-/// token (GNU read_token returns one word per token), and the case
-/// tracker must hear about it exactly as it hears about a buffered
-/// word: the tracker's impure branch fills the case subject slot and
-/// ends the directly-after-`in` window. Without this, a purely-quoted
-/// case subject never registers, `in` fills the subject slot itself,
-/// the pattern region never arms, and the first arm body's multi-line
-/// `name=(` misses `opens_compound` — the feeder then cuts the group
-/// mid-array and the parser meets an orphaned `)`. Because the buffer
-/// is empty, no bare keyword can be read out of the word, so quoted
-/// `esac`/`case`/`in` text stays data, never a keyword. Returns the
-/// tracker's esac verdict, always false for an unbuffered word.
+///   niubash#1152: a word made only of quoted/escaped spans (`"$X"`,
+///   `'x'`, `\x`, `$'x'`) never reaches `state.word` — the quote and
+///   backslash arms only flip flags — but it is still one completed word
+///   token (GNU read_token returns one word per token), and the case
+///   tracker must hear about it exactly as it hears about a buffered
+///   word: the tracker's impure branch fills the case subject slot and
+///   ends the directly-after-`in` window. Without this, a purely-quoted
+///   case subject never registers, `in` fills the subject slot itself,
+///   the pattern region never arms, and the first arm body's multi-line
+///   `name=(` misses `opens_compound` — the feeder then cuts the group
+///   mid-array and the parser meets an orphaned `)`. Because the buffer
+///   is empty, no bare keyword can be read out of the word, so quoted
+///   `esac`/`case`/`in` text stays data, never a keyword. Returns the
+///   tracker's esac verdict, always false for an unbuffered word.
 fn case_region_after_unbuffered_word(
     state: &mut CompoundResidualState,
     end_ch: char,
@@ -3566,7 +3560,7 @@ pub(crate) fn comsub_residuals_advance(
             continue;
         }
         if state.depth > 0 && ch == '`' && !state.single {
-            index = skip_backtick_substitution(&chars, index);
+            index = skip_backtick_substitution(chars, index);
             state.comment_start = false;
             continue;
         }
@@ -3705,7 +3699,7 @@ pub(crate) fn comsub_residuals_advance(
             && chars.get(index + 1) == Some(&'(')
             && !state.parameter_single
         {
-            if let Some((end, unit_decided)) = skip_parenthesized_unit_ex(&chars, index + 1) {
+            if let Some((end, unit_decided)) = skip_parenthesized_unit_ex(chars, index + 1) {
                 // rubash#292: the unit closed, but through an `esac)`
                 // lookahead that ran off the end of the buffer undecided —
                 // future text can move the closure point, so park at this
@@ -3731,7 +3725,7 @@ pub(crate) fn comsub_residuals_advance(
                 });
             }
             if chars.get(index + 2) == Some(&'(') {
-                if let Some(end) = skip_arithmetic_substitution(&chars, index + 3) {
+                if let Some(end) = skip_arithmetic_substitution(chars, index + 3) {
                     index = end;
                     state.comment_start = false;
                     continue;
@@ -3784,7 +3778,7 @@ pub(crate) fn comsub_residuals_advance(
             // a parked `$(` fallback below it), so its undecided status is
             // deliberately ignored here.
             update_command_substitution_case_depth(
-                &chars,
+                chars,
                 index,
                 ch,
                 &mut state.word,
@@ -3803,7 +3797,7 @@ pub(crate) fn comsub_residuals_advance(
             continue;
         }
         if state.depth > 0 && ch == '<' && chars.get(index + 1) == Some(&'<') {
-            let (next, closes) = skip_heredoc_in_chars_with_closure(&chars, index);
+            let (next, closes) = skip_heredoc_in_chars_with_closure(chars, index);
             if closes.is_some() {
                 state.depth = state.depth.saturating_sub(1);
                 if state.depth == 0 {
@@ -3830,7 +3824,7 @@ pub(crate) fn comsub_residuals_advance(
             // closing quote and backquote as delimiter/body text. (The
             // single-quoted span needs no gate here: the `state.single`
             // inert arm above consumes its chars before this arm.)
-            let (next, _closes, terminator_found) = skip_heredoc_in_chars_decided(&chars, index);
+            let (next, _closes, terminator_found) = skip_heredoc_in_chars_decided(chars, index);
             // rubash#292 + perf17: park ONLY while the terminator line has
             // not arrived. Once it has, the heredoc's resume index is
             // prefix-stable — the terminator search compares whole lines
@@ -3887,7 +3881,7 @@ pub(crate) fn comsub_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(ComsubResidualPark {
                         pos: index,
@@ -4457,13 +4451,12 @@ fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) -> Option<(
         }
         // rubash#2784 pattern-content witness (mirror of the oracle's
         // advance in skip.rs).
-        if case_depth == 0 {
-            case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(index + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && case_pattern_region
+        if case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(index + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && case_pattern_region)
         {
             case_pattern_seen = false;
         } else if case_in_stage == 3
@@ -4847,7 +4840,7 @@ pub(crate) fn balanced_residuals_advance(
             && chars.get(index + 1) == Some(&'<')
             && chars.get(index + 2) != Some(&'<')
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(BalancedResidualPark {
                         pos: index,
@@ -5046,7 +5039,7 @@ pub(crate) fn subscript_residuals_advance(
         // the terminator has not arrived (perf17 prefix-stable rule);
         // empty delimiter keeps the fall-through.
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, index) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, index) {
                 if !terminator_found && park.is_none() {
                     park = Some(SubscriptResidualPark {
                         pos: index,
@@ -5291,7 +5284,7 @@ pub(crate) fn subscript_residuals_advance(
                     // generic close-char path names it); only a balanced
                     // unit is skipped atomically.
                     '$' if chars.get(scan + 1) == Some(&'(') => {
-                        match super::skip::skip_parenthesized_unit_corrected(&chars, scan + 1) {
+                        match super::skip::skip_parenthesized_unit_corrected(chars, scan + 1) {
                             Some(end) => {
                                 scan = end;
                                 continue;
@@ -5306,7 +5299,7 @@ pub(crate) fn subscript_residuals_advance(
                     }
                     '$' if chars.get(scan + 1) == Some(&'{') => {
                         let (end, _nl, closed) =
-                            super::skip::skip_braced_unit_scan(&chars, scan + 1);
+                            super::skip::skip_braced_unit_scan(chars, scan + 1);
                         if closed {
                             scan = end;
                             continue;
@@ -5316,7 +5309,7 @@ pub(crate) fn subscript_residuals_advance(
                             snapshot,
                         }));
                     }
-                    '`' => match super::skip::skip_backtick_corrected(&chars, scan) {
+                    '`' => match super::skip::skip_backtick_corrected(chars, scan) {
                         Some(end) => {
                             scan = end;
                             continue;
@@ -5750,13 +5743,12 @@ pub(crate) fn close_char_residuals_advance(
         }
         // rubash#2784 pattern-content witness advance (mirror of the
         // oracle's advance in unclosed_input_close_char_posix).
-        if state.case_depth == 0 {
-            state.case_pattern_seen = false;
-        } else if ch == ';'
-            && chars
-                .get(i + 1)
-                .is_some_and(|next| *next == ';' || *next == '&')
-            && state.case_pattern_region
+        if state.case_depth == 0
+            || (ch == ';'
+                && chars
+                    .get(i + 1)
+                    .is_some_and(|next| *next == ';' || *next == '&')
+                && state.case_pattern_region)
         {
             state.case_pattern_seen = false;
         } else if state.case_in_stage == 3
@@ -5784,7 +5776,7 @@ pub(crate) fn close_char_residuals_advance(
             && !(top.is_some_and(|d| d.close == '`')
                 && (state.backquote_single || state.backquote_double))
         {
-            if let Some((next, terminator_found)) = skip_heredoc_top_level(&chars, i) {
+            if let Some((next, terminator_found)) = skip_heredoc_top_level(chars, i) {
                 if !terminator_found && park.is_none() {
                     park = Some(CloseCharResidualPark {
                         pos: i,
@@ -6059,13 +6051,8 @@ pub(crate) fn close_char_residuals_advance(
                 }
                 continue;
             }
-            if ch.is_whitespace()
-                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>')
-            {
-                state.comment_start = true;
-            } else {
-                state.comment_start = false;
-            }
+            state.comment_start = ch.is_whitespace()
+                || matches!(ch, ';' | '&' | '|' | '(' | ')' | '{' | '}' | '<' | '>');
             match ch {
                 // `(` is excluded: the push arm below gates on the state
                 // BEFORE it — a mid-command `(` must not mark itself as
@@ -6471,7 +6458,7 @@ pub(crate) fn close_char_residuals_advance(
                 // it is word text, unclosed it is a pending `)` whose
                 // opener line the driver suppresses whole
                 // (parse.y:3901-3912).
-                match super::skip::skip_extglob_group_chars(&chars, i) {
+                match super::skip::skip_extglob_group_chars(chars, i) {
                     Some(end) => {
                         state.line += chars[i..end].iter().filter(|c| **c == '\n').count();
                         i = end - 1;
@@ -6562,7 +6549,7 @@ pub(crate) fn close_char_residuals_advance(
                     && !procsub
                     && !top.is_some_and(|d| d.array_list)
                     && !(state.case_depth > 0 && state.case_pattern_region)
-                    && nested_compassign_opener(&chars, i);
+                    && nested_compassign_opener(chars, i);
                 state.stack.push(UnclosedDelim {
                     close: ')',
                     open_line: if arith_group {
@@ -6660,6 +6647,8 @@ fn skip_word_is_command_position_boundary(word: &str) -> bool {
     )
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth(
     chars: &[char],
     index: usize,
@@ -6698,6 +6687,8 @@ fn update_command_substitution_case_depth(
 /// boundaries — the unstaged machine loses the reserved-word boundary
 /// after the subject word and never counts the empty case's `esac`
 /// (perf19: `( case x in esac )` held the subshell open to EOF).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth_staged_chars(
     chars: &[char],
     index: usize,
@@ -6836,6 +6827,8 @@ fn update_command_substitution_case_depth_staged_chars(
         reserved_word_allows_next || command_substitution_separator_allows_reserved_word(ch);
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn update_command_substitution_case_depth_ex(
     chars: &[char],
     index: usize,
@@ -7617,9 +7610,9 @@ mod comsub_residual_incremental_tests {
     ///   1. the advance's end state equals the full scan of that prefix
     ///      (all fourteen fields), and
     ///   2. the open flag the join gate would read equals the full-scan flag.
-    /// The logical line is '\n'-joined like `push_main_line` appends (the
-    /// no-separator backslash-join is a feeder-level invalidation, covered by
-    /// the lexer tokenize tests).
+    ///      The logical line is '\n'-joined like `push_main_line` appends (the
+    ///      no-separator backslash-join is a feeder-level invalidation, covered by
+    ///      the lexer tokenize tests).
     fn assert_incremental_matches_full(lines: &[&str]) {
         let mut chars: Vec<char> = Vec::new();
         let mut resume = 0usize;
@@ -7828,9 +7821,9 @@ mod quotes_residual_incremental_tests {
     ///      (all six fields), and
     ///   2. the open flag the join gate would read equals the full-scan flag
     ///      (and the full-buffer oracle `has_unclosed_quotes`).
-    /// The logical line is '\n'-joined like `push_main_line` appends (the
-    /// no-separator backslash-join is a feeder-level invalidation, covered by
-    /// the lexer tokenize tests).
+    ///      The logical line is '\n'-joined like `push_main_line` appends (the
+    ///      no-separator backslash-join is a feeder-level invalidation, covered by
+    ///      the lexer tokenize tests).
     fn assert_incremental_matches_full(lines: &[&str]) {
         let mut chars: Vec<char> = Vec::new();
         let mut resume = 0usize;

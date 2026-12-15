@@ -318,7 +318,7 @@ impl Executor {
         let comment_armed = self.shell_state.history_comment_char_armed || timestamps_armed;
         let mut shell = session.borrow_mut();
         shell.histfile_loaded = true;
-        let _ = shell.load_file_with_arming(&path, histsize, timestamps_armed, comment_armed);
+        let _ = shell.load_file_with_arming(path, histsize, timestamps_armed, comment_armed);
     }
 
     /// flags.c:257: a `set -m`/`set +m` write routes through

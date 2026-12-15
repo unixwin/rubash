@@ -31,9 +31,9 @@ fn stopped_long_text(stop_signal: Option<i32>) -> Option<&'static str> {
     #[cfg(unix)]
     {
         match stop_signal {
-            Some(sig) if sig == libc::SIGSTOP as i32 => return Some("Stopped (signal)"),
-            Some(sig) if sig == libc::SIGTTIN as i32 => return Some("Stopped (tty input)"),
-            Some(sig) if sig == libc::SIGTTOU as i32 => return Some("Stopped (tty output)"),
+            Some(sig) if sig == libc::SIGSTOP => return Some("Stopped (signal)"),
+            Some(sig) if sig == libc::SIGTTIN => return Some("Stopped (tty input)"),
+            Some(sig) if sig == libc::SIGTTOU => return Some("Stopped (tty output)"),
             _ => {}
         }
     }
@@ -1438,7 +1438,7 @@ impl Executor {
                 self.shell_state.job_table.procsub_placeholders.remove(&pid);
                 return true;
             }
-            return false;
+            false
         }
         #[cfg(not(unix))]
         {
@@ -3527,15 +3527,11 @@ impl Executor {
                     },
                 });
             // Apply state-based filters
-            if options.running_only {
-                if !state_text_opt.as_ref().map_or(false, |s| s == "Running") {
-                    continue;
-                }
+            if options.running_only && !state_text_opt.as_ref().is_some_and(|s| s == "Running") {
+                continue;
             }
-            if options.stopped_only {
-                if !state_text_opt.as_ref().map_or(false, |s| s == "Stopped") {
-                    continue;
-                }
+            if options.stopped_only && !state_text_opt.as_ref().is_some_and(|s| s == "Stopped") {
+                continue;
             }
             let job_id = self.shell_state.job_table.pid_to_job.get(&pid).copied();
             // GNU jobs.c J_NOTIFIED is a per-job flag, not a positional

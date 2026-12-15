@@ -288,10 +288,8 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
             '\\' if !in_single => escaped = true,
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            ']' if !in_single && !in_double => {
-                if subscript_open || i > 0 {
-                    subscript_open = false;
-                }
+            ']' if !in_single && !in_double && (subscript_open || i > 0) => {
+                subscript_open = false;
             }
             // A `[` only opens a subscript at word start
             // (arrayfunc.c assign_compound_array_list): a bare `[` inside a

@@ -91,7 +91,7 @@ impl ShellInvocation {
                 expanded.extend(args[i..].iter().cloned());
                 break;
             }
-            if arg.starts_with("--") {
+            if let Some(name) = arg.strip_prefix("--") {
                 // shell.c:839-892 parse_long_options: a long option whose
                 // table entry carries a value (`--rcfile`/`--init-file`,
                 // the Charp arm at shell.c:867-872) consumes the NEXT argv
@@ -103,7 +103,6 @@ impl ShellInvocation {
                 // words) still parses words like `-ic`. `--rcfile=value`
                 // is not GNU syntax (parse_long_options STREQs the whole
                 // word), so only the separate-word form consumes a value.
-                let name = &arg[2..];
                 if crate::usage::LONG_OPTIONS_WITH_VALUE.contains(&name) {
                     expanded.push(arg.to_string());
                     if let Some(value) = args.get(i + 1) {
@@ -730,7 +729,7 @@ fn expanded_env_file(executor: &Executor, name: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    let expanded = executor.expand_word(&value);
+    let expanded = executor.expand_word(value);
     if expanded.is_empty() {
         return None;
     }

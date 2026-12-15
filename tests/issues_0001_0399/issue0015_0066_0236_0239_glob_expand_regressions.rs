@@ -74,7 +74,7 @@ fn issue15_glob_with_variable_prefix() {
     );
     assert_eq!(rc, 0, "stderr: {err}");
     assert_eq!(out, "./sub/a.txt\n./sub/b.txt\n");
-    assert_eq!(s.path().join("sub/a.txt").exists(), true);
+    assert!(s.path().join("sub/a.txt").exists());
 }
 
 #[test]

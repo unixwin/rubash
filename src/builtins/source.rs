@@ -476,6 +476,12 @@ pub(crate) fn evalfile_nul_stripped(source: &str) -> Result<String, usize> {
     Ok(String::from_utf8_lossy(&bytes[..nr]).into_owned())
 }
 
+fn posix_plain_name_lookup(executor: &Executor, filename: &str) -> bool {
+    executor.get_env("__RUBASH_POSIX_MODE") == Some("1")
+        && !filename.contains('/')
+        && !filename.contains('\\')
+}
+
 #[cfg(test)]
 mod tests {
     use super::evalfile_nul_stripped;
@@ -520,10 +526,4 @@ mod tests {
         let sparse = format!("{}\0", "echo ok\0\n".repeat(300));
         assert!(evalfile_nul_stripped(&sparse).is_err());
     }
-}
-
-fn posix_plain_name_lookup(executor: &Executor, filename: &str) -> bool {
-    executor.get_env("__RUBASH_POSIX_MODE") == Some("1")
-        && !filename.contains('/')
-        && !filename.contains('\\')
 }

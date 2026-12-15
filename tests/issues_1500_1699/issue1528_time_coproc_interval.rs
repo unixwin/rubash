@@ -10,6 +10,7 @@
 //!   is still running at exit; presence in the plain form is racy in
 //!   GNU and is NOT asserted here).
 //! - plain form, instant body: one report by exit at the latest.
+//!
 //! Pre-fix rubash printed real 0m0.003s immediately after the spawn
 //! for the sleep-2 wait form. The fix defers the report of a timed
 //! coproc that is still running into the job-completion funnel

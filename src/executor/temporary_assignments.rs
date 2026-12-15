@@ -455,7 +455,7 @@ impl Executor {
             let saved_attrs = capture_var_attrs(&self.shell_state.env_vars, base_name);
             self.tempenv_previous.insert(
                 base_name.to_string(),
-                (saved_env.clone(), saved_typed.clone(), saved_attrs.clone()),
+                (saved_env.clone(), saved_typed.clone(), saved_attrs),
             );
             previous.push((
                 base_name.to_string(),
@@ -1030,6 +1030,8 @@ impl Executor {
     /// referenced array carries the integer attribute) is written to that
     /// element of the referenced array (nameref23.sub: declare -in b="a[0]";
     /// b+=1 increments a[0]).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn apply_nameref_array_element_assignment(
         &mut self,
         elem_base: &str,
@@ -1366,10 +1368,10 @@ impl Executor {
         command: &str,
         name: &str,
         value: String,
-        mut diag: Option<&mut Diag>,
+        diag: Option<&mut Diag>,
     ) -> bool {
         let previous = self.assignment_command_name.replace(command.to_string());
-        let result = self.apply_shell_assignment(name, value, diag.as_deref_mut());
+        let result = self.apply_shell_assignment(name, value, diag);
         self.assignment_command_name = previous;
         result
     }
@@ -1553,19 +1555,16 @@ impl Executor {
         // cell OFF (handled in the unset builtin). A set-but-null value
         // must NOT enable dotglob by itself (rubash#313: bash-completion's
         // `local GLOBIGNORE=""` made `*` match `.gitignore`).
-        if result && base == "GLOBIGNORE" {
-            if self
+        if result
+            && base == "GLOBIGNORE"
+            && self
                 .shell_state
                 .env_vars
                 .get("GLOBIGNORE")
                 .is_some_and(|value| !value.is_empty())
-            {
-                let _ = crate::builtins::shopt::set_option(
-                    &mut self.shell_state.env_vars,
-                    "dotglob",
-                    true,
-                );
-            }
+        {
+            let _ =
+                crate::builtins::shopt::set_option(&mut self.shell_state.env_vars, "dotglob", true);
         }
         // GNU variables.c:5817 { "OPTIND", sv_optind }: a bind of
         // OPTIND resets the getopt scan state from the variable's
@@ -1605,7 +1604,7 @@ impl Executor {
                 // reports bare `BASH_COMPAT: ...`), so the plain
                 // diagnostic_prefix is used, not the assignment one.
                 let line = format!("{}{diagnostic}\n", self.diagnostic_prefix());
-                self.emit_assignment_diag_for(diag.as_deref_mut(), line);
+                self.emit_assignment_diag_for(diag, line);
             }
         }
         // GNU variables.c:5819 { "PATH", sv_path } -> variables.c:5919
@@ -2637,7 +2636,7 @@ impl Executor {
             // GNU arrayfunc err_badarraysub (report_error family): honors
             // gnu_errfmt (rubash#1038).
             let line = format!("{}{}: bad array subscript\n", self.error_prefix(), word);
-            self.emit_assignment_diag_for(diag.as_deref_mut(), line);
+            self.emit_assignment_diag_for(diag, line);
             self.exit_code = 1;
             // Bad-subscript class for the eval boundary (rubash#637), armed
             // alongside the abort the top-level list needs.

@@ -5,21 +5,21 @@
 //! (tests/test_array.sh, 2 of 3 tests):
 //!
 //! 1) `${a[@]+"${a[2]+x}"}` reported SET for an UNSET element: the [[ ]]
-//! operand context kept the argv splitter's QUOTED_NULL_MARKER carrier
-//! (U+E002, the CTLNUL port) as visible value bytes, so `[[ -n … ]]` was
-//! true. GNU cond.c cond_expand_word hands the operand to the test with
-//! quote removal complete — a quoted-empty alternate is the empty string
-//! (remove_quoted_nulls at dequote, subst.c:4795+).
+//!    operand context kept the argv splitter's QUOTED_NULL_MARKER carrier
+//!    (U+E002, the CTLNUL port) as visible value bytes, so `[[ -n … ]]` was
+//!    true. GNU cond.c cond_expand_word hands the operand to the test with
+//!    quote removal complete — a quoted-empty alternate is the empty string
+//!    (remove_quoted_nulls at dequote, subst.c:4795+).
 //! 2) `c=( ${b[@]+"${b[@]:0:2}"} )` with b=("" foobar) stored ONE element:
-//! the unquoted guard collapsed the quoted slice to a joined string and
-//! dropped the empty quoted element. GNU parameter_brace_expand case '+'
-//! (subst.c:10348) expands the alternate via expand_string_for_rhs
-//! (subst.c:7993); a word-list rhs (`l->next`, subst.c:8023-8027) sets
-//! *qdollaratp, so the alternate keeps one field per element — in argv,
-//! for-lists AND compound array assignments (arrayfunc.c:557
-//! expand_compound_array_assignment -> expand_words_no_vars per word),
-//! and a quoted-null rhs stores ONE empty element (subst.c:8036-8044,
-//! W_HASQUOTEDNULL).
+//!    the unquoted guard collapsed the quoted slice to a joined string and
+//!    dropped the empty quoted element. GNU parameter_brace_expand case '+'
+//!    (subst.c:10348) expands the alternate via expand_string_for_rhs
+//!    (subst.c:7993); a word-list rhs (`l->next`, subst.c:8023-8027) sets
+//!    *qdollaratp, so the alternate keeps one field per element — in argv,
+//!    for-lists AND compound array assignments (arrayfunc.c:557
+//!    expand_compound_array_assignment -> expand_words_no_vars per word),
+//!    and a quoted-null rhs stores ONE empty element (subst.c:8036-8044,
+//!    W_HASQUOTEDNULL).
 //!
 //! Root causes fixed:
 //! - executor/conditional.rs: every [[ ]] operand expansion routes through

@@ -14,7 +14,7 @@
 //! 532 cells, master `854eed80`). Every probe builds its own stack
 //! first (display `[d2, d1, d0, <cell>]`, cwd `d2`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Run {
@@ -52,7 +52,7 @@ fn stack_run(probe: &str) -> Run {
     run_script(&format!("{SETUP}{probe}"))
 }
 
-fn p(dir: &PathBuf, name: &str) -> String {
+fn p(dir: &Path, name: &str) -> String {
     dir.join(name).to_string_lossy().into_owned()
 }
 

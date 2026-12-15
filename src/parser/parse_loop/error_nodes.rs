@@ -832,10 +832,8 @@ pub(in crate::parser) fn first_mismatched_closer(
                     return Some(region_index);
                 }
             }
-            ";;" | ";&" | ";;&" => {
-                if !matches!(stack.last(), Some(&"case")) {
-                    return Some(region_index);
-                }
+            ";;" | ";&" | ";;&" if !matches!(stack.last(), Some(&"case")) => {
+                return Some(region_index);
             }
             _ => {}
         }

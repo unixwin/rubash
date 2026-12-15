@@ -329,10 +329,8 @@ fn skip_parenthesized(chars: &[char], mut cursor: usize) -> usize {
                 return cursor;
             }
             token_boundary = true;
-        } else if matches!(ch, ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>') {
-            token_boundary = true;
         } else {
-            token_boundary = false;
+            token_boundary = matches!(ch, ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>');
         }
     }
     chars.len()

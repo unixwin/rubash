@@ -55,28 +55,28 @@ fn extglob_patterns_in_chars(chars: &[char]) -> Vec<ExtglobPattern> {
     let mut index = 0;
     while index < chars.len() {
         if chars[index] == '`' {
-            if let Some(next_index) = skip_backtick(&chars, index) {
+            if let Some(next_index) = skip_backtick(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
-            if let Some(next_index) = skip_dollar_paren(&chars, index) {
+            if let Some(next_index) = skip_dollar_paren(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'[') {
-            if let Some(next_index) = skip_dollar_bracket(&chars, index) {
+            if let Some(next_index) = skip_dollar_bracket(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
-            if let Some(next_index) = skip_braced_parameter(&chars, index) {
+            if let Some(next_index) = skip_braced_parameter(chars, index) {
                 index = next_index;
                 continue;
             }
@@ -84,7 +84,7 @@ fn extglob_patterns_in_chars(chars: &[char]) -> Vec<ExtglobPattern> {
 
         if matches!(chars[index], '@' | '!' | '+' | '?' | '*') && chars.get(index + 1) == Some(&'(')
         {
-            if let Some((pattern, next_index)) = extglob_pattern(&chars, index) {
+            if let Some((pattern, next_index)) = extglob_pattern(chars, index) {
                 let nested = extglob_patterns_in_word(&pattern.pattern);
                 patterns.push(pattern);
                 patterns.extend(nested);
@@ -102,56 +102,56 @@ fn extglob_patterns_in_raw_chars(chars: &[char]) -> Vec<ExtglobPattern> {
     let mut index = 0;
     while index < chars.len() {
         if chars[index] == '$' && chars.get(index + 1) == Some(&'\'') {
-            if let Some(next_index) = skip_quoted(&chars, index + 2, '\'') {
+            if let Some(next_index) = skip_quoted(chars, index + 2, '\'') {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'"') {
-            if let Some(next_index) = skip_quoted(&chars, index + 2, '"') {
+            if let Some(next_index) = skip_quoted(chars, index + 2, '"') {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '\'' {
-            if let Some(next_index) = skip_quoted(&chars, index + 1, '\'') {
+            if let Some(next_index) = skip_quoted(chars, index + 1, '\'') {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '"' {
-            if let Some(next_index) = skip_quoted(&chars, index + 1, '"') {
+            if let Some(next_index) = skip_quoted(chars, index + 1, '"') {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '`' {
-            if let Some(next_index) = skip_backtick(&chars, index) {
+            if let Some(next_index) = skip_backtick(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
-            if let Some(next_index) = skip_dollar_paren(&chars, index) {
+            if let Some(next_index) = skip_dollar_paren(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'[') {
-            if let Some(next_index) = skip_dollar_bracket(&chars, index) {
+            if let Some(next_index) = skip_dollar_bracket(chars, index) {
                 index = next_index;
                 continue;
             }
         }
 
         if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
-            if let Some(next_index) = skip_braced_parameter(&chars, index) {
+            if let Some(next_index) = skip_braced_parameter(chars, index) {
                 index = next_index;
                 continue;
             }
@@ -159,7 +159,7 @@ fn extglob_patterns_in_raw_chars(chars: &[char]) -> Vec<ExtglobPattern> {
 
         if matches!(chars[index], '@' | '!' | '+' | '?' | '*') && chars.get(index + 1) == Some(&'(')
         {
-            if let Some((pattern, next_index)) = extglob_pattern(&chars, index) {
+            if let Some((pattern, next_index)) = extglob_pattern(chars, index) {
                 let nested = extglob_patterns_in_word(&pattern.pattern);
                 patterns.push(pattern);
                 patterns.extend(nested);

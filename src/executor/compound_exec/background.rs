@@ -236,6 +236,11 @@ impl Executor {
         result
     }
 
+    // clippy::bind_instead_of_map: the standard_backing closures below
+    // keep a cfg(windows) zero-handle guard (and_then with an early
+    // None return); linux clippy strips the guard and reads the
+    // closure as a plain map.
+    #[allow(clippy::bind_instead_of_map)]
     fn execute_background_ast_command_inner(
         &mut self,
         background_command: &BackgroundCommand,
@@ -1116,13 +1121,13 @@ impl Executor {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.read.is_some())
+                .is_some_and(|entry| entry.read.is_some())
         };
         let snapshot_carries_write = |fd: &u32| {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.write.is_some())
+                .is_some_and(|entry| entry.write.is_some())
         };
         let mut extra_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut fd_shared_dups: HashMap<usize, crate::fd::HANDLE> = HashMap::new();
@@ -1443,13 +1448,9 @@ impl Executor {
                 return false;
             }
         }
-        if crate::executor::builtin_names::is_shell_builtin_name(name)
+        !(crate::executor::builtin_names::is_shell_builtin_name(name)
             || self.shell_state.functions.contains_key(name)
-            || self.shell_state.aliases.contains_key(name)
-        {
-            return false;
-        }
-        true
+            || self.shell_state.aliases.contains_key(name))
     }
 
     /// rubash#809: resolve a background body to a directly-spawnable external
@@ -1653,11 +1654,7 @@ impl Executor {
         }
         // Same PATH resolution execute_external_inner uses; a name that does
         // not resolve keeps today's child-side "command not found" behavior.
-        let Some(program) =
-            crate::executor::path::find_user_command(name, &self.shell_state.env_vars)
-        else {
-            return None;
-        };
+        let program = crate::executor::path::find_user_command(name, &self.shell_state.env_vars)?;
         // Script files need the shell fallback the wrapper's child provides.
         if crate::executor::path::should_run_with_shell(&program) {
             return None;

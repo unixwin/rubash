@@ -261,9 +261,7 @@ impl Executor {
         if let Some((name, message, status)) = self.parameter_heredoc_expansion_error(cmd) {
             let line = format!("{}{}: {}\n", self.diagnostic_prefix(), name, message);
             self.write_default_stderr(line.as_bytes())?;
-            if let Err(error) = self.finish_heredoc_expansion_error(cmd, status) {
-                return Err(error);
-            }
+            self.finish_heredoc_expansion_error(cmd, status)?;
             return Ok(());
         }
         drop(_t_heredoc);
@@ -472,9 +470,7 @@ impl Executor {
                 message
             )?;
             self.write_default_stderr(&stderr)?;
-            if let Err(error) = self.finish_heredoc_expansion_error(cmd, status) {
-                return Err(error);
-            }
+            self.finish_heredoc_expansion_error(cmd, status)?;
             return Ok(());
         }
 
@@ -674,7 +670,7 @@ impl Executor {
             // must create the file, and `exit 3 | $EXIT > file` reports
             // status 0 for the null side, not command-not-found).
             if !cmd.assignments.is_empty()
-                || command_has_redirect(&cmd)
+                || command_has_redirect(cmd)
                 || !cmd.redirects.is_empty()
                 || cmd.heredoc.is_some()
                 || cmd.here_string.is_some()

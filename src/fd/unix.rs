@@ -17,6 +17,9 @@
 use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 
+// clippy::upper_case_acronyms: the alias deliberately mirrors the
+// Windows HANDLE twin's spelling so both fd modules read alike.
+#[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = RawFd; // isize-compatible integer fd
 
 /// niubash#519: DOS device names (CON, CONIN$, NUL, COMx, …) are a
@@ -110,6 +113,9 @@ pub fn std_fd_closed_at_exec(fd: u32) -> bool {
 
 /// GNU builtins/read.def fstat gate (`tmsec = tmusec = 0` on S_ISREG):
 /// a regular-file input disables `read -t` entirely.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_disk_file(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -131,6 +137,9 @@ pub fn is_disk_file(h: HANDLE) -> bool {
 /// src/executor/external_file_builtins.rs: the libc crate flattens
 /// the timespec's nanoseconds into their own field on every unix
 /// target the suite builds for, and the remaining targets answer 0.
+// clippy::useless_conversion: st_mtime is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(h, &mut st) } != 0 {
@@ -151,6 +160,9 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     target_os = "macos",
     target_os = "ios",
 ))]
+// clippy::useless_conversion: the field is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 fn stat_mtime_nsec(st: &libc::stat) -> i64 {
     // glibc, musl and bionic flatten the nanoseconds into their own
     // field; its width follows the target's c_long (i32 on armv7).
@@ -174,6 +186,9 @@ fn stat_mtime_nsec(_st: &libc::stat) -> i64 {
 /// fd slots backed by a real OS pipe (e.g. `exec N< <(...)`, which
 /// stores the pipe reader as a File endpoint) must classify as pipes
 /// (rubash#1467).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_pipe_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -205,6 +220,9 @@ pub fn complementary_write_file(h: HANDLE) -> Option<std::fs::File> {
 /// fd-fact classification (rubash#2132) needs the same judgment on
 /// unix, where an inherited socketpair end is otherwise
 /// indistinguishable from a pipe to a mode-only probe.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_socket_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -247,6 +265,9 @@ pub fn console_line_input_mode(h: HANDLE) -> bool {
 }
 
 /// S_ISCHR — `test -c` (GNU test.c filetest).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_char_device_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -590,7 +611,7 @@ pub(crate) fn respawn_proof_nonce_bytes(hex: &str) -> Option<[u8; 16]> {
 /// respawn child — a fresh anonymous pipe holding a fresh 16-byte
 /// nonce, with the write end already closed (so the child reads nonce
 /// + EOF whenever it runs), and the read end placed at the lowest free
-/// descriptor >= 100 with CLOEXEC cleared so it survives exec.
+///   descriptor >= 100 with CLOEXEC cleared so it survives exec.
 ///
 /// The nonce is NOT a secret (it rides the environment in the clear
 /// next to the fd number); its job is binding — it ties this pipe to
@@ -1199,13 +1220,13 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.try_wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(Some(done.clone()));
+                    return Ok(Some(*done));
                 }
                 let mut raw: libc::c_int = 0;
                 let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, libc::WNOHANG) };
                 if reaped == *pid as libc::pid_t {
                     let done = std::process::ExitStatus::from_raw(raw);
-                    *status = Some(done.clone());
+                    *status = Some(done);
                     Ok(Some(done))
                 } else if reaped == 0 {
                     Ok(None)
@@ -1222,14 +1243,14 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(done.clone());
+                    return Ok(*done);
                 }
                 loop {
                     let mut raw: libc::c_int = 0;
                     let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, 0) };
                     if reaped == *pid as libc::pid_t {
                         let done = std::process::ExitStatus::from_raw(raw);
-                        *status = Some(done.clone());
+                        *status = Some(done);
                         return Ok(done);
                     }
                     if reaped < 0 {
@@ -1621,6 +1642,19 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
+/// Take ownership of a pipe end as a raw fd (coproc endpoints).
+pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
+    pipe.into_raw_fd()
+}
+
+/// rubash#4470: Unix has the kernel's controlling-terminal association —
+/// the native open("/dev/tty") fails ENXIO on its own when the session
+/// has none, so the Windows-side deny gate is always off here and the
+/// spelling stays a plain device open.
+pub fn controlling_terminal_missing() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1693,17 +1727,4 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(status.success(), "child could not read extra fd {extra}");
     }
-}
-
-/// Take ownership of a pipe end as a raw fd (coproc endpoints).
-pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
-    pipe.into_raw_fd()
-}
-
-/// rubash#4470: Unix has the kernel's controlling-terminal association —
-/// the native open("/dev/tty") fails ENXIO on its own when the session
-/// has none, so the Windows-side deny gate is always off here and the
-/// spelling stays a plain device open.
-pub fn controlling_terminal_missing() -> bool {
-    false
 }

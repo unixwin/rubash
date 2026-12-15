@@ -365,7 +365,7 @@ fn issue2279_ambient_file_fd_reaches_script_children() {
             "\"{RUBASH}\" -c 'line=\"INIT\"; IFS= read -r -u 3 line; echo \"child: rc=$? line=[$line]\"'\n"
         ),
     );
-    let (stdout, stderr, code) = rubash_in(&dir, &script);
+    let (stdout, stderr, code) = rubash_in(&dir, script);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "child: rc=0 line=[seed-line]\n", "stderr: {stderr}");
 }

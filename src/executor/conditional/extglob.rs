@@ -354,10 +354,10 @@ pub(in crate::executor) fn extglob_match_star_at_with_case(
     let remaining = word.len() - w;
     for alt in &alternatives {
         for len in 1..=remaining {
-            if extglob_matches_at_with_case(alt, 0, &word[w..w + len], 0, nocase) {
-                if extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase) {
-                    return true;
-                }
+            if extglob_matches_at_with_case(alt, 0, &word[w..w + len], 0, nocase)
+                && extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase)
+            {
+                return true;
             }
         }
     }

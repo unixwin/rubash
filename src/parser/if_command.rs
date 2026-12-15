@@ -19,7 +19,7 @@ pub(super) fn parse_if_command(
     // condition is parsed by the shared command loop stopped at `then'
     // (the old model re-walked the region once in find_if_then and again
     // in the slice parse — the depth-amplified double walk).
-    let _condition = match run_inline_section(tokens, state, start + 1, SectionStop::IfCondition) {
+    match run_inline_section(tokens, state, start + 1, SectionStop::IfCondition) {
         SectionOutcome::Ended {
             body,
             index: then_index,
@@ -28,7 +28,7 @@ pub(super) fn parse_if_command(
             let keyword_metadata = build_keyword_metadata(&tokens[start]);
             let then_keyword = tokens[then_index].value.clone();
             let then_keyword_metadata = build_keyword_metadata(&tokens[then_index]);
-            return parse_if_command_after_condition(
+            parse_if_command_after_condition(
                 tokens,
                 start,
                 state,
@@ -37,10 +37,10 @@ pub(super) fn parse_if_command(
                 then_index,
                 then_keyword,
                 then_keyword_metadata,
-            );
+            )
         }
         // No `then` at any section level: find_if_then's None.
-        SectionOutcome::Eof => return None,
+        SectionOutcome::Eof => None,
         // The condition errored before its `then`; the cold scanner
         // recovers the boundary the slice parse would have used.
         SectionOutcome::Errored { body } => {
@@ -63,7 +63,7 @@ pub(super) fn parse_if_command(
             let keyword_metadata = build_keyword_metadata(&tokens[start]);
             let then_keyword = tokens[then_index].value.clone();
             let then_keyword_metadata = build_keyword_metadata(&tokens[then_index]);
-            return parse_if_command_after_condition(
+            parse_if_command_after_condition(
                 tokens,
                 start,
                 state,
@@ -72,11 +72,11 @@ pub(super) fn parse_if_command(
                 then_index,
                 then_keyword,
                 then_keyword_metadata,
-            );
+            )
         }
         // `then` cannot be an abort token for a condition stop set.
-        SectionOutcome::AbortedThen => return None,
-    };
+        SectionOutcome::AbortedThen => None,
+    }
 }
 
 /// Satellite callers (function/case compound bodies, time-prefixed
@@ -197,9 +197,7 @@ fn parse_if_command_after_condition(
                 },
                 SectionOutcome::Eof | SectionOutcome::AbortedThen => None,
             };
-        let Some((mut condition, elif_then)) = elif_condition else {
-            return None;
-        };
+        let (mut condition, elif_then) = elif_condition?;
         let elif_then_keyword = tokens[elif_then].value.clone();
         let elif_then_keyword_metadata = build_keyword_metadata(&tokens[elif_then]);
         let condition_terminator = condition_terminator_before(tokens, elif_then);

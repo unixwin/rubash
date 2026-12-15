@@ -206,12 +206,10 @@ fn issue_1897_udp_bind_family_follows_the_resolved_address() {
     // face cannot be exercised and the pin stands down instead of
     // passing on v4 evidence. `ip6-localhost` is the v6-only name in
     // the stock hosts file.
-    let v6_only = ("ip6-localhost", 0u16)
-        .to_socket_addrs()
-        .map_or(false, |iter| {
-            let addrs: Vec<_> = iter.collect();
-            !addrs.is_empty() && addrs.iter().all(|addr| addr.is_ipv6())
-        });
+    let v6_only = ("ip6-localhost", 0u16).to_socket_addrs().is_ok_and(|iter| {
+        let addrs: Vec<_> = iter.collect();
+        !addrs.is_empty() && addrs.iter().all(|addr| addr.is_ipv6())
+    });
     let listener = std::net::UdpSocket::bind("[::1]:0");
     let (Ok(listener), true) = (listener, v6_only) else {
         return;
@@ -333,6 +331,8 @@ fn issue_1359_autofd_write_redirect_from_function_and_group() {
 /// to EOF finishes at once; whatever the client sends on that
 /// connection is recorded. Returns the port, the shared log, a stop
 /// flag, and the accept thread.
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn start_counting_server() -> (
     u16,
     std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,

@@ -181,8 +181,8 @@ fn create_junction(link: &Path, target: &Path) -> bool {
     let wide_z = |value: &str| -> Vec<u16> { value.encode_utf16().chain(once(0)).collect() };
 
     let target_str = target.as_os_str().to_string_lossy();
-    let substitute = if target_str.starts_with(r"\\") {
-        format!(r"\??\UNC\{}", &target_str[2..])
+    let substitute = if let Some(unc_path) = target_str.strip_prefix(r"\\") {
+        format!(r"\??\UNC\{unc_path}")
     } else {
         format!(r"\??\{target_str}")
     };

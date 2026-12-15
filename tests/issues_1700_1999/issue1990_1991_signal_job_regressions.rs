@@ -31,7 +31,7 @@
 #![cfg(unix)]
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -246,7 +246,7 @@ fn sleep_path() -> Option<&'static str> {
 /// life — if the interrupt never reaches the child, the markers only
 /// print after it exits on its own and the deadline kills the
 /// session first.
-fn pty_sigint_session(fg_line: &str, pidfile: &PathBuf, tag: &str) -> String {
+fn pty_sigint_session(fg_line: &str, pidfile: &Path, tag: &str) -> String {
     let cmdline = format!("{} -i", shell_bin().display());
     let mut child = Command::new("script")
         .args(["-qec", &cmdline, "/dev/null"])
@@ -342,7 +342,7 @@ fn pidfile(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rubash-{tag}-{}", std::process::id()))
 }
 
-fn assert_pid_gone(pidfile: &PathBuf, tag: &str) {
+fn assert_pid_gone(pidfile: &Path, tag: &str) {
     #[cfg(target_os = "linux")]
     {
         let text = std::fs::read_to_string(pidfile)

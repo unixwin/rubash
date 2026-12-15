@@ -12,7 +12,7 @@
 //!
 //! The seed below is the issue's stable mA8 form (kill + a 0.3s probe
 //! + `wait` expecting 130). `sleep 3` keeps the suite fast; the
-//! mechanism is identical to the issue's `sleep 5`.
+//!   mechanism is identical to the issue's `sleep 5`.
 //!
 //! Fix: the direct async spawn is a raw fork (not `Command::spawn`,
 //! whose error-pipe sync blocks the parent until the child execs),

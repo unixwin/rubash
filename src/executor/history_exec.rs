@@ -437,8 +437,8 @@ pub(in crate::executor) fn execute_history_session(
                 let ignore = executor.get_env("HISTIGNORE").unwrap_or_default();
                 let was_recorded = shell.record(
                     &command,
-                    &control,
-                    &ignore,
+                    control,
+                    ignore,
                     histsize,
                     comment_char_armed_of(executor),
                 );
@@ -626,15 +626,13 @@ pub(in crate::executor) fn execute_history_session(
                 // `cannot open' report the read modes used to keep).
                 match mode {
                     HistoryMode::Write => {}
-                    HistoryMode::Append => {
-                        if err.kind() == std::io::ErrorKind::NotFound {
-                            let _ = writeln!(
-                                stderr,
-                                "{}history: {path}: cannot create: {}",
-                                executor.diagnostic_prefix(),
-                                crate::posix_errors::message(&err)
-                            );
-                        }
+                    HistoryMode::Append if err.kind() == std::io::ErrorKind::NotFound => {
+                        let _ = writeln!(
+                            stderr,
+                            "{}history: {path}: cannot create: {}",
+                            executor.diagnostic_prefix(),
+                            crate::posix_errors::message(&err)
+                        );
                     }
                     _ => {}
                 }

@@ -223,6 +223,8 @@ where
 /// the writes themselves, not a before/after state diff
 /// (rubash#2448; the shopt door's tracked twin is rubash#2435). The
 /// `-o` print form (no operand) writes nothing and records nothing.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn set_with_io_and_o_writes<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],
@@ -250,6 +252,8 @@ where
     )
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn set_with_io_tracked<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],
@@ -315,7 +319,6 @@ where
             }
         }
         let optopt = opt.optopt();
-        drop(opt);
         if diag.status() != 0 {
             // The machine already reported the character
             // (bashgetopt.c:99-101 sh_invalidopt + '?' return);
@@ -345,8 +348,8 @@ where
             return Ok(EXECUTION_SUCCESS);
         }
 
-        let mut chars = options.chars();
-        while let Some(option) = chars.next() {
+        let chars = options.chars();
+        for option in chars {
             if option == 'o' {
                 match args.get(index + 1) {
                     Some(name)
@@ -729,10 +732,8 @@ fn contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }

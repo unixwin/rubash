@@ -430,9 +430,9 @@ impl Executor {
         if target_values.len() > 1 {
             return Some(target_values.join(&self.ifs_first_char_separator()));
         }
-        return Some(
+        Some(
             self.parameter_pattern_scalar_value(&target_name)
                 .unwrap_or_default(),
-        );
+        )
     }
 }

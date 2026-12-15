@@ -464,6 +464,8 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     PathnameExpansion::Matches(matches)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn pathname_expand_segments<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -504,6 +506,8 @@ fn pathname_expand_segments<S: BuildHasher>(
 /// split the pattern at the LAST unquoted `/` (glob_dirscan semantics), glob
 /// the directory part (recursing when it holds unquoted wildcards), then match
 /// the filename tail inside each directory found.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_filename_expand<S: BuildHasher>(
     pattern: &str,
     nocaseglob: bool,
@@ -605,6 +609,8 @@ fn glob_filename_expand<S: BuildHasher>(
 /// Port of glob.c glob_vector (glob.c:640-930) for one directory: either the
 /// stat fast path for a glob-free tail, or the skipname-filtered scan with the
 /// component matcher and the per-directory GLOBSORT application.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_vector_expand<S: BuildHasher>(
     pattern: &str,
     dir: &str,
@@ -854,6 +860,8 @@ fn case_pattern_matches_nocase(pattern: &str, word: &str) -> bool {
     super::case_pattern_matches(&pattern_lower, &word_lower)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn globstar_expand<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1019,6 +1027,8 @@ fn globstar_expand<S: BuildHasher>(
 // (e.g. **/a/**) expand as a concatenation over every directory matching
 // the prefix: each match contributes its own subtree copy, so results
 // repeat once per matching ancestor and nothing is deduplicated.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn expand_multi_globstar<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1130,13 +1140,7 @@ fn expand_multi_globstar<S: BuildHasher>(
 // following symlinks, depth-first with each directory level sorted, self
 // first. Hidden directories are skipped unless dotglob.
 #[allow(dead_code)]
-fn star_descend<S: BuildHasher>(
-    logical: &str,
-    physical: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-    dotglob: bool,
-    env_vars: &std::collections::HashMap<String, String, S>,
-) {
+fn star_descend(logical: &str, physical: &Path, out: &mut Vec<(String, PathBuf)>, dotglob: bool) {
     // G-02: the walk carries the physical directory explicitly.
     let entries = match shell_directory_entries_in(physical) {
         Ok(entries) => entries,
@@ -1167,7 +1171,7 @@ fn star_descend<S: BuildHasher>(
         }
         let child_logical = join_path_segment(if logical == "." { "" } else { logical }, &name);
         out.push((child_logical.clone(), child_physical.clone()));
-        star_descend(&child_logical, &child_physical, out, dotglob, env_vars);
+        star_descend(&child_logical, &child_physical, out, dotglob);
     }
 }
 
@@ -1185,6 +1189,9 @@ fn star_descend<S: BuildHasher>(
 // GNU emits the dir verbatim (`x/**` → `x/`, `x//**` → `x//`) while a dir
 // reached by matching has no extra separator (`x/*/**` → `x/y`).
 #[allow(clippy::too_many_arguments)]
+// env_vars is only forwarded down the recursion; it stays so every glob
+// walker in this module shares the same traversal signature.
+#[allow(clippy::only_used_in_recursion)]
 fn collect_multi_globstar_paths<S: BuildHasher>(
     segments: &[&str],
     index: usize,
@@ -1254,10 +1261,8 @@ fn collect_multi_globstar_paths<S: BuildHasher>(
         // is empty. The `**` then must consume at least one real level:
         // `**//e.txt` yields `sub/deep/e.txt`, never `e.txt` itself,
         // while `**/e.txt` still matches at depth zero (rubash#2709).
-        let cwd_self_blocked = logical == "."
-            && segments
-                .get(index + 1)
-                .map_or(false, |next| next.is_empty());
+        let cwd_self_blocked =
+            logical == "." && segments.get(index + 1).is_some_and(|next| next.is_empty());
         if !cwd_self_blocked {
             collect_multi_globstar_paths(
                 segments,
@@ -1460,7 +1465,7 @@ fn collect_multi_globstar<S: BuildHasher>(
             let mut expanded: Vec<(String, PathBuf)> = Vec::new();
             for (logical, physical) in &work {
                 expanded.push((logical.clone(), physical.clone()));
-                star_descend(logical, physical, &mut expanded, dotglob, env_vars);
+                star_descend(logical, physical, &mut expanded, dotglob);
             }
             work = expanded;
             if is_last {
@@ -1553,6 +1558,8 @@ fn unmatched_expansion(word: &str, nullglob: bool, failglob: bool) -> PathnameEx
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn collect_globstar_matches<S: BuildHasher>(
     logical_dir: &str,
     physical_dir: &Path,
@@ -2026,13 +2033,11 @@ fn patscan_group_end(pattern: &[char], open_idx: usize) -> Option<usize> {
                     pnest += 1;
                 }
             }
-            ')' => {
-                if bnest == 0 {
-                    if pnest <= 0 {
-                        return Some(i);
-                    }
-                    pnest -= 1;
+            ')' if bnest == 0 => {
+                if pnest <= 0 {
+                    return Some(i);
                 }
+                pnest -= 1;
             }
             _ => {}
         }
@@ -2327,6 +2332,8 @@ fn gmatch(
 
 /// Port of sm_loop.c EXTMATCH for one extglob group. `paren` is the index of
 /// the group's `(`; the operator is at `paren - 1`.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn extmatch(
     op: char,
     pattern: &[char],
@@ -2367,12 +2374,11 @@ fn extmatch(
                 return true;
             }
             for srest in s..=name.len() {
-                if alternatives.iter().any(|alt| alt_matches(alt, srest)) {
-                    if rest_matches(srest, xflags(srest))
-                        || (srest != s && group_repeat_matches(srest, xflags(srest)))
-                    {
-                        return true;
-                    }
+                if alternatives.iter().any(|alt| alt_matches(alt, srest))
+                    && (rest_matches(srest, xflags(srest))
+                        || (srest != s && group_repeat_matches(srest, xflags(srest))))
+                {
+                    return true;
                 }
             }
             false
@@ -2451,13 +2457,13 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         return p == c;
     }
     if let Some(p) = pattern_byte {
-        return p as u32 == candidate as u32;
+        return p == candidate as u32;
     }
     if let Some(c) = candidate_byte {
         // Only an ASCII literal can name the same byte (GNU compares
         // bytes; a multibyte literal like U+00E9 is bytes C3 A9 in GNU and
         // never equals a lone carried 0xE9).
-        return pattern.is_ascii() && pattern as u32 == c as u32;
+        return pattern.is_ascii() && pattern as u32 == c;
     }
     if nocase {
         if pattern.is_ascii() && candidate.is_ascii() {

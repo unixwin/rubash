@@ -683,7 +683,7 @@ impl VarTable {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
-        if let Some(_) = VarAttrs::default().flag(key) {
+        if VarAttrs::default().flag(key).is_some() {
             // Ten-key family: rebuild the structured bits. Clear the bit
             // for every name not in the new list, set it for every name
             // that is.
@@ -908,11 +908,11 @@ mod tests {
         assert!(t.is_marked(EXPORTED_VARS, "a"));
         // Write-behind: the serialized string is not maintained per mark;
         // readers use is_marked/marked_names instead.
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         assert!(t.marked_names(EXPORTED_VARS).contains(&"a".to_string()));
         // No-op mark leaves everything alone.
         t.mark_name(EXPORTED_VARS, "a");
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         t.unmark_name(EXPORTED_VARS, "a");
         assert!(!t.is_marked(EXPORTED_VARS, "a"));
         assert!(t.marked_names(EXPORTED_VARS).is_empty());
@@ -931,7 +931,7 @@ mod tests {
         assert!(t.is_marked(EXPORTED_VARS, "a"));
         assert!(t.is_marked(READONLY_VARS, "a"));
         // No serialized strings are written for attribute keys.
-        assert!(t.values.get(INTEGER_VARS).is_none());
+        assert!(!t.values.contains_key(INTEGER_VARS));
         // Restoring the previous set is a pure no-op.
         attrs.integer = false;
         t.set_attrs("a", attrs);
@@ -957,7 +957,7 @@ mod tests {
         assert!(t.is_marked(NAMEREF_VARS, "z"));
         assert!(!t.is_marked(EXPORTED_VARS, "z"));
         // Non-attribute keys keep working through the same helpers.
-        assert!(t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f") == false);
+        assert!(!t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f"));
     }
 
     #[test]
@@ -984,7 +984,7 @@ mod tests {
             Some(format!("b{sep}c", sep = DATA_DOLLAR).as_str())
         );
         t.replace_attr_list(EXPORTED_VARS, Vec::<&str>::new());
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         assert!(!t.is_marked(EXPORTED_VARS, "b"));
     }
 
@@ -1075,7 +1075,7 @@ mod tests {
         t.track_cell("b");
         assert!(t.cell_is_fresh("a"));
         if let Some(slot) = t.get_mut("a") {
-            slot.push_str("x");
+            slot.push('x');
         }
         assert!(!t.cell_is_fresh("a"));
         assert!(t.cell_is_fresh("b"));

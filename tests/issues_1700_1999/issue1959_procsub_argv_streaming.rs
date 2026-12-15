@@ -164,7 +164,7 @@ fn rendezvous_capable_path() -> Option<String> {
         dirs.push(dir.clone());
         let path = path_string(&dirs);
         let shell =
-            format!("mkfifo f 2>/dev/null; printf 'zz\\n' | tee f >/dev/null & head -1 f\n");
+            "mkfifo f 2>/dev/null; printf 'zz\\n' | tee f >/dev/null & head -1 f\n".to_string();
         let dir = scratch("gate");
         let (stdout, _stderr, code, _exit) =
             run_rubash(&dir.0, &path, &shell, Duration::from_secs(20));

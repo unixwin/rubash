@@ -235,8 +235,10 @@ impl Executor {
                 .is_ok()
             {
                 self.bash_logout_sourced = true;
-                let mut node = CommandNode::default();
-                node.words = vec![".".to_string(), logout_file];
+                let node = CommandNode {
+                    words: vec![".".to_string(), logout_file],
+                    ..Default::default()
+                };
                 self.execute_source_command(&node)?;
             }
         }

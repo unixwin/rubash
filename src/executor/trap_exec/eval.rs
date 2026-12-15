@@ -257,7 +257,7 @@ impl Executor {
                     }
                 }
                 write_result?;
-                let posix_mode = self.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+                let posix_mode = self.get_env("__RUBASH_POSIX_MODE") == Some("1");
                 let interactive = self.invocation_interactive();
                 // evalstring.c:588-595: the ONLY exit for a
                 // main-grammar parse error in the eval'd string —
@@ -344,7 +344,7 @@ impl Executor {
                     }
                 }
             }
-            let eval_posix = self.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+            let eval_posix = self.get_env("__RUBASH_POSIX_MODE") == Some("1");
             if let Some(unclosed) =
                 crate::lexer::unclosed_input_close_char_posix(&source, eval_posix)
             {

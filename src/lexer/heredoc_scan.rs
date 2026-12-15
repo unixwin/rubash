@@ -452,7 +452,7 @@ pub(crate) fn dequote_heredoc_delimiter(raw: &str) -> String {
                 chars.next();
                 let mut quoted = String::new();
                 let mut escaped = false;
-                while let Some(quoted_ch) = chars.next() {
+                for quoted_ch in chars.by_ref() {
                     if escaped {
                         quoted.push('\\');
                         quoted.push(quoted_ch);

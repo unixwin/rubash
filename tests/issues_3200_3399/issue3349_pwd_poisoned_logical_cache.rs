@@ -109,7 +109,8 @@ fn issue3349_control_logical_pwd_alone_still_prints_stale() {
 #[test]
 fn issue3349_control_pwd_p_then_pwd_in_normal_cwd() {
     let tree = make_tree("ctrl2");
-    let script = format!("pwd -P; echo \"rc=$?\"; pwd; echo \"rc=$?\"; pwd -L; echo \"rc=$?\"\n");
+    let script =
+        "pwd -P; echo \"rc=$?\"; pwd; echo \"rc=$?\"; pwd -L; echo \"rc=$?\"\n".to_string();
     let (stdout, stderr, code) = run_script_in(&tree.base, &script);
     assert_eq!(code, Some(0));
     assert_eq!(stderr, "");

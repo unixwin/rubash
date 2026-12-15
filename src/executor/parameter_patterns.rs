@@ -1062,7 +1062,7 @@ impl Executor {
         // expand_subscript_string pass (Raw) and the product is evaluated
         // under no-expand rules — a surviving $name/$(...) is "operand
         // expected" (expr.c evalerror), not a silent drop.
-        let resolved = self.resolve_array_subscript(SubscriptSource::Raw(&key));
+        let resolved = self.resolve_array_subscript(SubscriptSource::Raw(key));
         if matches!(resolved.as_str(), "@" | "*") || resolved.trim().is_empty() {
             return false;
         }

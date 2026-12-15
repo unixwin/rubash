@@ -112,10 +112,10 @@ pub(super) fn heredoc_parameter_span_end(
             }
             // Inside `${...}` a single quote is a real quote whose
             // content is literal (a backslash inside it quotes nothing).
-            '\'' => match rest[1..].find('\'') {
-                Some(offset) => pos += 1 + offset + 1,
-                None => return None,
-            },
+            '\'' => {
+                let offset = rest[1..].find('\'')?;
+                pos += 1 + offset + 1
+            }
             '"' => pos += heredoc_double_quote_span_end(rest, aliases)?,
             '`' => pos += heredoc_backquote_span_end(rest)?,
             '$' if rest[1..].starts_with('(') => pos += heredoc_comsub_span_end(rest, aliases)?,
@@ -195,7 +195,7 @@ pub(in crate::executor) fn prepare_unquoted_heredoc_expansion(body: &str) -> Str
         for _ in 0..(slash_count / 2) {
             output.push(crate::executor::markers::DATA_BACKSLASH);
         }
-        if slash_count % 2 == 0 {
+        if slash_count.is_multiple_of(2) {
             continue;
         }
 
@@ -320,6 +320,10 @@ impl Executor {
         // diagnostic. The FileFd carries the joined path as its
         // name, like the plain arm below.
         #[cfg(unix)]
+        // clippy::useless_conversion: the stat widenings below are
+        // load-bearing on bionic/darwin where the raw types are
+        // narrower than u32.
+        #[allow(clippy::useless_conversion)]
         if !target.is_empty() {
             let fs_operand = self.redirect_target_filesystem_path(&target);
             if fs_operand.is_relative() {
@@ -328,6 +332,7 @@ impl Executor {
                         // Widened through u32: st_mode and the S_IF*
                         // constants disagree in width across libc
                         // targets (bionic/darwin).
+                        #[allow(clippy::useless_conversion)]
                         let kind = u32::from(stat.st_mode) & u32::from(libc::S_IFMT);
                         kind == u32::from(libc::S_IFREG)
                             || kind == u32::from(libc::S_IFDIR)
@@ -371,19 +376,15 @@ impl Executor {
     /// Windows open succeeds through the fd layer's directory retry
     /// (open_file_read's FILE_FLAG_BACKUP_SEMANTICS arm).
     fn compound_fd0_stream_source(meta: &std::fs::Metadata) -> bool {
-        if meta.is_file() || meta.is_dir() {
-            return true;
-        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
             let file_type = meta.file_type();
-            file_type.is_fifo() || file_type.is_char_device() || file_type.is_block_device()
+            if file_type.is_fifo() || file_type.is_char_device() || file_type.is_block_device() {
+                return true;
+            }
         }
-        #[cfg(not(unix))]
-        {
-            false
-        }
+        meta.is_file() || meta.is_dir()
     }
 
     /// GNU redir.c do_redirection_internal (redir.c:767-955) opens a
@@ -549,6 +550,7 @@ impl Executor {
                 .read(true)
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .open(&path)
                 .err()
         } else {
@@ -561,19 +563,13 @@ impl Executor {
             // arm is needed here.
             crate::executor::shell_options::probe_input_redirect_gate(&path).err()
         };
-        match probe_error {
-            None => None,
-            // rubash#2024: path_error shapes the GNU redirection failure
-            // text (`<target>: <strerror>`) and maps the
-            // ERROR_INVALID_NAME a `<`/`>`-bearing literal target
-            // (`"<(echo hi)"`) provokes on Windows to GNU's ENOENT —
-            // redirection_error (redir.c:135) prints the strerror text.
-            Some(error) => Some(format!(
+        probe_error.map(|error| {
+            format!(
                 "{}{}",
                 self.compound_redirect_error_prefix(cmd),
                 crate::posix_errors::path_error(&target, error)
-            )),
-        }
+            )
+        })
     }
 }
 
@@ -692,7 +688,7 @@ impl Executor {
         }
         let mut prefix_cmd = cmd.clone();
         prefix_cmd.redirects.truncate(index);
-        let _ = self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
+        self.write_redirect_diagnostic_routed_with_prefix(&prefix_cmd, &stderr, &prefix)?;
         self.exit_code = 1;
         // The compound command is terminated without running: its result is
         // the default (the same shape as the stdin open failure path in

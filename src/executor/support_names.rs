@@ -309,8 +309,10 @@ fn snapshot_parent_process_id() -> Option<u32> {
         if snapshot == INVALID_HANDLE_VALUE {
             return None;
         }
-        let mut entry = PROCESSENTRY32W::default();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut parent = None;
         if Process32FirstW(snapshot, &mut entry) != 0 {
             loop {
@@ -565,8 +567,8 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
         // shields its body from the outer redirect entirely: GNU opens the
         // inner redirect before the body runs, so `{ { echo a; } >n1; } >n2`
         // sends `a` to n1 and never lets n2 reach the body (niubash#118).
-        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(|r| own_fd1(r))
-            || command.append.as_deref().is_some_and(|r| own_fd1(r))
+        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(own_fd1)
+            || command.append.as_deref().is_some_and(own_fd1)
             || command.redirects.iter().any(|existing| {
                 matches!(
                     existing.kind,
@@ -579,12 +581,12 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
                 ) && existing.fd.unwrap_or(1) == 1
                     && !is_injected_group_redirect(existing)
             });
-        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(|r| own_fd1(r))
-            && !command.append.as_deref().is_some_and(|r| own_fd1(r));
+        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(own_fd1)
+            && !command.append.as_deref().is_some_and(own_fd1);
         if own_output_is_fd_alias {
             command
                 .redirects
-                .insert(0, injected_group_redirect(&redirect));
+                .insert(0, injected_group_redirect(redirect));
         } else if no_own_stdout_field {
             command.append = Some(Box::new(injected_group_redirect(redirect)));
             if command.redirects.iter().any(|existing| {
@@ -595,11 +597,11 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
                         | crate::parser::RedirectKind::ClobberOutput
                 )
             }) {
-                command.redirects.push(injected_group_redirect(&redirect));
+                command.redirects.push(injected_group_redirect(redirect));
             } else {
                 command
                     .redirects
-                    .insert(0, injected_group_redirect(&redirect));
+                    .insert(0, injected_group_redirect(redirect));
             }
         }
         if has_own_output_redirect {
@@ -888,6 +890,57 @@ fn is_windows_drive_colon(bytes: &[u8], entry_start: usize, colon: usize) -> boo
             .is_some_and(|next| matches!(next, b'\\' | b'/'))
 }
 
+pub(in crate::executor) fn executable_extensions() -> Vec<String> {
+    crate::executor::session_env::active_session_env_var("PATHEXT")
+        .map(|value| {
+            value
+                .split(';')
+                .filter_map(|ext| ext.trim().trim_start_matches('.').split_whitespace().next())
+                .filter(|ext| !ext.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["exe".into(), "com".into(), "bat".into(), "cmd".into()])
+}
+
+/// The `command -v`/`-V` describe-argument parse, shared by the direct
+/// path and the command-substitution shortcut. Reimplemented on the
+/// (table row + `BuiltinOpt` + `Diag`) triple (Stage-2 ④ Phase 2):
+/// the scan is `internal_getopt (list, "pvV")`
+/// (builtins/command.def:74-75); a missing mode, an invalid option, or
+/// `--help` all return `None` (the caller falls through to the
+/// builtin's own scan, which reports them). The `Diag` is a discard
+/// sink where the parse is only a predicate — the full face re-reports
+/// on fall-through — so its status is never read here.
+pub(in crate::executor) fn parse_command_describe_args<'a>(
+    args: &'a [String],
+    diag: &mut super::builtin_diag::Diag<'a>,
+) -> Option<(TypeDescribeMode, bool, usize)> {
+    let row = super::builtin_table::builtin_table_row("command")?;
+    let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, diag, false);
+    let mut mode = None;
+    let mut use_standard_path = false;
+    loop {
+        match opt.next() {
+            super::builtin_opt::OptEvent::Opt(b'p') => use_standard_path = true,
+            super::builtin_opt::OptEvent::Opt(b'v') => mode = Some(TypeDescribeMode::Reusable),
+            super::builtin_opt::OptEvent::Opt(b'V') => mode = Some(TypeDescribeMode::Verbose),
+            super::builtin_opt::OptEvent::Help => return None,
+            super::builtin_opt::OptEvent::End => break,
+            // The row's spec is `"pvV"`: no other option character
+            // (and no argument-taking option) can ever arrive.
+            super::builtin_opt::OptEvent::Opt(_) | super::builtin_opt::OptEvent::OptArg(_, _) => {
+                unreachable!("command spec is \"pvV\"")
+            }
+        }
+    }
+    let first_name = args.len() - opt.operands().len();
+    if diag.status() != 0 {
+        return None;
+    }
+    mode.map(|mode| (mode, use_standard_path, first_name))
+}
+
 #[cfg(test)]
 mod split_shell_path_tests {
     use super::*;
@@ -954,56 +1007,4 @@ mod split_shell_path_tests {
             assert_eq!(split_shell_path(path), expected, "PATH={path:?}");
         }
     }
-}
-
-pub(in crate::executor) fn executable_extensions() -> Vec<String> {
-    crate::executor::session_env::active_session_env_var("PATHEXT")
-        .map(|value| {
-            value
-                .split(';')
-                .filter_map(|ext| ext.trim().trim_start_matches('.').split_whitespace().next())
-                .filter(|ext| !ext.is_empty())
-                .map(str::to_ascii_lowercase)
-                .collect()
-        })
-        .unwrap_or_else(|| vec!["exe".into(), "com".into(), "bat".into(), "cmd".into()])
-}
-
-/// The `command -v`/`-V` describe-argument parse, shared by the direct
-/// path and the command-substitution shortcut. Reimplemented on the
-/// (table row + `BuiltinOpt` + `Diag`) triple (Stage-2 ④ Phase 2):
-/// the scan is `internal_getopt (list, "pvV")`
-/// (builtins/command.def:74-75); a missing mode, an invalid option, or
-/// `--help` all return `None` (the caller falls through to the
-/// builtin's own scan, which reports them). The `Diag` is a discard
-/// sink where the parse is only a predicate — the full face re-reports
-/// on fall-through — so its status is never read here.
-pub(in crate::executor) fn parse_command_describe_args<'a>(
-    args: &'a [String],
-    diag: &mut super::builtin_diag::Diag<'a>,
-) -> Option<(TypeDescribeMode, bool, usize)> {
-    let row = super::builtin_table::builtin_table_row("command")?;
-    let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, diag, false);
-    let mut mode = None;
-    let mut use_standard_path = false;
-    loop {
-        match opt.next() {
-            super::builtin_opt::OptEvent::Opt(b'p') => use_standard_path = true,
-            super::builtin_opt::OptEvent::Opt(b'v') => mode = Some(TypeDescribeMode::Reusable),
-            super::builtin_opt::OptEvent::Opt(b'V') => mode = Some(TypeDescribeMode::Verbose),
-            super::builtin_opt::OptEvent::Help => return None,
-            super::builtin_opt::OptEvent::End => break,
-            // The row's spec is `"pvV"`: no other option character
-            // (and no argument-taking option) can ever arrive.
-            super::builtin_opt::OptEvent::Opt(_) | super::builtin_opt::OptEvent::OptArg(_, _) => {
-                unreachable!("command spec is \"pvV\"")
-            }
-        }
-    }
-    let first_name = args.len() - opt.operands().len();
-    drop(opt);
-    if diag.status() != 0 {
-        return None;
-    }
-    mode.map(|mode| (mode, use_standard_path, first_name))
 }

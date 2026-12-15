@@ -20,7 +20,6 @@ use std::process::{Command, Stdio};
 /// cell at the bottom of this file (rubash#3018), which drives a real
 /// `--dap` session over the binary's stdio; with it, every §2.1 channel
 /// carries a cell.
-
 fn run(args: &[&str]) -> Vec<u8> {
     run_full(args, &[]).0
 }

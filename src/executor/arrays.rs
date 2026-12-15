@@ -1172,6 +1172,8 @@ impl IndexedDecodeBase<'_> {
 /// reports a failglob pathname-expansion failure on one element word: GNU
 /// expand_compound_array_assignment (arrayfunc.c:557) aborts the whole
 /// assignment then, leaving the target's previous binding untouched.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn append_array_value(
     current: &str,
     cell: Option<&BTreeMap<i64, String>>,

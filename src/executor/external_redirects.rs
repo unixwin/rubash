@@ -158,7 +158,7 @@ pub(in crate::executor) fn open_spawn_full_device(target: &str, append: bool) ->
     #[cfg(unix)]
     {
         let opened = if append {
-            OpenOptions::new().write(true).append(true).open(target)
+            OpenOptions::new().append(true).open(target)
         } else {
             OpenOptions::new().write(true).open(target)
         };
@@ -220,9 +220,7 @@ impl Executor {
             .and_then(|map| self.clone_preopened_map(map));
         let plan_result = match &mut plan_clone {
             Some(clone) => self.plan_external_stdio(cmd, Some(clone))?,
-            None => {
-                self.plan_external_stdio(cmd, preopened.as_mut().map(|opened| &mut **opened))?
-            }
+            None => self.plan_external_stdio(cmd, preopened.as_deref_mut())?,
         };
         match plan_result {
             Some(plan) => {
@@ -307,18 +305,10 @@ impl Executor {
         // refusal must not send them back to a by-path open of a
         // target the gate already created (the probe-then-bind
         // residual of rubash#3828).
-        if self.apply_external_combined_output_redirect(
-            cmd,
-            process,
-            preopened.as_mut().map(|opened| &mut **opened),
-        )? {
+        if self.apply_external_combined_output_redirect(cmd, process, preopened.as_deref_mut())? {
             return Ok(());
         }
-        self.apply_external_stdout_redirect(
-            cmd,
-            process,
-            preopened.as_mut().map(|opened| &mut **opened),
-        )?;
+        self.apply_external_stdout_redirect(cmd, process, preopened.as_deref_mut())?;
         self.apply_external_stderr_redirect(cmd, process, preopened)?;
         Ok(())
     }
@@ -374,7 +364,7 @@ impl Executor {
                 // reads None as fd 1. varfd_close_hits_stdio judges
                 // those entries by the descriptor the variable names.
                 redirect.fd_var.is_none()
-                    && redirect.fd.map_or(true, |fd| fd <= 2)
+                    && redirect.fd.is_none_or(|fd| fd <= 2)
                     && matches!(redirect.kind, crate::parser::RedirectKind::CloseOutput)
             })
             || self.varfd_close_hits_stdio(cmd)
@@ -596,9 +586,11 @@ impl Executor {
             } else {
                 ExternalStdioSlot::LiveStderr
             };
-            let is_default_slot = |slot: &ExternalStdioSlot| match (fd, slot) {
-                (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr) => true,
-                _ => false,
+            let is_default_slot = |slot: &ExternalStdioSlot| {
+                matches!(
+                    (fd, slot),
+                    (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr)
+                )
             };
             let Some(entry) = self.fd_table.entries.get(&fd) else {
                 slots.insert(fd, default_slot);
@@ -1230,16 +1222,13 @@ impl Executor {
     fn adopt_preopened_combined_target(
         &self,
         position: usize,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
         target: &str,
         redirect: &Redirect,
     ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
-        if let Some(file_fd) = preopened
-            .as_deref_mut()
-            .and_then(|opened| opened.remove(&position))
-        {
+        if let Some(file_fd) = preopened.and_then(|opened| opened.remove(&position)) {
             return Ok(Some(file_fd.duplicate_redirect_file()?));
         }
         self.open_external_combined_target(target, redirect)
@@ -1329,7 +1318,7 @@ impl Executor {
                 let position = self.output_entry_position(cmd, 1, &stdout_target);
                 let file = match self.adopt_preopened_combined_target(
                     position,
-                    preopened.as_mut().map(|opened| &mut **opened),
+                    preopened.as_deref_mut(),
                     &stdout_target,
                     stdout_redirect,
                 )? {
@@ -1362,7 +1351,7 @@ impl Executor {
                 let position = self.output_entry_position(cmd, 1, &stdout_target);
                 let file = match self.adopt_preopened_combined_target(
                     position,
-                    preopened.as_mut().map(|opened| &mut **opened),
+                    preopened,
                     &stdout_target,
                     stdout_redirect,
                 )? {
@@ -1435,7 +1424,7 @@ impl Executor {
                 &target,
                 redirect.clobber,
                 Some(redirect),
-                preopened.as_mut().map(|opened| &mut **opened),
+                preopened.as_deref_mut(),
             )?;
             redirected = true;
         }
@@ -1619,11 +1608,7 @@ impl Executor {
     /// with the command's diagnostic envelope and the command
     /// never spawns.
     fn bad_fd_dup_error(source: u32) -> ExecuteError {
-        io::Error::new(
-            io::ErrorKind::Other,
-            format!("{source}: Bad file descriptor"),
-        )
-        .into()
+        io::Error::other(format!("{source}: Bad file descriptor")).into()
     }
 
     /// rubash#3372: `redirect` is the node being applied — the create

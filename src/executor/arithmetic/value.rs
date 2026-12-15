@@ -143,7 +143,7 @@ impl ConditionalArithParser<'_> {
         let Some(value) = self.env_vars.get(name) else {
             return true;
         };
-        match indexed_array_entries(value).into_iter().last() {
+        match indexed_array_entries(value).into_iter().next_back() {
             Some((max_index, _)) => max_index as i128 + 1 + index < 0,
             None => true,
         }
@@ -462,7 +462,7 @@ impl ConditionalArithParser<'_> {
                     let rest = &text[index + 2..];
                     let close = rest.find('}');
                     match close {
-                        Some(close) if rest[..close].chars().all(|ch| is_shell_name_char(ch)) => {
+                        Some(close) if rest[..close].chars().all(is_shell_name_char) => {
                             let value = self
                                 .env_vars
                                 .get(&rest[..close])
@@ -1154,7 +1154,7 @@ impl ConditionalArithParser<'_> {
                 return;
             }
             let numeric = value.parse::<i128>().unwrap_or(0);
-            self.set_variable(&base_target.to_string(), numeric);
+            self.set_variable(base_target, numeric);
             return;
         }
         // GNU expr.c: an unsubscripted array name in arithmetic denotes

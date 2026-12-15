@@ -770,19 +770,16 @@ pub fn find_user_command<S: BuildHasher>(
             }
         }
         if cache.fingerprint == fingerprint {
-            if let Some(result) = cache.results.get(name) {
+            if let Some(path) = cache.results.get(name).and_then(|result| result.as_ref()) {
                 // GNU findcmd.c:367-380: if check_hashed_filenames (the `checkhash`
                 // shopt) is active, stat the cached path on every hit; a file
                 // that no longer exists or is not executable is removed from the
                 // hash table and PATH search resumes.
-                if let Some(path) = result {
-                    if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path)
-                    {
-                        cache.results.remove(name);
-                        // fall through to re-search PATH below
-                    } else {
-                        return Some(path.clone());
-                    }
+                if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path) {
+                    cache.results.remove(name);
+                    // fall through to re-search PATH below
+                } else {
+                    return Some(path.clone());
                 }
                 // rubash#392: a memoized miss is no longer served — fall through
                 // to the PATH walk (GNU findcmd.c:623 re-walks for every unhashed
@@ -991,6 +988,8 @@ fn listed_candidates(name: &str, extensions: &[String]) -> Vec<ListedCandidate> 
 /// `cache` must be the locked lookup cache; a fingerprint mismatch resets
 /// it first, same as the walk's own entry check.
 #[cfg(not(unix))]
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn path_scan_scaffold<S: BuildHasher>(
     cache: &mut CommandLookupCache,
     env_vars: &HashMap<String, String, S>,
@@ -2645,6 +2644,9 @@ unsafe fn preserve_std_handles<F: FnOnce() -> bool>(f: F) -> bool {
 /// in-process via `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)` so
 /// the shell owns the hidden console before the first child even spawns.
 #[cfg(windows)]
+// b"...\0" byte literals match the `*const u8` form windows_sys declares the
+// Win32 ANSI-string parameters with; `c"..."` would need an i8 pointer cast.
+#[allow(clippy::manual_c_str_literals)]
 fn try_alloc_hidden_console() -> bool {
     #[repr(C)]
     struct AllocConsoleOptions {

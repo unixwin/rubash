@@ -371,10 +371,8 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
             '\\' if !in_single => escaped = true,
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            ']' if !in_single && !in_double => {
-                if subscript_open || i > 0 {
-                    subscript_open = false;
-                }
+            ']' if !in_single && !in_double && (subscript_open || i > 0) => {
+                subscript_open = false;
             }
             // A `[` only opens a subscript at word start
             // (arrayfunc.c assign_compound_array_list): a bare `[` inside a
@@ -681,9 +679,13 @@ pub(in crate::executor) fn assoc_entries_cached(
     parsed
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn assoc_parse_cache() -> &'static std::sync::Mutex<
     std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>,
 > {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Vec<(String, String)>>>>,
     > = std::sync::OnceLock::new();
@@ -804,8 +806,7 @@ pub(crate) fn bash_assoc_order(
 
     let mut nbuckets: usize = nbuckets.max(1);
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); nbuckets];
-    let mut count = 0usize;
-    for &entry_index in &unique {
+    for (count, &entry_index) in unique.iter().enumerate() {
         if count >= nbuckets * 2 {
             let mut grown = vec![Vec::new(); nbuckets * 4];
             for old_bucket in &buckets {
@@ -819,7 +820,6 @@ pub(crate) fn bash_assoc_order(
         }
         let bucket = bash_hash_string(&entries[entry_index].0) as usize & (nbuckets - 1);
         buckets[bucket].insert(0, entry_index);
-        count += 1;
     }
 
     buckets
@@ -1417,11 +1417,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
                 // The \x1c expansion-whitespace tag (embedded_mutations
                 // expansion_ws_marked) marks the whitespace itself as
                 // data; strip the tag and keep the character it protected.
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                // PARAM_NAME_END_MARKER is transport-only (a quote boundary
-                // terminating an unbraced `$name`); a stored value never
-                // keeps it.
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+                .replace(
+                    [
+                        crate::executor::markers::IFS_GLUE,
+                        crate::executor::markers::PARAM_NAME_END_MARKER,
+                    ],
+                    "",
+                ),
             // Expansion-result protection carriers (GNU subst.c:11862
             // add_quoted_string port of the preserve walker) decode after
             // the quote removal so no earlier pass read their
@@ -1526,9 +1528,13 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
         // typed `$'\uE3xx'` riding an E400 pair survives as user data —
         // only BARE carriers decode (rubash#840).
         return crate::executor::markers::restore_bare_sentinels(
-            &decoded
-                .replace(crate::executor::markers::IFS_GLUE, "")
-                .replace(crate::executor::markers::PARAM_NAME_END_MARKER, ""),
+            &decoded.replace(
+                [
+                    crate::executor::markers::IFS_GLUE,
+                    crate::executor::markers::PARAM_NAME_END_MARKER,
+                ],
+                "",
+            ),
             &[
                 (crate::executor::markers::COMPOUND_EXPANSION_WS_TAG, ""),
                 (crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH, "\\"),

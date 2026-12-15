@@ -19,10 +19,7 @@ pub(super) fn collect_trailing_redirections(
     index: &mut usize,
     command: &mut CommandNode,
 ) {
-    loop {
-        let Some(token) = tokens.get(*index) else {
-            break;
-        };
+    while let Some(token) = tokens.get(*index) {
         if matches!(
             token.kind,
             TokenKind::Word | TokenKind::BraceExpand | TokenKind::Keyword
