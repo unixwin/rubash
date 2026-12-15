@@ -1821,6 +1821,31 @@ impl Executor {
         } else {
             value.to_string()
         };
+        // rubash#4641: the #175 shell-form PATH contract holds at every
+        // boundary that hands the engine foreign PATH text, not only the
+        // process import in `Executor::new`. Host faces land here —
+        // `SessionBuilder::env` seeds and the host cwd/PATH syncs through
+        // `VariablesView::set` (`session.variables().set("PATH", ..)`) —
+        // and the niu host hands the process block's spelling: `;`-separated
+        // drive-letter text. Stored verbatim, that clobbered the import's
+        // normalized value and scripts saw `$PATH` in Windows form again
+        // (autoconf's `:`-split PATH search and ltmain func_path_progs
+        // broke exactly as in #175). Normalize with the same
+        // `process_path_to_shell` the import boundary uses — one source of
+        // truth for the shell-visible PATH spelling. Idempotent, so a host
+        // that already speaks shell form (and the engine's own normalized
+        // value written back) passes byte-identical. The raw Windows
+        // spelling stays recoverable where it is needed: native children
+        // are materialized at the spawn boundary
+        // (`child_env_value` -> `shell_path_to_process`), and the process
+        // environment block itself is host-owned and untouched by the
+        // engine (rubash#4205).
+        #[cfg(windows)]
+        let value = if name.eq_ignore_ascii_case("PATH") {
+            crate::executor::path::process_path_to_shell(&value)
+        } else {
+            value
+        };
         self.shell_state
             .env_vars
             .insert(name.to_string(), value.clone());
