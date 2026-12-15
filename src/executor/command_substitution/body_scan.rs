@@ -1038,7 +1038,7 @@ fn command_parse_error_marker_non_candidate(command: &CommandNode) -> Option<&Co
 /// absent: a here-document redirect is skipped as a whole, so
 /// neither its body (data, never screened) nor its target word
 /// is collected.
-fn command_word_texts<'a>(command: &'a CommandNode) -> Vec<&'a str> {
+fn command_word_texts(command: &CommandNode) -> Vec<&str> {
     fn push<'a>(texts: &mut Vec<&'a str>, text: &'a str) {
         if !text.is_empty() && !texts.contains(&text) {
             texts.push(text);
@@ -1175,7 +1175,7 @@ pub(super) fn command_substitution_body_is_trivial(source: &str) -> bool {
 /// function `host`). Only the exact name is looked up, so a token that is
 /// not a plain name can never false-positive into the decline.
 pub(super) fn comsub_first_word(source: &str) -> Option<&str> {
-    let first = source.trim_start().split_whitespace().next()?;
+    let first = source.split_whitespace().next()?;
     let first = first
         .strip_prefix('\'')
         .and_then(|rest| rest.strip_suffix('\''))
@@ -1245,8 +1245,13 @@ pub(super) fn restore_old_style_backtick_markers(value: &str) -> String {
     value
         .replace(DATA_DOLLAR, "$")
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
-        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-        .replace(crate::executor::markers::DATA_BACKSLASH, "\\")
+        .replace(
+            [
+                crate::executor::markers::PROTECTED_BACKSLASH,
+                crate::executor::markers::DATA_BACKSLASH,
+            ],
+            "\\",
+        )
 }
 
 /// GNU cat's quotef rendering of an operand in its open/read diagnostics
