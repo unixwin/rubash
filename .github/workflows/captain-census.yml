@@ -17,7 +17,7 @@ on:
       ref:
         description: "Git ref to census"
         required: true
-        default: "master"
+        default: "main"
 permissions:
   contents: read
 jobs:
