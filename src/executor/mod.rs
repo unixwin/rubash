@@ -32,6 +32,11 @@ mod array_assignment_exec;
 mod assignment_dispatch;
 mod assignment_expansion;
 mod bind_builtins;
+// rubash#4249 Phase 1: the `bind -x` read-back rides the Session
+// contract face (`api::Session::run_bind_x_command`), so its value
+// type is nameable from the api module — hosts consume it as
+// `rubash::api::BindXRunOutcome`.
+pub use bind_builtins::BindXRunOutcome;
 mod builtin_direct_command;
 mod builtin_redirects;
 mod command_dispatch;
