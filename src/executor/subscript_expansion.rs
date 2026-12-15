@@ -849,14 +849,12 @@ impl Executor {
         // the flag-0 quote-aware scan.
         let operand_open = operand.find('[');
         let va_parsed: Option<(&str, &str)> = if oneword {
-            operand_open
-                .and_then(|open| operand.get(open + 1..))
-                .and_then(|sub| {
-                    (sub.len() >= 2 && sub.ends_with(']')).then(|| {
-                        let open = operand_open.expect("checked above");
-                        (&operand[..open], &sub[..sub.len() - 1])
-                    })
+            operand_open.and_then(|open| {
+                operand.get(open + 1..).and_then(|sub| {
+                    (sub.len() >= 2 && sub.ends_with(']'))
+                        .then(|| (&operand[..open], &sub[..sub.len() - 1]))
                 })
+            })
         } else if noexpand
             && operand_open.is_some_and(|open| {
                 is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &operand[..open])
@@ -1015,10 +1013,9 @@ impl Executor {
             // for the CTLESC protection GNU gives decoded $'...' quotes via
             // sh_single_quote at parse.y:5566-5575 — issue #109: `x=($'a"b')`
             // leaked the marker bytes as î\x80\x91).
-            let ch = inner[index..]
-                .chars()
-                .next()
-                .expect("index < inner.len() yields a char");
+            let Some(ch) = inner.get(index..).and_then(|rest| rest.chars().next()) else {
+                break;
+            };
             if escaped {
                 escaped = false;
                 out.push(ch);
