@@ -1303,7 +1303,8 @@ impl Executor {
         // words and assignments left-to-right collecting comsub bodies,
         // and when the unbound hit comes, execute the collected prefix
         // bodies before reporting the fatal.
-        if self.shell_state.env_vars.shell_option_enabled("nounset") {
+        let nounset = self.shell_state.env_vars.shell_option_enabled("nounset");
+        if nounset {
             let mut prefix_comsubs: Vec<String> = Vec::new();
             let scan = |text: &str, prefix: &mut Vec<String>| {
                 let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(text);
@@ -1340,6 +1341,25 @@ impl Executor {
         // empty — otherwise a `:?` earlier in the list would see a
         // later fragment's bind.
         crate::executor::expand_braced_indices::scan_sim_clear();
+        // Fast exit: when `set -u` is off and no word or assignment carries
+        // both `$` and `{` (necessary for any `${...}` span, even after
+        // brace expansion), no word or assignment in this command can trigger
+        // a parameter expansion error in this scan.
+        let has_dollar_brace = cmd.words.iter().chain(cmd.assignment_values()).any(|text| {
+            let bytes = text.as_bytes();
+            bytes.contains(&b'$') && bytes.contains(&b'{')
+        }) || cmd
+            .word_metadata
+            .iter()
+            .map(|m| m.raw.as_str())
+            .chain(cmd.assignment_raws.iter().map(String::as_str))
+            .any(|raw| {
+                let bytes = raw.as_bytes();
+                bytes.contains(&b'$') && bytes.contains(&b'{')
+            });
+        if !nounset && !has_dollar_brace {
+            return None;
+        }
         // rubash#4323: the fragment walk's per-body arithmetic
         // verdict exists only to record simulated binds for later
         // judgments of this same scan — `${...}` fragment verdicts,

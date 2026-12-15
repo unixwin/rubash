@@ -436,10 +436,8 @@ fn eval_expr_with_bracket(
     // could overflow i64 — returns `None` and falls through to the parser,
     // so the full GNU `strtoimax`-base-10 semantics (general.c:248-281)
     // stay exact, including `integer expected` diagnostics.
-    if args.len() == 3 {
-        if let Some(value) = fast_arith_three(args[0], args[1], args[2]) {
-            return Ok(value);
-        }
+    if let Some(value) = fast_test_eval(args, env_vars) {
+        return Ok(value);
     }
     let mut parser = TestParser {
         args,
@@ -498,6 +496,22 @@ fn eval_unary(
     env_vars: &crate::shell::var_table::VarTable,
     positional_count: usize,
 ) -> Result<bool, String> {
+    // Non-path unary operators never consult device/fd/proc virtual tables;
+    // dispatch them first so `[ -n ... ]`/`[ -z ... ]`/`[ -v ... ]` skip the
+    // five virtual-path checks below.
+    match op {
+        "-z" => return Ok(operand.is_empty()),
+        "-n" => return Ok(!operand.is_empty()),
+        "-o" => {
+            return Ok(crate::builtins::set::is_shell_option(operand)
+                && crate::builtins::set::shell_option_enabled(env_vars, operand))
+        }
+        "-v" => return Ok(variable_is_set(operand, env_vars, positional_count)),
+        "-R" => return Ok(env_vars.is_marked(NAMEREF_VARS, operand)),
+        "-t" => return Ok(fd_is_terminal(operand, env_vars)),
+        _ => {}
+    }
+
     // rubash#1902: the executor mirrors the fd table before this runs, so
     // an fd-alias operand answers the bound fd's facts here.
     if let Some(result) = fd_alias_fact_test(op, operand, env_vars, positional_count) {
@@ -517,15 +531,6 @@ fn eval_unary(
     }
 
     match op {
-        "-z" => Ok(operand.is_empty()),
-        "-n" => Ok(!operand.is_empty()),
-        "-o" => Ok(crate::builtins::set::is_shell_option(operand)
-            && crate::builtins::set::shell_option_enabled(env_vars, operand)),
-        "-v" => Ok(variable_is_set(operand, env_vars, positional_count)),
-        "-R" => {
-            let namerefs = marked_vars(env_vars, NAMEREF_VARS);
-            Ok(namerefs.iter().any(|name| name == operand))
-        }
         "-a" | "-e" => Ok(test_path(operand, env_vars).exists()),
         "-d" => Ok(test_path(operand, env_vars).is_dir()),
         "-f" => Ok(test_path(operand, env_vars).is_file()),
@@ -581,7 +586,6 @@ fn eval_unary(
         "-u" => Ok(file_mode_has_bit(operand, env_vars, 0o4000)),
         "-g" => Ok(file_mode_has_bit(operand, env_vars, 0o2000)),
         "-k" => Ok(file_mode_has_bit(operand, env_vars, 0o1000)),
-        "-t" => Ok(fd_is_terminal(operand, env_vars)),
         _ => Err(format!("{}: unary operator expected", op)),
     }
 }
@@ -913,12 +917,6 @@ fn test_path(operand: &str, env_vars: &crate::shell::var_table::VarTable) -> std
     }
 }
 
-fn marked_vars(env_vars: &crate::shell::var_table::VarTable, key: &str) -> Vec<String> {
-    // Rendered from the structured flags, not the serialized string
-    // (writers no longer maintain it per mark; #916).
-    env_vars.marked_names(key)
-}
-
 fn is_binary_operator(op: &str) -> bool {
     matches!(
         op,
@@ -1046,6 +1044,106 @@ pub(crate) fn fast_arith_three(left: &str, op: &str, right: &str) -> Option<bool
         fast_decimal(left)?,
         fast_decimal(right)?,
     ))
+}
+
+/// Fast 1-stat/1-access file test for plain Unix filesystem paths (no
+/// `/dev/`, `/proc/`, E400 escapes, or backslashes); returns `None` to fall
+/// back to the full `eval_unary` virtual-path / Windows pipeline.
+fn fast_file_unary(
+    op: &str,
+    operand: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<bool> {
+    #[cfg(not(unix))]
+    {
+        let _ = (op, operand, env_vars);
+        None
+    }
+    #[cfg(unix)]
+    {
+        if !matches!(
+            op,
+            "-e" | "-a" | "-f" | "-d" | "-s" | "-h" | "-L" | "-r" | "-w" | "-x"
+        ) {
+            return None;
+        }
+        if operand.is_empty() {
+            return Some(false);
+        }
+        if operand.starts_with("/dev/")
+            || operand.starts_with("/proc/")
+            || operand.contains('\\')
+            || operand.as_bytes().contains(&0xee)
+        {
+            return None;
+        }
+        let owned_path;
+        let path: &std::path::Path = if operand.starts_with('/') {
+            std::path::Path::new(operand)
+        } else if let Some(pwd) = env_vars.get("PWD") {
+            if pwd.contains('\\') || pwd.as_bytes().contains(&0xee) {
+                return None;
+            }
+            owned_path = std::path::Path::new(pwd).join(operand);
+            &owned_path
+        } else {
+            std::path::Path::new(operand)
+        };
+        Some(match op {
+            "-e" | "-a" => fs::metadata(path).is_ok(),
+            "-f" => fs::metadata(path).is_ok_and(|m| m.is_file()),
+            "-d" => fs::metadata(path).is_ok_and(|m| m.is_dir()),
+            "-s" => fs::metadata(path).is_ok_and(|m| m.len() > 0),
+            "-h" | "-L" => fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()),
+            "-r" | "-w" | "-x" => {
+                let flag = match op {
+                    "-r" => libc::R_OK,
+                    "-w" => libc::W_OK,
+                    _ => libc::X_OK,
+                };
+                test_unix_eaccess_path(path, flag)
+            }
+            _ => unreachable!(),
+        })
+    }
+}
+
+/// Early dispatch for common 1-3 arg `test` / `[` forms (without trailing `]`)
+/// preserving exact GNU `TestParser` precedence; `None` falls back to
+/// `TestParser` so all diagnostics, `-t`/`-v`/`-o`/`-R`, virtual paths, and
+/// complex expressions remain untouched.
+pub(crate) fn fast_test_eval(
+    args: &[&str],
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<bool> {
+    match args {
+        [single] => Some(!single.is_empty()),
+        [op, operand] => match *op {
+            "!" | "-z" => Some(operand.is_empty()),
+            "-n" => Some(!operand.is_empty()),
+            _ => fast_file_unary(op, operand, env_vars),
+        },
+        [left, mid, right] => match *mid {
+            "=" | "==" => Some(left == right),
+            "!=" => Some(left != right),
+            "<" => Some(left < right),
+            ">" => Some(left > right),
+            "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => fast_arith_three(left, mid, right),
+            "-a" => Some(!left.is_empty() && !right.is_empty()),
+            "-o" => Some(!left.is_empty() || !right.is_empty()),
+            // Check `-nt`/`-ot`/`-ef`? They are binary operators so must NOT
+            // fall into the leading `!` / `(` arms below.
+            "-nt" | "-ot" | "-ef" => None,
+            _ if *left == "!" => match *mid {
+                "!" | "-z" => Some(!right.is_empty()),
+                "-n" => Some(right.is_empty()),
+                _ => fast_file_unary(mid, right, env_vars).map(|b| !b),
+            },
+            _ if *left == "(" && *right == ")" => Some(!mid.is_empty()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// GNU `valid_number()` (general.c:248-281): base-10 `strtoimax` with
@@ -1313,6 +1411,11 @@ fn test_unix_eaccess(
     mode: std::os::raw::c_int,
 ) -> bool {
     let path = test_path(operand, env_vars);
+    test_unix_eaccess_path(&path, mode)
+}
+
+#[cfg(unix)]
+fn test_unix_eaccess_path(path: &std::path::Path, mode: std::os::raw::c_int) -> bool {
     let Ok(cpath) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
         return false;
     };

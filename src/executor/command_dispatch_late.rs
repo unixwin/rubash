@@ -42,16 +42,32 @@ impl Executor {
         }
         let fast = if bracket {
             match args {
-                [left, op, right, close] if close == "]" => {
-                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                [a, close] if close == "]" => {
+                    crate::builtins::test::fast_test_eval(&[strip(a)], &self.shell_state.env_vars)
                 }
+                [a, b, close] if close == "]" => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b)],
+                    &self.shell_state.env_vars,
+                ),
+                [a, b, c, close] if close == "]" => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b), strip(c)],
+                    &self.shell_state.env_vars,
+                ),
                 _ => None,
             }
         } else {
             match args {
-                [left, op, right] => {
-                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                [a] => {
+                    crate::builtins::test::fast_test_eval(&[strip(a)], &self.shell_state.env_vars)
                 }
+                [a, b] => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b)],
+                    &self.shell_state.env_vars,
+                ),
+                [a, b, c] => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b), strip(c)],
+                    &self.shell_state.env_vars,
+                ),
                 _ => None,
             }
         };

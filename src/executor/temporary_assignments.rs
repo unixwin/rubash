@@ -2683,7 +2683,14 @@ impl Executor {
     ///   arrays (BASHPID, BASH_SUBSHELL, FUNCNAME, LINENO, BASH_COMMAND,
     ///   BASH_ARGC / BASH_ARGV, BASH_LINENO, BASH_SOURCE, PIPESTATUS),
     ///   and the sv_ignoreeof option sync (IGNOREEOF / ignoreeof,
-    ///   variables.c:6205). OPTIND is deliberately NOT in it: GNU
+    ///   variables.c:6205). GLOBIGNORE is the one funnel-side name in
+    ///   the registry: its sv_globignore dotglob sync (variables.c:5778)
+    ///   runs in apply_shell_assignment AFTER the inner call, so a bind
+    ///   performed here would still see the hook on the inner path —
+    ///   but this lane's other caller (command_prepare's
+    ///   bare-assignment fast path) never runs the funnel, so the name
+    ///   is refused here to keep every bind of it on a hook-running
+    ///   path. OPTIND is deliberately NOT in it: GNU
     ///   creates OPTIND with att_integer (`declare -i OPTIND="1"`),
     ///   so it reaches this lane through the integer-literal shape
     ///   above, not as a plain name — its only inner act beyond the
@@ -2701,7 +2708,11 @@ impl Executor {
     ///   (GNU bind_variable_internal does the same under
     ///   mark_modified_vars, variables.c:3170), which the lane performs
     ///   on its success exits below.
-    fn bind_marks_free_scalar(&mut self, base: &str, value: &str) -> Option<bool> {
+    pub(in crate::executor) fn bind_marks_free_scalar(
+        &mut self,
+        base: &str,
+        value: &str,
+    ) -> Option<bool> {
         // Attribute shape: no att_* bit other than att_exported — plus
         // one shape more: att_integer ALONE (with or without exported)
         // whose RHS is a pure numeric literal. A GNU integer bind runs
@@ -2747,6 +2758,7 @@ impl Executor {
                     | "BASH_LINENO"
                     | "BASH_SOURCE"
                     | "PIPESTATUS"
+                    | "GLOBIGNORE"
             )
             || shell_assignment_needs_session_env(base)
             || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
@@ -2767,22 +2779,9 @@ impl Executor {
             }
             None => value,
         };
-        // Identical rebinds skip both stores. The cell flag rides along:
-        // a readonly rebind still falls through to the generic bind's
-        // diagnostic even when the value is unchanged (GNU
-        // variables.c:3258 bind_variable refuses before comparing).
-        if self
-            .shell_state
-            .env_vars
-            .get(base)
-            .is_some_and(|cur| cur == value)
-            && matches!(self.shell_state.variables.get(base), Some(v) if !v.readonly && matches!(&v.value, crate::shell::ShellValue::Scalar(cur) if cur == value))
-        {
-            if allexport {
-                self.mark_exported(base);
-            }
-            return Some(true);
-        }
+        // Single lookup per store: check readonly, update in place only when
+        // the existing string differs (skipping allocations and writes on
+        // identical rebinds without doing separate `get` probes first).
         match self.shell_state.variables.get_mut(base) {
             Some(v) => {
                 // The in-place write below skips VariableStore::set, so
@@ -2793,8 +2792,10 @@ impl Executor {
                 }
                 match &mut v.value {
                     crate::shell::ShellValue::Scalar(cur) => {
-                        cur.clear();
-                        cur.push_str(value);
+                        if cur != value {
+                            cur.clear();
+                            cur.push_str(value);
+                        }
                     }
                     _ => return None,
                 }
@@ -2811,8 +2812,10 @@ impl Executor {
             }
         }
         if let Some(cur) = self.shell_state.env_vars.get_mut(base) {
-            cur.clear();
-            cur.push_str(value);
+            if cur != value {
+                cur.clear();
+                cur.push_str(value);
+            }
         } else {
             self.shell_state
                 .env_vars

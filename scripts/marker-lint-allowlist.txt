@@ -83,6 +83,9 @@ src/executor/command_prepare/ifs_marks.rs | L3 | contains:ANSI_C_IFS_GUARD | pre
 src/executor/command_prepare/mod.rs | L3 | contains:COMPOUND_ASSIGNMENT_MARKER | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/command_prepare/word_shape.rs | L3 | contains:COMPOUND_ASSIGNMENT_MARKER | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/command_prepare/ifs_marks.rs | L3 | contains:IFS_GLUE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/command_prepare/mod.rs | L3 | contains:IFS_GLUE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/command_prepare/ifs_marks.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/command_prepare/mod.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/executor/command_prepare/mod.rs | L3 | cow_replace:DATA_BACKSLASH_STR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_prepare/mod.rs | L3 | cow_replace:DATA_BACKTICK_STR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/command_prepare/mod.rs | L3 | cow_replace:DATA_DOLLAR_STR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
