@@ -494,10 +494,14 @@ impl Executor {
     pub(in crate::executor) fn redirect_target_memo_key(
         redirect: &crate::parser::Redirect,
     ) -> String {
-        format!(
-            "{:?}\x1f{}\x1f{:?}\x1f{}",
-            redirect.kind, redirect.operator, redirect.fd, redirect.target
-        )
+        // rubash#4660: a synthesized fd-2 mirror (`> word 2>&1`, `&> word`,
+        // `&>> word`) shares its source redirect's memo key so the target word
+        // is expanded once rather than twice.
+        let (kind, operator, fd) = match &redirect.memo_source {
+            Some((kind, operator, fd)) => (kind, operator.as_str(), *fd),
+            None => (&redirect.kind, redirect.operator.as_str(), redirect.fd),
+        };
+        format!("{kind:?}\x1f{operator}\x1f{fd:?}\x1f{}", redirect.target)
     }
 
     /// True when this redirect's expansion resolved through pathname

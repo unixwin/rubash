@@ -41,6 +41,11 @@ pub struct Redirect {
     pub target_start_position: Option<(usize, usize)>,
     pub append: bool,
     pub clobber: bool,
+    /// rubash#4660: when this Redirect is a synthesized fd-2 mirror of an fd-1
+    /// redirect (`> word 2>&1`, `>> word 2>&1`, `&> word`, `&>> word`), stores
+    /// the source redirect's `(kind, operator, fd)` so `redirect_target_memo_key`
+    /// hits the same memo entry and expands the redirect word only once.
+    pub(crate) memo_source: Option<(RedirectKind, String, Option<u32>)>,
 }
 
 impl Redirect {
