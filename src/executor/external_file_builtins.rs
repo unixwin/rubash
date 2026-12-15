@@ -4479,15 +4479,20 @@ fn cp_stat_from_metadata(metadata: &fs::Metadata) -> CpStat {
 
 #[cfg(unix)]
 fn cp_stat_from_libc(st: &libc::stat) -> CpStat {
-    let mode = st.st_mode;
-    CpStat {
-        is_dir: mode & libc::S_IFMT == libc::S_IFDIR,
-        is_symlink: mode & libc::S_IFMT == libc::S_IFLNK,
-        mode,
-        dev: st.st_dev,
-        ino: st.st_ino,
-        accessed: cp_stat_time(st.st_atime, cp_stat_atime_nsec(st)),
-        modified: cp_stat_time(st.st_mtime, cp_stat_mtime_nsec(st)),
+    // The widenings are load-bearing off linux (macOS mode_t is u16,
+    // dev_t is i32); linux clippy alone sees them as redundant.
+    #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
+    {
+        let mode = u32::from(st.st_mode);
+        CpStat {
+            is_dir: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFDIR),
+            is_symlink: mode & u32::from(libc::S_IFMT) == u32::from(libc::S_IFLNK),
+            mode,
+            dev: st.st_dev as u64,
+            ino: st.st_ino as u64,
+            accessed: cp_stat_time(i64::from(st.st_atime), cp_stat_atime_nsec(st)),
+            modified: cp_stat_time(i64::from(st.st_mtime), cp_stat_mtime_nsec(st)),
+        }
     }
 }
 
