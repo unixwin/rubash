@@ -184,6 +184,10 @@ pub(crate) fn raw_has_ansi_u_escape(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     let mut index = 0usize;
     while index + 1 < bytes.len() {
+        if bytes[index] == b'$' && bytes[index + 1] == b'$' {
+            index += 2;
+            continue;
+        }
         if bytes[index] == b'$' && bytes[index + 1] == b'\'' {
             // ANSI-C span: walk to the closing quote honoring `\\`.
             let mut scan = index + 2;
@@ -679,6 +683,13 @@ impl<'a> Lexer<'a> {
                 '$' => {
                     self.advance();
                     match self.peek() {
+                        Some('$') => {
+                            // rubash#4634: GNU read_token_word consumes `$$`
+                            // as a single special-parameter token so the
+                            // second `$` never pairs with `'...'`, `"..."`,
+                            // `(...)`, `{...}`, or `[...]`.
+                            self.advance();
+                        }
                         Some('{') => {
                             self.advance();
                             self.skip_braced(false);

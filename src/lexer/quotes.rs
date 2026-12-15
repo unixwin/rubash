@@ -420,6 +420,14 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                 }
                 pending_name = false;
                 match rest.as_bytes().get(1) {
+                    Some(&b'$') => {
+                        // rubash#4634: `$$` is the 2-char PID special
+                        // parameter; consume both `$` together so the second
+                        // `$` never forms `$'...'` / `$"..."` with a
+                        // following quote (`$$'hi'` -> `<pid>hi`).
+                        out.push_str("$$");
+                        rest = &rest[2..];
+                    }
                     Some(&b'(') => {
                         rest = copy_dollar_paren_substitution_cursor(&mut out, rest);
                     }
@@ -1381,6 +1389,12 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
             prev_sig = Some(ch);
         }
         match ch {
+            '$' if rest.as_bytes().get(idx) == Some(&b'$') => {
+                idx += 1;
+                out.push('$');
+                word.push('$');
+                word_boundary = false;
+            }
             '$' if rest.as_bytes().get(idx) == Some(&b'{')
                 && rest
                     .as_bytes()
@@ -2258,6 +2272,11 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
     while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
+        if ch == '$' && bytes.get(idx) == Some(&b'$') && !single && !double {
+            out.push('$');
+            idx += 1;
+            continue;
+        }
         // $'...' ANSI-C quoting: consume to the closing ' (honoring \').
         if ch == '$' && bytes.get(idx) == Some(&b'\'') && !single && !double {
             out.push('\'');
@@ -2486,6 +2505,14 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                 pending_name = false;
                 out.push(ch);
                 copy_backtick_body_preserving_syntax(&mut out, &mut chars);
+            }
+            '$' if chars.peek() == Some(&'$') => {
+                if pending_name {
+                    out.push(PARAM_NAME_END_MARKER);
+                }
+                pending_name = false;
+                chars.next();
+                out.push_str("$$");
             }
             '$' if chars.peek() == Some(&'"') => {
                 pending_name = false;
@@ -3623,6 +3650,9 @@ pub(crate) fn raw_word_has_unquoted_glob_char(raw: &str) -> bool {
                     }
                 }
                 index = scan + 1;
+            }
+            '$' if matches!(chars.get(index + 1), Some('$')) => {
+                index += 2;
             }
             '$' if matches!(chars.get(index + 1), Some('\'')) => {
                 // ANSI-C `$'...'`: escape-aware, no glob semantics.

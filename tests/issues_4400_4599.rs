@@ -78,3 +78,5 @@ mod issue4535_child_bash_stdout_stderr_fds;
 mod issue4569_embedded_argv0_funcname;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
 mod issue4586_background_loop_redirect_memo;
+#[path = "issues_4400_4599/issue4634_dollar_dollar_single_quote_regressions.rs"]
+mod issue4634_dollar_dollar_single_quote_regressions;
