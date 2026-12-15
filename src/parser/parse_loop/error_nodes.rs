@@ -1,9 +1,13 @@
-use crate::executor::markers::{DATA_DOLLAR, PARSE_ERROR_FIELD_SEP};
-use crate::lexer::{Token, TokenKind};
 use super::super::*;
 use super::{source_line_by_number, ParseState};
+use crate::executor::markers::{DATA_DOLLAR, PARSE_ERROR_FIELD_SEP};
+use crate::lexer::{Token, TokenKind};
 
-pub(super) fn separator_lacks_preceding_command(tokens: &[Token], index: usize, floor: usize) -> bool {
+pub(super) fn separator_lacks_preceding_command(
+    tokens: &[Token],
+    index: usize,
+    floor: usize,
+) -> bool {
     if index <= floor {
         return true;
     }
@@ -31,7 +35,11 @@ pub(super) fn separator_lacks_preceding_command(tokens: &[Token], index: usize, 
 /// GNU parse.y reports `syntax error near unexpected token `X'' on the
 /// offending token and echoes only that input line (yyerror + the current
 /// input line), aborting the rest of the input.
-pub(in crate::parser) fn push_unexpected_token_error(state: &mut ParseState, tokens: &[Token], i: usize) {
+pub(in crate::parser) fn push_unexpected_token_error(
+    state: &mut ParseState,
+    tokens: &[Token],
+    i: usize,
+) {
     push_unexpected_token_error_named(state, tokens, i, None);
 }
 
@@ -176,7 +184,11 @@ pub(super) fn push_parse_error_until(
 /// still pending inside the failed region already issued their
 /// "delimited by end-of-file" warnings during the parse (make_cmd.c:626), so
 /// the details are carried to the executor on the error node.
-pub(super) fn push_unclosed_paren_error(state: &mut ParseState, tokens: &[Token], start: usize) -> usize {
+pub(super) fn push_unclosed_paren_error(
+    state: &mut ParseState,
+    tokens: &[Token],
+    start: usize,
+) -> usize {
     // A `(` entered with a live prefix — assignments (`x=1 (a`) or a
     // redirection — is NOT a command-position compound: GNU's yacc shift
     // fails at the `(' itself when the group never closes (`syntax error
@@ -623,7 +635,11 @@ pub(super) fn error_token_from_text(line: &str, index: usize) -> String {
 /// agree with the chosen text at the paren byte; on disagreement the
 /// reconstruction wins, since it is the text the offset was measured
 /// against.
-fn arith_for_single_paren_near(state: &ParseState, tokens: &[Token], close: usize) -> String {
+pub(super) fn arith_for_single_paren_near(
+    state: &ParseState,
+    tokens: &[Token],
+    close: usize,
+) -> String {
     let line_number = tokens[close].position;
     let mut rebuilt = String::new();
     let mut reader_index = 0usize;
@@ -663,7 +679,7 @@ fn arith_for_single_paren_near(state: &ParseState, tokens: &[Token], close: usiz
 /// when the for_command reduces at DONE, so a token that cannot
 /// continue the construct is the yyerror token, and end of input
 /// before DONE is the compound-EOF report.
-enum ArithForContinuation {
+pub(super) enum ArithForContinuation {
     /// Index of the token that cannot continue the construct.
     Offender(usize),
     /// The stream ended before the construct completed.
@@ -672,7 +688,7 @@ enum ArithForContinuation {
     Complete,
 }
 
-fn arith_for_continuation(tokens: &[Token], mut index: usize) -> ArithForContinuation {
+pub(super) fn arith_for_continuation(tokens: &[Token], mut index: usize) -> ArithForContinuation {
     // Between the header and DO the grammar admits a newline_list
     // (separators only); the first real token must be DO itself (which
     // may also directly abut the header: `for ((...)) do ...').
@@ -746,7 +762,10 @@ pub(in crate::parser) fn unclosed_keyword_eof_node(
 /// an EOF diagnostic (`if x; then y; done` reports `done`, not a missing
 /// `fi`). Seeded with the opener being reported; returns the first
 /// mismatched closer in `region`, or None when input truly ran out.
-pub(in crate::parser) fn first_mismatched_closer(region: &[Token], opener: &'static str) -> Option<usize> {
+pub(in crate::parser) fn first_mismatched_closer(
+    region: &[Token],
+    opener: &'static str,
+) -> Option<usize> {
     let mut stack: Vec<&'static str> = vec![opener];
     for (region_index, token) in region.iter().enumerate() {
         // rubash#1721: structural keywords only (see
@@ -832,7 +851,7 @@ pub(in crate::parser) fn first_mismatched_closer(region: &[Token], opener: &'sta
 /// find_loop_do's boundary-stack scan, so `done`s closing nested
 /// constructs in the condition are skipped). None ⇒ every `done` in the
 /// stream is nested and the input truly ended inside the condition.
-fn loop_head_offender(
+pub(super) fn loop_head_offender(
     tokens: &[Token],
     opener_index: usize,
     opener: &'static str,
@@ -902,7 +921,7 @@ fn loop_head_offender(
 /// after a `;` separator and only when the current phase already saw a
 /// command — that is exactly the condition GNU's list/term rules require.
 /// None ⇒ input truly ended inside the `if` (an EOF error).
-fn if_frame_offender(region: &[Token]) -> Option<usize> {
+pub(super) fn if_frame_offender(region: &[Token]) -> Option<usize> {
     let mut stack: Vec<&'static str> = vec!["if"];
     let mut in_condition = true;
     let mut expect_command = true;

@@ -9,14 +9,15 @@ mod folding;
 #[cfg(test)]
 mod tests;
 
-use folding::*;
-pub(crate) use folding::scan_time_prefix_words;
 use error_nodes::*;
 pub(in crate::parser) use error_nodes::{
     first_mismatched_closer, mismatched_closer_node, offending_line_text,
-    preempting_token_error_node, push_unexpected_token_error, push_unexpected_token_error_named,
-    unclosed_brace_eof_node, unclosed_keyword_eof_node, unclosed_paren_eof_node,
+    push_unexpected_token_error, push_unexpected_token_error_named, unclosed_brace_eof_node,
+    unclosed_keyword_eof_node, unclosed_paren_eof_node,
 };
+pub(crate) use folding::scan_time_prefix_tokens;
+pub(crate) use folding::scan_time_prefix_words;
+use folding::*;
 
 #[derive(Default)]
 pub struct ParseLoopOptions {

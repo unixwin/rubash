@@ -1,5 +1,5 @@
-use crate::lexer::{Token, TokenKind};
 use super::super::*;
+use crate::lexer::{Token, TokenKind};
 
 pub(super) fn fold_inverted_commands(commands: Vec<CommandNode>) -> Vec<CommandNode> {
     commands
