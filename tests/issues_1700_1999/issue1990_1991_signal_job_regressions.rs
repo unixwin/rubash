@@ -342,7 +342,7 @@ fn pidfile(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rubash-{tag}-{}", std::process::id()))
 }
 
-fn assert_pid_gone(pidfile: &PathBuf, tag: &str) {
+fn assert_pid_gone(pidfile: &Path, tag: &str) {
     #[cfg(target_os = "linux")]
     {
         let text = std::fs::read_to_string(pidfile)

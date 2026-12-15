@@ -816,7 +816,7 @@ fn close_then_failure_reopens_fd() {
 
 /// `/dev/full` write failure is NOT an open failure — out of scope
 /// for this pin (open-time undo only); skipped deliberately.
-
+///
 /// Final sweep cell: every compound keyword in one driver, each
 /// followed by the probe, so a regression in any one face shows.
 #[test]
