@@ -3987,6 +3987,7 @@ fn io_number_token(chars: &[char], redirect_index: usize) -> Option<String> {
 ///   the body as a token stream, so the redirection production
 ///   (parse.y:532) fails on that newline token BEFORE the matched-pair
 ///   EOF is ever reached: report_syntax_error names `newline' with the
+///
 /// "while looking for matching `)'" suffix (parse.y:6858-6859). The
 ///   scan re-walks the innermost unclosed comsub's body region with the
 ///   same quote/comment/paren discipline as the shape scan and returns

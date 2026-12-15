@@ -11,9 +11,9 @@
 //! without the search bit with EACCES, while realpath(3) and stat(2)
 //! both succeed on such a directory — path resolution only needs
 //! search permission on the PARENT components. The session-cwd moves
-//! (G-02) never chdir the process, and their probe was canonicalize
-//! + is_dir, so the move committed without any check of the target's
-//! own search bit.
+//! (G-02) never chdir the process, and their probe was a
+//! canonicalize + is_dir pair, so the move committed without any
+//! check of the target's own search bit.
 //!
 //! Boundary is exactly the search bit: modes 000/222/444 fail on GNU,
 //! modes 100/111/555 succeed on both — as seen by the OWNER class

@@ -15,6 +15,7 @@
 //!     parent waiting on the delivering layer's construct) leaves the
 //!     in-flight command uncommitted — the trap sees the last
 //!     COMPLETED command's status.
+//!
 //! Rubash ran the trap but fed it the 128+sig unwind status on every
 //! lane (#2346 fixed the death FORM, not this status pipeline).
 //! These pins assert the trap's observed status byte-for-byte plus
