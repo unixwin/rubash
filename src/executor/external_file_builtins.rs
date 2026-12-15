@@ -1375,7 +1375,11 @@ fn local_utc_offset_seconds(epoch: i64) -> i64 {
     if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
         0
     } else {
-        tm.tm_gmtoff
+        // clippy::useless_conversion: tm_gmtoff is c_long (i64) on the
+        // 64-bit linux targets; the widening is real on armv7 bionic.
+        #[allow(clippy::useless_conversion)]
+        let offset = i64::from(tm.tm_gmtoff);
+        offset
     }
 }
 
@@ -4513,18 +4517,23 @@ fn cp_stat_time(sec: i64, nsec: i64) -> SystemTime {
     unix,
     any(target_os = "android", all(target_os = "linux", target_env = "gnu"))
 ))]
+// clippy::useless_conversion: the field is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 fn cp_stat_atime_nsec(st: &libc::stat) -> i64 {
     // glibc and bionic both flatten the nanoseconds into their own
     // field; its width follows the target's c_long (i32 on armv7).
-    st.st_atime_nsec
+    i64::from(st.st_atime_nsec)
 }
 
 #[cfg(all(
     unix,
     any(target_os = "android", all(target_os = "linux", target_env = "gnu"))
 ))]
+// clippy::useless_conversion: see cp_stat_atime_nsec above.
+#[allow(clippy::useless_conversion)]
 fn cp_stat_mtime_nsec(st: &libc::stat) -> i64 {
-    st.st_mtime_nsec
+    i64::from(st.st_mtime_nsec)
 }
 
 #[cfg(all(unix, target_os = "linux", not(target_env = "gnu")))]
@@ -4795,7 +4804,9 @@ impl CpNode {
                 while prefix.pop() {
                     match cp_fstatat(dir.as_raw_fd(), &prefix, true) {
                         Ok(st) => {
-                            let is_dir = st.st_mode & libc::S_IFMT == libc::S_IFDIR;
+                            #[allow(clippy::useless_conversion)]
+                            let is_dir = u32::from(st.st_mode) & u32::from(libc::S_IFMT)
+                                == u32::from(libc::S_IFDIR);
                             return if is_dir { error } else { not_a_directory() };
                         }
                         Err(_) => continue,

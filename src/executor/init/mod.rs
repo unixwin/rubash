@@ -174,6 +174,9 @@ fn respawn_proof_validated() -> bool {
 /// any pipe a hostile parent still holds open. Returns false on every
 /// failure shape; never closes `fd` (the caller owns that decision).
 #[cfg(unix)]
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 fn validate_respawn_proof_fd(fd: std::os::unix::io::RawFd, nonce_hex: &str) -> bool {
     let Some(want) = crate::fd::respawn_proof_nonce_bytes(nonce_hex) else {
         return false;
@@ -182,7 +185,7 @@ fn validate_respawn_proof_fd(fd: std::os::unix::io::RawFd, nonce_hex: &str) -> b
     if unsafe { libc::fstat(fd, &mut st) } != 0 {
         return false;
     }
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFIFO {
+    if (u32::from(st.st_mode) & u32::from(libc::S_IFMT)) != u32::from(libc::S_IFIFO) {
         return false;
     }
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };

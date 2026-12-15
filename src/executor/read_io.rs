@@ -1449,11 +1449,14 @@ impl Executor {
             #[cfg(not(unix))]
             let anchored_operand: Option<std::path::PathBuf> = None;
             #[cfg(unix)]
+            // clippy::useless_conversion: the widenings are load-bearing
+            // on bionic/darwin where the raw types are narrower than u32.
+            #[allow(clippy::useless_conversion)]
             let anchored_is_file = anchored_operand.as_ref().is_some_and(|operand| {
                 matches!(
                     self.fstatat_via_cwd_anchor(operand),
-                    Some(Ok(stat)) if (stat.st_mode & libc::S_IFMT)
-                        == libc::S_IFREG
+                    Some(Ok(stat)) if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT))
+                        == u32::from(libc::S_IFREG)
                 )
             });
             #[cfg(not(unix))]

@@ -110,6 +110,9 @@ pub fn std_fd_closed_at_exec(fd: u32) -> bool {
 
 /// GNU builtins/read.def fstat gate (`tmsec = tmusec = 0` on S_ISREG):
 /// a regular-file input disables `read -t` entirely.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_disk_file(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -151,6 +154,9 @@ pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     target_os = "macos",
     target_os = "ios",
 ))]
+// clippy::useless_conversion: the field is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 fn stat_mtime_nsec(st: &libc::stat) -> i64 {
     // glibc, musl and bionic flatten the nanoseconds into their own
     // field; its width follows the target's c_long (i32 on armv7).
@@ -174,6 +180,9 @@ fn stat_mtime_nsec(_st: &libc::stat) -> i64 {
 /// fd slots backed by a real OS pipe (e.g. `exec N< <(...)`, which
 /// stores the pipe reader as a File endpoint) must classify as pipes
 /// (rubash#1467).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_pipe_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -205,6 +214,9 @@ pub fn complementary_write_file(h: HANDLE) -> Option<std::fs::File> {
 /// fd-fact classification (rubash#2132) needs the same judgment on
 /// unix, where an inherited socketpair end is otherwise
 /// indistinguishable from a pipe to a mode-only probe.
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_socket_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {
@@ -247,6 +259,9 @@ pub fn console_line_input_mode(h: HANDLE) -> bool {
 }
 
 /// S_ISCHR — `test -c` (GNU test.c filetest).
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 pub fn is_char_device_handle(h: HANDLE) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe {

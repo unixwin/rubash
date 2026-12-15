@@ -328,12 +328,13 @@ impl Executor {
                         // Widened through u32: st_mode and the S_IF*
                         // constants disagree in width across libc
                         // targets (bionic/darwin).
-                        let kind = stat.st_mode & libc::S_IFMT;
-                        kind == libc::S_IFREG
-                            || kind == libc::S_IFDIR
-                            || kind == libc::S_IFIFO
-                            || kind == libc::S_IFCHR
-                            || kind == libc::S_IFBLK
+                        #[allow(clippy::useless_conversion)]
+                        let kind = u32::from(stat.st_mode) & u32::from(libc::S_IFMT);
+                        kind == u32::from(libc::S_IFREG)
+                            || kind == u32::from(libc::S_IFDIR)
+                            || kind == u32::from(libc::S_IFIFO)
+                            || kind == u32::from(libc::S_IFCHR)
+                            || kind == u32::from(libc::S_IFBLK)
                     });
                     if !is_stream {
                         return None;

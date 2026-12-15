@@ -578,6 +578,9 @@ impl FdTable {
     /// matching GNU's `exec 3>file` and the #3213 materialized
     /// handles.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     fn place_persistent_file(&mut self, fd: u32, file: &Rc<FileFd>) -> Option<Rc<FileFd>> {
         if !self.kernel_place_persistent {
             return None;
@@ -602,8 +605,8 @@ impl FdTable {
             // st_mode and the S_IF* constants disagree in width on
             // some targets (u32 vs u16 on linux/android) — compare
             // through u32 like external_file_builtins does.
-            let mode = st.st_mode & libc::S_IFMT;
-            if mode == libc::S_IFDIR || mode == libc::S_IFSOCK {
+            let mode = u32::from(st.st_mode) & u32::from(libc::S_IFMT);
+            if mode == u32::from(libc::S_IFDIR) || mode == u32::from(libc::S_IFSOCK) {
                 return None;
             }
         }
@@ -689,6 +692,9 @@ impl FdTable {
     /// (dup2 closed whatever held the number) and installs the arms
     /// without the free-only materialization step.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     fn place_persistent_dup_arms(
         &mut self,
         target: u32,
@@ -735,8 +741,8 @@ impl FdTable {
         }
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(to, &mut st) } == 0 {
-            let mode = st.st_mode & libc::S_IFMT;
-            if mode == libc::S_IFDIR || mode == libc::S_IFSOCK {
+            let mode = u32::from(st.st_mode) & u32::from(libc::S_IFMT);
+            if mode == u32::from(libc::S_IFDIR) || mode == u32::from(libc::S_IFSOCK) {
                 return (read, write, false);
             }
         }

@@ -577,12 +577,14 @@ mod plat {
     // unsigned and RLIM_INFINITY is the type max the bound is vacuous,
     // but the guard mirrors the signed-rlim_t contract shared with the
     // Darwin port and must stay one shape.
-    #[allow(clippy::absurd_extreme_comparisons)]
+    // clippy::unnecessary_cast: the widening is load-bearing where
+    // rlim_t is 32-bit (bionic); linux clippy alone sees it as redundant.
+    #[allow(clippy::absurd_extreme_comparisons, clippy::unnecessary_cast)]
     fn norm_in(value: libc::rlim_t) -> u64 {
         if value >= libc::RLIM_INFINITY {
             UNLIMITED
         } else {
-            value
+            value as u64
         }
     }
 

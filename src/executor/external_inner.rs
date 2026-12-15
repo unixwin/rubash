@@ -556,6 +556,9 @@ pub(in crate::executor) fn pin_ambient_fds_and_close_carriers(
 
 /// Whether `fd` is currently open in this process as an anonymous pipe.
 #[cfg(unix)]
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -564,7 +567,7 @@ fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
     // Widened through u32 like the sibling checks in src/fd/unix.rs:
     // bionic (Android) types the S_IF* constants as u16 while st_mode
     // is u32, so the raw comparison does not compile there.
-    (stat.st_mode & libc::S_IFMT) == libc::S_IFIFO
+    (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFIFO)
 }
 
 /// The (dev, inode) identity of the anonymous pipe `fd` names, if
@@ -572,13 +575,15 @@ fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
 /// is what lets the pin guard tell the spawn's own fd arrangement
 /// apart from std's exec-error channel (a pipe of its own).
 #[cfg(unix)]
+// clippy::useless_conversion: see fd_is_anonymous_pipe above.
+#[allow(clippy::useless_conversion)]
 fn pipe_identity(fd: std::os::unix::io::RawFd) -> Option<(u64, u64)> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
         return None;
     }
     // Widened through u32 like fd_is_anonymous_pipe above (bionic).
-    if (stat.st_mode & libc::S_IFMT) != libc::S_IFIFO {
+    if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) != u32::from(libc::S_IFIFO) {
         return None;
     }
     // Identity fields are widened to u64: the raw stat field types
@@ -3631,12 +3636,17 @@ impl Executor {
     /// a FIFO (background defer, procsub decline) key on this; the
     /// probe below adds the access verdict.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn anchor_operand_is_fifo(
         &self,
         operand: &std::path::Path,
     ) -> Option<bool> {
         match self.fstatat_via_cwd_anchor(operand) {
-            Some(Ok(stat)) => Some((stat.st_mode & libc::S_IFMT) == libc::S_IFIFO),
+            Some(Ok(stat)) => Some(
+                (u32::from(stat.st_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFIFO),
+            ),
             _ => None,
         }
     }
@@ -3700,6 +3710,9 @@ impl Executor {
     /// real openat (a consume open of a FIFO blocks until a writer
     /// arrives, as GNU's single open does).
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn open_input_redirect_via_anchor(
         &self,
         operand: &std::path::Path,
@@ -3711,7 +3724,10 @@ impl Executor {
                 // Widened through u32 like fd_is_anonymous_pipe:
                 // st_mode and the S_IF* constants disagree in width
                 // across libc targets (bionic/darwin).
-                Some(Ok(stat)) if (stat.st_mode & libc::S_IFMT) == libc::S_IFIFO => {
+                Some(Ok(stat))
+                    if (u32::from(stat.st_mode) & u32::from(libc::S_IFMT))
+                        == u32::from(libc::S_IFIFO) =>
+                {
                     let anchor_fd = self.anchor_fd_for_dead_cwd()?;
                     let operand = if operand.as_os_str().is_empty() {
                         std::path::Path::new(".")
