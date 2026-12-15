@@ -14,7 +14,7 @@ mod issue4641_path_shell_form;
 mod issue4635_cd_physical_collapse_slashes;
 #[path = "issues_4600_4799/issue4653_pattern_comsub_quoting.rs"]
 mod issue4653_pattern_comsub_quoting;
-#[path = "issues_4600_4799/issue4655_comsub_herestring_quotes.rs"]
-mod issue4655_comsub_herestring_quotes;
 #[path = "issues_4600_4799/issue4654_utf8_nested_brace_pattern_panic.rs"]
 mod issue4654_utf8_nested_brace_pattern_panic;
+#[path = "issues_4600_4799/issue4655_comsub_herestring_quotes.rs"]
+mod issue4655_comsub_herestring_quotes;
