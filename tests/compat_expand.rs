@@ -28,6 +28,9 @@ mod comsub_nonascii_span_regressions;
 #[path = "compat_expand/decode_to_visible_text.rs"]
 mod decode_to_visible_text;
 
+#[path = "compat_expand/marker_leak_golden.rs"]
+mod marker_leak_golden;
+
 #[path = "compat_expand/marker_leak_golden_pty.rs"]
 mod marker_leak_golden_pty;
 

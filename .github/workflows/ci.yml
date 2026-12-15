@@ -134,8 +134,9 @@ jobs:
       # visible-but-not-yet-gating cli-tests job below).
       - name: Run marker leak golden tests
         run: >-
-          cargo nextest run --test marker_leak_golden --test issues_0600_0999
-          issue824_marker_decode_boundary_regressions --profile ci
+          cargo nextest run --test compat_expand --test issues_0600_0999
+          -E 'test(/^marker_leak_golden::/) or test(/^issue824_marker_decode_boundary_regressions::/)'
+          --profile ci
 
       # rubash#2036 S5: the three-way sync corpus for the 34
       # builtin/WinuxCmd conflict names (tests/difftest/cases-2036).
