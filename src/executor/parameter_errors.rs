@@ -2340,6 +2340,7 @@ impl Executor {
     /// - `Some(None)` when `name` is indirect but the source is unset or
     ///   undecidable in scan mode,
     /// - `Some(Some(target))` for the resolved target parameter name `t`.
+    ///
     /// Note: callers must check `nameref_target_name(body)` first if they want
     /// GNU's `${!nameref}` target-name form instead of indirection.
     pub(in crate::executor) fn scan_indirect_target_name(
