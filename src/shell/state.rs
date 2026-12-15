@@ -166,7 +166,10 @@ impl<V: Clone> FunctionTable<V> {
 #[derive(Debug)]
 pub struct ShellState {
     /// variables.c shell_variables — typed store carrying attributes,
-    /// arrays, and assoc maps.
+    /// arrays, and assoc maps. issue #2245 slice 1: the store's cell map is
+    /// `Rc`-shared (COW) — `Clone` bumps it and the store unshares at its
+    /// first real write, so a read-only fork child costs no map copy (see
+    /// `VariableStore`).
     pub(crate) variables: VariableStore,
     /// variables.c shell_variables flat mirror — env/option carrier map,
     /// plus the structured attribute map (variables.h:124-133 att_* port;

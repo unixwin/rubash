@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
+use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellValue {
@@ -43,7 +44,27 @@ impl Variable {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct VariableStore {
-    variables: BTreeMap<String, Variable>,
+    /// The typed cells. issue #2245 slice 1 (COW): the map rides an `Rc`
+    /// and each cell an `Rc<Variable>`, so a `ShellState` clone — the
+    /// in-process fork boundary that subshells, pipeline elements, and
+    /// every general-path command substitution pay to build their child
+    /// state — bumps ONE reference count instead of deep-copying the whole
+    /// map, exactly like `FunctionTable` on the same struct. Unsharing
+    /// happens only through the `&mut self` funnels below (`Rc::make_mut`):
+    /// the map shell unshares at the first `&mut` touch of a shared store,
+    /// and the touched CELL unshares at its own first write — so a child's
+    /// per-command bookkeeping write (the typed `_` cell that startup
+    /// imports from the environment and `bind_underscore` refreshes on
+    /// every simple command) costs one cloned cell plus the key-shared map
+    /// shell, NOT a deep copy of every sibling cell. `Variable` is a plain
+    /// value struct (no interior mutability, no `Rc` inside), and every
+    /// mutation is funneled through these `&mut self` methods
+    /// (docs/design/issue-2245-comsub-cow.md §5), which is what makes the
+    /// share safe. Absent-key mutation probes (`get_mut`/`remove`/`unset`
+    /// of a name that is not bound) deliberately do NOT unshare: a miss
+    /// leaves a child sharing its parent's map, the same discipline as
+    /// `FunctionTable::remove`.
+    variables: Rc<BTreeMap<String, Rc<Variable>>>,
     /// rubash#1956: registry of names that may currently hold a
     /// structured cell, feeding the debug-only command-boundary
     /// verifier's candidate set. Over-approximation is the safe side
@@ -61,17 +82,38 @@ pub struct VariableStore {
 }
 
 impl VariableStore {
+    /// Unshare the COW map only when it is already unique or `name` is
+    /// actually bound. A miss while shared leaves a child sharing its
+    /// parent's map (the `FunctionTable::remove` discipline): the
+    /// per-command absent-key probes must not materialize the child's copy.
+    /// Returns `false` when the store is shared and `name` is absent —
+    /// there is nothing to mutate.
+    fn unshare_if_bound(&mut self, name: &str) -> bool {
+        if Rc::get_mut(&mut self.variables).is_some() {
+            return true;
+        }
+        self.variables.contains_key(name)
+    }
+
     pub fn get(&self, name: &str) -> Option<&Variable> {
-        self.variables.get(name)
+        self.variables.get(name).map(|variable| &**variable)
     }
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Variable> {
         self.note_cell_candidate(name);
-        self.variables.get_mut(name)
+        if !self.unshare_if_bound(name) {
+            return None;
+        }
+        let map = Rc::make_mut(&mut self.variables);
+        Some(Rc::make_mut(map.get_mut(name)?))
     }
 
     pub(crate) fn remove(&mut self, name: &str) -> Option<Variable> {
         self.drop_cell_candidate(name);
-        self.variables.remove(name)
+        if !self.unshare_if_bound(name) {
+            return None;
+        }
+        let cell = Rc::make_mut(&mut self.variables).remove(name)?;
+        Some(Rc::try_unwrap(cell).unwrap_or_else(|cell| (*cell).clone()))
     }
 
     pub fn set(&mut self, name: impl Into<String>, variable: Variable) -> Result<(), &'static str> {
@@ -83,7 +125,17 @@ impl VariableStore {
             variable.value,
             ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
         );
-        self.variables.insert(name.clone(), variable);
+        match Rc::make_mut(&mut self.variables).entry(name.clone()) {
+            std::collections::btree_map::Entry::Occupied(mut occupied) => {
+                // In-place cell replace on the (overwhelmingly common)
+                // unique-store path: no new allocation, and a shared cell
+                // unshares to exactly one cloned `Variable`.
+                *Rc::make_mut(occupied.get_mut()) = variable;
+            }
+            std::collections::btree_map::Entry::Vacant(vacant) => {
+                vacant.insert(Rc::new(variable));
+            }
+        }
         if is_cell {
             self.note_cell_candidate(&name);
         } else {
@@ -145,13 +197,15 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
+        let variable = Rc::make_mut(&mut self.variables)
             .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
+            .or_insert_with(|| {
+                Rc::new(Variable {
+                    value: ShellValue::IndexedArray(BTreeMap::new()),
+                    ..Variable::scalar("")
+                })
             });
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -176,13 +230,15 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
+        let variable = Rc::make_mut(&mut self.variables)
             .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
+            .or_insert_with(|| {
+                Rc::new(Variable {
+                    value: ShellValue::IndexedArray(BTreeMap::new()),
+                    ..Variable::scalar("")
+                })
             });
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -215,13 +271,15 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
+        let variable = Rc::make_mut(&mut self.variables)
             .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::IndexedArray(BTreeMap::new()),
-                ..Variable::scalar("")
+            .or_insert_with(|| {
+                Rc::new(Variable {
+                    value: ShellValue::IndexedArray(BTreeMap::new()),
+                    ..Variable::scalar("")
+                })
             });
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -257,9 +315,13 @@ impl VariableStore {
         expected_len: usize,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        if !self.unshare_if_bound(name) {
+            return false;
+        }
+        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
             return false;
         };
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return false;
         }
@@ -286,9 +348,13 @@ impl VariableStore {
         expected_len: usize,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        if !self.unshare_if_bound(name) {
+            return false;
+        }
+        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
             return false;
         };
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return false;
         }
@@ -319,9 +385,13 @@ impl VariableStore {
         parsed: &BTreeMap<usize, String>,
     ) -> bool {
         self.note_cell_candidate(name);
-        let Some(variable) = self.variables.get_mut(name) else {
+        if !self.unshare_if_bound(name) {
+            return false;
+        }
+        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
             return false;
         };
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return false;
         }
@@ -388,13 +458,15 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
+        let variable = Rc::make_mut(&mut self.variables)
             .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::AssociativeArray(HashMap::new()),
-                ..Variable::scalar("")
+            .or_insert_with(|| {
+                Rc::new(Variable {
+                    value: ShellValue::AssociativeArray(HashMap::new()),
+                    ..Variable::scalar("")
+                })
             });
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -418,13 +490,15 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = self
-            .variables
+        let variable = Rc::make_mut(&mut self.variables)
             .entry(name.to_string())
-            .or_insert_with(|| Variable {
-                value: ShellValue::AssociativeArray(HashMap::new()),
-                ..Variable::scalar("")
+            .or_insert_with(|| {
+                Rc::new(Variable {
+                    value: ShellValue::AssociativeArray(HashMap::new()),
+                    ..Variable::scalar("")
+                })
             });
+        let variable = Rc::make_mut(variable);
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -482,11 +556,17 @@ impl VariableStore {
             return Err("readonly variable");
         }
         self.drop_cell_candidate(name);
-        Ok(self.variables.remove(name))
+        if !self.unshare_if_bound(name) {
+            return Ok(None);
+        }
+        let cell = Rc::make_mut(&mut self.variables).remove(name);
+        Ok(cell.map(|cell| Rc::try_unwrap(cell).unwrap_or_else(|cell| (*cell).clone())))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Variable)> {
-        self.variables.iter()
+        self.variables
+            .iter()
+            .map(|(name, variable)| (name, &**variable))
     }
 
     /// Import the process environment as exported scalar shell variables.
@@ -502,7 +582,7 @@ impl VariableStore {
     /// [`VariableStore::from_var_table`] so seeded names keep their
     /// unexported provenance (rubash#3108).
     pub fn from_environment<S: BuildHasher>(environment: &HashMap<String, String, S>) -> Self {
-        let mut store = Self::default();
+        let mut variables = BTreeMap::new();
         for (name, value) in environment {
             // GNU variables.c:511-526 (initialize_shell_variables): only
             // valid identifiers are bound as shell variables; entries with
@@ -517,9 +597,13 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = true;
-            store.variables.insert(name.clone(), variable);
+            variables.insert(name.clone(), Rc::new(variable));
         }
-        store
+        Self {
+            variables: Rc::new(variables),
+            #[cfg(debug_assertions)]
+            cell_candidates: HashSet::new(),
+        }
     }
 
     /// Bind the typed store from a shell variable table whose entries
@@ -540,7 +624,7 @@ impl VariableStore {
     /// binding source (rubash#3108; binding the whole seeded table
     /// exported made every seed name snapshot as exported).
     pub fn from_var_table(table: &crate::shell::var_table::VarTable) -> Self {
-        let mut store = Self::default();
+        let mut variables = BTreeMap::new();
         for (name, value) in table.iter() {
             // Same identifier gate as from_environment
             // (variables.c:511-526): invalid names never become shell
@@ -550,9 +634,13 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = table.attr_of(name).exported;
-            store.variables.insert(name.clone(), variable);
+            variables.insert(name.clone(), Rc::new(variable));
         }
-        store
+        Self {
+            variables: Rc::new(variables),
+            #[cfg(debug_assertions)]
+            cell_candidates: HashSet::new(),
+        }
     }
 
     /// Serialize only exported scalar values for a child process.
@@ -560,6 +648,7 @@ impl VariableStore {
         self.variables
             .iter()
             .filter_map(|(name, variable)| {
+                let variable = &**variable;
                 if !variable.exported {
                     return None;
                 }
@@ -730,5 +819,82 @@ mod tests {
             store.remove_indexed_element("items", 9),
             Err("readonly variable")
         );
+    }
+
+    // issue #2245 slice 1: the COW cell map shares across clones and
+    // unshares only at a real write. `FunctionTable` carries the same
+    // discipline on the same struct (state.rs
+    // snapshots_share_until_a_binding_changes).
+    #[test]
+    fn issue2245_clone_shares_until_a_real_write() {
+        let mut parent = VariableStore::default();
+        parent.set_scalar("a", "1").unwrap();
+        parent.set_indexed_element("arr", 0, "x").unwrap();
+        let mut child = parent.clone();
+        assert!(Rc::ptr_eq(&parent.variables, &child.variables));
+
+        // Read-only child: reads and absent-key mutation probes keep
+        // sharing (bind_underscore's typed `_` touch is the per-command
+        // absent probe — a miss must not materialize the child's copy).
+        assert_eq!(child.get("a"), parent.get("a"));
+        assert!(child.get_mut("absent").is_none());
+        assert_eq!(child.remove("absent"), None);
+        assert_eq!(child.unset("absent"), Ok(None));
+        assert!(!child.extend_indexed_element("absent", 1, "v", 1));
+        assert!(!child.extend_associative_element("absent", "k", "v", 1));
+        assert!(Rc::ptr_eq(&parent.variables, &child.variables));
+
+        // First real write unshares; the parent keeps its cells verbatim.
+        child.set_scalar("a", "2").unwrap();
+        child.set_scalar("b", "new").unwrap();
+        assert!(!Rc::ptr_eq(&parent.variables, &child.variables));
+        assert_eq!(
+            parent.get("a").unwrap().value,
+            ShellValue::Scalar("1".into())
+        );
+        assert!(parent.get("b").is_none());
+        assert_eq!(
+            child.get("a").unwrap().value,
+            ShellValue::Scalar("2".into())
+        );
+        assert_eq!(
+            child.get("b").unwrap().value,
+            ShellValue::Scalar("new".into())
+        );
+
+        // get_mut write-through and element writes isolate the same way.
+        let mut child2 = parent.clone();
+        child2.get_mut("a").unwrap().integer = true;
+        assert!(!parent.get("a").unwrap().integer);
+        assert!(child2.get("a").unwrap().integer);
+        child2.set_indexed_element("arr", 1, "y").unwrap();
+        assert_eq!(parent.indexed_element("arr", 1), None);
+        assert_eq!(parent.indexed_element("arr", 0), Some("x"));
+        assert_eq!(child2.indexed_element("arr", 1), Some("y"));
+    }
+
+    // A shared child that only REFUSES (readonly) never materializes its
+    // copy; an unset that removes a real cell does unshare, and the parent
+    // keeps the cell.
+    #[test]
+    fn issue2245_readonly_refusal_and_real_unset_sharing() {
+        let mut parent = VariableStore::default();
+        parent.set_scalar("r", "x").unwrap();
+        parent.get_mut("r").unwrap().readonly = true;
+        parent.set_scalar("gone", "temp").unwrap();
+        let mut child = parent.clone();
+        assert_eq!(
+            child.set("r", Variable::scalar("y")),
+            Err("readonly variable")
+        );
+        assert_eq!(child.unset("r"), Err("readonly variable"));
+        assert!(Rc::ptr_eq(&parent.variables, &child.variables));
+        assert_eq!(
+            child.unset("gone").unwrap().map(|v| v.value),
+            Some(ShellValue::Scalar("temp".into()))
+        );
+        assert!(!Rc::ptr_eq(&parent.variables, &child.variables));
+        assert!(parent.get("gone").is_some());
+        assert!(child.get("gone").is_none());
     }
 }
