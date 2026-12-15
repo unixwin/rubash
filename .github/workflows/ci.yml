@@ -247,6 +247,14 @@ jobs:
       - name: Build the rubash binary for lib tests
         run: cargo build --locked
 
+      # rubash#2905: the bash-completion battery stem (vendored 2.18.0
+      # pytest+pexpect suite) probes python3 for the pytest+pexpect+xdist
+      # stack and skips cleanly without it (the marker-leak-golden-pty
+      # convention). Provision the stack here so the stem has real
+      # coverage on the census lane instead of a permanent skip.
+      - name: Install python test stack for the bash-completion battery
+        run: python3 -m pip install --user --break-system-packages pytest pexpect pytest-xdist
+
       # rubash#3430 + unixwin/niubash#955: the dynamic test-stem census.
       # The named lanes in the `rust` job are a hand-curated list, so
       # any stem not on it never executed while CI stayed green (PR

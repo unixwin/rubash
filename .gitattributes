@@ -41,3 +41,9 @@ tests/fixtures/ecosuite/bats-core/** -text
 # Latin-1 high bytes. Never let autocrlf smudge either side.
 tests/fixtures/ecosuite/oil/** -text
 tests/fixtures/ecosuite/mksh/** -text
+
+# tests/fixtures/ecosuite/bash-completion (rubash#2905): the vendored
+# bash-completion 2.18.0 suite tree is a byte-pin of the upstream release
+# tarball (sha256 in the fixture README) and the verdict TSVs are
+# path-masked evidence rows; never let autocrlf smudge either side.
+tests/fixtures/ecosuite/bash-completion/** -text

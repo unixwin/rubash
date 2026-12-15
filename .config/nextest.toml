@@ -49,3 +49,21 @@ retries = 2
 filter = 'test(/issue2212_bats_own_suite_gnu_parity/)'
 slow-timeout = { period = "120s", terminate-after = 15, grace-period = "10s" }
 timeout = "1800s"
+
+# rubash#2905: the bash-completion behaviour battery GNU-parity pin drives
+# the vendored 2.18.0 pytest+pexpect suite (2200+ cases) through the
+# #2905 pexpect relay at pytest-xdist --jobs 4: ~15-25 min on the
+# recording machine (WSL, debug build), so it gets the same
+# deliberately-long-stem treatment as the bats pin above: SLOW marks
+# after 2 min, hard stop at 120 s x 30 = 3600 s (the driver's own
+# whole-run watchdog is 7200 s; nextest kills first). retries = 2: the
+# suite is pty-timing-sensitive under parallel CI load (a marginal face
+# can flip once), and the census lane is informational, so a red here
+# means three consecutive failures — a real signal, not one jitter miss
+# burning a full census rerun.
+[[profile.ci.overrides]]
+filter = 'test(/issue2905_bash_completion_battery_gnu_parity/)'
+threads-required = "num-test-threads"
+slow-timeout = { period = "120s", terminate-after = 30, grace-period = "10s" }
+timeout = "3600s"
+retries = 2
