@@ -3340,6 +3340,40 @@ impl Executor {
         }
     }
 
+    /// rubash#4620: fold a reader-less-pipe write error on an inline emulated
+    /// external producer (`cat`, `sed`, `grep`, `tr`, `head`), mirroring
+    /// [`Self::inline_slot_dead_pipe_verdict`] (`#4609`) with bare
+    /// `{program}: write error: Broken pipe\n` diagnostics (no shell prefix)
+    /// routed through the stage's own fd-2 binding. Truncating at
+    /// `DEAD_PIPE_CAPACITY` keeps the boundary reconstruction
+    /// (`written > read + PIPE_STAGE_CAPACITY`) from rewriting status 1 back
+    /// to 141.
+    fn fold_inline_external_dead_pipe(
+        &self,
+        program: &str,
+        output: String,
+        mut stderr: String,
+        status: i32,
+    ) -> (String, String, i32) {
+        let cap = crate::executor::shell_options::DEAD_PIPE_CAPACITY;
+        if !self.pipeline_stage_dead_pipe || output.len() <= cap {
+            return (output, stderr, status);
+        }
+        let mut raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(&output);
+        if raw.len() <= cap {
+            return (output, stderr, status);
+        }
+        raw.truncate(cap);
+        let truncated = crate::executor::substitution_metadata::bytes_to_shell_text(&raw);
+        match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE") {
+            Some(action) if action.is_empty() => {
+                stderr.push_str(&format!("{program}: write error: Broken pipe\n"));
+                (truncated, stderr, 1)
+            }
+            _ => (truncated, stderr, 141),
+        }
+    }
+
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
         let Some(word) = command.words.first() else {
             return false;
@@ -9344,7 +9378,12 @@ impl Executor {
                 // `cat <&3` continues from — this report is the missing
                 // consumption-amount channel for the inline arm.
                 self.pipeline_stdin_consumed.set(Some(spec.consumed(input)));
-                Ok(Some((output, String::new(), 0)))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "head",
+                    output,
+                    String::new(),
+                    0,
+                )))
             }
             Some(PipelineSlot::Cat) => {
                 // rubash#2066: this arm IS the in-process layer, so the
@@ -9564,7 +9603,9 @@ impl Executor {
                     let output = crate::executor::substitution_metadata::bytes_to_shell_text(
                         &cat_format(&stream, &options),
                     );
-                    return Ok(Some((output, stderr, status)));
+                    return Ok(Some(
+                        self.fold_inline_external_dead_pipe("cat", output, stderr, status),
+                    ));
                 }
                 let output = if options.identity() {
                     // Byte-identical passthrough keeps the transport text
@@ -9585,7 +9626,12 @@ impl Executor {
                         &options,
                     ))
                 };
-                Ok(Some((output, String::new(), 0)))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "cat",
+                    output,
+                    String::new(),
+                    0,
+                )))
             }
             Some(PipelineSlot::Sed) => {
                 // rubash#2066: same host-flag gate as the cat arm above —
@@ -9633,7 +9679,12 @@ impl Executor {
                     // folds the shared cursor (a stream reader's sed
                     // consumes its whole input).
                     self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((output, String::new(), 0)))
+                    Ok(Some(self.fold_inline_external_dead_pipe(
+                        "sed",
+                        output,
+                        String::new(),
+                        0,
+                    )))
                 } else {
                     self.execute_external_pipeline_stage(
                         command,
@@ -9709,7 +9760,12 @@ impl Executor {
                 // report the full consumption so the driver folds the
                 // shared cursor (a stream reader's grep reads to EOF).
                 self.pipeline_stdin_consumed.set(Some(input.len()));
-                Ok(Some((output, String::new(), i32::from(selected == 0))))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "grep",
+                    output,
+                    String::new(),
+                    i32::from(selected == 0),
+                )))
             }
             Some(PipelineSlot::Wc) => {
                 let args: Vec<String> = command.words[1..]
@@ -9831,7 +9887,12 @@ impl Executor {
                         self.pipeline_stdin_consumed.set(Some(input.len()));
                         let mut buf = [0u8; 4];
                         let replacement = target_set[0].encode_utf8(&mut buf);
-                        Ok(Some((input.replace('\n', replacement), String::new(), 0)))
+                        Ok(Some(self.fold_inline_external_dead_pipe(
+                            "tr",
+                            input.replace('\n', replacement),
+                            String::new(),
+                            0,
+                        )))
                     } else {
                         // rubash#4524: SET2 has escapes, multiple chars, classes, or is
                         // empty — defer to the real external `tr`.
@@ -9852,7 +9913,8 @@ impl Executor {
                     }
                     // rubash#2029: full consumer — fold report (see wc).
                     self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((
+                    Ok(Some(self.fold_inline_external_dead_pipe(
+                        "tr",
                         translate_tr(input, &args[0], &args[1]),
                         String::new(),
                         0,
