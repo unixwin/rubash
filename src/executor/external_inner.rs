@@ -1037,7 +1037,10 @@ impl Executor {
         self.apply_external_redirects(cmd, &mut process, Some(&mut preopened))?;
         // rubash#1832: the environment was composed to finality by
         // the env emulation above — the seam must not stamp SHLVL
-        // over it (env_composed_final).
+        // over it (env_composed_final). rubash#4629: under `-i` the
+        // composition EMPTIED the child environment first (GNU env
+        // execve's with exactly the -i command-line assignments), so
+        // the fd-carrier stamps must not ride it either (env_cleared).
         self.spawn_external_process(
             cmd,
             &program,
@@ -1045,6 +1048,7 @@ impl Executor {
             used_shell,
             dev_ops,
             true,
+            config.ignore_environment,
             Some(&mut preopened),
         )
     }
@@ -1858,6 +1862,7 @@ impl Executor {
             process,
             used_shell || enoexec_lead.is_some(),
             dev_ops,
+            false,
             false,
             Some(&mut preopened),
         )
@@ -5887,6 +5892,18 @@ impl Executor {
         // fact; the direct disk-command path composes from shell
         // state and passes false.
         env_composed_final: bool,
+        // rubash#4629: true when the caller EMPTIED the child
+        // environment before composing it (`env -i` — GNU env execve's
+        // with exactly what the command line adds). The fd-carrier
+        // delivery below must not stamp the __RUBASH_FD_* transport
+        // keys into such an environment: GNU semantics govern the
+        // ENVIRONMENT, and the carriers are rubash's private fd
+        // channel, not env content. Descriptors still cross through
+        // the pin plan (the fork-exec dup2 channel, which never
+        // touches the environment); Windows, where the env channel is
+        // the only delivery, keeps the clean-env contract with no fd
+        // bindings instead — the documented cost of the ruling.
+        env_cleared: bool,
         // rubash#3828: descriptions the caller's preflight walk
         // already opened for this list, by redirect position (see
         // `OutputFdState::preopened`) — the fd>=3 delivery adopts
@@ -5902,12 +5919,36 @@ impl Executor {
         // command's own numbered redirects, the unix pin
         // registration) is shared with the sequential pipeline stage
         // spawner — see apply_external_fd_delivery.
-        let parent_side_dups = self.apply_external_fd_delivery(
-            cmd,
-            &mut process,
-            None,
-            preopened.as_mut().map(|opened| &mut **opened),
-        );
+        // rubash#4629: under an explicitly cleared child environment
+        // (`env -i`) the delivery collects against a scratch Command —
+        // the same shape exec_child_fd_setup already runs — so the
+        // __RUBASH_FD_* stamps land nowhere and only the pin plan
+        // replays onto the real child. `env -i` hands the child a
+        // CLEAN environment (GNU coreutils env execve's with exactly
+        // the -i command-line assignments); the carriers are rubash's
+        // private fd-transport channel and must not surface as child
+        // env content on that face. The pins are the OS-level
+        // descriptor channel and never touch the environment, so
+        // descriptors GNU's fork would keep crossing still cross —
+        // env -i clears the environment, not the descriptor table.
+        let parent_side_dups = if env_cleared {
+            let mut scratch = std::process::Command::new("rubash-envi-fd-delivery");
+            let delivery = self.collect_external_fd_delivery(
+                cmd,
+                &mut scratch,
+                None,
+                preopened.as_mut().map(|opened| &mut **opened),
+            );
+            delivery.pins.register(&mut process);
+            delivery.parent_side_dups
+        } else {
+            self.apply_external_fd_delivery(
+                cmd,
+                &mut process,
+                None,
+                preopened.as_mut().map(|opened| &mut **opened),
+            )
+        };
         // rubash#2398: the job-control channel (see job_control_wait)
         // claims a plain interactive foreground spawn end to end —
         // the child leads its own process group (pre_exec below), the
@@ -6478,6 +6519,7 @@ impl Executor {
                                     true,
                                     dev_ops,
                                     env_composed_final,
+                                    env_cleared,
                                     preopened,
                                 );
                             }
@@ -6510,6 +6552,7 @@ impl Executor {
                             true,
                             dev_ops,
                             env_composed_final,
+                            env_cleared,
                             preopened,
                         );
                     }
