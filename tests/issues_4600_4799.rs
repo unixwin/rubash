@@ -18,6 +18,8 @@ mod issue4653_pattern_comsub_quoting;
 mod issue4654_utf8_nested_brace_pattern_panic;
 #[path = "issues_4600_4799/issue4655_comsub_herestring_quotes.rs"]
 mod issue4655_comsub_herestring_quotes;
+#[path = "issues_4600_4799/issue4660_redirect_combined_single_expand.rs"]
+mod issue4660_redirect_combined_single_expand;
 #[path = "issues_4600_4799/issue4660_redirect_target_expanded_once.rs"]
 mod issue4660_redirect_target_expanded_once;
 #[path = "issues_4600_4799/issue4661_sleep_fastpath_redirects.rs"]
