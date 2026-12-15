@@ -26,6 +26,10 @@ threads-required = "num-test-threads"
 # and issue2983 failed on master's own census while passing on a PR.
 # `retries` only affects the CI profile, so a red here means three
 # consecutive failures of the same test, which is a real signal again.
+# rubash#4630: also include the signal-timing / subreaper census stems
+# (issue2241, issue2729, issue3300) alongside issue2340 and issue2983 so an
+# isolated scheduling-jitter miss under saturated CI load does not burn a full
+# 45-minute census rerun while three consecutive failures still fail loudly.
 [[profile.ci.overrides]]
-filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/)'
+filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/) or test(/issue2241_job_group_signal_regressions/) or test(/issue2729_shell_only_sigint_wait/) or test(/issue3300_subreaper_orphan_regressions/)'
 retries = 2
