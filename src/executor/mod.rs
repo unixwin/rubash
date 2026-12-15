@@ -104,6 +104,7 @@ mod function_locals;
 mod getopts_enable;
 pub mod identity;
 mod init;
+mod spawn_cwd;
 
 pub(crate) use init::spawner_stamp_value;
 pub use init::{
@@ -268,6 +269,9 @@ use execution_misc::*;
 pub(crate) use external_inner::spawn_error_diagnostic;
 pub(crate) use external_inner::ChildCwdStamp;
 pub(crate) use external_inner::ChildFdSetup;
+// rubash#4471: the CreateProcessW lpCurrentDirectory boundary every
+// external cwd stamp goes through (deep-cwd junction alias on Windows).
+pub(crate) use spawn_cwd::spawn_cwd_for_command;
 // Shared with builtins::exec (rubash#3401 face 3): the simulated-exec
 // waits route through the executor's draining wait; the function lives
 // in external_inner, so it is re-exported here like spawn_error_diagnostic.

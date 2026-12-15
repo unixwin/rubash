@@ -1017,7 +1017,10 @@ impl Executor {
                 self.exit_code = 125;
                 return Ok(());
             }
-            process.current_dir(directory);
+            // rubash#4471: the env -C stamp crosses the same
+            // CreateProcessW lpCurrentDirectory boundary as the session
+            // cwd stamp — a deep -C directory takes the shallow alias.
+            process.current_dir(spawn_cwd_for_command(&directory));
         }
         // rubash#3875: the env leg runs the same preflight gate as
         // the plain external path — without it the leg's spawn
@@ -3088,7 +3091,11 @@ impl Executor {
     pub(in crate::executor) fn stamp_spawn_cwd(&self, process: &mut Command) {
         let cwd = self.shell_state.cwd.clone();
         if self.session_cwd_path_resolves(&cwd) {
-            process.current_dir(cwd);
+            // rubash#4471: CreateProcessW's lpCurrentDirectory keeps the
+            // MAX_PATH limit and rejects the \\?\ form, so a deep session
+            // cwd crosses this boundary as a shallow junction alias (a
+            // shallow cwd passes through unchanged).
+            process.current_dir(spawn_cwd_for_command(&cwd));
             return;
         }
         // The path no longer resolves. Spend the anchor if it names
