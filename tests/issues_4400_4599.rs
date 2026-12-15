@@ -39,6 +39,8 @@ mod issue4442_bg_subshell_bashpid_trap_delivery;
 #[path = "issues_4400_4599/issue4479_dev_fd_glob.rs"]
 mod issue4479_dev_fd_glob;
 
+#[path = "issues_4400_4599/issue4472_proc_self_environ_redirect.rs"]
+mod issue4472_proc_self_environ_redirect;
 #[path = "issues_4400_4599/issue4474_bg_pipeline_bang_last_member.rs"]
 mod issue4474_bg_pipeline_bang_last_member;
 #[path = "issues_4400_4599/issue4481_bad_interpreter_diagnostic.rs"]
