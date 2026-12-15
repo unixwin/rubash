@@ -1266,7 +1266,7 @@ pub(super) struct CommentAwareScan {
 }
 
 impl CommentAwareScan {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         CommentAwareScan {
             single: false,
             double: false,
@@ -1280,7 +1280,7 @@ impl CommentAwareScan {
     /// unescaped, and outside comment text — so the scanner may count it
     /// as a delimiter. Comment state ends at the newline itself, which is
     /// fed through normally on the next call.
-    fn active(&mut self, ch: char) -> bool {
+    pub(super) fn active(&mut self, ch: char) -> bool {
         if self.in_comment {
             if ch == '\n' {
                 self.in_comment = false;

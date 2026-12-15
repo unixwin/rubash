@@ -681,4 +681,3 @@ pub fn establish_interactive_job_control(executor: &mut Executor) {
     }
 }
 
-/// GNU's interactive command reader for every shape this engine serves:
