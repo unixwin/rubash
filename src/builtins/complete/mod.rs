@@ -55,10 +55,6 @@ pub(crate) fn compgen_command_builtin_names() -> Vec<&'static str> {
 pub(crate) fn shell_keyword_names() -> Vec<&'static str> {
     crate::executor::command_registry::introspection_keyword_names()
 }
-const EXPORTED_VARS: &str = "__RUBASH_EXPORTED_VARS";
-const ARRAY_VARS: &str = "__RUBASH_ARRAY_VARS";
-const ASSOC_VARS: &str = "__RUBASH_ASSOC_VARS";
-const DECLARED_UNSET_VARS: &str = crate::executor::DECLARED_UNSET_VARS;
 
 const READLINE_BINDINGS: &[&str] = &[
     "abort",
