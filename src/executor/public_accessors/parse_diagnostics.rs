@@ -350,7 +350,8 @@ impl Executor {
                 }
             }
         } else {
-            let message = super::super::command_execute::bash_style_unexpected_token_message(message);
+            let message =
+                super::super::command_execute::bash_style_unexpected_token_message(message);
             self.write_diagnostic_fd2(format!("{prefix}syntax error near {message}\n").as_bytes());
             self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
             if self.errexit_active_at_diagnostic() {
@@ -503,7 +504,9 @@ impl Executor {
                                 format!(
                                     "{}`{}'\n",
                                     self.parser_error_prefix_for_line(aux_b),
-                                    super::super::command_execute::parse_error_source_display(&source)
+                                    super::super::command_execute::parse_error_source_display(
+                                        &source
+                                    )
                                 )
                                 .as_bytes(),
                             );
@@ -656,7 +659,8 @@ impl Executor {
         if let Some(message) = cmd.get_assignment("__RUBASH_PARSE_ERROR__") {
             if message.starts_with("unexpected token `") {
                 let line = cmd.line.unwrap_or(1);
-                let styled = super::super::command_execute::bash_style_unexpected_token_message(message);
+                let styled =
+                    super::super::command_execute::bash_style_unexpected_token_message(message);
                 self.write_diagnostic_fd2(
                     format!(
                         "{}syntax error near {styled} while looking for matching `{close}'\n",
@@ -807,5 +811,4 @@ impl Executor {
     pub fn parse_error_pending(&self) -> bool {
         self.parse_error_occurred
     }
-
 }
