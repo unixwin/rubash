@@ -1,8 +1,12 @@
 use std::io::{self, Write};
 
-use super::{CompletionBuiltin, Compspec, EX_USAGE};
+use super::{CompletionBuiltin, Compspec, COMPACTS, COMPOPTS, EXECUTION_FAILURE, EX_USAGE};
 
-pub(super) fn execute_compopt<E>(args: &[String], diagnostic_prefix: &str, stderr: &mut E) -> io::Result<i32>
+pub(super) fn execute_compopt<E>(
+    args: &[String],
+    diagnostic_prefix: &str,
+    stderr: &mut E,
+) -> io::Result<i32>
 where
     E: Write,
 {
@@ -171,7 +175,7 @@ fn find_compopt(name: &str) -> Option<u64> {
 }
 
 /// bash valid_identifier: [A-Za-z_][A-Za-z0-9_]*.
-fn valid_identifier(name: &str) -> bool {
+pub(super) fn valid_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
@@ -332,7 +336,7 @@ impl CompletionBuiltin {
     /// for complete only (complete.def:205 "abcdefgjko:prsuvA:G:W:P:S:X:F:C:
     /// V:DEI" with p/r/D/E/I rejected when no optflags out-param exists, i.e.
     /// for compgen); -V takes an argument and is only valid for compgen.
-    fn flag_options(self) -> &'static str {
+    pub(super) fn flag_options(self) -> &'static str {
         match self {
             CompletionBuiltin::Complete => "abcdefgjksuvprDEI",
             CompletionBuiltin::Compgen => "abcdefgjksuv",
@@ -340,7 +344,7 @@ impl CompletionBuiltin {
         }
     }
 
-    fn arg_options(self) -> &'static str {
+    pub(super) fn arg_options(self) -> &'static str {
         match self {
             CompletionBuiltin::Complete => "oAGWFCXPS",
             CompletionBuiltin::Compgen => "oAGWFCXPSV",
@@ -499,4 +503,3 @@ where
     };
     writeln!(stderr, "{usage}")
 }
-

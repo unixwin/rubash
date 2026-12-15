@@ -10,9 +10,12 @@ use crate::executor::path::{
     shell_directory_entries, shell_directory_entries_in, shell_path_entries, shell_path_to_windows,
 };
 
+use crate::executor::types::{ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS};
+
 use super::{
-    EXECUTION_FAILURE, EXECUTION_SUCCESS, JobCandidate, ParsedCompletionOptions,
-    ReadlineCompletionSettings, completion_filter_excludes,
+    compgen_command_builtin_names, completion_filter_excludes, shell_builtin_names,
+    shell_keyword_names, valid_identifier, CompletionBuiltin, JobCandidate,
+    ParsedCompletionOptions, ReadlineCompletionSettings, EXECUTION_FAILURE, EXECUTION_SUCCESS,
 };
 
 /// pcomplete.c:1431-1450: gen_action_completions(CA_DIRECTORY, word) —

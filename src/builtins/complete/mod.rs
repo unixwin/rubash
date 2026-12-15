@@ -21,8 +21,8 @@ use candidates::*;
 pub(crate) use candidates::{auto_this_sh_spelling, compgen_varname};
 use options_parse::*;
 pub(crate) use options_parse::{
-    ParsedCompopt, ParsedCompletionOptions, parse_compopt_options, parse_completion_options,
-    print_compopts_line, print_compspec_line, write_usage,
+    parse_completion_options, parse_compopt_options, print_compopts_line, print_compspec_line,
+    write_usage, ParsedCompletionOptions,
 };
 
 pub(super) const EXECUTION_SUCCESS: i32 = 0;
@@ -2424,4 +2424,3 @@ where
 
     write_compgen_matches(selected.iter().map(|c| c.text.as_str()), &parsed, stdout)
 }
-
