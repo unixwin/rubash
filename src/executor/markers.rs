@@ -16,7 +16,7 @@
 //!   const) — never write a raw `'\x1f'` / `'\u{E302}'` literal.
 //! - A new marker = a new const + encode/decode pair + a boundary entry in
 //!   `MARKERS`, plus golden coverage: the registry-driven typed-data
-//!   test in `tests/marker_registry_roundtrips.rs` iterates `MARKERS`
+//!   test in `tests/compat_expand/marker_registry_roundtrips.rs` iterates `MARKERS`
 //!   through the core shapes (a new marker gets cells automatically), and
 //!   `tests/marker_leak_golden.rs` (+ its PTY sibling) asserts one cell
 //!   per output channel that
@@ -567,7 +567,7 @@ pub(crate) fn decode_word_position_carriers(value: &str) -> String {
 /// - CASE_PATTERN_* (NUL prefix): parser reader-state sentinels; NUL
 ///   cannot appear in transport text.
 // `pub(crate)` (not `pub(in crate::executor)`): the registry file is
-// also compiled into the `tests/marker_registry_roundtrips.rs` crate via
+// also compiled into the `tests/compat_expand/marker_registry_roundtrips.rs` crate via
 // `#[path]`, where no `crate::executor` module exists. Still
 // crate-internal — no public surface.
 pub(crate) fn contains_word_marker_bytes(value: &str) -> bool {

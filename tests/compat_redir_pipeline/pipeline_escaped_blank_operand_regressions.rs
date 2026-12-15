@@ -10,8 +10,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-mod common;
-use common::wait_bounded;
+use crate::common::wait_bounded;
 
 fn tempdir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("rubash-escblank-{tag}-{}", std::process::id()));

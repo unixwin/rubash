@@ -10,7 +10,8 @@ use std::process::{Command, Stdio};
 ///
 /// rubash#2885 E6: this file carries one cell per output channel of the
 /// #2879 sweep's §2.1 matrix. The per-marker dimension is NOT hand-written
-/// here — `tests/marker_registry_roundtrips.rs`'s registry-driven test iterates the
+/// here — `tests/compat_expand/marker_registry_roundtrips.rs`'s registry-driven
+/// test iterates the
 /// MARKERS table through the core shapes, so a new marker gets cells
 /// automatically; this file's job is the per-CHANNEL dimension. The
 /// interactive prompt / `read -p` / history cells live in the PTY sibling

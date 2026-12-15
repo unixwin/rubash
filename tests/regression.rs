@@ -5857,7 +5857,8 @@ mod issue_2003 {
 /// (/usr/local/bin/bash, 2026-10-28): the TCP round trip below and the
 /// bounded read on a silent endpoint (`read -t 2 -u 3` → `rc=142`, variable
 /// empty). Complements the issue1026 pin in
-/// tests/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs (which
+/// tests/issues_1000_1299/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs
+/// (rubash#4202 fold; which
 /// stays byte-identical — it is PR #1970's acceptance gate), driven from
 /// script files.
 ///

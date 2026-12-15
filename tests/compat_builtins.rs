@@ -13,6 +13,9 @@ mod a3_r58b_type_slash_names;
 #[path = "compat_builtins/empty_operand_funnel_regressions.rs"]
 mod empty_operand_funnel_regressions;
 
+#[path = "compat_builtins/enable_dynamic_loading.rs"]
+mod enable_dynamic_loading;
+
 #[path = "compat_builtins/help_pages.rs"]
 mod help_pages;
 

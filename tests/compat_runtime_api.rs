@@ -16,6 +16,9 @@ mod issue_s6_subshell_state_isolation;
 #[path = "compat_runtime_api/multi_session_isolation.rs"]
 mod multi_session_isolation;
 
+#[path = "compat_runtime_api/profiler_regressions.rs"]
+mod profiler_regressions;
+
 #[path = "compat_runtime_api/session_api.rs"]
 mod session_api;
 
