@@ -1854,7 +1854,7 @@ mod registry_consistency {
     use super::*;
     use std::collections::BTreeSet;
 
-    const SRC_COMPLETE: &str = include_str!("../builtins/complete.rs");
+    const SRC_COMPLETE: &str = include_str!("../builtins/complete/mod.rs");
     const SRC_ENABLE: &str = include_str!("../builtins/enable.rs");
     const SRC_DISPATCH_PRIMARY: &str = include_str!("command_dispatch_primary.rs");
     const SRC_DISPATCH_LATE: &str = include_str!("command_dispatch_late.rs");
