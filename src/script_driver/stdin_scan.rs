@@ -1191,7 +1191,10 @@ fn stdin_source_has_unclosed_function_body(source: &str) -> bool {
         || stdin_source_has_unclosed_function_delimited_body(source, '(')
 }
 
-pub(super) fn stdin_source_has_unclosed_function_delimited_body(source: &str, delimiter: char) -> bool {
+pub(super) fn stdin_source_has_unclosed_function_delimited_body(
+    source: &str,
+    delimiter: char,
+) -> bool {
     let Some(open_delimiter) = first_unquoted_function_body_delimiter(source, delimiter) else {
         return false;
     };
