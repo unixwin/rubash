@@ -1,0 +1,78 @@
+//! rubash#2666 — GLOBSORT time sorts stat the wrong cwd after `cd`.
+//!
+//! GNU law (glob11.sub): GLOBSORT='+mtime' orders oldest-first and
+//! GLOBSORT='-mtime' newest-first. rubash's stat-key pass resolved the
+//! relative match names against the PROCESS cwd instead of the session
+//! cwd (path.rs anchor_at_session_cwd is the rule every other in-process
+//! file operand uses, rubash#3090), so after a `cd` every stat failed,
+//! all keys collapsed to the null stat, and the reversed-name tiebreak
+//! surfaced as an inverted `GLOBSORT=-mtime` order.
+//!
+//! Expectation verified against vendored GNU bash 5.3.20 (glob11.sub
+//! shape; 0.6 s creation gaps keep the mtimes distinct on NTFS).
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn tempdir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rubash2666gs-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create tempdir");
+    dir
+}
+
+fn run_script(dir: &Path, name: &str, body: &str) -> String {
+    let script = dir.join(name);
+    std::fs::write(&script, body).expect("write script");
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg(name)
+        .current_dir(dir)
+        .output()
+        .expect("run rubash");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn issue2666_globsort_mtime_uses_session_cwd_after_cd() {
+    let dir = tempdir("mtime");
+    let body = "\
+cd inner
+rm -f m*
+echo 123 > mksyntax
+sleep 0.6
+echo 456 > make_cmd.o
+GLOBSORT='-mtime'
+echo m*
+GLOBSORT='+mtime'
+echo m*
+GLOBSORT=
+echo m*
+";
+    std::fs::create_dir_all(dir.join("inner")).expect("mkdir inner");
+    let stdout = run_script(&dir, "s.sh", body);
+    assert_eq!(
+        stdout, "make_cmd.o mksyntax\nmksyntax make_cmd.o\nmake_cmd.o mksyntax\n",
+        "GLOBSORT orders after cd (stdout: {stdout:?})"
+    );
+}
+
+#[test]
+fn issue2666_globsort_mtime_without_cd_unchanged() {
+    // Guard: the no-cd shape the pre-fix code already got right.
+    let dir = tempdir("mtime-nocd");
+    let body = "\
+rm -f m*
+echo 123 > mksyntax
+sleep 0.6
+echo 456 > make_cmd.o
+GLOBSORT='-mtime'
+echo m*
+GLOBSORT='+mtime'
+echo m*
+";
+    let stdout = run_script(&dir, "s.sh", body);
+    assert_eq!(
+        stdout, "make_cmd.o mksyntax\nmksyntax make_cmd.o\n",
+        "GLOBSORT orders without cd (stdout: {stdout:?})"
+    );
+}

@@ -3,7 +3,9 @@
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
-use crate::executor::path::{shell_directory_entries_in, shell_path_to_windows};
+use crate::executor::path::{
+    anchor_at_session_cwd, shell_directory_entries_in, shell_path_to_windows,
+};
 
 /// G-02: resolve a logical glob directory to its physical backing path,
 /// anchoring relative forms at the session cwd. Before G-02 the relative
@@ -2565,11 +2567,17 @@ fn globsort_matches<S: BuildHasher>(
     let reverse = spec.kind & SORT_REVERSE != 0;
     let base = spec.kind & !SORT_REVERSE;
     // globsort_buildarray: stat each name once; failures get the null stat
-    // (size -1, times -1), sorting failed entries first.
+    // (size -1, times -1), sorting failed entries first. The match names
+    // are the session's logical spellings, so a relative name anchors at
+    // the session cwd (path.rs anchor_at_session_cwd) — the glob ran in
+    // the directory `cd` moved to, not the process cwd (rubash#2666: with
+    // GLOBSORT=-mtime every stat failed after a `cd`, all keys collapsed
+    // to the null stat, and the reversed name tiebreak surfaced as an
+    // inverted GLOBSORT=±mtime order).
     let stats: Vec<(i64, i64, i64, i64)> = matches
         .iter()
         .map(|name| {
-            let physical = shell_path_to_windows(name, env_vars);
+            let physical = anchor_at_session_cwd(shell_path_to_windows(name, env_vars), env_vars);
             match std::fs::metadata(&physical) {
                 Ok(meta) => {
                     let size = meta.len() as i64;
