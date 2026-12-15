@@ -1029,7 +1029,7 @@ fn expand_comsub_alias_bodies_marked(
                     &mut changed,
                     &mut comsub_char_marks,
                     &mut comsub_body_records,
-                    |chars, open| crate::lexer::skip_parenthesized_unit_corrected(chars, open),
+                    crate::lexer::skip_parenthesized_unit_corrected,
                 );
                 at_word_start = false;
             }

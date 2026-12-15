@@ -85,12 +85,12 @@ fn issue4481_bad_interpreter_uses_script_prefix_and_includes_reason() {
 
     let out = Command::new(BIN)
         .arg("driver.sh")
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
         .expect("run rubash driver.sh");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(126), "stderr: {stderr}");
@@ -108,12 +108,12 @@ fn issue4481_bad_interpreter_dash_c_does_not_hardcode_bash_prefix() {
 
     let out = Command::new(BIN)
         .args(["-c", "./badinterp.sh"])
-        .current_dir(&dir)
+        .current_dir(dir)
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
         .expect("run rubash -c");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(dir);
 
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(126), "stderr: {stderr}");
