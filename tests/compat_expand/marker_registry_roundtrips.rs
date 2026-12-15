@@ -53,7 +53,7 @@ use crate::markers::MARKERS;
 /// (52/54 codepoints GNU-identical on the #2885 base). Because the
 /// cells iterate `MARKERS`, a newly registered marker gets coverage
 /// automatically; the per-CHANNEL dimension lives in
-/// `tests/marker_leak_golden.rs` (+ its PTY sibling).
+/// `tests/compat_expand/marker_leak_golden.rs` (+ its PTY sibling).
 ///
 /// Known-broken cells are pinned in `TYPED_DATA_EXCEPTIONS` with
 /// their tracking issue and asserted to still differ — when the fix

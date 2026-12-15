@@ -18,7 +18,8 @@
 //!   `MARKERS`, plus golden coverage: the registry-driven typed-data
 //!   test in `tests/compat_expand/marker_registry_roundtrips.rs` iterates `MARKERS`
 //!   through the core shapes (a new marker gets cells automatically), and
-//!   `tests/marker_leak_golden.rs` (+ its PTY sibling) asserts one cell
+//!   `tests/compat_expand/marker_leak_golden.rs` (rubash#4202 fold; + its PTY
+//!   sibling) asserts one cell
 //!   per output channel that
 //!   sentinel never appears in stdout / `declare -p` / xtrace output on
 //!   marker-free input (the #824 audit moved leak detection out of the
@@ -42,7 +43,8 @@
 //!
 //! Golden rule (amended by the #824 audit): on marker-FREE input no
 //! `MARKERS` codepoint may appear in stdout, `declare -p`, or xtrace output
-//! — asserted by `tests/marker_leak_golden.rs` at the integration boundary.
+//! — asserted by `tests/compat_expand/marker_leak_golden.rs` (rubash#4202
+//!   fold) at the integration boundary.
 //! Input that legitimately carries registry codepoints (user-literal
 //! named-marker ASCII, `$'\uE3xx'` data, raw C0 bytes) decodes to those
 //! codepoints verbatim: the shared decoder's output carries no "leaked

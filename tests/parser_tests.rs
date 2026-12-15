@@ -8,7 +8,7 @@ use rubash::parser::{
     CoprocBodyKind, FunctionBodyKind, LoopKind, QuoteKind,
 };
 
-#[path = "parser_coproc_tests.rs"]
+#[path = "parser_tests/parser_coproc_tests.rs"]
 mod coproc_tests;
 #[path = "compat_redir_pipeline/parser_redirection_tests.rs"]
 mod redirection_tests;
