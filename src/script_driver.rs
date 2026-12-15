@@ -4111,6 +4111,62 @@ pub fn inject_console_ctrl_z() -> bool {
     crate::signals::note_console_ctrl_z()
 }
 
+/// Tier B host hook (rubash#4607, companion to niubash#1215 DT3): forward a
+/// console `Ctrl-\` (`0x1c`) keypress from an interactive Windows host into
+/// the engine's foreground-quit channel (`signals::console_quit`), mirroring
+/// [`inject_console_ctrl_z`]. On Unix it is a no-op by design: the kernel
+/// delivers `SIGQUIT` to the foreground process group and `waitpid` reports
+/// the signal death.
+///
+/// Returns whether the request was ACCEPTED: `true` when an interactive
+/// foreground wait (not ignoring `SIGQUIT` via `trap '' QUIT`) held an open
+/// quit window at call time, so the request landed on that wait's job
+/// (`$? = 131`, `Quit` notice, shell stays alive); `false` when the shell
+/// itself held the terminal or `SIGQUIT` is ignored, so the keypress is a
+/// no-op (GNU's interactive-shell `SIG_IGN`). Unix always answers `false`.
+pub fn inject_console_ctrl_quit() -> bool {
+    crate::signals::note_console_ctrl_quit()
+}
+
+#[cfg(test)]
+mod console_ctrl_quit_driver_tests {
+    use super::inject_console_ctrl_quit;
+
+    static ARM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ARM_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn face_refuses_with_no_foreground_wait_open() {
+        let _lock = lock();
+        assert!(
+            !inject_console_ctrl_quit(),
+            "no quit window: the shell's SIG_IGN drops the Ctrl-\\"
+        );
+    }
+
+    #[test]
+    fn face_accepts_inside_a_quit_window_and_refuses_after() {
+        let _lock = lock();
+        let accepted = {
+            let _window = crate::signals::console_quit::console_quit_channel().arm();
+            inject_console_ctrl_quit()
+        };
+        #[cfg(unix)]
+        assert!(!accepted, "unix arms no window: the face stays inert");
+        #[cfg(not(unix))]
+        assert!(accepted, "an open quit window takes the request");
+        assert!(
+            !inject_console_ctrl_quit(),
+            "the closed window must not leak acceptance to the next offer"
+        );
+    }
+}
+
 /// niubash#1139: the driver face's contract, one level above
 /// `signals::console_stop`'s own tests — the answer the host's ^Z watch
 /// branches on must be exactly "was a foreground stop window open at

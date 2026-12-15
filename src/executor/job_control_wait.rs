@@ -203,6 +203,35 @@ impl Executor {
         live.then(|| crate::signals::console_stop::console_stop_channel().arm())
     }
 
+    /// rubash#4607 (Windows only): open the console-quit window for an
+    /// interactive foreground wait — `None` when the channel is not live, in
+    /// which case a console `Ctrl-\` during the wait is dropped (see
+    /// `signals::console_quit`).
+    ///
+    /// Unlike `foreground_stop_window`, this does NOT require the `monitor`
+    /// option: in GNU bash `Ctrl-\` kills a foreground child even under
+    /// `set +m`. However, when `trap '' QUIT` is active (`SIG_IGN` inherited
+    /// by children across `exec`), the child ignores `SIGQUIT` too, so no
+    /// window is armed and `inject_console_ctrl_quit` returns `false`.
+    /// A non-empty `trap '...' QUIT` does NOT suppress the window: POSIX
+    /// resets caught traps to `SIG_DFL` in children, so the foreground child
+    /// still dies with `$? = 131` and a `Quit` notice without firing the
+    /// shell's own `QUIT` trap.
+    #[cfg(not(unix))]
+    pub(in crate::executor) fn foreground_quit_window(
+        &self,
+    ) -> Option<crate::signals::console_quit::ForegroundQuitWindow<'static>> {
+        let quit_ignored =
+            crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGQUIT")
+                .as_deref()
+                == Some("");
+        let live = self.invocation_interactive()
+            && !quit_ignored
+            && !self.shell_state.in_command_substitution.get()
+            && self.shell_state.subshell_depth.get() == 0;
+        live.then(|| crate::signals::console_quit::console_quit_channel().arm())
+    }
+
     /// rubash#3467 (Windows only): waitchld's stop bookkeeping for a
     /// job whose member `pid` the console ^Z just suspended — the
     /// mirror of the unix `wait_fg_child_job_control` Stopped branch

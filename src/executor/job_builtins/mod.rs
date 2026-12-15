@@ -2743,7 +2743,7 @@ impl Executor {
         retain_for_explicit_wait: bool,
         force: bool,
     ) -> Result<WaitPidOutcome, ExecuteError> {
-        self.wait_for_background_pid_inner(pid, retain_for_explicit_wait, force, None)
+        self.wait_for_background_pid_inner(pid, retain_for_explicit_wait, force, None, None)
     }
 
     /// The body of [`Self::wait_for_background_pid`]. `stop_window` is
@@ -2761,9 +2761,10 @@ impl Executor {
         retain_for_explicit_wait: bool,
         force: bool,
         stop_window: Option<&crate::signals::console_stop::ForegroundStopWindow<'_>>,
+        quit_window: Option<&crate::signals::console_quit::ForegroundQuitWindow<'_>>,
     ) -> Result<WaitPidOutcome, ExecuteError> {
         #[cfg(unix)]
-        let _ = stop_window;
+        let _ = (stop_window, quit_window);
         // GNU trap.c:604-611: a trapped signal arriving while the wait
         // builtin blocks longjmps out of the wait FROM THE SIGNAL HANDLER --
         // the signal wins over the child's exit even when both are pending
@@ -2908,6 +2909,14 @@ impl Executor {
                     return Ok(stopped);
                 }
             }
+            // rubash#4607 (Windows): the console Ctrl-\ reached fg's job —
+            // kill the foreground job as a SIGQUIT death ($?=131, Quit notice).
+            #[cfg(not(unix))]
+            if quit_window.is_some_and(|window| window.take_request()) {
+                if let Some(status) = self.windows_quit_fg_job(pid, &mut child)? {
+                    break status;
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         self.join_coproc_stderr_forwarder(pid)?;
@@ -2983,6 +2992,59 @@ impl Executor {
             job_id: job_id.unwrap_or(0),
             stop_signal,
         })
+    }
+
+    /// rubash#4607 (Windows only): terminate the foreground job resumed by
+    /// `fg` on console `Ctrl-\` (`SIGQUIT`), kill any other live members of
+    /// that job, emit the synchronous `Quit` notice, and return `128 + 3`
+    /// (`131`). If the waited member already exited in the race, report its
+    /// natural exit status instead.
+    #[cfg(not(unix))]
+    fn windows_quit_fg_job(
+        &mut self,
+        pid: u32,
+        child: &mut crate::fd::SpawnedChild,
+    ) -> Result<Option<i32>, ExecuteError> {
+        if let Some(done) = child.try_wait()? {
+            super::read_helpers::note_reaped_child_cpu(child);
+            return Ok(Some(crate::executor::wait_status::process_exit_status(
+                &done,
+            )));
+        }
+        let quit = crate::signals::SIGQUIT_NUMBER;
+        let _ = child.kill();
+        let _ = child.wait();
+        super::read_helpers::note_reaped_child_cpu(child);
+        let job_id = self.shell_state.job_table.job_id_for_pid(pid);
+        let (command, other_live_members): (String, Vec<u32>) = job_id
+            .and_then(|job_id| self.shell_state.job_table.jobs.get(&job_id))
+            .map(|entry| {
+                let members = entry
+                    .pids
+                    .iter()
+                    .copied()
+                    .filter(|member| {
+                        *member != pid
+                            && entry.processes.get(member).is_some_and(|process| {
+                                process.state != crate::jobs::ProcessState::Completed
+                            })
+                    })
+                    .collect();
+                (entry.command.clone(), members)
+            })
+            .unwrap_or_default();
+        for member in other_live_members {
+            if let Some(mut member_child) = self.background_children.remove(&member) {
+                let _ = member_child.kill();
+                let _ = member_child.wait();
+                super::read_helpers::note_reaped_child_cpu(&member_child);
+                self.shell_state
+                    .job_table
+                    .mark_completed(member, 128 + quit);
+            }
+        }
+        self.print_fg_signal_notice_now(pid, quit, command)?;
+        Ok(Some(128 + quit))
     }
 
     /// rubash#2398: fg's wait while the job-control channel is live —
@@ -4257,7 +4319,14 @@ impl Executor {
         #[cfg(not(unix))]
         let wait_result = {
             let stop_window = self.foreground_stop_window();
-            self.wait_for_background_pid_inner(pid, false, false, stop_window.as_ref())
+            let quit_window = self.foreground_quit_window();
+            self.wait_for_background_pid_inner(
+                pid,
+                false,
+                false,
+                stop_window.as_ref(),
+                quit_window.as_ref(),
+            )
         };
         // jobs.c:3253: the shell takes its terminal back on every way
         // out of the wait.

@@ -3069,6 +3069,8 @@ impl Executor {
         // foreground_stop_window for when the channel is live).
         #[cfg(not(unix))]
         let stop_window = self.foreground_stop_window();
+        #[cfg(not(unix))]
+        let quit_window = self.foreground_quit_window();
         loop {
             // rubash#2810: the token poll inside the wait loop — one
             // relaxed load per 50ms slice, same cadence as the signal
@@ -3134,6 +3136,21 @@ impl Executor {
                     VirtualSleepStop::Completed => return Ok(None),
                     VirtualSleepStop::NotMaterialized => {}
                 }
+            }
+            // rubash#4607: the console Ctrl-\ reached the emulated foreground
+            // `sleep` child — emit the Quit notice and return SIGQUIT so the
+            // caller finishes at $?=131 while keeping the shell alive.
+            #[cfg(not(unix))]
+            if quit_window
+                .as_ref()
+                .is_some_and(|window| window.take_request())
+            {
+                self.print_fg_signal_notice_now(
+                    std::process::id(),
+                    crate::signals::SIGQUIT_NUMBER,
+                    command_text.to_string(),
+                )?;
+                return Ok(Some(crate::signals::SIGQUIT_NUMBER));
             }
             // observe_signals_while_blocked re-queued any trapped
             // deliveries; take them back for the virtual-child check
