@@ -320,6 +320,10 @@ impl Executor {
         // diagnostic. The FileFd carries the joined path as its
         // name, like the plain arm below.
         #[cfg(unix)]
+        // clippy::useless_conversion: the stat widenings below are
+        // load-bearing on bionic/darwin where the raw types are
+        // narrower than u32.
+        #[allow(clippy::useless_conversion)]
         if !target.is_empty() {
             let fs_operand = self.redirect_target_filesystem_path(&target);
             if fs_operand.is_relative() {

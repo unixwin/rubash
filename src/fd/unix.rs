@@ -134,6 +134,9 @@ pub fn is_disk_file(h: HANDLE) -> bool {
 /// src/executor/external_file_builtins.rs: the libc crate flattens
 /// the timespec's nanoseconds into their own field on every unix
 /// target the suite builds for, and the remaining targets answer 0.
+// clippy::useless_conversion: st_mtime is c_long (i64) on the 64-bit
+// linux targets; the widening is real on armv7 bionic.
+#[allow(clippy::useless_conversion)]
 pub fn fd_stat_parts(h: HANDLE) -> Option<(u64, u64, i64, i64)> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(h, &mut st) } != 0 {
