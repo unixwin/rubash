@@ -1,4 +1,6 @@
 use super::*;
+use crate::executor::arrays::array_values;
+use crate::executor::assignment_helpers::assoc_entries;
 use crate::executor::expand_braced_ops::split_once_outside_subscript_str;
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 use crate::executor::parameter_core::word_contains_current_shell_command_substitution;
@@ -4942,10 +4944,15 @@ impl Executor {
         // not an unbound diagnostic, and `[@]`/`[*]` list forms (either on
         // the source or produced by the target) are never unbound.
         if let Some(indirect) = name.strip_prefix('!') {
-            let base = indirect
+            // rubash#2666: a `@a`/`@A` suffix on the indirection moves the
+            // TARGET judgment onto the display-transform rule (any element
+            // keeps it bound) — GNU subst.c:8927 parameter_brace_transform
+            // admits a NULL value for xc 'a'/'A', and new-exp15.sub line 29
+            // `-uc` keeps `${!bar@a}` bound for a sparse `A=([1]=one)`.
+            let transform_suffix = indirect
                 .strip_suffix("@a")
-                .or_else(|| indirect.strip_suffix("@A"))
-                .unwrap_or(indirect);
+                .or_else(|| indirect.strip_suffix("@A"));
+            let base = transform_suffix.unwrap_or(indirect);
             if base.ends_with("[@]") || base.ends_with("[*]") {
                 return None;
             }
@@ -4971,7 +4978,11 @@ impl Executor {
                 if !Self::is_valid_indirect_target(&target) {
                     return None;
                 }
-                let bound = self.indirect_target_parameter_is_bound(&target);
+                let bound = if transform_suffix.is_some() {
+                    self.nounset_transform_target_bound(&target)
+                } else {
+                    self.indirect_target_parameter_is_bound(&target)
+                };
                 return (!bound).then(|| format!("!{base}"));
             }
             // GNU subst.c:7883-7920 parameter_brace_expand_indir + the
@@ -5014,7 +5025,11 @@ impl Executor {
                     if !Self::is_valid_indirect_target(&target) {
                         return None;
                     }
-                    let bound = self.indirect_target_parameter_is_bound(&target);
+                    let bound = if transform_suffix.is_some() {
+                        self.nounset_transform_target_bound(&target)
+                    } else {
+                        self.indirect_target_parameter_is_bound(&target)
+                    };
                     return (!bound).then(|| format!("!{base}"));
                 }
             }
@@ -5079,7 +5094,10 @@ impl Executor {
             let resolved = self
                 .resolved_variable_name(target)
                 .unwrap_or_else(|| target.to_string());
-            return (!self.nounset_variable_bound(&resolved)).then(|| stripped.to_string());
+            // GNU judges the display transforms by the CELL (any element,
+            // variables.c:1912 var_isset), not by element 0 — a sparse
+            // `A=([1]=one)` stays bound (rubash#2666).
+            return (!self.nounset_transform_target_bound(&resolved)).then(|| stripped.to_string());
         }
 
         // GNU subst.c:10170-10180: `c == '@'` (attribute/transform
@@ -5142,6 +5160,27 @@ impl Executor {
                     let reference = &core[..reference_end];
                     if let Some((abase, sub)) = parse_array_subscript(reference) {
                         return self.nounset_array_element_unbound(abase, sub, reference);
+                    }
+                    // GNU subst.c:10170-10180: the attribute-transform
+                    // operator (`c == '@'`) IS in the unbound-check list.
+                    // The check judges var_is_set == (temp != 0) where the
+                    // fetch ran before the transform, so the value-consuming
+                    // transforms (`@Q`, `@K`, `@P`, `@E`, `@U` — parameter_
+                    // brace_transform subst.c:8927 returns NULL for a NULL
+                    // value) keep the element-0 scalar rule: an empty or
+                    // sparse array reports unbound for `${A@Q}` exactly like
+                    // the scalar form `${A}` (GNU 5.3.20 matrix,
+                    // rubash#2666). The display transforms `@a`/`@A` were
+                    // routed above by their own branch.
+                    let operator_tail = &core[reference_end..];
+                    if operator_tail.len() == 2
+                        && operator_tail.as_bytes()[0] == b'@'
+                        && matches!(
+                            operator_tail.as_bytes()[1],
+                            b'a' | b'A' | b'K' | b'Q' | b'P' | b'E' | b'U'
+                        )
+                    {
+                        return (!self.nounset_variable_bound(base)).then(|| reference.to_string());
                     }
                     return (!self.scan_sim_says_bound(base)
                         && !self.dynamic_parameter_is_set(base)
@@ -5389,6 +5428,88 @@ impl Executor {
                 }
             })
             .unwrap_or(false)
+    }
+
+    /// Boundness of an attribute-transform TARGET (`${name@a}` /
+    /// `${name@A}` / the `!indirect@a` forms) under nounset: the
+    /// attribute-display transforms never consume the scalar value, so GNU
+    /// judges them by the CELL, not by element 0 — variables.c:1912
+    /// `var_isset` (`var->value != 0`; for an array cell the pointer is
+    /// non-NULL the moment ANY element exists) and subst.c:8927
+    /// parameter_brace_transform's `if (value == 0 && xc != 'A' && xc !=
+    /// 'a') return NULL`, which lets the display transforms run on a NULL
+    /// value. Empirical GNU 5.3.20 matrix (probes 2026-12-16,
+    /// new-exp15.sub -uc block): `declare -a A=([1]=one)` keeps `${A@a}`
+    /// bound (prints `a`) while the scalar form `${A}` — array.c:657
+    /// `array_reference(cell, 0)` — reports `A: unbound variable`; an
+    /// empty `declare -a A=()` is unbound for BOTH forms.
+    ///
+    /// The prologue mirrors `nounset_variable_bound` (simulated `:=`/`=`
+    /// binds, dynamic parameters, dynamic stack arrays, declared-unset
+    /// invisibility); only the array/assoc verdict differs — ANY element
+    /// instead of element 0.
+    fn nounset_transform_target_bound(&self, name: &str) -> bool {
+        if self.scan_sim_says_bound(name) {
+            return true;
+        }
+        if self.dynamic_parameter_is_set(name) {
+            return true;
+        }
+        if !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name) {
+            if let Some(view) = self.dynamic_stack_array_values(name) {
+                return !view.is_empty();
+            }
+        }
+        if is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, name)
+            && !self.shell_state.env_vars.contains_key(name)
+        {
+            return false;
+        }
+        let resolved = self
+            .resolved_variable_name(name)
+            .unwrap_or_else(|| name.to_string());
+        let assoc_marked = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved);
+        let array_marked = is_marked_array_var(&self.shell_state.env_vars, &resolved);
+        if assoc_marked || array_marked {
+            return self
+                .parameter_array_storage(&resolved)
+                .map(|storage| {
+                    if assoc_marked {
+                        !assoc_entries(&storage).is_empty()
+                    } else {
+                        !array_values(&storage).is_empty()
+                    }
+                })
+                .unwrap_or(false);
+        }
+        if let Some(variable) = self.shell_state.variables.get(name) {
+            return match &variable.value {
+                crate::shell::ShellValue::Scalar(_) => true,
+                crate::shell::ShellValue::IndexedArray(entries) => !entries.is_empty(),
+                crate::shell::ShellValue::AssociativeArray(entries) => !entries.is_empty(),
+            };
+        }
+        match self.shell_state.env_vars.get(name) {
+            Some(value) => {
+                if is_array_storage(value) {
+                    let resolved = self
+                        .resolved_variable_name(name)
+                        .unwrap_or_else(|| name.to_string());
+                    return self
+                        .parameter_array_storage(&resolved)
+                        .map(|storage| {
+                            if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved) {
+                                !assoc_entries(&storage).is_empty()
+                            } else {
+                                !array_values(&storage).is_empty()
+                            }
+                        })
+                        .unwrap_or(false);
+                }
+                true
+            }
+            None => !array_marked && self.session_env_var_exact(name).is_some(),
+        }
     }
 
     /// GNU subst.c check_unbound_variable: whether an `a[sub]` element
