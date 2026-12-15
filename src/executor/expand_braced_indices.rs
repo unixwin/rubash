@@ -1239,46 +1239,42 @@ impl Executor {
         offset: isize,
         length: Option<isize>,
     ) -> Option<String> {
-        let indirect_name = var_name.strip_prefix('!')?;
-        // VALID_INDIR_PARAM specials (subst.c:122; subst.c:7839-7881
-        // parameter_brace_find_indir): `${!#:0:1}` resolves t through the
-        // special parameter's scalar value first, then slices the
-        // parameter t names — with $#=2 it is `${2:0:1}`, not a lookup of
-        // an env cell literally named `#`. An all-digit source is the
-        // same find_indir step through get_dollar_var_value
-        // (subst.c:3707): `${!00:1:2}` is `${$0:1:2}` (rubash#3784).
-        if indirect_name.len() == 1 && matches!(indirect_name, "#" | "?" | "@" | "*")
-            || !indirect_name.is_empty() && indirect_name.chars().all(|c| c.is_ascii_digit())
-        {
-            let Some(t) = self.indirect_holder_target_name(indirect_name) else {
-                return Some(String::new());
-            };
-            if !Self::is_valid_indirect_target(&t) {
-                // `<t>: invalid variable name` is diagnosed by the
-                // parameter-expansion error pre-scan.
-                return Some(String::new());
+        let indirect_name = self
+            .indirect_parameter_body(var_name)
+            .filter(|body| !body.is_empty())?;
+        // A bare nameref `${!r:off:len}` slices the target's NAME text
+        // (GNU parameter_brace_expand_indir), not the target's value.
+        if is_shell_name(indirect_name) {
+            if let Some(target_name) = self.nameref_target_name(indirect_name) {
+                return Some(parameter_substring(&target_name, offset, length));
             }
-            return Some(self.expand_braced_substring_parameter(&t, offset, length));
         }
-        if let Some(target_name) = self.nameref_target_name(indirect_name) {
-            return Some(parameter_substring(&target_name, offset, length));
+        // rubash#4633: resolve every indirect holder (`y`, `y[@]`, `y[*]`,
+        // `y[0]`, `#`, `?`, `@`, `*`, digits) through the unified
+        // `indirect_holder_target_name` and delegate the slice to
+        // `expand_braced_substring_parameter(&target_expr, ...)` so array
+        // targets (including sparse arrays and `[*]`), positionals, and
+        // scalars all share GNU's exact slicing semantics.
+        let Some(target_expr) = self.indirect_holder_target_name(indirect_name) else {
+            return Some(String::new());
+        };
+        if !Self::is_valid_indirect_target(&target_expr) {
+            // `<target_expr>: invalid variable name` is diagnosed by the
+            // parameter-expansion error pre-scan.
+            return Some(String::new());
         }
-
-        let target_expr = self.shell_state.env_vars.get(indirect_name)?;
-        if target_expr.ends_with("[@]") || target_expr.ends_with("[*]") {
-            let values = slice_array_values(
-                self.indirect_target_values(target_expr),
-                offset,
-                length.and_then(|length| usize::try_from(length).ok()),
+        if target_expr == "*" {
+            return Some(
+                positional_parameter_substring_with_zero(
+                    self.shell_state.positional_window(),
+                    &self.script_name_value(),
+                    offset,
+                    length,
+                )
+                .join(" "),
             );
-            return Some(self.join_expanded_array_values(values, target_expr));
         }
-
-        let value = self
-            .indirect_target_values(target_expr)
-            .into_iter()
-            .next()?;
-        Some(parameter_substring(&value, offset, length))
+        Some(self.expand_braced_substring_parameter(&target_expr, offset, length))
     }
 }
 

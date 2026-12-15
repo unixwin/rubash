@@ -95,6 +95,16 @@ impl Executor {
             .and_then(|(base, rest)| rest.strip_suffix(']').map(|sub| (base, sub)))
             .filter(|(base, _)| is_shell_name(base))
         {
+            // rubash#4633: `${!y[@]:off:len}` / `${!y[*]:off:len}` resolve the
+            // indirect holder through `${y[@]}` / `${y[*]}` (GNU
+            // parameter_brace_find_indir, subst.c:7839-7885): a scalar or
+            // single-element array holding a valid target name (e.g. `arr[@]`
+            // or `str`) yields that target; multi-element arrays yield their
+            // joined text (rejected by `is_valid_indirect_target`); unset or
+            // empty arrays yield `None`.
+            if matches!(sub, "@" | "*") {
+                return self.parameter_operator_value(indirect_name);
+            }
             let resolved = self.resolved_variable_name(base)?;
             let base_is_array = is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, &resolved)
                 || is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved)

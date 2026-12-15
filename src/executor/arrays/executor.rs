@@ -1272,80 +1272,89 @@ impl Executor {
         if let Some(values) = self.array_pattern_word_values(word, quoted_array_word) {
             return Some(values);
         }
-        if !quoted_array_word {
-            if let Some(body) =
-                crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
+        if let Some(body) = crate::executor::parameter_ops::whole_word_braced_parameter_body(word) {
+            // A probe that does not claim the word must not leave
+            // its offset/length diagnostics behind (rubash#3296):
+            // the parse evaluates the operands and records events,
+            // but only a claim owns them.
+            let mark = crate::executor::arithmetic::arith_eval_events_len();
+            if let Some(((name, offset, length), writes)) =
+                self.parse_parameter_substring_with_writes(body)
             {
-                // A probe that does not claim the word must not leave
-                // its offset/length diagnostics behind (rubash#3296):
-                // the parse evaluates the operands and records events,
-                // but only a claim owns them.
-                let mark = crate::executor::arithmetic::arith_eval_events_len();
-                if let Some(((name, offset, length), writes)) =
-                    self.parse_parameter_substring_with_writes(body)
+                if let Some(indirect_name) = self
+                    .indirect_parameter_body(name)
+                    .filter(|body| !body.is_empty())
                 {
-                    if let Some(array_name) = name
-                        .strip_suffix("[@]")
-                        .or_else(|| name.strip_suffix("[*]"))
-                    {
-                        // rubash#3649: this parse's result is the expansion,
-                        // so commit its offset/length arithmetic writes.
-                        self.queue_pending_subscript_writes(writes);
-                        return self.array_subscript_range_values(array_name, offset, length);
+                    // rubash#4633: resolve every indirect holder (`y`,
+                    // `y[@]`, `y[*]`, `y[0]`, specials) uniformly through
+                    // `indirect_holder_target_name` instead of raw
+                    // `env_vars.get(indirect_name)`, and never fall through
+                    // to `name.strip_suffix("[@]")` with `!y` as an array.
+                    let is_bare_nameref = is_shell_name(indirect_name)
+                        && self.nameref_target_name(indirect_name).is_some();
+                    if !is_bare_nameref {
+                        if let Some(target_expr) = self
+                            .indirect_holder_target_name(indirect_name)
+                            .filter(|target| Self::is_valid_indirect_target(target))
+                        {
+                            if target_expr == "@" {
+                                self.queue_pending_subscript_writes(writes);
+                                return Some(
+                                    crate::executor::positional_parameter_substring_with_zero(
+                                        self.shell_state.positional_window(),
+                                        &self.script_name_value(),
+                                        offset,
+                                        length,
+                                    ),
+                                );
+                            }
+                            let target_array_base = if quoted_array_word {
+                                target_expr.strip_suffix("[@]")
+                            } else {
+                                target_expr
+                                    .strip_suffix("[@]")
+                                    .or_else(|| target_expr.strip_suffix("[*]"))
+                            };
+                            if let Some(base) = target_array_base {
+                                self.queue_pending_subscript_writes(writes);
+                                if base == "GROUPS" && !self.groups_shadowed() {
+                                    return Some(slice_array_values(
+                                        self.groups_words(),
+                                        offset,
+                                        length.and_then(|length| usize::try_from(length).ok()),
+                                    ));
+                                }
+                                return self.array_subscript_range_values(base, offset, length);
+                            }
+                        }
                     }
+                    crate::executor::arithmetic::truncate_arith_eval_events(mark);
+                    return None;
                 }
-                crate::executor::arithmetic::truncate_arith_eval_events(mark);
+                let direct_array_base = if quoted_array_word {
+                    name.strip_suffix("[@]")
+                } else {
+                    name.strip_suffix("[@]")
+                        .or_else(|| name.strip_suffix("[*]"))
+                };
+                if let Some(array_name) = direct_array_base {
+                    if quoted_array_word && array_name == "GROUPS" && !self.groups_shadowed() {
+                        self.queue_pending_subscript_writes(writes);
+                        return Some(slice_array_values(
+                            self.groups_words(),
+                            offset,
+                            length.and_then(|length| usize::try_from(length).ok()),
+                        ));
+                    }
+                    // rubash#3649: this parse's result is the expansion,
+                    // so commit its offset/length arithmetic writes.
+                    self.queue_pending_subscript_writes(writes);
+                    return self.array_subscript_range_values(array_name, offset, length);
+                }
             }
+            crate::executor::arithmetic::truncate_arith_eval_events(mark);
         }
         if quoted_array_word {
-            if let Some(body) =
-                crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
-            {
-                // Same rejected-probe discipline as the unquoted arm
-                // (rubash#3296).
-                let mark = crate::executor::arithmetic::arith_eval_events_len();
-                if let Some(((name, offset, length), writes)) =
-                    self.parse_parameter_substring_with_writes(body)
-                {
-                    if let Some(indirect_name) = name.strip_prefix('!') {
-                        let Some(target_expr) = self.shell_state.env_vars.get(indirect_name) else {
-                            // Preserve the original `?` early-None, but
-                            // drop this probe's diagnostics first.
-                            crate::executor::arithmetic::truncate_arith_eval_events(mark);
-                            return None;
-                        };
-                        let expands_as_array = target_expr.ends_with("[@]")
-                            || (!quoted_array_word && target_expr.ends_with("[*]"));
-                        if expands_as_array {
-                            // rubash#3649: this parse's result is the
-                            // expansion, so commit its offset/length writes.
-                            self.queue_pending_subscript_writes(writes);
-                            return Some(slice_array_values(
-                                self.indirect_target_values(target_expr),
-                                offset,
-                                length.and_then(|length| usize::try_from(length).ok()),
-                            ));
-                        }
-                    }
-                    if let Some(array_name) = name.strip_suffix("[@]") {
-                        if array_name == "GROUPS" && !self.groups_shadowed() {
-                            // rubash#3649: this parse's result is the
-                            // expansion, so commit its offset/length writes.
-                            self.queue_pending_subscript_writes(writes);
-                            return Some(slice_array_values(
-                                self.groups_words(),
-                                offset,
-                                length.and_then(|length| usize::try_from(length).ok()),
-                            ));
-                        }
-                        // rubash#3649: this parse's result is the expansion,
-                        // so commit its offset/length arithmetic writes.
-                        self.queue_pending_subscript_writes(writes);
-                        return self.array_subscript_range_values(array_name, offset, length);
-                    }
-                }
-                crate::executor::arithmetic::truncate_arith_eval_events(mark);
-            }
             if let Some(values) = self.indirect_array_reference_word_values(word, true) {
                 return Some(values);
             }

@@ -644,6 +644,28 @@ impl Executor {
     /// rendering for the array); the caller then keeps the eager
     /// evaluation order rather than guessing.
     fn substring_offset_bound(&self, var_name: &str, offset: isize) -> Option<i128> {
+        // rubash#4633: for `!src` indirect operands (including `!y[@]`,
+        // `!y[*]`, `!y[0]`), range-check the offset against the RESOLVED
+        // target parameter's bound (array max_index / positional count /
+        // scalar length), never against `!src`'s raw operator value.
+        if let Some(body) = self
+            .indirect_parameter_body(var_name)
+            .filter(|body| !body.is_empty())
+        {
+            if is_shell_name(body) {
+                if let Some(target_name) = self.nameref_target_name(body) {
+                    return Some(
+                        crate::executor::expand_braced_indices::parameter_char_length(&target_name)
+                            as i128,
+                    );
+                }
+            }
+            let target = self.indirect_holder_target_name(body)?;
+            if !Self::is_valid_indirect_target(&target) {
+                return None;
+            }
+            return self.substring_offset_bound(&target, offset);
+        }
         if var_name == "@" || var_name == "*" {
             let mut bound = self.shell_state.positional_window().len() as i128 + 1;
             if offset == 0 {
