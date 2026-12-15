@@ -236,6 +236,11 @@ impl Executor {
         result
     }
 
+    // clippy::bind_instead_of_map: the standard_backing closures below
+    // keep a cfg(windows) zero-handle guard (and_then with an early
+    // None return); linux clippy strips the guard and reads the
+    // closure as a plain map.
+    #[allow(clippy::bind_instead_of_map)]
     fn execute_background_ast_command_inner(
         &mut self,
         background_command: &BackgroundCommand,
@@ -1443,13 +1448,9 @@ impl Executor {
                 return false;
             }
         }
-        if crate::executor::builtin_names::is_shell_builtin_name(name)
+        !(crate::executor::builtin_names::is_shell_builtin_name(name)
             || self.shell_state.functions.contains_key(name)
-            || self.shell_state.aliases.contains_key(name)
-        {
-            return false;
-        }
-        true
+            || self.shell_state.aliases.contains_key(name))
     }
 
     /// rubash#809: resolve a background body to a directly-spawnable external
