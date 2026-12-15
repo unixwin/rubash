@@ -661,9 +661,8 @@ impl Executor {
             } else {
                 let expr = key
                     .strip_prefix("$((")
-                    .unwrap()
-                    .strip_suffix("))")
-                    .unwrap()
+                    .and_then(|s| s.strip_suffix("))"))
+                    .unwrap_or(key)
                     .trim();
                 // Still expand special parameters ($#, $-) inside the expression.
                 let expr = expr
