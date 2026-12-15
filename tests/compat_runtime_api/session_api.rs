@@ -615,7 +615,7 @@ const EMBEDDED_TERMSIG_DIR_ENV: &str = "RUBASH_SESSION_API_EMBEDDED_TERMSIG_DIR"
 /// mode (death by SIGTERM) is observable as the child's wait status
 /// instead of killing the whole integration-test harness.
 #[cfg(unix)]
-fn embedded_termsig_close_child(dir: &PathBuf) {
+fn embedded_termsig_close_child(dir: &Path) {
     let expected = 128 + libc::SIGTERM;
     let mut session = Session::builder()
         .env("OUT", dir.to_string_lossy().into_owned())
