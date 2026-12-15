@@ -2403,7 +2403,12 @@ impl Executor {
             }
         }
 
-        if cmd.heredoc.is_some() {
+        // rubash#4640: the heredoc-to-redirect fast path applies only when no
+        // file operands were supplied. With operands (`cat confdefs.h - <<E >out`,
+        // `cat defs.h <<E >out`), GNU cat processes operands in order and reads
+        // the heredoc only at `-`; running this branch unconditionally dropped
+        // every file operand and wrote only the heredoc body.
+        if operands.is_empty() && cmd.heredoc.is_some() {
             let input = self.stdin_string_for_command_mut(cmd).unwrap_or_default();
             let output =
                 filter(&crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input));
@@ -2532,7 +2537,7 @@ impl Executor {
             // A `-' operand is stdin at that position; the first one
             // drains the source, later ones see EOF (GNU cat.c reads
             // stdin once — shared file offset).
-            let mut stdin_remaining: Option<Vec<u8>> = None;
+            let mut stdin_consumed = false;
             // rubash#1952: a streamed procsub operand (see the dev-fd
             // arm below) writes through ONE output sink kept alive
             // until the finish emit — the finish must append the
@@ -2555,15 +2560,15 @@ impl Executor {
                 // same rule as external_sed (rubash#177).
                 let target = word.as_str();
                 if target == "-" {
-                    if stdin_remaining.is_none() {
-                        if self.cat_stdin_closed(cmd) {
-                            // rubash#1102: `cat -` on a closed fd 0 — the
-                            // read fails EBADF (see fail text in
-                            // report_cat_closed_stdin).
-                            self.report_cat_closed_stdin(cmd)?;
-                            status = 1;
-                            stdin_remaining = Some(Vec::new());
-                        } else if options.identity() && self.cat_stdin_is_real_process_stdin(cmd) {
+                    if self.cat_stdin_closed(cmd) {
+                        // rubash#1102: `cat -` on a closed fd 0 — the
+                        // read fails EBADF (see fail text in
+                        // report_cat_closed_stdin).
+                        self.report_cat_closed_stdin(cmd)?;
+                        status = 1;
+                    } else if !stdin_consumed {
+                        stdin_consumed = true;
+                        if options.identity() && self.cat_stdin_is_real_process_stdin(cmd) {
                             // rubash#415 (CI coproc.tests hang): GNU cat streams
                             // stdin as chunks arrive (cat.c byte-copy loop); a
                             // buffered drain deadlocks interactive producers —
@@ -2578,9 +2583,8 @@ impl Executor {
                                 output.clear();
                             }
                             self.stream_cat_stdin_operand(cmd)?;
-                            stdin_remaining = Some(Vec::new());
                         } else {
-                            stdin_remaining = Some(self.cat_stdin_operand_bytes(cmd));
+                            let bytes = self.cat_stdin_operand_bytes(cmd);
                             // rubash#2101: the operand drain recorded
                             // a hard read error — a directory bound to
                             // fd 0 reads EISDIR, and GNU's cat reports
@@ -2591,10 +2595,8 @@ impl Executor {
                                 writeln!(&mut diagnostics, "{prog}: -: {message}")?;
                                 status = 1;
                             }
+                            output.extend(bytes);
                         }
-                    }
-                    if let Some(bytes) = stdin_remaining.take() {
-                        output.extend(bytes);
                     }
                     continue;
                 }
