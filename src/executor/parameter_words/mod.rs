@@ -1356,6 +1356,179 @@ impl Executor {
             return frozen;
         }
 
+        // Set-ness short-circuit fast path for the `-`/`+`/`=`/`?` operator
+        // family on a plain identifier (`${v:-d}`, `${v-d}`, `${v:+d}`,
+        // `${v+d}`, `${v:=d}`, `${v=d}`, `${v?d}`, `${v:?d}` — the
+        // shellbench exp corpus's dominant shapes). Whenever the variable's
+        // set-ness alone decides the operator, the matching arm below
+        // answers from `parameter_operator_value` with
+        // `shell_safe_value` (+ `dequote_stored_parameter_value` for the
+        // `-`/`=` families) and never touches the alternate word — so the
+        // whole ladder between the frozen consult and that arm (the
+        // operator index, the replacement / substring / length / array /
+        // `+`/`-`/`=`/`?` probes that decline before the answering arm,
+        // and for quoted defaults never reached tails) is provably inert
+        // for exactly these cases. Each admitted case below reuses the
+        // SAME value fetch and the SAME transforms its arm applies; every
+        // case where the arm WOULD expand the alternate (unset `-`/`:-`,
+        // set `+`/`:+`, unset `=`/`:=`, unset `?`/`:?`) or run an
+        // assignment falls through to the ladder unchanged, so no
+        // observable step is skipped.
+        // Admission exclusions keep the skipped probes provably inert: no
+        // `/` anywhere (the replacement claim at the top of the chain
+        // runs before the operator arms — parse_parameter_replacement
+        // declines these names, but excluding it removes the parse too);
+        // no `[` and no `!` (array-subscript, `[@]`/`[*]` and indirection
+        // shapes are answered by other arms, and with neither byte in the
+        // word the AEPV memo frame above is already skipped); the
+        // `${v:off:len}` substring spelling (`:` not followed by an
+        // operator byte) keeps the ladder because
+        // parse_parameter_substring_mut answers it on this chain.
+        // Byte-identity of the remaining skipped probes for an admitted
+        // name: `split_colon_pair`/`split_byte` arms below are gated on
+        // `is_parameter_error_name` — true for this identifier — but each
+        // first asks for the SAME `parameter_operator_value` verdict this
+        // fast path fetches, and only one arm's op byte can match the
+        // name's first top-level operator, so the matched arm's answer is
+        // reproduced exactly.
+        if let Some(ident_end) = ascii_shell_identifier_prefix_len(name) {
+            let bytes = name.as_bytes();
+            // `(operator byte, colon-prefixed)`. A leading `:` followed by
+            // one of the four operators is the `${v:-d}` spelling; a
+            // leading `:` followed by anything else is the substring
+            // operator and stays on the ladder.
+            let op = match (bytes.get(ident_end), bytes.get(ident_end + 1)) {
+                (Some(&b':'), Some(&op @ (b'-' | b'+' | b'=' | b'?'))) => Some((op, true)),
+                (Some(&op @ (b'-' | b'+' | b'=' | b'?')), _) => Some((op, false)),
+                _ => None,
+            };
+            if let Some((op, colon)) = op {
+                let rest_clean = !bytes[ident_end..]
+                    .iter()
+                    .any(|byte| matches!(byte, b'/' | b'[' | b']' | b'!'));
+                // Purity gate. A declined verdict (set `+`/`:+`, and every
+                // Ladder arm) falls through to the matching arm below,
+                // which performs ITS OWN `parameter_operator_value` fetch —
+                // so this fast path must only fetch when a second fetch is
+                // unobservable. Live-getter names (dynamic_parameter_value_
+                // live's provider list) draw/update on every fetch —
+                // `${RANDOM+ALT}` would draw twice where the ladder draws
+                // once — and a nameref read can print the circular-name
+                // warning, which a doubled fetch would print twice. Both
+                // classes keep the ladder wholesale; plain storage names
+                // re-read side-effect-free.
+                let pure_fetch = !matches!(
+                    &name[..ident_end],
+                    "SECONDS"
+                        | "EPOCHSECONDS"
+                        | "EPOCHREALTIME"
+                        | "BASH_MONOSECONDS"
+                        | "RANDOM"
+                        | "SRANDOM"
+                        | "BASHPID"
+                        | "BASH_SUBSHELL"
+                        | "BASH_ARGV0"
+                        | "FUNCNAME"
+                        | "BASH_SOURCE"
+                        | "GROUPS"
+                        | "LINENO"
+                        | "BASH_COMMAND"
+                        | "SHELLOPTS"
+                        | "BASHOPTS"
+                        | "PIPESTATUS"
+                        | "HISTCMD"
+                ) && !self
+                    .shell_state
+                    .env_vars
+                    .attr_of(&name[..ident_end])
+                    .nameref;
+                if rest_clean && pure_fetch && is_shell_name(&name[..ident_end]) {
+                    let var_name = &name[..ident_end];
+                    let value = self.parameter_operator_value(var_name);
+                    // What the matching arm does with the fetched value.
+                    // Answer(s) returns the arm's exact result; Ladder
+                    // means the arm would expand the alternate / run the
+                    // assignment / report the error — reproduce it there.
+                    enum OpVerdict {
+                        Answer(String),
+                        Ladder,
+                    }
+                    let verdict = match (op, colon) {
+                        // `-` arm: set answers (set-but-empty included);
+                        // unset expands the default.
+                        (b'-', false) => match value {
+                            Some(value) => OpVerdict::Answer(dequote_stored_parameter_value(
+                                shell_safe_value(&value),
+                            )),
+                            None => OpVerdict::Ladder,
+                        },
+                        // `:-` arm: set-non-empty answers; set-empty and
+                        // unset expand the default.
+                        (b'-', true) => match value {
+                            Some(value) if !value.is_empty() => OpVerdict::Answer(
+                                dequote_stored_parameter_value(shell_safe_value(&value)),
+                            ),
+                            _ => OpVerdict::Ladder,
+                        },
+                        // `+` arm: unset answers the empty string; set
+                        // expands the alternate.
+                        (b'+', false) => {
+                            if value.is_some() {
+                                OpVerdict::Ladder
+                            } else {
+                                OpVerdict::Answer(String::new())
+                            }
+                        }
+                        // `:+` arm: unset-or-empty answers the empty
+                        // string; set-non-empty expands the alternate.
+                        (b'+', true) => {
+                            if value.as_deref().is_some_and(|value| !value.is_empty()) {
+                                OpVerdict::Ladder
+                            } else {
+                                OpVerdict::Answer(String::new())
+                            }
+                        }
+                        // `=` arm: set answers (no assignment binds); unset
+                        // assigns on the ladder.
+                        (b'=', false) => match value {
+                            Some(value) => OpVerdict::Answer(dequote_stored_parameter_value(
+                                shell_safe_value(&value),
+                            )),
+                            None => OpVerdict::Ladder,
+                        },
+                        // `:=` arm: set-non-empty answers; set-empty and
+                        // unset assign on the ladder.
+                        (b'=', true) => match value {
+                            Some(value) if !value.is_empty() => OpVerdict::Answer(
+                                dequote_stored_parameter_value(shell_safe_value(&value)),
+                            ),
+                            _ => OpVerdict::Ladder,
+                        },
+                        // `?` arm: set answers the raw safe value (no
+                        // dequote — subst.c reports the stored bytes);
+                        // unset reports the error on the ladder.
+                        (b'?', false) | (b'?', true) => match value {
+                            Some(value) if !value.is_empty() => {
+                                OpVerdict::Answer(shell_safe_value(&value))
+                            }
+                            // GNU `${v?}` with v set-but-empty: the `?`
+                            // family tests set-ness, so a set-empty value
+                            // answers too — the plain `?` arm's fetch has
+                            // no emptiness filter; the `:?` spelling
+                            // (check_nullness) does.
+                            Some(_) if colon => OpVerdict::Ladder,
+                            Some(value) => OpVerdict::Answer(shell_safe_value(&value)),
+                            None => OpVerdict::Ladder,
+                        },
+                        _ => OpVerdict::Ladder,
+                    };
+                    if let OpVerdict::Answer(answer) = verdict {
+                        return answer;
+                    }
+                }
+            }
+        }
+
         // One-pass operator-boundary index for the dispatch chain below:
         // GNU parameter_brace_expand (subst.c:9777) extracts the name up to
         // the FIRST operator character in a single string_extract pass and
