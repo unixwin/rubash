@@ -708,7 +708,7 @@ pub(in crate::executor) fn case_pattern_matches_at_with_case(
     pattern_index == pattern.len()
 }
 
-fn case_pattern_atom_matches(
+pub(in crate::executor) fn case_pattern_atom_matches(
     pattern: &[char],
     pattern_index: usize,
     candidate: char,
