@@ -14,6 +14,7 @@
 //!   - executable, no `#!`, ENOENT (missing PT_INTERP loader) ->
 //!     `:6192` internal_error "cannot execute: required file not
 //!     found", status 127.
+//!
 //! The reported file name is exec.def:172 `full_pathname (command)` —
 //! the cwd-joined absolute form, never the as-written `./x` join and
 //! never with `/./` residue. A PATH search failure never reaches

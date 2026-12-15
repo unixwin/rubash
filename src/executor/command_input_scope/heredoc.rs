@@ -376,19 +376,15 @@ impl Executor {
     /// Windows open succeeds through the fd layer's directory retry
     /// (open_file_read's FILE_FLAG_BACKUP_SEMANTICS arm).
     fn compound_fd0_stream_source(meta: &std::fs::Metadata) -> bool {
-        if meta.is_file() || meta.is_dir() {
-            return true;
-        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
             let file_type = meta.file_type();
-            file_type.is_fifo() || file_type.is_char_device() || file_type.is_block_device()
+            if file_type.is_fifo() || file_type.is_char_device() || file_type.is_block_device() {
+                return true;
+            }
         }
-        #[cfg(not(unix))]
-        {
-            false
-        }
+        meta.is_file() || meta.is_dir()
     }
 
     /// GNU redir.c do_redirection_internal (redir.c:767-955) opens a

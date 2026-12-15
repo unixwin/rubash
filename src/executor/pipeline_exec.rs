@@ -6197,8 +6197,6 @@ impl Executor {
     #[cfg(windows)]
     // nested aggregate named by its use sites; an alias would only restate it
     #[allow(clippy::type_complexity)]
-    // nested aggregate named by its use sites; an alias would only restate it
-    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         commands: &[&CommandNode],

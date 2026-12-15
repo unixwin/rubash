@@ -1104,18 +1104,14 @@ impl Executor {
                 }
             })?;
             let stdin_reopens = std::fs::metadata(&path).is_ok_and(|meta| {
-                if meta.is_file() {
-                    return true;
-                }
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::FileTypeExt;
-                    meta.file_type().is_char_device()
+                    if meta.file_type().is_char_device() {
+                        return true;
+                    }
                 }
-                #[cfg(not(unix))]
-                {
-                    false
-                }
+                meta.is_file()
             });
             if stdin_reopens {
                 return Some(path);
