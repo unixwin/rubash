@@ -620,7 +620,7 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         rest = &rest[2..];
                     }
                     b'*' | b'?' | b'[' | b']' | b'@' | b'+' | b'!' | b'(' | b')' | b'|' | b'/'
-                    | b'-' | b'^' | b'.' | b'=' | b':' => {
+                    | b'-' | b'^' | b'=' | b':' => {
                         // GNU parse.y:5694-5706 got_escaped_character marks
                         // pattern-significant escaped chars with CTLESC.
                         out.push(crate::executor::markers::CTLESC);

@@ -78,6 +78,7 @@ const PID_ENTRIES: [&str; 8] = [
 /// caller's content fetch goes through the registry as usual, so a
 /// table/generator drift would surface as a kept literal word (a loud
 /// failure in the child), never as a wrong snapshot.
+#[cfg(windows)]
 pub(crate) fn top_level_file_name(path: &str) -> Option<&'static str> {
     let name = path.strip_prefix("/proc/")?;
     if name.contains('/') {
