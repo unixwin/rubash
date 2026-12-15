@@ -3101,6 +3101,10 @@ impl Executor {
             // cwd crosses this boundary as a shallow junction alias (a
             // shallow cwd passes through unchanged).
             process.current_dir(spawn_cwd_for_command(&cwd));
+            // load-bearing on unix: the cfg(unix) anchor block below must
+            // not run once the cwd was stamped by path (clippy sees this
+            // as a needless tail return on windows-only builds).
+            #[allow(clippy::needless_return)]
             return;
         }
         // The path no longer resolves. Spend the anchor if it names
@@ -4123,7 +4127,7 @@ impl Executor {
     pub(in crate::executor) fn collect_external_fd_delivery(
         &mut self,
         cmd: &CommandNode,
-        mut process: &mut Command,
+        process: &mut Command,
         stage_stdio: Option<&StageStdioContext>,
         mut preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
@@ -4200,7 +4204,7 @@ impl Executor {
                     _ => None,
                 }),
                 false,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
@@ -4210,7 +4214,7 @@ impl Executor {
                     _ => None,
                 }),
                 true,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
@@ -4233,7 +4237,7 @@ impl Executor {
                     if usable {
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
                             process.env(format!("__RUBASH_FD_HANDLE_{fd}"), format!("{dup:#x}"));
-                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label.to_string());
+                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label);
                             parent_side_dups.push(dup);
                             fd_carriers.push((dup, *fd));
                         }
@@ -4278,7 +4282,7 @@ impl Executor {
                     if usable {
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
                             process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
-                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label.to_string());
+                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label);
                             parent_side_dups.push(dup);
                             fd_carriers.push((dup, *fd));
                         }
@@ -4315,7 +4319,7 @@ impl Executor {
                     };
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
-                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full".to_string());
+                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full");
                         parent_side_dups.push(dup);
                         fd_carriers.push((dup, *fd));
                     }
@@ -4356,7 +4360,7 @@ impl Executor {
         // the walk owns — see deliver_ambient_text_endpoints).
         self.deliver_ambient_text_endpoints(
             cmd,
-            &mut process,
+            process,
             &mut command_fd_pins,
             &mut parent_side_dups,
             &mut fd_carriers,
@@ -4374,7 +4378,7 @@ impl Executor {
                 pending_close_idx += 1;
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4388,7 +4392,7 @@ impl Executor {
                     cmd,
                     position,
                     redirect,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut parent_side_dups,
                     &mut fd_carriers,
@@ -4487,7 +4491,7 @@ impl Executor {
                         redirect,
                         fd,
                         source_fd,
-                        &mut process,
+                        process,
                         &mut command_fd_pins,
                         &mut parent_side_dups,
                         &mut fd_carriers,
@@ -4543,7 +4547,7 @@ impl Executor {
                     ) {
                         let raw = file.as_raw();
                         self.stamp_child_fd_handle(
-                            &mut process,
+                            process,
                             &mut command_fd_pins,
                             &mut parent_side_dups,
                             &mut fd_carriers,
@@ -4590,7 +4594,7 @@ impl Executor {
             if is_closed_redirect_target(&target) {
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4807,7 +4811,7 @@ impl Executor {
             pending_close_idx += 1;
             apply_pending_close_at(
                 self,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut walk_opened,
                 &mut numbered_dup_bindings,
@@ -4832,7 +4836,7 @@ impl Executor {
             self.deliver_fd_var_text_binding(
                 var_fd,
                 var_fd,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut parent_side_dups,
                 &mut fd_carriers,
@@ -5463,7 +5467,7 @@ impl Executor {
                     );
                     process.env(
                         format!("__RUBASH_FD_{}PATH_{fd}", if write { "W" } else { "" }),
-                        label.to_string(),
+                        label,
                     );
                     parent_side_dups.push(dup);
                     fd_carriers.push((dup, fd));
@@ -5644,7 +5648,7 @@ impl Executor {
                                         "__RUBASH_FD_{}PATH_{fd}",
                                         if write { "W" } else { "" }
                                     ),
-                                    label.to_string(),
+                                    label,
                                 );
                                 parent_side_dups.push(dup);
                                 fd_carriers.push((dup, fd));
@@ -5938,17 +5942,12 @@ impl Executor {
                 cmd,
                 &mut scratch,
                 None,
-                preopened.as_mut().map(|opened| &mut **opened),
+                preopened.as_deref_mut(),
             );
             delivery.pins.register(&mut process);
             delivery.parent_side_dups
         } else {
-            self.apply_external_fd_delivery(
-                cmd,
-                &mut process,
-                None,
-                preopened.as_mut().map(|opened| &mut **opened),
-            )
+            self.apply_external_fd_delivery(cmd, &mut process, None, preopened.as_deref_mut())
         };
         // rubash#2398: the job-control channel (see job_control_wait)
         // claims a plain interactive foreground spawn end to end —
@@ -6508,7 +6507,7 @@ impl Executor {
                                 if let Err(error) = self.apply_external_redirects(
                                     cmd,
                                     &mut exe_process,
-                                    preopened.as_mut().map(|opened| &mut **opened),
+                                    preopened.as_deref_mut(),
                                 ) {
                                     dev_ops.disarm_finish();
                                     return Err(error);
@@ -6541,7 +6540,7 @@ impl Executor {
                         if let Err(error) = self.apply_external_redirects(
                             cmd,
                             &mut shell_process,
-                            preopened.as_mut().map(|opened| &mut **opened),
+                            preopened.as_deref_mut(),
                         ) {
                             dev_ops.disarm_finish();
                             return Err(error);
