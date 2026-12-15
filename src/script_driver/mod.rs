@@ -3993,6 +3993,7 @@ fn run_source_impl_inner_body(
 /// list, C-r starts reverse-i-search, and C-o (operate-and-get-next,
 /// readline/misc.c rl_operate_and_get_next) executes the current line and
 /// replaces the buffer with the next history entry.
+/// GNU's interactive command reader for every shape this engine serves:
 pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
     // rubash#2233: GNU acquires the controlling terminal in main
     // (shell.c:410 check_dev_tty); a library host driving THIS entry
