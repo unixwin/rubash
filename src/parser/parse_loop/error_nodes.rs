@@ -31,7 +31,7 @@ pub(super) fn separator_lacks_preceding_command(tokens: &[Token], index: usize, 
 /// GNU parse.y reports `syntax error near unexpected token `X'' on the
 /// offending token and echoes only that input line (yyerror + the current
 /// input line), aborting the rest of the input.
-pub(super) fn push_unexpected_token_error(state: &mut ParseState, tokens: &[Token], i: usize) {
+pub(in crate::parser) fn push_unexpected_token_error(state: &mut ParseState, tokens: &[Token], i: usize) {
     push_unexpected_token_error_named(state, tokens, i, None);
 }
 
@@ -42,7 +42,7 @@ pub(super) fn push_unexpected_token_error(state: &mut ParseState, tokens: &[Toke
 /// `newline' token where its grammar expected `)' right after a shifted
 /// function-head `(' (parse.y:1054 `WORD '(' ')'; `echo (' at end of input
 /// reports `newline', not `(').
-pub(super) fn push_unexpected_token_error_named(
+pub(in crate::parser) fn push_unexpected_token_error_named(
     state: &mut ParseState,
     tokens: &[Token],
     i: usize,
@@ -439,7 +439,7 @@ fn innermost_unclosed_compound(region: &[Token]) -> Option<(String, usize)> {
 /// following tokens) or a collapsed `{ ...` keyword token the lexer emitted
 /// when an unclosed group swallowed the rest of the input — the swallowed
 /// text is retokenized so inner compounds and heredocs are still seen.
-pub(super) fn unclosed_brace_eof_node(
+pub(in crate::parser) fn unclosed_brace_eof_node(
     tokens: &[Token],
     brace_index: usize,
     diagnostic_text: Option<&str>,
@@ -510,7 +510,7 @@ pub(super) fn unclosed_brace_eof_node(
 }
 
 /// `name() (` with no closing `)`: the same EOF reporting names the `(`.
-pub(super) fn unclosed_paren_eof_node(
+pub(in crate::parser) fn unclosed_paren_eof_node(
     tokens: &[Token],
     paren_index: usize,
     diagnostic_text: Option<&str>,
@@ -713,7 +713,7 @@ fn arith_for_continuation(tokens: &[Token], mut index: usize) -> ArithForContinu
 /// Callers have already confirmed the matching closer is absent from the
 /// remaining stream, so `opener` is the outermost unclosed frame and
 /// `region` still exposes any deeper nested opener.
-pub(super) fn unclosed_keyword_eof_node(
+pub(in crate::parser) fn unclosed_keyword_eof_node(
     tokens: &[Token],
     opener_index: usize,
     opener: &'static str,
@@ -746,7 +746,7 @@ pub(super) fn unclosed_keyword_eof_node(
 /// an EOF diagnostic (`if x; then y; done` reports `done`, not a missing
 /// `fi`). Seeded with the opener being reported; returns the first
 /// mismatched closer in `region`, or None when input truly ran out.
-pub(super) fn first_mismatched_closer(region: &[Token], opener: &'static str) -> Option<usize> {
+pub(in crate::parser) fn first_mismatched_closer(region: &[Token], opener: &'static str) -> Option<usize> {
     let mut stack: Vec<&'static str> = vec![opener];
     for (region_index, token) in region.iter().enumerate() {
         // rubash#1721: structural keywords only (see
@@ -1094,7 +1094,7 @@ fn if_frame_offender(region: &[Token]) -> Option<usize> {
 /// read), else reconstructed from same-line token raws. `line_offset` is
 /// the caller's line shift (`ParseLoopOptions::source_line_offset`), so
 /// the line within `source` is `position - line_offset`.
-pub(super) fn offending_line_text(
+pub(in crate::parser) fn offending_line_text(
     tokens: &[Token],
     index: usize,
     source: Option<&str>,
@@ -1140,7 +1140,7 @@ pub(super) fn offending_line_text(
 /// with that physical input line echoed — the shape GNU's yyerror produces
 /// when a closer arrives inside the wrong compound frame (`if x; then y;
 /// done` reports `done` at done's line).
-pub(super) fn mismatched_closer_node(
+pub(in crate::parser) fn mismatched_closer_node(
     tokens: &[Token],
     bad_index: usize,
     diagnostic_text: Option<&str>,
@@ -1175,7 +1175,7 @@ pub(super) fn mismatched_closer_node(
 /// dies on the FIRST token-level error in the stream — between the
 /// region's mismatched closer and its first dangling redirection,
 /// whichever offending token comes earlier wins (rubash#3405).
-pub(super) fn preempting_token_error_node(
+pub(in crate::parser) fn preempting_token_error_node(
     region: &[Token],
     opener: &'static str,
     diagnostic_text: Option<&str>,
