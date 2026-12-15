@@ -124,6 +124,8 @@ mod issue2765_heredoc_frame_pairing;
 mod issue2768_subshell_job_table_regressions;
 #[path = "issues_2700_2799/issue2769_death_notice_line_stamp_regressions.rs"]
 mod issue2769_death_notice_line_stamp_regressions;
+#[path = "issues_2700_2799/issue2770_funcname_listing_regressions.rs"]
+mod issue2770_funcname_listing_regressions;
 #[path = "issues_2700_2799/issue2770_funcname_listing_view.rs"]
 mod issue2770_funcname_listing_view;
 #[path = "issues_2700_2799/issue2771_posix_function_tempenv_conversion.rs"]

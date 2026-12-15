@@ -31,6 +31,20 @@ mod decode_to_visible_text;
 #[path = "compat_expand/marker_leak_golden_pty.rs"]
 mod marker_leak_golden_pty;
 
+// The marker registry source file, included so the registry-driven
+// roundtrip module below iterates the live `MARKERS` table (rubash#2885
+// E6; rustfmt resolves a crate-root `#[path]` against `tests/`, so the
+// `../src/...` form is only valid here).
+// The dead-code allow preserves the standalone crate-wide
+// `#![allow(dead_code)]` the folded file used to carry: only a subset of
+// the registry's helpers is consumed here.
+#[allow(dead_code)]
+#[path = "../src/executor/markers.rs"]
+mod markers;
+
+#[path = "compat_expand/marker_registry_roundtrips.rs"]
+mod marker_registry_roundtrips;
+
 #[path = "compat_expand/perf_assoc_element_miss_regressions.rs"]
 mod perf_assoc_element_miss_regressions;
 

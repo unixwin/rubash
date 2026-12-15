@@ -18,8 +18,11 @@ fn fixture() -> &'static Path {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/enable-dynamic-fixture");
         fs::create_dir_all(&dir).expect("create fixture dir");
         let source = dir.join("dynprobe.c");
-        fs::write(&source, include_str!("fixtures/dynamic_builtin/dynprobe.c"))
-            .expect("write fixture source");
+        fs::write(
+            &source,
+            include_str!("../fixtures/dynamic_builtin/dynprobe.c"),
+        )
+        .expect("write fixture source");
         let object = dir.join("rubash_dynprobe.so");
         let compiler = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
         let status = Command::new(compiler)

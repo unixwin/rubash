@@ -1,3 +1,5 @@
+mod common;
+
 #[path = "compat_redir_pipeline/case_command_head_bash_command_regressions.rs"]
 mod case_command_head_bash_command_regressions;
 
@@ -24,6 +26,9 @@ mod parser_heredoc_fifo;
 
 #[path = "compat_redir_pipeline/parser_redirection_tests.rs"]
 mod parser_redirection_tests;
+
+#[path = "compat_redir_pipeline/pipeline_escaped_blank_operand_regressions.rs"]
+mod pipeline_escaped_blank_operand_regressions;
 
 #[path = "compat_redir_pipeline/pipeline_stderr_redirect_streaming.rs"]
 mod pipeline_stderr_redirect_streaming;

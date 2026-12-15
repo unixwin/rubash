@@ -2,7 +2,8 @@
 
 Case data for the 34 names that both the engine (on some face) and
 WinuxCmd (as an applet) claim — the audit §2.2 conflict universe.
-Runner: `tests/issue2036_s5_sync_corpus.rs` (Linux CI gate; unix-only).
+Runner: `tests/issues_2000_2299/issue2036_s5_sync_corpus.rs` (rubash#4202
+fold; Linux CI gate; unix-only).
 The Windows three-way run of this same case set (engine × applet × GNU
 on a real Windows host, where the cfg(windows) faces are live) is the
 audit's win-diff battery (pkg10 H cell).

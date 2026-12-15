@@ -193,7 +193,7 @@ fn fast_test_and_colon_builtins_stay_visible_to_the_profiler() {
 /// the fixture's masked content spelled out for a readable failure diff.
 #[test]
 fn collapsed_stack_paths_are_deterministic() {
-    let body = include_str!("fixtures/profiler/demo.sh");
+    let body = include_str!("../fixtures/profiler/demo.sh");
     let temp = TempScript::new("collapsed", body);
     let collapsed_path = temp.dir.join("p.collapsed");
     let argv = profile_argv(&temp.script(), &collapsed_path.to_string_lossy());
@@ -373,7 +373,7 @@ fn profile_output_collapsed_suffix_form() {
 /// script must match byte-for-byte (times masked, structure exact).
 #[test]
 fn fixture_collapsed_matches_normalized_output() {
-    let fixture_body = include_str!("fixtures/profiler/demo.sh");
+    let fixture_body = include_str!("../fixtures/profiler/demo.sh");
     let temp = TempScript::new("fixture", fixture_body);
     let collapsed_path = temp.dir.join("p.collapsed");
     let argv = profile_argv(&temp.script(), &collapsed_path.to_string_lossy());
@@ -381,7 +381,7 @@ fn fixture_collapsed_matches_normalized_output() {
     let _ = run_rubash(&argv, &temp.dir);
     let collapsed = fs::read_to_string(&collapsed_path).unwrap();
     let normalized = normalize_collapsed(&collapsed);
-    let expected = include_str!("fixtures/profiler/demo.collapsed.masked");
+    let expected = include_str!("../fixtures/profiler/demo.collapsed.masked");
     assert_eq!(
         normalized.trim_end(),
         expected.trim_end(),
@@ -394,7 +394,7 @@ fn fixture_collapsed_matches_normalized_output() {
 /// deterministic and must match byte-for-byte).
 #[test]
 fn fixture_text_tree_matches_normalized_output() {
-    let fixture_body = include_str!("fixtures/profiler/demo.sh");
+    let fixture_body = include_str!("../fixtures/profiler/demo.sh");
     let temp = TempScript::new("fixture-text", fixture_body);
     let text_path = temp.dir.join("demo.txt");
     let argv = vec![
@@ -413,7 +413,7 @@ fn fixture_text_tree_matches_normalized_output() {
     // column-width timing jitter reorder otherwise identical lines.
     assert_eq!(
         normalize_text(&report),
-        normalize_text(include_str!("fixtures/profiler/demo.txt.masked")),
+        normalize_text(include_str!("../fixtures/profiler/demo.txt.masked")),
         "normalized text tree diverged from the committed fixture"
     );
 }

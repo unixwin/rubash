@@ -12,7 +12,11 @@
 //! (`#[path]` below), so a newly registered marker gets cells
 //! automatically — the same table the library uses, not a copy and not
 //! a new public export: `MARKERS` stays `pub(crate)` and the ledger is
-//! untouched. Precedent for including a source file into a test crate:
+//! untouched. (rubash#4202 fold: the `#[path]` declaration lives at the
+//! grouped-crate root in `tests/compat_expand.rs` — rustfmt resolves a
+//! nested module's `#[path]` against `tests/`, not this file's
+//! directory, so the `../src/...` form only works at a crate root.)
+//! Precedent for including a source file into a test crate:
 //! `tests/build_rs_dirty.rs` (`#[path = "../build.rs"]`).
 //!
 //! Why this lives in `tests/` and not in `src/executor/markers.rs`:
@@ -40,10 +44,7 @@
 //! `pub(crate)` — is crate-internal only; the `crate::executor` path
 //! does not exist in this crate.
 
-#[path = "../src/executor/markers.rs"]
-mod markers;
-
-use markers::MARKERS;
+use crate::markers::MARKERS;
 
 /// rubash#2885 E6 — the registry-driven typed-data cells. Every
 /// codepoint in the table is typed as user data (`v=$'…'`) and must

@@ -4,7 +4,7 @@
 //! `#[cfg(test)]` module — because they call the real decoders through
 //! crate paths (`substitution_metadata::decode_raw_byte_markers`,
 //! `locale::decode_to_visible_text`). The registry file is also compiled
-//! into the `tests/marker_registry_roundtrips.rs` crate via `#[path]`,
+//! into the `tests/compat_expand/marker_registry_roundtrips.rs` crate via `#[path]`,
 //! where no `crate::executor` / `crate::locale` modules exist; its own
 //! test module must therefore stay self-contained (registry table +
 //! std only). Moving these two tests out is what makes that include
