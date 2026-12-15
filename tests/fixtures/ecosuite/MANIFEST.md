@@ -11,7 +11,7 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
 | modernish | https://github.com/modernish/modernish | 63bdae02eeda8ae2ffb9b517cf26a6f4fd52e180 |
 | mvdan/sh corpus (syntax/filetests_test.go `in` strings, extracted) | https://github.com/mvdan/sh | aebdf2b86f56f96eb885260bb03827aa5fc94ec4 |
 | nvm fast tests (not pinned here; needs nvm checkout) | https://github.com/nvm-sh/nvm | a885b885fef16fac4bc544188fb25e9e37ae83e8 (v0.40.8) |
-| bats-core (not pinned here; needs bats-core checkout) | https://github.com/bats-core/bats-core | 52439ebfac39987dd43e26502aa4aa19f2753d4 |
+| bats-core | https://github.com/bats-core/bats-core | 52439ebfac39987dd43e26502aa4aa19f2753d4 (release tarball sha256 62634c66224dceb3dcab88658760b71be3bb37d6c2bcd09b2805eb4300d77bb2) |
 | bash-completion | https://github.com/scop/bash-completion | tag `2.14.0` (commit 0543d1a28ce3d36741675c7ef6da7c2286288f3e) |
 
 ## modernish/
@@ -92,6 +92,25 @@ decision recorded in rubash#3033, which this pin does not pre-empt.
 - `zero_pwd_form.sh` — issue rubash#224. Invoke by absolute /d/-style path;
   GNU keeps `$0`/`BASH_SOURCE` in the caller's form; rubash at filing
   rewrites them to `D:/` form while `$PWD` stays `/d/` (mixed path domains).
+
+## bats-core/ (rubash#2212 own-suite pin)
+
+The upstream bats-core tree at the issue's pin (`52439ebf`, release
+tarball sha256 `62634c66224dceb3dcab88658760b71be3bb37d6c2bcd09b2805eb4300d77bb2`)
+is vendored under `bats-core/upstream/` (behavior-bearing subtrees only;
+see `bats-core/README.md`). The own-suite faces the issue lists (the
+setup/teardown + file-evaluation machinery family: file_setup_teardown,
+suite_setup_teardown, tagging, timeout, load, warnings, junit-formatter,
+plus the two named bats.bats faces) are driven per file by
+`bats-core/own-suite/run-own-suite.sh` — the shell under test is executed
+AS `bash` through a PATH shim, each run under `env -i` with the TAP
+formatter. `bats-core/own-suite/gnu-verdicts.tsv` pins the GNU oracle
+verdict per face (WSL GNU bash 5.2.21, the reference baseline oracle);
+`bats-core/own-suite/known-divergences.tsv` records the rubash faces that
+diverge, with tracking issues, in the mvdan-sh ledger convention (a row
+must stay byte-exact AND stay divergent). Exercised by
+`tests/issues_2000_2299/issue2212_bats_own_suite_gnu_parity.rs`; CI wiring
+follows the sibling pins (the #3430 census covers the stem by default).
 
 ## bash-completion/
 

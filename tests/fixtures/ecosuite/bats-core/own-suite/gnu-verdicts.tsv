@@ -1,0 +1,99 @@
+file	test	verdict	failbody
+file_setup_teardown.bats	setup_file is run once per file	ok	-
+file_setup_teardown.bats	teardown_file is run once per file	ok	-
+file_setup_teardown.bats	setup_file is called correctly in multi file suite	ok	-
+file_setup_teardown.bats	teardown_file is called correctly in multi file suite	ok	-
+file_setup_teardown.bats	setup_file failure aborts tests for this file	ok	-
+file_setup_teardown.bats	teardown_file failure fails at least one test from the file	ok	-
+file_setup_teardown.bats	teardown_file runs even if any test in the file failed	ok	-
+file_setup_teardown.bats	setup_file runs even if all tests in the file are skipped	ok	-
+file_setup_teardown.bats	teardown_file runs even if all tests in the file are skipped	ok	-
+file_setup_teardown.bats	setup_file must not leak context between tests in the same suite	ok	-
+file_setup_teardown.bats	teardown_file must not leak context between tests in the same suite	ok	-
+file_setup_teardown.bats	halfway setup_file errors are caught and reported	ok	-
+file_setup_teardown.bats	halfway teardown_file errors are ignored	ok	-
+file_setup_teardown.bats	variables exported in setup_file are visible in tests	ok	-
+file_setup_teardown.bats	Don't run setup_file for files without tests	ok	-
+file_setup_teardown.bats	Failure in setup_file and teardown_file still prints error message	ok	-
+suite_setup_teardown.bats	setup_suite.bash is picked up in toplevel folder of suite	ok	-
+suite_setup_teardown.bats	setup_suite.bash is picked up in folder of first test file	ok	-
+suite_setup_teardown.bats	setup_suite is not picked up from wrongly named file	ok	-
+suite_setup_teardown.bats	setup_suite is picked up from --setup-suite-file	ok	-
+suite_setup_teardown.bats	--setup-suite-file takes precedence over convention	ok	-
+suite_setup_teardown.bats	passing a nonexisting file to --setup-suite-file prints an error message	ok	-
+suite_setup_teardown.bats	setup_suite.bash without setup_suite() is an error	ok	-
+suite_setup_teardown.bats	exported variables from setup_suite are visible in setup_file, setup and @test	ok	-
+suite_setup_teardown.bats	syntax errors in setup_suite.bash are reported and lead to non zero exit code	ok	-
+suite_setup_teardown.bats	errors in setup_suite.bash's free code reported correctly	ok	-
+suite_setup_teardown.bats	errors in setup_suite reported correctly	ok	-
+suite_setup_teardown.bats	errors in teardown_suite reported correctly	ok	-
+suite_setup_teardown.bats	failure in setup_suite skips further setup and suite but runs teardown_suite	ok	-
+suite_setup_teardown.bats	midway failure in teardown_suite does not fail test suite, remaining code is executed	ok	-
+suite_setup_teardown.bats	nonzero return in teardown_suite does fails test suite	ok	-
+suite_setup_teardown.bats	stderr from setup/teardown_suite does not overtake stdout	ok	-
+suite_setup_teardown.bats	load is available in setup_suite	ok	-
+suite_setup_teardown.bats	output frorm setup_suite is only visible on failure	ok	-
+suite_setup_teardown.bats	skip in setup_file skips all tests in file	ok	-
+tagging.bats	No tag filter runs all tests	ok	-
+tagging.bats	Empty tag filter runs tests without tag	ok	-
+tagging.bats	--filter-tags (also) selects tests that contain additional tags	ok	-
+tagging.bats	--filter-tags only selects tests that match all tags (logic and)	ok	-
+tagging.bats	multiple --filter-tags work as logical or	ok	-
+tagging.bats	--filter-tags order of tags does not matter	ok	-
+tagging.bats	exit with error on invalid tags in .bats file	ok	-
+tagging.bats	--filter-tags allows for negation via !	ok	-
+tagging.bats	BATS_TEST_TAGS are set correctly	ok	-
+tagging.bats	Print tags on error	ok	-
+timeout.bats	test faster than timeout	ok	-
+timeout.bats	test longer than timeout	ok	-
+timeout.bats	run longer than timeout	ok	-
+timeout.bats	timeout should not hold up faster (skipped) tests (#1067)	ok	-
+load.bats	find_in_bats_lib_path recognizes files relative to test file	ok	-
+load.bats	find_in_bats_lib_path recognizes files in BATS_LIB_PATH	ok	-
+load.bats	find_in_bats_lib_path returns 1 if no load path is found	ok	-
+load.bats	find_in_bats_lib_path follows the priority of BATS_LIB_PATH	ok	-
+load.bats	load sources scripts relative to the current test file	ok	-
+load.bats	load sources relative scripts with filename extension	ok	-
+load.bats	load aborts if the specified script does not exist	ok	-
+load.bats	load sources scripts by absolute path	ok	-
+load.bats	load aborts if the script, specified by an absolute path, does not exist	ok	-
+load.bats	load relative script with ambiguous name	ok	-
+load.bats	load does not use the BATS_LIB_PATH	ok	-
+load.bats	load supports plain symbols	ok	-
+load.bats	load doesn't support _declare_d symbols	ok	-
+load.bats	load supports scripts on the PATH	ok	-
+load.bats	bats_load_library supports libraries with loaders on the BATS_LIB_PATH	ok	-
+load.bats	bats_load_library supports a Windows-form BATS_LIB_PATH inherited at startup # skip Run only on Windows	ok	-
+load.bats	bats_load_library honors BATS_LIB_PATH overridden in the test file	ok	-
+load.bats	Bats preserves BATS_LIB_PATH when cygpath is unavailable # skip Run only on Windows	ok	-
+load.bats	bats_load_library supports libraries with loaders on the BATS_LIB_PATH with multiple libraries	ok	-
+load.bats	bats_load_library can handle whitespaces in BATS_LIB_PATH	ok	-
+load.bats	bats_load_library errors when a library errors while sourcing	ok	-
+load.bats	load in teardown after failure does not prevent test from being counted (see #609)	ok	-
+load.bats	load reports the missing helper after a successful load (#1186)	ok	-
+load.bats	load reports the failing helper after a successful load (#1186)	ok	-
+load.bats	bats_load_library reports the missing library after a successful load (#1186)	ok	-
+load.bats	bats_load_library reports the failing library after a successful load (#1186)	ok	-
+warnings.bats	invalid warning is an error	ok	-
+warnings.bats	BW01 is printed when `run`ing a (non-existent) command with exit code 127 without exit code check	ok	-
+warnings.bats	BW01 is not printed when `run`ing a (non-existent) command with exit code 127 with exit code check	ok	-
+warnings.bats	BW01 is not printed when `run`ing a command with exit code !=127 without exit code check	ok	-
+warnings.bats	BW02 is printed when run uses parameters without guaranteed version >= 1.5.0	ok	-
+warnings.bats	BW03 is printed when a test file defines setup_suite and setup_suite is not defined	ok	-
+warnings.bats	BW03 is not printed when a test file defines setup_suite but setup_suite was completed	ok	-
+warnings.bats	BW03 can be suppressed by setting BATS_SETUP_SUITE_COMPLETED	ok	-
+junit-formatter.bats	junit formatter with skipped test does not fail	ok	-
+junit-formatter.bats	junit formatter: escapes xml special chars	ok	-
+junit-formatter.bats	junit formatter: test suites	ok	-
+junit-formatter.bats	junit formatter: test suites relative path	ok	-
+junit-formatter.bats	junit formatter: files with the same name are distinguishable	ok	-
+junit-formatter.bats	junit formatter as report formatter creates report.xml	ok	-
+junit-formatter.bats	junit does not mark tests with FD 3 output as failed (issue #360)	ok	-
+junit-formatter.bats	junit does not mark tests with FD 3 output in teardown_file as failed (issue #531)	ok	-
+junit-formatter.bats	junit does not mark tests with FD 3 output in teardown_suite as failed (issue #1180)	ok	-
+junit-formatter.bats	skipped tests report output in <system-out> when using --show-output-of-passing-tests (issue #1190)	ok	-
+junit-formatter.bats	don't choke on setup_file errors	ok	-
+junit-formatter.bats	junit outputs status of last completed test when a test is retried (issue #1149)	ok	-
+junit-formatter.bats	don't choke on setup_suite errors (issue #1106)	ok	-
+bats.bats	-- can follow an option value containing --	ok	-
+bats.bats	teardown is run once after each test, even if it fails	ok	-

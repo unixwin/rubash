@@ -33,3 +33,17 @@ threads-required = "num-test-threads"
 [[profile.ci.overrides]]
 filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/) or test(/issue2241_job_group_signal_regressions/) or test(/issue2729_shell_only_sigint_wait/) or test(/issue3300_subreaper_orphan_regressions/)'
 retries = 2
+
+# rubash#2212: the bats-core own-suite GNU-parity pin drives the vendored
+# bats under the shell under test — nine sequential full bats invocations
+# (per-file runs + two --filter runs), where the cost is the engine
+# itself, not sleeps: ~10-12 min total on the recording machine (WSL,
+# debug build), well past the 90 s census cap. This is the one
+# deliberately long stem. The override REPLACES the profile slow-timeout
+# for this test (a bigger `timeout` alone does not stop the
+# slow-timeout termination): SLOW marks after 2 min, hard stop at
+# 120 s x 15 = 1800 s — the same bound the test's own watchdog enforces.
+[[profile.ci.overrides]]
+filter = 'test(/issue2212_bats_own_suite_gnu_parity/)'
+slow-timeout = { period = "120s", terminate-after = 15, grace-period = "10s" }
+timeout = "1800s"
