@@ -11403,6 +11403,7 @@ fn normalize_pipeerr_stage(command: &CommandNode) -> CommandNode {
         target_start_position: None,
         append: false,
         clobber: false,
+        memo_source: None,
     };
     normalized.redirects.push(dup.clone());
     normalized.redirect_err = Some(Box::new(dup));

@@ -612,6 +612,7 @@ pub(super) fn redirect_node_with_raw(
         target_start_position: None,
         append,
         clobber,
+        memo_source: None,
     }
 }
 

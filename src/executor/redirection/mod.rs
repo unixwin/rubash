@@ -3832,6 +3832,7 @@ mod redirect_prescan_tests {
             target_start_position: None,
             append: false,
             clobber: false,
+            memo_source: None,
         }
     }
 

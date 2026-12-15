@@ -4231,6 +4231,7 @@ impl Executor {
                     target_start_position: None,
                     append: true,
                     clobber: false,
+                    memo_source: None,
                 };
                 apply_stdout_append_redirect(&mut ast.commands, &append_redirect);
             }
@@ -4266,6 +4267,7 @@ impl Executor {
                 target_start_position: None,
                 append: true,
                 clobber: false,
+                memo_source: None,
             };
             apply_stdout_append_redirect(&mut ast.commands, &append_redirect);
         }
@@ -4329,6 +4331,7 @@ impl Executor {
                     target_start_position: None,
                     append: true,
                     clobber: false,
+                    memo_source: None,
                 };
                 apply_stderr_append_redirect(&mut ast.commands, &append_redirect);
             }
@@ -4372,6 +4375,7 @@ impl Executor {
                     target_start_position: None,
                     append: true,
                     clobber: false,
+                    memo_source: None,
                 };
                 apply_stderr_append_redirect(&mut ast.commands, &append_redirect);
             }

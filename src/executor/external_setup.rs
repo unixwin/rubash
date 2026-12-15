@@ -2771,6 +2771,7 @@ impl Executor {
             target_start_position: None,
             append: false,
             clobber: false,
+            memo_source: None,
         }));
         files.inputs.push(path);
         Ok(())
