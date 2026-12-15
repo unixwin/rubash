@@ -631,9 +631,9 @@ fn remove_matching_prefix_bytes(
             .iter()
             .map(|&b| {
                 if b < 0x20 || b >= 0x80 {
-                    char::from_u32(base + u32::from(b)).unwrap_or(b as char)
+                    char::from_u32(base + u32::from(b)).unwrap_or(char::REPLACEMENT_CHARACTER)
                 } else {
-                    b as char
+                    char::from(b)
                 }
             })
             .collect();
@@ -679,9 +679,9 @@ fn remove_matching_suffix_bytes(
             .iter()
             .map(|&b| {
                 if b < 0x20 || b >= 0x80 {
-                    char::from_u32(base + u32::from(b)).unwrap_or(b as char)
+                    char::from_u32(base + u32::from(b)).unwrap_or(char::REPLACEMENT_CHARACTER)
                 } else {
-                    b as char
+                    char::from(b)
                 }
             })
             .collect();
