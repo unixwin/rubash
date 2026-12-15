@@ -1,4 +1,9 @@
 //! Grouped regression tests for rubash issues #4600-#4799.
 
+mod common;
+
 #[path = "issues_4600_4799/issue4607_windows_ctrl_quit_regressions.rs"]
 mod issue4607_windows_ctrl_quit_regressions;
+
+#[path = "issues_4600_4799/issue4640_cat_heredoc_operands_regressions.rs"]
+mod issue4640_cat_heredoc_operands_regressions;

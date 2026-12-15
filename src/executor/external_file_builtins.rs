@@ -2403,7 +2403,19 @@ impl Executor {
             }
         }
 
-        if cmd.heredoc.is_some() {
+        // rubash#4640: this arm is the stdin-ONLY face (no operands —
+        // `cat <<E > out`). With file operands GNU cat reads them in
+        // order and serves `-' from the heredoc at its position (the
+        // autoconf shape `cat confdefs.h - <<_ACEOF >conftest.$ac_ext`),
+        // so the command must fall through to the operand loop below:
+        // handling a `>`/`>>` target here wrote the heredoc body alone
+        // and dropped the operands — exit 0, silent data loss that broke
+        // every autoconf configure check. GNU anchors: the heredoc is
+        // bound to fd 0 like any input (redir.c:423
+        // here_document_to_fd) and the command's own `> file` is opened
+        // by its redirect list (redir.c:237 do_redirections); neither
+        // changes coreutils cat.c's operand loop.
+        if cmd.heredoc.is_some() && operands.is_empty() {
             let input = self.stdin_string_for_command_mut(cmd).unwrap_or_default();
             let output =
                 filter(&crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input));
@@ -2533,6 +2545,16 @@ impl Executor {
             // drains the source, later ones see EOF (GNU cat.c reads
             // stdin once — shared file offset).
             let mut stdin_remaining: Option<Vec<u8>> = None;
+            // rubash#4640: whether a SUCCESSFUL drain has happened. GNU
+            // reads fd 0 through one shared offset, so a later `-'
+            // operand stands at EOF and serves nothing; only a read
+            // FAILURE is per-operand (each `-' on a closed or EISDIR
+            // fd 0 reports again, #1102/#2101 shapes). Tracked beside
+            // stdin_remaining because the take() below consumes the
+            // buffer — keying the re-drain on `stdin_remaining.is_none()`
+            // re-served an in-memory source (a heredoc body printed once
+            // per `-') instead of standing at EOF.
+            let mut stdin_drained = false;
             // rubash#1952: a streamed procsub operand (see the dev-fd
             // arm below) writes through ONE output sink kept alive
             // until the finish emit — the finish must append the
@@ -2555,11 +2577,14 @@ impl Executor {
                 // same rule as external_sed (rubash#177).
                 let target = word.as_str();
                 if target == "-" {
-                    if stdin_remaining.is_none() {
+                    if !stdin_drained {
                         if self.cat_stdin_closed(cmd) {
                             // rubash#1102: `cat -` on a closed fd 0 — the
                             // read fails EBADF (see fail text in
-                            // report_cat_closed_stdin).
+                            // report_cat_closed_stdin). A failed read is
+                            // per-operand: stdin_drained stays false so a
+                            // later `-' reports again (GNU cat.c reads and
+                            // fails per operand on the shared fd).
                             self.report_cat_closed_stdin(cmd)?;
                             status = 1;
                             stdin_remaining = Some(Vec::new());
@@ -2578,6 +2603,7 @@ impl Executor {
                                 output.clear();
                             }
                             self.stream_cat_stdin_operand(cmd)?;
+                            stdin_drained = true;
                             stdin_remaining = Some(Vec::new());
                         } else {
                             stdin_remaining = Some(self.cat_stdin_operand_bytes(cmd));
@@ -2586,10 +2612,16 @@ impl Executor {
                             // fd 0 reads EISDIR, and GNU's cat reports
                             // it for the `-` operand, sets status 1,
                             // and continues with the next operand
-                            // (cat.c).
+                            // (cat.c). Per-operand like the closed fd
+                            // above: a later `-' re-reads (and re-reports).
                             if let Some(message) = self.fd_table.read_error.take() {
                                 writeln!(&mut diagnostics, "{prog}: -: {message}")?;
                                 status = 1;
+                            } else {
+                                // Clean drain: the shared offset stands
+                                // at EOF — a later `-' serves nothing
+                                // (rubash#4640).
+                                stdin_drained = true;
                             }
                         }
                     }
