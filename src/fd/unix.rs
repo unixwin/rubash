@@ -17,6 +17,9 @@
 use std::os::fd::{FromRawFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 
+// clippy::upper_case_acronyms: the alias deliberately mirrors the
+// Windows HANDLE twin's spelling so both fd modules read alike.
+#[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = RawFd; // isize-compatible integer fd
 
 /// niubash#519: DOS device names (CON, CONIN$, NUL, COMx, …) are a
@@ -608,7 +611,7 @@ pub(crate) fn respawn_proof_nonce_bytes(hex: &str) -> Option<[u8; 16]> {
 /// respawn child — a fresh anonymous pipe holding a fresh 16-byte
 /// nonce, with the write end already closed (so the child reads nonce
 /// + EOF whenever it runs), and the read end placed at the lowest free
-/// descriptor >= 100 with CLOEXEC cleared so it survives exec.
+///   descriptor >= 100 with CLOEXEC cleared so it survives exec.
 ///
 /// The nonce is NOT a secret (it rides the environment in the clear
 /// next to the fd number); its job is binding — it ties this pipe to
@@ -1217,13 +1220,13 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.try_wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(Some(done.clone()));
+                    return Ok(Some(*done));
                 }
                 let mut raw: libc::c_int = 0;
                 let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, libc::WNOHANG) };
                 if reaped == *pid as libc::pid_t {
                     let done = std::process::ExitStatus::from_raw(raw);
-                    *status = Some(done.clone());
+                    *status = Some(done);
                     Ok(Some(done))
                 } else if reaped == 0 {
                     Ok(None)
@@ -1240,14 +1243,14 @@ impl SpawnedChild {
             SpawnedChildInner::Std(child) => child.wait(),
             SpawnedChildInner::RawFork { pid, status } => {
                 if let Some(done) = status {
-                    return Ok(done.clone());
+                    return Ok(*done);
                 }
                 loop {
                     let mut raw: libc::c_int = 0;
                     let reaped = unsafe { libc::waitpid(*pid as libc::pid_t, &mut raw, 0) };
                     if reaped == *pid as libc::pid_t {
                         let done = std::process::ExitStatus::from_raw(raw);
-                        *status = Some(done.clone());
+                        *status = Some(done);
                         return Ok(done);
                     }
                     if reaped < 0 {
@@ -1639,6 +1642,19 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
+/// Take ownership of a pipe end as a raw fd (coproc endpoints).
+pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
+    pipe.into_raw_fd()
+}
+
+/// rubash#4470: Unix has the kernel's controlling-terminal association —
+/// the native open("/dev/tty") fails ENXIO on its own when the session
+/// has none, so the Windows-side deny gate is always off here and the
+/// spelling stays a plain device open.
+pub fn controlling_terminal_missing() -> bool {
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1711,17 +1727,4 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(status.success(), "child could not read extra fd {extra}");
     }
-}
-
-/// Take ownership of a pipe end as a raw fd (coproc endpoints).
-pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
-    pipe.into_raw_fd()
-}
-
-/// rubash#4470: Unix has the kernel's controlling-terminal association —
-/// the native open("/dev/tty") fails ENXIO on its own when the session
-/// has none, so the Windows-side deny gate is always off here and the
-/// spelling stays a plain device open.
-pub fn controlling_terminal_missing() -> bool {
-    false
 }
