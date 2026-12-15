@@ -72,8 +72,8 @@ impl Executor {
             for (position, entry) in entries.iter_mut().enumerate() {
                 entry.1 = statuses[position];
             }
-            for index in count..statuses.len() {
-                pipestatus_insert_or_replace(entries, index as i64, statuses[index]);
+            for (index, status) in statuses.iter().enumerate().skip(count) {
+                pipestatus_insert_or_replace(entries, index as i64, *status);
             }
         }
         // GNU variables.c:6291 set_pipestatus_array writes the ONE

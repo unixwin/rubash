@@ -689,8 +689,7 @@ impl Executor {
             // Replay the gather: track pending headers and consumed
             // delimiter lines; whatever is still open at EOF warns.
             let mut pending: Vec<(String, usize)> = Vec::new();
-            let mut line_no = content_line;
-            for line in content.split('\n') {
+            for (line_no, line) in (content_line..).zip(content.split('\n')) {
                 if let Some((delim, _)) = pending.first().cloned() {
                     if line == delim {
                         pending.remove(0);
@@ -701,7 +700,6 @@ impl Executor {
                         pending.push((header.delimiter, line_no));
                     }
                 }
-                line_no += 1;
             }
             for (delim, at_line) in pending {
                 self.write_diagnostic_fd2(

@@ -96,7 +96,7 @@ pub(super) fn fold_and_or_list_commands(commands: Vec<CommandNode>) -> Vec<Comma
         // the element out (the empty replacement is never re-read: every
         // later access is `commands.get(j)` with j > the taken slot)
         // reproduces the old deep-clone result without copying it.
-        let command = std::mem::replace(&mut commands[index], CommandNode::new());
+        let command = std::mem::take(&mut commands[index]);
         if command.and_or.is_none() {
             folded.push(command);
             index += 1;
@@ -116,7 +116,7 @@ pub(super) fn fold_and_or_list_commands(commands: Vec<CommandNode>) -> Vec<Comma
             if index >= commands.len() {
                 break;
             }
-            let next = std::mem::replace(&mut commands[index], CommandNode::new());
+            let next = std::mem::take(&mut commands[index]);
             list_commands.push(next);
             index += 1;
         }
@@ -178,7 +178,7 @@ pub(super) fn fold_pipeline_commands(commands: Vec<CommandNode>) -> Vec<CommandN
         // links the parsed stages; the taken slot is never re-read (the
         // index only advances, and skip_empty_pipeline_separators starts
         // from the current, untaken index).
-        let command = std::mem::replace(&mut commands[index], CommandNode::new());
+        let command = std::mem::take(&mut commands[index]);
         if command.pipe.is_none() {
             folded.push(command);
             index += 1;
@@ -193,7 +193,7 @@ pub(super) fn fold_pipeline_commands(commands: Vec<CommandNode>) -> Vec<CommandN
             if let Some(pipe) = stages.last().and_then(|stage| stage.pipe) {
                 operators.push(if pipe == 2 { "|&" } else { "|" }.to_string());
             }
-            let command = std::mem::replace(&mut commands[index], CommandNode::new());
+            let command = std::mem::take(&mut commands[index]);
             let pipe_done = command.pipe.is_none();
             stages.push(command);
             index += 1;
@@ -337,10 +337,7 @@ pub(super) fn fold_time_pipeline_commands(commands: Vec<CommandNode>) -> Vec<Com
             // stage — innermost head first — and wrap one TimeCommand
             // frame per head (rubash#1805: `time time cmd | …`).
             let mut prefixes = Vec::new();
-            loop {
-                let Some(pipeline) = command.pipeline_command.as_mut() else {
-                    break;
-                };
+            while let Some(pipeline) = command.pipeline_command.as_mut() {
                 let Some(prefix) = time_prefix_from_pipeline(pipeline) else {
                     break;
                 };
