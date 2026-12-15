@@ -1069,7 +1069,7 @@ pub(in crate::signals) mod kernel_signals {
         let mut saw_sigint = false;
         let mut rest = Vec::new();
         for sig in drained {
-            if sig == libc::SIGINT as i32 {
+            if sig == libc::SIGINT {
                 saw_sigint = true;
             } else {
                 rest.push(sig);
