@@ -754,24 +754,106 @@ impl Executor {
             // marker context, so expand the span here and emit every output
             // char literal-marked through the slot mechanism below.
             let pre_masked = mask_quoted_pattern_spans(pattern, self, &mut slots);
-            let mut rest: &str = &pre_masked;
-            while let Some(pos) = rest.find("${") {
-                masked.push_str(&rest[..pos]);
-                let after = &rest[pos + 2..];
-                match matching_parameter_brace(after) {
-                    Some(end) => {
-                        slots.push(format!("${{{}}}", &after[..end]));
+            // rubash#4653: mask unquoted `${...}`, `$(...)`, and `` `...` ``
+            // units into `slots` before `decode_parameter_pattern_quotes` runs
+            // so quotes/backslashes inside an inner command substitution are
+            // not decoded as the pattern's own quotes, while single-quoted
+            // (`'...'` / `$'...'`) and backslash-escaped spans pass through
+            // untouched so `'${x}'` stays literal.
+            let pre_chars: Vec<char> = pre_masked.chars().collect();
+            let mut idx = 0usize;
+            while idx < pre_chars.len() {
+                let ch = pre_chars[idx];
+                if ch == '$' && pre_chars.get(idx + 1) == Some(&'\'') {
+                    masked.push(ch);
+                    masked.push('\'');
+                    idx += 2;
+                    while idx < pre_chars.len() {
+                        let sc = pre_chars[idx];
+                        masked.push(sc);
+                        idx += 1;
+                        if sc == '\\' && idx < pre_chars.len() {
+                            masked.push(pre_chars[idx]);
+                            idx += 1;
+                            continue;
+                        }
+                        if sc == '\'' {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if ch == '\'' {
+                    masked.push(ch);
+                    idx += 1;
+                    while idx < pre_chars.len() {
+                        let sc = pre_chars[idx];
+                        masked.push(sc);
+                        idx += 1;
+                        if sc == '\'' {
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if ch == '\\' && idx + 1 < pre_chars.len() {
+                    masked.push(ch);
+                    masked.push(pre_chars[idx + 1]);
+                    idx += 2;
+                    continue;
+                }
+                if ch == '$' && pre_chars.get(idx + 1) == Some(&'(') {
+                    if let Some(end) =
+                        crate::lexer::skip_parenthesized_unit_corrected(&pre_chars, idx + 1)
+                    {
+                        slots.push(pre_chars[idx..end].iter().collect());
                         masked.push(crate::executor::markers::IFS_GLUE);
                         masked.push_str(&(slots.len() - 1).to_string());
-                        rest = &after[end + 1..];
-                    }
-                    None => {
-                        masked.push_str("${");
-                        rest = after;
+                        idx = end;
+                        continue;
                     }
                 }
+                if ch == '$' && pre_chars.get(idx + 1) == Some(&'{') {
+                    let after: String = pre_chars[idx + 2..].iter().collect();
+                    if let Some(end_chars) = matching_parameter_brace(&after)
+                        .and_then(|end| after.get(..end))
+                        .map(|prefix| prefix.chars().count())
+                    {
+                        slots.push(pre_chars[idx..idx + 2 + end_chars + 1].iter().collect());
+                        masked.push(crate::executor::markers::IFS_GLUE);
+                        masked.push_str(&(slots.len() - 1).to_string());
+                        idx += 2 + end_chars + 1;
+                        continue;
+                    }
+                }
+                if ch == '`' {
+                    let start = idx;
+                    idx += 1;
+                    let mut closed = false;
+                    while idx < pre_chars.len() {
+                        let bt = pre_chars[idx];
+                        idx += 1;
+                        if bt == '\\' && idx < pre_chars.len() {
+                            idx += 1;
+                            continue;
+                        }
+                        if bt == '`' {
+                            closed = true;
+                            break;
+                        }
+                    }
+                    if closed {
+                        slots.push(pre_chars[start..idx].iter().collect());
+                        masked.push(crate::executor::markers::IFS_GLUE);
+                        masked.push_str(&(slots.len() - 1).to_string());
+                    } else {
+                        masked.extend(pre_chars[start..idx].iter());
+                    }
+                    continue;
+                }
+                masked.push(ch);
+                idx += 1;
             }
-            masked.push_str(rest);
 
             // GNU subst.c: an escaped anchor char `\%` or `\#` in a pattern
             // substitution pattern is a literal character, not a suffix/prefix
@@ -841,6 +923,7 @@ impl Executor {
             expanded
                 .replace(crate::executor::markers::CTLESC, "\\")
                 .replace(crate::executor::markers::DATA_BACKTICK, "`")
+                .replace(crate::executor::markers::DATA_DOLLAR, "$")
                 .replace(
                     crate::executor::markers::DATA_BACKSLASH,
                     crate::executor::markers::PATTERN_LITERAL_BACKSLASH_STR,
