@@ -1699,3 +1699,11 @@ mod tests {
 pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
     pipe.into_raw_fd()
 }
+
+/// rubash#4470: Unix has the kernel's controlling-terminal association —
+/// the native open("/dev/tty") fails ENXIO on its own when the session
+/// has none, so the Windows-side deny gate is always off here and the
+/// spelling stays a plain device open.
+pub fn controlling_terminal_missing() -> bool {
+    false
+}

@@ -1090,6 +1090,26 @@ pub fn is_console_handle(h: HANDLE) -> bool {
     (unsafe { sys_get_console_mode(h, &mut mode) }) != 0
 }
 
+/// rubash#4470: whether the process has NO controlling terminal — none
+/// of the three standard handles is a console (the same GetConsoleMode
+/// judgment `test -t` makes on each fd). POSIX associates a controlling
+/// terminal with the session and open("/dev/tty") fails ENXIO when the
+/// association is absent; Windows has no such association — a console
+/// may exist and `\\.\CON` may open without the process actually having
+/// a terminal to call its own (auto-allocated hidden consoles, harness
+/// spawns with piped stdio) — so the shell's honest port of "has a
+/// controlling terminal" is the judgment every other terminal face
+/// (`test -t`, interactive establishment) already makes. Consumers gate
+/// `/dev/tty` opens on this before the CON mapping can bind: without a
+/// controlling terminal the open fails ENXIO instead of silently
+/// succeeding and pointing writes wherever the console goes (reported
+/// as stdout pollution) or blocking readers forever.
+pub fn controlling_terminal_missing() -> bool {
+    !(is_console_handle(process_std_handle(0))
+        || is_console_handle(process_std_handle(1))
+        || is_console_handle(process_std_handle(2)))
+}
+
 /// True when the console input handle is in line-input (cooked) mode.
 /// A cooked Windows console has no VEOF of its own: conhost assembles a
 /// line and hands its bytes — Ctrl-D included — to ReadFile as data,

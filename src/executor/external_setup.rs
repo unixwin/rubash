@@ -1284,7 +1284,15 @@ impl Executor {
                 // niubash#519: CON has no read+write handle; a child's fd 0
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
+                // rubash#4470: with no controlling terminal the console
+                // device cannot stand for /dev/tty — ENXIO, the same
+                // verdict the shell-side bind's gate produced.
                 if is_con_device_path(&path) {
+                    if crate::fd::controlling_terminal_missing() {
+                        return Err(ExecuteError::IoError(
+                            crate::executor::shell_options::enxio_error(),
+                        ));
+                    }
                     crate::fd::RedirectFile::from(File::open("CONIN$")?)
                 } else {
                     crate::fd::RedirectFile::from(

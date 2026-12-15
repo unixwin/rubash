@@ -921,7 +921,15 @@ impl Executor {
                     }
                     // niubash#519: CON rejects a read+write handle; the
                     // stdin side needs only its CONIN$ half.
+                    // rubash#4470: with no controlling terminal the
+                    // console device cannot stand for /dev/tty — the
+                    // shell-side bind's gate already failed the redirect
+                    // ENXIO, so this defer falls through like any other
+                    // open failure instead of binding the console.
                     let opened = if is_con_device_path(&path) {
+                        if crate::fd::controlling_terminal_missing() {
+                            continue;
+                        }
                         File::open("CONIN$")
                     } else {
                         OpenOptions::new()
