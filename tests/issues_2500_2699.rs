@@ -224,3 +224,9 @@ mod issue2697_subshell_member_death_notice_regressions;
 mod issue2698_job_death_notice_retirement_regressions;
 #[path = "issues_2500_2699/issue2699_builtin_output_interleaving.rs"]
 mod issue2699_builtin_output_interleaving;
+
+#[path = "issues_2500_2699/issue2666_nounset_transform_boundness.rs"]
+mod issue2666_nounset_transform_boundness;
+
+#[path = "issues_2500_2699/issue2666_globsort_session_cwd.rs"]
+mod issue2666_globsort_session_cwd;
