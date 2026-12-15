@@ -100,15 +100,11 @@ impl Executor {
         // option, or `--help` all return None and the caller falls
         // through to the normal substitution path.
         let mut discard: Vec<u8> = Vec::new();
-        let Some((mode, use_standard_path, first_name)) = ({
-            let Some(row) = super::builtin_table::builtin_table_row("command") else {
-                return None;
-            };
+        let (mode, use_standard_path, first_name) = ({
+            let row = super::builtin_table::builtin_table_row("command")?;
             let mut diag = super::builtin_diag::Diag::new(row, &mut discard);
             parse_command_describe_args(&words[1..], &mut diag)
-        }) else {
-            return None;
-        };
+        })?;
 
         let mut stdout = Vec::new();
         // rubash#704 R6.2: same GNU any-found rule as the direct path
@@ -1836,9 +1832,7 @@ fn quoted_positional_at_segments<S: BuildHasher>(
         }
         match chars[index] {
             '"' => {
-                let Some(end) = skip_double_quote(&chars, index + 1) else {
-                    return None;
-                };
+                let end = skip_double_quote(&chars, index + 1)?;
                 let body = &chars[index + 1..end];
                 if body == "$@".chars().collect::<Vec<_>>().as_slice() {
                     push_quoted_positional_literal_segment(
@@ -1957,9 +1951,7 @@ fn quoted_positional_at_segments<S: BuildHasher>(
                 // (rubash#2759). `$$"..."` is the PID expansion followed
                 // by a plain quoted span, so a `$` directly before this
                 // one leaves the span to the plain-quote arm below.
-                let Some(end) = skip_double_quote(&chars, index + 2) else {
-                    return None;
-                };
+                let end = skip_double_quote(&chars, index + 2)?;
                 let body = &chars[index + 2..end];
                 if body == "$@".chars().collect::<Vec<_>>().as_slice() {
                     push_quoted_positional_literal_segment(
@@ -2266,7 +2258,8 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                     saw_positional_at = true;
                     index += 4;
                     piece_start = index;
-                } else if let Some(close) = body[index + 2..].iter().position(|ch| *ch == '}') {
+                } else {
+                    let close = body[index + 2..].iter().position(|ch| *ch == '}')?;
                     // `${name[@]}` word-list source inside a larger quoted
                     // body (GNU subst.c: the `[@]` subscript produces one
                     // word per element inside double quotes).
@@ -2377,8 +2370,6 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                         }
                         index += 2 + rest[..=end_byte].chars().count();
                     }
-                } else {
-                    return None;
                 }
             }
             '$' if body.get(index + 1) == Some(&'(') => {
