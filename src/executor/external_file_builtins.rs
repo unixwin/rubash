@@ -2159,6 +2159,13 @@ impl Executor {
         }
 
         if operands.is_empty() {
+            // POSIX / GNU coreutils `rm`: `-f` / `--force` with no operands
+            // succeeds silently (exit 0). Required by autoconf's configure
+            // sanity check (`rm -f` / `rm -fr` with no arguments; niubash#1291).
+            if force {
+                self.exit_code = 0;
+                return Ok(true);
+            }
             writeln!(stderr, "rm: missing operand")?;
             writeln!(stderr, "Try 'rm --help' for more information.")?;
             self.write_buffered_builtin_output(cmd, &[], &stderr)?;
