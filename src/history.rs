@@ -467,9 +467,7 @@ impl SessionHistory {
             }
             // histfile.c:435: reset skipblanks to default.
             skipblanks = default_skipblanks;
-            if let (true, Some(last)) =
-                (last_ts.is_none() && has_multiline, self.entries.last_mut())
-            {
+            if let (true, Some(_)) = (last_ts.is_none() && has_multiline, self.entries.last_mut()) {
                 // histfile.c:436-437: append to previous entry (multiline).
                 if let Some(last) = self.entries.last_mut() {
                     last.push('\n');

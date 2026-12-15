@@ -2468,13 +2468,7 @@ impl Executor {
     }
 
     /// rubash#4446: the BASHPID of the layer directly above the
-    /// current one — what a fork-suppressed spawn in the current
-    /// layer reports as $PPID before transparent layers are skipped.
-    pub(in crate::executor) fn parent_layer_bashpid_value(&self) -> u32 {
-        self.bashpid_at_depth(self.shell_state.subshell_depth.get().saturating_sub(1))
-    }
-
-    /// rubash#4446: like parent_layer_bashpid_value, but skipping
+    /// current one, skipping
     /// layers GNU never forked (ShellState::nofork_transparent_
     /// depths): a `( ( cmd ) )` chain collapses to the nearest real
     /// ancestor layer, whose BASHPID the suppressed spawn reports.
