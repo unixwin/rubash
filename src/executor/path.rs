@@ -4807,7 +4807,8 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         }
     }
 
-    let normalized = path.replace('\\', "/");
+    let normalized =
+        collapse_posix_leading_slashes(&path.replace('\\', "/"), path.starts_with("\\\\"));
     let shell_root = configured_shell_root(env_vars);
 
     if cfg!(windows) && (normalized == "/dev/null" || normalized.eq_ignore_ascii_case("NUL")) {
@@ -4860,7 +4861,15 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
             return if normalized == "/dev/shm" {
                 shm
             } else {
-                shm.join(normalized.strip_prefix("/dev/shm/").unwrap_or_default())
+                let rest = normalized
+                    .strip_prefix("/dev/shm/")
+                    .unwrap_or_default()
+                    .trim_start_matches('/');
+                if rest.is_empty() {
+                    shm
+                } else {
+                    shm.join(rest)
+                }
             };
         }
     }
@@ -4897,8 +4906,9 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         if normalized.len() == 2 {
             return PathBuf::from(format!("{}:\\", drive.to_ascii_uppercase()));
         }
+        let rest = normalized[3..].trim_start_matches('/');
         return PathBuf::from(
-            format!("{}:\\{}", drive.to_ascii_uppercase(), &normalized[3..]).replace('/', "\\"),
+            format!("{}:\\{}", drive.to_ascii_uppercase(), rest).replace('/', "\\"),
         );
     }
 
@@ -4965,7 +4975,12 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
 
     if cfg!(windows) {
         if let Some(rest) = normalized.strip_prefix("/tmp/") {
-            return windows_tmp_base(env_vars).join(rest);
+            let rest = rest.trim_start_matches('/');
+            return if rest.is_empty() {
+                windows_tmp_base(env_vars)
+            } else {
+                windows_tmp_base(env_vars).join(rest)
+            };
         }
     }
 
@@ -4986,10 +5001,14 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
             // create_dir_all on the existing directory is a no-op, so
             // repeated /var/tmp resolution costs one metadata check.
             let _ = std::fs::create_dir_all(&var_tmp);
-            return if normalized == "/var/tmp" {
+            let rest = normalized
+                .strip_prefix("/var/tmp/")
+                .unwrap_or_default()
+                .trim_start_matches('/');
+            return if normalized == "/var/tmp" || rest.is_empty() {
                 var_tmp
             } else {
-                var_tmp.join(normalized.strip_prefix("/var/tmp/").unwrap_or_default())
+                var_tmp.join(rest)
             };
         }
     }
@@ -5067,7 +5086,27 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         }
     }
 
-    PathBuf::from(shell_path_from_shell_name(path))
+    if cfg!(windows) && path.starts_with("///") {
+        PathBuf::from(shell_path_from_shell_name(&normalized))
+    } else {
+        PathBuf::from(shell_path_from_shell_name(path))
+    }
+}
+
+/// POSIX 4.13 / GNU bash (rubash#4635): three or more leading forward slashes
+/// (`///`, `////dev`, `/////tmp`) collapse to a single `/`, whereas exactly two
+/// leading slashes (`//server/share`, `//tmp`) and backslash-led Windows UNC /
+/// device prefixes (`\\server\share`, `\\.\CON`) keep their leading slashes
+/// intact (preserving the #2919/#4433 UNC contract).
+pub(crate) fn collapse_posix_leading_slashes(
+    normalized: &str,
+    starts_with_unc_backslash: bool,
+) -> String {
+    if !starts_with_unc_backslash && normalized.starts_with("///") {
+        format!("/{}", normalized.trim_start_matches('/'))
+    } else {
+        normalized.to_string()
+    }
 }
 
 const WINDOWS_LITERAL_STAR: &str = "%RUBASH_STAR%";

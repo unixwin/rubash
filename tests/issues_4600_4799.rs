@@ -10,5 +10,7 @@ mod issue4640_cat_heredoc_operands_regressions;
 #[path = "issues_4600_4799/issue4641_path_shell_form.rs"]
 mod issue4641_path_shell_form;
 
+#[path = "issues_4600_4799/issue4635_cd_physical_collapse_slashes.rs"]
+mod issue4635_cd_physical_collapse_slashes;
 #[path = "issues_4600_4799/issue4653_pattern_comsub_quoting.rs"]
 mod issue4653_pattern_comsub_quoting;
