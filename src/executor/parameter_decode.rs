@@ -694,9 +694,14 @@ pub(in crate::executor) fn mask_quoted_pattern_spans(
         }
         if ch == '$' && chars.get(i + 1) == Some(&'{') {
             let rest: String = chars[i + 2..].iter().collect();
-            if let Some(end) = crate::executor::parameter_ops::matching_parameter_brace(&rest) {
-                masked.extend(chars[i..i + 2 + end + 1].iter());
-                i += 2 + end + 1;
+            // rubash#4654: matching_parameter_brace returns a UTF-8 byte offset
+            // into `rest`, whereas `chars` is indexed by Unicode scalar values.
+            if let Some(end_chars) = crate::executor::parameter_ops::matching_parameter_brace(&rest)
+                .and_then(|end| rest.get(..end))
+                .map(|prefix| prefix.chars().count())
+            {
+                masked.extend(chars[i..i + 2 + end_chars + 1].iter());
+                i += 2 + end_chars + 1;
                 continue;
             }
         }
@@ -780,11 +785,15 @@ pub(in crate::executor) fn mask_quoted_pattern_spans(
                 }
                 if inner == '$' && chars.get(j + 1) == Some(&'{') {
                     let rest: String = chars[j + 2..].iter().collect();
-                    if let Some(end) =
+                    // rubash#4654: matching_parameter_brace returns a UTF-8 byte offset
+                    // into `rest`, whereas `chars` is indexed by Unicode scalar values.
+                    if let Some(end_chars) =
                         crate::executor::parameter_ops::matching_parameter_brace(&rest)
+                            .and_then(|end| rest.get(..end))
+                            .map(|prefix| prefix.chars().count())
                     {
-                        content.extend(chars[j..j + 2 + end + 1].iter());
-                        j += 2 + end + 1;
+                        content.extend(chars[j..j + 2 + end_chars + 1].iter());
+                        j += 2 + end_chars + 1;
                         continue;
                     }
                 }
