@@ -399,10 +399,10 @@ pub(super) fn session_history_base(executor: &Executor) -> usize {
 /// accumulated search string; `match_index` is the history entry currently
 /// displayed.
 pub(super) struct ISearchState {
-    search: String,
-    orig_buffer: String,
-    orig_index: Option<usize>,
-    match_index: Option<usize>,
+    pub(super) search: String,
+    pub(super) orig_buffer: String,
+    pub(super) orig_index: Option<usize>,
+    pub(super) match_index: Option<usize>,
 }
 
 /// flags.c:294 which_set_flags appends `s` to `$-` while GNU's
@@ -680,4 +680,3 @@ pub fn establish_interactive_job_control(executor: &mut Executor) {
         }
     }
 }
-

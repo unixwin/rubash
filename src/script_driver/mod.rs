@@ -29,26 +29,37 @@ mod stdin_scan;
 mod tty_winsize;
 
 pub(crate) use parse_errors::{
-    apply_parse_error_unit_voiding, command_tree_has_eof_parse_error, command_tree_has_hard_parse_error, command_tree_has_parse_error, first_parse_error_node,
+    apply_parse_error_unit_voiding, command_tree_has_eof_parse_error,
+    command_tree_has_hard_parse_error, command_tree_has_parse_error, first_parse_error_node,
 };
 use parse_errors::{
-    command_tree_has_cond_marker, command_tree_has_non_cond_parse_error, command_tree_has_pre_eof_event_marker, funsub_body_token_error_reported, interactive_pending_is_hard_syntax_error,
+    command_tree_has_cond_marker, command_tree_has_non_cond_parse_error,
+    command_tree_has_pre_eof_event_marker, funsub_body_token_error_reported,
+    interactive_pending_is_hard_syntax_error,
 };
 pub use pre_scan::{
-    script_may_set_onecmd, script_may_toggle_verbose, script_uses_aliases, script_uses_history, script_uses_runtime_parse_gates,
-};
-pub use stdin_scan::{
-    HeredocScanState, heredoc_delimiter_unclosed_quote, line_paren_delta, stdin_heredoc_declarations, stdin_heredoc_line_declarations, stdin_source_needs_more, stdin_source_needs_more_posix, stdin_source_text_needs_more,
+    script_may_set_onecmd, script_may_toggle_verbose, script_uses_aliases, script_uses_history,
+    script_uses_runtime_parse_gates,
 };
 pub(crate) use stdin_scan::unclosed_compound_open_line;
 use stdin_scan::{
-    CommentAwareScan, first_unquoted_char, first_unquoted_function_body_delimiter, function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name, stdin_heredoc_declarations_with_state, stdin_source_has_unclosed_function_delimited_body, stdin_source_is_function_signature, strip_word_initial_comment_spans, unquoted_delimiter_depth,
+    first_unquoted_char, first_unquoted_function_body_delimiter, function_keyword_operand_name,
+    is_stdin_function_keyword_name, is_stdin_function_name, stdin_heredoc_declarations_with_state,
+    stdin_source_has_unclosed_function_delimited_body, stdin_source_is_function_signature,
+    strip_word_initial_comment_spans, unquoted_delimiter_depth, CommentAwareScan,
 };
-pub use tty_winsize::{
-    READ_STDIN_MARKER, acquire_controlling_terminal, bind_interactive_console_winsize, bind_interactive_screen_size, bind_terminal_size, establish_interactive_job_control, initialize_interactive_history, shell_process_group_id,
+pub use stdin_scan::{
+    heredoc_delimiter_unclosed_quote, line_paren_delta, stdin_heredoc_declarations,
+    stdin_heredoc_line_declarations, stdin_source_needs_more, stdin_source_needs_more_posix,
+    stdin_source_text_needs_more, HeredocScanState,
 };
 pub(crate) use tty_winsize::process_console_size;
-use tty_winsize::{ISearchState, session_entries_len, session_history_base};
+pub use tty_winsize::{
+    acquire_controlling_terminal, bind_interactive_console_winsize, bind_interactive_screen_size,
+    bind_terminal_size, establish_interactive_job_control, initialize_interactive_history,
+    shell_process_group_id, READ_STDIN_MARKER,
+};
+use tty_winsize::{session_entries_len, session_history_base, ISearchState};
 
 /// GNU parse.y alias_expand_token + push_string, run over the text of one
 /// command group. The lookup yields (value, AL_EXPANDNEXT); alias values
@@ -2329,7 +2340,6 @@ pub fn errexit_break_verdict(executor: &Executor, status: i32) -> bool {
         && !executor.errexit_suppressed_terminal()
 }
 
-
 /// Tier B host hook (PLAN row 11, M-3): note a console Ctrl+C
 /// the host's own handler received, so the engine's in-process
 /// waits see the interrupt. This is the driver-layer face hosts
@@ -2657,7 +2667,6 @@ pub(super) fn command_paren_verdict_disproved_by_parser(
         .iter()
         .any(command_tree_has_pre_eof_event_marker)
 }
-
 
 pub fn run_source_with_line_offset(
     executor: &mut Executor,
