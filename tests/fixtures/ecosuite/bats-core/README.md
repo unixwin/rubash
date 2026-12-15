@@ -1,0 +1,95 @@
+# bats-core/ — vendored bats-core pin + own-suite GNU-parity ledgers
+
+Pinned for rubash#2212 ("[ecosuite] bats-core own suite: setup/teardown +
+file-evaluation machinery divergences"). The upstream suite's own files
+were triaged against rubash at bats-core `52439ebf` (the commit the issue
+records); this directory vendors that pin in-repo and pins the GNU-parity
+verdict of every face the issue lists.
+
+## Provenance
+
+- Source: https://github.com/bats-core/bats-core
+- Commit: `52439ebfac39987dd43e26502aa4aa19f2753d4` (master tip at the
+  triage, 2026-09-23; the issue's pin — not a release tag, so the pin is
+  the release tarball GitHub serves for that commit)
+- Tarball: `bats-core-52439ebfac39987dd43e26502aa4aa19f2753d4.tar.gz`
+  sha256 `62634c66224dceb3dcab88658760b71be3bb37d6c2bcd09b2805eb4300d77bb2`
+- Vendored subtrees (verbatim from the tarball root, pruned to the
+  behavior-bearing set — `.github/`, `docs/`, `man/`, CI and packaging
+  files are not part of any face): `bin/`, `lib/`, `libexec/`, `test/`,
+  plus `LICENSE.md` (MIT) and `AUTHORS`. 302 files. The upstream `test/`
+  suite IS the own suite driven here; no upstream file was edited.
+- License: MIT (see `upstream/LICENSE.md`); vendoring follows the
+  ecosuite pinning convention (modernish, mvdan-sh, bash-completion).
+
+## Contents
+
+- `upstream/` — the vendored bats-core tree above.
+- `own-suite/run-own-suite.sh` — the own-suite driver. Runs the scoped
+  faces of rubash#2212 (file_setup_teardown, suite_setup_teardown,
+  tagging, timeout, load, warnings, junit-formatter, plus the two named
+  bats.bats faces via `--filter`) per file, TAP formatter, and emits one
+  TSV row per face: `file<TAB>test<TAB>verdict<TAB>failbody`. One face is
+  harness-excluded from the byte-exact pin: file_setup_teardown's
+  `teardown_file should run even after user abort via CTRL-C` is
+  load-flaky on BOTH shells — GNU failed it at the 2026-11-13 recheck on
+  the issue (`SECONDS>=10`, SIGINT not cutting the nested run short) and
+  passes on an idle box, while rubash flipped across two back-to-back
+  legs on the same tree (not-ok SECONDS face, then ok). A
+  race-dependent verdict cannot be pinned byte-exactly against any
+  shell; the face stays with the #2241 CTRL-C/signal family and the
+  issue's adjudication list. verdict is
+  `ok` / `not-ok` / `timeout` (whole-run watchdog kill), failbody is the
+  normalized failure body (the `# ` lines after a not-ok; newlines and
+  tabs escaped so every row is one physical line) with the run scratch
+  dir, the bats root, `bats-run-*` tmpdir tokens and wall-clock timings
+  masked — the eco chain's "path artifact" exclusion, so ledgers are
+  checkout/run-location independent. Set `BATS_OWN_SUITE_ARTIFACTS=<dir>`
+  to also capture each run's raw TAP stream, stderr and exit code (the
+  repo keeps raw suite artifacts under `target/issue-suites/results/`).
+- `own-suite/gnu-verdicts.tsv` — the pinned GNU oracle ledger, recorded
+  with the driver under WSL GNU bash 5.2.21 (the repo's reference
+  baseline oracle, `scripts/true-baseline-521.sh` baseline; the filing
+  triage's GNU 5.3.20 counts match it face for face). Idle machine.
+  98 faces, all `ok` at recording (2026-12-15; the 99th scoped face is
+  the harness-excluded CTRL-C face above).
+- `own-suite/known-divergences.tsv` — faces where rubash diverges from
+  the GNU ledger: `file<TAB>test<TAB>issue<TAB>verdict<TAB>failbody`.
+  A row must stay byte-exact AND stay divergent; when the tracked fix
+  lands, delete the row in the same change (the pin then requires GNU
+  parity for that face).
+
+## Chain isolation (how the ledgers were recorded; how the pin runs)
+
+The shell under test is executed AS `bash`: the driver builds a PATH
+shim dir holding a `bash` symlink to the shell, so `bin/bats`'s
+`#!/usr/bin/env bash` shebang and every nested `env bash` resolve to the
+shell under test. Every bats invocation runs under `env -i` with
+`PATH=<shim>:<bats>/bin:/usr/bin:/bin`, `HOME` and `BATS_TMPDIR` inside
+a fresh scratch dir, TAP formatter, per-file runs (`--filter` runs for
+the two named bats.bats faces), a 240 s watchdog per run. GNU records
+`gnu-verdicts.tsv`; the rubash binary under test produces the run the
+pin judges (`tests/issues_2000_2299/issue2212_bats_own_suite_gnu_parity.rs`).
+
+## State at pinning (worktree of master `b642073f5`, 2026-12-15)
+
+Per-face verdicts (rubash vs GNU ledger) are reported in the PR that
+carries this pin. Family state relative to the issue's triage: the
+whole-file abort family (`bats-gather-tests` trace ENOENT; the
+`bats_run_setup_file`/`source` aborts) is gone, confirming the
+2026-11-13 re-check on the issue; the remaining divergent faces are
+recorded in `known-divergences.tsv` with their tracking issues.
+
+## Regeneration
+
+Re-download the pinned tarball (hash above), refresh `upstream/`, re-run
+the driver under the GNU oracle and under the rubash binary under test,
+and re-derive both TSVs. Do not hand-edit ledger rows; a divergent row
+must always reproduce byte-exactly under the current tree.
+
+## CI boundary
+
+Same boundary as the mvdan-sh pin (#3033 decides any dedicated lane):
+this pin deliberately adds no CI job; it runs wherever the full
+integration-test set runs — the #3430 pin-stem census enumerates new
+test stems by default, so the module is covered without workflow edits.

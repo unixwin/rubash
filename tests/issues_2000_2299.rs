@@ -160,6 +160,8 @@ mod issue2203_suspend_single_cont_regressions;
 mod issue2210_arith_dquote_rescan_regressions;
 #[path = "issues_2000_2299/issue2211_comsub_cd_stale_cwd_regressions.rs"]
 mod issue2211_comsub_cd_stale_cwd_regressions;
+#[path = "issues_2000_2299/issue2212_bats_own_suite_gnu_parity.rs"]
+mod issue2212_bats_own_suite_gnu_parity;
 #[path = "issues_2000_2299/issue2212_bats_remainder_regressions.rs"]
 mod issue2212_bats_remainder_regressions;
 #[path = "issues_2000_2299/issue2212_bats_setup_teardown_chain.rs"]

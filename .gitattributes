@@ -28,3 +28,9 @@ tests/regression/golden/** -text
 tests/regression/snapshots/** -text
 tests/regression/corpus/** -text
 LICENSE text eol=lf
+
+# tests/fixtures/ecosuite/bats-core (rubash#2212): the vendored bats-core
+# tree is a byte-pin of the upstream release tarball (sha256 in the fixture
+# README) and the own-suite TSV ledgers are sha256-verified rows; never let
+# autocrlf smudge either side.
+tests/fixtures/ecosuite/bats-core/** -text
