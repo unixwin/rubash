@@ -34,3 +34,10 @@ LICENSE text eol=lf
 # README) and the own-suite TSV ledgers are sha256-verified rows; never let
 # autocrlf smudge either side.
 tests/fixtures/ecosuite/bats-core/** -text
+
+# tests/fixtures/ecosuite/oil + mksh (rubash#2909): the vendored upstream
+# spec-suite trees are byte-pins of the release tarballs (sha256 in the
+# fixture READMEs, verified by upstream.sha256 manifests); check.t carries
+# Latin-1 high bytes. Never let autocrlf smudge either side.
+tests/fixtures/ecosuite/oil/** -text
+tests/fixtures/ecosuite/mksh/** -text

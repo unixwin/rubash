@@ -13,6 +13,8 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
 | nvm fast tests (not pinned here; needs nvm checkout) | https://github.com/nvm-sh/nvm | a885b885fef16fac4bc544188fb25e9e37ae83e8 (v0.40.8) |
 | bats-core | https://github.com/bats-core/bats-core | 52439ebfac39987dd43e26502aa4aa19f2753d4 (release tarball sha256 62634c66224dceb3dcab88658760b71be3bb37d6c2bcd09b2805eb4300d77bb2) |
 | bash-completion | https://github.com/scop/bash-completion | tag `2.14.0` (commit 0543d1a28ce3d36741675c7ef6da7c2286288f3e) |
+| oil (oils-for-unix spec corpus) | https://github.com/oils-for-unix/oils | d114978ca467143f171a835cbcbe8ab6ccc009a7 (no upstream release tags; codeload tarball sha256 08ee1e0f8160288f9e9e8ee7816128ab6b3498276775baa9d3ba9cca2f002022) |
+| mksh spec suite (check.t + check.pl) | https://github.com/MirBSD/mksh | tag `mksh-R59c` (commit 8b6f1b53521283f667b0b7644899feaddaf08d71; release tarball sha256 696d9f8ddd13015a139ab7c2df9001f20a7dd834dde9c0e93b91cd2244d636d3) |
 
 ## modernish/
 
@@ -136,8 +138,48 @@ follows the sibling pins (the #3430 census covers the stem by default).
   fixture init dir, and feed the result through the caller's
   executability filter into `complete -F` registrations.
 
+## oil/ (rubash#2909 — retrieved + pinned, harness-gated)
+
+The oils-for-unix spec corpus at the census tip (`d114978` — tip both at
+the issue's 2026-11-06 census and at retrieval, 2026-12-16; upstream has
+NO release tags, so the pin is the codeload tarball for the commit, the
+bats-core #4648 convention) is vendored verbatim under `oil/upstream/`:
+`spec/` (223 `.test.sh` files, 3,971 `#### ` case blocks, plus the
+`bin/`, `stateful/`, `testdata/` helpers the cases reference), the
+harness entry + import closure (`test/sh_spec.py`, `test/spec_lib.py`,
+`test/__init__.py`, `doctools/html_head.py`), and `LICENSE.txt`
+(Apache-2.0) — 327 files, byte-pinned by `oil/upstream.sha256`. Harness
+runtime gate, recorded at retrieval: the pinned `sh_spec.py` is
+Python-2-only (shebang `#!/usr/bin/env python2`; top-level `import cgi`
++ `import cStringIO` — `cgi` left CPython in 3.13, `cStringIO` never
+existed on Python 3; probe: `ModuleNotFoundError: No module named
+'cgi'`), and upstream's documented runner (`test/spec-py.sh run-file
+<name>`) needs the full oils build tree (`REPO_ROOT`, `stdlib/osh`,
+`--oils-bin-dir` built by `build/py.sh`). So the corpus pin is the
+inventory truth; case execution waits for the first spec-suite run under
+the eco chain wave, inside the oils build environment or a python2 lane.
+Integrity smoke: `oil/smoke/run-smoke.sh` (pin manifest + corpus counts
++ harness-gate probe). This resolves the #22–#25 era "accounted never
+retrieved" oil row; the unpinned `third_party/oil/` capture (#40 era)
+stays as host/fixture evidence.
+
+## mksh/ (rubash#2909 — retrieved + pinned, smoke-run)
+
+The mksh spec suite — `check.t` (604 named tests) + `check.pl` — at the
+stable release tag `mksh-R59c` (commit `8b6f1b53`) is vendored verbatim
+under `mksh/upstream/`, byte-pinned by `mksh/upstream.sha256`. Smoke:
+`mksh/smoke/run-smoke.sh` drives the fixed 5-face subset (alias-1/2/3
+recursion faces + break-1/continue-1) through the verbatim check.pl
+against any shell-under-test (absolute path). First legs (2026-12-16):
+Git Bash bash 4/5 pass, WSL GNU bash 5.2.21 oracle 4/5 pass — alias-3
+diverges on both (mksh alias-recursion semantics; per the #41 rule,
+mksh-specific semantics are host/fixture evidence, not Bash-compatible
+bugs). The full 604-test battery is scheduled under the eco chain wave.
+This resolves the #22–#25 era "accounted never retrieved" mksh row; the
+unpinned `third_party/mksh/check.pl` capture (#41 era) stays as-is.
+
 Raw run artifacts: `target/issue-suites/results/ecosuite/` (modernish/,
-mvdan-n/, nvm/, bats-core/).
+mvdan-n/, nvm/, bats-core/, oil/, mksh/).
 
 ## Manual-run list (rubash#2910)
 
