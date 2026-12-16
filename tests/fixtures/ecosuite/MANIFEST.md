@@ -27,6 +27,27 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
   `bash -n` rc=0; rubash at filing: rc=2
   `line 2: syntax error: unexpected end of file from '{' command on line 1`.
 
+- `upstream/` + `own-suite/` (rubash#2902) — the full modernish tree at
+  the ecosuite pin (`63bdae02`, also upstream master tip) vendored
+  verbatim (291 files, byte-pinned by `upstream.sha256`; codeload tarball
+  sha256 `cf61473d388d04c9ad0495a910e42a2ea1bcb467111ad3ef6c9b6b3f3702e5a8`,
+  downloaded twice back-to-back). `own-suite/run-own-suite.sh` drives the
+  verbatim `bin/modernish --test` battery (389 cases) under any
+  shell-under-test, which MUST be the interpreter of `bin/modernish` —
+  the `#!/bin/sh` shebang is a trap: run directly, the whole suite
+  measures /bin/sh (dash) instead (recorded in `modernish/README.md`).
+  `own-suite/gnu-verdicts.tsv` pins the GNU control leg per case and
+  `own-suite/known-divergences.tsv` the rubash divergences with tracking
+  issues. First full ledger run (2026-12-16, WSL2, GNU bash 5.3.20
+  oracle, rubash master `36f041b16`): GNU completes 389/389 (386 ok / 3
+  skipped / 0 fail, rc=0); rubash dies during suite bootstrap at
+  `use sys` → `mdl/sys/base/mktemp.mm` line 2 — rubash#4684 (unquoted
+  parse-time escape `\command`/`\exit` not resolved as the builtin) —
+  0/389 executed, no continuation lever, so the per-case differential
+  waits for a master carrying the #4684 fix. All prior #2902 death
+  points (#2830/#3000 init eval, #2511, #2493, #4405) stay healed at
+  this pin.
+
 ## mvdan-sh/ (full corpus, execution differential — rubash#2906)
 
 All 560 snippets (559 numbered + tSKIP appendix) extracted from the

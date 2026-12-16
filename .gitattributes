@@ -47,3 +47,9 @@ tests/fixtures/ecosuite/mksh/** -text
 # tarball (sha256 in the fixture README) and the verdict TSVs are
 # path-masked evidence rows; never let autocrlf smudge either side.
 tests/fixtures/ecosuite/bash-completion/** -text
+
+# tests/fixtures/ecosuite/modernish (rubash#2902): the vendored modernish
+# suite tree is a byte-pin of the upstream codeload tarball (sha256 in the
+# fixture README, verified by the upstream.sha256 manifest); the verdict
+# TSVs are recorded evidence rows. Never let autocrlf smudge either side.
+tests/fixtures/ecosuite/modernish/** -text

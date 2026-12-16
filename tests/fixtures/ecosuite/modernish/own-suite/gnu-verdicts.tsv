@@ -1,0 +1,389 @@
+@sanitychecks.t	001: availability of POSIX utils in $DEFPATH	ok	-
+@sanitychecks.t	002: ASCII chars and control char constants	ok	CESCQUOT
+@sanitychecks.t	003: check for fatal bug/quirk combinations	ok	-
+@sanitychecks.t	004: 'unset' quietly accepts nonexistent item	ok	-
+@sanitychecks.t	005: SIGPIPE exit status correctly detected	ok	141
+@sanitychecks.t	006: 'exec' exports preceding var assignments	ok	-
+@sanitychecks.t	007: minimum XSI signal numbers available	ok	-
+@sanitychecks.t	008: signal status = signum + multiple of 128	ok	-
+@sanitychecks.t	009: zsh lowercase varnames are available	ok	-
+@sanitychecks.t	010: zsh >= 5.6 lowercase varnames available	ok	-
+@sanitychecks.t	011: varnames 'histchars'/'signals' available	ok	-
+arith.t	001: shell arithmetic supports octal	ok	-
+arith.t	002: "let" supports octal	ok	-
+arith.t	003: "let" handles negative number as 1st arg	ok	-
+arith.t	004: check for arithmetic type restriction	ok	-
+arith.t	005: handling 64 bit integers	ok	-
+arith.t	006: arith accepts whitespace in var values	ok	-
+arith.t	007: handling of unset variables	ok	-
+arith.t	008: handling of empty variables	ok	-
+arith.t	009: field splitting of $((arith expansion))	ok	-
+arith.t	010: LINENO works in shell arithmetic	ok	-
+arith.t	011: Inf and NaN are variables in arith	ok	-
+builtin.t	001: thisshellhas finds POSIX reserved words	ok	-
+builtin.t	002: thisshellhas finds POSIX special bltins	ok	-
+builtin.t	003: thisshellhas finds POSIX regular bltins	ok	-
+builtin.t	004: options to 'command' can be expansions	ok	-
+builtin.t	005: 'command' parses arguments properly	ok	-
+builtin.t	006: 'command -v -p' searches default PATH	ok	-
+builtin.t	007: 'command' stops special builtins exiting	ok	-
+builtin.t	008: 'command -v' finds reserved words	ok	-
+builtin.t	009: 'break' works from within 'eval'	ok	-
+builtin.t	010: 'continue' works from within 'eval'	ok	-
+builtin.t	011: LINENO feature detection check	ok	LINENO
+builtin.t	012: $LINENO cannot be negative	ok	-
+builtin.t	013: $LINENO works from within 'eval'	ok	-
+builtin.t	014: $LINENO works within alias expansion	ok	no increment
+builtin.t	015: 'export' can export readonly variables	ok	-
+builtin.t	016: shell options w/o ltrs don't affect ${-}	ok	-
+builtin.t	017: long option names case-insensitive?	ok	no
+builtin.t	018: long option names insensitive to '_'?	ok	no
+builtin.t	019: long option names insensitive to '-'?	ok	no
+builtin.t	020: long options have dynamic 'no' prefix?	ok	no
+builtin.t	021: long option names can be abbreviated?	ok	no
+builtin.t	022: 'set' in function outputs global vars	ok	-
+builtin.t	023: 'command exec' fails without exiting	ok	-
+builtin.t	024: 'command .' fails without exiting	ok	-
+builtin.t	025: 'command -v' is quiet on not found	ok	-
+builtin.t	026: getopts val for no opt-arg (errmsg mode)	ok	-
+builtin.t	027: getopts val for no opt-arg (quiet mode)	ok	-
+builtin.t	028: 'unset' unexports an unset variable	ok	-
+builtin.t	029: 'command set --' sets the PPs	ok	-
+builtin.t	030: 'command' can result from expansion	ok	-
+builtin.t	031: aliases OK after 'POSIXLY_CORRECT=y cmd'	ok	-
+builtin.t	032: thisshellhas() detects builtin if fn set	ok	-
+builtin.t	033: cd -P correctly canonicalises $PWD	ok	-
+builtin.t	034: 'chdir -L'/'cd' does logical traversal	ok	-
+builtin.t	035: printf builtin pads strings correctly	ok	-
+builtin.t	036: thisshellhas -o option OK	ok	-
+io.t	001: blocks can save a closed file descriptor	ok	-
+io.t	002: pipeline commands are run in subshells	ok	no LEPIPEMAIN
+io.t	003: simple assignments in pipeline elements	ok	-
+io.t	004: param substitutions in pipeline elements	ok	-
+io.t	005: '>>' redirection can create new file	ok	-
+io.t	006: I/O redir on func defs honoured in pipes	ok	-
+io.t	007: globbing works regardless of IFS	ok	-
+io.t	008: '<>' redirection defaults to stdin	ok	-
+io.t	009: redirs and assignments can be alternated	ok	-
+io.t	010: comsubs work with stdout closed outside	ok	-
+io.t	011: comsubs correctly strip final linefeeds	ok	-
+io.t	012: comsubs strip final linefeeds (here-doc)	ok	-
+io.t	013: backtick comsub can nest double quotes	ok	-
+io.t	014: line continuation works in comsub	ok	-
+io.t	015: put/putln check I/O with SIGPIPE ignored	ok	-
+io.t	016: error in function call redirection	ok	-
+io.t	017: '.' and '..' in pathname expansion	ok	-
+is.t	001: is older: nonexistent 1st file	ok	-
+is.t	002: is older: nonexistent 2nd file	ok	-
+is.t	003: is older: both files nonexistent	ok	-
+is.t	004: is older: both files exist	ok	-
+is.t	005: is newer: nonexistent 1st file	ok	-
+is.t	006: is newer: nonexistent 2nd file	ok	-
+is.t	007: is newer: both files nonexistent	ok	-
+is.t	008: is newer: both files exist	ok	-
+is.t	009: is samefile: nonexistent 1st file	ok	-
+is.t	010: is samefile: nonexistent 2nd file	ok	-
+is.t	011: is samefile: both files nonexistent	ok	-
+is.t	012: is samefile: both files exist	ok	-
+is.t	013: is onsamefs: nonexistent 1st file	ok	-
+is.t	014: is onsamefs: nonexistent 2nd file	ok	-
+is.t	015: is onsamefs: both files nonexistent	ok	-
+is.t	016: is onsamefs: both files exist	ok	-
+isset.t	001: isset -r: an unset readonly	ok	-
+isset.t	002: isset -r: a set readonly	ok	-
+isset.t	003: isset -r: an unset non-readonly	ok	-
+isset.t	004: isset -r: a set non-readonly	ok	-
+isset.t	005: isset -x: an unset exported variable	ok	-
+isset.t	006: isset -x: a set exported variable	ok	-
+isset.t	007: isset -x: an unset non-exported variable	ok	-
+isset.t	008: isset -x: a set non-exported variable	ok	-
+isset.t	009: isset -r/-x: an unset exported readonly	ok	-
+isset.t	010: isset -r/-x: a set exported readonly	ok	-
+isset.t	011: isset -f: an unset function	ok	-
+isset.t	012: isset -f: a set function	ok	-
+isset.t	013: isset -f: a readonly function	ok	-
+isset.t	014: isset: an unset short shell option	ok	-
+isset.t	015: isset: a set short shell option	ok	-
+isset.t	016: isset -o: an unset long shell option	ok	-
+isset.t	017: isset -o: a set long shell option	ok	-
+isset.t	018: isset -o: nonexistent long shell option	ok	-
+isset.t	019: isset (-v): an unset variable	ok	-
+isset.t	020: isset (-v): a set variable	ok	-
+isset.t	021: isset (-v): unset IFS	ok	-
+isset.t	022: isset (-v): set, empty IFS	ok	-
+isset.t	023: isset (-v): set, nonempty IFS	ok	-
+isset.t	024: param subst can test if IFS is set	ok	-
+isset.t	025: IFS can be unset	ok	-
+isset.t	026: local assignments with regular builtins	ok	-
+isset.t	027: function can be unset in subshell	ok	-
+isset.t	028: function can be redefined in subshell	ok	-
+isset.t	029: "isset -r" works in traps	ok	-
+local.t	001: local globbing	ok	25
+local.t	002: glob arguments	ok	25
+local.t	003: nested local vars, opts, field splitting	ok	-
+local.t	004: split arguments	ok	-
+local.t	005: LOCAL works in subshells	ok	-
+local.t	006: LEPIPEMAIN: piping into LOCAL	skipped	no LEPIPEMAIN
+local.t	007: protection against stack corruption	ok	-
+local.t	008: empty words after '--' are preserved	ok	-
+local.t	009: empty set after '--' is recognised	ok	-
+local.t	010: --glob removes non-matching patterns	ok	-
+local.t	011: --glob rm non-matching patterns (--base)	ok	-
+local.t	012: LOCAL parses OK in command substitutions	ok	-
+local.t	013: LOCAL block with here-doc with cmd subst	ok	-
+local.t	014: 'break' cannot cross LOCAL boundaries	ok	-
+local.t	015: 'continue' cannot cross LOCAL boundaries	ok	-
+local.t	016: native local vars: initial state	ok	-
+local.t	017: native local vars: unsetting behaviour	ok	-
+local.t	018: native local vars: global namesake	ok	-
+local.t	019: native local vars: dynamic scoping	ok	-
+loop_cond.t	001: 'case' does not clobber exit status	ok	-
+loop_cond.t	002: 'case' accepts an empty case list	ok	-
+loop_cond.t	003: loop won't clobber 'return' status [fn1]	ok	-
+loop_cond.t	004: loop won't clobber 'return' status [dt1]	ok	-
+loop_cond.t	005: loop won't clobber 'return' status [fn2]	ok	-
+loop_cond.t	006: loop won't clobber 'return' status [dt2]	ok	-
+loop_cond.t	007: control flow 'return' in loop cond. list	ok	-
+loop_cond.t	008: zero-iteration 'for' leaves var unset	ok	-
+loop_cond.t	009: 'for' does not make variable local	ok	-
+loop_cond.t	010: native 'select' stores input in $REPLY	ok	-
+loop_cond.t	011: native 'select' clears $REPLY on EOF	ok	-
+loop_cond.t	012: native ksh/zsh/bash arithmetic for loops	ok	ARITHFOR
+loop_cond.t	013: nested 'LOOP for' (C style)	ok	-
+loop_cond.t	014: nested 'LOOP for' (BASIC style)	ok	-
+loop_cond.t	015: nested 'LOOP repeat' (zsh style)	ok	-
+loop_cond.t	016: --glob removes non-matching patterns	ok	-
+loop_cond.t	017: --glob rm non-matching patterns (--base)	ok	-
+loop_cond.t	018: LOOP parses OK in command substitutions	ok	-
+loop_cond.t	019: LOOP body with here-doc with cmd subst	ok	-
+loop_cond.t	020: 'LOOP find', simple check	ok	-
+loop_cond.t	021: 'LOOP find', varname, complex expression	ok	-
+loop_cond.t	022: 'LOOP find', --xargs, complex expression	ok	-
+loop_cond.t	023: 'LOOP find', weird file names, -exec fn	ok	-
+match.t	001: glob: *	ok	-
+match.t	002: non-glob: escaped *	ok	-
+match.t	003: glob * matches literal *	ok	-
+match.t	004: escaped * matches literal *	ok	-
+match.t	005: backslash-escaping	ok	-
+match.t	006: backslash in bracket pattern	ok	-
+match.t	007: shell-unsafe chars with "?" glob	ok	-
+match.t	008: quotes in pattern: no special meaning	ok	-
+match.t	009: semicolon, space, escaped regular char	ok	-
+match.t	010: backslash-escaped backslash	ok	-
+match.t	011: unescaped (dangling) final backslash	ok	-
+match.t	012: backslash-escaped newline	ok	-
+match.t	013: 32 control characters	ok	-
+match.t	014: 32 escaped control characters	ok	-
+match.t	015: ']' at start of bracket pattern	ok	-
+match.t	016: backslash-escaped ']' in bracket pattern	ok	-
+match.t	017: bracket pattern with $SHELLSAFECHARS	ok	-
+match.t	018: bracket pattern with $ASCIICHARS	ok	-
+match.t	019: bracket pattern with $ASCIICHARS - neg.	ok	-
+match.t	020: pattern is not matched as literal string	ok	-
+match.t	021: ematch: char. classes, newlines, bounds	ok	-
+match.t	022: ematch: multi-matching using bounds	ok	-
+match.t	023: ematch: multibyte characters	ok	-
+match.t	024: empty removal: unary operators	ok	-
+match.t	025: empty removal: binary operators	ok	-
+match.t	026: empty removal: multi-matching	ok	-
+posparam.t	001: $*, IFS is space	ok	-
+posparam.t	002: "$*", IFS is space	ok	-
+posparam.t	003: $* concatenated, IFS is space	ok	-
+posparam.t	004: "$*" concatenated, IFS is space	ok	-
+posparam.t	005: $@, IFS is space	ok	-
+posparam.t	006: $@, IFS set/empty	ok	-
+posparam.t	007: "$@", IFS set/empty	ok	-
+posparam.t	008: ${1+"$@"}, IFS set/empty	ok	-
+posparam.t	009: "${1+$@}", IFS set/empty	ok	-
+posparam.t	010: ${novar-"$@"}, IFS set/empty	ok	-
+posparam.t	011: $@ concatenated, IFS is space	ok	-
+posparam.t	012: "$@" concatenated, IFS set/empty	ok	-
+posparam.t	013: $@$@, IFS is space	ok	-
+posparam.t	014: "$@$@", IFS set/empty	ok	-
+posparam.t	015: "$*", IFS is ":"	ok	-
+posparam.t	016: var=$*, IFS is ":"	ok	-
+posparam.t	017: var="$*", IFS is ":"	ok	-
+posparam.t	018: ${var-$*}, IFS is ":"	ok	-
+posparam.t	019: "${var-$*}", IFS is ":"	ok	-
+posparam.t	020: ${var-"$*"}, IFS is ":"	ok	-
+posparam.t	021: ${var=$*}, IFS is ":"	ok	-
+posparam.t	022: "${var=$*}", IFS is ":"	ok	-
+posparam.t	023: var=$*, IFS set/empty	ok	-
+posparam.t	024: var="$*", IFS set/empty	ok	-
+posparam.t	025: ${var-$*}, IFS set/empty	ok	-
+posparam.t	026: "${var-$*}", IFS set/empty	ok	-
+posparam.t	027: ${var-"$*"}, IFS set/empty	ok	-
+posparam.t	028: ${var=$*}, IFS set/empty	ok	-
+posparam.t	029: "${var=$*}", IFS set/empty	ok	-
+posparam.t	030: "$*", IFS unset	ok	-
+posparam.t	031: var=$*, IFS unset	ok	-
+posparam.t	032: var="$*", IFS unset	ok	-
+posparam.t	033: ${var-$*}, IFS unset	ok	-
+posparam.t	034: "${var-$*}", IFS unset	ok	-
+posparam.t	035: ${var-"$*"}, IFS unset	ok	-
+posparam.t	036: ${var=$*}, IFS unset	ok	-
+posparam.t	037: "${var=$*}", IFS unset	ok	-
+posparam.t	038: "$@", IFS unset	ok	-
+posparam.t	039: $* with empty field, IFS unset	ok	-
+posparam.t	040: $@ with empty field, IFS unset	ok	-
+posparam.t	041: empty "$*", IFS set/empty	ok	-
+posparam.t	042: empty "${novar-}$*$(:)", IFS set/empty	ok	-
+posparam.t	043: empty $@ and $*, IFS set/empty	ok	-
+posparam.t	044: empty "$@", IFS set/empty	ok	-
+posparam.t	045: empty ''$@, IFS set/empty	ok	-
+posparam.t	046: empty ''"$@", IFS set/empty	ok	-
+posparam.t	047: empty "${novar-}$@$(:)", IFS set/empty	ok	QRK_EMPTPPWRD
+posparam.t	048: empty ''"${novar-}$@$(:)", IFS set/empty	ok	-
+posparam.t	049: correct parsing of $#	ok	-
+posparam.t	050: quoting $* quotes IFS wildcards (1)	ok	-
+posparam.t	051: quoting $* quotes IFS wildcards (2)	ok	-
+posparam.t	052: quoted "$@" expansion is indep. of IFS	ok	-
+posparam.t	053: empty removal of unqoted nonexistent PPs	ok	-
+posparam.t	054: multi-digit PPs require expansion braces	ok	-
+posparam.t	055: multi-digit PPs length calculation	ok	-
+posparam.t	056: "$*" with empty fields and empty IFS	ok	-
+posparam.t	057: "$*" in here-document, empty IFS	ok	-
+posparam.t	058: "$*" in here-document, non-space IFS	ok	-
+posparam_spc.t	001: $*, IFS is space	ok	-
+posparam_spc.t	002: $*, IFS is unset	ok	-
+posparam_spc.t	003: "$*", IFS is space	ok	-
+posparam_spc.t	004: $* concatenated, IFS is space	ok	-
+posparam_spc.t	005: "$*" concatenated, IFS is space	ok	-
+posparam_spc.t	006: $@, IFS is space	ok	-
+posparam_spc.t	007: "$@", IFS set/empty	ok	-
+posparam_spc.t	008: ${1+"$@"}, IFS set/empty	ok	-
+posparam_spc.t	009: ${novar-"$@"}, IFS set/empty	ok	-
+posparam_spc.t	010: $@ concatenated, IFS is space	ok	-
+posparam_spc.t	011: "$@" concatenated, IFS set/empty	ok	-
+posparam_spc.t	012: $@$@, IFS is space	ok	-
+posparam_spc.t	013: "$@$@", IFS set/empty	ok	-
+posparam_spc.t	014: "$*", IFS is ":"	ok	-
+posparam_spc.t	015: var=$*, IFS is ":"	ok	-
+posparam_spc.t	016: var="$*", IFS is ":"	ok	-
+posparam_spc.t	017: ${var-$*}, IFS is ":"	ok	-
+posparam_spc.t	018: "${var-$*}", IFS is ":"	ok	-
+posparam_spc.t	019: ${var-"$*"}, IFS is ":"	ok	-
+posparam_spc.t	020: ${var=$*}, IFS is ":"	ok	-
+posparam_spc.t	021: "${var=$*}", IFS is ":"	ok	-
+posparam_spc.t	022: var="$*", IFS set/empty	ok	-
+posparam_spc.t	023: ${var-$*}, IFS set/empty	ok	-
+posparam_spc.t	024: "${var-$*}", IFS set/empty	ok	-
+posparam_spc.t	025: ${var-"$*"}, IFS set/empty	ok	-
+posparam_spc.t	026: ${var=$*}, IFS set/empty	ok	-
+posparam_spc.t	027: "${var=$*}", IFS set/empty	ok	-
+posparam_spc.t	028: "$*", IFS unset	ok	-
+posparam_spc.t	029: var=$*, IFS unset	ok	-
+posparam_spc.t	030: var=${var-$*}, IFS unset	ok	-
+posparam_spc.t	031: var="$*", IFS unset	ok	-
+posparam_spc.t	032: ${var-$*}, IFS unset	ok	-
+posparam_spc.t	033: "${var-$*}", IFS unset	ok	-
+posparam_spc.t	034: ${var-"$*"}, IFS unset	ok	-
+posparam_spc.t	035: ${var=$*}, IFS unset	ok	-
+posparam_spc.t	036: "${var=$*}", IFS unset	ok	-
+posparam_spc.t	037: "$@", IFS unset	ok	-
+posparam_spc.t	038: $* with empty field, IFS unset	ok	-
+posparam_spc.t	039: $@ with empty field, IFS unset	ok	-
+posparam_spc.t	040: quoted "$@" expansion is indep. of IFS	ok	-
+posparam_spc.t	041: "${1+ foo: $@ bar }", IFS set/empty	ok	-
+posparam_spc.t	042: "$*" with empty fields and empty IFS	ok	-
+process.t	001: main shell	ok	-
+process.t	002: regular subshell	ok	-
+process.t	003: command substitution subshell	ok	-
+process.t	004: background job subshell	ok	-
+process.t	005: last element of pipe is subshell?	ok	it is
+process.t	006: get shell PID (main shell)	ok	404
+process.t	007: get shell PID (subshell)	ok	821
+process.t	008: get shell PID (background subshell)	ok	823
+process.t	009: get shell PID (subshell of bg subshell)	ok	825/826
+process.t	010: insubshell -u (regular subshell)	ok	-
+process.t	011: insubshell -u (background subshell)	ok	-
+process.t	012: insubshell -u (subshell of bg subshell)	ok	-
+process.t	013: entire &&/|| list becomes background job	ok	-
+process.t	014: bg job sets $! in block with redirection	ok	-
+shellquote.t	001: 12 levels of shellquote and back	ok	687c;1284c;3292c;4530c;998c
+shellquote.t	002: 9 levels of shellquote -f and back	ok	256c;398c;1207c;1318c;300c
+shellquote.t	003: 11 levels of shellquote -P and back	ok	409c;819c;1687c;2816c;587c
+shellquote.t	004: 8 levels of shellquote -fP and back	ok	159c;230c;539c;881c;152c
+shellquote.t	005: shell quoting within bracket patterns	ok	-
+shellquote.t	006: C-style quoting in command substitution	ok	CESCQUOT
+shellquote.t	007: quotes within $(command substitutions)	ok	-
+stack.t	001: restore unset status	ok	-
+stack.t	002: restore unset status (IFS)	ok	-
+stack.t	003: restore variable content	ok	-
+stack.t	004: push/pop/stackempty with key	ok	-
+stack.t	005: match option name to letter	ok	-
+stack.t	006: match "someoption" to "nosomeoption"	skipped	no dynamic "no-"
+stack.t	007: clearstack with key	ok	-
+string.t	001: whitespace/non-whitespace IFS delimiters	ok	-
+string.t	002: tolower (ASCII)	ok	-
+string.t	003: toupper (ASCII)	ok	-
+string.t	004: tolower (UTF-8)	ok	-
+string.t	005: toupper (UTF-8)	ok	-
+string.t	006: backslash in nonexpanding here-document	ok	-
+string.t	007: single-quoted pattern in param subst	ok	-
+string.t	008: quoting within param subst in here-doc	ok	-
+string.t	009: trimming of IFS whitespace by 'read'	ok	-
+string.t	010: line continuation in expanding here-doc	ok	-
+string.t	011: double quotes properly deactivate glob	ok	-
+string.t	012: trim quoted pattern in here-doc	ok	-
+string.t	013: here-doc can be read regardless of umask	ok	-
+string.t	014: newlines from expansion in param subst	ok	-
+string.t	015: literal newlines in param subst	ok	-
+string.t	016: additive string assignment	ok	ADDASSIGN
+string.t	017: glob patterns work for all values of IFS	ok	-
+string.t	018: multibyte UTF-8 char can be IFS char	ok	-
+string.t	019: ${var+set}	ok	-
+string.t	020: ${var:+nonempty}	ok	-
+string.t	021: ${var-unset}	ok	-
+string.t	022: ${var:-empty}	ok	-
+string.t	023: pattern is not matched as literal string	ok	-
+string.t	024: 'case' matches escaped literal ctl chars	ok	-
+string.t	025: 'case' handles empty bracket expressions	ok	-
+string.t	026: 'case' handles unbalanced parenthesis	ok	-
+string.t	027: bracket expressions support char classes	ok	-
+string.t	028: quoted param expansion handles escaped }	ok	-
+string.t	029: shell assignments are independent of IFS	ok	-
+string.t	030: empty removal of unqoted unset variables	ok	-
+string.t	031: assignment in parameter substitution	ok	-
+string.t	032: str lt/gt: sorts before/after	ok	-
+string.t	033: closing brace does not terminate string	ok	-
+string.t	034: ${v#P*}, ${v##P*}, ${v%*P}, ${v%%*P}	ok	-
+string.t	035: splitting ${var#foo}, non-whitespace	ok	-
+string.t	036: splitting ${var#foo}, whitespace	ok	-
+string.t	037: splitting ${var%foo}, non-whitespace	ok	-
+string.t	038: splitting ${var%foo}, whitespace	ok	-
+sys.t	001: chdir copes with corner case dirnames	ok	-
+sys.t	002: readlink: -m goes past recursive symlink	ok	-
+sys.t	003: readlink: symlink permissions enforced?	ok	no
+sys.t	004: readlink: perms enforced whl traversing?	ok	no
+sys.t	005: readlink: symlinks in $PWD are resolved	ok	-
+sys.t	006: tac: default	ok	-
+sys.t	007: tac -b	ok	-
+sys.t	008: tac -B	ok	-
+sys.t	009: tac -r -s, with bound in ERE	ok	-
+sys.t	010: tac -b -r -s	ok	-
+sys.t	011: tac -B -r -s	ok	-
+sys.t	012: tac: trailing whitespace	ok	-
+sys.t	013: tac: leading whitespace	ok	-
+sys.t	014: mapr: read all the lines of a text file	ok	-
+sys.t	015: mapr: skip, limit and quantum	ok	-
+sys.t	016: mapr: delim;max total length;abort exec	ok	-
+sys.t	017: mapr: max length per batch, args aligned	ok	-
+trap.t	001: push;set;check;send sig;unset;pop;check	ok	-
+trap.t	002: thisshellhas --sig=number	ok	-
+trap.t	003: thisshellhas --sig=name	ok	-
+trap.t	004: 'trap' deals with empty system traps	ok	-
+trap.t	005: ERR and ZERR are properly aliased	skipped	no --sig=ZERR
+trap.t	006: 'trap' can output ERR traps	ok	-
+trap.t	007: trap stack in a subshell	ok	-
+trap.t	008: 'trap' can ignore sig if no stack traps	ok	-
+trap.t	009: 'trap' builtin produces correct output	ok	-
+trap.t	010: subshell exit status within traps	ok	-
+trap.t	011: trap action interrupted upon resend sig	ok	-
+trap.t	012: exiting trap action exits function	ok	-
+trap.t	013: POSIX trap preserves $?	ok	-
+var.t	001: 'assign' keeps variables global	ok	-
+var.t	002: remove export flag from unset var	ok	-
+var.t	003: remove export flag from set var	ok	-
+var.t	004: assign new value while unexporting	ok	-
+var.t	005: VARPREFIX feature detection	ok	VARPREFIX
