@@ -2005,6 +2005,10 @@ impl Executor {
         // or close any slot they touch). Skip walk save slots and other
         // coproc pipe endpoints (holding another coproc's pipe ends would
         // delay EOF).
+        // rubash#4696: promote ambient fd >= 3 here-string/heredoc Text
+        // endpoints to OS-backed FileFd in place so parent and coproc child
+        // share one OS file offset.
+        self.promote_ambient_text_fds();
         for (fd, entry) in &self.fd_table.entries {
             if *fd < 3 || entry.closed || self.fd_is_walk_save_slot(*fd) {
                 continue;
