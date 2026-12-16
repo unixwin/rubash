@@ -1,12 +1,11 @@
-use super::close_char_residuals::{
-    command_substitution_separator_allows_reserved_word, update_command_substitution_case_depth,
-    update_command_substitution_case_depth_ex,
-};
-use super::has_unclosed_quotes;
 use super::super::heredoc_scan::{
     skip_heredoc_in_chars_decided, skip_heredoc_in_chars_with_closure, skip_heredoc_top_level,
 };
 use super::super::skip::dollar_word_group_len;
+use super::close_char_residuals::{
+    command_substitution_separator_allows_reserved_word, update_command_substitution_case_depth,
+    update_command_substitution_case_depth_ex,
+};
 
 /// Every scan local of the unclosed-quote checker above, checkpointable
 /// across physical lines (rubash#292 plan-B shape, perf8 lane).
@@ -460,7 +459,7 @@ pub(super) fn has_unclosed_compound_assignment(input: &str) -> bool {
 /// is open; with no case open the replayed state equals the reset for
 /// every field the next line can observe (a pending word is flushed by
 /// the newline either way it is carried).
-pub(super) fn compound_line_boundary_state(state: &CompoundResidualState) -> CompoundResidualState {
+pub(in crate::lexer) fn compound_line_boundary_state(state: &CompoundResidualState) -> CompoundResidualState {
     let mut boundary = state.clone();
     let _ = compound_residuals_advance(&['\n'], 0, &mut boundary);
     boundary
@@ -2248,7 +2247,10 @@ pub(super) fn skip_backtick_corrected_chars(chars: &[char], mut index: usize) ->
 
 /// Mirror of skip.rs `skip_arith_substitution_corrected` (verbatim; private
 /// there). Prefix-monotone: the `))` close reads only two visible chars.
-pub(super) fn skip_arith_substitution_corrected_chars(chars: &[char], mut index: usize) -> Option<usize> {
+pub(super) fn skip_arith_substitution_corrected_chars(
+    chars: &[char],
+    mut index: usize,
+) -> Option<usize> {
     let mut depth = 0usize;
     let mut single = false;
     let mut double = false;
@@ -2449,7 +2451,10 @@ fn update_command_substitution_case_depth_corrected_ex(
 /// undecided can move on a longer buffer, so checkpoint callers must park
 /// at the `$(` instead of trusting the jump; every other internal decision
 /// is prefix-monotone. skip.rs's original stays the authoritative oracle.
-pub(super) fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) -> Option<(usize, bool)> {
+pub(super) fn skip_parenthesized_unit_corrected_ex(
+    chars: &[char],
+    open: usize,
+) -> Option<(usize, bool)> {
     let mut depth = 0usize;
     let mut index = open;
     let mut single = false;
@@ -2527,7 +2532,7 @@ pub(super) fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) 
         }
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
             let (next, _closes) =
-                super::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, index);
+                super::super::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, index);
             index = next;
             // A heredoc terminator ends on its own line, so the next
             // character begins a fresh token.
@@ -2767,4 +2772,3 @@ pub(super) fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) 
     }
     None
 }
-

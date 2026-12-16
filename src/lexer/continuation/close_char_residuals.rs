@@ -1,11 +1,9 @@
+use super::super::heredoc_scan::skip_heredoc_top_level;
 use super::residuals::{
     skip_arith_substitution_corrected_chars, skip_backtick_corrected_chars,
     skip_parenthesized_unit_corrected_ex,
 };
-use super::super::heredoc_scan::skip_heredoc_top_level;
-use super::{
-    nested_compassign_opener, squote_is_literal_in_posix_braced_dquote, UnclosedDelim,
-};
+use super::{nested_compassign_opener, squote_is_literal_in_posix_braced_dquote, UnclosedDelim};
 
 /// Every scan local of the corrected command-substitution balance checker
 /// (`skip::command_substitutions_balanced`, the oracle), checkpointable
@@ -716,7 +714,7 @@ pub(crate) fn subscript_residuals_advance(
                     // generic close-char path names it); only a balanced
                     // unit is skipped atomically.
                     '$' if chars.get(scan + 1) == Some(&'(') => {
-                        match super::skip::skip_parenthesized_unit_corrected(chars, scan + 1) {
+                        match super::super::skip::skip_parenthesized_unit_corrected(chars, scan + 1) {
                             Some(end) => {
                                 scan = end;
                                 continue;
@@ -731,7 +729,7 @@ pub(crate) fn subscript_residuals_advance(
                     }
                     '$' if chars.get(scan + 1) == Some(&'{') => {
                         let (end, _nl, closed) =
-                            super::skip::skip_braced_unit_scan(chars, scan + 1);
+                            super::super::skip::skip_braced_unit_scan(chars, scan + 1);
                         if closed {
                             scan = end;
                             continue;
@@ -741,7 +739,7 @@ pub(crate) fn subscript_residuals_advance(
                             snapshot,
                         }));
                     }
-                    '`' => match super::skip::skip_backtick_corrected(chars, scan) {
+                    '`' => match super::super::skip::skip_backtick_corrected(chars, scan) {
                         Some(end) => {
                             scan = end;
                             continue;
@@ -804,7 +802,7 @@ pub(crate) fn subscript_residuals_advance(
             && matches!(state.word.chars().last(), Some('@' | '*' | '+' | '?' | '!'))
             && !(state.word == "!" && state.command_position)
         {
-            match super::skip::skip_extglob_group_chars(chars, index) {
+            match super::super::skip::skip_extglob_group_chars(chars, index) {
                 Some(end) => {
                     state.word.push('(');
                     index = end;
@@ -1876,7 +1874,7 @@ pub(crate) fn close_char_residuals_advance(
                 }
             }
             '(' if top.is_none()
-                && super::parse_extended_glob()
+                && super::super::parse_extended_glob()
                 && matches!(
                     state.cur_word.chars().last(),
                     Some('@' | '*' | '+' | '?' | '!')
@@ -1890,7 +1888,7 @@ pub(crate) fn close_char_residuals_advance(
                 // it is word text, unclosed it is a pending `)` whose
                 // opener line the driver suppresses whole
                 // (parse.y:3901-3912).
-                match super::skip::skip_extglob_group_chars(chars, i) {
+                match super::super::skip::skip_extglob_group_chars(chars, i) {
                     Some(end) => {
                         state.line += chars[i..end].iter().filter(|c| **c == '\n').count();
                         i = end - 1;
@@ -2355,4 +2353,3 @@ pub(super) fn update_command_substitution_case_depth_ex(
 pub(super) fn command_substitution_separator_allows_reserved_word(ch: char) -> bool {
     matches!(ch, ';' | '&' | '|' | '(' | ')' | '\n')
 }
-

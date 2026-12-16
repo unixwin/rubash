@@ -1,20 +1,16 @@
-use super::heredoc_scan::{
-    skip_heredoc_in_chars_decided, skip_heredoc_in_chars_with_closure, skip_heredoc_top_level,
-};
-use super::skip::dollar_word_group_len;
+use super::heredoc_scan::skip_heredoc_top_level;
 
 mod close_char_residuals;
 mod residuals;
 #[cfg(test)]
 mod tests;
 
-use close_char_residuals::{
-    close_char_operator_context, update_command_substitution_case_depth,
-    update_command_substitution_case_depth_staged_chars,
-};
 pub(crate) use close_char_residuals::{
     balanced_residuals_advance, close_char_residuals_advance, subscript_residuals_advance,
     BalancedResidualState, CloseCharResidualState, SubscriptResidualState,
+};
+use close_char_residuals::{
+    close_char_operator_context, update_command_substitution_case_depth_staged_chars,
 };
 pub(super) use residuals::compound_line_boundary_state;
 #[cfg(test)]
@@ -1836,4 +1832,3 @@ pub(super) fn has_unclosed_quotes(input: &str) -> bool {
     let _ = quotes_residuals_advance(&chars, 0, &mut state);
     state.is_open()
 }
-
