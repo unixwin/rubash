@@ -1557,21 +1557,12 @@ impl Executor {
                 }
                 // Quoted words (e.g. "*.txt") must not be glob-expanded.
                 let metadata = command.word_metadata.get(index);
-                // unixwin/rubash#4683 item 1: a literal-only word that keeps
-                // its text — pathname expansion rejected it or its glob
-                // characters were all quoted away — keeps the DEQUOTED
-                // word: GNU's dequote_string (subst.c:4807) ran on every
-                // word leaving expand_word_list_internal, so `./t\mp/`
-                // keeps `./tmp/` and `\x` keeps `x`.
-                let keep_word = raw
-                    .and_then(glob::source_literal_keep_word)
-                    .unwrap_or_else(|| value.clone());
                 let suppress =
                     crate::executor::command_prepare::raw_word_suppresses_pathname_expansion(
                         raw, metadata,
                     );
                 if suppress {
-                    args.push(keep_word);
+                    args.push(value);
                     continue;
                 }
                 let glob_pattern = raw
@@ -1584,7 +1575,7 @@ impl Executor {
                     &self.open_fds(),
                 ) {
                     glob::PathnameExpansion::Matches(matches) => args.extend(matches),
-                    glob::PathnameExpansion::NoMatch => args.push(keep_word),
+                    glob::PathnameExpansion::NoMatch => args.push(value),
                     // rubash#1540: same failglob funnel as the stage
                     // arg-words path — report once and latch; the
                     // caller's stage wrapper (sequential path) or the

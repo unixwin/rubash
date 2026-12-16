@@ -743,12 +743,6 @@ impl Executor {
         // word carries its quoting oracle in `raw`; rebuild the protected
         // pattern at this glob boundary (subst.c:4773 quote_string) rather
         // than asking the lexer to expose CTLESC in token values.
-        // unixwin/rubash#4683 item 1: the no-match keep-word is the DEQUOTED
-        // word — GNU's dequote_string (subst.c:4807) ran on every word
-        // leaving expand_word_list_internal, so `for w in x\y` binds `xy`.
-        let keep_word = raw
-            .and_then(glob::source_literal_keep_word)
-            .unwrap_or_else(|| expanded.clone());
         let glob_pattern = raw
             .and_then(glob::source_literal_glob_pattern)
             .unwrap_or_else(|| expanded.clone());
@@ -759,7 +753,7 @@ impl Executor {
             &self.open_fds(),
         ) {
             glob::PathnameExpansion::Matches(matches) => Ok(matches),
-            glob::PathnameExpansion::NoMatch => Ok(vec![finalize_for_list_value(keep_word)]),
+            glob::PathnameExpansion::NoMatch => Ok(vec![finalize_for_list_value(expanded)]),
             glob::PathnameExpansion::Fail(pattern) => Err(pattern),
         }
     }
