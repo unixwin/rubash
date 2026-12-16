@@ -1025,4 +1025,62 @@ mod completion_wiring_tests {
             (0, 0)
         );
     }
+
+    /// The replaced range starts PAST an unquoted word-break character
+    /// (lib/readline/complete.c:1137 _rl_find_completion_word: "If we
+    /// are at an unquoted word break, then advance past it"), even
+    /// though the COMP_WORDS split reports that break token as the
+    /// current word on an abutting boundary (`f a=` -> [f a =],
+    /// COMP_CWORD 2 — GNU bash 5.3.20 and 5.2.21, matched by
+    /// split_for_completion). A quoted or escaped break character is
+    /// word content.
+    #[test]
+    fn word_span_starts_past_a_word_break_run() {
+        let breaks = crate::builtins::complete::DEFAULT_COMP_WORDBREAKS;
+        let span = crate::builtins::complete::completion_word_span;
+        // on, inside, or right after a break run: the empty text at the cursor
+        assert_eq!(span("f a=", 4, breaks), (4, 4));
+        assert_eq!(span("f a==", 5, breaks), (5, 5));
+        assert_eq!(span("f a==b", 4, breaks), (4, 4));
+        assert_eq!(span("f a=b", 4, breaks), (4, 4));
+        // past the run: the word after it
+        assert_eq!(span("f a=b", 5, breaks), (4, 5));
+        // quoted / escaped break characters are word content
+        assert_eq!(span("f \"a=\"", 6, breaks), (2, 6));
+        assert_eq!(span("f a\\=b", 6, breaks), (2, 6));
+    }
+
+    /// rubash#2905 battery: the five `fio` faces (`fio --unlink=`,
+    /// `--kb_base=`, `--crctest=`, `--debug=`, `--ioengine=` + TAB) came
+    /// back `<CompletionResult []>` after a 30 s pexpect timeout. The
+    /// editor replaced the split's current-word token — the `=` itself
+    /// — with the candidates' common prefix, so the `=` vanished from
+    /// the edit line and the suite's re-prompt regex never matched.
+    /// GNU readline keeps the break character in all three insertion
+    /// shapes (WSL bash 5.3.20, raw pty, `_f` + TAB on `f a=`):
+    /// ambiguous (0 1) -> line unchanged, list shown; unique (x) ->
+    /// `f a=x `; common prefix (abc abd) -> `f a=ab`.
+    #[test]
+    fn tab_after_word_break_char_keeps_the_break_char() {
+        // Ambiguous: nothing is inserted, the break character stays.
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(0 1); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=");
+        assert_eq!(st.cursor, 4);
+        // Unique: the match is inserted AFTER the break character.
+        let mut executor = executor_with("_f() { COMPREPLY=(x); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=x ");
+        assert_eq!(st.cursor, 6);
+        // Common prefix: extended in place, after the break character.
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(abc abd); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=ab");
+        assert_eq!(st.cursor, 6);
+    }
 }

@@ -22,6 +22,26 @@
 //! console has no output post-processing, so the cooked loop keeps the
 //! explicit CRLF there; that half of the pin is byte-identical before
 //! and after the fix.
+//!
+//! The rubash#2905 battery's `fio` faces ride the same harness: TAB
+//! right after a word-break character. GNU readline keeps two word
+//! notions apart here: the COMP_WORDS split reports the break token as
+//! the current word on an abutting boundary (`f a=` -> [f a =],
+//! COMP_CWORD 2), but the text an insertion REPLACES is
+//! lib/readline/complete.c:1137 `_rl_find_completion_word`'s — it scans
+//! back to the break character and advances PAST it ("If we are at an
+//! unquoted word break, then advance past it"), so the break character
+//! is never replaced. The editor replaced the split's token instead:
+//! the empty common prefix of an ambiguous attempt DELETED the `=`
+//! (`f a=` -> `f a`; GNU repaints `f a=`), and a unique match landed in
+//! front of it (`f ax ` where GNU gives `f a=x `). The battery's five
+//! `fio` faces (`fio --unlink=`, `--kb_base=`, `--crctest=`, `--debug=`,
+//! `--ioengine=` + TAB) timed out on that repaint (30 s each,
+//! `<CompletionResult []>`): the suite's conftest matches its re-prompt
+//! on the typed command, `fio --unlink=` included. GNU bytes, same
+//! recording:
+//!   pty, `f a=` TAB, COMPREPLY=(0 1):         `\r\n0\r\n1\r\n/@f a=`
+//!   pipe, `f a=<TAB>f` (then run):            `\n0\n1\n` then `LINE=[a=f]`
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -110,6 +130,28 @@ fn issue4685_cooked_list_lines_use_gnu_terminator() {
             String::from_utf8_lossy(&stderr)
         );
     }
+}
+
+/// rubash#2905 battery, cooked loop (every platform): TAB right after
+/// the word-break character lists the candidates and leaves the `=` in
+/// the line (GNU: `f a=<TAB>f` runs `f a=f`).
+#[test]
+fn issue2905_cooked_tab_after_word_break_keeps_the_break_char() {
+    let script = format!("{SETUP}_f() {{ COMPREPLY=(0 1); }}; complete -F _f f\nf a=\tf\n");
+    let (stdout, stderr) = cooked_session(&script);
+    let eol = gnu_list_eol();
+    let list = format!("{eol}0{eol}1{eol}");
+    assert!(
+        contains(&stderr, list.as_bytes()),
+        "stderr {:?} must carry the list {}",
+        String::from_utf8_lossy(&stderr),
+        String::from_utf8_lossy(list.as_bytes())
+    );
+    assert!(
+        contains(&stdout, b"LINE=[a=f]"),
+        "the executed line must keep the break character; stdout {:?}",
+        String::from_utf8_lossy(&stdout)
+    );
 }
 
 /// Byte-wise `contains` without a regex dependency.
@@ -251,5 +293,22 @@ fn issue4685_pty_list_lines_are_crlf_once() {
     assert!(
         !contains(&out, b"\r\r\n"),
         "a literal CR before LF is doubled by the tty's ONLCR (rubash#4685); got {out:?}"
+    );
+}
+
+/// rubash#2905 battery, raw-tty loop: TAB right after the word-break
+/// character lists the candidates and repaints the line with the `=`
+/// intact (GNU: `\r\n0\r\n1\r\n/@f a=`).
+#[cfg(unix)]
+#[test]
+fn issue2905_pty_tab_after_word_break_keeps_the_break_char() {
+    let out = PtySession::run(b"f a=\t", "0 1");
+    assert!(
+        contains(&out, b"\r\n0\r\n1\r\n/@f a="),
+        "the list must be followed by the unmodified line (GNU: `\\r\\n0\\r\\n1\\r\\n/@f a=`); got {out:?}"
+    );
+    assert!(
+        !contains(&out, b"/@f a\x1b[K"),
+        "the word-break character must not be deleted from the edit line; got {out:?}"
     );
 }
