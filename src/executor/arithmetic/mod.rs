@@ -1948,6 +1948,12 @@ impl Executor {
         };
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
+            self.shell_state.arithmetic_expansion_error.set(true);
+            return None;
+        }
         if self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: same S2 consultation as the command entry;
             // evalexp-time reads trap in the evaluator (rubash#3496).

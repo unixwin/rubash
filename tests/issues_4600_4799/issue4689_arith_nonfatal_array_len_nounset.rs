@@ -149,3 +149,22 @@ fn set_eu_and_controls_preserve_gnu_behavior() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "after=0\n");
     assert!(stderr_lines(&out).is_empty());
 }
+
+#[test]
+fn arith_expansion_aborts_before_side_effects_on_unbound_array_len() {
+    let out = run_script(
+        r#"
+set -u
+x=0
+echo $(( ${#UNDEF[@]} + (x=7) ))
+echo "x=$x status=$?"
+"#,
+    );
+    assert!(!out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("UNDEF: unbound variable"),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
