@@ -212,9 +212,7 @@ pub fn special_tilde_expansion<S: BuildHasher>(
             // The virtual stack: the carrier when one exists, else
             // just the (unstored) current directory.
             let stack_len = if carrier.is_empty() { 1 } else { carrier.len() };
-            let dir = if count == 0 && !from_right {
-                env_vars.get("PWD")
-            } else if from_right && count == stack_len - 1 {
+            let dir = if (count == 0 && !from_right) || (from_right && count == stack_len - 1) {
                 env_vars.get("PWD")
             } else if from_right && count < stack_len - 1 {
                 // list[count] read oldest-first is virtual index
@@ -1053,7 +1051,7 @@ mod tests {
     #[test]
     fn tilde_user_resolves_via_getpwnam_on_unix() {
         let expected = unsafe {
-            let entry = libc::getpwnam(b"root\0".as_ptr().cast());
+            let entry = libc::getpwnam(c"root".as_ptr());
             assert!(!entry.is_null(), "no passwd entry for root on this host");
             std::ffi::CStr::from_ptr((*entry).pw_dir)
                 .to_string_lossy()

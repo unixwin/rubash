@@ -120,7 +120,7 @@ fn dot_and_empty_elements_join_as_dot_slash() {
 #[test]
 fn absolute_element_join_coincides() {
     let root = fixture("abs");
-    let body = format!("PATH=\"$FIX/rel1:/usr/bin:/bin\"\ncommand -v foo\ntype foo\n");
+    let body = "PATH=\"$FIX/rel1:/usr/bin:/bin\"\ncommand -v foo\ntype foo\n".to_string();
     let out = run(&root, &body);
     let abs = format!("{}/rel1/foo", root.display());
     assert_eq!(out.stdout, format!("{abs}\nfoo is {abs}\n"));

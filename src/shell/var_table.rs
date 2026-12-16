@@ -198,6 +198,10 @@ pub struct VarTable {
     /// such write funnels through `note_mirror_write` and bumps the
     /// generation, invalidating the cache.
     setopt_cache: std::cell::Cell<Option<(u64, u64)>>,
+    /// Cached DEBUG trap active state keyed on `trap_generation`.
+    debug_trap_active_cache: std::cell::Cell<Option<(u64, bool)>>,
+    /// Cached presence of `HISTTIMEFORMAT`, invalidated on any write to that key or `retain`.
+    histtimeformat_known: std::cell::Cell<Option<bool>>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
     /// builtins write through this table but cannot reach the executor's
     /// structured store). Readers consult it before trusting a typed cell;
@@ -248,6 +252,8 @@ impl Default for VarTable {
             trap_generation: 0,
             setopt_generation: 0,
             setopt_cache: std::cell::Cell::new(None),
+            debug_trap_active_cache: std::cell::Cell::new(None),
+            histtimeformat_known: std::cell::Cell::new(Some(false)),
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
             stale: FxHashSet::default(),
@@ -278,6 +284,8 @@ impl Clone for VarTable {
             trap_generation: self.trap_generation,
             setopt_generation: self.setopt_generation,
             setopt_cache: self.setopt_cache.clone(),
+            debug_trap_active_cache: self.debug_trap_active_cache.clone(),
+            histtimeformat_known: self.histtimeformat_known.clone(),
             array_cells_dirty: self.array_cells_dirty,
             tracked: self.tracked.clone(),
             stale: self.stale.clone(),
@@ -291,6 +299,7 @@ impl From<HashMap<String, String>> for VarTable {
     fn from(values: HashMap<String, String>) -> Self {
         let mut table = VarTable {
             values: values.into_iter().collect(),
+            histtimeformat_known: std::cell::Cell::new(None),
             ..VarTable::default()
         };
         table.import_attr_strings();
@@ -325,6 +334,8 @@ impl VarTable {
             self.trap_generation = self.trap_generation.wrapping_add(1);
         } else if name.starts_with("__RUBASH_SETOPT_") {
             self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        } else if name == "HISTTIMEFORMAT" {
+            self.histtimeformat_known.set(None);
         }
         if !self.tracked.contains(name) {
             return;
@@ -387,6 +398,7 @@ impl VarTable {
         // reconcile / bitmap rebuild per retain.
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        self.histtimeformat_known.set(None);
         if self.tracked.is_empty() {
             self.values.retain(f);
             return;
@@ -526,6 +538,34 @@ impl VarTable {
         bitmap & (1u64 << bit) != 0
     }
 
+    /// Cached DEBUG trap active predicate keyed on `trap_generation`.
+    pub(crate) fn debug_trap_active(&self) -> bool {
+        let generation = self.trap_generation;
+        match self.debug_trap_active_cache.get() {
+            Some((cached_generation, active)) if cached_generation == generation => active,
+            _ => {
+                let active = crate::builtins::trap::has_active_trap_action(
+                    &self.values,
+                    "DEBUG",
+                    "__RUBASH_TRAP_DEBUG",
+                );
+                self.debug_trap_active_cache.set(Some((generation, active)));
+                active
+            }
+        }
+    }
+
+    /// Cached presence check for `HISTTIMEFORMAT`, invalidated on any
+    /// write to `HISTTIMEFORMAT` or `retain`.
+    pub(crate) fn has_histtimeformat(&self) -> bool {
+        if let Some(present) = self.histtimeformat_known.get() {
+            return present;
+        }
+        let present = self.values.contains_key("HISTTIMEFORMAT");
+        self.histtimeformat_known.set(Some(present));
+        present
+    }
+
     /// The full attribute set of one variable (GNU: the SHELL_VAR's flag
     /// word). Absent name = no attributes.
     pub(crate) fn attr_of(&self, name: &str) -> VarAttrs {
@@ -643,7 +683,7 @@ impl VarTable {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
-        if let Some(_) = VarAttrs::default().flag(key) {
+        if VarAttrs::default().flag(key).is_some() {
             // Ten-key family: rebuild the structured bits. Clear the bit
             // for every name not in the new list, set it for every name
             // that is.
@@ -868,11 +908,11 @@ mod tests {
         assert!(t.is_marked(EXPORTED_VARS, "a"));
         // Write-behind: the serialized string is not maintained per mark;
         // readers use is_marked/marked_names instead.
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         assert!(t.marked_names(EXPORTED_VARS).contains(&"a".to_string()));
         // No-op mark leaves everything alone.
         t.mark_name(EXPORTED_VARS, "a");
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         t.unmark_name(EXPORTED_VARS, "a");
         assert!(!t.is_marked(EXPORTED_VARS, "a"));
         assert!(t.marked_names(EXPORTED_VARS).is_empty());
@@ -891,7 +931,7 @@ mod tests {
         assert!(t.is_marked(EXPORTED_VARS, "a"));
         assert!(t.is_marked(READONLY_VARS, "a"));
         // No serialized strings are written for attribute keys.
-        assert!(t.values.get(INTEGER_VARS).is_none());
+        assert!(!t.values.contains_key(INTEGER_VARS));
         // Restoring the previous set is a pure no-op.
         attrs.integer = false;
         t.set_attrs("a", attrs);
@@ -917,7 +957,7 @@ mod tests {
         assert!(t.is_marked(NAMEREF_VARS, "z"));
         assert!(!t.is_marked(EXPORTED_VARS, "z"));
         // Non-attribute keys keep working through the same helpers.
-        assert!(t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f") == false);
+        assert!(!t.string_is_marked("__RUBASH_EXPORTED_FUNCTIONS", "f"));
     }
 
     #[test]
@@ -944,7 +984,7 @@ mod tests {
             Some(format!("b{sep}c", sep = DATA_DOLLAR).as_str())
         );
         t.replace_attr_list(EXPORTED_VARS, Vec::<&str>::new());
-        assert!(t.values.get(EXPORTED_VARS).is_none());
+        assert!(!t.values.contains_key(EXPORTED_VARS));
         assert!(!t.is_marked(EXPORTED_VARS, "b"));
     }
 
@@ -1035,7 +1075,7 @@ mod tests {
         t.track_cell("b");
         assert!(t.cell_is_fresh("a"));
         if let Some(slot) = t.get_mut("a") {
-            slot.push_str("x");
+            slot.push('x');
         }
         assert!(!t.cell_is_fresh("a"));
         assert!(t.cell_is_fresh("b"));
@@ -1143,5 +1183,50 @@ mod tests {
             (a.instance_id, a.trap_generation),
             (b.instance_id, b.trap_generation)
         );
+    }
+}
+
+#[cfg(test)]
+mod per_command_cache_equiv_tests {
+    use super::*;
+
+    #[test]
+    fn debug_trap_and_histtimeformat_caches_match_direct_lookups() {
+        let mut table = VarTable::default();
+        let check = |t: &VarTable, label: &str| {
+            let expected_debug = crate::builtins::trap::has_active_trap_action(
+                t.values_map(),
+                "DEBUG",
+                "__RUBASH_TRAP_DEBUG",
+            );
+            assert_eq!(
+                t.debug_trap_active(),
+                expected_debug,
+                "debug mismatch at {label}"
+            );
+            assert_eq!(
+                t.has_histtimeformat(),
+                t.values_map().contains_key("HISTTIMEFORMAT"),
+                "histtimeformat mismatch at {label}"
+            );
+        };
+
+        check(&table, "initial");
+        table.insert("__RUBASH_TRAP_DEBUG".to_string(), "echo dbg".to_string());
+        check(&table, "debug set");
+        table.insert("__RUBASH_TRAP_RESET".to_string(), "DEBUG".to_string());
+        check(&table, "debug reset");
+        table.remove("__RUBASH_TRAP_RESET");
+        check(&table, "debug unreset");
+        table.insert("HISTTIMEFORMAT".to_string(), "%F ".to_string());
+        check(&table, "histtimeformat set");
+
+        let mut cloned = table.clone();
+        check(&cloned, "cloned");
+        cloned.remove("HISTTIMEFORMAT");
+        check(&cloned, "cloned histtimeformat removed");
+        cloned.retain(|k, _| k != "__RUBASH_TRAP_DEBUG");
+        check(&cloned, "cloned retain dropped debug");
+        check(&table, "original unaffected");
     }
 }

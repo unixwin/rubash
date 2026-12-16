@@ -40,12 +40,12 @@ fn remap_arrivals(
     tail: &str,
 ) -> Vec<(usize, std::time::Duration)> {
     let base_bytes =
-        substitution_metadata::decode_raw_byte_markers(input[..offset].as_bytes()).len();
+        substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..offset]).len();
     let cut = base_bytes + consumed_bytes;
     let mut mapped: Vec<(usize, std::time::Duration)> = Vec::new();
     for &(cum, elapsed) in timing.arrivals() {
         let byte_pos =
-            substitution_metadata::decode_raw_byte_markers(input[..cum].as_bytes()).len();
+            substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..cum]).len();
         if byte_pos <= cut {
             continue;
         }
@@ -208,7 +208,7 @@ impl Executor {
             Ok(()) => false,
             Err(ExecuteError::ExitCode(code)) => {
                 let sig = code - 128;
-                if sig == libc::SIGINT as i32 {
+                if sig == libc::SIGINT {
                     if self.termsig_death_pending() == Some(sig) {
                         let _ = self.take_termsig_death_pending();
                         self.termsig_death_trap_status.take();
@@ -278,6 +278,8 @@ impl Executor {
         self.fd_read_endpoint_is_pipe(fd)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn fd_read_endpoint_is_pipe(&self, fd: u32) -> bool {
         match self.fd_table.read_endpoint(fd) {
             Some(FdReadEndpoint::CoprocStdout { .. })
@@ -290,6 +292,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_input_for_command(
         &mut self,
         cmd: &CommandNode,
@@ -657,6 +661,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn read_input_for_command_inner(
         &mut self,
         cmd: &CommandNode,
@@ -1443,6 +1449,9 @@ impl Executor {
             #[cfg(not(unix))]
             let anchored_operand: Option<std::path::PathBuf> = None;
             #[cfg(unix)]
+            // clippy::useless_conversion: the widenings are load-bearing
+            // on bionic/darwin where the raw types are narrower than u32.
+            #[allow(clippy::useless_conversion)]
             let anchored_is_file = anchored_operand.as_ref().is_some_and(|operand| {
                 matches!(
                     self.fstatat_via_cwd_anchor(operand),
@@ -1455,6 +1464,7 @@ impl Executor {
             if redirect.append {
                 let _ = OpenOptions::new()
                     .create(true)
+                    .truncate(false)
                     .read(true)
                     .write(true)
                     .open(&path);
@@ -1510,7 +1520,7 @@ impl Executor {
                 .map(|m| m.is_file())
                 .unwrap_or(anchored_is_file)
             {
-                let Ok(file) = FileFd::open_read(path.clone()).or_else(|error| {
+                let Ok(file) = FileFd::open_read(path.clone()).map_err(|error| {
                     // rubash#3268: the plain open died with the joined
                     // spelling — when the anchor applies, its openat
                     // is the bind's one open.
@@ -1528,7 +1538,7 @@ impl Executor {
                     #[cfg(not(unix))]
                     {
                         let _ = &anchored_operand;
-                        Err(error)
+                        error
                     }
                 }) else {
                     return None;
@@ -1568,43 +1578,41 @@ impl Executor {
             // that, on GNU's pipe, had not arrived by the deadline. The
             // take drains the stream exactly like the text serve does.
             let procsub_taken = self.procsub_stream_take_timed(&path);
-            if let Some((bytes, timing, base)) = &procsub_taken {
-                if let Some(timing) = timing {
-                    if let Some(shifted) = timing.borrow().shifted(*base) {
-                        if let Some(fd) = self.allocate_dynamic_fd() {
-                            self.fd_table.open_input(
-                                fd,
-                                FdReadEndpoint::process_substitution_bytes(bytes.clone()),
-                                true,
-                            );
-                            self.fd_table.set_input_timing(fd, shifted.shared());
-                            let line = self.fd_table.read_text(
-                                fd,
+            if let Some((bytes, Some(timing), base)) = &procsub_taken {
+                if let Some(shifted) = timing.borrow().shifted(*base) {
+                    if let Some(fd) = self.allocate_dynamic_fd() {
+                        self.fd_table.open_input(
+                            fd,
+                            FdReadEndpoint::process_substitution_bytes(bytes.clone()),
+                            true,
+                        );
+                        self.fd_table.set_input_timing(fd, shifted.shared());
+                        let line = self.fd_table.read_text(
+                            fd,
+                            delimiter,
+                            char_limit,
+                            exact_char_limit,
+                            escape_aware,
+                            raw,
+                        );
+                        self.fd_table.entries.remove(&fd);
+                        return Some(match line {
+                            Some(line) => trim_read_input(
+                                line,
                                 delimiter,
+                                self.read_delim_word_byte,
                                 char_limit,
                                 exact_char_limit,
                                 escape_aware,
                                 raw,
-                            );
-                            self.fd_table.entries.remove(&fd);
-                            return Some(match line {
-                                Some(line) => trim_read_input(
-                                    line,
-                                    delimiter,
-                                    self.read_delim_word_byte,
-                                    char_limit,
-                                    exact_char_limit,
-                                    escape_aware,
-                                    raw,
-                                ),
-                                None => {
-                                    if !self.fd_table.read_timed_out {
-                                        self.read_eof_no_delimiter = true;
-                                    }
-                                    String::new()
+                            ),
+                            None => {
+                                if !self.fd_table.read_timed_out {
+                                    self.read_eof_no_delimiter = true;
                                 }
-                            });
-                        }
+                                String::new()
+                            }
+                        });
                     }
                 }
             }
@@ -1645,8 +1653,10 @@ impl Executor {
                         // ladder) serves the bytes when the anchor
                         // applies; any other failure keeps the plain
                         // decline.
+                        #[cfg(not(unix))]
+                        return None;
                         #[cfg(unix)]
-                        if let Some(text) = anchored_operand.as_ref().and_then(|operand| {
+                        anchored_operand.as_ref().and_then(|operand| {
                             self.read_session_anchored(operand, &path)
                                 .ok()
                                 .map(|bytes| {
@@ -1654,13 +1664,7 @@ impl Executor {
                                         &bytes,
                                     )
                                 })
-                        }) {
-                            text
-                        } else {
-                            return None;
-                        }
-                        #[cfg(not(unix))]
-                        return None;
+                        })?
                     }
                 }
             };
@@ -2133,6 +2137,19 @@ impl Executor {
         let _hashed_fork =
             crate::executor::path::hashed_cache_fork_guard(&self.shell_state.env_vars);
         subshell.stdout_capture = Some(Vec::new());
+        // rubash#4526: rebind fd 1 to Stdout so an enclosing stdout redirect
+        // (e.g. `{ mapfile -t x < <(echo a); } > out`) routes writes into this
+        // capture rather than the outer redirect target. `subshell` is a fresh
+        // clone, so the caller's fd_table is unaffected.
+        subshell.fd_table.entries.insert(
+            1,
+            crate::executor::fd_table::FdEntry {
+                read: None,
+                write: Some(crate::executor::fd_table::FdWriteEndpoint::Stdout),
+                closed: false,
+                dynamic: false,
+            },
+        );
         // Direct-stdout builtins inside the substitution consult the
         // thread-local capture, which belongs to an enclosing pipeline
         // stage when this substitution runs inside one; give the body its
@@ -2156,6 +2173,7 @@ impl Executor {
         // `cat <(printenv SHLVL >/tmp/f)` still reads 5). The trap gate
         // is re-checked at the spawn seam.
         subshell.nofork_spawn_face_allows_redirects.set(true);
+        subshell.nofork_spawn_body_walk_pending.set(true);
         subshell.nofork_spawn_body_candidate_pending.set(
             crate::executor::Executor::nofork_spawn_body_tail_ok(&ast.commands, true),
         );
@@ -2199,6 +2217,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn read_virtual_fd_stdin(
         &mut self,
         fd: u32,
@@ -2780,10 +2800,8 @@ impl Executor {
             // `trim_read_input_literal`'s wave-2 pop still strips a record's
             // trailing CR afterwards (CRLF pipes are not byte-GNU end to
             // end) — see the trim layer's NOTE; cr-816 NIT-2.
-            if onechar.is_some() && delimiter == '\n' {
-                if matches!(unit, StdinUnit::Char('\r')) {
-                    unit = StdinUnit::Char('\n');
-                }
+            if onechar.is_some() && delimiter == '\n' && matches!(unit, StdinUnit::Char('\r')) {
+                unit = StdinUnit::Char('\n');
             }
             if manual_echo {
                 echo_stdin_unit(&onechar, &unit);
@@ -2936,8 +2954,7 @@ fn drain_decoded_chars(pending: &mut Vec<u8>) -> Vec<char> {
             Err(err) => {
                 let valid = err.valid_up_to();
                 if valid > 0 {
-                    let text = std::str::from_utf8(&pending[consumed..consumed + valid])
-                        .expect("valid_up_to prefix is valid UTF-8");
+                    let text = String::from_utf8_lossy(&pending[consumed..consumed + valid]);
                     out.extend(text.chars());
                     consumed += valid;
                     continue;

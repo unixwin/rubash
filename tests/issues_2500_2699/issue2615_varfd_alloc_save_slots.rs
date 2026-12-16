@@ -4,12 +4,12 @@
 //! the list rebinds a descriptor that is open at its walk position,
 //! add_undo_redirect (redir.c:1296) dups it to the lowest free slot
 //! >= SHELL_FD_BASE (redir.c:86) — starting above the dup source when
-//! the source is >= SHELL_FD_BASE (the fdbase rule, redir.c:1303) —
-//! and that save slot stays occupied for the rest of the walk, so a
-//! later REDIR_VARASSIGN F_DUPFD allocation (redir.c:965/1082/1144)
-//! must count it. A close entry whose redirector is open saves it the
-//! same way before closing (redir.c:1253). An entry whose redirector
-//! is NOT open registers only a close-undo and occupies nothing.
+//! > the source is >= SHELL_FD_BASE (the fdbase rule, redir.c:1303) —
+//! > and that save slot stays occupied for the rest of the walk, so a
+//! > later REDIR_VARASSIGN F_DUPFD allocation (redir.c:965/1082/1144)
+//! > must count it. A close entry whose redirector is open saves it the
+//! > same way before closing (redir.c:1253). An entry whose redirector
+//! > is NOT open registers only a close-undo and occupies nothing.
 //!
 //! Expectations verified against GNU bash 5.3.20 with identical
 //! script files (fresh process, stdin null).

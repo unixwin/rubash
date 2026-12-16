@@ -176,7 +176,7 @@ fn format_exp(mant: u64, exp: i32, precision: usize, uppercase: bool) -> String 
         let mut rendered = String::from("0");
         if precision > 0 {
             rendered.push('.');
-            rendered.extend(std::iter::repeat('0').take(precision));
+            rendered.extend(std::iter::repeat_n('0', precision));
         }
         rendered.push_str(&format_exp_suffix(0, uppercase));
         return rendered;
@@ -217,7 +217,7 @@ fn format_general(
         // Oracle: `%g` of 0 -> `0`, `%#g` of 0 -> `0.00000` (precision 6).
         if alternate {
             let mut rendered = String::from("0.");
-            rendered.extend(std::iter::repeat('0').take(precision - 1));
+            rendered.extend(std::iter::repeat_n('0', precision - 1));
             return rendered;
         }
         return String::from("0");
@@ -243,7 +243,7 @@ fn format_general(
         body
     } else {
         let mut body = String::from("0.");
-        body.extend(std::iter::repeat('0').take(-(x + 1) as usize));
+        body.extend(std::iter::repeat_n('0', -(x + 1) as usize));
         body.extend(digits.iter().map(|d| decimal_digit_char(*d)));
         body
     };
@@ -349,7 +349,7 @@ fn ensure_general_alternate_form(rendered: &mut String, precision: usize) {
         return;
     }
 
-    let padding: String = std::iter::repeat('0').take(precision - digits).collect();
+    let padding: String = std::iter::repeat_n('0', precision - digits).collect();
     rendered.insert_str(exponent_index, &padding);
 }
 

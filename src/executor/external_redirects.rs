@@ -158,7 +158,7 @@ pub(in crate::executor) fn open_spawn_full_device(target: &str, append: bool) ->
     #[cfg(unix)]
     {
         let opened = if append {
-            OpenOptions::new().write(true).append(true).open(target)
+            OpenOptions::new().append(true).open(target)
         } else {
             OpenOptions::new().write(true).open(target)
         };
@@ -220,9 +220,7 @@ impl Executor {
             .and_then(|map| self.clone_preopened_map(map));
         let plan_result = match &mut plan_clone {
             Some(clone) => self.plan_external_stdio(cmd, Some(clone))?,
-            None => {
-                self.plan_external_stdio(cmd, preopened.as_mut().map(|opened| &mut **opened))?
-            }
+            None => self.plan_external_stdio(cmd, preopened.as_deref_mut())?,
         };
         match plan_result {
             Some(plan) => {
@@ -307,18 +305,10 @@ impl Executor {
         // refusal must not send them back to a by-path open of a
         // target the gate already created (the probe-then-bind
         // residual of rubash#3828).
-        if self.apply_external_combined_output_redirect(
-            cmd,
-            process,
-            preopened.as_mut().map(|opened| &mut **opened),
-        )? {
+        if self.apply_external_combined_output_redirect(cmd, process, preopened.as_deref_mut())? {
             return Ok(());
         }
-        self.apply_external_stdout_redirect(
-            cmd,
-            process,
-            preopened.as_mut().map(|opened| &mut **opened),
-        )?;
+        self.apply_external_stdout_redirect(cmd, process, preopened.as_deref_mut())?;
         self.apply_external_stderr_redirect(cmd, process, preopened)?;
         Ok(())
     }
@@ -374,7 +364,7 @@ impl Executor {
                 // reads None as fd 1. varfd_close_hits_stdio judges
                 // those entries by the descriptor the variable names.
                 redirect.fd_var.is_none()
-                    && redirect.fd.map_or(true, |fd| fd <= 2)
+                    && redirect.fd.is_none_or(|fd| fd <= 2)
                     && matches!(redirect.kind, crate::parser::RedirectKind::CloseOutput)
             })
             || self.varfd_close_hits_stdio(cmd)
@@ -596,9 +586,11 @@ impl Executor {
             } else {
                 ExternalStdioSlot::LiveStderr
             };
-            let is_default_slot = |slot: &ExternalStdioSlot| match (fd, slot) {
-                (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr) => true,
-                _ => false,
+            let is_default_slot = |slot: &ExternalStdioSlot| {
+                matches!(
+                    (fd, slot),
+                    (1, ExternalStdioSlot::LiveStdout) | (2, ExternalStdioSlot::LiveStderr)
+                )
             };
             let Some(entry) = self.fd_table.entries.get(&fd) else {
                 slots.insert(fd, default_slot);
@@ -617,7 +609,10 @@ impl Executor {
             };
             let slot = match write_endpoint {
                 FdWriteEndpoint::Stdout => {
-                    if fd == 1 {
+                    // rubash#4529: fd 1 is only the live alias when it carries
+                    // no frozen dup2 snapshot record (e.g. `{ sort in; } >&3`
+                    // inside `$(...)` sets fd 1's record to fd 3's outer gen).
+                    if fd == 1 && !self.fd_table.stdout_alias_generation.contains_key(&1) {
                         // The live fd-1 alias.
                         ExternalStdioSlot::LiveStdout
                     } else {
@@ -803,6 +798,58 @@ impl Executor {
                 RedirectKind::CombinedOutput | RedirectKind::CombinedAppend => {
                     // `&>file` / `&>>file` (make_cmd.c r_err_and_out family):
                     // one open, fd 2 dups it (redir.c:1030-1037).
+                    // rubash#4537: `/dev/stdout`, `/dev/stderr`, and `/dev/fd/N`
+                    // fresh-open regular-file aliases (preserving O_APPEND /
+                    // truncation) and resolve as dups for pipes and captures.
+                    if let Some(source) = dev_stdio_redirect_fd(&target) {
+                        let slot_is_live_capture = capture_active
+                            && matches!(
+                                resolve_dup_source(self, &slots, &tracked_high_fds, source),
+                                Some(ExternalStdioSlot::LiveStdout)
+                            );
+                        let ambient_is_stdout = matches!(
+                            self.fd_table.write_endpoint(source),
+                            Some(FdWriteEndpoint::Stdout)
+                        );
+                        let ambient_has_capture_gen = matches!(
+                            self.fd_table.stdout_alias_generation.get(&source),
+                            Some(Some(_))
+                        );
+                        let alias_is_capture =
+                            slot_is_live_capture || (ambient_is_stdout && ambient_has_capture_gen);
+                        let fresh = if alias_is_capture {
+                            None
+                        } else {
+                            self.open_alias_spelling_fresh_output_positional(
+                                cmd,
+                                position,
+                                &target,
+                                redirect.append,
+                                redirect.clobber,
+                            )
+                        };
+                        if let Some(opened) = fresh {
+                            let file = opened?;
+                            let stderr = file.try_clone().ok().map(ExternalStdioSlot::Handle);
+                            let Some(stderr) = stderr else {
+                                return Ok(None);
+                            };
+                            slots.insert(1, ExternalStdioSlot::Handle(file));
+                            slots.insert(2, stderr);
+                            continue;
+                        }
+                        let Some(slot1) =
+                            resolve_dup_source(self, &slots, &tracked_high_fds, source)
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(slot2) = slot1.try_clone() else {
+                            return Ok(None);
+                        };
+                        slots.insert(1, slot1);
+                        slots.insert(2, slot2);
+                        continue;
+                    }
                     let Some(file) = self.adopt_preopened_combined_target(
                         position,
                         preopened.as_deref_mut(),
@@ -878,6 +925,58 @@ impl Executor {
                             // Ambiguous/empty expansion was rejected by the
                             // precheck; do not open "" here.
                             return Ok(None);
+                        }
+                        // rubash#4537: `>&/dev/stdout` / `>&/dev/fd/N` is
+                        // r_err_and_out targeting an fd alias; fresh-open
+                        // regular-file aliases and dup pipes/captures.
+                        if let Some(source) = dev_stdio_redirect_fd(word) {
+                            let slot_is_live_capture = capture_active
+                                && matches!(
+                                    resolve_dup_source(self, &slots, &tracked_high_fds, source),
+                                    Some(ExternalStdioSlot::LiveStdout)
+                                );
+                            let ambient_is_stdout = matches!(
+                                self.fd_table.write_endpoint(source),
+                                Some(FdWriteEndpoint::Stdout)
+                            );
+                            let ambient_has_capture_gen = matches!(
+                                self.fd_table.stdout_alias_generation.get(&source),
+                                Some(Some(_))
+                            );
+                            let alias_is_capture = slot_is_live_capture
+                                || (ambient_is_stdout && ambient_has_capture_gen);
+                            let fresh = if alias_is_capture {
+                                None
+                            } else {
+                                self.open_alias_spelling_fresh_output_positional(
+                                    cmd,
+                                    position,
+                                    word,
+                                    redirect.append,
+                                    redirect.clobber,
+                                )
+                            };
+                            if let Some(opened) = fresh {
+                                let file = opened?;
+                                let stderr = file.try_clone().ok().map(ExternalStdioSlot::Handle);
+                                let Some(stderr) = stderr else {
+                                    return Ok(None);
+                                };
+                                slots.insert(1, ExternalStdioSlot::Handle(file));
+                                slots.insert(2, stderr);
+                                continue;
+                            }
+                            let Some(slot1) =
+                                resolve_dup_source(self, &slots, &tracked_high_fds, source)
+                            else {
+                                return Ok(None);
+                            };
+                            let Some(slot2) = slot1.try_clone() else {
+                                return Ok(None);
+                            };
+                            slots.insert(1, slot1);
+                            slots.insert(2, slot2);
+                            continue;
                         }
                         let Some(file) = self.adopt_preopened_combined_target(
                             position,
@@ -1123,16 +1222,13 @@ impl Executor {
     fn adopt_preopened_combined_target(
         &self,
         position: usize,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
         target: &str,
         redirect: &Redirect,
     ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
-        if let Some(file_fd) = preopened
-            .as_deref_mut()
-            .and_then(|opened| opened.remove(&position))
-        {
+        if let Some(file_fd) = preopened.and_then(|opened| opened.remove(&position)) {
             return Ok(Some(file_fd.duplicate_redirect_file()?));
         }
         self.open_external_combined_target(target, redirect)
@@ -1208,7 +1304,12 @@ impl Executor {
         {
             let stdout_target = self.expand_redirect_target(stdout_redirect);
             let stderr_target = self.expand_redirect_target(stderr_redirect);
-            if stdout_target == stderr_target {
+            // rubash#4531: descriptor targets (`>&3 2>&1`) are not filenames;
+            // decline here so the separate stdout/stderr redirectors dup fd 3.
+            if stdout_target == stderr_target
+                && redirect_target_fd(&stdout_target).is_none()
+                && dev_stdio_redirect_fd(&stdout_target).is_none()
+            {
                 // rubash#3875: adopt the gate's one open for the
                 // combined entry when the plan declined (the
                 // plan-side adoption, reused for the legacy branch);
@@ -1217,7 +1318,7 @@ impl Executor {
                 let position = self.output_entry_position(cmd, 1, &stdout_target);
                 let file = match self.adopt_preopened_combined_target(
                     position,
-                    preopened.as_mut().map(|opened| &mut **opened),
+                    preopened.as_deref_mut(),
                     &stdout_target,
                     stdout_redirect,
                 )? {
@@ -1239,14 +1340,18 @@ impl Executor {
         {
             let stdout_target = self.expand_redirect_target(stdout_redirect);
             let stderr_target = self.expand_redirect_target(stderr_redirect);
-            if stdout_target == stderr_target {
+            // rubash#4531: descriptor targets are not filenames (see above).
+            if stdout_target == stderr_target
+                && redirect_target_fd(&stdout_target).is_none()
+                && dev_stdio_redirect_fd(&stdout_target).is_none()
+            {
                 // rubash#3875: same adoption as the truncating pair
                 // above; the classified append open (rubash#1964)
                 // stays for entries the gate never recorded.
                 let position = self.output_entry_position(cmd, 1, &stdout_target);
                 let file = match self.adopt_preopened_combined_target(
                     position,
-                    preopened.as_mut().map(|opened| &mut **opened),
+                    preopened,
                     &stdout_target,
                     stdout_redirect,
                 )? {
@@ -1319,7 +1424,7 @@ impl Executor {
                 &target,
                 redirect.clobber,
                 Some(redirect),
-                preopened.as_mut().map(|opened| &mut **opened),
+                preopened.as_deref_mut(),
             )?;
             redirected = true;
         }
@@ -1347,6 +1452,14 @@ impl Executor {
                     process.stdout(Stdio::piped());
                     self.external_stdio_piped_fallback = true;
                 } else if self.output_fd_redirects_to_stdout(&target) {
+                    // rubash#4529: pipe when a capture is active so the parent
+                    // routes stdout by the target fd's stdout_alias_generation.
+                    if self.stdout_capture.is_some()
+                        || crate::executor::shell_options::stdout_capture_active()
+                    {
+                        process.stdout(Stdio::piped());
+                        self.external_stdio_piped_fallback = true;
+                    }
                 } else if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
                     cmd,
                     self.output_entry_position(cmd, 1, &target),
@@ -1495,11 +1608,7 @@ impl Executor {
     /// with the command's diagnostic envelope and the command
     /// never spawns.
     fn bad_fd_dup_error(source: u32) -> ExecuteError {
-        io::Error::new(
-            io::ErrorKind::Other,
-            format!("{source}: Bad file descriptor"),
-        )
-        .into()
+        io::Error::other(format!("{source}: Bad file descriptor")).into()
     }
 
     /// rubash#3372: `redirect` is the node being applied — the create
@@ -1527,6 +1636,15 @@ impl Executor {
             process.stdout(Stdio::piped());
             self.external_stdio_piped_fallback = true;
         } else if self.output_fd_redirects_to_stdout(target) {
+            // rubash#4529: pipe when a capture is active so the parent routes
+            // stdout by the target fd's stdout_alias_generation instead of
+            // letting the child inherit process stdout.
+            if self.stdout_capture.is_some()
+                || crate::executor::shell_options::stdout_capture_active()
+            {
+                process.stdout(Stdio::piped());
+                self.external_stdio_piped_fallback = true;
+            }
         } else if let Some(opened) = self.open_alias_spelling_fresh_output_positional(
             cmd,
             self.output_entry_position(cmd, 1, target),

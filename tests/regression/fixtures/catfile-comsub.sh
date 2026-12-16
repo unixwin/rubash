@@ -83,3 +83,11 @@ x=$(< es.txt); y=$(< ./es.txt); echo "[$x$y] rc=$?"
 echo "== q12 missing directory"
 x=$(< no/such/dir/f); echo "rc=$?"
 echo done
+# ---------------------------------------------------------------------------
+# q5 deviation note (appended BELOW the executable body so the golden's
+# embedded stderr line numbers stay valid): q5 is a sanctioned divergence,
+# owner-ruled rubash#2919, re-pinned 2026-12-15. GNU consumes the unquoted
+# `\q` escape and names gq.txt; rubash keeps the backslash literal before a
+# path-segment byte (the #2919 accepted cost, `echo a\b` -> `a\b`), so q5
+# reports `g\q.txt: No such file or directory` with rc 1. The golden's q5
+# rows carry the rubash#2919 bytes; every other row stays GNU-captured.

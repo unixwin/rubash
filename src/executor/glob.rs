@@ -3,7 +3,9 @@
 use std::hash::BuildHasher;
 use std::path::{Path, PathBuf};
 
-use crate::executor::path::{shell_directory_entries_in, shell_path_to_windows};
+use crate::executor::path::{
+    anchor_at_session_cwd, shell_directory_entries_in, shell_path_to_windows,
+};
 
 /// G-02: resolve a logical glob directory to its physical backing path,
 /// anchoring relative forms at the session cwd. Before G-02 the relative
@@ -462,6 +464,8 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     PathnameExpansion::Matches(matches)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn pathname_expand_segments<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -502,6 +506,8 @@ fn pathname_expand_segments<S: BuildHasher>(
 /// split the pattern at the LAST unquoted `/` (glob_dirscan semantics), glob
 /// the directory part (recursing when it holds unquoted wildcards), then match
 /// the filename tail inside each directory found.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_filename_expand<S: BuildHasher>(
     pattern: &str,
     nocaseglob: bool,
@@ -603,6 +609,8 @@ fn glob_filename_expand<S: BuildHasher>(
 /// Port of glob.c glob_vector (glob.c:640-930) for one directory: either the
 /// stat fast path for a glob-free tail, or the skipname-filtered scan with the
 /// component matcher and the per-directory GLOBSORT application.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn glob_vector_expand<S: BuildHasher>(
     pattern: &str,
     dir: &str,
@@ -852,6 +860,8 @@ fn case_pattern_matches_nocase(pattern: &str, word: &str) -> bool {
     super::case_pattern_matches(&pattern_lower, &word_lower)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn globstar_expand<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1017,6 +1027,8 @@ fn globstar_expand<S: BuildHasher>(
 // (e.g. **/a/**) expand as a concatenation over every directory matching
 // the prefix: each match contributes its own subtree copy, so results
 // repeat once per matching ancestor and nothing is deduplicated.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn expand_multi_globstar<S: BuildHasher>(
     word: &str,
     nullglob: bool,
@@ -1128,13 +1140,7 @@ fn expand_multi_globstar<S: BuildHasher>(
 // following symlinks, depth-first with each directory level sorted, self
 // first. Hidden directories are skipped unless dotglob.
 #[allow(dead_code)]
-fn star_descend<S: BuildHasher>(
-    logical: &str,
-    physical: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-    dotglob: bool,
-    env_vars: &std::collections::HashMap<String, String, S>,
-) {
+fn star_descend(logical: &str, physical: &Path, out: &mut Vec<(String, PathBuf)>, dotglob: bool) {
     // G-02: the walk carries the physical directory explicitly.
     let entries = match shell_directory_entries_in(physical) {
         Ok(entries) => entries,
@@ -1165,7 +1171,7 @@ fn star_descend<S: BuildHasher>(
         }
         let child_logical = join_path_segment(if logical == "." { "" } else { logical }, &name);
         out.push((child_logical.clone(), child_physical.clone()));
-        star_descend(&child_logical, &child_physical, out, dotglob, env_vars);
+        star_descend(&child_logical, &child_physical, out, dotglob);
     }
 }
 
@@ -1183,6 +1189,9 @@ fn star_descend<S: BuildHasher>(
 // GNU emits the dir verbatim (`x/**` → `x/`, `x//**` → `x//`) while a dir
 // reached by matching has no extra separator (`x/*/**` → `x/y`).
 #[allow(clippy::too_many_arguments)]
+// env_vars is only forwarded down the recursion; it stays so every glob
+// walker in this module shares the same traversal signature.
+#[allow(clippy::only_used_in_recursion)]
 fn collect_multi_globstar_paths<S: BuildHasher>(
     segments: &[&str],
     index: usize,
@@ -1252,10 +1261,8 @@ fn collect_multi_globstar_paths<S: BuildHasher>(
         // is empty. The `**` then must consume at least one real level:
         // `**//e.txt` yields `sub/deep/e.txt`, never `e.txt` itself,
         // while `**/e.txt` still matches at depth zero (rubash#2709).
-        let cwd_self_blocked = logical == "."
-            && segments
-                .get(index + 1)
-                .map_or(false, |next| next.is_empty());
+        let cwd_self_blocked =
+            logical == "." && segments.get(index + 1).is_some_and(|next| next.is_empty());
         if !cwd_self_blocked {
             collect_multi_globstar_paths(
                 segments,
@@ -1458,7 +1465,7 @@ fn collect_multi_globstar<S: BuildHasher>(
             let mut expanded: Vec<(String, PathBuf)> = Vec::new();
             for (logical, physical) in &work {
                 expanded.push((logical.clone(), physical.clone()));
-                star_descend(logical, physical, &mut expanded, dotglob, env_vars);
+                star_descend(logical, physical, &mut expanded, dotglob);
             }
             work = expanded;
             if is_last {
@@ -1551,6 +1558,8 @@ fn unmatched_expansion(word: &str, nullglob: bool, failglob: bool) -> PathnameEx
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn collect_globstar_matches<S: BuildHasher>(
     logical_dir: &str,
     physical_dir: &Path,
@@ -2024,13 +2033,11 @@ fn patscan_group_end(pattern: &[char], open_idx: usize) -> Option<usize> {
                     pnest += 1;
                 }
             }
-            ')' => {
-                if bnest == 0 {
-                    if pnest <= 0 {
-                        return Some(i);
-                    }
-                    pnest -= 1;
+            ')' if bnest == 0 => {
+                if pnest <= 0 {
+                    return Some(i);
                 }
+                pnest -= 1;
             }
             _ => {}
         }
@@ -2325,6 +2332,8 @@ fn gmatch(
 
 /// Port of sm_loop.c EXTMATCH for one extglob group. `paren` is the index of
 /// the group's `(`; the operator is at `paren - 1`.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn extmatch(
     op: char,
     pattern: &[char],
@@ -2365,12 +2374,11 @@ fn extmatch(
                 return true;
             }
             for srest in s..=name.len() {
-                if alternatives.iter().any(|alt| alt_matches(alt, srest)) {
-                    if rest_matches(srest, xflags(srest))
-                        || (srest != s && group_repeat_matches(srest, xflags(srest)))
-                    {
-                        return true;
-                    }
+                if alternatives.iter().any(|alt| alt_matches(alt, srest))
+                    && (rest_matches(srest, xflags(srest))
+                        || (srest != s && group_repeat_matches(srest, xflags(srest))))
+                {
+                    return true;
                 }
             }
             false
@@ -2449,16 +2457,20 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         return p == c;
     }
     if let Some(p) = pattern_byte {
-        return p as u32 == candidate as u32;
+        return p == candidate as u32;
     }
     if let Some(c) = candidate_byte {
         // Only an ASCII literal can name the same byte (GNU compares
         // bytes; a multibyte literal like U+00E9 is bytes C3 A9 in GNU and
         // never equals a lone carried 0xE9).
-        return pattern.is_ascii() && pattern as u32 == c as u32;
+        return pattern.is_ascii() && pattern as u32 == c;
     }
     if nocase {
-        pattern.eq_ignore_ascii_case(&candidate)
+        if pattern.is_ascii() && candidate.is_ascii() {
+            pattern.eq_ignore_ascii_case(&candidate)
+        } else {
+            crate::locale::simple_case_lower(pattern) == crate::locale::simple_case_lower(candidate)
+        }
     } else {
         pattern == candidate
     }
@@ -2561,11 +2573,17 @@ fn globsort_matches<S: BuildHasher>(
     let reverse = spec.kind & SORT_REVERSE != 0;
     let base = spec.kind & !SORT_REVERSE;
     // globsort_buildarray: stat each name once; failures get the null stat
-    // (size -1, times -1), sorting failed entries first.
+    // (size -1, times -1), sorting failed entries first. The match names
+    // are the session's logical spellings, so a relative name anchors at
+    // the session cwd (path.rs anchor_at_session_cwd) — the glob ran in
+    // the directory `cd` moved to, not the process cwd (rubash#2666: with
+    // GLOBSORT=-mtime every stat failed after a `cd`, all keys collapsed
+    // to the null stat, and the reversed name tiebreak surfaced as an
+    // inverted GLOBSORT=±mtime order).
     let stats: Vec<(i64, i64, i64, i64)> = matches
         .iter()
         .map(|name| {
-            let physical = shell_path_to_windows(name, env_vars);
+            let physical = anchor_at_session_cwd(shell_path_to_windows(name, env_vars), env_vars);
             match std::fs::metadata(&physical) {
                 Ok(meta) => {
                     let size = meta.len() as i64;

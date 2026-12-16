@@ -230,7 +230,7 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
     } else {
         ' '
     };
-    let padding: String = std::iter::repeat(pad_char).take(pad).collect();
+    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
 
     if spec.left_adjust {
         format!("{value}{padding}")
@@ -265,8 +265,11 @@ fn apply_width_locale(value: String, spec: &FormatSpec, byte_mode: bool) -> Stri
 /// arg[1] as bytes, so a marker-carried high byte must be seen as the
 /// byte it carries, not as the marker character.
 pub(super) fn locale_byte_span(value: &str) -> Vec<u8> {
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
+    let Some(sentinel) =
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+    else {
+        return value.as_bytes().to_vec();
+    };
     if value.contains(sentinel) {
         crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes())
     } else {
@@ -319,7 +322,7 @@ fn apply_integer_precision(mut digits: String, is_zero: bool, precision: Option<
     }
     let len = digits.chars().count();
     if len < precision {
-        let padding: String = std::iter::repeat('0').take(precision - len).collect();
+        let padding: String = std::iter::repeat_n('0', precision - len).collect();
         digits = format!("{padding}{digits}");
     }
     digits
@@ -341,7 +344,7 @@ pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
     } else {
         ' '
     };
-    let padding: String = std::iter::repeat(pad_char).take(pad).collect();
+    let padding: String = std::iter::repeat_n(pad_char, pad).collect();
 
     if spec.left_adjust {
         format!("{value}{padding}")

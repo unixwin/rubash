@@ -337,10 +337,8 @@ fn pattern_is_literal(pattern: &str) -> bool {
     for (index, ch) in chars.iter().enumerate() {
         match ch {
             '*' | '?' | '[' | '\\' => return false,
-            '+' | '@' | '!' => {
-                if chars.get(index + 1) == Some(&'(') {
-                    return false;
-                }
+            '+' | '@' | '!' if chars.get(index + 1) == Some(&'(') => {
+                return false;
             }
             _ => {}
         }
@@ -507,7 +505,7 @@ where
         width = 40;
     }
     let num = HELP_ENTRIES.len();
-    let height = (num + 1) / 2;
+    let height = num.div_ceil(2);
     for i in 0..height {
         let first = listing_cell(HELP_ENTRIES[i], width, true, layout.multibyte);
         if (i << 1) >= num || i + height >= num {

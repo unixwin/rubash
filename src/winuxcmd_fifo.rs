@@ -87,10 +87,7 @@ pub(crate) fn marker_access_error(path: &Path, write: bool) -> Option<io::Error>
     if write {
         // A write-access verdict without create/truncate side effects
         // (mirrors W_OK): the open itself changes nothing on disk.
-        match std::fs::OpenOptions::new().write(true).open(path) {
-            Ok(_) => None,
-            Err(error) => Some(error),
-        }
+        std::fs::OpenOptions::new().write(true).open(path).err()
     } else {
         None
     }
@@ -305,7 +302,7 @@ mod imp {
             return false;
         };
         let mut buffer = [0u8; 7];
-        matches!(file.read_exact(&mut buffer), Ok(())) && &buffer == FIFO_MARKER
+        matches!(file.read_exact(&mut buffer), Ok(())) && buffer == FIFO_MARKER
     }
 
     pub(super) fn create_winuxcmd_fifo(path: &Path, readonly: bool) -> io::Result<()> {
@@ -406,10 +403,7 @@ mod imp {
             Ok(ConnectMsg::Created(handle)) => handle,
             Ok(ConnectMsg::CreateFailed(error)) => return Err(error),
             Ok(ConnectMsg::Connected(_)) | Err(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Other,
-                    "fifo create thread exited",
-                ));
+                return Err(io::Error::other("fifo create thread exited"));
             }
         };
         loop {
@@ -423,10 +417,7 @@ mod imp {
                     return Err(error);
                 }
                 Ok(ConnectMsg::Created(_)) | Ok(ConnectMsg::CreateFailed(_)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::Other,
-                        "fifo connect thread protocol error",
-                    ));
+                    return Err(io::Error::other("fifo connect thread protocol error"));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     if interrupted() {
@@ -440,10 +431,7 @@ mod imp {
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                     unsafe { CloseHandle(sys_handle(handle)) };
-                    return Err(io::Error::new(
-                        io::ErrorKind::Other,
-                        "fifo connect thread exited",
-                    ));
+                    return Err(io::Error::other("fifo connect thread exited"));
                 }
             }
         }

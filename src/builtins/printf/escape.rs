@@ -285,7 +285,7 @@ where
 }
 
 /// Format a `\u`/`\U` escape (format string).
-
+///
 /// Encode a parsed `\u`/`\U` code point under the active locale.
 ///
 /// GNU printf.def walks the value through u32cconv() (lib/sh/unicode.c) with
@@ -327,7 +327,7 @@ fn unicode_escape_text(codepoint: u32) -> String {
     // backslash is built from its code point so the format strings below stay
     // free of backslash escapes.
     let mut out = String::new();
-    out.push(char::from_u32(0x5c).expect("ASCII backslash is a valid char"));
+    out.push(char::from(0x5c));
     if codepoint <= 0xFFFF {
         out.push('u');
         out.push_str(&format!("{:04X}", codepoint));

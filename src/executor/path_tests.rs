@@ -3902,3 +3902,31 @@ fn windows_shell_path(path: &Path) -> String {
         value
     }
 }
+
+#[test]
+fn collapse_posix_leading_slashes_preserves_double_slash_and_unc() {
+    assert_eq!(collapse_posix_leading_slashes("/////dev", false), "/dev");
+    assert_eq!(collapse_posix_leading_slashes("///tmp/a", false), "/tmp/a");
+    assert_eq!(
+        collapse_posix_leading_slashes("////c/Users", false),
+        "/c/Users"
+    );
+    assert_eq!(collapse_posix_leading_slashes("/////", false), "/");
+    // Exactly two leading slashes stay intact (UNC root / POSIX //).
+    assert_eq!(
+        collapse_posix_leading_slashes("//server/share", false),
+        "//server/share"
+    );
+    assert_eq!(collapse_posix_leading_slashes("//dev", false), "//dev");
+    // Backslash-led UNC / device paths are never collapsed.
+    assert_eq!(
+        collapse_posix_leading_slashes("///server/share", true),
+        "///server/share"
+    );
+    assert_eq!(collapse_posix_leading_slashes("//./CON", true), "//./CON");
+    assert_eq!(collapse_posix_leading_slashes("/dev", false), "/dev");
+    assert_eq!(
+        collapse_posix_leading_slashes("rel/path", false),
+        "rel/path"
+    );
+}

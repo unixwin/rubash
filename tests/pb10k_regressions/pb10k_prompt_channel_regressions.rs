@@ -113,8 +113,7 @@ fn interactive_prompt_renders_dirtrimmed_w() {
     // the post-cd prompt is the one under test.
     let rendered = text
         .lines()
-        .filter(|line| line.contains("left <..."))
-        .last()
+        .rfind(|line| line.contains("left <..."))
         .unwrap_or_else(|| text.lines().last().unwrap_or(""));
     let inner = rendered
         .split_once("left <")

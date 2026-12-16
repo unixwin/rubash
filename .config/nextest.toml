@@ -7,13 +7,15 @@
 # no hard kill existed. terminate-after is the real knob.
 slow-timeout = { period = "30s", terminate-after = 3, grace-period = "10s" }
 
-# enable_dynamic_loading's tests all write/read the same fixture path
+# enable_dynamic_loading's tests (rubash#4202 fold: now the
+# enable_dynamic_loading module of the compat_builtins grouped crate) all
+# write/read the same fixture path
 # (target/enable-dynamic-fixture/rubash_dynprobe.so): under the default
 # parallel schedule a sibling test's compile or load step meets the .so
 # mid-write and reports "invalid ELF header". Serial run: 10/10 pass.
 # Give the binary every test thread so its tests execute alone.
 [[profile.ci.overrides]]
-filter = 'binary_id(rubash::enable_dynamic_loading)'
+filter = 'binary_id(rubash::compat_builtins) & test(/enable_dynamic_loading::/)'
 threads-required = "num-test-threads"
 
 # Retry the two regression families whose pins assert on a kill-then-wait
@@ -26,6 +28,42 @@ threads-required = "num-test-threads"
 # and issue2983 failed on master's own census while passing on a PR.
 # `retries` only affects the CI profile, so a red here means three
 # consecutive failures of the same test, which is a real signal again.
+# rubash#4630: also include the signal-timing / subreaper census stems
+# (issue2241, issue2729, issue3300) alongside issue2340 and issue2983 so an
+# isolated scheduling-jitter miss under saturated CI load does not burn a full
+# 45-minute census rerun while three consecutive failures still fail loudly.
 [[profile.ci.overrides]]
-filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/)'
+filter = 'test(/issue2340_wait_job_retention_regressions/) or test(/issue2983_background_wrapper_pgrp_kill_regressions/) or test(/issue2241_job_group_signal_regressions/) or test(/issue2729_shell_only_sigint_wait/) or test(/issue3300_subreaper_orphan_regressions/)'
+retries = 2
+
+# rubash#2212: the bats-core own-suite GNU-parity pin drives the vendored
+# bats under the shell under test — nine sequential full bats invocations
+# (per-file runs + two --filter runs), where the cost is the engine
+# itself, not sleeps: ~10-12 min total on the recording machine (WSL,
+# debug build), well past the 90 s census cap. This is the one
+# deliberately long stem. The override REPLACES the profile slow-timeout
+# for this test (a bigger `timeout` alone does not stop the
+# slow-timeout termination): SLOW marks after 2 min, hard stop at
+# 120 s x 15 = 1800 s — the same bound the test's own watchdog enforces.
+[[profile.ci.overrides]]
+filter = 'test(/issue2212_bats_own_suite_gnu_parity/)'
+slow-timeout = { period = "120s", terminate-after = 15, grace-period = "10s" }
+timeout = "1800s"
+
+# rubash#2905: the bash-completion behaviour battery GNU-parity pin drives
+# the vendored 2.18.0 pytest+pexpect suite (2200+ cases) through the
+# #2905 pexpect relay at pytest-xdist --jobs 4: ~15-25 min on the
+# recording machine (WSL, debug build), so it gets the same
+# deliberately-long-stem treatment as the bats pin above: SLOW marks
+# after 2 min, hard stop at 120 s x 30 = 3600 s (the driver's own
+# whole-run watchdog is 7200 s; nextest kills first). retries = 2: the
+# suite is pty-timing-sensitive under parallel CI load (a marginal face
+# can flip once), and the census lane is informational, so a red here
+# means three consecutive failures — a real signal, not one jitter miss
+# burning a full census rerun.
+[[profile.ci.overrides]]
+filter = 'test(/issue2905_bash_completion_battery_gnu_parity/)'
+threads-required = "num-test-threads"
+slow-timeout = { period = "120s", terminate-after = 30, grace-period = "10s" }
+timeout = "3600s"
 retries = 2

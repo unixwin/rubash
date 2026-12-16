@@ -139,7 +139,7 @@ mod assignments {
         let tokens = tokenize(input);
         // PATH=/usr/bin: and $PATH are separate tokens because $ starts a new word
         assert!(
-            tokens.len() >= 1,
+            !tokens.is_empty(),
             "Expected at least 1 token, got {}",
             tokens.len()
         );

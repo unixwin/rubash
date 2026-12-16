@@ -108,6 +108,32 @@ pub(crate) fn note_console_ctrl_z() -> bool {
     }
 }
 
+/// Deliver a console `CTRL_\` (the host's `0x1c` keypress) — the quit face
+/// beside [`note_console_ctrl_c`] and [`note_console_ctrl_z`] (rubash#4607,
+/// companion to niubash#1215 DT3). Returns whether a quit-eligible foreground
+/// wait took it.
+///
+/// Interactive shells ignore `SIGQUIT` for themselves (GNU `sig.c:333`), so
+/// routing `Ctrl-\` into the shell's self-signal queue cannot kill a
+/// foreground job. Instead, the request goes to the console quit channel
+/// (`signals::console_quit`): the eligible foreground wait in progress
+/// terminates its job with `SIGQUIT` (`$? = 131`, `Quit` notice), while with
+/// no foreground wait open (or when `trap '' QUIT` is active) the request is
+/// dropped and `false` is returned.
+///
+/// Unix: no-op (returns `false`) — the kernel delivers `SIGQUIT` to the
+/// foreground process group itself and `waitpid` reports the death.
+pub(crate) fn note_console_ctrl_quit() -> bool {
+    #[cfg(not(unix))]
+    {
+        crate::signals::console_quit::console_quit_channel().request_quit()
+    }
+    #[cfg(unix)]
+    {
+        false
+    }
+}
+
 // rubash#375/perf3: the per-command signal-poll's Windows-port catch_flag.
 // GNU run_pending_traps (trap.c:336) is `if (catch_flag == 0) return;` —
 // one int test, because the KERNEL handler (sig.c trap_handler) sets
@@ -161,7 +187,7 @@ ubash-signal-hint-";
                 event_name(pid).as_ptr(),
             )
         };
-        (!handle.is_null()).then(|| HintHandle(handle))
+        (!handle.is_null()).then_some(HintHandle(handle))
     }
 
     fn hint_handle() -> Option<HANDLE> {
@@ -852,12 +878,12 @@ pub fn background_wrapper_role_armed() -> bool {
 ///     replaces could wake after the body had run on into the next
 ///     commands, which is what made `kill -USR1 $BASHPID` in an
 ///     async body's first commands print output it must never reach.
-/// A trap installed by the wrapper's own body therefore keeps
-/// priority over the proxy (the reconcile replaces the relay
-/// handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
-/// keep the standing rubash#737 contract — PDEATHSIG still arms
-/// for wrapper-spawned children, so an uncatchable wrapper death
-/// behaves exactly as it did before this relay existed.
+///     A trap installed by the wrapper's own body therefore keeps
+///     priority over the proxy (the reconcile replaces the relay
+///     handler), and signals the relay cannot catch (SIGKILL/SIGSTOP)
+///     keep the standing rubash#737 contract — PDEATHSIG still arms
+///     for wrapper-spawned children, so an uncatchable wrapper death
+///     behaves exactly as it did before this relay existed.
 ///
 /// The set is the asynchronous, externally addressable kill
 /// family. Deliberately excluded: SIGKILL/SIGSTOP (uncatchable),
@@ -1542,7 +1568,7 @@ mod pdeathsig_expected_parent_tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo ARMED-ALIVE"]);
         unsafe {
-            cmd.pre_exec(|| child_pre_exec_reset());
+            cmd.pre_exec(child_pre_exec_reset);
         }
         cmd.status().expect("spawn armed child")
     }

@@ -765,6 +765,54 @@ fn dequote_word(word: &str) -> String {
     out
 }
 
+/// The engine's canonical builtin command names (rubash#4249
+/// Phase 1): the contract export of the table the command-name
+/// completion and the syntax projections consult. Sorted, so
+/// consumers may binary-search it the way the engine does. A pure
+/// function of the engine's builtin matrix — no session state.
+pub fn builtin_command_names() -> &'static [&'static str] {
+    crate::executor::Executor::builtin_command_names()
+}
+
+/// The engine's heredoc arm of the read-time EOF gate (rubash#4249
+/// Phase 1): a heredoc delimiter word whose quote never closes. The
+/// contract form of the predicate hosts consult when deciding
+/// whether a script must take the engine's grouped reader
+/// ([`Session::run`]) instead of a per-line host route.
+///
+/// [`Session::run`]: crate::api::Session::run
+pub fn heredoc_delimiter_unclosed(script: &str) -> bool {
+    crate::script_driver::heredoc_delimiter_unclosed_quote(script).is_some()
+}
+
+/// The engine's generic arm of the read-time EOF gate (rubash#4249
+/// Phase 1): an unclosed quote, backtick, `${` or `$(` in the given
+/// posix mode. The contract form of the read-time completeness
+/// predicate beside [`Session::needs_more_input`], which answers a
+/// different question (stdin-completeness with compound tracking
+/// and a terminal channel, where a stray `)` reads as complete).
+///
+/// [`Session::needs_more_input`]: crate::api::Session::needs_more_input
+pub fn has_unclosed_input_syntax(script: &str, posix: bool) -> bool {
+    crate::lexer::has_unclosed_input_syntax_posix(script, posix)
+}
+
+/// Whether the script turns history on (`set -H`, `set -o history`
+/// and kin, rubash#4249 Phase 1), so it needs the engine's
+/// line-group reader. The contract form of the script-route
+/// admission predicate.
+pub fn script_uses_history(script: &str) -> bool {
+    crate::script_driver::script_uses_history(script)
+}
+
+/// Whether the script needs read-time alias expansion (rubash#4249
+/// Phase 1): aliases live at reader start, or the text defines or
+/// enables them. The contract form of the script-route admission
+/// predicate.
+pub fn script_uses_aliases(script: &str, alias_live_at_start: bool) -> bool {
+    crate::script_driver::script_uses_aliases(script, alias_live_at_start)
+}
+
 /// Whether the engine's builtin table names `name`.
 fn is_builtin_name(name: &str) -> bool {
     crate::executor::Executor::builtin_command_names()

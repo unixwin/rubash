@@ -28,3 +28,22 @@ tests/regression/golden/** -text
 tests/regression/snapshots/** -text
 tests/regression/corpus/** -text
 LICENSE text eol=lf
+
+# tests/fixtures/ecosuite/bats-core (rubash#2212): the vendored bats-core
+# tree is a byte-pin of the upstream release tarball (sha256 in the fixture
+# README) and the own-suite TSV ledgers are sha256-verified rows; never let
+# autocrlf smudge either side.
+tests/fixtures/ecosuite/bats-core/** -text
+
+# tests/fixtures/ecosuite/oil + mksh (rubash#2909): the vendored upstream
+# spec-suite trees are byte-pins of the release tarballs (sha256 in the
+# fixture READMEs, verified by upstream.sha256 manifests); check.t carries
+# Latin-1 high bytes. Never let autocrlf smudge either side.
+tests/fixtures/ecosuite/oil/** -text
+tests/fixtures/ecosuite/mksh/** -text
+
+# tests/fixtures/ecosuite/bash-completion (rubash#2905): the vendored
+# bash-completion 2.18.0 suite tree is a byte-pin of the upstream release
+# tarball (sha256 in the fixture README) and the verdict TSVs are
+# path-masked evidence rows; never let autocrlf smudge either side.
+tests/fixtures/ecosuite/bash-completion/** -text

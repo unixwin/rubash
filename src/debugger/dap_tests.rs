@@ -523,9 +523,9 @@ fn dap_breakpoints_hit_and_dead_line_verdicts() {
         .and_then(Json::as_array)
         .expect("entries");
     assert_eq!(entries.len(), 2);
-    assert_eq!(b(&entries[0], "verified"), false);
+    assert!(!b(&entries[0], "verified"));
     assert_eq!(s(&entries[0], "message"), "no command on this line");
-    assert_eq!(b(&entries[1], "verified"), true);
+    assert!(b(&entries[1], "verified"));
     let hit_id = i(&entries[1], "id");
     client.ok("configurationDone", Json::obj(vec![]));
     let stopped = client.take_event("stopped");
@@ -602,7 +602,7 @@ fn dap_breakpoint_in_sourced_file_pending_then_verified() {
         .get("breakpoints")
         .and_then(Json::as_array)
         .expect("entries");
-    assert_eq!(b(&entries[0], "verified"), false);
+    assert!(!b(&entries[0], "verified"));
     assert!(
         s(&entries[0], "message").starts_with("pending"),
         "pending message: {}",
@@ -613,7 +613,7 @@ fn dap_breakpoint_in_sourced_file_pending_then_verified() {
     let changed = client.take_event("breakpoint");
     assert_eq!(s(&changed, "reason"), "changed");
     let entry = changed.get("breakpoint").expect("breakpoint object");
-    assert_eq!(b(entry, "verified"), true);
+    assert!(b(entry, "verified"));
     let stopped = client.take_event("stopped");
     assert_eq!(s(&stopped, "reason"), "breakpoint");
     let trace = client.ok("stackTrace", Json::obj(vec![]));
@@ -1392,7 +1392,7 @@ impl StopLoop for WatchProbeLoop {
             }
         }
         if let Some(stop) = session.last_stop() {
-            self.stops.borrow_mut().push(stop.reason.clone());
+            self.stops.borrow_mut().push(stop.reason);
         }
         if !self.served_entry {
             self.served_entry = true;
@@ -1607,7 +1607,7 @@ fn watch_prepass_rejected_expression_never_diffs() {
     );
     assert_eq!(run.status, 0);
     assert!(run.changes.is_empty(), "changes: {:?}", run.changes);
-    assert_eq!(run.executor.get_env("V").as_deref(), Some("2"));
+    assert_eq!(run.executor.get_env("V"), Some("2"));
 }
 
 /// The design's documented limit (§5.4): a watch alone never
@@ -1626,7 +1626,7 @@ fn watch_only_table_stays_inert_between_stops() {
     assert_eq!(run.status, 0);
     assert_eq!(run.stops, vec![StopReason::Entry]);
     assert!(run.changes.is_empty());
-    assert_eq!(run.executor.get_env("DONE").as_deref(), Some("yes"));
+    assert_eq!(run.executor.get_env("DONE"), Some("yes"));
 }
 
 // ---------------------------------------------------------------------
@@ -1730,7 +1730,7 @@ fn dap_conditional_breakpoint_stops_only_when_the_condition_holds() {
         .get("breakpoints")
         .and_then(Json::as_array)
         .expect("entries");
-    assert_eq!(b(&entries[0], "verified"), true);
+    assert!(b(&entries[0], "verified"));
     client.ok("configurationDone", Json::obj(vec![]));
     let stopped = client.take_event("stopped");
     assert_eq!(s(&stopped, "reason"), "breakpoint");
@@ -1783,8 +1783,8 @@ fn dap_function_breakpoints_verify_and_hit() {
         .get("breakpoints")
         .and_then(Json::as_array)
         .expect("entries");
-    assert_eq!(b(&entries[0], "verified"), true);
-    assert_eq!(b(&entries[1], "verified"), false);
+    assert!(b(&entries[0], "verified"));
+    assert!(!b(&entries[1], "verified"));
     assert!(s(&entries[1], "message").starts_with("pending"));
     client.ok("configurationDone", Json::obj(vec![]));
     let stopped = client.take_event("stopped");

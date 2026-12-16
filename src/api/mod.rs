@@ -92,6 +92,7 @@ pub mod diagnostic;
 pub mod events;
 pub mod finish;
 pub mod session;
+pub mod signal;
 pub mod syntax;
 pub mod views;
 
@@ -110,16 +111,29 @@ pub use diagnostic::{Diagnostic, DiagnosticKind, ParseFailure, SessionError};
 pub use events::{CommandEvent, JobInfo, SessionEvents};
 pub use finish::{Finish, FinishDuties, FinishOutcome, SessionHistoryWrite};
 pub use session::{
-    CloseReport, Flow, InvocationShape, ParsedUnit, PreparedLine, RespawnSource, RunClassification,
-    RunOptions, RunOutcome, RunUnwind, Session, SessionBuilder,
+    AstRunOutcome, CloseReport, Flow, InvocationShape, ParsedUnit, PreparedLine, RespawnSource,
+    RunClassification, RunOptions, RunOutcome, RunUnwind, Session, SessionBuilder,
 };
+pub use signal::ConsoleSignalHandle;
 pub use syntax::{
-    FunctionSite, LineClass, SyntaxView, TokenKindView, TokenRole, TokenSpan, TokenView,
+    builtin_command_names, FunctionSite, LineClass, SyntaxView, TokenKindView, TokenRole,
+    TokenSpan, TokenView,
 };
 pub use views::{OptionState, OptionsView, StateViews, VariableSnapshot, VariablesView};
 
-pub use crate::executor::HostExternalCommandOutput;
+pub use crate::executor::{BindXRunOutcome, HostExternalCommandOutput};
 pub use crate::history::{HistoryProvider, SharedHistoryProvider};
+
+/// GNU's HISTSIZE / HISTFILESIZE value rule (variables.c
+/// sv_histsize, rubash#4249 Phase 1): a limit of `None` (no limit)
+/// for an unset, empty, negative or non-numeric value, `Some(n)`
+/// otherwise. The pure-function form of the read the engine's own
+/// history list applies; hosts mirror it for their history
+/// settings snapshot, and the engine and the host can never
+/// disagree about what a HISTSIZE means.
+pub fn history_size_limit(value: Option<&str>) -> Option<usize> {
+    crate::history::SessionHistory::size_limit(value)
+}
 
 #[cfg(test)]
 mod consumer_tests;

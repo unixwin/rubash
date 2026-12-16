@@ -342,9 +342,7 @@ fn copy_dollar_paren_body(
             }
             ')' if case_depth == 0 || nested_case_subst > 0 => {
                 depth = depth.saturating_sub(1);
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     break;
                 }
@@ -827,9 +825,7 @@ fn parse_bre_atoms(
                             end += 1;
                         }
                         if pattern.get(end) == Some(&':') && pattern.get(end + 1) == Some(&']') {
-                            let Some(class_ranges) = named_char_class_ranges(&name) else {
-                                return None;
-                            };
+                            let class_ranges = named_char_class_ranges(&name)?;
                             ranges.extend(class_ranges);
                             index = end + 2;
                             continue;
@@ -975,6 +971,8 @@ fn bre_match_pieces(
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn bre_match_repetitions(
     piece: &BrePiece,
     rest: &[BrePiece],

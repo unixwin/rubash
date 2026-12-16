@@ -211,9 +211,7 @@ impl Executor {
         // stdio, bypassing every enclosing redirect).
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("command") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::command::execute_with_io(
                 row,
@@ -223,6 +221,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::command::CommandAction::Complete(1)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         match action {

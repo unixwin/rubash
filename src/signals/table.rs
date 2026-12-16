@@ -246,7 +246,7 @@ pub(crate) fn decode_signal_name_for_platform(
 /// loop must adjudicate them by the kernel's ESRCH-before-EINVAL
 /// order (kill.def:194-216) instead of delivering them.
 pub(crate) fn is_trap_pseudo_signal(signal: i32) -> bool {
-    matches!(signal, 65 | 66 | 67)
+    matches!(signal, 65..=67)
 }
 
 /// GNU trap.c:236 decode_signal, whole spec: a valid_number is the
@@ -269,8 +269,7 @@ pub(crate) fn decode_signal_spec_for_platform(
         if number == 0 {
             return Some(0);
         }
-        return (number >= 1
-            && number <= 64
+        return ((1..=64).contains(&number)
             && signal_name_for_platform(platform, number as i32).is_some())
         .then_some(number as i32);
     }
@@ -374,28 +373,28 @@ mod signal_table_tests {
     /// Number→name for the libc constants of THIS platform.
     #[test]
     fn libc_numbers_translate_to_names() {
-        assert_eq!(super::signal_name(libc::SIGHUP as i32), Some("HUP"));
-        assert_eq!(super::signal_name(libc::SIGINT as i32), Some("INT"));
-        assert_eq!(super::signal_name(libc::SIGUSR1 as i32), Some("USR1"));
-        assert_eq!(super::signal_name(libc::SIGUSR2 as i32), Some("USR2"));
-        assert_eq!(super::signal_name(libc::SIGCHLD as i32), Some("CHLD"));
-        assert_eq!(super::signal_name(libc::SIGCONT as i32), Some("CONT"));
-        assert_eq!(super::signal_name(libc::SIGSTOP as i32), Some("STOP"));
-        assert_eq!(super::signal_name(libc::SIGTSTP as i32), Some("TSTP"));
-        assert_eq!(super::signal_name(libc::SIGTERM as i32), Some("TERM"));
+        assert_eq!(super::signal_name(libc::SIGHUP), Some("HUP"));
+        assert_eq!(super::signal_name(libc::SIGINT), Some("INT"));
+        assert_eq!(super::signal_name(libc::SIGUSR1), Some("USR1"));
+        assert_eq!(super::signal_name(libc::SIGUSR2), Some("USR2"));
+        assert_eq!(super::signal_name(libc::SIGCHLD), Some("CHLD"));
+        assert_eq!(super::signal_name(libc::SIGCONT), Some("CONT"));
+        assert_eq!(super::signal_name(libc::SIGSTOP), Some("STOP"));
+        assert_eq!(super::signal_name(libc::SIGTSTP), Some("TSTP"));
+        assert_eq!(super::signal_name(libc::SIGTERM), Some("TERM"));
     }
 
     /// Name→number round trip through the public spec parser.
     #[test]
     fn names_translate_to_libc_numbers() {
         for (name, constant) in [
-            ("HUP", libc::SIGHUP as i32),
-            ("USR1", libc::SIGUSR1 as i32),
-            ("USR2", libc::SIGUSR2 as i32),
-            ("CHLD", libc::SIGCHLD as i32),
-            ("CONT", libc::SIGCONT as i32),
-            ("STOP", libc::SIGSTOP as i32),
-            ("TSTP", libc::SIGTSTP as i32),
+            ("HUP", libc::SIGHUP),
+            ("USR1", libc::SIGUSR1),
+            ("USR2", libc::SIGUSR2),
+            ("CHLD", libc::SIGCHLD),
+            ("CONT", libc::SIGCONT),
+            ("STOP", libc::SIGSTOP),
+            ("TSTP", libc::SIGTSTP),
         ] {
             assert_eq!(
                 super::signal_number_for_spec(name),
@@ -411,7 +410,7 @@ mod signal_table_tests {
         // `kill -l <number>` prints the name; `kill -l SIG<name>` prints the
         // number (kill.def list_signals translation).
         assert_eq!(
-            super::translate_signal(&(libc::SIGUSR1 as i32).to_string()),
+            super::translate_signal(&libc::SIGUSR1.to_string()),
             Some("USR1")
         );
     }
@@ -420,8 +419,8 @@ mod signal_table_tests {
     fn sigchld_and_sigcont_constants_match_table() {
         assert_eq!(super::signal_name(super::SIGCHLD_NUMBER), Some("CHLD"));
         assert_eq!(super::signal_name(super::SIGCONT_NUMBER), Some("CONT"));
-        assert_eq!(super::SIGCHLD_NUMBER, libc::SIGCHLD as i32);
-        assert_eq!(super::SIGCONT_NUMBER, libc::SIGCONT as i32);
+        assert_eq!(super::SIGCHLD_NUMBER, libc::SIGCHLD);
+        assert_eq!(super::SIGCONT_NUMBER, libc::SIGCONT);
     }
 
     /// Linux keeps the POSIX realtime block with GNU's arithmetic names
@@ -442,9 +441,9 @@ mod signal_table_tests {
         assert_eq!(super::signal_number_for_spec("RTMIN+1"), Some(35));
         assert_eq!(super::signal_number_for_spec("RTMAX"), Some(64));
         assert_eq!(super::signal_number_for_spec("SIGRTMIN+3"), Some(37));
-        assert_eq!(super::signal_name(libc::SIGSTKFLT as i32), Some("STKFLT"));
-        assert_eq!(super::signal_name(libc::SIGPWR as i32), Some("PWR"));
-        assert_eq!(super::signal_name(libc::SIGIO as i32), Some("IO"));
+        assert_eq!(super::signal_name(libc::SIGSTKFLT), Some("STKFLT"));
+        assert_eq!(super::signal_name(libc::SIGPWR), Some("PWR"));
+        assert_eq!(super::signal_name(libc::SIGIO), Some("IO"));
     }
 
     /// Android keeps its own POSIX realtime block at 41..64 with GNU's

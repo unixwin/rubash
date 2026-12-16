@@ -72,7 +72,7 @@ pub(in crate::executor) fn command_has_no_effect(cmd: &CommandNode) -> bool {
         && cmd
             .brace_group
             .as_ref()
-            .map_or(true, |bg| bg.body.iter().all(command_has_no_effect))
+            .is_none_or(|bg| bg.body.iter().all(command_has_no_effect))
 }
 
 pub(in crate::executor) fn normalize_leading_assignment_words(cmd: &mut CommandNode) {

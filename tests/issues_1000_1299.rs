@@ -20,6 +20,8 @@ mod issue1020_set_redirect_regressions;
 mod issue1021_exec_procsub_regressions;
 #[path = "issues_1000_1299/issue1023_coproc_unbind.rs"]
 mod issue1023_coproc_unbind;
+#[path = "issues_1000_1299/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs"]
+mod issue1025_1026_1068_1103_1359_redirect_fd_regressions;
 #[path = "issues_1000_1299/issue1029_1067_1241_1253_glob_expand_quote_regressions.rs"]
 mod issue1029_1067_1241_1253_glob_expand_quote_regressions;
 #[path = "issues_1000_1299/issue1030_ostype_machtype_identity.rs"]

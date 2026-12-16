@@ -35,8 +35,8 @@
 //!   chmod 600 d/f      -> rc 0, mode 600 (both; lock)
 //!   chmod 600 d        -> rc 0, mode 600 (both; lock)
 //!
-//! These pins assert completion forms (stderr bytes + exit status
-//! + physical modes), never timing. Unix only: the emulated file
+//! These pins assert completion forms (stderr bytes, exit status,
+//! physical modes), never timing. Unix only: the emulated file
 //! builtins' anchor machinery is a Unix face in the suite (the
 //! classification itself is platform-neutral).
 

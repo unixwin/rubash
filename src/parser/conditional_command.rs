@@ -25,11 +25,11 @@ pub(super) fn parse_conditional_command(
         .enumerate()
         .map(|(index, (arg, raw))| build_word_metadata(index, arg, raw))
         .collect::<Vec<_>>();
-    let expression_arg_parts = merged_args
-        .last()
-        .is_some_and(|(arg, _, _, _)| arg == "]]")
-        .then(|| &merged_args[..merged_args.len() - 1])
-        .unwrap_or(merged_args.as_slice());
+    let expression_arg_parts = if merged_args.last().is_some_and(|(arg, _, _, _)| arg == "]]") {
+        &merged_args[..merged_args.len() - 1]
+    } else {
+        merged_args.as_slice()
+    };
     let expression_args: Vec<(String, String)> = expression_arg_parts
         .iter()
         .map(|(value, raw, _, _)| (value.clone(), raw.clone()))
@@ -86,8 +86,8 @@ pub(super) fn parse_conditional_command(
 
 /// parse.y cond_term/cond_and/cond_or (5038-5246) + cond_error (5013-5029)
 /// + report_syntax_error (6833-6900): run GNU's recursive-descent
-/// conditional grammar over the collected arguments and encode the exact
-/// diagnostic sequence GNU prints for `[[` syntax errors.
+///   conditional grammar over the collected arguments and encode the exact
+///   diagnostic sequence GNU prints for `[[` syntax errors.
 ///
 /// Marker spec for `__RUBASH_PARSE_ERROR_COND__` (PARSE_ERROR_FIELD_SEP):
 ///   `near` SEP near_token SEP near_line SEP (msg_line SOH msg)*
@@ -1529,8 +1529,7 @@ fn collect_conditional_args(tokens: &[Token], mut index: usize, end: usize) -> V
             // merge_pattern_rhs_fragments' operator predicate: a `=~'
             // whose own predecessor is not a structural token opens a
             // single-word regexp RHS (parse.y:5166 PST_REGEXP).
-            regexp_rhs_pending =
-                value == "=~" && !args.last().is_some_and(|prev| is_cond_structure(prev));
+            regexp_rhs_pending = value == "=~" && !args.last().is_some_and(is_cond_structure);
             args.push((value, raw, ws, tokens[index].position));
             index = next_i;
             continue;
@@ -1813,8 +1812,7 @@ fn strip_conditional_quote_markers(value: &str) -> String {
 /// here. Mirrors conditional_end_candidates' paren-depth walk.
 fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> {
     let mut depth = 0isize;
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
@@ -1844,7 +1842,7 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
                     | "&&"
                     | "||"
             ) {
-                return Some(index);
+                return Some(start + 1 + offset);
             }
         }
     }
@@ -1854,14 +1852,13 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
 fn conditional_end_candidates(tokens: &[Token], start: usize) -> Vec<usize> {
     let mut depth = 0isize;
     let mut candidates = Vec::new();
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
             depth = (depth - 1).max(0);
         } else if token.raw == "]]" && depth == 0 {
-            candidates.push(index);
+            candidates.push(start + 1 + offset);
         }
     }
     candidates

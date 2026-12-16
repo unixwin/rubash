@@ -6,17 +6,17 @@
 //! GetConsoleMode/SetConsoleMode on stdin's console handle:
 //!
 //! - `raw`      — per-character unreflected input: LINE_INPUT, ECHO_INPUT
-//!                and PROCESSED_INPUT cleared (GNU raw turns off icanon,
-//!                echo and isig; PROCESSED_INPUT is the isig carrier).
+//!   and PROCESSED_INPUT cleared (GNU raw turns off icanon,
+//!   echo and isig; PROCESSED_INPUT is the isig carrier).
 //! - `-raw` / `cooked` / `sane` — the canonical set restored: PROCESSED,
-//!                LINE and ECHO set, everything else untouched.
+//!   LINE and ECHO set, everything else untouched.
 //! - `echo` / `-echo` — ECHO_INPUT bit. The console couples ECHO to LINE
-//!                (SetConsoleMode rejects ECHO without LINE), so `echo` on
-//!                a raw terminal also restores LINE — the closest honest
-//!                mapping of `stty echo`.
+//!   (SetConsoleMode rejects ECHO without LINE), so `echo` on
+//!   a raw terminal also restores LINE — the closest honest
+//!   mapping of `stty echo`.
 //! - `icanon` / `-icanon` — LINE_INPUT; `isig` / `-isig` —
-//!                PROCESSED_INPUT (the same carriers `raw`/`sane` use,
-//!                matching the WinuxCmd applet's effective-setting set).
+//!   PROCESSED_INPUT (the same carriers `raw`/`sane` use,
+//!   matching the WinuxCmd applet's effective-setting set).
 //! - `size`     — `rows cols` from the console screen buffer window.
 //! - `cols` / `columns` / `rows` — the single geometry value (GNU query
 //!   operands, served from the same screen-buffer query so the faces
@@ -612,8 +612,8 @@ fn console_resize(rows: Option<u32>, cols: Option<u32>) -> Result<(), ()> {
     // cursor must stay inside).
     let buf_x = (info.dwSize.X as u16).max(new_cols as u16);
     let buf_y = (info.dwSize.Y as u16).max(new_rows as u16);
-    if buf_x != (info.dwSize.X as u16) || buf_y != (info.dwSize.Y as u16) {
-        if unsafe {
+    if (buf_x != (info.dwSize.X as u16) || buf_y != (info.dwSize.Y as u16))
+        && unsafe {
             SetConsoleScreenBufferSize(
                 console_out,
                 COORD {
@@ -622,12 +622,11 @@ fn console_resize(rows: Option<u32>, cols: Option<u32>) -> Result<(), ()> {
                 },
             )
         } == 0
-        {
-            unsafe {
-                CloseHandle(console_out);
-            }
-            return Err(());
+    {
+        unsafe {
+            CloseHandle(console_out);
         }
+        return Err(());
     }
     let window = SMALL_RECT {
         Left: 0,
@@ -948,7 +947,7 @@ fn stty_dimension_unix(stdout: &mut Vec<u8>, rows: bool) -> Result<(), ()> {
 /// otherwise.
 #[cfg(unix)]
 fn visible_cc(cc: u8) -> String {
-    if cc == libc::_POSIX_VDISABLE as u8 {
+    if cc == libc::_POSIX_VDISABLE {
         return "<undef>".to_string();
     }
     let mut out = String::new();
@@ -1035,8 +1034,8 @@ fn display_all_unix(stdout: &mut Vec<u8>) -> Result<(), ()> {
     stdout.extend_from_slice(
         format!(
             "min = {}; time = {};\n",
-            term.c_cc[libc::VMIN as usize],
-            term.c_cc[libc::VTIME as usize]
+            term.c_cc[libc::VMIN],
+            term.c_cc[libc::VTIME]
         )
         .as_bytes(),
     );

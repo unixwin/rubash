@@ -96,11 +96,9 @@ pub(in crate::executor) fn parse_indirect_pattern_removal(
 /// stripping to empty). Mirrors the greedy pairing of
 /// shell_text_to_raw_bytes.
 pub(in crate::executor) fn marker_pair_split_points(value: &str) -> Vec<usize> {
-    if !value.contains(
-        char::from_u32(crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
-            .expect("sentinel is valid"),
-    ) && !value.contains(crate::executor::markers::LITERAL_CHAR_ESCAPE)
-    {
+    let has_raw = char::from_u32(crate::executor::markers::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel));
+    if !has_raw && !value.contains(crate::executor::markers::LITERAL_CHAR_ESCAPE) {
         return Vec::new();
     }
     let mut points = Vec::new();
@@ -294,10 +292,8 @@ pub(in crate::executor) fn remove_matching_suffix(
 
 /// Check if the pattern contains raw-byte marker sentinels (U+E000).
 fn pattern_has_raw_byte_markers(pattern: &str) -> bool {
-    pattern.contains(
-        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-            .expect("raw-byte sentinel is a valid char"),
-    )
+    let raw = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE);
+    raw.is_some_and(|sentinel| pattern.contains(sentinel))
 }
 
 /// Byte-level prefix removal for patterns containing raw-byte markers.
@@ -384,10 +380,8 @@ pub(in crate::executor) fn pattern_uses_extglob_syntax(pattern: &str) -> bool {
                 index += 2;
                 continue;
             }
-            '+' | '*' | '?' | '@' | '!' => {
-                if chars.get(index + 1) == Some(&'(') {
-                    return true;
-                }
+            '+' | '*' | '?' | '@' | '!' if chars.get(index + 1) == Some(&'(') => {
+                return true;
             }
             _ => {}
         }
@@ -545,7 +539,7 @@ fn decode_parameter_pattern_quotes_impl(pattern: &str, source_quotes: bool) -> S
                     index += 1;
                     continue;
                 }
-                if !chars[index + 1..].iter().any(|ch| *ch == '"') {
+                if !chars[index + 1..].contains(&'"') {
                     output.push('"');
                     index += 1;
                     continue;
@@ -606,7 +600,34 @@ fn decode_parameter_pattern_quotes_impl(pattern: &str, source_quotes: bool) -> S
 /// escaped form -- the embedded expander turns `\$` / \` / `\"` into data
 /// characters instead of opening a substitution or a quote span.
 fn push_literal_pattern_str(output: &mut String, value: &str) {
-    for ch in value.chars() {
+    use crate::executor::markers::{COMSUB_PAYLOAD_SENTINEL, LITERAL_CHAR_ESCAPE};
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        // rubash#4653: preserve U+E400 literal-escape pairs and
+        // `U+E319<hex><hex>;` comsub payload carriers intact so CTLESC is not
+        // injected between the hex digits and `;` (which would prevent the
+        // pattern matcher's `decode_payload_sentinels_to_pairs` from decoding
+        // control bytes like `\001`).
+        if ch == LITERAL_CHAR_ESCAPE {
+            output.push(ch);
+            if let Some(next) = chars.next() {
+                output.push(next);
+            }
+            continue;
+        }
+        if ch == COMSUB_PAYLOAD_SENTINEL {
+            let mut probe = chars.clone();
+            if let (Some(high), Some(low), Some(';')) = (probe.next(), probe.next(), probe.next()) {
+                if high.is_ascii_hexdigit() && low.is_ascii_hexdigit() {
+                    output.push(ch);
+                    output.push(high);
+                    output.push(low);
+                    output.push(';');
+                    chars = probe;
+                    continue;
+                }
+            }
+        }
         push_literal_pattern_char(output, ch);
     }
 }
@@ -673,9 +694,14 @@ pub(in crate::executor) fn mask_quoted_pattern_spans(
         }
         if ch == '$' && chars.get(i + 1) == Some(&'{') {
             let rest: String = chars[i + 2..].iter().collect();
-            if let Some(end) = crate::executor::parameter_ops::matching_parameter_brace(&rest) {
-                masked.extend(chars[i..i + 2 + end + 1].iter());
-                i += 2 + end + 1;
+            // rubash#4654: matching_parameter_brace returns a UTF-8 byte offset
+            // into `rest`, whereas `chars` is indexed by Unicode scalar values.
+            if let Some(end_chars) = crate::executor::parameter_ops::matching_parameter_brace(&rest)
+                .and_then(|end| rest.get(..end))
+                .map(|prefix| prefix.chars().count())
+            {
+                masked.extend(chars[i..i + 2 + end_chars + 1].iter());
+                i += 2 + end_chars + 1;
                 continue;
             }
         }
@@ -759,11 +785,15 @@ pub(in crate::executor) fn mask_quoted_pattern_spans(
                 }
                 if inner == '$' && chars.get(j + 1) == Some(&'{') {
                     let rest: String = chars[j + 2..].iter().collect();
-                    if let Some(end) =
+                    // rubash#4654: matching_parameter_brace returns a UTF-8 byte offset
+                    // into `rest`, whereas `chars` is indexed by Unicode scalar values.
+                    if let Some(end_chars) =
                         crate::executor::parameter_ops::matching_parameter_brace(&rest)
+                            .and_then(|end| rest.get(..end))
+                            .map(|prefix| prefix.chars().count())
                     {
-                        content.extend(chars[j..j + 2 + end + 1].iter());
-                        j += 2 + end + 1;
+                        content.extend(chars[j..j + 2 + end_chars + 1].iter());
+                        j += 2 + end_chars + 1;
                         continue;
                     }
                 }

@@ -295,17 +295,16 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     // Decode both sides to raw bytes while keeping bare-protocol provenance
     // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
     // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     // Build the IFS character list: each entry is a byte sequence for one
     // IFS character (1 byte for ASCII, 1-4 bytes for UTF-8 multibyte).
@@ -423,14 +422,13 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     let mut ifs_set = [false; 256];
     for byte in &ifs_bytes {
@@ -672,9 +670,9 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     // falsely match the marker sentinel. Decode to bytes and split at the
     // byte level while respecting UTF-8 character boundaries, matching GNU
     // subst.c:1210-1240 (mbrtowc + wcschr against the IFS wchar list).
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
-    if value.contains(sentinel) || ifs.contains(sentinel) {
+    if char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel) || ifs.contains(sentinel))
+    {
         return field_split_with_raw_byte_markers(value, ifs);
     }
 
@@ -1174,6 +1172,8 @@ impl IndexedDecodeBase<'_> {
 /// reports a failglob pathname-expansion failure on one element word: GNU
 /// expand_compound_array_assignment (arrayfunc.c:557) aborts the whole
 /// assignment then, leaving the target's previous binding untouched.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn append_array_value(
     current: &str,
     cell: Option<&BTreeMap<i64, String>>,
@@ -1873,7 +1873,15 @@ pub(super) fn slice_array_values(
     length: Option<usize>,
 ) -> Vec<String> {
     let start = if offset < 0 {
-        values.len().saturating_sub(offset.unsigned_abs())
+        // GNU array slices: a negative offset counts back from the end and
+        // one reaching past the start selects NOTHING — an out-of-range
+        // negative offset is an empty slice, never a clamp to element 0
+        // (rubash#4447: `${!y: -9:-1}` on y="arr[@]" printed the whole
+        // array). Same rule as positional_parameter_substring's checked_sub.
+        values
+            .len()
+            .checked_sub(offset.unsigned_abs())
+            .unwrap_or(values.len())
     } else {
         offset as usize
     };

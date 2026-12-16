@@ -499,6 +499,63 @@ impl Executor {
         }
     }
 
+    /// Zero-allocation read for a plain scalar variable (`Some(Some(s))` when
+    /// set to a plain scalar, `Some(None)` when truly unset, `None` when
+    /// dynamic / array / assoc / nameref / declared_unset / subscripted /
+    /// present in session_env so the caller falls back to `shell_variable_value`).
+    #[inline]
+    pub(in crate::executor) fn plain_scalar_value_ref(&self, name: &str) -> Option<Option<&str>> {
+        if name.contains('[')
+            || matches!(
+                name,
+                "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "BASH_MONOSECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "BASH_ARGV0"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "SHELLOPTS"
+                    | "BASHOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "DIRSTACK"
+                    | "COMP_WORDS"
+                    | "BASH_ALIASES"
+                    | "BASH_CMDS"
+            )
+        {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        if let Some(var) = self.shell_state.variables.get(name) {
+            return match &var.value {
+                crate::shell::ShellValue::Scalar(s) => Some(Some(s.as_str())),
+                _ => None,
+            };
+        }
+        if let Some(s) = self.shell_state.env_vars.get(name) {
+            return Some(Some(s.as_str()));
+        }
+        if self.session_env_var_exact(name).is_some() {
+            return None;
+        }
+        Some(None)
+    }
+
     pub(in crate::executor) fn shell_variable_value(&self, name: &str) -> Option<String> {
         // Fuse the per-read attribute probes ([whitelist]: GNU reads one
         // SHELL_VAR flag word per lookup (variables.c); the five probes
@@ -949,6 +1006,8 @@ impl Executor {
         Some(entry)
     }
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn restore_temporary_assignments(
         &mut self,
         previous: Vec<(
@@ -1036,7 +1095,7 @@ impl Executor {
                 .tempenv_propagated_names
                 .iter()
                 .find(|(propagated, _)| propagated == &name)
-                .map(|(_, attrs)| attrs.clone())
+                .map(|(_, attrs)| *attrs)
             {
                 deferred_attrs.push((name, attrs));
                 continue;

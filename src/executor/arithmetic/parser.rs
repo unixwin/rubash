@@ -124,7 +124,7 @@ pub(super) fn de_carrier_arith_text(text: &str) -> std::borrow::Cow<'_, str> {
             }
             let closed = hex_end < bytes.len() && bytes[hex_end] == b']';
             let hex = &text[hex_start..hex_end];
-            if !hex.is_empty() && hex.len() % 2 == 0 {
+            if !hex.is_empty() && hex.len().is_multiple_of(2) {
                 let inner = format!("{carrier}{hex}");
                 if let Some(decoded) = super::decode_arithmetic_assoc_key(&inner) {
                     output.push('[');

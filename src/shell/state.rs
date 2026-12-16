@@ -166,7 +166,10 @@ impl<V: Clone> FunctionTable<V> {
 #[derive(Debug)]
 pub struct ShellState {
     /// variables.c shell_variables — typed store carrying attributes,
-    /// arrays, and assoc maps.
+    /// arrays, and assoc maps. issue #2245 slice 1: the store's cell map is
+    /// `Rc`-shared (COW) — `Clone` bumps it and the store unshares at its
+    /// first real write, so a read-only fork child costs no map copy (see
+    /// `VariableStore`).
     pub(crate) variables: VariableStore,
     /// variables.c shell_variables flat mirror — env/option carrier map,
     /// plus the structured attribute map (variables.h:124-133 att_* port;
@@ -585,6 +588,16 @@ pub struct ShellState {
     pub(crate) random_state: RandomGen,
     /// execute_cmd.c subshell_level.
     pub(crate) subshell_depth: Cell<usize>,
+    /// rubash#4446: depths of paren layers that never became a
+    /// distinct process in GNU — the layer's node carried the
+    /// fork-suppression mark (a parent body's sole command, or a
+    /// connection tail), so it executed in its parent frame's image.
+    /// A fork-suppressed spawn below such a layer names the nearest
+    /// real ancestor layer as its parent, not the transparent layer.
+    /// Pushed/popped by the paren dispatch
+    /// (compound_exec/subshell.rs); cloned with the state so
+    /// in-process child executors inherit the snapshot.
+    pub(crate) nofork_transparent_depths: RefCell<Vec<u32>>,
     /// The login_shell reset GNU performs at a REAL subshell boundary:
     /// execute_cmd.c:1636-1637 (execute_in_subshell) and
     /// execute_cmd.c:5474-5475 (execute_subshell_builtin_or_function)
@@ -1333,6 +1346,9 @@ impl Clone for ShellState {
             last_builtin_class: self.last_builtin_class,
             random_state: self.random_state.clone_state(),
             subshell_depth: Cell::new(self.subshell_depth.get()),
+            nofork_transparent_depths: RefCell::new(
+                self.nofork_transparent_depths.borrow().clone(),
+            ),
             exit_unwind_leaked_frames: Cell::new(self.exit_unwind_leaked_frames.get()),
             subshell_login_cleared: Cell::new(self.subshell_login_cleared.get()),
             job_control: Cell::new(self.job_control.get()),

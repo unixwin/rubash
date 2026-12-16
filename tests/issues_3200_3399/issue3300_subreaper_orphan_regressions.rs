@@ -133,6 +133,10 @@ fn run_script_file(source: &str) -> (u32, Option<i32>, PathBuf) {
             }
         }
     };
+    // rubash#4630: signal to orphaned children that the spawner has exited and
+    // been reaped by this subreaper harness, eliminating the fixed `sleep 0.3`
+    // race under heavy CI load.
+    let _ = std::fs::write(dir.join("reaped"), "1");
     (pid, code, dir)
 }
 
@@ -194,7 +198,7 @@ fn subreaper_orphan_async_child_adopts_provenance() {
     // and with the proof it must still adopt the spawner's identity:
     // SUB == 1 and PID == spawner pid.
     let (spawner, code, dir) = run_script_file(
-        "( sleep 0.3; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt ) & exit\n",
+        "( n=0; while [ ! -f reaped ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt ) & exit\n",
     );
     assert_eq!(code, Some(0));
     let deadline = Instant::now() + WATCHDOG;
@@ -214,7 +218,7 @@ fn subreaper_orphan_coproc_child_adopts_provenance() {
     // Same shape through the coproc respawn: the parent exits right
     // after the coproc command, the child sleeps 0.3s, then observes.
     let (spawner, code, dir) = run_script_file(
-        "coproc { sleep 0.3; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt; }\n",
+        "coproc { n=0; while [ ! -f reaped ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt; }\n",
     );
     assert_eq!(code, Some(0));
     let deadline = Instant::now() + WATCHDOG;
@@ -235,7 +239,7 @@ fn subreaper_orphan_input_procsub_child_adopts_provenance() {
     // exits right after the `:` builtin, the producer sleeps 0.3s,
     // then observes.
     let (spawner, code, dir) = run_script_file(
-        ": <(sleep 0.3; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt)\n",
+        ": <(n=0; while [ ! -f reaped ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt)\n",
     );
     assert_eq!(code, Some(0));
     let deadline = Instant::now() + WATCHDOG;
@@ -256,7 +260,7 @@ fn subreaper_orphan_output_procsub_child_adopts_provenance() {
     // exits right after the `echo`, the consumer sleeps 0.3s, then
     // observes.
     let (spawner, code, dir) = run_script_file(
-        "echo hi > >(sleep 0.3; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt)\n",
+        "echo hi > >(n=0; while [ ! -f reaped ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; echo \"PPID=$PPID SUB=$BASH_SUBSHELL PID=$$\" > ppid.txt)\n",
     );
     assert_eq!(code, Some(0));
     let deadline = Instant::now() + WATCHDOG;

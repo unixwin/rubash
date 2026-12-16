@@ -165,6 +165,15 @@ impl Executor {
                         &mut self.shell_state.env_vars,
                         "sleep",
                     );
+                    // rubash#4661: apply the command's redirections before
+                    // sleeping, matching GNU (`sleep 0 > f` creates `f`,
+                    // `2>`/`>>`/`&>`/`3>` open their targets, and a failed open
+                    // such as `sleep 0 > no/f` reports the error and exits 1
+                    // without sleeping).
+                    if self.apply_no_output_builtin_redirects_with_status(cmd)? {
+                        self.exit_code = 1;
+                        return Ok(Some(Ok(())));
+                    }
                     // GNU sleep is an external child process, so the waiting
                     // shell is interruptible: a caught signal is recorded
                     // (trap.c:545 trap_handler -> trap.c:537 set_trap_state)
@@ -343,9 +352,11 @@ impl Executor {
             // CONTINUES — 5.2 exited here, but docs/architecture.md pins the
             // 5.3.0 baseline (probe D: `-c 'exit abc; echo AFTER'` prints
             // AFTER, $?=2).
-            let exit_row =
-                super::builtin_table::builtin_table_row("exit").expect("exit row in BUILTIN_TABLE");
-            if rest.first().is_some() {
+            let Some(exit_row) = super::builtin_table::builtin_table_row("exit") else {
+                self.exit_code = 1;
+                return Ok(Ok(()));
+            };
+            if !rest.is_empty() {
                 // get_exitstat's acceptance rule is general.c:248
                 // valid_number (intmax_t): whitespace-padded numerics
                 // pass (rubash#1339), out-of-range fails (rubash#1403) —
@@ -450,9 +461,7 @@ impl Executor {
         // `builtins::command::execute` wrote straight to process stdio).
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let action = {
-            let row = super::builtin_table::builtin_table_row("command")
-                .expect("command row in BUILTIN_TABLE");
+        let action = if let Some(row) = super::builtin_table::builtin_table_row("command") {
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let action = crate::builtins::command::execute_with_io(
                 row,
@@ -462,6 +471,8 @@ impl Executor {
             );
             diag.flush_with(|| self.diagnostic_prolog());
             action?
+        } else {
+            crate::builtins::command::CommandAction::Complete(1)
         };
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         Ok(match action {

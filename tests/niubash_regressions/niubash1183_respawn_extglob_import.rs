@@ -26,6 +26,10 @@
 
 use std::process::Command;
 
+// Every consumer below is a windows-gated transport pin (the procsub
+// birth is windows-only), so the helpers gate with it to stay live in
+// step with their callers.
+#[cfg(windows)]
 fn run_rubash(script: &str) -> (String, String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
@@ -44,6 +48,7 @@ fn run_rubash(script: &str) -> (String, String, Option<i32>) {
 // One definition per line: each line is its own read unit, so the
 // `shopt` on line 1 has flipped the parent's gate before line 2 is
 // parsed (the read-execute cadence) — the plugin-loader contract.
+#[cfg(windows)]
 const DEFINE: &str =
     "shopt -s extglob\n_comp_x() { case $1 in ?(a)) echo hit;; *) echo miss;; esac; }\n";
 

@@ -201,7 +201,7 @@ fn heredoc_header_closes_command_substitution(source: &str) -> bool {
 fn mktemp_command_substitution_display_path(path: &std::path::Path) -> String {
     #[cfg(windows)]
     {
-        return windows_mktemp_display_path(path);
+        windows_mktemp_display_path(path)
     }
 
     #[cfg(not(windows))]
@@ -306,7 +306,10 @@ fn last_comsub_heredoc_site(
         match tokens[index].kind {
             crate::lexer::TokenKind::HereDoc => {
                 if let Some(delimiter) = tokens.get(index + 1) {
-                    pending.push_back(crate::parser::heredoc_delimiter_text(&delimiter.value));
+                    // string_quote_removal on the RAW word (make_cmd.c:540):
+                    // the value's carrier transport cannot distinguish a
+                    // #2919 path escape from an escaped backslash.
+                    pending.push_back(crate::lexer::dequote_heredoc_delimiter(&delimiter.raw));
                     index += 1;
                 }
             }
@@ -952,6 +955,20 @@ impl Executor {
                 &self.shell_state.env_vars,
             );
             let joined = self.session_path(native.clone());
+            // rubash#4469: the plain read below would return a WinuxCmd
+            // fifo marker's 7 on-disk bytes as the substitution value
+            // and strand a writer parked in its own rendezvous open —
+            // the issue's `got=$(cat fifo)` face. A marker operand is
+            // the read side of the named-pipe rendezvous (the same
+            // #1903 bridge the emulated cat's operand serve and the
+            // read/mapfile slurps take), blocking until the writer's
+            // close like GNU's command substitution reading a fifo.
+            #[cfg(windows)]
+            if let Some(result) =
+                crate::winuxcmd_fifo::slurp_marker_bytes(&joined, &self.shell_state.env_vars)
+            {
+                return result;
+            }
             self.read_session_anchored(&native, &joined)
         }
     }
@@ -1139,6 +1156,25 @@ impl Executor {
     }
 }
 
+/// rubash#320 admission predicate for the `cat` heredoc comsub shortcut:
+/// GNU binds file redirections (and fd duplications) before the command
+/// runs (redir.c do_redirection_internal), so `cat <<EOF > /dev/null`
+/// captures nothing. The shortcut only models heredoc/here-string input
+/// (`<<`, `<<-`, `<<<` operators — input plumbing), so any other redirect
+/// operator disqualifies the command and it falls through to the real
+/// executor.
+fn command_has_file_redirect(command: &CommandNode) -> bool {
+    command
+        .redirects
+        .iter()
+        .any(|r| !r.operator.starts_with("<<"))
+        || command.redirect_in.is_some()
+        || command.redirect_out.is_some()
+        || command.append.is_some()
+        || command.redirect_err.is_some()
+        || command.redirect_err_append.is_some()
+}
+
 #[cfg(test)]
 mod mktemp_display_path_tests {
     use super::*;
@@ -1161,23 +1197,4 @@ mod mktemp_display_path_tests {
             );
         }
     }
-}
-
-/// rubash#320 admission predicate for the `cat` heredoc comsub shortcut:
-/// GNU binds file redirections (and fd duplications) before the command
-/// runs (redir.c do_redirection_internal), so `cat <<EOF > /dev/null`
-/// captures nothing. The shortcut only models heredoc/here-string input
-/// (`<<`, `<<-`, `<<<` operators — input plumbing), so any other redirect
-/// operator disqualifies the command and it falls through to the real
-/// executor.
-fn command_has_file_redirect(command: &CommandNode) -> bool {
-    command
-        .redirects
-        .iter()
-        .any(|r| !r.operator.starts_with("<<"))
-        || command.redirect_in.is_some()
-        || command.redirect_out.is_some()
-        || command.append.is_some()
-        || command.redirect_err.is_some()
-        || command.redirect_err_append.is_some()
 }

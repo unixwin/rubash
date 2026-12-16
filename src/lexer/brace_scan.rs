@@ -178,6 +178,10 @@ pub(crate) fn param_residuals_advance(
             index += 1;
             continue;
         }
+        if ch == '$' && !*single && !*double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
+            continue;
+        }
         if ch == '$' && !*single && !*double && chars.get(index + 1) == Some(&'\'') {
             *ansi_single = true;
             *comment_start = false;
@@ -343,6 +347,10 @@ pub(super) fn unquoted_brace_group_depth(input: &str) -> usize {
             index += 1;
             continue;
         }
+        if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
+            continue;
+        }
         if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'\'') {
             ansi_single = true;
             comment_start = false;
@@ -376,11 +384,7 @@ pub(super) fn unquoted_brace_group_depth(input: &str) -> usize {
             comment_start = false;
             continue;
         }
-        if ch.is_whitespace() {
-            comment_start = true;
-        } else {
-            comment_start = false;
-        }
+        comment_start = ch.is_whitespace();
         update_brace_group_case_depth(
             &chars,
             index,
@@ -586,6 +590,10 @@ pub(super) fn skip_braced_parameter_in_chars(chars: &[char], index: usize) -> us
         if ch == '\\' && !single {
             escaped = true;
             index += 1;
+            continue;
+        }
+        if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'$') {
+            index += 2;
             continue;
         }
         if ch == '$' && !single && !double && chars.get(index + 1) == Some(&'\'') {

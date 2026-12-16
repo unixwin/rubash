@@ -161,3 +161,134 @@ fn function_body_with_comsub_case_procsub_subject() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "<ok>\n");
 }
+
+/// rubash#4464: bare `*)` first clause after a procsub-bearing case subject
+/// inside a command substitution (including exported-function re-import, where
+/// the serializer rewrites `( * )` to bare `*)`).
+#[test]
+fn comsub_case_procsub_subject_with_bare_first_pattern() {
+    let (stdout, stderr, code) = run_parent(
+        "x=$(case a-b<(printf z) in *) echo ok ;; *) echo no ;; esac)\n\
+         echo \"<$x>\"\n",
+    );
+    assert_eq!(stderr, "", "stderr: {stderr}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<ok>\n");
+}
+
+#[test]
+fn exported_function_comsub_case_procsub_subject_bare_pattern() {
+    let (stdout, stderr, code) = run_parent(
+        "f() {\n\
+         \tx=$(case a-b<(printf z) in\n\
+         \t( * )\techo ok ;;\n\
+         \t* )\techo no ;;\n\
+         \tesac)\n\
+         \techo \"<$x>\"\n\
+         }\n\
+         export -f f\n\
+         \"$SELF\" -c 'f'\n",
+    );
+    assert_eq!(stderr, "", "stderr: {stderr}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<ok>\n");
+}
+
+// --- rubash#4440 follow-up: the eval'd-definition route -------------
+//
+// GNU validates a `$(` body during the eval string's own yyparse
+// (parse.y:4519 arms shell_eof_token, parse.y:4549-4555 the body's
+// yyparse verdict, parse.y:4588-4596 jumps FORCE_EOF), so a token
+// error inside a CLOSED substitution body in an eval'd definition
+// kills the shell with status 1 before anything executes. Rubash's
+// parse recorded the error as a marker node inside the body and ran
+// the unit: the definition was accepted with the marker riding as a
+// literal assignment, `export -f` serialized that text verbatim, and
+// every child shell failed the import re-parse. GNU 5.3.20
+// expectations below; the diagnostic keeps the repo-wide
+// caller-continued eval line convention (rubash#3605) and the 5.3
+// "while looking for matching" suffix (rubash#3405).
+
+/// A closed-comsub body token error inside an eval'd definition is
+/// refused: the diagnostic prints, the shell exits 1, and nothing
+/// after the eval runs (`type f` finds nothing).
+#[test]
+fn eval_refuses_definition_with_comsub_body_parse_error() {
+    let (stdout, stderr, code) = run_parent(
+        "eval 'f () { X=$(case $2 in b) [[ a == a ]] xyz echo yes || echo no;; esac); }'\n\
+         type f\n\
+         echo unreached\n",
+    );
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "", "stdout: {stdout}");
+    assert!(
+        stderr.contains(
+            "eval: line 1: syntax error near unexpected token `xyz' while looking for matching `)'"
+        ),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr
+            .contains("`f () { X=$(case $2 in b) [[ a == a ]] xyz echo yes || echo no;; esac); }'"),
+        "stderr: {stderr}"
+    );
+}
+
+/// The #4440 end-to-end: the same poisoned definition followed by
+/// `export -f` and a child invocation. The eval aborts the script
+/// before the export can materialize a body the child cannot parse;
+/// GNU behaves the same (verified: exit 1, no output, nothing after
+/// the eval).
+#[test]
+fn eval_poisoned_export_never_reaches_child() {
+    let (stdout, stderr, code) = run_parent(
+        "eval 'f () { X=$(case $2 in b) [[ a == a ]] xyz echo yes;; esac); }'\n\
+         export -f f\n\
+         \"$SELF\" -c 'f b'\n",
+    );
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "", "stdout: {stdout}");
+    assert!(
+        stderr.contains("syntax error near unexpected token `xyz'"),
+        "stderr: {stderr}"
+    );
+}
+
+/// A multi-line eval string takes the grouped route; the body error
+/// on the string's second line still refuses the definition and
+/// kills the shell before the trailing line runs. The offending-line
+/// echo names the eval string's own physical line.
+#[test]
+fn eval_grouped_route_refuses_definition_with_comsub_body_error() {
+    let (stdout, stderr, code) = run_parent(
+        "eval 'f () {\n\
+         \t  X=$(case $2 in b) [[ a == a ]] xyz echo yes;; esac)\n\
+         }'\n\
+         echo after\n",
+    );
+    assert_eq!(code, Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "", "stdout: {stdout}");
+    assert!(
+        stderr.contains("syntax error near unexpected token `xyz'"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("X=$(case $2 in b) [[ a == a ]] xyz echo yes;; esac)'"),
+        "stderr: {stderr}"
+    );
+}
+
+/// Control: a VALID comsub inside an eval'd definition still defines,
+/// exports, and the child shell imports and runs it — the screen must
+/// only refuse bodies whose parse actually failed.
+#[test]
+fn eval_valid_comsub_function_exports_and_imports() {
+    let (stdout, stderr, code) = run_parent(
+        "eval 'f () { X=$(case $2 in b) echo bb;; *) echo other;; esac); echo \"[$X]\"; }'\n\
+         export -f f\n\
+         \"$SELF\" -c 'f x b; f x c'\n",
+    );
+    assert_eq!(stderr, "", "stderr: {stderr}");
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "[bb]\n[other]\n");
+}

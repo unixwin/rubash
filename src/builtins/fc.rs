@@ -565,12 +565,12 @@ where
         stdout,
         "fc: display or execute commands from the history list"
     )?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(stdout, "Usage: fc [-e ename] [-lnr] [first] [last]")?;
     writeln!(stdout, "       fc -s [pat=rep ...] [command]")?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(stdout, "Display or execute commands from the history list.")?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(stdout, "Options:")?;
     writeln!(stdout, "  -e ename    Select which editor to use.")?;
     writeln!(stdout, "  -l          List lines instead of editing.")?;
@@ -580,7 +580,7 @@ where
         stdout,
         "  -s          Re-execute command after substitution."
     )?;
-    writeln!(stdout, "")?;
+    writeln!(stdout)?;
     writeln!(stdout, "FIRST and LAST can be numbers or strings.")?;
     writeln!(
         stdout,

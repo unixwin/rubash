@@ -28,17 +28,22 @@
 //! itself, which has no GNU -c counterpart. The deterministic
 //! invariants below are the ones this fix owns.
 
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
+#[cfg(unix)]
 struct ScratchDir(PathBuf);
 
+#[cfg(unix)]
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 fn scratch(case: &str) -> ScratchDir {
     let dir = std::env::temp_dir().join(format!("rubash-3640-{case}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -46,6 +51,7 @@ fn scratch(case: &str) -> ScratchDir {
     ScratchDir(dir)
 }
 
+#[cfg(unix)]
 struct Run {
     stdout: String,
     stderr: String,
@@ -55,6 +61,7 @@ struct Run {
 /// Spawn rubash on `script` inside `dir`; returns merged output and
 /// the exit status. `-c` mode mirrors the issue seed's fresh
 /// top-level invocation per check.
+#[cfg(unix)]
 fn rubash_c(dir: &Path, script: &str) -> Run {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .args(["-c", script])
@@ -74,6 +81,7 @@ fn rubash_c(dir: &Path, script: &str) -> Run {
     }
 }
 
+#[cfg(unix)]
 fn stdout_trimmed(run: &Run) -> &str {
     run.stdout.trim()
 }

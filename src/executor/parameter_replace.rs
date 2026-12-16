@@ -274,9 +274,13 @@ fn normalize_parameter_pattern_backslashes(pattern: &str) -> String {
     // pair — collapsing them halved the pattern, so `${x//\\\\/@}` on
     // `a\\b\c` replaced every single backslash instead of each pair
     // (rubash#3963; GNU pat_subst matches the pair).
-    pattern
-        .replace(crate::executor::markers::DATA_BACKSLASH, "\\")
-        .replace(crate::executor::markers::PATTERN_LITERAL_BACKSLASH, "\\")
+    pattern.replace(
+        [
+            crate::executor::markers::DATA_BACKSLASH,
+            crate::executor::markers::PATTERN_LITERAL_BACKSLASH,
+        ],
+        "\\",
+    )
 }
 
 pub(in crate::executor) fn replace_parameter_prefix(
@@ -364,7 +368,7 @@ pub(in crate::executor) fn find_parameter_prefix_match(
         .iter()
         .enumerate()
         .rev()
-        .filter(|(pos, _)| bound.map_or(true, |bound| *pos <= bound))
+        .filter(|(pos, _)| bound.is_none_or(|bound| *pos <= bound))
         .find(|(_, end)| candidate_matches(&value[..**end]))
         .map(|(_, end)| *end)
 }
@@ -409,7 +413,7 @@ pub(in crate::executor) fn find_parameter_suffix_match(
     indices
         .iter()
         .enumerate()
-        .filter(|(pos, _)| bound.map_or(true, |bound| total - *pos <= bound))
+        .filter(|(pos, _)| bound.is_none_or(|bound| total - *pos <= bound))
         .find(|(_, start)| candidate_matches(&value[**start..]))
         .map(|(_, start)| *start)
 }
@@ -846,10 +850,8 @@ fn key_value_word_contains_shell_metas(word: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }
@@ -1062,6 +1064,93 @@ fn expand_replacement_amp(matched: &str, replacement: &str) -> String {
         }
     }
     output
+}
+
+fn replace_with_amp(
+    value: &str,
+    pattern: &str,
+    replacement: &str,
+    global: bool,
+    nocase: bool,
+    expand_amp: bool,
+) -> String {
+    let mut output = String::new();
+    let mut last = 0;
+    let mut replaced = false;
+    for (index, matched) in LiteralMatches::new(value, pattern, nocase) {
+        if replaced && !global {
+            break;
+        }
+        output.push_str(&value[last..index]);
+        if expand_amp {
+            output.push_str(&expand_replacement_amp(matched, replacement));
+        } else {
+            output.push_str(replacement);
+        }
+        last = index + matched.len();
+        replaced = true;
+    }
+    output.push_str(&value[last..]);
+    output
+}
+
+/// Literal occurrences of `needle` in `value` as (byte offset, matched
+/// text), case-folded when nocase is set (GNU match_upattern uses
+/// FNMATCH_IGNCASE for the no-wildcard fast path too, subst.c:5382). The
+/// matched text is sliced from the original value so `&` replacement
+/// expands to the actual case-preserved match.
+struct LiteralMatches<'a> {
+    value: &'a str,
+    chars: Vec<(usize, char)>,
+    needle_chars: Vec<char>,
+    nocase: bool,
+    pos: usize,
+}
+
+impl<'a> LiteralMatches<'a> {
+    fn new(value: &'a str, needle: &'a str, nocase: bool) -> Self {
+        Self {
+            value,
+            chars: value.char_indices().collect(),
+            needle_chars: needle.chars().collect(),
+            nocase,
+            pos: 0,
+        }
+    }
+}
+
+impl<'a> Iterator for LiteralMatches<'a> {
+    type Item = (usize, &'a str);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let n = self.needle_chars.len();
+        if n == 0 {
+            return None;
+        }
+        while self.pos + n <= self.chars.len() {
+            let hit = (0..n).all(|k| {
+                let (_, vc) = self.chars[self.pos + k];
+                let nc = self.needle_chars[k];
+                if self.nocase {
+                    vc.to_lowercase().eq(nc.to_lowercase())
+                } else {
+                    vc == nc
+                }
+            });
+            if hit {
+                let (byte_index, _) = self.chars[self.pos];
+                let matched_len: usize = self.chars[self.pos..self.pos + n]
+                    .iter()
+                    .map(|(_, ch)| ch.len_utf8())
+                    .sum();
+                let matched = &self.value[byte_index..byte_index + matched_len];
+                self.pos += n;
+                return Some((byte_index, matched));
+            }
+            self.pos += 1;
+        }
+        None
+    }
 }
 
 /// Plain-string pattern replacement honoring `&` expansion.
@@ -1343,92 +1432,5 @@ mod tests {
             replace_parameter_pattern("abac", "?", "Q", true, false, false, true),
             "QQQQ"
         );
-    }
-}
-
-fn replace_with_amp(
-    value: &str,
-    pattern: &str,
-    replacement: &str,
-    global: bool,
-    nocase: bool,
-    expand_amp: bool,
-) -> String {
-    let mut output = String::new();
-    let mut last = 0;
-    let mut replaced = false;
-    for (index, matched) in LiteralMatches::new(value, pattern, nocase) {
-        if replaced && !global {
-            break;
-        }
-        output.push_str(&value[last..index]);
-        if expand_amp {
-            output.push_str(&expand_replacement_amp(matched, replacement));
-        } else {
-            output.push_str(replacement);
-        }
-        last = index + matched.len();
-        replaced = true;
-    }
-    output.push_str(&value[last..]);
-    output
-}
-
-/// Literal occurrences of `needle` in `value` as (byte offset, matched
-/// text), case-folded when nocase is set (GNU match_upattern uses
-/// FNMATCH_IGNCASE for the no-wildcard fast path too, subst.c:5382). The
-/// matched text is sliced from the original value so `&` replacement
-/// expands to the actual case-preserved match.
-struct LiteralMatches<'a> {
-    value: &'a str,
-    chars: Vec<(usize, char)>,
-    needle_chars: Vec<char>,
-    nocase: bool,
-    pos: usize,
-}
-
-impl<'a> LiteralMatches<'a> {
-    fn new(value: &'a str, needle: &'a str, nocase: bool) -> Self {
-        Self {
-            value,
-            chars: value.char_indices().collect(),
-            needle_chars: needle.chars().collect(),
-            nocase,
-            pos: 0,
-        }
-    }
-}
-
-impl<'a> Iterator for LiteralMatches<'a> {
-    type Item = (usize, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let n = self.needle_chars.len();
-        if n == 0 {
-            return None;
-        }
-        while self.pos + n <= self.chars.len() {
-            let hit = (0..n).all(|k| {
-                let (_, vc) = self.chars[self.pos + k];
-                let nc = self.needle_chars[k];
-                if self.nocase {
-                    vc.to_lowercase().eq(nc.to_lowercase())
-                } else {
-                    vc == nc
-                }
-            });
-            if hit {
-                let (byte_index, _) = self.chars[self.pos];
-                let matched_len: usize = self.chars[self.pos..self.pos + n]
-                    .iter()
-                    .map(|(_, ch)| ch.len_utf8())
-                    .sum();
-                let matched = &self.value[byte_index..byte_index + matched_len];
-                self.pos += n;
-                return Some((byte_index, matched));
-            }
-            self.pos += 1;
-        }
-        None
     }
 }

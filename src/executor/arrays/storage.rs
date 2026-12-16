@@ -92,6 +92,8 @@ pub(in crate::executor) fn indexed_array_entries_cached(
 fn indexed_parse_cache() -> &'static std::sync::Mutex<
     std::collections::HashMap<String, std::sync::Arc<BTreeMap<usize, String>>>,
 > {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<
             std::collections::HashMap<String, std::sync::Arc<BTreeMap<usize, String>>>,
@@ -740,7 +742,7 @@ pub(in crate::executor) fn array_store_enabled(
 ) -> bool {
     env_vars
         .get("RUBASH_ARRAY_STORE")
-        .map_or(true, |value| value.as_str() != "0")
+        .is_none_or(|value| value.as_str() != "0")
 }
 
 /// rubash#616 (1a): runtime array replacers (mapfile, compgen -V, the
@@ -882,10 +884,8 @@ pub(in crate::executor) fn sh_contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }

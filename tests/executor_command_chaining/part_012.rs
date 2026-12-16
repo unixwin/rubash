@@ -353,7 +353,7 @@ fn test_mapfile_combined_ts_consumes_separate_skip_count() {
 fn test_mapfile_o_sets_origin_index() {
     let _cwd_guard = CwdGuard::take();
     let input = "unset arr; mapfile -O 2 -t arr <<< $'alpha\\nbeta'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -371,7 +371,7 @@ fn test_mapfile_o_sets_origin_index() {
 fn test_readarray_compact_o_preserves_existing_elements() {
     let _cwd_guard = CwdGuard::take();
     let input = "arr=(zero one two); readarray -O2 -n1 -t arr <<< $'new\\nmore'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -389,7 +389,7 @@ fn test_readarray_compact_o_preserves_existing_elements() {
 fn test_readarray_combined_to_preserves_existing_elements() {
     let _cwd_guard = CwdGuard::take();
     let input = "arr=(zero one two); readarray -tO2 -n1 arr <<< $'new\\nmore'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -407,7 +407,7 @@ fn test_readarray_combined_to_preserves_existing_elements() {
 fn test_mapfile_combined_to_consumes_separate_origin() {
     let _cwd_guard = CwdGuard::take();
     let input = "arr=(zero one two); mapfile -tO 2 -n1 arr <<< $'new\\nmore'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -425,7 +425,7 @@ fn test_mapfile_combined_to_consumes_separate_origin() {
 fn test_mapfile_d_uses_custom_delimiter() {
     let _cwd_guard = CwdGuard::take();
     let input = "mapfile -d : -t arr <<< 'alpha:beta:gamma'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -443,7 +443,7 @@ fn test_mapfile_d_uses_custom_delimiter() {
 fn test_readarray_compact_d_keeps_delimiter_without_t() {
     let _cwd_guard = CwdGuard::take();
     let input = "readarray -d: arr <<< 'alpha:beta'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -461,7 +461,7 @@ fn test_readarray_compact_d_keeps_delimiter_without_t() {
 fn test_readarray_combined_td_uses_delimiter_and_trims_records() {
     let _cwd_guard = CwdGuard::take();
     let input = "readarray -td: arr <<< 'alpha:beta'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 
@@ -479,7 +479,7 @@ fn test_readarray_combined_td_uses_delimiter_and_trims_records() {
 fn test_mapfile_combined_td_consumes_separate_delimiter() {
     let _cwd_guard = CwdGuard::take();
     let input = "mapfile -td : arr <<< 'alpha:beta'";
-    let tokens = tokenize(&input);
+    let tokens = tokenize(input);
     let ast = parse(&tokens);
     let mut executor = Executor::new();
 

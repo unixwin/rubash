@@ -240,7 +240,10 @@ fn session_lookup_slice<'a>(
     scope: &str,
 ) -> &'a mut CommandLookupCache {
     stores.touch_slice(scope);
-    stores.slices.get_mut(scope).expect("slice just inserted")
+    stores
+        .slices
+        .entry(scope.to_string())
+        .or_insert_with(CommandLookupCache::empty)
 }
 
 /// Lock one session's hash-table mirror. Mirrors are state, not cache:
@@ -263,7 +266,10 @@ fn session_slice_and_mirror<'a>(
     &'a mut HashMap<String, Option<PathBuf>>,
 ) {
     stores.touch_slice(scope);
-    let slice = stores.slices.get_mut(scope).expect("slice just inserted");
+    let slice = stores
+        .slices
+        .entry(scope.to_string())
+        .or_insert_with(CommandLookupCache::empty);
     let mirror = stores.hashed.entry(scope.to_string()).or_default();
     (slice, mirror)
 }
@@ -764,19 +770,16 @@ pub fn find_user_command<S: BuildHasher>(
             }
         }
         if cache.fingerprint == fingerprint {
-            if let Some(result) = cache.results.get(name) {
+            if let Some(path) = cache.results.get(name).and_then(|result| result.as_ref()) {
                 // GNU findcmd.c:367-380: if check_hashed_filenames (the `checkhash`
                 // shopt) is active, stat the cached path on every hit; a file
                 // that no longer exists or is not executable is removed from the
                 // hash table and PATH search resumes.
-                if let Some(path) = result {
-                    if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path)
-                    {
-                        cache.results.remove(name);
-                        // fall through to re-search PATH below
-                    } else {
-                        return Some(path.clone());
-                    }
+                if crate::builtins::shopt::checkhash_enabled() && !cached_path_still_valid(path) {
+                    cache.results.remove(name);
+                    // fall through to re-search PATH below
+                } else {
+                    return Some(path.clone());
                 }
                 // rubash#392: a memoized miss is no longer served — fall through
                 // to the PATH walk (GNU findcmd.c:623 re-walks for every unhashed
@@ -985,6 +988,8 @@ fn listed_candidates(name: &str, extensions: &[String]) -> Vec<ListedCandidate> 
 /// `cache` must be the locked lookup cache; a fingerprint mismatch resets
 /// it first, same as the walk's own entry check.
 #[cfg(not(unix))]
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn path_scan_scaffold<S: BuildHasher>(
     cache: &mut CommandLookupCache,
     env_vars: &HashMap<String, String, S>,
@@ -993,38 +998,46 @@ fn path_scan_scaffold<S: BuildHasher>(
     if cache.fingerprint != fingerprint {
         cache.reset(fingerprint.to_string());
     }
-    if cache.path_dirs.is_none() {
-        let mut dot_elements = Vec::new();
-        let dirs = split_shell_path(env_vars.get("PATH").map(String::as_str).unwrap_or_default())
-            .into_iter()
-            .map(|dir| {
-                // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
-                // PATH element at lookup time (unless POSIX mode).
-                let dir = expand_path_element_tilde(&dir, env_vars);
-                // findcmd.c:550-551 is keyed on the element SPELLING
-                // beginning with `.`, read before the element is joined
-                // and anchored (rubash#3551).
-                dot_elements.push(dir.starts_with('.'));
-                // rubash#3104: fold a raw-byte pair in the element
-                // before the listing scan, like the unix walk; on
-                // Windows the folded string is already the WTF-8
-                // path spelling, so no byte conversion applies.
-                let folded =
-                    crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
-                anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
-            })
-            .collect::<Vec<_>>();
-        cache.path_dirs = Some(Arc::new(dirs));
-        cache.path_dot_elements = Some(Arc::new(dot_elements));
-    }
-    if cache.path_extensions.is_none() {
-        cache.path_extensions = Some(Arc::new(executable_extensions(env_vars)));
-    }
-    (
-        Arc::clone(cache.path_dirs.as_ref().unwrap()),
-        Arc::clone(cache.path_extensions.as_ref().unwrap()),
-        Arc::clone(cache.path_dot_elements.as_ref().unwrap()),
-    )
+    let (dirs, dot_elements) = match (cache.path_dirs.as_ref(), cache.path_dot_elements.as_ref()) {
+        (Some(dirs), Some(dot_elements)) => (Arc::clone(dirs), Arc::clone(dot_elements)),
+        _ => {
+            let mut dot_elements = Vec::new();
+            let dirs =
+                split_shell_path(env_vars.get("PATH").map(String::as_str).unwrap_or_default())
+                    .into_iter()
+                    .map(|dir| {
+                        // rubash#3826: GNU findcmd.c:544 — expand a `~`-leading
+                        // PATH element at lookup time (unless POSIX mode).
+                        let dir = expand_path_element_tilde(&dir, env_vars);
+                        // findcmd.c:550-551 is keyed on the element SPELLING
+                        // beginning with `.`, read before the element is joined
+                        // and anchored (rubash#3551).
+                        dot_elements.push(dir.starts_with('.'));
+                        // rubash#3104: fold a raw-byte pair in the element
+                        // before the listing scan, like the unix walk; on
+                        // Windows the folded string is already the WTF-8
+                        // path spelling, so no byte conversion applies.
+                        let folded =
+                            crate::executor::substitution_metadata::fold_literal_char_escapes(&dir);
+                        anchor_at_session_cwd(shell_path_to_windows(&folded, env_vars), env_vars)
+                    })
+                    .collect::<Vec<_>>();
+            let dirs = Arc::new(dirs);
+            let dot_elements = Arc::new(dot_elements);
+            cache.path_dirs = Some(Arc::clone(&dirs));
+            cache.path_dot_elements = Some(Arc::clone(&dot_elements));
+            (dirs, dot_elements)
+        }
+    };
+    let extensions = match cache.path_extensions.as_ref() {
+        Some(extensions) => Arc::clone(extensions),
+        None => {
+            let extensions = Arc::new(executable_extensions(env_vars));
+            cache.path_extensions = Some(Arc::clone(&extensions));
+            extensions
+        }
+    };
+    (dirs, extensions, dot_elements)
 }
 
 /// Merged Windows PATH scan (rubash#159). Mirrors the walk shape of GNU
@@ -2631,6 +2644,9 @@ unsafe fn preserve_std_handles<F: FnOnce() -> bool>(f: F) -> bool {
 /// in-process via `AllocConsoleWithOptions(ALLOC_CONSOLE_MODE_NO_WINDOW)` so
 /// the shell owns the hidden console before the first child even spawns.
 #[cfg(windows)]
+// b"...\0" byte literals match the `*const u8` form windows_sys declares the
+// Win32 ANSI-string parameters with; `c"..."` would need an i8 pointer cast.
+#[allow(clippy::manual_c_str_literals)]
 fn try_alloc_hidden_console() -> bool {
     #[repr(C)]
     struct AllocConsoleOptions {
@@ -4793,7 +4809,8 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         }
     }
 
-    let normalized = path.replace('\\', "/");
+    let normalized =
+        collapse_posix_leading_slashes(&path.replace('\\', "/"), path.starts_with("\\\\"));
     let shell_root = configured_shell_root(env_vars);
 
     if cfg!(windows) && (normalized == "/dev/null" || normalized.eq_ignore_ascii_case("NUL")) {
@@ -4846,7 +4863,15 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
             return if normalized == "/dev/shm" {
                 shm
             } else {
-                shm.join(normalized.strip_prefix("/dev/shm/").unwrap_or_default())
+                let rest = normalized
+                    .strip_prefix("/dev/shm/")
+                    .unwrap_or_default()
+                    .trim_start_matches('/');
+                if rest.is_empty() {
+                    shm
+                } else {
+                    shm.join(rest)
+                }
             };
         }
     }
@@ -4883,8 +4908,9 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         if normalized.len() == 2 {
             return PathBuf::from(format!("{}:\\", drive.to_ascii_uppercase()));
         }
+        let rest = normalized[3..].trim_start_matches('/');
         return PathBuf::from(
-            format!("{}:\\{}", drive.to_ascii_uppercase(), &normalized[3..]).replace('/', "\\"),
+            format!("{}:\\{}", drive.to_ascii_uppercase(), rest).replace('/', "\\"),
         );
     }
 
@@ -4951,7 +4977,12 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
 
     if cfg!(windows) {
         if let Some(rest) = normalized.strip_prefix("/tmp/") {
-            return windows_tmp_base(env_vars).join(rest);
+            let rest = rest.trim_start_matches('/');
+            return if rest.is_empty() {
+                windows_tmp_base(env_vars)
+            } else {
+                windows_tmp_base(env_vars).join(rest)
+            };
         }
     }
 
@@ -4972,10 +5003,14 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
             // create_dir_all on the existing directory is a no-op, so
             // repeated /var/tmp resolution costs one metadata check.
             let _ = std::fs::create_dir_all(&var_tmp);
-            return if normalized == "/var/tmp" {
+            let rest = normalized
+                .strip_prefix("/var/tmp/")
+                .unwrap_or_default()
+                .trim_start_matches('/');
+            return if normalized == "/var/tmp" || rest.is_empty() {
                 var_tmp
             } else {
-                var_tmp.join(normalized.strip_prefix("/var/tmp/").unwrap_or_default())
+                var_tmp.join(rest)
             };
         }
     }
@@ -5053,7 +5088,27 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         }
     }
 
-    PathBuf::from(shell_path_from_shell_name(path))
+    if cfg!(windows) && path.starts_with("///") {
+        PathBuf::from(shell_path_from_shell_name(&normalized))
+    } else {
+        PathBuf::from(shell_path_from_shell_name(path))
+    }
+}
+
+/// POSIX 4.13 / GNU bash (rubash#4635): three or more leading forward slashes
+/// (`///`, `////dev`, `/////tmp`) collapse to a single `/`, whereas exactly two
+/// leading slashes (`//server/share`, `//tmp`) and backslash-led Windows UNC /
+/// device prefixes (`\\server\share`, `\\.\CON`) keep their leading slashes
+/// intact (preserving the #2919/#4433 UNC contract).
+pub(crate) fn collapse_posix_leading_slashes(
+    normalized: &str,
+    starts_with_unc_backslash: bool,
+) -> String {
+    if !starts_with_unc_backslash && normalized.starts_with("///") {
+        format!("/{}", normalized.trim_start_matches('/'))
+    } else {
+        normalized.to_string()
+    }
 }
 
 const WINDOWS_LITERAL_STAR: &str = "%RUBASH_STAR%";

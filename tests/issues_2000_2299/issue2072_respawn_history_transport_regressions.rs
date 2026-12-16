@@ -20,7 +20,7 @@
 
 use std::fs;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -32,7 +32,7 @@ fn sandbox(tag: &str) -> PathBuf {
     dir
 }
 
-fn write_defs(home: &PathBuf) -> PathBuf {
+fn write_defs(home: &Path) -> PathBuf {
     let defs = home.join("defs2072.sh");
     fs::write(
         &defs,

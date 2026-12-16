@@ -89,7 +89,7 @@ const EX_USAGE: i32 = 2;
 /// module's non-executor entry hands in `PrologParts::Lib`, so
 /// every line of one call carries one prolog and a
 /// diagnostic-free call builds none (E4).
-
+///
 /// A diagnostic line that carries the prolog but NO builtin name —
 /// the `error.c` report family (`err_badarraysub`, the unqualified
 /// `warning:` lines). GNU writes these through `error.c`'s own
@@ -550,8 +550,13 @@ where
 {
     // The Diag's sink binds here, at the family's dispatch point, to
     // the stderr the caller supplied (Stage-2 ④ Phase 4).
-    let row = builtin_table_row(command_name)
-        .unwrap_or_else(|| builtin_table_row("declare").expect("declare row exists"));
+    let row = builtin_table_row(command_name).or_else(|| builtin_table_row("declare"));
+    let Some(row) = row else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "declare row missing from BUILTIN_TABLE",
+        ));
+    };
     let prolog = PrologParts::Lib;
     let mut diag = Diag::new(row, stderr);
     let status = execute_with_io_named_in_context(
@@ -579,6 +584,8 @@ where
 /// `variable_context` (declare.def:565). Rubash threads the executor's
 /// function depth through here so `typeset -n` inside a function warns and
 /// continues instead of erroring.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_io_named_in_context<'a, W>(
     command_name: &str,
     args: &'a [String],
@@ -725,7 +732,6 @@ where
         // the names outlive it; drop the machine first to release the
         // &mut Diag borrow before reading the scan status.
         let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        drop(opt);
         if diag.status() != 0 {
             diag.usage();
             return Ok(diag.status());
@@ -763,9 +769,7 @@ where
     if !print && !names.is_empty() {
         let conflict: Option<char> = if assoc && unset_assoc {
             Some('A')
-        } else if array && unset_array {
-            Some('a')
-        } else if assoc && array {
+        } else if (array && unset_array) || (assoc && array) {
             Some('a')
         } else {
             None

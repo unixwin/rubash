@@ -2,8 +2,8 @@
 //!
 //! GNU anchors: `builtins/umask.def:82-83` (`internal_getopt (list, "Sp")`)
 //! + `builtins/bashgetopt.c:61-192` — a bare `-` is an operand (a mode);
-//! `--` ends the scan and the following words are operands (modes);
-//! `--help` in option position prints help, rc 2.
+//!   `--` ends the scan and the following words are operands (modes);
+//!   `--help` in option position prints help, rc 2.
 //!
 //! Expectations cross-checked against GNU bash 5.3.20 (E1 differential,
 //! 532 cells, master `854eed80`). Each probe runs in its own rubash

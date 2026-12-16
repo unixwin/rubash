@@ -27,6 +27,8 @@ fn invalid_id_subject<'a>(arg: &'a str, name: &'a str) -> &'a str {
     arg
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_export_arg(
     arg: &str,
     mode: ExportMode,
@@ -211,6 +213,8 @@ pub(super) fn apply_export_arg(
     Ok(EXECUTION_SUCCESS)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_readonly_arg(
     arg: &str,
     array: bool,

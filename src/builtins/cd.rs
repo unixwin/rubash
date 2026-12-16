@@ -343,10 +343,10 @@ where
             )?;
             failed = true;
         } else {
-            set_shell_env(env_vars, "PWD", shell_pwd_display_path(&logical_dir));
+            set_shell_env(env_vars, "PWD", shell_pwd_display_path(logical_dir));
         }
-        refresh_dirstack_top(env_vars, cwd, &shell_pwd_display_path(&logical_dir));
-        *logical_cwd = Some(shell_pwd_display_path(&logical_dir));
+        refresh_dirstack_top(env_vars, cwd, &shell_pwd_display_path(logical_dir));
+        *logical_cwd = Some(shell_pwd_display_path(logical_dir));
         env_vars.insert("__RUBASH_PHYSICAL_PWD".to_string(), logical_dir.to_string());
         match target.print {
             PrintPath::Always | PrintPath::CdPath => writeln!(stdout, "{logical_dir}")?,
@@ -1213,24 +1213,56 @@ fn is_shell_name(name: &str) -> bool {
         && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
-fn logical_posix_test_dir<'a, S: BuildHasher>(
-    target: &'a Target,
+/// Canonicalize a POSIX virtual directory spelling for Windows `cd` bridging
+/// (rubash#4635). Three or more leading `/` collapse to a single `/` and
+/// trailing `/` are stripped (`/////dev` -> `/dev`, `///tmp/` -> `/tmp`,
+/// `///` -> `/`), while exactly two leading slashes (`//dev`, `//server`) are
+/// left alone to preserve UNC root semantics.
+fn canonicalize_posix_virtual_dir(display: &str) -> Option<&'static str> {
+    if !display.starts_with('/') || (display.starts_with("//") && !display.starts_with("///")) {
+        return None;
+    }
+    let rest = display.trim_start_matches('/').trim_end_matches('/');
+    match rest {
+        "" => Some("/"),
+        "dev" => Some("/dev"),
+        "bin" => Some("/bin"),
+        "etc" => Some("/etc"),
+        "tmp" => Some("/tmp"),
+        "usr" => Some("/usr"),
+        _ => None,
+    }
+}
+
+fn logical_posix_test_dir<S: BuildHasher>(
+    target: &Target,
     env_vars: &HashMap<String, String, S>,
-) -> Option<&'a str> {
+) -> Option<&'static str> {
     if !cfg!(windows) {
         return None;
     }
 
-    // With a configured logical root these names are real directories backed
-    // by that root and must go through the normal cd path. The compatibility
-    // shortcut remains only for an unconfigured Windows host where `/bin` and
-    // friends do not exist as physical directories.
+    let display = target.display.as_ref()?.to_str()?;
+    let canonical = canonicalize_posix_virtual_dir(display)?;
+
+    // `/dev` is a capability namespace on Windows: `shell_path_to_windows_inner`
+    // intercepts it ahead of `shell_root` and maps it to a non-existent device
+    // sentinel, so it has no physical backing directory even when `RUBASH_ROOT`
+    // is configured. Bridge `/dev` (and collapsed spellings like `/////dev`)
+    // unconditionally so `cd -P /////dev` matches GNU/MSYS (rubash#4635).
+    if canonical == "/dev" {
+        return Some("/dev");
+    }
+
+    // With a configured logical root the remaining names are real directories
+    // backed by that root and must go through the normal cd path. The
+    // compatibility shortcut remains only for an unconfigured Windows host
+    // where `/bin` and friends do not exist as physical directories.
     if crate::executor::path::shell_root_configured(env_vars) {
         return None;
     }
 
-    let display = target.display.as_ref()?.to_str()?;
-    matches!(display, "/" | "/bin" | "/etc" | "/tmp" | "/usr").then_some(display)
+    Some(canonical)
 }
 
 #[cfg(test)]
@@ -1321,5 +1353,36 @@ mod tests {
 
         assert_eq!(target.path, root.join("etc"));
         assert!(stderr.is_empty());
+    }
+
+    #[test]
+    fn canonicalize_posix_virtual_dir_collapses_three_or_more_slashes_and_preserves_unc() {
+        assert_eq!(super::canonicalize_posix_virtual_dir("/dev"), Some("/dev"));
+        assert_eq!(
+            super::canonicalize_posix_virtual_dir("///dev"),
+            Some("/dev")
+        );
+        assert_eq!(
+            super::canonicalize_posix_virtual_dir("/////dev"),
+            Some("/dev")
+        );
+        assert_eq!(
+            super::canonicalize_posix_virtual_dir("/////dev/"),
+            Some("/dev")
+        );
+        assert_eq!(
+            super::canonicalize_posix_virtual_dir("/////tmp///"),
+            Some("/tmp")
+        );
+        assert_eq!(super::canonicalize_posix_virtual_dir("///"), Some("/"));
+        assert_eq!(super::canonicalize_posix_virtual_dir("/////"), Some("/"));
+        // Exactly two leading slashes are UNC root on Windows — must not collapse.
+        assert_eq!(super::canonicalize_posix_virtual_dir("//dev"), None);
+        assert_eq!(super::canonicalize_posix_virtual_dir("//tmp"), None);
+        assert_eq!(super::canonicalize_posix_virtual_dir("//"), None);
+        // Subpaths under /dev are not virtual directory roots.
+        assert_eq!(super::canonicalize_posix_virtual_dir("/dev/null"), None);
+        assert_eq!(super::canonicalize_posix_virtual_dir("/dev/shm"), None);
+        assert_eq!(super::canonicalize_posix_virtual_dir("dev"), None);
     }
 }

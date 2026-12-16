@@ -241,7 +241,7 @@ impl Executor {
             // assignment-storage path, or an argument word shaped
             // `echo K='a"b'` loses the quote when this re-scan re-reads the
             // bare quote as a delimiter.
-            const DQ_DATA: &'static str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
+            const DQ_DATA: &str = crate::executor::markers::ASSIGN_DATA_DQUOTE_STR;
             // GNU arrayfunc.c:581 parse_string_to_word_list preserves the
             // W_QUOTED flag on each compound-assignment word; the expansion
             // pass expands words individually. Rubash expands the whole body
@@ -252,7 +252,7 @@ impl Executor {
             // for `"`.
             // \u{E303} is DATA_BACKTICK in assignment_expansion.rs; use a
             // free codepoint or the sentinel decodes as a backtick.
-            const SQ_DATA: &'static str = crate::executor::markers::ASSIGN_HOISTED_SQUOTE_STR;
+            const SQ_DATA: &str = crate::executor::markers::ASSIGN_HOISTED_SQUOTE_STR;
             // Quotes inside a `$(...)`/backtick body are syntax for the
             // nested parse (subst.c:7143 command_substitute re-parses the
             // body; parse.y parse_comsub PST_NOEXPAND keeps them out of the
@@ -619,9 +619,7 @@ impl Executor {
     /// leading blank included, never the evaluated number; rubash#2713).
     /// `None` when the operand has no top-level separator colon or no
     /// length part.
-    pub(in crate::executor) fn parameter_substring_raw_length_text<'a>(
-        name: &'a str,
-    ) -> Option<&'a str> {
+    pub(in crate::executor) fn parameter_substring_raw_length_text(name: &str) -> Option<&str> {
         let (_var_name, rest, has_colon) = split_top_level_colon(name);
         if !has_colon {
             return None;
@@ -644,6 +642,28 @@ impl Executor {
     /// rendering for the array); the caller then keeps the eager
     /// evaluation order rather than guessing.
     fn substring_offset_bound(&self, var_name: &str, offset: isize) -> Option<i128> {
+        // rubash#4633: for `!src` indirect operands (including `!y[@]`,
+        // `!y[*]`, `!y[0]`), range-check the offset against the RESOLVED
+        // target parameter's bound (array max_index / positional count /
+        // scalar length), never against `!src`'s raw operator value.
+        if let Some(body) = self
+            .indirect_parameter_body(var_name)
+            .filter(|body| !body.is_empty())
+        {
+            if is_shell_name(body) {
+                if let Some(target_name) = self.nameref_target_name(body) {
+                    return Some(
+                        crate::executor::expand_braced_indices::parameter_char_length(&target_name)
+                            as i128,
+                    );
+                }
+            }
+            let target = self.indirect_holder_target_name(body)?;
+            if !Self::is_valid_indirect_target(&target) {
+                return None;
+            }
+            return self.substring_offset_bound(&target, offset);
+        }
         if var_name == "@" || var_name == "*" {
             let mut bound = self.shell_state.positional_window().len() as i128 + 1;
             if offset == 0 {
@@ -679,7 +699,11 @@ impl Executor {
     /// bound; the offset is out of range when it then exceeds the bound
     /// or is still negative, and verify_substring_values returns -1
     /// BEFORE the length text is expanded or evaluated (rubash#2752).
-    fn substring_offset_out_of_range(&self, var_name: &str, offset: isize) -> bool {
+    pub(in crate::executor) fn substring_offset_out_of_range(
+        &self,
+        var_name: &str,
+        offset: isize,
+    ) -> bool {
         let Some(bound) = self.substring_offset_bound(var_name, offset) else {
             return false;
         };
@@ -710,6 +734,8 @@ impl Executor {
     /// them exactly once via `queue_pending_subscript_writes`
     /// (rubash#3649). A caller whose parse is only a probe must use the
     /// plain parse instead.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn parse_parameter_substring_with_writes<'a>(
         &self,
         name: &'a str,
@@ -959,7 +985,7 @@ impl Executor {
         // key FIRST matters: if the $-passes below ran on `A[$k2]` first,
         // the raw `$(echo %)` product would sit inside the brackets and the
         // encoder would execute it a second time.
-        let expression = self.expand_substring_assoc_subscripts(&expression);
+        let expression = self.expand_substring_assoc_subscripts(expression);
         let expression = self.expand_arithmetic_special_parameters(&expression);
         // Expand nested parameter expansions in the offset/length expression
         // first: `${v:${w:-4}}` has offset `${w:-4}` which must become `4`
@@ -1251,7 +1277,7 @@ impl Executor {
         // expansion products inside the subscript stay verbatim keys.
         // Reader entry: `$'...'` spans decode (issue rubash#828).
         let expression = self.expand_arithmetic_assoc_subscripts(
-            &expression,
+            expression,
             false,
             crate::executor::subscript_expansion::ArithAnsiSpanMode::Decode,
         );

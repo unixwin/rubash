@@ -32,6 +32,11 @@ mod array_assignment_exec;
 mod assignment_dispatch;
 mod assignment_expansion;
 mod bind_builtins;
+// rubash#4249 Phase 1: the `bind -x` read-back rides the Session
+// contract face (`api::Session::run_bind_x_command`), so its value
+// type is nameable from the api module — hosts consume it as
+// `rubash::api::BindXRunOutcome`.
+pub use bind_builtins::BindXRunOutcome;
 mod builtin_direct_command;
 mod builtin_redirects;
 mod command_dispatch;
@@ -104,6 +109,7 @@ mod function_locals;
 mod getopts_enable;
 pub mod identity;
 mod init;
+mod spawn_cwd;
 
 pub(crate) use init::spawner_stamp_value;
 pub use init::{
@@ -268,6 +274,9 @@ use execution_misc::*;
 pub(crate) use external_inner::spawn_error_diagnostic;
 pub(crate) use external_inner::ChildCwdStamp;
 pub(crate) use external_inner::ChildFdSetup;
+// rubash#4471: the CreateProcessW lpCurrentDirectory boundary every
+// external cwd stamp goes through (deep-cwd junction alias on Windows).
+pub(crate) use spawn_cwd::spawn_cwd_for_command;
 // Shared with builtins::exec (rubash#3401 face 3): the simulated-exec
 // waits route through the executor's draining wait; the function lives
 // in external_inner, so it is re-exported here like spawn_error_diagnostic.
@@ -321,6 +330,8 @@ pub struct HostExternalCommandOutput {
     pub status: i32,
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 struct HostExternalCommandHandler(
     Box<dyn FnMut(&[String], &HashMap<String, String>) -> Option<HostExternalCommandOutput>>,
 );
@@ -860,6 +871,7 @@ pub struct Executor {
     comsub_drain_permit: Cell<bool>,
     comsub_parent_exit_armed: Cell<bool>,
     comsub_termsig_pending: Cell<Option<i32>>,
+    comsub_untrapped_termsig_pending: Cell<Option<i32>>,
     /// GNU exit.def:52 (sourced_logout): ~/.bash_logout runs at most once
     /// per shell process (bash_logout, exit.def:156-166).
     bash_logout_sourced: bool,
@@ -1152,6 +1164,8 @@ pub struct Executor {
     /// holding the first binder's saves and land on a different
     /// slot). Both binder restores clear the field. None outside
     /// that bracket.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     compound_binder_saves: Option<(usize, usize, Vec<(usize, u32, u32)>)>,
     /// rubash#3998 (rework): the fd slots the CURRENT exec walk
     /// (execute_stdio_only_exec_redirect) has materialized as undo
@@ -1877,6 +1891,20 @@ pub struct Executor {
     /// rubash#3932: the consumed candidate flag for the walk in flight
     /// (see nofork_spawn_body_candidate_pending).
     pub(crate) nofork_spawn_body_candidate: Cell<bool>,
+    /// rubash#4446: one-shot pass from a body walk to the paren
+    /// dispatch it is about to perform: the walk's tail node is a
+    /// subshell carrying GNU's fork-suppression mark (sole body
+    /// command or connection tail), so the layer it creates is
+    /// transparent for spawn parentage (see ShellState::
+    /// nofork_transparent_depths).
+    pub(crate) nofork_spawn_tail_chain: Cell<bool>,
+    /// rubash#4446: pending/walk pair mirroring the candidate flag's
+    /// discipline, but set for EVERY paren/comsub/procsub body walk —
+    /// the candidate flag is false when the body's tail is itself a
+    /// subshell, which is exactly the walk that must mark the chain.
+    pub(crate) nofork_spawn_body_walk_pending: Cell<bool>,
+    /// rubash#4446: the consumed walk flag (see the pending flag).
+    pub(crate) nofork_spawn_body_walk: Cell<bool>,
     /// rubash#3932: whether the armed face admits command redirects —
     /// false for the paren/comsub faces (should_optimize_fork's
     /// redirects==0 arm, evalstring.c:106-117 with subshell==0) and true
@@ -2053,6 +2081,8 @@ pub struct Executor {
     /// materialize the very file the discarded element must never
     /// create. Same shape as `pipeline_stage_restricted_refused` above.
     pipeline_stage_bad_substitution_discarded: Cell<bool>,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pipeline_stage_word_memo:
         RefCell<Option<HashMap<(usize, String, Option<String>), Vec<String>>>>,
     pipeline_stage_added_errexit_suppression: Cell<bool>,
@@ -2216,6 +2246,8 @@ pub struct Executor {
     /// `cmd.redirects` position. The tuple's String is the expanded
     /// target the producing walk saw — a consumer adopts only on an
     /// exact match, so a stale entry can never bind the wrong file.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     pub(crate) pending_preopened_redirects: std::cell::RefCell<
         std::collections::HashMap<
             usize,
@@ -2514,6 +2546,8 @@ pub struct Executor {
     /// close record (`{var}<&-`), whose variable still names the
     /// CALLER's descriptor: undo must close the former, never the
     /// latter (rubash#2281).
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fd_var_external_undo: Vec<(
         String,
         Option<String>,

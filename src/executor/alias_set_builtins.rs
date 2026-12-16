@@ -142,8 +142,13 @@ impl Executor {
         let mut o_writes: Vec<(String, bool)> = Vec::new();
         let dynamic_set_views = self.dynamic_set_views();
         let status = {
-            let row =
-                super::builtin_table::builtin_table_row("set").expect("set row in BUILTIN_TABLE");
+            let Some(row) = super::builtin_table::builtin_table_row("set") else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "set row missing from BUILTIN_TABLE",
+                )
+                .into());
+            };
             let mut diag = super::builtin_diag::Diag::new(row, &mut stderr);
             let status = crate::builtins::set::set_with_io_and_o_writes(
                 row,
@@ -313,7 +318,7 @@ impl Executor {
         let comment_armed = self.shell_state.history_comment_char_armed || timestamps_armed;
         let mut shell = session.borrow_mut();
         shell.histfile_loaded = true;
-        let _ = shell.load_file_with_arming(&path, histsize, timestamps_armed, comment_armed);
+        let _ = shell.load_file_with_arming(path, histsize, timestamps_armed, comment_armed);
     }
 
     /// flags.c:257: a `set -m`/`set +m` write routes through

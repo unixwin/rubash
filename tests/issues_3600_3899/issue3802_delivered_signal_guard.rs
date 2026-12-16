@@ -20,7 +20,7 @@
 //! SIGKILL/SIGTERM death still renders `Killed`/`Terminated`, and a
 //! plain nonzero exit stays `Exit <code>`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn rubash_in_dir(script: &str, tag: &str) -> (PathBuf, String, String, Option<i32>) {
@@ -41,7 +41,7 @@ fn rubash_in_dir(script: &str, tag: &str) -> (PathBuf, String, String, Option<i3
     )
 }
 
-fn read(dir: &PathBuf, name: &str) -> String {
+fn read(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default()
 }
 
