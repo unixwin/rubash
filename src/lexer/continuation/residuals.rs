@@ -8,6 +8,23 @@ use super::super::heredoc_scan::{
 };
 use super::super::skip::dollar_word_group_len;
 
+/// Every scan local of the unclosed-quote checker above, checkpointable
+/// across physical lines (rubash#292 plan-B shape, perf8 lane).
+///
+/// GNU anchor: parse.y:3557 read_token — a streaming reader whose quote
+/// state (parse.y:5305 read_token_word) advances character by character and
+/// never re-scans consumed text. The full-buffer loop above is this port's
+/// substitute for that streaming model; its locals are a left-to-right DFA
+/// over the same bytes, so in isolation they are resumable: carrying them
+/// across a physical-line boundary reproduces the full-buffer scan bit for
+/// bit. The one thing that is NOT position-local is the set of atomic
+/// forward skips (`${` span scan, `$(...)`/backtick unit skips): their
+/// outcome is a function of text up to the END of the current buffer, so a
+/// skip that failed on a shorter prefix may succeed on a longer one.
+/// [`quotes_residuals_advance`] reports those positions as a
+/// [`QuotesResidualPark`] so the caller re-derives the decision instead of
+/// committing the shorter prefix's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuotesResidualState {
     pub(crate) single: bool,
     pub(crate) double: bool,
@@ -2751,17 +2768,3 @@ pub(super) fn skip_parenthesized_unit_corrected_ex(chars: &[char], open: usize) 
     None
 }
 
-/// Every scan local of the corrected command-substitution balance checker
-/// (`skip::command_substitutions_balanced`, the oracle), checkpointable
-/// across appended group lines (perf9, #292B family).
-///
-/// GNU anchor: parse.y:3557 read_token — a streaming reader; the oracle's
-/// char-machine is a left-to-right DFA over the same bytes, so its locals
-/// are resumable in isolation. The non-local decisions are the atomic
-/// forward skips (`${` span, backtick unit, `$(...` unit + `$((...))`
-/// arithmetic fallback) whose failure makes the oracle return `false`
-/// immediately: a failure on a shorter prefix may succeed on a longer one,
-/// so the machine parks at the failing opener and the next line re-derives
-/// (the `failed` flag carries the oracle's committed `false` answer for the
-/// current prefix).
-#[derive(Clone, Debug, PartialEq, Eq)]

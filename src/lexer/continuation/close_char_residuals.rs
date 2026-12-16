@@ -7,6 +7,20 @@ use super::{
     nested_compassign_opener, squote_is_literal_in_posix_braced_dquote, UnclosedDelim,
 };
 
+/// Every scan local of the corrected command-substitution balance checker
+/// (`skip::command_substitutions_balanced`, the oracle), checkpointable
+/// across appended group lines (perf9, #292B family).
+///
+/// GNU anchor: parse.y:3557 read_token — a streaming reader; the oracle's
+/// char-machine is a left-to-right DFA over the same bytes, so its locals
+/// are resumable in isolation. The non-local decisions are the atomic
+/// forward skips (`${` span, backtick unit, `$(...` unit + `$((...))`
+/// arithmetic fallback) whose failure makes the oracle return `false`
+/// immediately: a failure on a shorter prefix may succeed on a longer one,
+/// so the machine parks at the failing opener and the next line re-derives
+/// (the `failed` flag carries the oracle's committed `false` answer for the
+/// current prefix).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BalancedResidualState {
     pub(crate) single: bool,
     pub(crate) double: bool,

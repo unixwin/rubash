@@ -1837,20 +1837,3 @@ pub(super) fn has_unclosed_quotes(input: &str) -> bool {
     state.is_open()
 }
 
-/// Every scan local of the unclosed-quote checker above, checkpointable
-/// across physical lines (rubash#292 plan-B shape, perf8 lane).
-///
-/// GNU anchor: parse.y:3557 read_token — a streaming reader whose quote
-/// state (parse.y:5305 read_token_word) advances character by character and
-/// never re-scans consumed text. The full-buffer loop above is this port's
-/// substitute for that streaming model; its locals are a left-to-right DFA
-/// over the same bytes, so in isolation they are resumable: carrying them
-/// across a physical-line boundary reproduces the full-buffer scan bit for
-/// bit. The one thing that is NOT position-local is the set of atomic
-/// forward skips (`${` span scan, `$(...)`/backtick unit skips): their
-/// outcome is a function of text up to the END of the current buffer, so a
-/// skip that failed on a shorter prefix may succeed on a longer one.
-/// [`quotes_residuals_advance`] reports those positions as a
-/// [`QuotesResidualPark`] so the caller re-derives the decision instead of
-/// committing the shorter prefix's answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
