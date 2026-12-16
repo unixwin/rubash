@@ -665,7 +665,69 @@ mod completion_wiring_tests {
         assert_eq!(st.buffer, "f ap");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f ap");
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+        let want = format!("apple{}apricot", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+    }
+
+    /// The match-list line terminator as the staged text must carry
+    /// it, byte-exact per platform: the GNU readline WIRE bytes with
+    /// the tty's ONLCR expansion undone. lib/readline/complete.c:1594
+    /// rl_display_match_list ends every listed line with rl_crlf()
+    /// (terminal.c:845 — a bare `\n` on a termios system), and
+    /// prepare_terminal_settings (rltty.c:515) leaves c_oflag alone,
+    /// so the kernel's ONLCR supplies the CR: exactly one `\r\n` per
+    /// listed line on the wire (WSL bash 5.3.20, raw pty, `cat pe` TAB
+    /// -> `\r\nperl/\r\nperldoc/\r\n`). A literal `\r\n` in the list
+    /// doubles the carriage return (`\r\r\n`; rubash#4685 — the #2905
+    /// bash-completion battery read an empty item between every pair
+    /// of candidates). The Windows console has no output
+    /// post-processing, so the explicit `\r\n` stays there.
+    fn gnu_match_list_eol() -> &'static str {
+        if cfg!(windows) {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// rubash#4685: one listed candidate per line (display width 0, or
+    /// a terminal too narrow for columns) is joined with the GNU
+    /// terminator above.
+    #[test]
+    fn match_list_eol_matches_gnu_wire_bytes() {
+        for spec in [
+            "_f() { COMPREPLY=(a1 b1 c1); }; complete -F _f f; COLUMNS=4",
+            "_f() { COMPREPLY=(a1 b1 c1); }; complete -F _f f; bind 'set completion-display-width 0'",
+        ] {
+            let mut executor = executor_with(spec);
+            let mut st = state("f ");
+            apply_edit_char(&mut executor, &mut st, '\t');
+            apply_edit_char(&mut executor, &mut st, '\t');
+            let display = st.completion_display.expect("match list staged");
+            let eol = gnu_match_list_eol();
+            assert_eq!(display, format!("a1{eol}b1{eol}c1"), "spec: {spec}");
+            if !cfg!(windows) {
+                assert!(
+                    !display.contains('\r'),
+                    "POSIX list must not embed literal CRs (ONLCR would double them): {display:?}"
+                );
+            }
+        }
+    }
+
+    /// rubash#4685: the column layout (complete.c:1594, items down
+    /// each column, rows padded to the column width) joins its ROWS
+    /// with the same GNU terminator.
+    #[test]
+    fn match_list_column_rows_use_gnu_eol() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(a1 a2 a3 a4 a5); }; complete -F _f f; COLUMNS=12");
+        let mut st = state("f ");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let display = st.completion_display.expect("match list staged");
+        let eol = gnu_match_list_eol();
+        assert_eq!(display, format!("a1  a3  a5{eol}a2  a4"));
     }
 
     /// rubash#2905 rework (CWE-78): with no governing compspec,
@@ -939,7 +1001,8 @@ mod completion_wiring_tests {
         assert!(st.completion_display.is_none());
         apply_edit_char(&mut executor, &mut st, '\x1b');
         apply_edit_char(&mut executor, &mut st, '?');
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+        let want = format!("apple{}apricot", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
     }
 
     #[test]

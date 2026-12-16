@@ -7282,7 +7282,8 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                     match apply_edit_char(executor, &mut st, c) {
                         EditOutcome::None => {
                             if let Some(display) = st.completion_display.take() {
-                                con.write(&format!("\r\n{display}\r\n"));
+                                let eol = completion_list_eol();
+                                con.write(&format!("{eol}{display}{eol}"));
                             }
                             let frame = crate::console_readline::redraw_line(
                                 &prompt_tail,
@@ -7447,11 +7448,13 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     // lines, then repaint the edited
                                     // line (redraw_line minus its
                                     // leading '\r' — the last list
-                                    // line already ended with "\r\n",
-                                    // leaving the cursor at column 0).
-                                    let mut frame = String::from("\r\n");
+                                    // line already ended with the
+                                    // list EOL, leaving the cursor at
+                                    // column 0).
+                                    let eol = completion_list_eol();
+                                    let mut frame = String::from(eol);
                                     frame.push_str(&display);
-                                    frame.push_str("\r\n");
+                                    frame.push_str(eol);
                                     let redraw = crate::console_readline::redraw_line(
                                         &prompt_tail,
                                         &st.buffer,
@@ -7726,7 +7729,8 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                         // No repaint channel on this path; the list
                         // goes to the error stream, where this path's
                         // other readline output goes.
-                        eprint!("\r\n{display}\r\n");
+                        let eol = completion_list_eol();
+                        eprint!("{eol}{display}{eol}");
                     }
                 }
                 EditOutcome::Eof => {
@@ -7818,8 +7822,10 @@ struct EditState {
     /// rubash#2905: a completion attempt's match-list display, staged
     /// for the reader loop: the loops write it (ahead of the repaint
     /// of the edited line) on the key that produced it, then it is
-    /// gone. The text is pre-formatted: match lines joined by "\r\n",
-    /// no leading or trailing newline.
+    /// gone. The text is pre-formatted: match lines joined by the
+    /// [`completion_list_eol`] terminator (bare `\n` on POSIX, where
+    /// the tty's ONLCR supplies the CR; `\r\n` on the Windows
+    /// console), no leading or trailing newline.
     completion_display: Option<String>,
     /// rubash#2905: the previous key was a completion attempt
     /// (readline's "list on the second consecutive TAB" state —
@@ -8829,6 +8835,27 @@ fn completion_display_form(text: &str) -> String {
     out
 }
 
+/// The line terminator the match-list display is joined and wrapped
+/// with: the bytes GNU readline puts on the wire. Every listed line
+/// ends in `rl_crlf()` (lib/readline/complete.c:1594
+/// rl_display_match_list; terminal.c:845 rl_crlf is a bare `\n` on a
+/// termios system) and `prepare_terminal_settings` (rltty.c:515)
+/// leaves `c_oflag` alone — as [`TtyRawGuard`] does — so a POSIX
+/// tty's ONLCR turns each `\n` into CR LF. Writing a literal `\r\n`
+/// there doubles the carriage return (`\r\r\n` on the wire): the
+/// #2905 bash-completion battery read an empty line between every
+/// pair of listed candidates (rubash#4685). A non-tty receiver gets
+/// the same bare `\n` GNU writes (no output processing). The Windows
+/// console has no output post-processing translation, so the explicit
+/// `\r\n` stays there.
+fn completion_list_eol() -> &'static str {
+    if cfg!(windows) {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
 /// Format the match list for the reader loops (display.c's
 /// rl_display_match_list): matches sorted unless the governing
 /// policy says nosort, exact duplicates removed, directory matches
@@ -8861,7 +8888,7 @@ fn format_completion_display(
     }
     items.dedup();
     let width = match display_width {
-        Some(0) => return items.join("\r\n"),
+        Some(0) => return items.join(completion_list_eol()),
         Some(w) if w > 0 => w as usize,
         _ => executor
             .get_env("COLUMNS")
@@ -8872,7 +8899,7 @@ fn format_completion_display(
     let colwidth = maxlen + 2;
     let ncols = (width / colwidth).max(1);
     if ncols <= 1 {
-        return items.join("\r\n");
+        return items.join(completion_list_eol());
     }
     let nrows = items.len().div_ceil(ncols);
     let mut lines = Vec::with_capacity(nrows);
@@ -8893,7 +8920,7 @@ fn format_completion_display(
         }
         lines.push(line);
     }
-    lines.join("\r\n")
+    lines.join(completion_list_eol())
 }
 
 /// Drive one completion attempt for the standalone editor
