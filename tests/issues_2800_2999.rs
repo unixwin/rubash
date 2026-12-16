@@ -90,6 +90,8 @@ mod issue2898_wait_pid_range_regressions;
 mod issue2900_bash_completion_chain;
 #[path = "issues_2800_2999/issue2902_shellquote_escaped_dollar_backtick.rs"]
 mod issue2902_shellquote_escaped_dollar_backtick;
+#[path = "issues_2800_2999/issue2905_bash_completion_battery_gnu_parity.rs"]
+mod issue2905_bash_completion_battery_gnu_parity;
 #[path = "issues_2800_2999/issue2905_compgen_word_unescape_scope.rs"]
 mod issue2905_compgen_word_unescape_scope;
 #[path = "issues_2800_2999/issue2905_completion_split_escapes.rs"]

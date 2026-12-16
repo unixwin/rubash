@@ -13,6 +13,7 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
 | nvm fast tests (not pinned here; needs nvm checkout) | https://github.com/nvm-sh/nvm | a885b885fef16fac4bc544188fb25e9e37ae83e8 (v0.40.8) |
 | bats-core | https://github.com/bats-core/bats-core | 52439ebfac39987dd43e26502aa4aa19f2753d4 (release tarball sha256 62634c66224dceb3dcab88658760b71be3bb37d6c2bcd09b2805eb4300d77bb2) |
 | bash-completion | https://github.com/scop/bash-completion | tag `2.14.0` (commit 0543d1a28ce3d36741675c7ef6da7c2286288f3e) |
+| bash-completion (behaviour-suite pin, rubash#2905) | https://github.com/scop/bash-completion | tag `2.18.0` (commit b80d38cce5645fb98acd4eba857843fdf66be570; release tarball `bash-completion-2.18.0.tar.xz` sha256 88bcf85124f77f74f2f2f8bcd16ac4382d807a827ede742a64940c7116aea33f) |
 | oil (oils-for-unix spec corpus) | https://github.com/oils-for-unix/oils | d114978ca467143f171a835cbcbe8ab6ccc009a7 (no upstream release tags; codeload tarball sha256 08ee1e0f8160288f9e9e8ee7816128ab6b3498276775baa9d3ba9cca2f002022) |
 | mksh spec suite (check.t + check.pl) | https://github.com/MirBSD/mksh | tag `mksh-R59c` (commit 8b6f1b53521283f667b0b7644899feaddaf08d71; release tarball sha256 696d9f8ddd13015a139ab7c2df9001f20a7dd834dde9c0e93b91cd2244d636d3) |
 
@@ -137,6 +138,25 @@ follows the sibling pins (the #3430 census covers the stem by default).
   `_comp_expand_glob` with the caller's exact argument shape against a
   fixture init dir, and feed the result through the caller's
   executability filter into `complete -F` registrations.
+
+- `upstream/` + `own-suite/` (rubash#2905) — the full bash-completion
+  **2.18.0** behaviour suite (the pytest+pexpect battery) vendored
+  behavior-bearing-only (1515 files, byte-identical to the release
+  tarball, sha256 above; see `bash-completion/README.md`), plus the
+  #2905 pexpect bridge made reproducible: the driver
+  (`own-suite/run-behaviour-suite.sh`) runs the battery end-to-end
+  against a shell under test through the relay
+  (`scripts/ecosuite-bash-completion-relay.py`, the #4412 repaint-frame
+  normalizer — transport only, GNU bytes verbatim) and reduces the junit
+  to per-test verdict rows; `gnu-verdicts.tsv` pins the GNU oracle
+  (WSL GNU bash 5.2.21) per face and `known-divergences.tsv` records the
+  rubash faces that diverge, tagged by mechanism group. Exercised by
+  `tests/issues_2800_2999/issue2905_bash_completion_battery_gnu_parity.rs`
+  (verdict-level GNU parity — pexpect bodies embed pty timing and
+  host-tool state, so unlike the bats-core byte pin the failbody is
+  recorded evidence, not a pinned shape). CI wiring follows the sibling
+  pins: the stem runs in the pin-stem census lane, which provisions the
+  pytest stack for it (informational lane).
 
 ## oil/ (rubash#2909 — retrieved + pinned, harness-gated)
 
