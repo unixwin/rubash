@@ -100,3 +100,79 @@ fn herestring_fd4_shares_offset_with_coproc() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n3\na=1 b=\n");
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
+
+#[test]
+fn herestring_fd_prefix_dup_procsub_shares_offset() {
+    let out = run_script(
+        r#"
+exec 4<<< $'a\nb'
+: 5<&4 > >(IFS= read -r -u5 x; printf 'child:%s\n' "$x")
+wait
+IFS= read -r -u4 y
+printf 'parent:%s\n' "$y"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "child:a\nparent:b\n");
+}
+
+#[test]
+fn herestring_fd_promotion_preserves_raw_bytes() {
+    let out = run_script(
+        r#"
+exec 4<<< $'\377X'
+{ :; } &
+wait
+cat <&4
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, b"\xffX\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn herestring_fd_promotion_works_under_restrictive_umask() {
+    let out = run_script(
+        r#"
+umask 0777
+exec 4<<< $'a\nb'
+(read -r x <&4; printf 'child:%s\n' "$x") &
+wait
+read -r y <&4
+printf 'parent:%s\n' "$y"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "child:a\nparent:b\n");
+}
+
+#[test]
+fn herestring_fd_subshell_procsub_preserves_shared_offset() {
+    let out = run_script(
+        r#"
+exec 4<<< $'A\nB'
+(cat <(true); read -r x <&4; printf 'sub:%s\n' "$x")
+read -r y <&4
+printf 'parent:%s\n' "$y"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "sub:A\nparent:B\n");
+}
