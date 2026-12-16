@@ -472,7 +472,10 @@ pub(super) fn command_has_pipeline_process_substitution(command: &CommandNode) -
 /// output-redirect fields and the ordered redirect list), while
 /// input-side `<(...)` rewrites and word-position substitutions never
 /// produce an output carrier and stay out of this check.
-pub(super) fn stage_redirect_rewritten_to_carrier(command: &CommandNode, materialized: &CommandNode) -> bool {
+pub(super) fn stage_redirect_rewritten_to_carrier(
+    command: &CommandNode,
+    materialized: &CommandNode,
+) -> bool {
     fn rewritten(
         original: Option<&crate::parser::Redirect>,
         materialized: Option<&crate::parser::Redirect>,

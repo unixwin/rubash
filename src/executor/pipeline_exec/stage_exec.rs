@@ -1,9 +1,9 @@
 use super::super::*;
 
+use super::super::command_registry::{pipeline_precheck_claims, pipeline_stage_slot, PipelineSlot};
+use super::inline_filters::*;
 use crate::executor::command_prepare::mixed_assignment_statement_admission;
 use crate::executor::markers::STORAGE_WORD_PREFIX;
-use super::inline_filters::*;
-use super::super::command_registry::{pipeline_precheck_claims, pipeline_stage_slot, PipelineSlot};
 
 impl Executor {
     pub(in crate::executor) fn pipeline_exit_status(&self, statuses: &[i32]) -> i32 {
