@@ -664,7 +664,7 @@ mod close_char_residual_incremental_tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod quote_leak_tests {
     use super::super::has_unclosed_quotes;
 
     #[test]

@@ -714,7 +714,8 @@ pub(crate) fn subscript_residuals_advance(
                     // generic close-char path names it); only a balanced
                     // unit is skipped atomically.
                     '$' if chars.get(scan + 1) == Some(&'(') => {
-                        match super::super::skip::skip_parenthesized_unit_corrected(chars, scan + 1) {
+                        match super::super::skip::skip_parenthesized_unit_corrected(chars, scan + 1)
+                        {
                             Some(end) => {
                                 scan = end;
                                 continue;

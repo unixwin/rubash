@@ -459,7 +459,9 @@ pub(super) fn has_unclosed_compound_assignment(input: &str) -> bool {
 /// is open; with no case open the replayed state equals the reset for
 /// every field the next line can observe (a pending word is flushed by
 /// the newline either way it is carried).
-pub(in crate::lexer) fn compound_line_boundary_state(state: &CompoundResidualState) -> CompoundResidualState {
+pub(in crate::lexer) fn compound_line_boundary_state(
+    state: &CompoundResidualState,
+) -> CompoundResidualState {
     let mut boundary = state.clone();
     let _ = compound_residuals_advance(&['\n'], 0, &mut boundary);
     boundary
