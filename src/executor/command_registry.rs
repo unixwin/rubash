@@ -1868,7 +1868,13 @@ mod registry_consistency {
         include_str!("external_file_builtins/options_diag.rs"),
         include_str!("external_file_builtins/cp_node.rs"),
     );
-    const SRC_EXTERNAL_INNER: &str = include_str!("external_inner.rs");
+    const SRC_EXTERNAL_INNER: &str = concat!(
+        include_str!("external_inner/mod.rs"),
+        include_str!("external_inner/fd_setup.rs"),
+        include_str!("external_inner/cwd_anchor.rs"),
+        include_str!("external_inner/fd_delivery.rs"),
+        include_str!("external_inner/guards_diag.rs"),
+    );
     const SRC_PIPELINE: &str = include_str!("pipeline_exec.rs");
     const SRC_COMSUB: &str = concat!(
         include_str!("command_substitution/mod.rs"),
