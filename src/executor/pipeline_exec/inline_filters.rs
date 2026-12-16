@@ -376,7 +376,7 @@ pub(super) fn pipeline_streaming_plain_external(command: &CommandNode) -> bool {
 }
 
 pub(super) fn command_has_non_concurrent_pipeline_redirects(
-    pub(super) command: &CommandNode,
+    command: &CommandNode,
     index: usize,
     pipeline_len: usize,
 ) -> bool {

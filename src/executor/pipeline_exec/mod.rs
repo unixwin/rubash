@@ -16,14 +16,13 @@ use helpers::*;
 #[allow(unused_imports)]
 use inline_filters::*;
 
-pub(crate) use inline_filters::{command_is_compound_pipeline_stage, Stage0AliasPlan};
+pub(crate) use inline_filters::command_is_compound_pipeline_stage;
 pub(in crate::executor) use helpers::{
     compound_redirect_needs_procsub_rewrite, wait_pipeline_member_interruptibly,
     wait_pipeline_stage_merged_output, wait_pipeline_stage_output, CompoundOutputProcsub,
 };
 pub(in crate::executor) use inline_filters::{
-    inline_expand_tr_set, parse_head_line_count, speculative_expansion_active, translate_tr,
-    HeadLineCount, SpeculativeExpansionGuard,
+    speculative_expansion_active, SpeculativeExpansionGuard,
 };
 
 impl Executor {
