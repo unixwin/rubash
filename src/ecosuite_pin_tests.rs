@@ -38,8 +38,8 @@ const PINNED_TREES: &[PinnedTree] = &[PinnedTree {
     entries: MODERNISH_PINNED_FILES,
 }];
 
-/// A manifest that has been read and parsed. Holds the text so the entries
-/// can borrow their slices from it.
+/// One manifest that has been read and parsed, with the directory its
+/// paths are relative to.
 struct Manifest {
     label: String,
     dir: PathBuf,
