@@ -8,17 +8,17 @@ mod guards_diag;
 
 use guards_diag::*;
 
-pub(crate) use fd_setup::{ChildCwdStamp, ChildFdSetup, FdPinPlan};
 pub(in crate::executor) use fd_setup::{
-    AmbientDevicePin, AmbientFdPins, CpRoot, ExternalFdDelivery, StageStdioContext,
     cd_target_via_cwd_anchor, pin_ambient_fds_and_close_carriers, pin_ambient_fds_in_child,
+    AmbientDevicePin, AmbientFdPins, CpRoot, ExternalFdDelivery, StageStdioContext,
+};
+pub(crate) use fd_setup::{ChildCwdStamp, ChildFdSetup, FdPinPlan};
+pub(in crate::executor) use guards_diag::{
+    fg_forward_drain, foreground_sigint_needs_protection, is_enoexec_candidate,
+    ForegroundBuiltinSigintGuard, ForegroundWaitSigintGuard,
 };
 pub(crate) use guards_diag::{
     slash_command_execve_error_message, spawn_error_diagnostic, wait_fg_child_draining,
-};
-pub(in crate::executor) use guards_diag::{
-    ForegroundBuiltinSigintGuard, ForegroundWaitSigintGuard, fg_forward_drain,
-    foreground_sigint_needs_protection, is_enoexec_candidate,
 };
 
 impl Executor {

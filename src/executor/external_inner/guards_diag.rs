@@ -438,7 +438,7 @@ pub(super) fn sigint_disposition_is_ignored() -> bool {
 
 #[cfg(unix)]
 impl Drop for ForegroundWaitSigintGuard {
-    pub(super) fn drop(&mut self) {
+    fn drop(&mut self) {
         if !self.armed && !self.held {
             return;
         }
@@ -525,7 +525,7 @@ impl ForegroundBuiltinSigintGuard {
 
 #[cfg(unix)]
 impl Drop for ForegroundBuiltinSigintGuard {
-    pub(super) fn drop(&mut self) {
+    fn drop(&mut self) {
         if !self.armed {
             return;
         }
@@ -692,7 +692,7 @@ unsafe fn write_stderr_parts(parts: &[&[u8]]) {
 /// is what makes `kill -INT $!` report 130 instead of 0.
 #[cfg(unix)]
 #[allow(clippy::too_many_arguments)]
-unsafe fn raw_fork_async_child(
+pub(super) unsafe fn raw_fork_async_child(
     exec_c: &std::ffi::CString,
     argv_p: *const *const libc::c_char,
     env_p: *const *const libc::c_char,
@@ -887,7 +887,10 @@ pub(super) fn ordered_env_contains(entries: &[(String, String)], name: &str) -> 
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(super) fn ordered_env_get<'a>(entries: &'a [(String, String)], name: &str) -> Option<&'a String> {
+pub(super) fn ordered_env_get<'a>(
+    entries: &'a [(String, String)],
+    name: &str,
+) -> Option<&'a String> {
     entries
         .iter()
         .find(|(existing, _)| existing == name)

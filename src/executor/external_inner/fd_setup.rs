@@ -1,7 +1,6 @@
 use super::*;
 use std::path::Path;
 
-
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
 /// env channel alone delivers there) but the fd_var delivery arms
