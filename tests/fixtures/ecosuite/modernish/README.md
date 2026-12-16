@@ -10,11 +10,14 @@ convention.
 ## Provenance
 
 - Source: https://github.com/modernish/modernish
-- Pin: commit `63bdae02eeda8ae2ffb9b517cf26a6f4fd52e180` — the commit the
-  ecosuite census and every prior #2902 lane ran (2026-11-06 through
-  2026-12-10); upstream master tip at retrieval is that same commit
-  (last push 2025-03-23; no newer commits, no release tags), so the pin is
-  also the tip.
+- Pin: commit `63bdae02eeda8ae2ffb9b517cf26a6f4fd52e180` (2026-08-06) — the
+  ecosuite census pin, the commit the census and every prior #2902 lane ran
+  (2026-11-06 through 2026-12-10). It is not the upstream master tip: at
+  review time (2026-12-16) master is
+  `4888713169a7269b5d85f330133a4a9a8373544e` (2026-11-18), 2 commits ahead
+  of the pin, both touching only `install.sh` (+18/-4), so the launcher,
+  the library and the test suite are identical at both. Upstream also
+  carries release tags (latest `v0.16.5`); none of them is the pin.
 - Tarball: `modernish-63bdae02eeda8ae2ffb9b517cf26a6f4fd52e180.tar.gz` (the
   codeload tarball GitHub serves for the commit), sha256
   `cf61473d388d04c9ad0495a910e42a2ea1bcb467111ad3ef6c9b6b3f3702e5a8`
@@ -27,6 +30,23 @@ convention.
   install scripts, `LICENSE`, `README.md`, `EXAMPLES.md`, `.gitignore`.
   Byte-verified against the tarball extract (`diff -r`) and pinned by
   `upstream.sha256` (291 entries).
+- Tracking: 37 of the 291 files match an ignore rule — the 10
+  `lib/_install/**/*.bundle.diff` (root `.gitignore` `*.diff`), the 26
+  `share/doc/` files (root `doc/`), and `upstream/.gitignore` (the vendored
+  tree's own `.*` rule) — and are committed with `git add -f`, as
+  bats-core does with the `.gitkeep` that matches its own `.gitignore`. No
+  ignore rule is changed; a root negation could not re-include
+  `upstream/.gitignore`, because the vendored rule sits deeper and that
+  file is byte-pinned. A re-vendor must force-add them again: plain
+  `git add` skips them without a word, which is how the first commit
+  (a3bb2082a) shipped only 254 and failed its own pin on any clean
+  checkout.
+- The pin is verified in Rust on every CI OS (lib test
+  `ecosuite_pin_tests`, `src/ecosuite_pin_tests.rs`): it hashes each of
+  the 291 files against the manifest and pins the entry count, so a pinned
+  file missing from a commit fails the lib-test jobs on a clean checkout.
+  In a developer tree an ignored-but-present file still passes; the
+  clean-checkout face is CI's.
 - License: 0BSD-style permissive ("Permission to use, copy, modify, and/or
   distribute this software for any purpose with or without fee..."), fully
   vendored as `upstream/LICENSE`.
@@ -52,8 +72,14 @@ The shell under test must BE the interpreter:
 MSH_SHELL=<shell-under-test> <shell-under-test> upstream/bin/modernish --test
 ```
 
-`MSH_SHELL` must still be exported to the same binary: modernish's init
-uses it for helper-shell spawns (subshell detection, SIGPIPESTATUS probe).
+`MSH_SHELL` must be exported to the same binary: modernish's init uses it
+for every helper-shell spawn (subshell detection, the SIGPIPESTATUS probe,
+the `use loop find` helpers). It is not optional. Left unset, modernish's
+`goodsh.sh` confirms the first suitable shell it finds on `$DEFPATH` and
+`$PATH` — observed 2026-12-16: `/bin/bash` (Ubuntu's 5.2.21) while the
+shell under test was `/usr/local/bin/bash` 5.3.20 — and the run measures a
+mix. `own-suite/run-own-suite.sh` exports `MSH_SHELL` as the shell under
+test and reports the shell modernish confirmed in its `helper-shell` row.
 On Linux no PATH mangling is needed beyond the default; the Windows-host
 blockers recorded on #2902 (ARG_MAX / DEFPATH shape) do not apply.
 
@@ -61,16 +87,18 @@ blockers recorded on #2902 (ARG_MAX / DEFPATH shape) do not apply.
 
 - `upstream/` — the vendored tree above.
 - `upstream.sha256` — the byte-pin manifest (291 files).
-- `own-suite/run-own-suite.sh` — the driver: verifies the byte-pin, runs
-  the init probe, then the full `--test` battery under the shell under
-  test, emitting per-case TSV rows plus a `suite-summary` (or
-  `suite-death`) row. `MODERNISH_OWN_SUITE_QUICK=1` limits it to pin +
-  init; `MODERNISH_OWN_SUITE_ARTIFACTS=<dir>` captures the raw streams.
-  Exit code 0 unless the byte-pin fails (verdicts are evidence, not
-  gated — mksh smoke convention).
-- `own-suite/gnu-verdicts.tsv` — the GNU oracle control leg, one row per
-  case (`file`/`test`/`verdict`/`failbody`), recorded on the same host and
-  day as the rubash leg.
+- `own-suite/run-own-suite.sh` — the driver: verifies the byte-pin, exports
+  `MSH_SHELL` as the shell under test, runs the init probe and reports the
+  helper shell modernish confirmed (`helper-shell` row), then the full
+  `--test` battery under the shell under test, emitting per-case TSV rows
+  plus a `suite-summary` (or `suite-death`) row. `MODERNISH_OWN_SUITE_QUICK=1`
+  limits it to pin + init; `MODERNISH_OWN_SUITE_ARTIFACTS=<dir>` captures
+  the raw streams. Exit code 0 unless the byte-pin fails (verdicts are
+  evidence, not gated — mksh smoke convention; a `helper-shell` fail row is
+  reported the same way).
+- `own-suite/gnu-verdicts.tsv` — the GNU oracle control leg, with the
+  sibling header row (`file`, `test`, `verdict`, `failbody`) and one row
+  per case, recorded on the same host and day as the rubash leg.
 - `own-suite/known-divergences.tsv` — the rubash divergences, tagged with
   the tracking issue, in the sibling ledger convention.
 

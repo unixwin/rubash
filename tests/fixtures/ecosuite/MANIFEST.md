@@ -28,14 +28,19 @@ file (`MSYS_NO_PATHCONV=1 wsl bash /mnt/d/<path>`), never `wsl bash -c`.
   `line 2: syntax error: unexpected end of file from '{' command on line 1`.
 
 - `upstream/` + `own-suite/` (rubash#2902) — the full modernish tree at
-  the ecosuite pin (`63bdae02`, also upstream master tip) vendored
-  verbatim (291 files, byte-pinned by `upstream.sha256`; codeload tarball
+  the ecosuite pin `63bdae02` (2026-08-06; not the master tip — master is
+  2 `install.sh`-only commits ahead, 2026-11-18) vendored verbatim (291
+  files, byte-pinned by `upstream.sha256`; codeload tarball
   sha256 `cf61473d388d04c9ad0495a910e42a2ea1bcb467111ad3ef6c9b6b3f3702e5a8`,
-  downloaded twice back-to-back). `own-suite/run-own-suite.sh` drives the
+  downloaded twice back-to-back; 37 ignore-matched files are force-added,
+  and lib test `ecosuite_pin_tests` verifies the pin on every CI OS —
+  `modernish/README.md`). `own-suite/run-own-suite.sh` drives the
   verbatim `bin/modernish --test` battery (389 cases) under any
   shell-under-test, which MUST be the interpreter of `bin/modernish` —
   the `#!/bin/sh` shebang is a trap: run directly, the whole suite
   measures /bin/sh (dash) instead (recorded in `modernish/README.md`).
+  The driver exports `MSH_SHELL` as that shell, so modernish's helper
+  shell is the shell under test and not whatever `goodsh.sh` finds first.
   `own-suite/gnu-verdicts.tsv` pins the GNU control leg per case and
   `own-suite/known-divergences.tsv` the rubash divergences with tracking
   issues. First full ledger run (2026-12-16, WSL2, GNU bash 5.3.20
