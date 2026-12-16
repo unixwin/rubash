@@ -1,12 +1,12 @@
 use super::*;
 
-use crate::executor::external_setup::shared_combined_output_process_substitution;
-#[cfg(any(windows, unix))]
-use crate::executor::fd_table::FdEntry;
 use super::command_registry::{
     pipeline_standin_claims, timed_consumer_slot, timed_producer_slot, TimedConsumerSlot,
     TimedProducerSlot,
 };
+use crate::executor::external_setup::shared_combined_output_process_substitution;
+#[cfg(any(windows, unix))]
+use crate::executor::fd_table::FdEntry;
 
 mod helpers;
 mod inline_filters;
@@ -16,11 +16,11 @@ use helpers::*;
 #[allow(unused_imports)]
 use inline_filters::*;
 
-pub(crate) use inline_filters::command_is_compound_pipeline_stage;
 pub(in crate::executor) use helpers::{
     compound_redirect_needs_procsub_rewrite, wait_pipeline_member_interruptibly,
     wait_pipeline_stage_merged_output, wait_pipeline_stage_output, CompoundOutputProcsub,
 };
+pub(crate) use inline_filters::command_is_compound_pipeline_stage;
 pub(in crate::executor) use inline_filters::{
     speculative_expansion_active, SpeculativeExpansionGuard,
 };
