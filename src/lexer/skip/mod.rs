@@ -11,23 +11,23 @@ use brace_scan::{
     update_brace_group_case_depth, SkipBraceScan,
 };
 
-pub use array_extglob::{
-    unclosed_array_subscript_eof, unclosed_array_subscript_eof_seeded,
-    unclosed_array_subscript_line, unclosed_comsub_eof_shape, unclosed_extglob_group_line,
-    unclosed_funsub_body_start, UnclosedComsubShape,
-};
-pub use brace_scan::skip_braced_unit_scan;
-pub use dollar_bracket::{unclosed_dollar_bracket_eof, DollarBracketEof};
 pub(crate) use array_extglob::{
     arraysub_span_len, arraysub_span_len_str, command_substitutions_balanced,
     dollar_double_paren_is_arithmetic, dollar_word_group_len, dparen_arith_group_never_closes,
     dparen_arith_group_open_at_end, dparen_subshell_reparse_compound_eof,
     extglob_pattern_group_len, skip_extglob_group_chars,
 };
+pub use array_extglob::{
+    unclosed_array_subscript_eof, unclosed_array_subscript_eof_seeded,
+    unclosed_array_subscript_line, unclosed_comsub_eof_shape, unclosed_extglob_group_line,
+    unclosed_funsub_body_start, UnclosedComsubShape,
+};
+pub use brace_scan::skip_braced_unit_scan;
 pub(crate) use brace_scan::{
     esac_prev_token_char, skip_arith_substitution_corrected, skip_backtick_corrected,
     skip_parenthesized_unit_corrected, update_command_substitution_case_depth,
 };
+pub use dollar_bracket::{unclosed_dollar_bracket_eof, DollarBracketEof};
 
 /// How a `{ ... }' brace-group scan ended (see `Lexer::skip_brace`).
 pub(super) struct BraceScan {

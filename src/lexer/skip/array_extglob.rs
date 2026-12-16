@@ -2,7 +2,6 @@ use super::brace_scan::{
     skip_arith_substitution_corrected, skip_backtick_corrected, skip_braced_unit_scan,
     skip_parenthesized_unit_corrected,
 };
-use super::*;
 
 /// Return `true` if every top-level `$(...)` command substitution in `input`
 /// is balanced, using the corrected case-depth tracker.  This is a secondary
@@ -102,13 +101,15 @@ pub(crate) fn command_substitutions_balanced(input: &str) -> bool {
             // requires the `${` opener at slice[0], so the slice INCLUDES
             // it; `scan.end` is the CHAR count of the body past the `}`.
             let body = &chars[index..];
-            let context = super::dolbrace::BraceContext {
+            let context = crate::lexer::dolbrace::BraceContext {
                 outer_double_quote: double,
                 posix: false,
                 replacement_context: false,
-                initial_state: super::dolbrace::DolbraceState::Param,
+                initial_state: crate::lexer::dolbrace::DolbraceState::Param,
             };
-            if let Some(scan) = super::dolbrace::scan_braced_parameter_body_chars(body, context) {
+            if let Some(scan) =
+                crate::lexer::dolbrace::scan_braced_parameter_body_chars(body, context)
+            {
                 index += 2 + scan.end;
                 comment_start = false;
                 continue;
@@ -179,7 +180,7 @@ pub(crate) fn command_substitutions_balanced(input: &str) -> bool {
             && chars.get(index + 2) != Some(&'<')
         {
             if let Some((next, _terminator_found)) =
-                super::heredoc_scan::skip_heredoc_top_level(&chars, index)
+                crate::lexer::heredoc_scan::skip_heredoc_top_level(&chars, index)
             {
                 index = next;
                 comment_start = true;
@@ -220,7 +221,7 @@ pub(crate) fn command_substitutions_balanced(input: &str) -> bool {
 /// not a command-position identifier; `x=a[b` has no identifier prefix
 /// (`a` after `=` fails token_is_ident) and stays an assignment value.
 pub fn unclosed_array_subscript_line(input: &str) -> Option<(usize, bool)> {
-    unclosed_array_subscript_walk(input, false, super::parse_extended_glob())
+    unclosed_array_subscript_walk(input, false, crate::lexer::parse_extended_glob())
         .map(|(line, _closer, _construct_line, compassign)| (line, compassign))
 }
 
@@ -239,7 +240,7 @@ pub fn unclosed_array_subscript_line(input: &str) -> Option<(usize, bool)> {
 /// `unclosed_array_subscript_line` with the quote-open bookkeeping
 /// surfaced.
 pub fn unclosed_array_subscript_eof(input: &str) -> Option<(usize, char, usize, bool)> {
-    unclosed_array_subscript_walk(input, true, super::parse_extended_glob())
+    unclosed_array_subscript_walk(input, true, crate::lexer::parse_extended_glob())
 }
 
 /// rubash#3229: the subscript-EOF router with the walk's
@@ -442,7 +443,7 @@ pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<us
         // heredoc arm).
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
             if let Some((next, _terminator_found)) =
-                super::heredoc_scan::skip_heredoc_top_level(&chars, index)
+                crate::lexer::heredoc_scan::skip_heredoc_top_level(&chars, index)
             {
                 line += chars[index..next].iter().filter(|c| **c == '\n').count();
                 command_position = true;
@@ -730,7 +731,7 @@ pub(super) fn unclosed_array_subscript_walk(
     // Seeding policy (rubash#2680 + rubash#3229, merged): the caller
     // supplies the gate in effect when the walk's unit STARTED. The
     // unseeded entry points pass the live parse gate
-    // (`super::parse_extended_glob()`): a `shopt` executed by an
+    // (`crate::lexer::parse_extended_glob()`): a `shopt` executed by an
     // earlier reader unit is not textually present in this unit, and
     // seeding `false` made the walk claim a `[` inside a live extglob
     // group as a subscript, pre-empting the close-char route's `)'
@@ -836,7 +837,7 @@ pub(super) fn unclosed_array_subscript_walk(
         // diagnostic line counter.
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
             if let Some((next, _terminator_found)) =
-                super::heredoc_scan::skip_heredoc_top_level(&chars, index)
+                crate::lexer::heredoc_scan::skip_heredoc_top_level(&chars, index)
             {
                 let jumped = chars[index..next].iter().filter(|c| **c == '\n').count();
                 line += jumped;
@@ -1357,7 +1358,10 @@ pub enum UnclosedComsubShape {
 /// parsed by the same yyparse), so only Comsub frames and
 /// procsub-shaped Plain frames (opener immediately after an unescaped
 /// `<`/`>`) count.
-pub(super) fn compassign_matching_suffix(chars: &[char], stack: &[(usize, usize, OpenerKind)]) -> bool {
+pub(super) fn compassign_matching_suffix(
+    chars: &[char],
+    stack: &[(usize, usize, OpenerKind)],
+) -> bool {
     stack[..stack.len().saturating_sub(1)]
         .iter()
         .any(|&(idx, _, kind)| {
@@ -1848,7 +1852,9 @@ pub fn unclosed_comsub_eof_shape(
                     _ => match prev {
                         Some('$') => OpenerKind::Comsub,
                         Some('=')
-                            if super::continuation::nested_compassign_opener(&chars, index) =>
+                            if crate::lexer::continuation::nested_compassign_opener(
+                                &chars, index,
+                            ) =>
                         {
                             OpenerKind::Compassign
                         }
@@ -2266,7 +2272,7 @@ pub fn unclosed_funsub_body_start(input: &str) -> Option<(usize, usize)> {
                 && chars.get(i + 1) == Some(&'{')
                 && matches!(chars.get(i + 2), Some(' ' | '\t' | '\n' | '|'))
             {
-                if let Some(end) = super::alias_stream::skip_funsub_body(&chars, i + 1) {
+                if let Some(end) = crate::lexer::alias_stream::skip_funsub_body(&chars, i + 1) {
                     line += chars[i..end].iter().filter(|&&c| c == '\n').count();
                     i = end;
                     continue;
@@ -2329,7 +2335,7 @@ pub fn unclosed_funsub_body_start(input: &str) -> Option<(usize, usize)> {
             '$' if chars.get(i + 1) == Some(&'{')
                 && matches!(chars.get(i + 2), Some(' ' | '\t' | '\n' | '|')) =>
             {
-                if let Some(end) = super::alias_stream::skip_funsub_body(&chars, i + 1) {
+                if let Some(end) = crate::lexer::alias_stream::skip_funsub_body(&chars, i + 1) {
                     line += chars[i..end].iter().filter(|&&c| c == '\n').count();
                     i = end;
                     token_boundary = false;
@@ -2432,7 +2438,11 @@ pub(super) fn opens_in_command_position(chars: &[char], idx: usize) -> bool {
 /// tokens, so the invalid-position classification must not claim
 /// them: the `(` in `$((a (b` is arithmetic text, and GNU reports
 /// the arithmetic EOF there, not a token error.
-pub(super) fn arith_internal_frame(stack: &[(usize, usize, OpenerKind)], pos: usize, chars: &[char]) -> bool {
+pub(super) fn arith_internal_frame(
+    stack: &[(usize, usize, OpenerKind)],
+    pos: usize,
+    chars: &[char],
+) -> bool {
     stack[..pos]
         .iter()
         .rev()

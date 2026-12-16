@@ -1,5 +1,3 @@
-use super::*;
-
 /// The `$[`-hunt EOF verdict: the closer named in the diagnostic, the line it
 /// reports (parse_matched_pair's start_lineno — the opener of the innermost
 /// failed scan), and the line the OUTER construct opened on (the prefix of
@@ -451,7 +449,7 @@ fn db_scan_funsub_body(
             word.finish_into(&mut term);
             word.note_hard_token();
             let (next, _closure) =
-                super::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, i);
+                crate::lexer::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, i);
             if next > i {
                 line += chars[i..next].iter().filter(|c| **c == '\n').count();
                 i = next;
@@ -701,7 +699,7 @@ fn db_scan_comsub_body(
         // Top-level heredoc inside the body: the body is raw text.
         if ch == '<' && chars.get(i + 1) == Some(&'<') && chars.get(i + 2) != Some(&'<') {
             let (next, _closure) =
-                super::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, i);
+                crate::lexer::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, i);
             if next > i {
                 line += chars[i..next].iter().filter(|c| **c == '\n').count();
                 i = next;
@@ -994,7 +992,9 @@ pub fn unclosed_dollar_bracket_eof(input: &str) -> Option<DollarBracketEof> {
         // Heredoc bodies are raw text (make_cmd.c:512) — a `$[` inside never
         // opens a hunt (a8).
         if ch == '<' && chars.get(i + 1) == Some(&'<') && chars.get(i + 2) != Some(&'<') {
-            if let Some((next, _found)) = super::heredoc_scan::skip_heredoc_top_level(&chars, i) {
+            if let Some((next, _found)) =
+                crate::lexer::heredoc_scan::skip_heredoc_top_level(&chars, i)
+            {
                 line += chars[i..next].iter().filter(|c| **c == '\n').count();
                 i = next;
                 comment_start = true;

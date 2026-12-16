@@ -27,16 +27,16 @@ pub(super) struct SkipBraceScan {
     /// ordinary word is WORD text (`{ foo } }; }' — the first two `}` are
     /// arguments of `foo'; `f() { echo } ; }' — the first `}` is echo's
     /// argument; rubash#222).
-    prev_accepts_close: bool,
+    pub(super) prev_accepts_close: bool,
     /// The next character begins a new word (previous char was whitespace
     /// or an operator token). A `}' with this false is glued into the
     /// current word (`hi}') and is word text (syntax.h:30: `}' is not in
     /// shell_break_chars).
-    word_start: bool,
+    pub(super) word_start: bool,
     /// The current word is pure unquoted identifier text so far; any
     /// quote, substitution, backslash or metacharacter makes the finished
     /// word ineligible as the reserved word that accepts a close.
-    word_plain: bool,
+    pub(super) word_plain: bool,
     /// Whether the word now accumulating can still be the NAME word of
     /// a `function NAME' definition. GNU's grammar reads that name as
     /// an ordinary WORD (parse.y:1056 `function_def: FUNCTION WORD
@@ -54,11 +54,11 @@ pub(super) struct SkipBraceScan {
     /// tracker handles structurally) and the redirect operators
     /// `<`/`>' (they END the word in GNU's reader, so an unquoted
     /// name cannot contain one).
-    word_name: bool,
+    pub(super) word_name: bool,
     /// Close-acceptability tracker's own word accumulator (`_' letters,
     /// digits and `]' — enough to spell `fi' or `]]'), cleared whenever a
     /// word completes.
-    close_word: String,
+    pub(super) close_word: String,
     /// `function NAME` chain for the nested keyword-form definition inside a
     /// scanned group: 0 = idle, 1 = the plain word `function' completed, 2 =
     /// the definition NAME completed after it. GNU's grammar reads the
@@ -69,7 +69,7 @@ pub(super) struct SkipBraceScan {
     /// opener while the body's `}' (after `;') still counts as a closer, so
     /// `{ function i { :; } }' closed one `}' early and the enclosing
     /// definition's close was misattributed (rubash#465, mirkop.sh).
-    function_chain: u8,
+    pub(super) function_chain: u8,
     /// `coproc NAME` chain, the `function NAME' chain's sibling for
     /// the coproc productions (parse.y:1125-1175 `COPROC [WORD]
     /// shell_command`): 0 = idle, 1 = the plain word `coproc'
@@ -84,11 +84,11 @@ pub(super) struct SkipBraceScan {
     /// where a reserved word is acceptable (parse.y:5899
     /// CHECK_FOR_RESERVED_WORD), so an argument-position `coproc'
     /// (`echo coproc FC2 {') arms nothing.
-    coproc_chain: u8,
+    pub(super) coproc_chain: u8,
     /// Whether the word now accumulating began at a close-acceptable
     /// position (the `prev_accepts_close` value in force at its
     /// first character). Refreshed at every word boundary.
-    word_began_acceptable: bool,
+    pub(super) word_began_acceptable: bool,
 }
 
 impl SkipBraceScan {
@@ -865,7 +865,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
         }
         if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
             let (next, _closes) =
-                super::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, index);
+                crate::lexer::heredoc_scan::skip_heredoc_in_chars_with_closure(chars, index);
             index = next;
             // A heredoc terminator ends on its own line, so the next
             // character begins a fresh token.
@@ -1036,7 +1036,7 @@ pub(crate) fn skip_parenthesized_unit_corrected(chars: &[char], open: usize) -> 
                 // consume nested `${ ... }' funsubs atomically so their
                 // inner `case`/`in`/`)`/`;;`/`esac` never touch the outer
                 // `$(...)` case tracker.
-                if let Some(end) = super::alias_stream::skip_funsub_body(chars, index + 1) {
+                if let Some(end) = crate::lexer::alias_stream::skip_funsub_body(chars, index + 1) {
                     word.push('\u{1}');
                     index = end;
                     token_boundary = false;
