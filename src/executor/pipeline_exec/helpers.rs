@@ -778,9 +778,9 @@ pub(super) fn redirect_is_stdio_dup(redirect: &crate::parser::Redirect) -> bool 
 /// `with_procsub_spawn_plan`) — the same plan the simple path computes
 /// for its spawned children.
 pub(in crate::executor) struct CompoundOutputProcsub {
-    path: std::path::PathBuf,
-    source: String,
-    spawn_plan: super::external_setup::ProcsubSpawnPlan,
+    pub(super) path: std::path::PathBuf,
+    pub(super) source: String,
+    pub(super) spawn_plan: super::external_setup::ProcsubSpawnPlan,
 }
 
 /// rubash#3491: the list entry a stdio-mirror field is the twin of.
