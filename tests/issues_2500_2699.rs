@@ -230,3 +230,6 @@ mod issue2666_nounset_transform_boundness;
 
 #[path = "issues_2500_2699/issue2666_globsort_session_cwd.rs"]
 mod issue2666_globsort_session_cwd;
+
+#[path = "issues_2500_2699/issue2666_glob_keep_word_dequote.rs"]
+mod issue2666_glob_keep_word_dequote;

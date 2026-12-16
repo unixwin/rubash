@@ -261,6 +261,138 @@ pub(crate) fn source_literal_glob_pattern(raw: &str) -> Option<String> {
     Some(compound_element_glob_pattern(raw))
 }
 
+/// GNU keep-word for a no-glob literal source word (unixwin/rubash#4683
+/// item 1): pathname expansion dequotes EVERY word it returns.
+/// `glob_expand_word_list` (subst.c:12602) keeps `dequote_string` of the
+/// word when the glob found nothing (subst.c:12644-12650) and dequotes a
+/// pattern-free word outright (subst.c:12682-12689); with pathname
+/// expansion disabled the word list goes through `dequote_list` instead
+/// (subst.c:13262-13267). A parse-time `\x` is CTLESC-quoted by the parser
+/// (parse.y:5366-5398 read_token_word, parse.y:5694-5706), so it reaches
+/// either arm as ONE data character and the keep-word never shows the
+/// backslash.
+///
+/// rubash's cooked word keeps a parse-time `\X` pair verbatim (the CTLESC
+/// port quotes only IFS-special and glob bytes) and the glob engine folds
+/// the pair only when it MATCHES, so the keep arms need a raw-derived
+/// dequote: `printf '%s\n' ./t\mp/` must print `./tmp/` (glob5.sub
+/// keep-word face), `recho \x` must print `x`, `for w in x\y` must bind
+/// `xy`.
+///
+/// Returns None unless `raw` is a pure literal — no unquoted `$`,
+/// backtick, `{`/`}` (brace products share the word's raw), `~` (tilde
+/// products), or process-substitution introducer: the same admission
+/// [`source_literal_glob_pattern`] uses, because for those words the
+/// cooked text (which already folded the expansion) is the authority.
+/// Words without any backslash return None too, so dequote-of-raw can
+/// never touch today's behavior for them — callers fall back to the
+/// cooked value unchanged.
+pub(crate) fn source_literal_keep_word(raw: &str) -> Option<String> {
+    if !raw.contains('\\') {
+        return None;
+    }
+    let chars: Vec<char> = raw.chars().collect();
+    let mut index = 0usize;
+    let mut out = String::with_capacity(raw.len());
+    let mut in_single = false;
+    let mut in_double = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                out.push(ch);
+            }
+            index += 1;
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => {
+                    in_double = false;
+                    index += 1;
+                }
+                // A `$` or backtick inside the quotes names an expansion:
+                // its result reaches this boundary as expansion PROTOCOL
+                // (comsub payload, materialized procsub), so the cooked
+                // word — not a raw-derived dequote — is the authority
+                // (same rejection source_literal_glob_pattern makes).
+                '$' | '`' => return None,
+                '\\' => {
+                    match chars.get(index + 1) {
+                        // parse.y:5379-5384: "Backslash-newline is ignored
+                        // in all cases except when quoted with single
+                        // quotes."
+                        Some('\n') => index += 2,
+                        // `\"` folds to the quote (subst.c:901-902
+                        // string_extract_double_quoted strips the backslash
+                        // only there) and `\\` to one backslash (bash
+                        // manual 3.5.3: the backslash keeps its escape
+                        // meaning before `$`, backtick, `"`, `\` and
+                        // newline; `$` and backtick name an expansion and
+                        // were rejected above).
+                        Some(next @ ('"' | '\\')) => {
+                            out.push(*next);
+                            index += 2;
+                        }
+                        // Before any other character both bytes are data
+                        // (manual 3.5.3; subst.c:901-903 keeps the
+                        // backslash).
+                        _ => {
+                            out.push('\\');
+                            index += 1;
+                        }
+                    }
+                }
+                _ => {
+                    out.push(ch);
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' => {
+                in_single = true;
+                index += 1;
+            }
+            '"' => {
+                in_double = true;
+                index += 1;
+            }
+            '$' | '`' | '{' | '}' | '~' => return None,
+            '\\' => match chars.get(index + 1) {
+                // parse.y:5379-5384: the continuation pair disappears.
+                Some('\n') => index += 2,
+                // Outside quotes a backslash quotes ANY character
+                // (parse.y:5366-5398 read_token_word): the pair folds to
+                // its data.
+                Some(next) => {
+                    out.push(*next);
+                    index += 2;
+                }
+                // Nothing left to quote: a lone trailing backslash is kept
+                // as data (no GNU probe covers it — a backslash at the end
+                // of a line is a continuation).
+                None => {
+                    out.push('\\');
+                    index += 1;
+                }
+            },
+            '<' | '>' if chars.get(index + 1) == Some(&'(') => return None,
+            _ => {
+                out.push(ch);
+                index += 1;
+            }
+        }
+    }
+    if in_single || in_double {
+        return None;
+    }
+    Some(out)
+}
+
 /// Check if a shopt option is enabled.
 fn shopt_enabled<S: BuildHasher>(
     env_vars: &std::collections::HashMap<String, String, S>,

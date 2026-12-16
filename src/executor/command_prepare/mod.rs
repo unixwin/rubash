@@ -2287,6 +2287,12 @@ impl Executor {
                 // bad substitution can never raise its diagnostic
                 // (`${(aO)foo} ${(s/x/)foo}` reports only the first).
                 let source_glob_pattern = raw.and_then(source_literal_glob_pattern);
+                // unixwin/rubash#4683 item 1: the literal keep-word twin —
+                // GNU's dequote_string (subst.c:4807) strips parse-time
+                // escapes off every word leaving expand_word_list_internal,
+                // so a word the glob admission rejects keeps its DEQUOTED
+                // text (`./t\mp/` keeps `./tmp/`, `\x` keeps `x`).
+                let source_keep_word = raw.and_then(super::glob::source_literal_keep_word);
                 if self.shell_state.parameter_bad_substitution.get()
                     || self.no_closing_brace_failure.get()
                 {
@@ -2301,7 +2307,12 @@ impl Executor {
                     } else {
                         word
                     };
-                    (word, suppress_glob, source_glob_pattern.clone())
+                    (
+                        word,
+                        suppress_glob,
+                        source_glob_pattern.clone(),
+                        source_keep_word.clone(),
+                    )
                 })
             })
             .collect::<Vec<_>>();
@@ -2338,14 +2349,14 @@ impl Executor {
         if is_conditional_cmd {
             variable_expanded.words = expanded_words
                 .iter()
-                .map(|(word, _, _)| materialize_expanded_command_word(word))
+                .map(|(word, _, _, _)| materialize_expanded_command_word(word))
                 .collect();
         }
         variable_expanded.word_kinds = Vec::new();
 
         if !is_conditional_cmd {
             let mut words = Vec::new();
-            for (word, suppress_glob, source_glob_pattern) in expanded_words {
+            for (word, suppress_glob, source_glob_pattern, source_keep_word) in expanded_words {
                 // W_ARRAYREF rides as an in-band prefix through expansion;
                 // strip it for pathname matching and re-attach to each
                 // result the way GNU copies word->flags to every output
@@ -2368,6 +2379,15 @@ impl Executor {
                 let plain_materializes_to_self = !arrayref_marked
                     && !crate::executor::markers::contains_word_marker_bytes(word_text);
                 if suppress_glob {
+                    // unixwin/rubash#4683 item 1: a literal-only word whose
+                    // raw carries parse-time escapes keeps the DEQUOTED word
+                    // (dequote_string ran in GNU even when pathname
+                    // expansion is suppressed); words without backslashes
+                    // keep today's exact materialization.
+                    if let Some(keep) = source_keep_word {
+                        words.push(remark(keep));
+                        continue;
+                    }
                     if plain_materializes_to_self {
                         words.push(remark(word));
                         continue;
@@ -2389,6 +2409,13 @@ impl Executor {
                             }))
                         }
                         PathnameExpansion::NoMatch => {
+                            // unixwin/rubash#4683 item 1: the keep-word is
+                            // the DEQUOTED word (subst.c:4807); a word with
+                            // no raw escapes keeps today's materialization.
+                            if let Some(keep) = source_keep_word {
+                                words.push(remark(keep));
+                                continue;
+                            }
                             if plain_materializes_to_self {
                                 words.push(remark(word));
                                 continue;
