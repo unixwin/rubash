@@ -296,19 +296,40 @@ pub(crate) fn sync_typed_attributes(
         {
             // Case conversion rewrote the scalar's mirror value without
             // an assignment operand (rubash#1398 scalar leg).
+            // issue #2245, #4675 follow-up: decide the rewrite through the borrow
+            // funnel — a mirror that already matches the cell skips the
+            // `get_mut`, which on a shared store (every command
+            // substitution child) would unshare the whole map shell and
+            // clone the cell for a byte-identical write.
             if let Some(value) = variables.get(base) {
-                if let Some(variable) = store.get_mut(base) {
-                    variable.value = crate::shell::ShellValue::Scalar(value.clone());
+                let unchanged = matches!(
+                    store.get(base).map(|v| &v.value),
+                    Some(crate::shell::ShellValue::Scalar(s)) if s == value
+                );
+                if !unchanged {
+                    if let Some(variable) = store.get_mut(base) {
+                        variable.value = crate::shell::ShellValue::Scalar(value.clone());
+                    }
                 }
             }
         } else if arg.contains('=') {
             // When there's an assignment in a declare/typed command and the
             // variable already exists in the typed store, update its value
             // to match env_vars (this handles local shadowing of parent vars).
+            // issue #2245, #4675 follow-up: same borrow-first equality gate — a
+            // re-declare whose operand text equals the stored scalar
+            // (`local x=$x`, a loop-invariant `typeset l=v`) leaves the
+            // store shared instead of paying the per-operand unshare.
             if let Some(value) = variables.get(base) {
-                if let Some(variable) = store.get_mut(base) {
-                    // Update the scalar value while preserving the variable's type state.
-                    variable.value = crate::shell::ShellValue::Scalar(value.clone());
+                let unchanged = matches!(
+                    store.get(base).map(|v| &v.value),
+                    Some(crate::shell::ShellValue::Scalar(s)) if s == value
+                );
+                if !unchanged {
+                    if let Some(variable) = store.get_mut(base) {
+                        // Update the scalar value while preserving the variable's type state.
+                        variable.value = crate::shell::ShellValue::Scalar(value.clone());
+                    }
                 }
             }
         }
