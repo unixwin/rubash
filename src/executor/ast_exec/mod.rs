@@ -414,8 +414,6 @@ impl Executor {
     /// through its last element, mirroring optimize_connection_fork
     /// (builtins/evalstring.c:148).
     ///
-    /// rubash#3932: `single_command_unit` mirrors GNU's parse shape —
-
     pub(in crate::executor) fn execute_inverted_pipeline(
         &mut self,
         commands: &[CommandNode],

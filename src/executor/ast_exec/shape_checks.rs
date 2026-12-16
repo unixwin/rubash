@@ -9,7 +9,7 @@ impl Executor {
     /// with `;`), so no TRY lands and the tail keeps the forked face
     /// (GNU 5.3.20: `bash -c 'true; true && printenv SHLVL'` exports the
     /// live level, `bash -c 'true && printenv SHLVL'` live-1).
-    fn exec_replace_shape_ok(command: &CommandNode, single_command_unit: bool) -> bool {
+    pub(super) fn exec_replace_shape_ok(command: &CommandNode, single_command_unit: bool) -> bool {
         if let Some(list) = &command.and_or_list {
             return single_command_unit
                 && !command.background
