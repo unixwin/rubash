@@ -42,6 +42,17 @@
 //! recording:
 //!   pty, `f a=` TAB, COMPREPLY=(0 1):         `\r\n0\r\n1\r\n/@f a=`
 //!   pipe, `f a=<TAB>f` (then run):            `\n0\n1\n` then `LINE=[a=f]`
+//!
+//! The same battery loses the typed word on a second shape: an
+//! ambiguous attempt whose candidates share no prefix with it. GNU
+//! edits the line only when the list's lowest common denominator is at
+//! least as long as the typed text (lib/readline/complete.c:2163
+//! rl_complete_internal, `mlen >= tlen`, with the list shown at once),
+//! so `f 42,` + TAB with COMPREPLY=(0 1 2) repaints `f 42,` and lists
+//! (`kcov -l 42,` in the suite); the editor replaced the word with the
+//! empty denominator and the line read `f `. GNU bytes, same recording:
+//!   pty, `f 42,` TAB, COMPREPLY=(0 1 2):      `\r\n0\r\n1\r\n2\r\n/@f 42,`
+//!   pipe, `f 42,<TAB>f` (then run):           `\n0\n1\n2\n` then `LINE=[42,f]`
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -150,6 +161,28 @@ fn issue2905_cooked_tab_after_word_break_keeps_the_break_char() {
     assert!(
         contains(&stdout, b"LINE=[a=f]"),
         "the executed line must keep the break character; stdout {:?}",
+        String::from_utf8_lossy(&stdout)
+    );
+}
+
+/// rubash#2905 battery, cooked loop (every platform): an ambiguous
+/// attempt lists the candidates and leaves the typed word alone (GNU:
+/// `f 42,<TAB>f` runs `f 42,f`).
+#[test]
+fn issue2905_cooked_ambiguous_list_keeps_the_typed_word() {
+    let script = format!("{SETUP}_f() {{ COMPREPLY=(0 1 2); }}; complete -F _f f\nf 42,\tf\n");
+    let (stdout, stderr) = cooked_session(&script);
+    let eol = gnu_list_eol();
+    let list = format!("{eol}0{eol}1{eol}2{eol}");
+    assert!(
+        contains(&stderr, list.as_bytes()),
+        "stderr {:?} must carry the list {}",
+        String::from_utf8_lossy(&stderr),
+        String::from_utf8_lossy(list.as_bytes())
+    );
+    assert!(
+        contains(&stdout, b"LINE=[42,f]"),
+        "the executed line must keep the typed word; stdout {:?}",
         String::from_utf8_lossy(&stdout)
     );
 }
@@ -310,5 +343,22 @@ fn issue2905_pty_tab_after_word_break_keeps_the_break_char() {
     assert!(
         !contains(&out, b"/@f a\x1b[K"),
         "the word-break character must not be deleted from the edit line; got {out:?}"
+    );
+}
+
+/// rubash#2905 battery, raw-tty loop: an ambiguous attempt lists the
+/// candidates and repaints the typed word intact (GNU:
+/// `\r\n0\r\n1\r\n2\r\n/@f 42,`).
+#[cfg(unix)]
+#[test]
+fn issue2905_pty_ambiguous_list_keeps_the_typed_word() {
+    let out = PtySession::run(b"f 42,\t", "0 1 2");
+    assert!(
+        contains(&out, b"\r\n0\r\n1\r\n2\r\n/@f 42,"),
+        "the list must be followed by the unmodified line (GNU: `\\r\\n0\\r\\n1\\r\\n2\\r\\n/@f 42,`); got {out:?}"
+    );
+    assert!(
+        !contains(&out, b"/@f \x1b[K"),
+        "the typed word must not be replaced by the empty common prefix; got {out:?}"
     );
 }

@@ -1083,4 +1083,80 @@ mod completion_wiring_tests {
         assert_eq!(st.buffer, "f a=ab");
         assert_eq!(st.cursor, 6);
     }
+
+    /// rubash#2905 battery: an ambiguous attempt whose candidates share no
+    /// prefix with the typed word deleted the word outright (`f 42,` +
+    /// TAB with `0 1 2` gave `f `; `kcov -l 42,` likewise) and the
+    /// suite's re-prompt regex timed out on the repaint. GNU readline
+    /// edits the line only on its own terms (lib/readline/complete.c:2163
+    /// rl_complete_internal): with the list shown at once (`!`/`@`), the
+    /// lowest common denominator is inserted only when it is at least as
+    /// long as the typed text (`mlen >= tlen`); on a plain TAB it is
+    /// inserted when non-empty, and an empty one over a non-empty word is
+    /// the word itself (complete.c:1453 compute_lcd_of_matches). GNU
+    /// bytes, WSL bash 5.3.20 raw pty, `_f` + TAB on `f 42,`:
+    ///   show-all-if-ambiguous, `0 1 2` | `ab ac` | `42x 42y`: line
+    ///     unchanged, list shown
+    ///   show-all-if-unmodified, `0 1 2`: line unchanged, list shown
+    ///   plain TAB, `0 1 2`: the first TAB leaves `f 42,` (bell), the
+    ///     second lists; plain TAB, `ab ac`: `f a` (the denominator `a`
+    ///     replaces the word).
+    #[test]
+    fn ambiguous_list_never_deletes_the_typed_word() {
+        const SHOW_ALL: &str =
+            "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'";
+        const PLAIN_TAB: &str =
+            "bind 'set show-all-if-ambiguous off'; bind 'set completion-display-width 0'";
+        let eol = gnu_match_list_eol();
+        for (reply, list) in [
+            ("0 1 2", format!("0{eol}1{eol}2")),
+            ("ab ac", format!("ab{eol}ac")),
+            ("42x 42y", format!("42x{eol}42y")),
+        ] {
+            let mut executor = executor_with(&format!(
+                "_f() {{ COMPREPLY=({reply}); }}; complete -F _f f; {SHOW_ALL}"
+            ));
+            let mut st = state("f 42,");
+            apply_edit_char(&mut executor, &mut st, '\t');
+            assert_eq!(st.buffer, "f 42,", "show-all, {reply}");
+            assert_eq!(st.cursor, 5, "show-all, {reply}");
+            assert_eq!(
+                st.completion_display.as_deref(),
+                Some(list.as_str()),
+                "show-all, {reply}"
+            );
+        }
+        // show-all-if-unmodified alone: `@`, the same length rule.
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=(0 1 2); }; complete -F _f f; \
+             bind 'set show-all-if-ambiguous off'; bind 'set show-all-if-unmodified on'; \
+             bind 'set completion-display-width 0'",
+        );
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        let want = format!("0{eol}1{eol}2");
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+        // A plain TAB: nothing inserted, nothing listed; the second TAB lists.
+        let mut executor = executor_with(&format!(
+            "_f() {{ COMPREPLY=(0 1 2); }}; complete -F _f f; {PLAIN_TAB}"
+        ));
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        assert_eq!(st.cursor, 5);
+        assert_eq!(st.completion_display, None);
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+        // A plain TAB with a non-empty denominator: it replaces the word.
+        let mut executor = executor_with(&format!(
+            "_f() {{ COMPREPLY=(ab ac); }}; complete -F _f f; {PLAIN_TAB}"
+        ));
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a");
+        assert_eq!(st.cursor, 3);
+        assert_eq!(st.completion_display, None);
+    }
 }

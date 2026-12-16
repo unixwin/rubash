@@ -8984,20 +8984,41 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
         let (word_start, _) =
             crate::builtins::complete::completion_word_span(&line, point, &wordbreaks);
         let typed = &line[word_start..point];
-        let insertion = if candidates.len() == 1 {
+        let single = candidates.len() == 1;
+        let insertion = if single {
             candidates[0].text.clone()
         } else {
             let texts: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
             common_prefix(&texts)
         };
+        // An ambiguous attempt edits the line only on readline's terms
+        // (lib/readline/complete.c:2163 rl_complete_internal, the TAB, `!`
+        // and `@` arms). TAB inserts the list's lowest common denominator
+        // when it is non-empty — and an empty one over a non-empty typed
+        // word is that word itself (complete.c:1453
+        // compute_lcd_of_matches) — so the typed word is never deleted.
+        // When the list shows at once (`!` = show-all-if-ambiguous, `@` =
+        // show-all-if-unmodified) the denominator is inserted only when it
+        // is at least as long as the typed text (`mlen >= tlen`).
+        // Replacing the word with anything that merely differed from it
+        // deleted it outright: `f 42,` + TAB with `0 1 2` gave `f ` where
+        // GNU repaints `f 42,` and lists (bash 5.3.20, raw pty), and the
+        // rubash#2905 battery's re-prompt regex timed out on the repaint
+        // (`kcov -l 42,`).
+        let inserts = single
+            || if show_all || show_unmodified {
+                insertion.len() >= typed.len()
+            } else {
+                !insertion.is_empty() || typed.is_empty()
+            };
         let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
-        extended = insertion != typed;
-        if extended || candidates.len() == 1 {
+        extended = inserts && insertion != typed;
+        if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
             buffer.push_str(&line[..word_start]);
             buffer.push_str(&insertion);
             let mut cursor = word_start + insertion.len();
-            if candidates.len() == 1 && !policy.suppress_append {
+            if single && !policy.suppress_append {
                 if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
                     if !insertion.ends_with('/') {
                         buffer.push('/');
