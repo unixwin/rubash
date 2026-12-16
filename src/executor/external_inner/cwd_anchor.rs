@@ -1,6 +1,5 @@
 use super::fd_setup::*;
 use super::*;
-use std::path::Path;
 
 impl Executor {
     /// rubash#1626/#1688: the ambient-fd pin table for one external
