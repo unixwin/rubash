@@ -1,5 +1,13 @@
 //! TokStr — small-string-optimized owned text for lexer tokens.
 //!
+//! Workspace placement (rubash#4207): this is the shell lexer's text
+//! representation, lifted out of the monolith into its own crate so the
+//! `scripts/check-workspace-deps.py` gate can pin the edge — the shell
+//! crate depends on this one, and this one depends on nothing but std.
+//! The monolith re-exports the crate as `rubash::token_str`, so the
+//! public path and every internal `crate::token_str` call site keep
+//! their pre-split shape.
+//!
 //! The parse-throughput attribution (issue #241 lane, 2026-10-10, Windows
 //! host) measured the process allocator as ~75-80% of `nvm.sh -n` wall:
 //! 459k allocations for a 173 KB script, dominated by the two per-token

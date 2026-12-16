@@ -33,7 +33,11 @@ pub mod shell;
 pub(crate) mod signals;
 pub mod special_paths;
 pub(crate) mod stack_growth;
-pub mod token_str;
+// rubash#4207: TokStr lives in the `rubash-token-str` workspace crate
+// (`crates/token-str`, std-only, no backward edge into the shell). This
+// re-export keeps the `rubash::token_str` public path and every internal
+// `crate::token_str` call site exactly where they were before the split.
+pub use rubash_token_str as token_str;
 pub mod usage;
 #[cfg(windows)]
 pub(crate) mod win32_ffi;
