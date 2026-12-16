@@ -2,7 +2,10 @@ use super::super::*;
 use super::command_status_produced_by_body;
 
 impl Executor {
-    pub(super) fn execute_ast_inner_body(&mut self, commands: &[CommandNode]) -> Result<(), ExecuteError> {
+    pub(super) fn execute_ast_inner_body(
+        &mut self,
+        commands: &[CommandNode],
+    ) -> Result<(), ExecuteError> {
         let mut index = 0;
         // rubash#2928: the physical line of the last top-level command
         // this walk flushed for — a newer line at a fresh-read
