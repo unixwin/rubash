@@ -30,7 +30,7 @@ fn run_script(body: &str) -> String {
     std::fs::write(&path, body).expect("write script");
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg(&path)
-        .current_dir(&std::env::temp_dir())
+        .current_dir(std::env::temp_dir())
         .output()
         .expect("run rubash");
     let _ = std::fs::remove_file(&path);

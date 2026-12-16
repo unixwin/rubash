@@ -2238,6 +2238,14 @@ mod issue_745 {
     /// which turned `echo 'a\' b` inside backticks into `echo 'a' b` and broke
     /// `comsub.tests`. The last line is the discriminator — green on the
     /// original engine, red on that wrong fix, green here.
+    ///
+    /// Rows 1-2 moved with the owner-ruled rubash#2919 contract. Row 1
+    /// (`printf '%s' \a` in the body) and row 2's body (`echo a\\b`, whose
+    /// extracted text `echo a\b` re-parses with `\b` unquoted) keep the
+    /// backslash literal before a path-segment byte in rubash; GNU's
+    /// read_token_word strips it. Rows 3-5 are the #745 guard itself
+    /// (single-quoted and `\\`-escaped backslashes) and still match GNU.
+    /// The expectations are the sanctioned #2919 divergence.
     #[test]
     fn case_2_escape_set_and_dquote_layer() {
         let script = "q() { printf '[%s]|%s\\n' \"$1\" \"${#1}\"; }\n\
@@ -2250,7 +2258,7 @@ mod issue_745 {
         let (stdout, stderr, code) = run_script("745.2", script);
         assert_eq!(code, Some(0), "rc; stderr:\n{stderr}");
         assert_eq!(
-            stdout, "[a]|1\n[ab]|2\n[\\]|1\n[\\]|1\n[a\\][b]\n",
+            stdout, "[\\a]|2\n[a\\b]|3\n[\\]|1\n[\\]|1\n[a\\][b]\n",
             "stderr:\n{stderr}"
         );
     }
@@ -2534,6 +2542,15 @@ mod issue_742 {
     /// neighbours glued into one longer name and another variable's value was
     /// returned (`$v\tb` with vtb=QQ printed QQ). The braced form is the
     /// control that pinned it to the unbraced scan.
+    ///
+    /// The name-boundary half (what #742 fixed) still holds on every row:
+    /// each word is `AB` + the tail, never the `vtb` value. The tail bytes
+    /// moved with the owner-ruled rubash#2919 contract: GNU strips an
+    /// unquoted `\t` (read_token_word strips the escape before any
+    /// character), rubash keeps it literal before a path-segment byte — the
+    /// accepted cost named in the issue (`echo a\b` -> `a\b`). The
+    /// expectations below are the sanctioned #2919 divergence, not
+    /// GNU-measured values.
     #[test]
     fn case_1_unbraced_name_ends_at_backslash() {
         let script = "p() { printf '[%s]' \"$@\"; printf '\\n'; }\n\
@@ -2543,7 +2560,10 @@ mod issue_742 {
                       p ${v}\\tb\n";
         let (stdout, stderr, code) = run("742.1", script);
         assert_eq!(code, Some(0), "rc; stderr:\n{stderr}");
-        assert_eq!(stdout, "[ABtb]\n[ABtb]\n[ABtb]\n", "stderr:\n{stderr}");
+        assert_eq!(
+            stdout, "[AB\\tb]\n[AB\\tb]\n[AB\\tb]\n",
+            "stderr:\n{stderr}"
+        );
     }
 
     /// 742.2 — an unbraced `$name` also ends at the next `$`, so a following
@@ -3904,6 +3924,12 @@ mod k1_batch2 {
 
     /// rubash#1214: PS0 is expanded and printed after each interactive
     /// command is read, before it executes.
+    ///
+    /// The assignment RHS `PS0MARK\n` carries an unquoted `\n`: GNU strips
+    /// the escape at word level (PS0 value `PS0MARKn`, printed verbatim),
+    /// rubash keeps it literal under the owner-ruled rubash#2919 contract
+    /// and PS0's prompt expansion then renders the `\n` as a newline. The
+    /// pin below counts the expanded output, the sanctioned #2919 shape.
     #[test]
     fn issue_1214_ps0_printed() {
         let (_stdout, stderr, _dir) = run_interactive(
@@ -3912,7 +3938,7 @@ mod k1_batch2 {
             None,
         );
         assert_eq!(
-            stderr.matches("PS0MARKn").count(),
+            stderr.matches("PS0MARK\n").count(),
             3,
             "PS0 before the PS1=, echo and exit lines; stderr:\n{stderr}"
         );
@@ -5831,7 +5857,8 @@ mod issue_2003 {
 /// (/usr/local/bin/bash, 2026-10-28): the TCP round trip below and the
 /// bounded read on a silent endpoint (`read -t 2 -u 3` → `rc=142`, variable
 /// empty). Complements the issue1026 pin in
-/// tests/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs (which
+/// tests/issues_1000_1299/issue1025_1026_1068_1103_1359_redirect_fd_regressions.rs
+/// (rubash#4202 fold; which
 /// stays byte-identical — it is PR #1970's acceptance gate), driven from
 /// script files.
 ///
@@ -6620,6 +6647,183 @@ mod issue_1903 {
     }
 }
 
+/// rubash#4469: the fifo bridge only tolerated one read/one write pair.
+/// Three faces, GNU's behavior the oracle (WSL bash on real fifos;
+/// redir.c do_redirections_internal / redir_open open each redirect
+/// target once and the open blocks until the peer arrives):
+///   1. concurrent openers were REJECTED — `exec 3>fifo` (and an async
+///      child's own `> fifo` bind, which replays through the same
+///      persistent bind) died "Permission denied" because the bind's
+///      CREATE_ALWAYS open fails the marker's FILE_ATTRIBUTE_SYSTEM,
+///      and a held fifo's second open must block/pair, never refuse;
+///   2. `exec N>fifo` must be usable end to end (open blocks for a
+///      reader, `>&3` delivers, `3>&-` EOFs it);
+///   3. `got=$(cat fifo)` read the marker's 7 on-disk bytes as the
+///      substitution value and stranded the writer, because the
+///      comsub cat fast path plain-reads its operand instead of
+///      taking the rendezvous.
+///      Plus the flush side of the same one-open contract: printf's
+///      pass-granular log flushes once per rendering pass (rubash#3453),
+///      and every flush of a fifo Path target was a fresh rendezvous open
+///      — pass one paired and EOFed the reader, pass two blocked forever.
+#[cfg(windows)]
+mod issue_4469 {
+    use super::*;
+
+    /// Per-invocation bound for every rubash child this module spawns
+    /// (the issue1903 module's headroom rule: the shapes below complete
+    /// in well under a second when the rendezvous pairs).
+    const BOUND: Duration = Duration::from_secs(20);
+
+    fn spawn_script(dir: &Path, script_name: &str, script: &str) -> Child {
+        let path = dir.join(script_name);
+        std::fs::write(&path, script).expect("write probe script");
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rubash"));
+        cmd.arg(path.to_str().expect("utf8 scratch path"))
+            .current_dir(dir)
+            .env_clear()
+            .env("PATH", minimal_path())
+            .env("HOME", dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in [
+            "SystemRoot",
+            "SystemDrive",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
+            "OS",
+            "TEMP",
+            "TMP",
+        ] {
+            if let Ok(value) = std::env::var(name) {
+                cmd.env(name, value);
+            }
+        }
+        cmd.spawn().expect("spawn rubash")
+    }
+
+    fn run(dir: &Path, script: &str) -> (String, String, Option<i32>) {
+        let mut child = spawn_script(dir, "case.sh", script);
+        let out = wait_bounded(&mut child, BOUND);
+        assert!(
+            !out.timed_out,
+            "rubash pid {} still running after {BOUND:?} — subprocess state: \
+             partial stdout:\n{}\npartial stderr:\n{}",
+            out.pid,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.code,
+        )
+    }
+
+    /// Spawn a shell that is expected to BLOCK (its fifo open has no
+    /// peer yet); see the issue1903 module's drain-start rationale.
+    fn spawn_blocked(dir: &Path, script: &str) -> Child {
+        spawn_script(dir, "blocked.sh", script)
+    }
+
+    fn assert_still_blocked(child: &mut Child, what: &str) {
+        std::thread::sleep(Duration::from_millis(2000));
+        assert!(
+            matches!(child.try_wait(), Ok(None)),
+            "{what}: completed without a peer — the fifo open did not block"
+        );
+    }
+
+    fn marker_bytes(path: &Path) -> Vec<u8> {
+        std::fs::read(path).expect("read marker")
+    }
+
+    #[test]
+    fn issue4469_exec_fd_write_blocks_then_delivers() {
+        // AC 2, both halves: `exec 3>f` with no reader blocks like GNU's
+        // redir_open (never refuses), and once a reader arrives the
+        // payload flows through >&3 and 3>&- EOFs the reader.
+        let dir = case_scratch("4469-exec-block");
+        let (_, stderr, code) = run(&dir, "mkfifo f\n");
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let mut writer = spawn_blocked(&dir, "exec 3>f\necho hi >&3\nexec 3>&-\n");
+        assert_still_blocked(&mut writer, "exec 3>f with no reader");
+        let (stdout, stderr, code) = run(&dir, "cat f\n");
+        assert_eq!(code, Some(0), "reader stderr:\n{stderr}");
+        assert_eq!(stdout, "hi\n");
+        assert!(stderr.is_empty(), "exec 3>f must not refuse: {stderr}");
+        let out = wait_bounded(&mut writer, BOUND);
+        assert!(!out.timed_out, "exec writer never completed");
+        assert_eq!(out.code, Some(0));
+    }
+
+    #[test]
+    fn issue4469_async_child_fifo_bind_delivers() {
+        // Face 1's rejection arm: an async child's own `> fifo` bind used
+        // to die "f: Permission denied" (CREATE_ALWAYS on the marker)
+        // before any rendezvous. The child pairs with the shell's comsub
+        // reader and the data crosses once.
+        let dir = case_scratch("4469-async-bind");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf 'x'; sleep 1 ) > f &\nsleep 0.5\nout=$(cat f)\necho \"got=[$out]\"\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(
+            !stderr.contains("Permission denied"),
+            "the async bind must not be rejected: {stderr}"
+        );
+        assert_eq!(stdout, "got=[x]\n");
+        // The writer went through the pipe, not into the marker.
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+
+    #[test]
+    fn issue4469_comsub_cat_reads_rendezvous_not_marker() {
+        // AC 3, writer-first order (the patrol's shape): the writer is
+        // already parked in its pairing open when the substitution's
+        // cat runs. The comsub fast path must take the read side of the
+        // rendezvous — the marker bytes themselves are never content.
+        let dir = case_scratch("4469-comsub-writer-first");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf payload > f ) &\nsleep 0.5\ngot=$(cat f)\necho got=$got\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=payload\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+        // Reader-first order: the comsub cat blocks until the writer
+        // arrives, then reads through the pipe.
+        let dir = case_scratch("4469-comsub-reader-first");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( sleep 1; printf payload > f ) &\ngot=$(cat f)\necho got=$got\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=payload\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+
+    #[test]
+    fn issue4469_printf_passes_share_one_fifo_open() {
+        // The flush face: printf's per-pass chunks each opened the fifo
+        // afresh — pass one carried one line and its close EOFed the
+        // reader, pass two blocked forever. GNU streams the whole
+        // render through the descriptor its single open created, so
+        // every line crosses and the writer succeeds.
+        let dir = case_scratch("4469-printf-passes");
+        let (stdout, stderr, code) = run(
+            &dir,
+            "mkfifo f\n( printf 'a\\n%.0s' 1 2 3 4 5 > f ) &\nsleep 0.5\nout=$(cat f)\necho \"got=[$out]\"\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert_eq!(stdout, "got=[a\na\na\na\na]\n");
+        assert_eq!(marker_bytes(&dir.join("f")), b"!<fifo>");
+    }
+}
+
 /// rubash#1905: synthetic /proc operands handed to external children.
 /// The engine's /proc lives only inside the shell; a child without a
 /// /proc layer of its own (System32's native findstr is the regression
@@ -6727,13 +6931,140 @@ mod issue_1905 {
         // it): it keeps the literal spelling, resolves it through its
         // own /proc, and `self` is the reader — the status must name
         // cat, never the shell. This pins both the verbatim child
-        // class and the ruling that /proc/self is never materialized
-        // from the shell's side.
+        // class and the ruling that a child WITH a /proc layer keeps
+        // the literal word (the #4473 widening serves only children
+        // without a layer of their own).
         let (stdout, stderr, code) =
             run_script("1905-self", "cat /proc/self/status | grep \"^Name:\"\n");
         assert_eq!(code, Some(0), "stderr:\n{stderr}");
         assert!(stdout.contains("Name:"), "stdout:\n{stdout}");
         assert!(stdout.contains("cat"), "stdout:\n{stdout}");
+    }
+}
+
+/// rubash#4473: a child without a /proc layer of its own can open the
+/// synthetic /proc spellings it is handed — previously ONLY the
+/// top-level content files materialized (rubash#1905), so `ls /proc`,
+/// `cat /proc/self/status`, `grep ... /proc/$$/status` all failed
+/// ENOENT in the child while the shell's own read faces served the
+/// same spellings. The spawn boundary now materializes the per-pid
+/// and directory faces too. System32's findstr and cmd.exe are the
+/// regression PATH's native (layerless) children, exactly the class
+/// the #1905 tests use; a child with its own layer (Git's MSYS tools)
+/// keeps the literal spelling and is pinned by the #1905 module.
+#[cfg(windows)]
+mod issue_4473 {
+    use super::*;
+
+    fn run_script(case: &str, script: &str) -> (String, String, Option<i32>) {
+        let dir = case_scratch(case);
+        std::fs::write(dir.join("case.sh"), script).expect("write case script");
+        let out = run_rubash_in(&dir, &["case.sh"], Duration::from_secs(30));
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.code,
+        )
+    }
+
+    #[test]
+    fn issue4473_native_child_reads_proc_self_status() {
+        // The issue's literal repro shape: `cat /proc/self/status`
+        // failed ENOENT in every child. The simulation anchors `self`
+        // to the spawning shell on every face (proc_vfs's standing
+        // alias), so the snapshot names the shell — the same answer
+        // the shell's own read faces serve for the spelling.
+        let (stdout, stderr, code) = run_script(
+            "4473-self",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/self/status\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(stdout.starts_with("Name:"), "stdout:\n{stdout}");
+        assert!(stdout.contains("rubash"), "stdout:\n{stdout}");
+    }
+
+    #[test]
+    fn issue4473_native_child_reads_own_pid_status() {
+        // `grep '^Name:' /proc/$$/status`: the per-pid spelling of the
+        // shell's own pid. GNU serves the shell's status there; the
+        // materialized snapshot answers the same.
+        let (stdout, stderr, code) = run_script(
+            "4473-ownpid",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/$$/status\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        assert!(stdout.starts_with("Name:"), "stdout:\n{stdout}");
+        assert!(stdout.contains("rubash"), "stdout:\n{stdout}");
+    }
+
+    #[test]
+    fn issue4473_native_child_enumerates_proc_root() {
+        // `ls /proc` failed ENOENT in every child. The root operand
+        // materializes as a populated temp dir: the top-level file
+        // names, the net and self subtrees, and every live pid as a
+        // directory. cmd's dir is the layerless enumerator the
+        // regression PATH owns (System32 keeps precedence over Git's
+        // MSYS ls, whose own /proc would answer anyway).
+        let (stdout, stderr, code) =
+            run_script("4473-root", "C:/Windows/System32/cmd.exe /c dir /b /proc\n");
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let names: Vec<&str> = stdout.lines().map(str::trim).collect();
+        for expected in ["stat", "meminfo", "net", "self"] {
+            assert!(
+                names.contains(&expected),
+                "{expected} not listed; stdout:\n{stdout}"
+            );
+        }
+        assert!(
+            names
+                .iter()
+                .any(|name| name.chars().all(|ch| ch.is_ascii_digit()) && !name.is_empty()),
+            "no pid directory listed; stdout:\n{stdout}"
+        );
+    }
+
+    #[test]
+    fn issue4473_native_child_enumerates_proc_self_dir() {
+        // The per-pid directory spelling itself (`ls /proc/self`):
+        // the materialized dir carries the five per-pid content
+        // entries the generator serves.
+        let (stdout, stderr, code) = run_script(
+            "4473-selfdir",
+            "C:/Windows/System32/cmd.exe /c dir /b /proc/self\n",
+        );
+        assert_eq!(code, Some(0), "stderr:\n{stderr}");
+        let names: Vec<&str> = stdout.lines().map(str::trim).collect();
+        for expected in ["status", "stat", "cmdline"] {
+            assert!(
+                names.contains(&expected),
+                "{expected} not listed; stdout:\n{stdout}"
+            );
+        }
+    }
+
+    #[test]
+    fn issue4473_dead_pid_stays_literal_and_fails_loudly() {
+        // The procfs dir-vanish rule keeps its child-side shape: a
+        // dead pid's spelling (the reserved zero pid cannot be alive)
+        // must fail ENOENT in the child, never answer from a stale
+        // snapshot.
+        let (stdout, stderr, code) = run_script(
+            "4473-dead",
+            "C:/Windows/System32/findstr.exe /B \"Name:\" /proc/0/status\n",
+        );
+        assert_ne!(code, Some(0), "stdout:\n{stdout}");
+        // The message body is locale-dependent on the runner, but
+        // findstr always echoes the path it failed to open: the
+        // LITERAL word must be what failed — that is the loud
+        // no-snapshot failure this face pins.
+        assert!(
+            stderr.contains("/proc/0/status"),
+            "findstr must fail against the literal word; stderr:\n{stderr}"
+        );
+        assert!(
+            !stdout.contains("Name:"),
+            "a stale snapshot must not answer; stdout:\n{stdout}"
+        );
     }
 }
 

@@ -1,5 +1,9 @@
 use super::*;
 
+mod procsub_plan;
+mod respawn_transport;
+pub(in crate::executor) use procsub_plan::{ProcsubSpawnFd, ProcsubSpawnPlan};
+
 /// rubash#2329: the verdict of `Executor::in_list_binding` — what
 /// one fd is bound to by a command's own redirect list at a given
 /// position (GNU's single ordered walk, redir.c:237
@@ -136,96 +140,6 @@ struct OutputProcessSubstitution {
     spawn_plan: ProcsubSpawnPlan,
 }
 
-/// rubash#2195: where one of a `>(...)` consumer's inherited fds
-/// points when the consumer is spawned. GNU process_substitute
-/// (subst.c:6362) forks the consumer while do_redirections
-/// (redir.c:237) walks the owning command's redirect list in order —
-/// each entry's word is expanded (redirection_expand, redir.c:298)
-/// at its own turn — so the consumer inherits the fd table as the
-/// entries BEFORE its own left it, not the shell's ambient table.
-/// Rubash's deferred spawn (the consumer runs at command finish from
-/// a temp carrier) captures that prefix state at materialization
-/// time, before the command's redirects are applied and undone.
-#[derive(Debug, Clone)]
-pub(in crate::executor) enum ProcsubSpawnFd {
-    /// Untouched by the prefix: inherit the shell's ambient state
-    /// (stdio inherit for fds 1-2; nothing crosses for fds >= 3,
-    /// matching the consumer spawn's existing transport).
-    Inherit,
-    /// A file a prefix redirect opened. The read/write slots hold the
-    /// SAME open file descriptions the prefix walk opened (shared
-    /// Rc), mirroring the description sharing of GNU's fork: a dup
-    /// later in the prefix clones this whole value, so `> f 2>&1`
-    /// leaves both consumer fds on one description.
-    File {
-        read: Option<Rc<FileFd>>,
-        write: Option<Rc<FileFd>>,
-    },
-    /// A file a prefix redirect opened in TRUNCATE mode. GNU's
-    /// consumer shares the open file description with the command
-    /// child, so its writes continue at the description's offset —
-    /// after the command's own writes. Rubash's deferred spawn
-    /// cannot share that description (the command opens its own
-    /// at application), so the spawn seeks this disposition's dup
-    /// to end-of-file first: the closest faithful offset once the
-    /// command has run. Append-mode captures use File (O_APPEND
-    /// makes the offset moot).
-    TruncatedFile(Rc<FileFd>),
-    /// A prefix redirect bound this fd to an EARLIER output process
-    /// substitution's carrier: the consumer's writes append to that
-    /// carrier file (the deferred stand-in for GNU's pipe write end).
-    CarrierWrite(PathBuf),
-    /// A prefix redirect bound this fd to an input substitution's
-    /// temp carrier: opened read-only at spawn.
-    CarrierRead(PathBuf),
-    /// The fd names the LIVE stdout capture scope: a dup2'd Stdout
-    /// marker whose recorded generation (rubash#223) is the active
-    /// capture — inside a pipeline stage, the stage's output stream
-    /// itself. The consumer receives a duplicate of the capture
-    /// scope's shared pipe write end (the BackgroundCapture pipe),
-    /// and the scope's close drains it into the capture buffer —
-    /// the one-open-description merge GNU's process_substitute fork
-    /// gets from inheriting the stage pipe (subst.c:6362). The
-    /// FileFd's handle is that write end; its path label mirrors
-    /// the ambient standard backing's (rubash#2484).
-    CaptureWrite(Rc<FileFd>),
-    /// rubash#3149: the consumer's descriptor is a duplicate of the
-    /// live capture stream's write end (the stage pipe) — NOT a
-    /// BackgroundCapture writer. The consumer holds the stage pipe
-    /// open until it exits; its bytes stream live to the downstream
-    /// member (GNU subst.c:6362 process_substitute: the fork
-    /// inherits the descriptor; execute_cmd.c:6373 do_piping: the
-    /// pipe replaces fd 1). Never registered, never drained.
-    StreamWrite(Rc<FileFd>),
-    /// A prefix redirect closed this fd.
-    Closed,
-}
-
-/// The prefix fd state for one output process substitution: a sparse
-/// fd -> disposition map; fds absent from the map inherit.
-/// rubash#3491: executor-visible, so the compound finish can carry
-/// the same prefix plan to its in-process (persistent) consumers.
-#[derive(Debug, Clone, Default)]
-pub(in crate::executor) struct ProcsubSpawnPlan {
-    fds: Vec<(u32, ProcsubSpawnFd)>,
-}
-
-impl ProcsubSpawnPlan {
-    pub(in crate::executor) fn get(&self, fd: u32) -> Option<&ProcsubSpawnFd> {
-        self.fds
-            .iter()
-            .find(|(candidate, _)| *candidate == fd)
-            .map(|(_, disposition)| disposition)
-    }
-
-    /// rubash#3491: the plan's (fd, disposition) entries, for
-    /// consumers outside this module (the compound finish derives
-    /// its writer-before-reader order from them).
-    pub(in crate::executor) fn fds(&self) -> &[(u32, ProcsubSpawnFd)] {
-        &self.fds
-    }
-}
-
 /// rubash#2234: live stdio overrides for one output-process-substitution
 /// consumer, wiring a chained `> >(A) > >(B)` pair with a live pipe
 /// instead of the carrier file.
@@ -273,45 +187,6 @@ struct ProcsubLiveStdio {
 struct ProcsubLivePipe {
     read: Option<std::fs::File>,
     write: std::fs::File,
-}
-
-/// rubash#3491: snapshot of one fd's table entry plus its per-fd
-/// ledger keys, for a temporary spawn-plan bind (see
-/// `with_procsub_spawn_plan`): the field set is the union
-/// `SavedDynamicClose` carries, because a plan bind may touch the
-/// entry, the alias generation, and the ledger keys in both
-/// directions.
-struct PlanFdSave {
-    fd: u32,
-    entry: Option<crate::executor::fd_table::FdEntry>,
-    alias_generation: Option<Option<usize>>,
-    fd_stdin: Option<String>,
-    fd_stdin_offset: Option<String>,
-    fd_dynamic: Option<String>,
-    fd_output: Option<String>,
-    fd_procsub: Option<String>,
-    fd_closed: Option<String>,
-}
-
-/// How a prefix redirect's file open went, for the spawn-plan
-/// walk (rubash#2195): Captured carries the opened description;
-/// Declined means the target's shape is not capturable (the entry
-/// is skipped and the walk continues); Failed means the open was
-/// attempted and errored — GNU's do_redirections aborts at that
-/// entry, so the walk stops there too.
-enum ProcsubPlanCapture {
-    Captured(Rc<FileFd>),
-    Declined,
-    Failed,
-}
-
-/// The open mode a prefix redirect uses, for plan capture.
-#[derive(Clone, Copy)]
-enum ProcsubPlanMode {
-    Read,
-    WriteTruncate,
-    WriteAppend,
-    ReadWrite,
 }
 
 /// rubash#2195: if `field` is the parser's fabricated mirror of a
@@ -603,78 +478,6 @@ fn mapfile_drain_redirect_form(
         i += advance;
     }
     true
-}
-
-#[cfg(test)]
-mod mapfile_drain_redirect_form_tests {
-    use super::mapfile_drain_redirect_form;
-    use std::collections::HashMap;
-
-    fn words(list: &[&str]) -> Vec<String> {
-        list.iter().map(|word| word.to_string()).collect()
-    }
-
-    fn drain(list: &[&str]) -> bool {
-        mapfile_drain_redirect_form(&words(list), &HashMap::new())
-    }
-
-    #[test]
-    fn plain_and_option_forms_drain() {
-        assert!(drain(&["mapfile"]));
-        assert!(drain(&["mapfile", "arr"]));
-        assert!(drain(&["mapfile", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-t"]));
-        assert!(drain(&["readarray", "-t", "arr"]));
-        assert!(drain(&["mapfile", "-d", "x", "arr"]));
-        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
-        assert!(drain(&["mapfile", "--", "arr"]));
-        // The `-n` here is -d's delimiter argument, not a bound.
-        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
-        assert!(drain(&["x=1", "mapfile", "arr"]));
-        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
-        assert!(drain(&["command", "mapfile", "arr"]));
-    }
-
-    #[test]
-    fn zero_bound_and_fd0_forms_drain() {
-        assert!(drain(&["mapfile", "-n", "0", "arr"]));
-        assert!(drain(&["mapfile", "-n0", "arr"]));
-        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u", "0", "arr"]));
-        assert!(drain(&["mapfile", "-u0", "arr"]));
-    }
-
-    #[test]
-    fn bounded_and_foreign_forms_decline() {
-        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-n1", "arr"]));
-        assert!(!drain(&["mapfile", "-n"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
-        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
-        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
-        assert!(!drain(&["mapfile", "-x", "arr"]));
-        assert!(!drain(&["cat"]));
-        assert!(!drain(&["read", "x"]));
-        assert!(!drain(&["builtin", "cat"]));
-        assert!(!drain(&["x=1"]));
-        assert!(!drain(&[]));
-    }
-
-    #[test]
-    fn function_shadow_declines() {
-        let mut functions = HashMap::new();
-        functions.insert(
-            "mapfile".to_string(),
-            std::rc::Rc::new(crate::parser::Ast {
-                commands: Vec::new(),
-            }),
-        );
-        assert!(!mapfile_drain_redirect_form(
-            &words(&["mapfile", "arr"]),
-            &functions
-        ));
-    }
 }
 
 fn dynamic_fd_word(word: &str) -> Option<&str> {
@@ -1003,6 +806,7 @@ impl Executor {
                             .read(true)
                             .write(true)
                             .create(true)
+                            .truncate(false)
                             .open(&path)
                             .map(crate::fd::RedirectFile::from)
                     } else {
@@ -1027,10 +831,7 @@ impl Executor {
                     // and stash it as the own binding, so the spawn
                     // stamps this one description at N and the dup
                     // shares it — GNU's open-then-dup2 shape.
-                    let Some((file, path)) = self.materialize_async_stdin_body(cmd, position)
-                    else {
-                        return None;
-                    };
+                    let (file, path) = self.materialize_async_stdin_body(cmd, position)?;
                     let bound = FileFd::from_file(file, path);
                     self.own_input_bindings.insert(fd, bound.clone());
                     return Some(bound);
@@ -1325,11 +1126,9 @@ impl Executor {
                                 process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
                                 return Ok(());
                             }
-                            return Err(io::Error::new(
-                                io::ErrorKind::Other,
-                                format!("{fd}: Bad file descriptor"),
-                            )
-                            .into());
+                            return Err(
+                                io::Error::other(format!("{fd}: Bad file descriptor")).into()
+                            );
                         }
                     }
                 }
@@ -1409,12 +1208,21 @@ impl Executor {
                 // niubash#519: CON has no read+write handle; a child's fd 0
                 // only needs the console input half (FileFd::
                 // open_readwrite_pair splits the fd-table binds).
+                // rubash#4470: with no controlling terminal the console
+                // device cannot stand for /dev/tty — ENXIO, the same
+                // verdict the shell-side bind's gate produced.
                 if is_con_device_path(&path) {
+                    if crate::fd::controlling_terminal_missing() {
+                        return Err(ExecuteError::IoError(
+                            crate::executor::shell_options::enxio_error(),
+                        ));
+                    }
                     crate::fd::RedirectFile::from(File::open("CONIN$")?)
                 } else {
                     crate::fd::RedirectFile::from(
                         OpenOptions::new()
                             .create(true)
+                            .truncate(false)
                             .read(true)
                             .write(true)
                             .open(&path)?,
@@ -1991,6 +1799,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
+            let carrier = path.clone();
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
@@ -2005,7 +1814,6 @@ impl Executor {
                     &[crate::parser::RedirectKind::CombinedOutput],
                 )
             }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2033,6 +1841,7 @@ impl Executor {
                 redirect.target = display_path;
                 redirect_target_rewrites.push((old_target, redirect.target.clone()));
             }
+            let carrier = path.clone();
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
@@ -2047,7 +1856,6 @@ impl Executor {
                     &[crate::parser::RedirectKind::CombinedAppend],
                 )
             }) {
-                let carrier = files.outputs.last().unwrap().path.clone();
                 materialized_positions.push((files.outputs.len() - 1, position, carrier.clone()));
                 if let Some(target) = &combined_target {
                     materialized_by_fd_target.push((1, target.clone(), carrier.clone()));
@@ -2069,6 +1877,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2084,7 +1893,6 @@ impl Executor {
                             crate::parser::RedirectKind::ClobberOutput,
                         ],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2113,6 +1921,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2125,7 +1934,6 @@ impl Executor {
                         &old_target,
                         &[crate::parser::RedirectKind::Append],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2154,6 +1962,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2169,7 +1978,6 @@ impl Executor {
                             crate::parser::RedirectKind::ClobberOutput,
                         ],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2227,6 +2035,7 @@ impl Executor {
                     let old_target = redirect.target.clone();
                     redirect.target = shell_display_path(&path.to_string_lossy());
                     redirect_target_rewrites.push((old_target.clone(), redirect.target.clone()));
+                    let carrier = path.clone();
                     files.outputs.push(OutputProcessSubstitution {
                         path,
                         source,
@@ -2239,7 +2048,6 @@ impl Executor {
                         &old_target,
                         &[crate::parser::RedirectKind::Append],
                     ) {
-                        let carrier = files.outputs.last().unwrap().path.clone();
                         materialized_positions.push((
                             files.outputs.len() - 1,
                             position,
@@ -2486,855 +2294,6 @@ impl Executor {
         Ok((rewritten, files))
     }
 
-    /// rubash#2195: compute a redirect-derived `>(...)` consumer's
-    /// spawn plan from the redirect entries preceding its own in
-    /// the ordered list — the fd state do_redirections
-    /// (redir.c:237) has established when process_substitute
-    /// (subst.c:6362) forks the consumer at its entry's turn. File
-    /// opens here mirror the opens GNU's command child performs
-    /// before the fork (same descriptions, shared via Rc, so a dup
-    /// later in the prefix clones the same description — `> f 2>&1`
-    /// leaves both consumer fds on one description). An entry whose
-    /// state cannot be captured faithfully is left Inherit (the
-    /// pre-#2195 ambient behavior); an entry whose open fails stops
-    /// the walk, matching do_redirections aborting at that entry.
-    /// The plan never touches fd 0 for a `>(...)` consumer: GNU's
-    /// process_substitute overrides the consumer's fd 0 with the
-    /// substitution pipe. An input `<(...)` producer keeps its fd 0
-    /// (only its fd 1 is overridden), so its faces pass
-    /// `include_fd0` and fd 0 entries join the same prefix plan
-    /// (rubash#4189); every pre-#4189 call site passes false and
-    /// keeps the historical skips verbatim.
-    /// rubash#3491: executor-visible — the compound materializer
-    /// computes the same prefix plan for its persistent consumers.
-    pub(in crate::executor) fn procsub_spawn_plan(
-        &mut self,
-        list: &[Redirect],
-        position: usize,
-        carrier_by_position: &std::collections::HashMap<usize, PathBuf>,
-        input_carrier_by_position: &std::collections::HashMap<usize, PathBuf>,
-        input_streamed_by_position: &std::collections::HashMap<usize, std::rc::Rc<FileFd>>,
-        include_fd0: bool,
-    ) -> ProcsubSpawnPlan {
-        fn set(plan: &mut ProcsubSpawnPlan, fd: u32, disposition: ProcsubSpawnFd) {
-            if let Some(slot) = plan.fds.iter_mut().find(|(candidate, _)| *candidate == fd) {
-                slot.1 = disposition;
-            } else {
-                plan.fds.push((fd, disposition));
-            }
-        }
-        let mut plan = ProcsubSpawnPlan::default();
-        for (index, redirect) in list.iter().enumerate().take(position) {
-            if redirect.fd_var.is_some() {
-                continue;
-            }
-            match redirect.kind {
-                crate::parser::RedirectKind::CombinedOutput
-                | crate::parser::RedirectKind::CombinedAppend => {
-                    if let Some(carrier) = carrier_by_position.get(&index) {
-                        set(&mut plan, 1, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
-                        set(&mut plan, 2, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
-                    } else {
-                        let mode =
-                            if matches!(redirect.kind, crate::parser::RedirectKind::CombinedAppend)
-                            {
-                                ProcsubPlanMode::WriteAppend
-                            } else {
-                                ProcsubPlanMode::WriteTruncate
-                            };
-                        match self.procsub_plan_capture(redirect, mode, index) {
-                            ProcsubPlanCapture::Captured(file) => {
-                                let first = match mode {
-                                    ProcsubPlanMode::WriteTruncate => {
-                                        ProcsubSpawnFd::TruncatedFile(file.clone())
-                                    }
-                                    _ => ProcsubSpawnFd::File {
-                                        read: None,
-                                        write: Some(file.clone()),
-                                    },
-                                };
-                                let second = match mode {
-                                    ProcsubPlanMode::WriteTruncate => {
-                                        ProcsubSpawnFd::TruncatedFile(file)
-                                    }
-                                    _ => ProcsubSpawnFd::File {
-                                        read: None,
-                                        write: Some(file),
-                                    },
-                                };
-                                set(&mut plan, 1, first);
-                                set(&mut plan, 2, second);
-                            }
-                            ProcsubPlanCapture::Declined => {}
-                            ProcsubPlanCapture::Failed => break,
-                        }
-                    }
-                }
-                crate::parser::RedirectKind::Output
-                | crate::parser::RedirectKind::ClobberOutput
-                | crate::parser::RedirectKind::Append => {
-                    let fd = redirect.fd.unwrap_or(1);
-                    if fd == 0 && !include_fd0 {
-                        continue;
-                    }
-                    if let Some(carrier) = carrier_by_position.get(&index) {
-                        set(&mut plan, fd, ProcsubSpawnFd::CarrierWrite(carrier.clone()));
-                    } else {
-                        let mode = if matches!(redirect.kind, crate::parser::RedirectKind::Append) {
-                            ProcsubPlanMode::WriteAppend
-                        } else {
-                            ProcsubPlanMode::WriteTruncate
-                        };
-                        match self.procsub_plan_capture(redirect, mode, index) {
-                            ProcsubPlanCapture::Captured(file) => {
-                                let disposition = match mode {
-                                    ProcsubPlanMode::WriteTruncate => {
-                                        ProcsubSpawnFd::TruncatedFile(file)
-                                    }
-                                    _ => ProcsubSpawnFd::File {
-                                        read: None,
-                                        write: Some(file),
-                                    },
-                                };
-                                set(&mut plan, fd, disposition);
-                            }
-                            ProcsubPlanCapture::Declined => {}
-                            ProcsubPlanCapture::Failed => break,
-                        }
-                    }
-                }
-                crate::parser::RedirectKind::Input => {
-                    let fd = redirect.fd.unwrap_or(0);
-                    if fd == 0 && !include_fd0 {
-                        continue;
-                    }
-                    // rubash#2235: a streamed prefix entry binds the
-                    // consumer's fd to the producer's live pipe — the
-                    // same description GNU's fork inherits.
-                    if let Some(file) = input_streamed_by_position.get(&index) {
-                        set(
-                            &mut plan,
-                            fd,
-                            ProcsubSpawnFd::File {
-                                read: Some(file.clone()),
-                                write: None,
-                            },
-                        );
-                    } else if let Some(carrier) = input_carrier_by_position.get(&index) {
-                        set(&mut plan, fd, ProcsubSpawnFd::CarrierRead(carrier.clone()));
-                    } else {
-                        match self.procsub_plan_capture(redirect, ProcsubPlanMode::Read, index) {
-                            ProcsubPlanCapture::Captured(file) => {
-                                set(
-                                    &mut plan,
-                                    fd,
-                                    ProcsubSpawnFd::File {
-                                        read: Some(file),
-                                        write: None,
-                                    },
-                                );
-                            }
-                            ProcsubPlanCapture::Declined => {}
-                            ProcsubPlanCapture::Failed => break,
-                        }
-                    }
-                }
-                crate::parser::RedirectKind::ReadWrite => {
-                    let fd = redirect.fd.unwrap_or(0);
-                    if fd == 0 && !include_fd0 {
-                        continue;
-                    }
-                    match self.procsub_plan_capture(redirect, ProcsubPlanMode::ReadWrite, index) {
-                        ProcsubPlanCapture::Captured(file) => {
-                            set(
-                                &mut plan,
-                                fd,
-                                ProcsubSpawnFd::File {
-                                    read: Some(file.clone()),
-                                    write: Some(file),
-                                },
-                            );
-                        }
-                        ProcsubPlanCapture::Declined => {}
-                        ProcsubPlanCapture::Failed => break,
-                    }
-                }
-                crate::parser::RedirectKind::DuplicateOutput
-                | crate::parser::RedirectKind::DuplicateInput => {
-                    let fd = redirect
-                        .fd
-                        .unwrap_or(if redirect.is_input_side() { 0 } else { 1 });
-                    if fd == 0 && !include_fd0 {
-                        continue;
-                    }
-                    if is_closed_redirect_target(&redirect.target) {
-                        set(&mut plan, fd, ProcsubSpawnFd::Closed);
-                    } else if redirect_target_is_dup_spelling(&redirect.target) {
-                        if let Some((source_fd, move_fd)) =
-                            redirect_target_fd_and_move(&redirect.target)
-                        {
-                            if (source_fd != 0 || include_fd0) && source_fd != fd {
-                                let disposition = plan
-                                    .get(source_fd)
-                                    .cloned()
-                                    .unwrap_or_else(|| self.ambient_procsub_spawn_fd(source_fd));
-                                set(&mut plan, fd, disposition);
-                                if move_fd {
-                                    set(&mut plan, source_fd, ProcsubSpawnFd::Closed);
-                                }
-                            }
-                        }
-                    }
-                }
-                crate::parser::RedirectKind::CloseOutput
-                | crate::parser::RedirectKind::CloseInput => {
-                    let fd = redirect
-                        .fd
-                        .unwrap_or(if redirect.is_input_side() { 0 } else { 1 });
-                    if fd != 0 || include_fd0 {
-                        set(&mut plan, fd, ProcsubSpawnFd::Closed);
-                    }
-                }
-                _ => {}
-            }
-        }
-        plan
-    }
-
-    /// rubash#2195: try to open the file a prefix redirect names,
-    /// for a spawn plan (see procsub_spawn_plan). Only
-    /// expansion-free plain targets are captured — the stored
-    /// target text is used as-is, so any character whose meaning
-    /// expansion, globbing, tilde, or alias resolution would
-    /// change declines, as do net targets (a connect is a side
-    /// effect beyond an open) and fifos (whose open can block —
-    /// the validation-open machinery carves them out for the same
-    /// reason). No expansion is performed here on purpose: the
-    /// command's own application expands each target at its turn,
-    /// and expanding twice would double any side effect the
-    /// target carries.
-    fn procsub_plan_capture(
-        &mut self,
-        redirect: &Redirect,
-        mode: ProcsubPlanMode,
-        position: usize,
-    ) -> ProcsubPlanCapture {
-        let target = redirect.target.as_str();
-        // rubash#3875: an output capture is one of this entry's
-        // opens - adopt a parked handle when an earlier walk of
-        // this list already performed it, and park a fresh capture
-        // so the spawn gate adopts it in turn (GNU opens the entry
-        // once in do_redirections and forks the consumer off that
-        // description, redir.c:237; the probe-then-bind residual of
-        // rubash#3828 was this planner re-opening by path and the
-        // gate opening a third time). Admitted targets are literal
-        // (the decline screen below), so the raw target text is
-        // the key every other walk records.
-        if matches!(
-            mode,
-            ProcsubPlanMode::WriteTruncate | ProcsubPlanMode::WriteAppend
-        ) {
-            if let Some(file_fd) = self.take_pending_preopened(position, target) {
-                return ProcsubPlanCapture::Captured(file_fd);
-            }
-        }
-        if target.is_empty()
-            || target.chars().any(|c| {
-                matches!(
-                    c,
-                    '$' | '`'
-                        | '\''
-                        | '"'
-                        | '\\'
-                        | '*'
-                        | '?'
-                        | '['
-                        | ']'
-                        | '{'
-                        | '}'
-                        | '~'
-                        | '#'
-                        | ' '
-                        | '\t'
-                        | '<'
-                        | '>'
-                        | '&'
-                        | '|'
-                        | ';'
-                        | '('
-                        | ')'
-                )
-            })
-            || crate::special_paths::is_net_redirect_target(target)
-            || target.starts_with("/dev/fd/")
-            || target.starts_with("/proc/self/fd/")
-        {
-            return ProcsubPlanCapture::Declined;
-        }
-        let session_target =
-            self.session_path(shell_path_to_windows(target, &self.shell_state.env_vars));
-        if super::shell_options::redirect_path_is_fifo(&session_target) {
-            return ProcsubPlanCapture::Declined;
-        }
-        // rubash#3286: the joined-path check above misses from a
-        // deleted cwd — a FIFO there declines the capture the same way
-        // (the capture open would otherwise block the planner on the
-        // rendezvous, rubash#1820).
-        #[cfg(unix)]
-        {
-            let fs_operand = self.redirect_target_filesystem_path(target);
-            if fs_operand.is_relative() && self.anchor_operand_is_fifo(&fs_operand) == Some(true) {
-                return ProcsubPlanCapture::Declined;
-            }
-        }
-        let captured = match mode {
-            ProcsubPlanMode::Read => match FileFd::open_read(session_target) {
-                Ok(file) => ProcsubPlanCapture::Captured(file),
-                Err(_) => ProcsubPlanCapture::Failed,
-            },
-            ProcsubPlanMode::WriteAppend => match open_redirect_append(&session_target) {
-                Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target)),
-                Err(_) => ProcsubPlanCapture::Failed,
-            },
-            ProcsubPlanMode::WriteTruncate => {
-                match self.create_redirect_output_for(Some(redirect), target, redirect.clobber) {
-                    Ok(file) => ProcsubPlanCapture::Captured(FileFd::from_redirect_file(
-                        file,
-                        session_target,
-                    )),
-                    Err(_) => ProcsubPlanCapture::Failed,
-                }
-            }
-            ProcsubPlanMode::ReadWrite => {
-                match std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open(&session_target)
-                {
-                    Ok(file) => {
-                        ProcsubPlanCapture::Captured(FileFd::from_file(file, session_target))
-                    }
-                    Err(_) => ProcsubPlanCapture::Failed,
-                }
-            }
-        };
-        // rubash#3875: park a fresh output capture (see the adoption
-        // at this function's head) - the spawn gate's walk adopts
-        // the description instead of opening the path again.
-        if matches!(
-            mode,
-            ProcsubPlanMode::WriteTruncate | ProcsubPlanMode::WriteAppend
-        ) {
-            if let ProcsubPlanCapture::Captured(file_fd) = &captured {
-                self.store_pending_preopened(position, target, std::rc::Rc::clone(file_fd));
-            }
-        }
-        captured
-    }
-
-    /// The plan value for an fd the prefix never bound, resolved
-    /// from the shell's CURRENT fd table (rubash#2195): a dup in
-    /// the prefix aimed at an ambient fd clones its endpoint the
-    /// way GNU's fork would inherit it. Non-file endpoints (pipes,
-    /// coproc streams, text inputs) cannot cross the consumer
-    /// spawn's transport and stay Inherit.
-    /// rubash#2484: when `fd`'s write endpoint is the Stdout marker
-    /// and its dup record (rubash#223) names the LIVE stdout capture
-    /// scope, the fd's object is that capture — resolve it to the
-    /// scope's shared background-capture pipe write end, so a
-    /// process-substitution consumer spawned under the scope writes
-    /// into the capture the way GNU's forked consumer writes into
-    /// the stage's pipe (subst.c:6362; the bats_tee shape: a stage
-    /// function's `exec 3<&1` makes fd 3 name the inter-stage pipe).
-    /// Records naming the process stdout (a dup made with no capture
-    /// active) keep the ambient standard backing, as do records
-    /// naming a PARKED scope — the shared-pipe contract covers the
-    /// live scope only, the same stale-generation decline the
-    /// external spawn face makes (external_redirects.rs). An fd
-    /// with no record was bound directly rather than dup2'd, so it
-    /// names the executor's current stdout object: the live capture
-    /// when one is active.
-    /// The shared preamble of the two capture-bound routes: a
-    /// capture frame is active and fd's recorded stdout-alias
-    /// generation (rubash#223) is the active one. Extracted so
-    /// both routes adjudicate identically.
-    fn capture_stdout_generation_matches(&self, fd: u32) -> bool {
-        if !crate::executor::shell_options::stdout_capture_active() {
-            return false;
-        }
-        match self.fd_table.stdout_alias_generation.get(&fd) {
-            Some(Some(generation))
-                if *generation == crate::executor::shell_options::stdout_capture_generation() => {}
-            Some(_) => return false,
-            None => {}
-        }
-        true
-    }
-
-    /// rubash#3149: when the live capture frame streams to a
-    /// pipeline pipe, the consumer's fd gets a duplicate of the
-    /// stream's write end itself (the stage pipe), not the
-    /// BG_CAPTURE ordering pipe. Returns None unless the stream
-    /// is armed (no stream under plain $(...) capture).
-    fn capture_bound_stream_write_end(&self, fd: u32) -> Option<Rc<FileFd>> {
-        if !self.capture_stdout_generation_matches(fd) {
-            return None;
-        }
-        let stream = crate::executor::shell_options::active_capture_stream()?;
-        let handle = crate::fd::duplicate_handle_cloexec(stream).ok()?;
-        Some(Rc::new(crate::executor::fd_table::FileFd {
-            handle,
-            closed: std::cell::Cell::new(false),
-            adopted: false,
-            path: PathBuf::from("ambient:stdout"),
-            is_socket: crate::fd::is_socket_handle(handle),
-        }))
-    }
-
-    fn capture_bound_stdout_write_end(&self, fd: u32) -> Option<Rc<FileFd>> {
-        if !self.capture_stdout_generation_matches(fd) {
-            return None;
-        }
-        let file = crate::executor::shell_options::background_capture_write_end()?;
-        Some(crate::executor::fd_table::FileFd::from_file(
-            file,
-            PathBuf::from("ambient:stdout"),
-        ))
-    }
-
-    pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {
-        let read = match self.fd_table.read_endpoint(fd) {
-            Some(FdReadEndpoint::File(file)) => Some(file),
-            // rubash#2212: a standard-stream endpoint (an `N<&0` dup)
-            // has no FileFd of its own; the process standard handle
-            // backs it for delivery (see FdReadEndpoint::standard_backing).
-            Some(endpoint) => endpoint.standard_backing().and_then(|(handle, label)| {
-                // The synthesized FileFd owns its handle (FileFd's
-                // Drop closes it) — wrap a DUPLICATE, never the raw
-                // standard handle itself: dropping the verdict must
-                // not close the shell's own stdin. Keep FD_CLOEXEC
-                // set (duplicate_handle_cloexec, rubash#4252) so the
-                // staging copy never leaks across exec; child wiring
-                // re-duplicates it explicitly as inheritable/stdio.
-                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
-                    Rc::new(crate::executor::fd_table::FileFd {
-                        handle: dup,
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: PathBuf::from(label),
-                        is_socket: crate::fd::is_socket_handle(dup),
-                    })
-                })
-            }),
-            _ => None,
-        };
-        let write = match self.fd_table.write_endpoint(fd) {
-            Some(FdWriteEndpoint::File(file)) => Some(file),
-            Some(FdWriteEndpoint::ProcessSubstitution { path, .. }) => {
-                return ProcsubSpawnFd::CarrierWrite(path);
-            }
-            // rubash#2484: a Stdout marker naming the LIVE capture
-            // scope is the capture's own stream, not the process
-            // stdout — hand the consumer the capture scope's shared
-            // pipe write end (the CaptureWrite variant) so its bytes
-            // merge into the stage output. Checked ahead of the
-            // ambient backing below, which stays the answer for
-            // records naming the process stdout or a parked scope.
-            Some(FdWriteEndpoint::Stdout) => {
-                // rubash#3149: when the live capture frame streams to
-                // a pipeline pipe, the consumer's descriptor is a
-                // duplicate of the stream's write end itself (the
-                // stage pipe) — GNU subst.c:6362 / execute_cmd.c:6373.
-                // Only then fall back to the BG_CAPTURE ordering pipe
-                // (rubash#2484).
-                if let Some(file) = self.capture_bound_stream_write_end(fd) {
-                    return ProcsubSpawnFd::StreamWrite(file);
-                }
-                if let Some(file) = self.capture_bound_stdout_write_end(fd) {
-                    return ProcsubSpawnFd::CaptureWrite(file);
-                }
-                FdWriteEndpoint::Stdout
-                    .standard_backing()
-                    .and_then(|(handle, label)| {
-                        crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
-                            Rc::new(crate::executor::fd_table::FileFd {
-                                handle: dup,
-                                closed: std::cell::Cell::new(false),
-                                adopted: false,
-                                path: PathBuf::from(label),
-                                is_socket: crate::fd::is_socket_handle(dup),
-                            })
-                        })
-                    })
-            }
-            // rubash#2212: same standard backing on the write side —
-            // bats_tee's `exec 3<&1` binds fd 3 to the Stdout endpoint,
-            // and the `>(cat >&3)` consumer fork (subst.c:6362)
-            // inherits the descriptor under GNU.
-            Some(endpoint) => endpoint.standard_backing().and_then(|(handle, label)| {
-                // Duplicate before wrapping (see the read arm):
-                // FileFd's Drop closes its handle, and the raw
-                // standard handle is the shell's own stdout/stderr.
-                // Keep FD_CLOEXEC set (rubash#4252) so staging
-                // duplicates never leak onto fd >= 10 in children.
-                crate::fd::duplicate_handle_cloexec(handle).ok().map(|dup| {
-                    Rc::new(crate::executor::fd_table::FileFd {
-                        handle: dup,
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: PathBuf::from(label),
-                        is_socket: crate::fd::is_socket_handle(dup),
-                    })
-                })
-            }),
-            _ => None,
-        };
-        if read.is_none() && write.is_none() {
-            ProcsubSpawnFd::Inherit
-        } else {
-            ProcsubSpawnFd::File { read, write }
-        }
-    }
-
-    /// Resolve one stdio slot (fd 1 or 2) of a `>(...)` consumer
-    /// spawn from its plan (rubash#2195). File dispositions dup the
-    /// plan's handle inheritable (the coproc_stderr_plan
-    /// precedent); carriers open at spawn (append for a write
-    /// binding, read for an input carrier); Closed maps to the
-    /// null device — the same approximation the coproc stderr
-    /// plan uses for a closed fd 2. Any resolution failure falls
-    /// back to inherit rather than failing the spawn.
-    pub(in crate::executor) fn procsub_plan_stdio(
-        &self,
-        disposition: Option<&ProcsubSpawnFd>,
-    ) -> Stdio {
-        match disposition {
-            None | Some(ProcsubSpawnFd::Inherit) => Stdio::inherit(),
-            Some(ProcsubSpawnFd::File { read, write }) => {
-                let file = write.as_ref().or(read.as_ref());
-                match file.and_then(|file| crate::fd::duplicate_handle_for_stdio(file.handle).ok())
-                {
-                    Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
-                    None => Stdio::inherit(),
-                }
-            }
-            Some(ProcsubSpawnFd::TruncatedFile(file)) => {
-                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
-                    Some(handle) => {
-                        let mut file = crate::fd::handle_to_file(handle);
-                        // See the variant: continue where the
-                        // command's writes ended.
-                        use std::io::Seek as _;
-                        let _ = file.seek(std::io::SeekFrom::End(0));
-                        Stdio::from(file)
-                    }
-                    None => Stdio::inherit(),
-                }
-            }
-            Some(ProcsubSpawnFd::CarrierWrite(path)) => {
-                match std::fs::OpenOptions::new().append(true).open(path) {
-                    Ok(file) => Stdio::from(file),
-                    Err(_) => Stdio::inherit(),
-                }
-            }
-            Some(ProcsubSpawnFd::CarrierRead(path)) => match std::fs::File::open(path) {
-                Ok(file) => Stdio::from(file),
-                Err(_) => Stdio::inherit(),
-            },
-            // rubash#2484: the consumer's own fd 1/2 bound to the
-            // live capture scope rides the scope's pipe write end
-            // directly as its stdio.
-            Some(ProcsubSpawnFd::CaptureWrite(file)) => {
-                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
-                    Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
-                    None => Stdio::inherit(),
-                }
-            }
-            // rubash#3149: same delivery as CaptureWrite — the
-            // disposition already names the stage pipe's write end.
-            Some(ProcsubSpawnFd::StreamWrite(file)) => {
-                match crate::fd::duplicate_handle_for_stdio(file.handle).ok() {
-                    Some(handle) => Stdio::from(crate::fd::handle_to_file(handle)),
-                    None => Stdio::inherit(),
-                }
-            }
-            Some(ProcsubSpawnFd::Closed) => Stdio::null(),
-        }
-    }
-
-    /// rubash#3491: bind one spawn-plan disposition into the fd
-    /// table for the duration of an in-process (persistent) consumer
-    /// run, so the body sees the fd state GNU's process_substitute
-    /// fork would have inherited (subst.c:6362: the consumer is
-    /// forked mid-do_redirections, redir.c:237, with the prefix
-    /// entries already applied). The spawned-child form needs no
-    /// twin: it carries the same plan through the `__RUBASH_FD_*`
-    /// env channel instead. Returns the pre-bind snapshot for
-    /// `restore_procsub_spawn_plan_fd`. A disposition that cannot be
-    /// materialized (an unopenable carrier, a failed dup of the NEW
-    /// endpoint) leaves the fd untouched — the ambient behavior, not
-    /// a spawn failure. (A failed dup of the SAVED entry is different:
-    /// see the #3732 note below — it fails the bind.)
-    ///
-    /// rubash#3732 (same hazard as #3706): the pre-bind snapshot
-    /// is a kernel dup (`FdTable::saved_entry`), never a bare Rc
-    /// clone — every bind arm below retires the displaced descriptor
-    /// (`FdTable::close` retires both arms; `set_fd_input_file` /
-    /// `open_output` retire the arm they replace, rubash#3213), so
-    /// a cloned save would restore a dead entry and the next spawn's
-    /// pin pass would dup2 whatever recycled that kernel number.
-    /// GNU's undo save IS that kernel dup (`fcntl (fd, F_DUPFD,
-    /// SHELL_FD_BASE)`, redir.c:965/1082/1144; compound groups run
-    /// `do_redirections (..., RX_ACTIVE|RX_UNDOABLE)`,
-    /// execute_cmd.c:854). A dup failure fails the bind (GNU
-    /// REDIRECTION_ERROR) before anything is mutated, so the caller
-    /// can unwind the bindings already made.
-    fn bind_procsub_spawn_plan_fd(
-        &mut self,
-        fd: u32,
-        disposition: &ProcsubSpawnFd,
-    ) -> Result<PlanFdSave, ExecuteError> {
-        let saved = PlanFdSave {
-            fd,
-            entry: self.fd_table.saved_entry(fd)?,
-            alias_generation: self.fd_table.stdout_alias_generation.get(&fd).cloned(),
-            fd_stdin: self.shell_state.env_vars.get(&fd_stdin_key(fd)).cloned(),
-            fd_stdin_offset: self
-                .shell_state
-                .env_vars
-                .get(&fd_stdin_offset_key(fd))
-                .cloned(),
-            fd_dynamic: self
-                .shell_state
-                .env_vars
-                .get(&fd_dynamic_input_key(fd))
-                .cloned(),
-            fd_output: self.shell_state.env_vars.get(&fd_output_key(fd)).cloned(),
-            fd_procsub: self
-                .shell_state
-                .env_vars
-                .get(&fd_output_process_substitution_key(fd))
-                .cloned(),
-            fd_closed: self.shell_state.env_vars.get(&fd_closed_key(fd)).cloned(),
-        };
-        match disposition {
-            ProcsubSpawnFd::Inherit => {}
-            ProcsubSpawnFd::Closed => {
-                // GNU's close closes the whole descriptor (both
-                // directions share it), not one side.
-                self.fd_table.close(fd);
-                self.shell_state
-                    .env_vars
-                    .insert(fd_closed_key(fd), "1".to_string());
-            }
-            ProcsubSpawnFd::File { read, write } => {
-                // rubash#3655: when both arms are present they are
-                // ONE description — a single open_readwrite install,
-                // not an input bind followed by an output bind (the
-                // second would retire the first). Either arm alone
-                // keeps its single-direction install.
-                match (read, write) {
-                    (Some(read), Some(write)) => {
-                        self.fd_table.open_readwrite(
-                            fd,
-                            // rubash#3655 fix: the enclosing match binds
-                            // by reference (match ergonomics), so both
-                            // arms need `.clone()` — the write side had
-                            // it, the read side did not (E0308, CI run
-                            // 43824819839).
-                            FdReadEndpoint::File(read.clone()),
-                            FdWriteEndpoint::File(write.clone()),
-                            false,
-                        );
-                        self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                        self.shell_state.env_vars.remove(&fd_stdin_key(fd));
-                        self.shell_state.env_vars.remove(&fd_stdin_offset_key(fd));
-                        self.shell_state.env_vars.remove(&fd_dynamic_input_key(fd));
-                        self.shell_state
-                            .env_vars
-                            .insert(fd_output_key(fd), write.path.to_string_lossy().into_owned());
-                        self.shell_state
-                            .env_vars
-                            .remove(&fd_output_process_substitution_key(fd));
-                    }
-                    (Some(file), None) => {
-                        self.set_fd_input_file(fd, file.clone(), false);
-                    }
-                    (None, Some(file)) => {
-                        self.fd_table
-                            .open_output(fd, FdWriteEndpoint::File(file.clone()), false);
-                        self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                        self.shell_state
-                            .env_vars
-                            .insert(fd_output_key(fd), file.path.to_string_lossy().into_owned());
-                        self.shell_state
-                            .env_vars
-                            .remove(&fd_output_process_substitution_key(fd));
-                    }
-                    (None, None) => {}
-                }
-            }
-            ProcsubSpawnFd::TruncatedFile(file) => {
-                if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
-                    // See the variant's offset note: continue where
-                    // the command's writes ended.
-                    let mut seeked = crate::fd::handle_to_file(dup);
-                    use std::io::Seek as _;
-                    let _ = seeked.seek(std::io::SeekFrom::End(0));
-                    let handle = crate::fd::into_handle(seeked);
-                    let bound = std::rc::Rc::new(crate::executor::fd_table::FileFd {
-                        handle,
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: file.path.clone(),
-                        is_socket: file.is_socket,
-                    });
-                    self.fd_table
-                        .open_output(fd, FdWriteEndpoint::File(bound), false);
-                    self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                    self.shell_state
-                        .env_vars
-                        .insert(fd_output_key(fd), file.path.to_string_lossy().into_owned());
-                    self.shell_state
-                        .env_vars
-                        .remove(&fd_output_process_substitution_key(fd));
-                }
-            }
-            ProcsubSpawnFd::CarrierWrite(path) => {
-                if let Ok(file) = std::fs::OpenOptions::new().append(true).open(path) {
-                    let bound = crate::executor::fd_table::FileFd::from_file(file, path.clone());
-                    self.fd_table
-                        .open_output(fd, FdWriteEndpoint::File(bound), false);
-                    self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                    self.shell_state
-                        .env_vars
-                        .insert(fd_output_key(fd), path.to_string_lossy().into_owned());
-                    self.shell_state
-                        .env_vars
-                        .remove(&fd_output_process_substitution_key(fd));
-                }
-            }
-            ProcsubSpawnFd::CarrierRead(path) => {
-                if let Ok(file) = std::fs::File::open(path) {
-                    let bound = crate::executor::fd_table::FileFd::from_file(file, path.clone());
-                    self.set_fd_input_file(fd, bound, false);
-                }
-            }
-            // rubash#2484/#3149: the capture scope's shared pipe
-            // write end (or the stage pipe's) crosses as a plain
-            // File endpoint — the bytes land in the pipe, and the
-            // dup closes at restore, so no writer registration is
-            // owed (there is no child pid to register).
-            ProcsubSpawnFd::CaptureWrite(file) | ProcsubSpawnFd::StreamWrite(file) => {
-                if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
-                    let bound = std::rc::Rc::new(crate::executor::fd_table::FileFd {
-                        handle: dup,
-                        closed: std::cell::Cell::new(false),
-                        adopted: false,
-                        path: file.path.clone(),
-                        is_socket: file.is_socket,
-                    });
-                    self.fd_table
-                        .open_output(fd, FdWriteEndpoint::File(bound), false);
-                    self.shell_state.env_vars.remove(&fd_closed_key(fd));
-                    self.shell_state
-                        .env_vars
-                        .insert(fd_output_key(fd), file.path.to_string_lossy().into_owned());
-                    self.shell_state
-                        .env_vars
-                        .remove(&fd_output_process_substitution_key(fd));
-                }
-            }
-        }
-        Ok(saved)
-    }
-
-    fn restore_procsub_spawn_plan_fd(&mut self, saved: PlanFdSave) {
-        match saved.entry {
-            Some(entry) => {
-                self.fd_table.entries.insert(saved.fd, entry);
-            }
-            None => {
-                self.fd_table.entries.remove(&saved.fd);
-            }
-        }
-        match saved.alias_generation {
-            Some(record) => {
-                self.fd_table
-                    .stdout_alias_generation
-                    .insert(saved.fd, record);
-            }
-            None => {
-                self.fd_table.stdout_alias_generation.remove(&saved.fd);
-            }
-        }
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_stdin_key(saved.fd),
-            saved.fd_stdin,
-        );
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_stdin_offset_key(saved.fd),
-            saved.fd_stdin_offset,
-        );
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_dynamic_input_key(saved.fd),
-            saved.fd_dynamic,
-        );
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_output_key(saved.fd),
-            saved.fd_output,
-        );
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_output_process_substitution_key(saved.fd),
-            saved.fd_procsub,
-        );
-        restore_optional_env_var(
-            &mut self.shell_state.env_vars,
-            &fd_closed_key(saved.fd),
-            saved.fd_closed,
-        );
-    }
-
-    /// rubash#3491: run `run` with every fd of `plan` bound as
-    /// `bind_procsub_spawn_plan_fd` binds it; every binding is
-    /// restored afterwards, even when `run` errors. Plan fds absent
-    /// from the map inherit the ambient table — the in-process
-    /// consumer already sees it, unlike a spawned child, which
-    /// needs the ambient fds transported (see the #2212 loop in
-    /// `spawn_output_process_substitution_child`). A dup failure
-    /// while saving one fd's pre-bind snapshot (rubash#3732) fails
-    /// the whole run before `run` starts — the bindings already made
-    /// are restored in reverse first, the same unwind a redirect
-    /// apply failure performs (GNU `undo_partial_redirects`).
-    pub(in crate::executor) fn with_procsub_spawn_plan<T>(
-        &mut self,
-        plan: &ProcsubSpawnPlan,
-        run: impl FnOnce(&mut Self) -> T,
-    ) -> Result<T, ExecuteError> {
-        let mut saved = Vec::new();
-        for (fd, disposition) in &plan.fds {
-            match self.bind_procsub_spawn_plan_fd(*fd, disposition) {
-                Ok(save) => saved.push(save),
-                Err(error) => {
-                    for save in saved.into_iter().rev() {
-                        self.restore_procsub_spawn_plan_fd(save);
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        let result = run(self);
-        for save in saved.into_iter().rev() {
-            self.restore_procsub_spawn_plan_fd(save);
-        }
-        Ok(result)
-    }
-
     fn materialize_standalone_process_substitution_word(
         &mut self,
         word: &mut String,
@@ -3371,7 +2330,7 @@ impl Executor {
             files.outputs.push(OutputProcessSubstitution {
                 path,
                 source,
-                line: line,
+                line,
                 spawn_plan: ProcsubSpawnPlan::default(),
             });
         }
@@ -3812,6 +2771,7 @@ impl Executor {
             target_start_position: None,
             append: false,
             clobber: false,
+            memo_source: None,
         }));
         files.inputs.push(path);
         Ok(())
@@ -3881,9 +2841,7 @@ impl Executor {
             ..
         } = fold;
         let consumed = if handed_out {
-            file.seek(std::io::SeekFrom::Current(0))
-                .ok()
-                .map(|pos| pos as usize)
+            file.stream_position().ok().map(|pos| pos as usize)
         } else {
             None
         };
@@ -3955,7 +2913,7 @@ impl Executor {
         let folds = std::mem::take(&mut self.pending_own_binding_folds);
         for mut fold in folds {
             use std::io::Seek;
-            let Ok(position) = fold.file.seek(std::io::SeekFrom::Current(0)) else {
+            let Ok(position) = fold.file.stream_position() else {
                 continue;
             };
             let target = fold.base_offset.saturating_add(position as usize);
@@ -4956,7 +3914,7 @@ impl Executor {
     /// path and runs the body with it as stdin).
     pub(in crate::executor) fn process_substitution_output_fd_word(
         &mut self,
-        temp: &PathBuf,
+        temp: &std::path::Path,
     ) -> String {
         let mut fd = 63u32;
         while fd > 3 && !self.fd_table_fd_free(fd) {
@@ -4975,293 +3933,6 @@ impl Executor {
             true,
         );
         format!("/dev/fd/{fd}")
-    }
-
-    pub(in crate::executor) fn empty_process_substitution_temp(
-        &self,
-    ) -> Result<PathBuf, ExecuteError> {
-        let path = self.process_substitution_temp_path()?;
-        File::create(&path)?;
-        // rubash#3875: the carrier is the shell's own scratch (the
-        // stand-in for GNU's /dev/fd pipe, which has no mode bits):
-        // a restrictive umask must not strip the permissions the
-        // shell's own later opens of the carrier need, or every
-        // process substitution dies under e.g. `umask 777` even
-        // though no user redirect target is involved.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(path)
-    }
-
-    pub(in crate::executor) fn process_substitution_temp_path(
-        &self,
-    ) -> Result<PathBuf, ExecuteError> {
-        self.shell_temp_path("rubash-process-subst", ".tmp")
-    }
-
-    /// Unique path in the shell's temp dir for the niubash#362 out-of-band
-    /// `-c` transport: a serialized async-child script too large for the OS
-    /// command line / a single argv entry. The child removes the file after
-    /// reading it (rubash::invocation::materialize_command_file).
-    pub(in crate::executor) fn respawn_command_temp_path(&self) -> Result<PathBuf, ExecuteError> {
-        self.shell_temp_path("rubash-respawn-cmd", ".sh")
-    }
-
-    pub(in crate::executor) fn respawn_state_temp_path(&self) -> Result<PathBuf, ExecuteError> {
-        self.shell_temp_path("rubash-respawn-state", ".bin")
-    }
-
-    /// rubash#2356: move oversized respawn-environment entries out of
-    /// the execve-bound environment into the state-file transport
-    /// (`crate::invocation::RESPAWN_STATE_FILE_ENV_KEY`). Applied by
-    /// every fork-shaped respawn builder (background `&`, coproc,
-    /// both process-substitution forms) to its fully composed entry
-    /// list, so NO state payload — function spans, positional
-    /// windows, attribute lists, exported values — rides a single
-    /// argv/env string past the OS per-string cap, and the aggregate
-    /// stays inside a conservative share of ARG_MAX. Two spill rules
-    /// by size class, plus — on Windows only — a third rule by
-    /// case-collision class (rubash#4127, see the body); never a rule
-    /// by key identity:
-    ///
-    /// * an entry whose `key=value` rendering exceeds
-    ///   [`RESPAWN_ENV_ENTRY_LIMIT`] bytes spills (MAX_ARG_STRLEN is
-    ///   128 KiB on Linux and CreateProcessW caps the whole
-    ///   environment block at 32767 units on Windows, so 8 KiB keeps
-    ///   every inline entry far from either cap);
-    /// * while the remaining inline total (plus `argv_bytes`)
-    ///   exceeds [`RESPAWN_ENV_TOTAL_LIMIT`], the largest remaining
-    ///   entry spills — many medium entries must not reassemble the
-    ///   same wall in aggregate.
-    ///
-    /// Returns the entries to spawn with (the state-file pointer
-    /// appended last, so it wins over any ambient copy) and the temp
-    /// file path when a file was written. The child removes the file
-    /// after reading it (Executor::new import); on spawn failure the
-    /// CALLER removes it, exactly the `__RUBASH_CMD_FILE` contract.
-    /// If the temp file cannot be written the entries go inline
-    /// unchanged — the pre-transport behavior — rather than failing a
-    /// spawn that might still fit.
-    ///
-    /// Ordering: spilled entries are spliced into the child's table
-    /// after the inline ones at import, in their original relative
-    /// order. Duplicate-key adjudication therefore still resolves to
-    /// the last writer for every pattern the builders produce: a
-    /// key's instances are either all inline (stamps and overrides
-    /// are small) or the oversized tail instance rides the file. The
-    /// Windows case-collision rule splits a fold group instead (first
-    /// spelling inline, later variants in the file); because the
-    /// variants keep their relative order in the splice and each
-    /// spelling's own last instance still lands after its earlier
-    /// ones, last-writer-per-spelling is preserved there too.
-    pub(in crate::executor) fn spill_respawn_env_entries(
-        &self,
-        entries: Vec<(String, String)>,
-        argv_bytes: usize,
-    ) -> (Vec<(String, String)>, Option<PathBuf>) {
-        const RESPAWN_ENV_ENTRY_LIMIT: usize = 8192;
-        const RESPAWN_ENV_TOTAL_LIMIT: usize = 1 << 20;
-        fn entry_size(entry: &(String, String)) -> usize {
-            // key + '=' + value + NUL, as execve accounts it.
-            entry.0.len() + entry.1.len() + 2
-        }
-        // A stale pointer never rides: the only legitimate value is
-        // the one this call is about to mint.
-        let entries: Vec<(String, String)> = entries
-            .into_iter()
-            .filter(|entry| entry.0 != crate::invocation::RESPAWN_STATE_FILE_ENV_KEY)
-            .collect();
-        let mut spilled_indexes: Vec<usize> = entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry_size(entry) > RESPAWN_ENV_ENTRY_LIMIT)
-            .map(|(index, _)| index)
-            .collect();
-        // rubash#4127 (Windows only): a third spill rule, by key class
-        // rather than size. The std Command environment block is keyed
-        // case-insensitively, so two entries whose keys differ only by
-        // case (`V` / `v`) collapse into one block entry — the first
-        // spelling survives carrying the LAST value, and both
-        // variables are silently corrupted in the child. Shell
-        // variable names are case-sensitive, so such pairs are
-        // legitimate. Route every entry whose key case-folds to an
-        // earlier entry's key — without being that key — through the
-        // state file: the import splice restores it verbatim after
-        // the inline entries, in original relative order, so each
-        // spelling reaches the child with its own last value. The
-        // first occurrence of each fold group stays inline (alone in
-        // the block it carries exactly its own entry until a later
-        // exact duplicate overrides it, as today), and exact
-        // duplicates never spill under this rule: the block's
-        // last-writer collapse and the import's agree on those. With
-        // no collision nothing spills and the common path is unchanged.
-        #[cfg(windows)]
-        {
-            let mut seen: Vec<(&str, String)> = Vec::new();
-            for (index, entry) in entries.iter().enumerate() {
-                let folded = entry.0.to_uppercase();
-                let collides = seen
-                    .iter()
-                    .any(|(raw, seen_folded)| *seen_folded == folded && *raw != entry.0);
-                if collides && !spilled_indexes.contains(&index) {
-                    spilled_indexes.push(index);
-                }
-                seen.push((entry.0.as_str(), folded));
-            }
-        }
-        let spilled_bytes: usize = spilled_indexes
-            .iter()
-            .map(|&index| entry_size(&entries[index]))
-            .sum();
-        let mut inline_total =
-            argv_bytes + entries.iter().map(entry_size).sum::<usize>() - spilled_bytes;
-        while inline_total > RESPAWN_ENV_TOTAL_LIMIT {
-            let Some((index, _)) = entries
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| !spilled_indexes.contains(index))
-                .max_by_key(|(_, entry)| entry_size(entry))
-            else {
-                break;
-            };
-            inline_total -= entry_size(&entries[index]);
-            spilled_indexes.push(index);
-        }
-        if spilled_indexes.is_empty() {
-            return (entries, None);
-        }
-        spilled_indexes.sort_unstable();
-        let spilled: Vec<(String, String)> = spilled_indexes
-            .iter()
-            .map(|&index| entries[index].clone())
-            .collect();
-        let file = self.respawn_state_temp_path().ok().and_then(|path| {
-            Self::write_respawn_transport_file(
-                &path,
-                &crate::invocation::encode_respawn_state_entries(&spilled),
-            )
-            .ok()
-            .map(|()| path)
-        });
-        let Some(path) = file else {
-            return (entries, None);
-        };
-        let mut kept: Vec<(String, String)> = entries
-            .into_iter()
-            .enumerate()
-            .filter(|(index, _)| !spilled_indexes.contains(index))
-            .map(|(_, entry)| entry)
-            .collect();
-        kept.push((
-            crate::invocation::RESPAWN_STATE_FILE_ENV_KEY.to_string(),
-            path.to_string_lossy().into_owned(),
-        ));
-        (kept, Some(path))
-    }
-
-    /// rubash#4442: write a respawn transport file (the `-c` command
-    /// script, the spilled state entries) with owner-only permissions
-    /// pinned at creation. A plain `fs::write` inherits 0666 & ~umask,
-    /// and a session running under a restrictive umask (the modernish
-    /// test harness runs `umask 777`) produced mode-000 files: the
-    /// respawned child could not read its own command file,
-    /// materialized an empty `-c` operand and exited 0 without ever
-    /// running the payload — background jobs silently did nothing.
-    /// These files carry the full command string and shell state, so
-    /// 0600 is the right mode on privacy grounds as well.
-    pub(in crate::executor) fn write_respawn_transport_file(
-        path: &std::path::Path,
-        bytes: &[u8],
-    ) -> std::io::Result<()> {
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                // CWE-377: request owner-only at creation so the
-                // file never exists, even briefly, with the ambient
-                // 0666 & ~umask mode a bare create would give it.
-                .mode(0o600)
-                .open(path)?;
-            // The creation mode is still masked by the session
-            // umask (umask 777 yields 000), and `.mode` does not
-            // apply to a pre-existing file, so pin the bits to
-            // exactly 0600 with an explicit chmod on the open file
-            // as well: creation mode keeps the window closed, the
-            // chmod guarantees the final bits.
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-            file.write_all(bytes)
-        }
-        #[cfg(not(unix))]
-        {
-            fs::write(path, bytes)
-        }
-    }
-
-    /// Resolve `$TMPDIR` (or the platform default) into a unique,
-    /// Windows-form path in an existing directory. Shared by the process
-    /// substitution materialization and the niubash#362 respawn transport so
-    /// the TMPDIR resolution and existence handling live in one place.
-    ///
-    /// Writability probe (not just existence): a present-but-unwritable
-    /// directory (Android's /tmp) must fall through to the next candidate.
-    /// Probe files carry pid + counter so parallel spawns never share one.
-    fn dir_usable_for_scratch(dir: &std::path::Path) -> bool {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
-        if std::fs::create_dir_all(dir).is_err() {
-            return false;
-        }
-        let probe = dir.join(format!(
-            ".rubash-write-probe-{}-{}",
-            std::process::id(),
-            PROBE_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let usable = std::fs::write(&probe, b"").is_ok();
-        let _ = std::fs::remove_file(&probe);
-        usable
-    }
-    fn shell_temp_path(&self, prefix: &str, suffix: &str) -> Result<PathBuf, ExecuteError> {
-        let dir_value = self
-            .shell_state
-            .env_vars
-            .get("TMPDIR")
-            .cloned()
-            .unwrap_or_else(safe_temp_dir_string);
-        let mut dir = shell_path_to_windows(&dir_value, &self.shell_state.env_vars);
-        if !Self::dir_usable_for_scratch(&dir) {
-            // The configured/platform directory may exist but be
-            // unwritable (Android ships an unwritable /tmp) or
-            // uncreatable: fall back to the process temp dir instead of
-            // failing the transport (whose only fallback is an inline
-            // -c string that dies E2BIG past MAX_ARG_STRLEN —
-            // background_command_with_large_function_table_runs).
-            // std::env::temp_dir honors TMPDIR/TEMP/TMP first, so an
-            // explicitly configured value still wins. As a last resort
-            // use the shell cwd (uniquely named file, removed after the
-            // child reads it) — an airtight test env may leave no temp
-            // variable set at all.
-            let fallback = std::env::temp_dir();
-            if Self::dir_usable_for_scratch(&fallback) {
-                dir = fallback;
-            } else {
-                // G-02: "the shell cwd" (the pre-G-02 code's last-resort
-                // process cwd) is the session cwd field.
-                dir = self.shell_state.cwd.clone();
-            }
-        }
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or_default();
-        dir.push(format!("{prefix}-{}-{nanos}{suffix}", std::process::id()));
-        Ok(dir)
     }
 
     pub(in crate::executor) fn write_process_substitution_temp(
@@ -5542,144 +4213,73 @@ fn sync_ordered_redirect_targets(command: &mut CommandNode) {
 // verbatim copy of the same DFA.
 
 #[cfg(test)]
-mod respawn_state_spill_tests {
-    use super::Executor;
+mod mapfile_drain_redirect_form_tests {
+    use super::mapfile_drain_redirect_form;
+    use std::collections::HashMap;
 
-    fn entry(key: &str, value_len: usize) -> (String, String) {
-        (key.to_string(), "v".repeat(value_len))
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn drain(list: &[&str]) -> bool {
+        mapfile_drain_redirect_form(&words(list), &HashMap::new())
     }
 
     #[test]
-    fn small_entries_stay_inline() {
-        let executor = Executor::new();
-        let entries = vec![entry("A", 10), entry("B", 100)];
-        let (kept, file) = executor.spill_respawn_env_entries(entries.clone(), 100);
-        assert_eq!(kept, entries);
-        assert!(file.is_none());
+    fn plain_and_option_forms_drain() {
+        assert!(drain(&["mapfile"]));
+        assert!(drain(&["mapfile", "arr"]));
+        assert!(drain(&["mapfile", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-t"]));
+        assert!(drain(&["readarray", "-t", "arr"]));
+        assert!(drain(&["mapfile", "-d", "x", "arr"]));
+        assert!(drain(&["mapfile", "-s", "1", "-O", "1", "arr"]));
+        assert!(drain(&["mapfile", "--", "arr"]));
+        // The `-n` here is -d's delimiter argument, not a bound.
+        assert!(drain(&["mapfile", "-d", "-n", "arr"]));
+        assert!(drain(&["x=1", "mapfile", "arr"]));
+        assert!(drain(&["builtin", "mapfile", "-t", "arr"]));
+        assert!(drain(&["command", "mapfile", "arr"]));
     }
 
     #[test]
-    fn oversized_entry_rides_the_state_file() {
-        let executor = Executor::new();
-        let entries = vec![entry("SMALL", 10), entry("HUGE", 200_000)];
-        let (kept, file) = executor.spill_respawn_env_entries(entries, 100);
-        let path = file.expect("a state file must be written");
-        assert_eq!(kept.len(), 2, "small entry + pointer: {kept:?}");
-        assert_eq!(kept[0].0, "SMALL");
-        assert_eq!(
-            kept[1].0,
-            crate::invocation::RESPAWN_STATE_FILE_ENV_KEY,
-            "the pointer is appended last"
+    fn zero_bound_and_fd0_forms_drain() {
+        assert!(drain(&["mapfile", "-n", "0", "arr"]));
+        assert!(drain(&["mapfile", "-n0", "arr"]));
+        assert!(drain(&["mapfile", "-tn", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u", "0", "arr"]));
+        assert!(drain(&["mapfile", "-u0", "arr"]));
+    }
+
+    #[test]
+    fn bounded_and_foreign_forms_decline() {
+        assert!(!drain(&["mapfile", "-n", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-n1", "arr"]));
+        assert!(!drain(&["mapfile", "-n"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "arr"]));
+        assert!(!drain(&["mapfile", "-C", "cb", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-c", "1", "arr"]));
+        assert!(!drain(&["mapfile", "-u", "3", "arr"]));
+        assert!(!drain(&["mapfile", "-x", "arr"]));
+        assert!(!drain(&["cat"]));
+        assert!(!drain(&["read", "x"]));
+        assert!(!drain(&["builtin", "cat"]));
+        assert!(!drain(&["x=1"]));
+        assert!(!drain(&[]));
+    }
+
+    #[test]
+    fn function_shadow_declines() {
+        let mut functions = HashMap::new();
+        functions.insert(
+            "mapfile".to_string(),
+            std::rc::Rc::new(crate::parser::Ast {
+                commands: Vec::new(),
+            }),
         );
-        let bytes = std::fs::read(&path).expect("state file readable");
-        let _ = std::fs::remove_file(&path);
-        let decoded =
-            crate::invocation::decode_respawn_state_entries(&bytes).expect("state file decodes");
-        assert_eq!(decoded, vec![entry("HUGE", 200_000)]);
-    }
-
-    #[test]
-    fn transport_files_are_owner_only() {
-        // rubash#4442: respawn transport files must be readable by
-        // the respawned child even under a session umask that strips
-        // the read bits (the modernish harness runs `umask 777`, and
-        // background jobs silently ran an empty `-c`). The writer
-        // pins owner-only permissions explicitly instead of relying
-        // on the umask-masked creation mode.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let executor = Executor::new();
-            let entries = vec![entry("HUGE", 200_000)];
-            let (_kept, file) = executor.spill_respawn_env_entries(entries, 100);
-            let path = file.expect("a state file must be written");
-            let mode = std::fs::metadata(&path)
-                .expect("state file metadata")
-                .permissions()
-                .mode()
-                & 0o777;
-            let _ = std::fs::remove_file(&path);
-            assert_eq!(mode, 0o600, "state transport file is owner-only");
-        }
-    }
-
-    #[test]
-    fn aggregate_budget_spills_largest_first() {
-        let executor = Executor::new();
-        // 300 entries of ~7 KiB each: none crosses the per-entry
-        // limit, but together they cross the aggregate budget.
-        let entries: Vec<(String, String)> = (0..300)
-            .map(|i| (format!("K{i:03}"), "v".repeat(7000)))
-            .collect();
-        let (kept, file) = executor.spill_respawn_env_entries(entries, 0);
-        let path = file.expect("a state file must be written");
-        let inline: usize = kept.iter().map(|(k, v)| k.len() + v.len() + 2).sum();
-        assert!(
-            inline <= (1 << 20),
-            "inline env stays within the aggregate budget: {inline}"
-        );
-        let bytes = std::fs::read(&path).expect("state file readable");
-        let _ = std::fs::remove_file(&path);
-        let decoded =
-            crate::invocation::decode_respawn_state_entries(&bytes).expect("state file decodes");
-        assert_eq!(kept.len() - 1 + decoded.len(), 300, "no entry is lost");
-    }
-
-    // rubash#4127: on Windows the std Command environment block keys
-    // entries case-insensitively, so a later case-variant of an
-    // earlier key must ride the state file instead of collapsing
-    // into the earlier spelling's block entry.
-    #[cfg(windows)]
-    #[test]
-    fn case_colliding_entries_ride_the_state_file_on_windows() {
-        let executor = Executor::new();
-        let entries = vec![
-            ("V".to_string(), "upper".to_string()),
-            ("v".to_string(), "lower".to_string()),
-            ("FOO".to_string(), "1".to_string()),
-        ];
-        let (kept, file) = executor.spill_respawn_env_entries(entries, 0);
-        let path = file.expect("a state file must be written");
-        assert_eq!(kept.len(), 3, "first spelling + FOO + pointer: {kept:?}");
-        assert_eq!(kept[0], ("V".to_string(), "upper".to_string()));
-        assert_eq!(kept[1].0, "FOO");
-        assert_eq!(
-            kept[2].0,
-            crate::invocation::RESPAWN_STATE_FILE_ENV_KEY,
-            "the pointer is appended last"
-        );
-        let bytes = std::fs::read(&path).expect("state file readable");
-        let _ = std::fs::remove_file(&path);
-        let decoded =
-            crate::invocation::decode_respawn_state_entries(&bytes).expect("state file decodes");
-        assert_eq!(decoded, vec![("v".to_string(), "lower".to_string())]);
-    }
-
-    // rubash#4127: exact duplicates are NOT collisions — the block's
-    // last-writer collapse already matches shell semantics for them,
-    // so they stay inline and no state file is minted.
-    #[cfg(windows)]
-    #[test]
-    fn exact_duplicates_stay_inline_on_windows() {
-        let executor = Executor::new();
-        let entries = vec![entry("A", 10), entry("A", 20)];
-        let (kept, file) = executor.spill_respawn_env_entries(entries.clone(), 0);
-        assert_eq!(kept, entries);
-        assert!(file.is_none());
-    }
-
-    #[test]
-    fn stale_pointer_is_dropped_not_carried() {
-        let executor = Executor::new();
-        let entries = vec![
-            (
-                crate::invocation::RESPAWN_STATE_FILE_ENV_KEY.to_string(),
-                "/planted/path".to_string(),
-            ),
-            entry("A", 10),
-        ];
-        let (kept, file) = executor.spill_respawn_env_entries(entries, 0);
-        assert!(file.is_none());
-        assert_eq!(kept, vec![entry("A", 10)]);
+        assert!(!mapfile_drain_redirect_form(
+            &words(&["mapfile", "arr"]),
+            &functions
+        ));
     }
 }

@@ -320,41 +320,36 @@ impl Executor {
         // marker introducers before the body is staged; literal user 0x11
         // bytes entered through source are raw-byte-marker tagged and are
         // not affected (rubash#3816).
-        let carrier_decoded = crate::executor::markers::decode_word_position_carriers(&expanded);
-        let dequoted = crate::executor::markers::dequote_ctlesc_pairs_cow(&carrier_decoded);
-        let sentinel_stripped = crate::executor::markers::strip_split_on_spaces_sentinel(&dequoted);
-        let decoded = crate::executor::execution_misc::decode_command_substitution_payload(
-            &crate::executor::markers::restore_bare_sentinels(
-                &sentinel_stripped,
-                &[
-                    (crate::executor::markers::DATA_BACKSLASH, "\\"),
-                    (crate::executor::markers::PROTECTED_BACKSLASH, "\\"),
-                ],
-            ),
-        );
-        crate::executor::execution_misc::decode_stdin_body_enq(&decoded)
+        finalize_here_string_expansion(&expanded)
     }
 
-    /// Segment walker for the here-string word: a top-level `'...'` span is
-    /// literal (GNU subst.c:11882-11886); `$'...'` gets ANSI-C decoding;
-    /// `"..."` spans and unquoted segments go through the heredoc-mode
-    /// expansion walker, where a `'` inside double quotes is data (parse.y
-    /// read_token_word's double-quote scanner never opens single-quote
-    /// state). Substitution units (`$(...)`, `${...}`, `` `...` ``) own
-    /// their internal quoting (parse.y parse_matched_pair), so the bare-
-    /// segment scanner skips them whole instead of reading their quotes as
-    /// span delimiters.
-    fn expand_here_string_segments(&mut self, raw: &str) -> String {
-        let chars: Vec<char> = raw.chars().collect();
-        let mut output = String::new();
-        let mut index = 0usize;
+    /// Read-only (`&self`) twin of `expand_here_string_mut` used by
+    /// `stdin_string_for_command` (e.g. `cat <<< "3"` inside arithmetic
+    /// expansion `$(( ... ))`, rubash#4655). Shares the exact segment walker
+    /// and value-boundary marker finalizer so single quotes, double quotes,
+    /// ANSI-C quotes, and backslash escapes undergo quote removal identically
+    /// to GNU `redir.c:373 heredoc_expand`.
+    pub(in crate::executor) fn expand_here_string(&self, word: &str) -> String {
+        if let Some(pre) = preexpanded_stdin_body(word) {
+            return crate::executor::execution_misc::decode_stdin_body_enq(pre);
+        }
+        let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
+        let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
+        let expanded = crate::executor::expand_braced_replacement::with_assignment_rhs(|| {
+            expand_here_string_segments_with(word, |segment, sink| {
+                sink.push_str(&self.expand_embedded_parameters_for_heredoc(segment));
+            })
+        });
+        finalize_here_string_expansion(&expanded)
+    }
 
-        let expand_segment = |executor: &mut Self, segment: &str, sink: &mut String| {
+    fn expand_here_string_segments(&mut self, raw: &str) -> String {
+        expand_here_string_segments_with(raw, |segment, sink| {
             // rubash#2676: a here-string word expands at the same
             // do_redirections point as a heredoc body (redir.c:373
             // heredoc_expand, r_reading_string), in the same single
             // left-to-right pass — walk it in order too.
-            sink.push_str(&executor.expand_embedded_parameters_mut_inner(
+            sink.push_str(&self.expand_embedded_parameters_mut_inner(
                 segment,
                 SubstitutionQuoteContext::Unquoted,
                 true,
@@ -367,132 +362,7 @@ impl Executor {
                 false,
                 false,
             ));
-        };
-
-        while index < chars.len() {
-            if chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')) {
-                let quote = chars[index + 1];
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 2,
-                    quote,
-                    quote == '\'',
-                ) {
-                    let body: String = chars[index + 2..end].iter().collect();
-                    if quote == '\'' {
-                        output.push_str(&crate::executor::parse_helpers::decode_ansi_c_escapes(
-                            &body,
-                        ));
-                    } else {
-                        expand_segment(self, &body, &mut output);
-                    }
-                    index = end + 1;
-                    continue;
-                } else {
-                    // Unclosed unit: advance as data rather than spin.
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            if chars[index] == '\'' {
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 1,
-                    '\'',
-                    false,
-                ) {
-                    output.push_str(&chars[index + 1..end].iter().collect::<String>());
-                    index = end + 1;
-                    continue;
-                } else {
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            if chars[index] == '"' {
-                if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
-                    &chars,
-                    index + 1,
-                    '"',
-                    false,
-                ) {
-                    let body: String = chars[index + 1..end].iter().collect();
-                    expand_segment(self, &body, &mut output);
-                    index = end + 1;
-                    continue;
-                } else {
-                    output.push(chars[index]);
-                    index += 1;
-                    continue;
-                }
-            }
-
-            let mut pending_start = index;
-            while index < chars.len()
-                && chars[index] != '\''
-                && chars[index] != '"'
-                && !(chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')))
-            {
-                if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
-                    if let Some(close) =
-                        crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
-                    {
-                        index = close.min(chars.len());
-                        continue;
-                    }
-                }
-                if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
-                    if let Some(close) =
-                        crate::executor::compound_exec::skip_braced_case_pattern_unit(
-                            &chars,
-                            index + 1,
-                        )
-                    {
-                        index = close + 1;
-                        continue;
-                    }
-                }
-                if chars[index] == '`' {
-                    index += 1;
-                    while index < chars.len() && chars[index] != '`' {
-                        if chars[index] == '\\' && index + 1 < chars.len() {
-                            index += 1;
-                        }
-                        index += 1;
-                    }
-                    if index < chars.len() {
-                        index += 1;
-                    }
-                    continue;
-                }
-                if chars[index] == '\\' && index + 1 < chars.len() {
-                    // GNU parse.y:5366-5398 read_token_word: an unquoted
-                    // backslash quotes exactly the next character, which
-                    // survives as a quoted literal (got_escaped_character,
-                    // parse.y:5694-5706). Flush the pending expandable run,
-                    // then emit the escaped character as data.
-                    if pending_start < index {
-                        let segment: String = chars[pending_start..index].iter().collect();
-                        expand_segment(self, &segment, &mut output);
-                    }
-                    output.push(chars[index + 1]);
-                    index += 2;
-                    pending_start = index;
-                    continue;
-                }
-                index += 1;
-            }
-            if pending_start < index {
-                let segment: String = chars[pending_start..index].iter().collect();
-                expand_segment(self, &segment, &mut output);
-            }
-        }
-
-        output
+        })
     }
 
     /// Expands a here-string from a typed carrier. Returns the preexpanded
@@ -523,6 +393,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_mut_inner(
         &mut self,
         word: &str,
@@ -669,6 +541,8 @@ impl Executor {
         }
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_ordered_mut(
         &mut self,
         word: &str,
@@ -987,8 +861,8 @@ impl Executor {
                         output.push(crate::executor::markers::DATA_BACKTICK);
                         continue;
                     }
-                    Some('$') | Some('"') => {
-                        let next = chars.next().unwrap();
+                    Some(next @ ('$' | '"')) => {
+                        chars.next();
                         if preserve_quotes {
                             // Keep the escape pair verbatim so the storage
                             // tokenizer sees escaped data rather than a
@@ -2918,6 +2792,28 @@ impl Executor {
             result = r;
         } else {
             let saved_capture = self.stdout_capture.take();
+            // rubash#4526: duplicate fd 1's kernel handle via saved_entry(1)
+            // before rebinding fd 1 to Stdout for the funsub body, so an
+            // enclosing stdout redirect (`{ x=${ echo fun; }; } > out`) does
+            // not steal body writes and closing a shared alias (`exec 3>&-`)
+            // inside the body cannot retire the restored fd 1 endpoint.
+            let saved_fd1 = match self.fd_table.saved_entry(1) {
+                Ok(entry) => entry,
+                Err(_) => self.fd_table.entries.get(&1).cloned(),
+            };
+            self.fd_table.entries.insert(
+                1,
+                crate::executor::fd_table::FdEntry {
+                    read: None,
+                    write: Some(FdWriteEndpoint::Stdout),
+                    closed: false,
+                    dynamic: false,
+                },
+            );
+            // rubash#4530: clear any inherited fd 1 stdout_alias_generation
+            // (e.g. after `exec >&3`) so builtin writes inside `${ cmd; }`
+            // route into this capture rather than the terminal.
+            let saved_alias_gen = self.fd_table.stdout_alias_generation.remove(&1);
             self.stdout_capture = Some(Vec::new());
             // Direct-stdout builtins inside the body consult the thread-local
             // capture, which belongs to an enclosing pipeline stage when this
@@ -2928,6 +2824,17 @@ impl Executor {
             let mut cap = self.stdout_capture.take().unwrap_or_default();
             cap.extend_from_slice(&thread_captured);
             self.stdout_capture = saved_capture;
+            match saved_fd1 {
+                Some(entry) => {
+                    self.fd_table.entries.insert(1, entry);
+                }
+                None => {
+                    self.fd_table.entries.remove(&1);
+                }
+            }
+            if let Some(alias_gen) = saved_alias_gen {
+                self.fd_table.stdout_alias_generation.insert(1, alias_gen);
+            }
             captured = cap;
             body_reply = None;
             result = r;
@@ -3015,24 +2922,19 @@ impl Executor {
             crate::executor::expand_braced_indices::PendingSubscriptWritesGuard::new();
         // GNU make_cmd.c:602-611: a heredoc inside a command substitution
         // where the `)` closes on the delimiter line (e.g. `EOF)`) is
-        // "delimited by end-of-file" and gets a warning. The heredoc path
-        // needs the untrimmed source to detect this (trailing newline
-        // distinguishes `EOF)` from `EOF\n)`). Only trim for the non-heredoc
-        // path. Also count leading newlines to adjust the comsub start line
+        // "delimited by end-of-file" and gets a warning. Both heredoc and
+        // plain bodies trim here on master; the raw text still rides along
+        // to the body-error report (rubash#2785). Also count leading
+        // newlines to adjust the comsub start line
         // for heredoc warning line numbers (GNU reports the line of the
         // `cat` command, not the line of the outer `$(`).
-        let has_heredoc = source.contains("<<");
         let leading_newlines = source.chars().take_while(|ch| *ch == '\n').count();
         // rubash#2785: the untrimmed body text rides along to the
         // body-error report — trimming here destroyed the evidence
         // that a closing `)` was separated from the body's last
         // token by a blank (the conditional near-token walk).
         let raw_source = source;
-        let source = if has_heredoc {
-            source.trim()
-        } else {
-            source.trim()
-        };
+        let source = source.trim();
         // Store leading newlines for the heredoc path to adjust warning
         // line numbers: when `$(` is at end of line, the comsub body starts
         // on the next line, and the `cat` command line is
@@ -3343,6 +3245,11 @@ impl Executor {
                 dynamic: false,
             },
         );
+        // rubash#4530: clear any inherited fd 1 stdout_alias_generation (e.g.
+        // from `exec >&3`) so builtin writes inside `$(cmd1; cmd2)` go to this
+        // capture instead of bypassing it to the terminal. `saved_fd_table`
+        // restores the caller's map afterwards.
+        self.fd_table.stdout_alias_generation.remove(&1);
         // GNU trap.c reset_or_restore_signal_handlers (~1480): the forked
         // command-substitution child resets every inherited non-ignored
         // trap, so a parent trap cannot fire inside the substitution. The
@@ -3350,6 +3257,7 @@ impl Executor {
         // state restore at the end rolls the parent's trap table back.
         // The ERR trap is the errtrace exception (rubash#1133): under
         // `set -E` it stays live in the child, like the `( )` path.
+        let termsig_scope = self.begin_inplace_comsub_termsig_scope();
         crate::builtins::trap::reset_for_subshell_child(&mut self.shell_state.env_vars);
         // Bash runs command substitution in a subshell where the -e option
         // is turned off at child entry: `$(false; echo ok)` prints ok
@@ -3422,6 +3330,7 @@ impl Executor {
         // subshell==0 to should_optimize_fork); the trap gate is
         // re-checked at the spawn seam against this child's reset table.
         self.nofork_spawn_face_allows_redirects.set(false);
+        self.nofork_spawn_body_walk_pending.set(true);
         self.nofork_spawn_body_candidate_pending.set(
             crate::executor::Executor::nofork_spawn_body_tail_ok(&commands.commands, false),
         );
@@ -3501,6 +3410,7 @@ impl Executor {
 
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
+        self.end_inplace_comsub_termsig_scope(termsig_scope);
         self.fd_table = saved_fd_table;
         // rubash#846: the substitution body ran in a fork-equivalent child
         // frame (GNU subst.c:7143 command_substitute has no :1831-style
@@ -3550,6 +3460,16 @@ impl Executor {
         // forked child in GNU — so variable/scope/job mutations of the call
         // die with the substitution. Whole-state clone, not a field list.
         let saved_state = self.shell_state.clone_for_child_save();
+        // GNU subst.c:7143 command_substitute forks a child whose
+        // execute_in_subshell frame carries the parent's subshell level + 1
+        // (execute_cmd.c:1576). The in-place call must carry that level too:
+        // without it the shared-process boundary poll treats the body as the
+        // parent shell and can consume a signal that belongs to the comsub
+        // conduit before the foreground wait records it.
+        self.shell_state
+            .subshell_depth
+            .set(saved_state.subshell_depth.get() + 1);
+        self.shell_state.in_command_substitution.set(true);
         // rubash#1115: the substitution child reseeds RANDOM
         // (variables.c:1418-1423 get_random_number); saved_state keeps
         // the parent's sequence for restore_flat_subshell.
@@ -3626,6 +3546,7 @@ impl Executor {
         // trap, so a parent trap cannot fire inside the substitution. The
         // in-place call runs on this executor, but the wholesale state
         // restore at the end rolls the parent's trap table back.
+        let termsig_scope = self.begin_inplace_comsub_termsig_scope();
         crate::builtins::trap::reset_for_subshell(&mut self.shell_state.env_vars);
         // errpath2 (#1541/#1542): this body runs in place on the caller's
         // executor, but GNU runs it in the forked substitution child
@@ -3684,9 +3605,9 @@ impl Executor {
         // substitution above — the trap below runs on the caught status.
         // rubash#1563: the param-assign DISCARD class folds there too
         // (see the AST substitution tail for the discriminator).
-        let body_status = if self.evalerror_exit_toomany_pending.get() {
-            1
-        } else if body_status == 2 && self.command_expansion_failed.get() {
+        let body_status = if self.evalerror_exit_toomany_pending.get()
+            || (body_status == 2 && self.command_expansion_failed.get())
+        {
             1
         } else {
             body_status
@@ -3711,6 +3632,7 @@ impl Executor {
         };
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
+        self.end_inplace_comsub_termsig_scope(termsig_scope);
         // Same rubash#485 reap contract as the AST substitution tail above:
         // the substitution's status is the executor's $? the moment the
         // child is reaped, before the enclosing command runs.
@@ -3723,6 +3645,51 @@ impl Executor {
                 .trim_capture_terminator()
                 .to_string(),
         )
+    }
+
+    fn begin_inplace_comsub_termsig_scope(
+        &mut self,
+    ) -> (Option<i32>, Option<i32>, Option<i32>, bool, bool) {
+        let saved_termsig_death = self.termsig_death_pending.take();
+        let saved_termsig_trap_status = self.termsig_death_trap_status.take();
+        let saved_comsub_termsig = self.comsub_termsig_pending.replace(None);
+        let saved_comsub_drain_permit = self.comsub_drain_permit.replace(true);
+        let saved_comsub_parent_exit_armed = self.comsub_parent_exit_armed.replace(
+            self.comsub_parent_exit_armed.get()
+                || crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "EXIT")
+                    .is_some(),
+        );
+        (
+            saved_termsig_death,
+            saved_termsig_trap_status,
+            saved_comsub_termsig,
+            saved_comsub_drain_permit,
+            saved_comsub_parent_exit_armed,
+        )
+    }
+
+    fn end_inplace_comsub_termsig_scope(
+        &mut self,
+        (
+            saved_termsig_death,
+            saved_termsig_trap_status,
+            saved_comsub_termsig,
+            saved_comsub_drain_permit,
+            saved_comsub_parent_exit_armed,
+        ): (Option<i32>, Option<i32>, Option<i32>, bool, bool),
+    ) {
+        self.comsub_drain_permit.set(saved_comsub_drain_permit);
+        self.comsub_parent_exit_armed
+            .set(saved_comsub_parent_exit_armed);
+        let child_termsig = self
+            .comsub_termsig_pending
+            .replace(saved_comsub_termsig)
+            .or_else(|| self.termsig_death_pending.take());
+        self.termsig_death_pending = saved_termsig_death;
+        self.termsig_death_trap_status = saved_termsig_trap_status;
+        if let Some(sig) = child_termsig {
+            self.handoff_comsub_termsig_to_parent(sig);
+        }
     }
 }
 
@@ -3751,7 +3718,7 @@ pub(in crate::executor) fn collect_dollar_paren_arithmetic_expansion(
     let mut double = false;
     let mut escaped = false;
 
-    while let Some(ch) = chars.next() {
+    for ch in chars.by_ref() {
         if escaped {
             escaped = false;
             expression.push(ch);
@@ -3898,8 +3865,13 @@ pub(in crate::executor) fn collect_dollar_bracket_arithmetic_expansion(
     }
     let decoded = expression
         .replace(crate::executor::markers::ASSIGN_DATA_DQUOTE, "\"")
-        .replace(crate::executor::markers::ASSIGN_DATA_SQUOTE, "'")
-        .replace(crate::executor::markers::ASSIGN_HOISTED_SQUOTE, "'")
+        .replace(
+            [
+                crate::executor::markers::ASSIGN_DATA_SQUOTE,
+                crate::executor::markers::ASSIGN_HOISTED_SQUOTE,
+            ],
+            "'",
+        )
         .replace(crate::executor::markers::ASSIGN_DATA_BACKTICK, "`")
         .replace(crate::executor::markers::DATA_DQUOTE, "\"")
         .replace(crate::executor::markers::DATA_SQUOTE, "'")
@@ -4175,7 +4147,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 }
             }
             source.push(source_ch);
-            source.push(chars.next().expect("parameter brace"));
+            chars.next();
+            source.push('{');
             parameter_depth += 1;
             token_boundary = false;
             continue;
@@ -4235,8 +4208,11 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
             // gate's documented contract — so it is passed unchanged.
             if rest.starts_with('(') && crate::lexer::dollar_double_paren_is_arithmetic(&rest) {
                 source.push(source_ch);
-                source.push(chars.next().expect("arithmetic first paren"));
-                source.push(chars.next().expect("arithmetic second paren"));
+                for _ in 0..2 {
+                    if let Some(c) = chars.next() {
+                        source.push(c);
+                    }
+                }
                 let mut arith_depth = 0usize;
                 let mut arith_single = false;
                 let mut arith_double = false;
@@ -4268,7 +4244,8 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                         '(' => arith_depth += 1,
                         ')' if arith_depth > 0 => arith_depth -= 1,
                         ')' if chars.peek().copied() == Some(')') => {
-                            source.push(chars.next().expect("arithmetic closing paren"));
+                            chars.next();
+                            source.push(')');
                             break;
                         }
                         _ => {}
@@ -4296,14 +4273,17 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 // after it starts a comment exactly like GNU's read_token
                 // (`$(echo hi <<< #x)` is an unclosed substitution).
                 source.push(source_ch);
-                source.push(chars.next().expect("herestring second less-than"));
-                source.push(chars.next().expect("herestring third less-than"));
+                chars.next();
+                source.push('<');
+                chars.next();
+                source.push('<');
                 token_boundary = true;
                 continue;
             }
             if lookahead.peek().copied() != Some('<') {
                 source.push(source_ch);
-                source.push(chars.next().expect("heredoc second less-than"));
+                chars.next();
+                source.push('<');
                 // `<<-` is ONE operator word carrying the tab-strip dash
                 // (parse.y redirection). With a blank between `<<` and the
                 // word the dash is delimiter TEXT instead — GNU:
@@ -4312,12 +4292,17 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 let mut strip_tabs = false;
                 if chars.peek().copied() == Some('-') {
                     strip_tabs = true;
-                    source.push(chars.next().expect("heredoc strip dash"));
+                    chars.next();
+                    source.push('-');
                 }
                 // Blanks between the operator and the delimiter word are
                 // not delimiter text (`cat << EOF` names `EOF`).
-                while matches!(chars.peek(), Some(' ') | Some('\t')) {
-                    source.push(chars.next().expect("heredoc blank"));
+                while let Some(&blank) = chars.peek() {
+                    if !matches!(blank, ' ' | '\t') {
+                        break;
+                    }
+                    chars.next();
+                    source.push(blank);
                 }
                 // Delimiter text with quoting resolved the way the parser
                 // reports it (make_cmd.c heredoc delimiter): quote bytes are
@@ -4375,7 +4360,7 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
                 }
                 if !delimiter.is_empty() {
                     let mut body_line = String::new();
-                    while let Some(body_ch) = chars.next() {
+                    for body_ch in chars.by_ref() {
                         // GNU make_cmd.c:605-611 (PST_EOFTOKEN): a heredoc
                         // body line that starts with the delimiter and
                         // carries the eof token `)` later on ends the
@@ -4495,9 +4480,10 @@ pub(in crate::executor) fn collect_command_substitution_source_ex(
             // matching `)'`.
             '$' if !single && !double && chars.peek().copied() == Some('\'') => {
                 source.push(source_ch);
-                source.push(chars.next().expect("ANSI-C quote opener"));
+                chars.next();
+                source.push('\'');
                 let mut ansi_escaped = false;
-                while let Some(ansi_ch) = chars.next() {
+                for ansi_ch in chars.by_ref() {
                     source.push(ansi_ch);
                     if ansi_escaped {
                         ansi_escaped = false;
@@ -4821,6 +4807,8 @@ fn command_substitution_contains_heredoc(source: &str) -> bool {
 /// at a recognized `esac` (parse.y:3186). A single `;` inside a clause body
 /// does NOT re-arm it — GNU accepts a nested `case` there (probe 2026-10-02:
 /// `$(case b in (b) :; case b in (b) echo IN;; esac;; esac)` prints IN).
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(in crate::executor) fn update_command_substitution_case_depth_region(
     ch: char,
     single: bool,
@@ -4957,7 +4945,7 @@ pub(in crate::executor) fn update_command_substitution_case_depth_region(
             true
         }
         _ => {
-            if !completing_after_case {
+            if !completing_after_case && *case_in_stage != 2 {
                 *case_in_stage = 0;
             }
             false
@@ -4978,6 +4966,163 @@ pub(in crate::executor) fn update_command_substitution_case_depth_region(
 fn command_substitution_separator_allows_reserved_word(ch: char) -> bool {
     matches!(ch, ';' | '&' | '|' | '(' | ')' | '\n')
 }
+
+fn finalize_here_string_expansion(expanded: &str) -> String {
+    let carrier_decoded = crate::executor::markers::decode_word_position_carriers(expanded);
+    let dequoted = crate::executor::markers::dequote_ctlesc_pairs_cow(&carrier_decoded);
+    let sentinel_stripped = crate::executor::markers::strip_split_on_spaces_sentinel(&dequoted);
+    let ansi_stripped = crate::executor::markers::strip_ansi_c_ifs_guard(&sentinel_stripped);
+    let decoded = crate::executor::execution_misc::decode_command_substitution_payload(
+        &crate::executor::markers::restore_bare_sentinels(
+            &ansi_stripped,
+            &[
+                (crate::executor::markers::DATA_BACKSLASH, "\\"),
+                (crate::executor::markers::PROTECTED_BACKSLASH, "\\"),
+            ],
+        ),
+    );
+    crate::executor::execution_misc::decode_stdin_body_enq(&decoded)
+}
+/// Segment walker for the here-string word: a top-level `'...'` span is
+/// literal (GNU subst.c:11882-11886); `$'...'` gets ANSI-C decoding;
+/// `"..."` spans and unquoted segments go through the heredoc-mode
+/// expansion walker, where a `'` inside double quotes is data (parse.y
+/// read_token_word's double-quote scanner never opens single-quote
+/// state). Substitution units (`$(...)`, `${...}`, `` `...` ``) own
+/// their internal quoting (parse.y parse_matched_pair), so the bare-
+/// segment scanner skips them whole instead of reading their quotes as
+/// span delimiters.
+fn expand_here_string_segments_with(
+    raw: &str,
+    mut expand_segment: impl FnMut(&str, &mut String),
+) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut output = String::new();
+    let mut index = 0usize;
+
+    while index < chars.len() {
+        if chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')) {
+            let quote = chars[index + 1];
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 2,
+                quote,
+                quote == '\'',
+            ) {
+                let body: String = chars[index + 2..end].iter().collect();
+                if quote == '\'' {
+                    output.push_str(&crate::executor::parse_helpers::decode_ansi_c_escapes(
+                        &body,
+                    ));
+                } else {
+                    expand_segment(&body, &mut output);
+                }
+                index = end + 1;
+                continue;
+            } else {
+                // Unclosed unit: advance as data rather than spin.
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        if chars[index] == '\'' {
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 1,
+                '\'',
+                false,
+            ) {
+                output.push_str(&chars[index + 1..end].iter().collect::<String>());
+                index = end + 1;
+                continue;
+            } else {
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        if chars[index] == '"' {
+            if let Some(end) = crate::executor::compound_exec::quoted_case_pattern_end(
+                &chars,
+                index + 1,
+                '"',
+                false,
+            ) {
+                let body: String = chars[index + 1..end].iter().collect();
+                expand_segment(&body, &mut output);
+                index = end + 1;
+                continue;
+            } else {
+                output.push(chars[index]);
+                index += 1;
+                continue;
+            }
+        }
+
+        let mut pending_start = index;
+        while index < chars.len()
+            && chars[index] != '\''
+            && chars[index] != '"'
+            && !(chars[index] == '$' && matches!(chars.get(index + 1), Some('\'' | '"')))
+        {
+            if chars[index] == '$' && chars.get(index + 1) == Some(&'(') {
+                if let Some(close) =
+                    crate::lexer::skip_parenthesized_unit_corrected(&chars, index + 1)
+                {
+                    index = close.min(chars.len());
+                    continue;
+                }
+            }
+            if chars[index] == '$' && chars.get(index + 1) == Some(&'{') {
+                if let Some(close) =
+                    crate::executor::compound_exec::skip_braced_case_pattern_unit(&chars, index + 1)
+                {
+                    index = close + 1;
+                    continue;
+                }
+            }
+            if chars[index] == '`' {
+                index += 1;
+                while index < chars.len() && chars[index] != '`' {
+                    if chars[index] == '\\' && index + 1 < chars.len() {
+                        index += 1;
+                    }
+                    index += 1;
+                }
+                if index < chars.len() {
+                    index += 1;
+                }
+                continue;
+            }
+            if chars[index] == '\\' && index + 1 < chars.len() {
+                // GNU parse.y:5366-5398 read_token_word: an unquoted
+                // backslash quotes exactly the next character, which
+                // survives as a quoted literal (got_escaped_character,
+                // parse.y:5694-5706). Flush the pending expandable run,
+                // then emit the escaped character as data.
+                if pending_start < index {
+                    let segment: String = chars[pending_start..index].iter().collect();
+                    expand_segment(&segment, &mut output);
+                }
+                output.push(chars[index + 1]);
+                index += 2;
+                pending_start = index;
+                continue;
+            }
+            index += 1;
+        }
+        if pending_start < index {
+            let segment: String = chars[pending_start..index].iter().collect();
+            expand_segment(&segment, &mut output);
+        }
+    }
+
+    output
+}
+
 #[cfg(test)]
 mod case_pattern_region_tests {
     use super::update_command_substitution_case_depth_region;

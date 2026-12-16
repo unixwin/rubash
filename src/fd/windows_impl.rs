@@ -32,8 +32,13 @@ use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use windows_sys::Win32::Networking::WinSock::closesocket;
 
+// clippy::upper_case_acronyms: HANDLE/BOOL/DWORD keep the Win32 API
+// spelling every caller and doc reference uses.
+#[allow(clippy::upper_case_acronyms)]
 pub type HANDLE = isize; // isize so FdEntry/FdTable are Send+Sync
+#[allow(clippy::upper_case_acronyms)]
 pub type BOOL = i32;
+#[allow(clippy::upper_case_acronyms)]
 pub type DWORD = u32;
 
 const INVALID_HANDLE_VALUE: HANDLE = -1;
@@ -53,7 +58,10 @@ pub const HANDLE_FLAG_INHERIT: DWORD = 0x0000_0001;
 const DUPLICATE_SAME_ACCESS: DWORD = 0x0000_0002;
 
 const FILE_FLAG_BACKUP_SEMANTICS: DWORD = 0x0200_0000;
+const FILE_FLAG_DELETE_ON_CLOSE: DWORD = 0x0400_0000;
 const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x0000_0010;
+const INVALID_SET_FILE_POINTER: DWORD = u32::MAX;
+const INLINE_PIPE_SNAPSHOT_LIMIT: usize = 4096;
 
 // rubash#4206: the Win32 structures in this module are the `windows-sys`
 // bindings, not local copies. Hand-written twins are exactly what made one
@@ -222,10 +230,7 @@ unsafe fn sys_get_file_information_by_handle(
     h: HANDLE,
     info: *mut BY_HANDLE_FILE_INFORMATION,
 ) -> BOOL {
-    windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(
-        sys_handle(h),
-        info as *mut windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION,
-    )
+    windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle(sys_handle(h), info)
 }
 
 #[inline]
@@ -323,6 +328,8 @@ unsafe fn sys_nt_query_information_file(
 }
 
 #[inline]
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 unsafe fn sys_create_process_w(
     app: *const u16,
     cmd: *mut u16,
@@ -537,34 +544,9 @@ impl FdTable {
     /// end -- the procfs static-snapshot behavior -- and the HANDLE remains a
     /// real byte-stream handle for inheritable-child redirection.
     pub fn install_read_bytes(&mut self, slot: usize, content: &[u8]) -> Result<(), String> {
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: 1,
-        };
-        let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-        if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
-            return Err("install_read_bytes: CreatePipe failed".into());
-        }
-        if !content.is_empty() {
-            let mut written: DWORD = 0;
-            let ok = unsafe {
-                sys_write_file(
-                    w,
-                    content.as_ptr().cast(),
-                    content.len() as DWORD,
-                    &mut written,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 || written as usize != content.len() {
-                unsafe { close_handle_raw(r) };
-                unsafe { close_handle_raw(w) };
-                return Err("install_read_bytes: WriteFile failed".into());
-            }
-        }
-        unsafe { close_handle_raw(w) };
-        self.install(slot, r)
+        let handle =
+            install_bytes_read_pipe(content).map_err(|err| format!("install_read_bytes: {err}"))?;
+        self.install(slot, handle)
     }
 
     /// `N>&M` / `N<&M`: duplicate the open file description into `slot`.
@@ -793,18 +775,88 @@ pub fn open_file_read(path: &std::path::Path) -> std::io::Result<HANDLE> {
     }
 }
 
-/// Create an anonymous pipe pre-filled with `content`, write end closed:
-/// reads return the bytes then EOF (procfs static-snapshot semantics).
+/// Materialize a synthetic read snapshot larger than the anonymous pipe
+/// buffer into an inheritable delete-on-close temporary file, rewound to
+/// offset 0. Avoids the Windows `CreatePipe(nSize=0)` 4 KiB write deadlock
+/// on large `/proc` snapshots such as `/proc/self/environ` (rubash#4472).
+fn install_bytes_read_temp_file(content: &[u8]) -> std::io::Result<HANDLE> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let filename = format!("rubash-proc-snapshot-{}-{seq}.tmp", std::process::id());
+    let path = std::env::temp_dir().join(filename);
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: 1,
+    };
+    let h = unsafe {
+        sys_create_file_w(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            (&sa as *const SECURITY_ATTRIBUTES).cast(),
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+            0,
+        )
+    };
+    if h == INVALID_HANDLE_VALUE || h == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut offset = 0usize;
+    while offset < content.len() {
+        let chunk = &content[offset..];
+        let to_write = chunk.len().min(DWORD::MAX as usize) as DWORD;
+        let mut written: DWORD = 0;
+        let ok = unsafe {
+            sys_write_file(
+                h,
+                chunk.as_ptr(),
+                to_write,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || written == 0 {
+            let err = std::io::Error::last_os_error();
+            unsafe { close_handle_raw(h) };
+            return Err(err);
+        }
+        offset += written as usize;
+    }
+    let pos = unsafe { sys_set_file_pointer(h, 0, std::ptr::null_mut(), FILE_BEGIN) };
+    if pos == INVALID_SET_FILE_POINTER {
+        let err = std::io::Error::last_os_error();
+        unsafe { close_handle_raw(h) };
+        return Err(err);
+    }
+    Ok(h)
+}
+
+/// Create a readable snapshot handle pre-filled with `content` (procfs
+/// static-snapshot semantics). Small payloads ride an anonymous pipe with
+/// the write end closed; payloads exceeding the 4 KiB default pipe buffer
+/// spill to an inheritable delete-on-close temp file so opening large
+/// `/proc` files like `/proc/self/environ` never deadlocks on `WriteFile`
+/// (rubash#4472).
 fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
-    // Local extern (matches this file's declaration style; windows-sys types
-    // differ from the local HANDLE/SECURITY_ATTRIBUTES aliases).
+    if content.len() > INLINE_PIPE_SNAPSHOT_LIMIT {
+        return install_bytes_read_temp_file(content);
+    }
     let sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as DWORD,
         lpSecurityDescriptor: std::ptr::null_mut(),
         bInheritHandle: 1,
     };
     let (mut r, mut w): (HANDLE, HANDLE) = (0, 0);
-    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, 0) } == 0 {
+    if unsafe { sys_create_pipe(&mut r, &mut w, &sa, INLINE_PIPE_SNAPSHOT_LIMIT as DWORD) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
     let mut written: DWORD = 0;
@@ -812,7 +864,7 @@ fn install_bytes_read_pipe(content: &[u8]) -> std::io::Result<HANDLE> {
         || unsafe {
             sys_write_file(
                 w,
-                content.as_ptr().cast(),
+                content.as_ptr(),
                 content.len() as DWORD,
                 &mut written,
                 std::ptr::null_mut(),
@@ -1040,6 +1092,26 @@ pub fn disk_file_path(h: HANDLE) -> Option<std::path::PathBuf> {
 pub fn is_console_handle(h: HANDLE) -> bool {
     let mut mode: DWORD = 0;
     (unsafe { sys_get_console_mode(h, &mut mode) }) != 0
+}
+
+/// rubash#4470: whether the process has NO controlling terminal — none
+/// of the three standard handles is a console (the same GetConsoleMode
+/// judgment `test -t` makes on each fd). POSIX associates a controlling
+/// terminal with the session and open("/dev/tty") fails ENXIO when the
+/// association is absent; Windows has no such association — a console
+/// may exist and `\\.\CON` may open without the process actually having
+/// a terminal to call its own (auto-allocated hidden consoles, harness
+/// spawns with piped stdio) — so the shell's honest port of "has a
+/// controlling terminal" is the judgment every other terminal face
+/// (`test -t`, interactive establishment) already makes. Consumers gate
+/// `/dev/tty` opens on this before the CON mapping can bind: without a
+/// controlling terminal the open fails ENXIO instead of silently
+/// succeeding and pointing writes wherever the console goes (reported
+/// as stdout pollution) or blocking readers forever.
+pub fn controlling_terminal_missing() -> bool {
+    !(is_console_handle(process_std_handle(0))
+        || is_console_handle(process_std_handle(1))
+        || is_console_handle(process_std_handle(2)))
 }
 
 /// True when the console input handle is in line-input (cooked) mode.
@@ -2106,7 +2178,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
 
     let mut env_pairs: Vec<(String, String)> = spec.env.clone();
     // The Unicode environment block must be sorted (case-insensitive).
-    env_pairs.sort_by(|a, b| a.0.to_uppercase().cmp(&b.0.to_uppercase()));
+    env_pairs.sort_by_key(|a| a.0.to_uppercase());
     let mut env_block: Vec<u16> = Vec::new();
     for (k, v) in &env_pairs {
         env_block.extend(format!("{k}={v}").encode_utf16());
@@ -2135,9 +2207,9 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
         let _ =
             sys_initialize_proc_thread_attribute_list(std::ptr::null_mut(), 1, 0, &mut attr_size);
     }
-    let attr_buf = unsafe {
-        std::alloc::alloc(std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap())
-    };
+    let layout = std::alloc::Layout::from_size_align(attr_size.max(1), 16)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "attr list layout"))?;
+    let attr_buf = unsafe { std::alloc::alloc(layout) };
     if attr_buf.is_null() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::OutOfMemory,
@@ -2147,12 +2219,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     if unsafe { sys_initialize_proc_thread_attribute_list(attr_buf as _, 1, 0, &mut attr_size) }
         == 0
     {
-        unsafe {
-            std::alloc::dealloc(
-                attr_buf,
-                std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-            )
-        };
+        unsafe { std::alloc::dealloc(attr_buf, layout) };
         return Err(std::io::Error::last_os_error());
     }
     if unsafe {
@@ -2169,10 +2236,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     {
         unsafe {
             sys_delete_proc_thread_attribute_list(attr_buf as _);
-            std::alloc::dealloc(
-                attr_buf,
-                std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-            );
+            std::alloc::dealloc(attr_buf, layout);
         }
         return Err(std::io::Error::last_os_error());
     }
@@ -2206,10 +2270,7 @@ pub fn spawn_whitelisted(spec: &WhitelistedSpawn) -> std::io::Result<SpawnedChil
     };
     unsafe {
         sys_delete_proc_thread_attribute_list(attr_buf as _);
-        std::alloc::dealloc(
-            attr_buf,
-            std::alloc::Layout::from_size_align(attr_size.max(1), 16).unwrap(),
-        );
+        std::alloc::dealloc(attr_buf, layout);
     }
     if ok == 0 {
         return Err(std::io::Error::last_os_error());
@@ -2352,6 +2413,74 @@ impl SpawnedChild {
             },
         }
     }
+}
+
+/// Take ownership of a pipe end as a raw HANDLE (coproc endpoints).
+pub fn into_handle(pipe: impl std::os::windows::io::IntoRawHandle) -> HANDLE {
+    pipe.into_raw_handle() as HANDLE
+}
+
+/// Single-handle physical-path resolution for the `$(cd X && pwd)` command
+/// substitution fast path (rubash#375). `std::fs::canonicalize` +
+/// `Path::is_dir` pay two `CreateFileW` round trips per call (~120µs measured
+/// on NTFS under a DEBUG-trap loop); this opens the target ONCE with
+/// `FILE_FLAG_BACKUP_SEMANTICS` and reads both the directory attribute and
+/// the final (symlink-resolved, verbatim `\\?\`) path off that handle — the
+/// same two facts `canonicalize` + `is_dir` deliver.
+///
+/// Output parity with `fs::canonicalize`:
+///   - `GetFinalPathNameByHandleW` (flags 0 = FILE_NAME_NORMALIZED |
+///     VOLUME_NAME_DOS) yields the `\\?\C:\...` verbatim form canonicalize
+///     returns, with symlinks/reparse points resolved and 8.3 short names
+///     expanded to the on-disk long name.
+///   - A missing target fails `CreateFileW` exactly where `canonicalize`
+///     errors; an existing non-directory keeps the handle open fine (backup
+///     semantics) and reports `is_dir == false`, mirroring canonicalize-Ok +
+///     `is_dir() == false`.
+pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe {
+        sys_create_file_w(
+            wide.as_ptr(),
+            0, // query attributes only; no access rights to conflict with locks
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            0,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE || handle == 0 {
+        return None;
+    }
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    let is_dir = unsafe { sys_get_file_information_by_handle(handle, &mut info) } != 0
+        && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    let mut buf: Vec<u16> = vec![0u16; 1024];
+    let n = loop {
+        let n = unsafe {
+            sys_get_final_path_name_by_handle_w(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0)
+        };
+        if n > 0 && n as usize > buf.len() {
+            // Required size (excluding the NUL) — grow and retry.
+            buf.resize(n as usize + 1, 0);
+            continue;
+        }
+        break n;
+    };
+    unsafe { close_handle_raw(handle) };
+    if n == 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    Some((
+        std::path::PathBuf::from(String::from_utf16_lossy(&buf)),
+        is_dir,
+    ))
 }
 
 #[cfg(test)]
@@ -2697,72 +2826,4 @@ mod tests {
         let n = accepted.read(&mut buf).unwrap();
         assert_eq!(&buf[..n], b"ping");
     }
-}
-
-/// Take ownership of a pipe end as a raw HANDLE (coproc endpoints).
-pub fn into_handle(pipe: impl std::os::windows::io::IntoRawHandle) -> HANDLE {
-    pipe.into_raw_handle() as HANDLE
-}
-
-/// Single-handle physical-path resolution for the `$(cd X && pwd)` command
-/// substitution fast path (rubash#375). `std::fs::canonicalize` +
-/// `Path::is_dir` pay two `CreateFileW` round trips per call (~120µs measured
-/// on NTFS under a DEBUG-trap loop); this opens the target ONCE with
-/// `FILE_FLAG_BACKUP_SEMANTICS` and reads both the directory attribute and
-/// the final (symlink-resolved, verbatim `\\?\`) path off that handle — the
-/// same two facts `canonicalize` + `is_dir` deliver.
-///
-/// Output parity with `fs::canonicalize`:
-///   - `GetFinalPathNameByHandleW` (flags 0 = FILE_NAME_NORMALIZED |
-///     VOLUME_NAME_DOS) yields the `\\?\C:\...` verbatim form canonicalize
-///     returns, with symlinks/reparse points resolved and 8.3 short names
-///     expanded to the on-disk long name.
-///   - A missing target fails `CreateFileW` exactly where `canonicalize`
-///     errors; an existing non-directory keeps the handle open fine (backup
-///     semantics) and reports `is_dir == false`, mirroring canonicalize-Ok +
-///     `is_dir() == false`.
-pub fn canonical_physical_dir(path: &std::path::Path) -> Option<(std::path::PathBuf, bool)> {
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let handle = unsafe {
-        sys_create_file_w(
-            wide.as_ptr(),
-            0, // query attributes only; no access rights to conflict with locks
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            0,
-        )
-    };
-    if handle == INVALID_HANDLE_VALUE || handle == 0 {
-        return None;
-    }
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    let is_dir = unsafe { sys_get_file_information_by_handle(handle, &mut info) } != 0
-        && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-    let mut buf: Vec<u16> = vec![0u16; 1024];
-    let n = loop {
-        let n = unsafe {
-            sys_get_final_path_name_by_handle_w(handle, buf.as_mut_ptr(), buf.len() as DWORD, 0)
-        };
-        if n > 0 && n as usize > buf.len() {
-            // Required size (excluding the NUL) — grow and retry.
-            buf.resize(n as usize + 1, 0);
-            continue;
-        }
-        break n;
-    };
-    unsafe { close_handle_raw(handle) };
-    if n == 0 {
-        return None;
-    }
-    buf.truncate(n as usize);
-    Some((
-        std::path::PathBuf::from(String::from_utf16_lossy(&buf)),
-        is_dir,
-    ))
 }

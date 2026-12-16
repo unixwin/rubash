@@ -202,3 +202,27 @@ impl BindView {
         }
     }
 }
+
+// --------------------------------------------------------------
+// The bind builtin's helper family (rubash#4249 Phase 1, the face
+// unixwin/niubash#1121's bind/inputrc rows retire behind).
+//
+// The view types above are the tier-A read face over the binding
+// registry; the re-exports below are the SPEC-PARSING and
+// FORMATTING helpers the `bind` builtin itself runs, which a host's
+// readline layer consumes for its own offline faces: the inputrc
+// reader (a config file is parsed before any session exists), the
+// `[keymap]` rule parser and the `bind -p` style dump formatters in
+// the host REPL, and the host funmap's function table. Publishing
+// them here keeps the host naming `rubash::api::bind` — one module
+// chain, tier-A documented — instead of reaching into the builtin's
+// own module under `rubash::builtins::bind`.
+//
+// These are re-exports, not re-implementations: the engine and the
+// host can never disagree about what a binding spec or an inputrc
+// line means, because both call the same parsers.
+pub use crate::builtins::bind::{
+    format_invalid_keymap, format_macro_plain, format_variable_plain, parse_inputrc_with_env,
+    parse_positional_binding, parse_unix_command_spec, strip_set_keyword, BindSpecError,
+    BindingSpec, InputrcEnv, DEFAULT_FUNCTION_BINDINGS, READLINE_FUNCTIONS,
+};

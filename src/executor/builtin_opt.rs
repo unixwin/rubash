@@ -539,10 +539,14 @@ fn parse_spec_into(spec: &str, out: &mut [(u8, ArgKind); MAX_SPEC_PAIRS]) -> Opt
 fn parsed_spec(spec: &'static str) -> &'static [(u8, ArgKind)] {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     static CACHE: OnceLock<Mutex<HashMap<&'static str, &'static [(u8, ArgKind)]>>> =
         OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    let mut cache = cache.lock().unwrap();
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(hit) = cache.get(spec) {
         return hit;
     }
@@ -643,7 +647,6 @@ mod tests {
             [OptEvent::Opt(b'L'), OptEvent::Opt(b'P'), OptEvent::End]
         );
         assert!(opt.operands().is_empty());
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
 
@@ -673,7 +676,6 @@ mod tests {
             drain(&mut opt),
             [OptEvent::OptArg(b'p', "VAR"), OptEvent::End]
         );
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
 
@@ -694,7 +696,6 @@ mod tests {
         // Canonical order: the machine is dead before the Diag is
         // read, and the sink is read (moved) only after the Diag's
         // last use — the sink is borrowed by the Diag until then.
-        drop(opt);
         assert_eq!(diag.status(), EX_USAGE);
         diag.flush_with(test_prolog);
         assert_eq!(
@@ -714,7 +715,6 @@ mod tests {
             drain(&mut opt),
             [OptEvent::OptArg(b'p', "-x"), OptEvent::End]
         );
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
     }
@@ -740,7 +740,6 @@ mod tests {
             drain(&mut opt),
             [OptEvent::Opt(b'o'), OptEvent::Opt(b'x'), OptEvent::End]
         );
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
 
@@ -749,7 +748,6 @@ mod tests {
         let w = words(&["-o"]);
         let mut opt = BuiltinOpt::new(builtin_table_row("set").unwrap(), &w, &mut diag, false);
         assert_eq!(drain(&mut opt), [OptEvent::Opt(b'o'), OptEvent::End]);
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty(), "';' with no arg is silent");
     }
@@ -787,7 +785,6 @@ mod tests {
         let w = words(&["-nX"]);
         let mut opt = BuiltinOpt::new(&row, &w, &mut diag, false);
         assert_eq!(drain(&mut opt), [OptEvent::Opt(b'n'), OptEvent::End]);
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty(), "attached non-digit is silent");
 
@@ -805,7 +802,6 @@ mod tests {
         let w = words(&["-n", "xyz"]);
         let mut opt = BuiltinOpt::new(&row, &w, &mut diag, false);
         assert_eq!(drain(&mut opt), [OptEvent::End]);
-        drop(opt);
         diag.flush_with(test_prolog);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
@@ -833,7 +829,6 @@ mod tests {
         assert_eq!(drain(&mut opt), [OptEvent::End]);
         assert!(opt.operands().is_empty());
         // Canonical order (see the wait missing-arg case above).
-        drop(opt);
         assert_eq!(diag.status(), EX_USAGE);
         diag.flush_with(test_prolog);
         assert_eq!(
@@ -856,7 +851,6 @@ mod tests {
         let mut opt = BuiltinOpt::new(builtin_table_row("shopt").unwrap(), &w, &mut diag, false);
         assert_eq!(drain(&mut opt), [OptEvent::End]);
         assert_eq!(opt.operands(), ["+z"]);
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty(), "the machine reports nothing here");
 
@@ -868,7 +862,6 @@ mod tests {
             drain(&mut opt),
             [OptEvent::Opt(b'a'), OptEvent::Opt(b'r'), OptEvent::End]
         );
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
     }
@@ -989,7 +982,6 @@ mod tests {
         let w = words(&["-z"]);
         let mut opt = BuiltinOpt::new(builtin_table_row("times").unwrap(), &w, &mut diag, false);
         assert_eq!(drain(&mut opt), [OptEvent::End]);
-        drop(opt);
         diag.flush_with(test_prolog);
         assert_eq!(
             String::from_utf8(sink).unwrap(),
@@ -1006,7 +998,6 @@ mod tests {
             let mut opt = BuiltinOpt::new(builtin_table_row(name).unwrap(), &w, &mut diag, false);
             assert_eq!(drain(&mut opt), [OptEvent::End], "row {name} scanned");
             assert_eq!(opt.operands(), ["-z", "--help", "x"]);
-            drop(opt);
             diag.flush_with(test_prolog);
             assert!(sink.is_empty(), "row {name} reported");
         }
@@ -1135,7 +1126,6 @@ mod tests {
             drain(&mut opt),
             [OptEvent::OptArg(b'e', "vi"), OptEvent::End]
         );
-        drop(opt);
         diag.flush_with(test_prolog);
         assert!(sink.is_empty());
     }

@@ -27,7 +27,7 @@
 //! both.
 
 #[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 
@@ -62,7 +62,7 @@ fn fixture(tag: &str) -> Fixture {
 }
 
 #[cfg(unix)]
-fn write_script(bin: &PathBuf, name: &str, body: &str) {
+fn write_script(bin: &Path, name: &str, body: &str) {
     let path = bin.join(name);
     std::fs::write(&path, body).expect("write fixture script");
     #[cfg(unix)]

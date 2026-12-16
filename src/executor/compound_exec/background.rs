@@ -236,6 +236,11 @@ impl Executor {
         result
     }
 
+    // clippy::bind_instead_of_map: the standard_backing closures below
+    // keep a cfg(windows) zero-handle guard (and_then with an early
+    // None return); linux clippy strips the guard and reads the
+    // closure as a plain map.
+    #[allow(clippy::bind_instead_of_map)]
     fn execute_background_ast_command_inner(
         &mut self,
         background_command: &BackgroundCommand,
@@ -290,7 +295,14 @@ impl Executor {
         // does not re-open them — `cmd >f 2>&1` must keep fd1/fd2 on the
         // same open file description, which only the spawn-time stdio pair
         // preserves.
-        let (stdio, consumed, captured_pipe_writer) =
+        // rubash#4586: background commands dispatch directly from `ast_exec`
+        // without entering `execute_command_with_procsub_scope`. Clear the
+        // per-command redirect-target memos before expanding this job's
+        // redirections so consecutive background jobs in a loop do not reuse
+        // the previous job's cached target path (GNU execute_cmd.c:2823
+        // `execute_connection` '&', redir.c:298 `redirection_expand`).
+        self.clear_command_expansion_memos();
+        let (stdio, consumed, mut captured_pipe_writer) =
             self.resolve_background_stdio(&background_command.command);
         // rubash#809: GNU executes a background SIMPLE command as fork+exec —
         // execute_connection '&' (execute_cmd.c:5562+) forks, and the async
@@ -449,6 +461,123 @@ impl Executor {
                     return Ok(());
                 }
                 Err(error) => return Err(error.into()),
+            }
+        }
+        // rubash#4474: GNU's async path does not wrap a body that IS a
+        // pipeline in a second subshell — execute_async_command forks each
+        // member off the main shell, and $! names the LAST member
+        // (jobs.c carries that fork's pid; kill.def's pid arm signals one
+        // process, so `kill $!` ends only the last stage while the earlier
+        // members keep running). The wrapper respawn instead made $! the
+        // wrapper pid — a pipeline-level supervisor identity no member
+        // shared — so `kill $!` tore down segments the pid never named.
+        // When the body is exactly a pipeline of plain externals, spawn the
+        // members directly on the resolved job stdio (the same triple the
+        // bare-simple direct spawn consumes) and register the job with all
+        // member pids; $! lands on the last member and every kill/wait/jobs
+        // face sees real member pids. Any shape the direct spawner cannot
+        // wire faithfully (in-shell members, redirects on members, xtrace,
+        // capture plumbing, persistent fd>=3) keeps the wrapper below,
+        // whose behavior is unchanged. Windows-only for now — the unix
+        // wrapper keeps GNU's make_child face (members carry
+        // PR_SET_PDEATHSIG); a unix twin needs the per-member setpgid
+        // job-control arm (jobs.c:2390) before it can claim the same
+        // shape, so it stays on the wrapper until that follow-up lands.
+        #[cfg(windows)]
+        if !self.xtrace_enabled() && !captured_pipe_writer {
+            let mut payload = &background_command.command;
+            loop {
+                if let Some(inverted_command) = &payload.inverted_command {
+                    payload = &inverted_command.command;
+                } else if let Some(time_command) = &payload.time_command {
+                    payload = &time_command.command;
+                } else {
+                    break;
+                }
+            }
+            let is_bare_pipeline = payload.pipeline_command.is_some()
+                && payload.pipe.is_none()
+                && payload
+                    .pipeline_command
+                    .as_ref()
+                    .is_some_and(|pipeline| pipeline.stages.len() >= 2)
+                && payload.and_or_list.is_none()
+                && payload.and_or.is_none()
+                && payload.background_command.is_none()
+                && payload.inverted_command.is_none()
+                && !payload.subshell
+                && !payload.subshell_end
+                && payload.subshell_command.is_none()
+                && payload.brace_group.is_none()
+                && payload.for_command.is_none()
+                && payload.if_command.is_none()
+                && payload.loop_command.is_none()
+                && payload.select_command.is_none()
+                && payload.case_command.is_none()
+                && payload.conditional_command.is_none()
+                && payload.function_command.is_none()
+                && payload.arithmetic_command.is_none()
+                && payload.coproc_command.is_none()
+                && payload.assignments.is_empty()
+                && payload.compound_assignments.is_empty()
+                && payload.array_element_assignments.is_empty()
+                && payload.assignment_raws.is_empty()
+                && payload.words.is_empty()
+                && payload.redirects.is_empty()
+                && payload.redirect_in.is_none()
+                && payload.redirect_out.is_none()
+                && payload.append.is_none()
+                && payload.redirect_err.is_none()
+                && payload.redirect_err_append.is_none()
+                && payload.heredoc.is_none()
+                && payload.heredoc_body.is_none()
+                && payload.heredoc_delimiter.is_none()
+                && payload.heredoc_redirects.is_empty()
+                && payload.here_string.is_none()
+                && payload.here_string_carrier.is_none()
+                && payload.process_substitutions.is_empty();
+            if is_bare_pipeline {
+                if let Some(pipeline) = &payload.pipeline_command {
+                    let spawned =
+                        self.spawn_async_external_pipeline_stages(&pipeline.stages, stdio.clone())?;
+                    if let Some(mut members) = spawned {
+                        if members.is_empty() {
+                            // Every member failed to spawn (rubash#3091
+                            // modeling): no job is registered, the exit
+                            // code carries the last member's spawn status.
+                            return Ok(());
+                        }
+                        let pids: Vec<u32> = members.iter().map(|(pid, _)| *pid).collect();
+                        let job_control = self.shell_state.env_vars.shell_option_enabled("monitor");
+                        let job_id = self.shell_state.job_table.register_pipeline_stages(
+                            pids.clone(),
+                            display_source.clone(),
+                            true,
+                            async_job_pgrp(pids[0], job_control),
+                            bash_job_stage_commands(&background_command.command),
+                        );
+                        self.shell_state
+                            .job_table
+                            .set_job_control(pids[0], job_control);
+                        // GNU execute_cmd.c: jobs.c records the async
+                        // pipeline's last fork as the pid $! carries
+                        // (the pid the job's DESCRIBE_PID notice names).
+                        let last_pid = pids.last().copied().unwrap_or(pids[0]);
+                        self.shell_state.last_background_pid = Some(last_pid);
+                        for (pid, child) in members.drain(..) {
+                            self.background_children
+                                .insert(pid, crate::fd::SpawnedChild::from(child));
+                        }
+                        self.notify_async_job_started(job_id, last_pid);
+                        // No substitution status may leak into the
+                        // parent's bands, same as the bare-simple direct
+                        // spawn above (GNU expands members' words inside
+                        // their forked children).
+                        self.last_command_substitution_status.set(None);
+                        self.exit_code = 0;
+                        return Ok(());
+                    }
+                }
             }
         }
         // rubash#3300: mint the respawn proof FIRST, before any
@@ -992,13 +1121,13 @@ impl Executor {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.read.is_some())
+                .is_some_and(|entry| entry.read.is_some())
         };
         let snapshot_carries_write = |fd: &u32| {
             child_fd_snapshot
                 .entries
                 .get(fd)
-                .map_or(false, |entry| entry.write.is_some())
+                .is_some_and(|entry| entry.write.is_some())
         };
         let mut extra_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut fd_shared_dups: HashMap<usize, crate::fd::HANDLE> = HashMap::new();
@@ -1013,12 +1142,29 @@ impl Executor {
             // `N>&1` / `N>&2` dup carries no FileFd) key by the
             // standard handle itself and deliver the process standard
             // descriptor GNU's fork would inherit.
+            // rubash#4518: materialize ambient here-string / heredoc Text
+            // endpoints on fd >= 3 so background jobs inherit a readable
+            // carrier handle like GNU's fork of here_document_to_fd.
+            let materialized_text = if matches!(entry.read.as_ref(), Some(FdReadEndpoint::Text(_)))
+                && !self.fd_is_walk_save_slot(*fd)
+            {
+                self.materialize_ambient_text_fd(*fd)
+            } else {
+                None
+            };
             let read_delivery = match &entry.read {
                 Some(FdReadEndpoint::File(f)) => Some((
                     f.handle,
                     f.path.to_string_lossy().into_owned(),
                     Rc::as_ptr(f) as usize,
                 )),
+                Some(FdReadEndpoint::Text(_)) => materialized_text.as_ref().map(|f| {
+                    (
+                        f.handle,
+                        f.path.to_string_lossy().into_owned(),
+                        Rc::as_ptr(f) as usize,
+                    )
+                }),
                 Some(FdReadEndpoint::CoprocStdout {
                     fd: coproc_file, ..
                 }) if snapshot_carries_read(fd) => Some((
@@ -1067,6 +1213,34 @@ impl Executor {
                     coproc_file.path.to_string_lossy().into_owned(),
                     Rc::as_ptr(coproc_file) as usize,
                 )),
+                Some(FdWriteEndpoint::Stdout) if self.fd_alias_matches_active_capture(*fd) => {
+                    if let Some(file) =
+                        crate::executor::shell_options::background_capture_write_end()
+                    {
+                        #[cfg(unix)]
+                        let raw = {
+                            use std::os::unix::io::AsRawFd;
+                            file.as_raw_fd()
+                        };
+                        #[cfg(windows)]
+                        let raw = {
+                            use std::os::windows::io::AsRawHandle;
+                            file.as_raw_handle() as crate::fd::HANDLE
+                        };
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
+                            extra_handles.push(dup);
+                            owned_handles.push(dup);
+                            env_map
+                                .insert(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{:#x}", dup));
+                            env_map.insert(
+                                format!("__RUBASH_FD_WPATH_{fd}"),
+                                "/dev/stdout".to_string(),
+                            );
+                            captured_pipe_writer = true;
+                        }
+                    }
+                    None
+                }
                 Some(endpoint) => endpoint.standard_backing().and_then(|(handle, label)| {
                     #[cfg(windows)]
                     if handle == 0 {
@@ -1274,13 +1448,9 @@ impl Executor {
                 return false;
             }
         }
-        if crate::executor::builtin_names::is_shell_builtin_name(name)
+        !(crate::executor::builtin_names::is_shell_builtin_name(name)
             || self.shell_state.functions.contains_key(name)
-            || self.shell_state.aliases.contains_key(name)
-        {
-            return false;
-        }
-        true
+            || self.shell_state.aliases.contains_key(name))
     }
 
     /// rubash#809: resolve a background body to a directly-spawnable external
@@ -1484,11 +1654,7 @@ impl Executor {
         }
         // Same PATH resolution execute_external_inner uses; a name that does
         // not resolve keeps today's child-side "command not found" behavior.
-        let Some(program) =
-            crate::executor::path::find_user_command(name, &self.shell_state.env_vars)
-        else {
-            return None;
-        };
+        let program = crate::executor::path::find_user_command(name, &self.shell_state.env_vars)?;
         // Script files need the shell fallback the wrapper's child provides.
         if crate::executor::path::should_run_with_shell(&program) {
             return None;

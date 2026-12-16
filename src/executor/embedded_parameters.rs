@@ -332,6 +332,8 @@ impl Executor {
         result
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn expand_embedded_parameters_inner(
         &self,
         word: &str,
@@ -1342,7 +1344,7 @@ impl Executor {
                                 self.posix_mode_enabled(),
                             )
                         {
-                            let value = self.parameter_error_value(&error_name);
+                            let value = self.parameter_error_value(error_name);
                             let is_error = if require_non_empty {
                                 value.as_deref().map(str::is_empty).unwrap_or(true)
                             } else {
@@ -1365,7 +1367,7 @@ impl Executor {
                                     // decode it through the sanctioned
                                     // visible-text face before printing.
                                     crate::locale::decode_to_visible_text(
-                                        &self.expand_parameter_word(&message),
+                                        &self.expand_parameter_word(message),
                                     )
                                 };
                                 // rubash#3499: one diagnostic per latch
@@ -1709,8 +1711,12 @@ impl Executor {
                                 && crate::lexer::dollar_double_paren_is_arithmetic(&rest)
                             {
                                 source.push(source_ch);
-                                source.push(chars.next().expect("arithmetic first paren"));
-                                source.push(chars.next().expect("arithmetic second paren"));
+                                if let Some(first_paren) = chars.next() {
+                                    source.push(first_paren);
+                                }
+                                if let Some(second_paren) = chars.next() {
+                                    source.push(second_paren);
+                                }
                                 let mut arith_depth = 0usize;
                                 let mut arith_single = false;
                                 let mut arith_double = false;
@@ -1742,9 +1748,9 @@ impl Executor {
                                         '(' => arith_depth += 1,
                                         ')' if arith_depth > 0 => arith_depth -= 1,
                                         ')' if chars.peek().copied() == Some(')') => {
-                                            source.push(
-                                                chars.next().expect("arithmetic closing paren"),
-                                            );
+                                            if let Some(close_paren) = chars.next() {
+                                                source.push(close_paren);
+                                            }
                                             break;
                                         }
                                         _ => {}
@@ -2053,17 +2059,61 @@ impl Executor {
             crate::executor::markers::PROTECTED_LITERAL_BACKSLASH;
         const PROTECTED_LITERAL_DOLLAR: char = crate::executor::markers::PROTECTED_LITERAL_DOLLAR;
         let mut escaped_dollar_protected = String::with_capacity(word.len());
-        let mut chars = word.chars().peekable();
-        while let Some(ch) = chars.next() {
+        let chars: Vec<char> = word.chars().collect();
+        let mut idx = 0usize;
+        while idx < chars.len() {
+            let ch = chars[idx];
+            // rubash#4653: `\$` inside a nested `$(...)`, `${...}`, or `` `...` ``
+            // belongs to that inner substitution's own quoting context and must
+            // not be rewritten by the outer pattern-level backslash pass.
+            if ch == '$' && chars.get(idx + 1) == Some(&'(') {
+                if let Some(end) = crate::lexer::skip_parenthesized_unit_corrected(&chars, idx + 1)
+                {
+                    escaped_dollar_protected.extend(chars[idx..end].iter());
+                    idx = end;
+                    continue;
+                }
+            }
+            if ch == '$' && chars.get(idx + 1) == Some(&'{') {
+                let after: String = chars[idx + 2..].iter().collect();
+                if let Some(end_chars) =
+                    crate::executor::parameter_ops::matching_parameter_brace(&after)
+                        .and_then(|end| after.get(..end))
+                        .map(|prefix| prefix.chars().count())
+                {
+                    escaped_dollar_protected.extend(chars[idx..idx + 2 + end_chars + 1].iter());
+                    idx += 2 + end_chars + 1;
+                    continue;
+                }
+            }
+            if ch == '`' {
+                escaped_dollar_protected.push(ch);
+                idx += 1;
+                while idx < chars.len() {
+                    let bt = chars[idx];
+                    escaped_dollar_protected.push(bt);
+                    idx += 1;
+                    if bt == '\\' && idx < chars.len() {
+                        escaped_dollar_protected.push(chars[idx]);
+                        idx += 1;
+                        continue;
+                    }
+                    if bt == '`' {
+                        break;
+                    }
+                }
+                continue;
+            }
             if ch == '\\' {
                 let mut slash_count = 1usize;
-                while chars.peek() == Some(&'\\') {
-                    chars.next();
+                idx += 1;
+                while idx < chars.len() && chars[idx] == '\\' {
+                    idx += 1;
                     slash_count += 1;
                 }
-                if chars.peek() == Some(&'$') {
+                if chars.get(idx) == Some(&'$') {
                     if matches!(slash_count % 4, 1 | 2) {
-                        chars.next();
+                        idx += 1;
                         escaped_dollar_protected.push(PROTECTED_LITERAL_DOLLAR);
                     } else {
                         // Three or four source slashes leave one quoting
@@ -2080,6 +2130,7 @@ impl Executor {
                 }
             } else {
                 escaped_dollar_protected.push(ch);
+                idx += 1;
             }
         }
         let protected = escaped_dollar_protected
@@ -2114,8 +2165,13 @@ impl Executor {
 fn decode_backtick_substitution_source(source: &str) -> String {
     source
         .replace(crate::executor::markers::DATA_BACKTICK, "`")
-        .replace(crate::executor::markers::CTLESC, "")
-        .replace(crate::lexer::PARAM_NAME_END_MARKER, "")
+        .replace(
+            [
+                crate::executor::markers::CTLESC,
+                crate::lexer::PARAM_NAME_END_MARKER,
+            ],
+            "",
+        )
         .replace(DATA_DOLLAR, "$")
         .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
 }

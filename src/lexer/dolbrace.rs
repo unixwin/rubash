@@ -317,7 +317,7 @@ fn skip_parenthesized(chars: &[char], mut cursor: usize) -> usize {
             }
             continue;
         }
-        if ch == char::from_u32(39).unwrap() || ch == char::from_u32(34).unwrap() {
+        if ch == '\'' || ch == '"' {
             quote = Some(ch);
             token_boundary = false;
         } else if ch == '(' {
@@ -329,10 +329,8 @@ fn skip_parenthesized(chars: &[char], mut cursor: usize) -> usize {
                 return cursor;
             }
             token_boundary = true;
-        } else if matches!(ch, ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>') {
-            token_boundary = true;
         } else {
-            token_boundary = false;
+            token_boundary = matches!(ch, ' ' | '\t' | '\n' | '\r' | ';' | '&' | '|' | '<' | '>');
         }
     }
     chars.len()

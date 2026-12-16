@@ -95,12 +95,13 @@ impl Executor {
         }
         // GNU subst.c match_upattern applies FNMATCH_IGNCASE when nocasematch
         // is set, so pattern substitution honors the shopt (bash 4.3+).
-        let pattern = self.expand_parameter_pattern_word(
-            &pattern
-                .replace(r"\/", "/")
-                .replace(crate::executor::markers::DATA_BACKSLASH, "/")
-                .replace(crate::executor::markers::DATA_DQUOTE, "/"),
-        );
+        let pattern = self.expand_parameter_pattern_word(&pattern.replace(r"\/", "/").replace(
+            [
+                crate::executor::markers::DATA_BACKSLASH,
+                crate::executor::markers::DATA_DQUOTE,
+            ],
+            "/",
+        ));
         let replacement = self.expand_patsub_replacement_text(replacement);
         if let Some(value) =
             self.indirect_replacement_parameter(var_name, &pattern, &replacement, global)
@@ -133,9 +134,8 @@ impl Executor {
                 // IFS set and non-empty: dollar_star -> IFS[0] for `*`,
                 // dollar_at -> IFS[0] for `@` only outside assignment RHS.
                 Some(ifs) if !ifs.is_empty() => {
-                    let sep = ifs.chars().next().unwrap().to_string();
                     if var_name == "*" || !assign_rhs {
-                        sep
+                        ifs.chars().next().map(String::from).unwrap_or_default()
                     } else {
                         " ".to_string()
                     }
@@ -975,7 +975,7 @@ fn dollar_expression_end(chars: &[char], start: usize) -> usize {
             end
         }
         Some(c) if c.is_ascii_digit() => start + 2,
-        Some(c) if matches!(c, '#' | '@' | '*' | '$' | '!' | '?' | '-') => start + 2,
+        Some('#' | '@' | '*' | '$' | '!' | '?' | '-') => start + 2,
         Some(_) => start + 1,
     }
 }

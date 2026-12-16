@@ -184,6 +184,10 @@ pub(crate) fn raw_has_ansi_u_escape(raw: &str) -> bool {
     let bytes = raw.as_bytes();
     let mut index = 0usize;
     while index + 1 < bytes.len() {
+        if bytes[index] == b'$' && bytes[index + 1] == b'$' {
+            index += 2;
+            continue;
+        }
         if bytes[index] == b'$' && bytes[index + 1] == b'\'' {
             // ANSI-C span: walk to the closing quote honoring `\\`.
             let mut scan = index + 2;
@@ -242,7 +246,7 @@ impl<'a> Lexer<'a> {
         // "$(printf 'mid')")"`) must still go through quote removal, otherwise
         // the trailing `"` leaks into the expanded argument.
         let assignment = is_assignment(raw);
-        let value = if assignment && assignment_rhs_opens_compound(&raw) {
+        let value = if assignment && assignment_rhs_opens_compound(raw) {
             // GNU parse.y:5652-5671 read_token_word: a compound array
             // assignment (`name=(...)` or `name[sub]=(...)`) preserves the
             // raw parenthesized RHS text verbatim. parse_compound_assignment
@@ -264,13 +268,13 @@ impl<'a> Lexer<'a> {
             // test matched those quoted spans and leaked the outer quotes
             // into the stored value (BASH_REMATCH probes then carried them).
             raw.to_string()
-        } else if assignment && assignment_rhs_is_fully_single_quoted(&raw) {
+        } else if assignment && assignment_rhs_is_fully_single_quoted(raw) {
             // GNU subst.c never scans a single-quoted span: a wholly
             // single-quoted RHS is literal data, so `x='$(date)'` stores the
             // text `$(date)` and `x='$(date)'` must not reach the expander's
             // `$(`/backtick fast paths. Strip the quoting here and mark the
             // dollars/backticks as literal (restored on the way out).
-            protect_fully_single_quoted_assignment(&raw)
+            protect_fully_single_quoted_assignment(raw)
         } else if assignment && raw.contains("$(") {
             // GNU subst.c preserves quotes inside `$(...)` command
             // substitutions during assignment-word quote removal.
@@ -679,6 +683,13 @@ impl<'a> Lexer<'a> {
                 '$' => {
                     self.advance();
                     match self.peek() {
+                        Some('$') => {
+                            // rubash#4634: GNU read_token_word consumes `$$`
+                            // as a single special-parameter token so the
+                            // second `$` never pairs with `'...'`, `"..."`,
+                            // `(...)`, `{...}`, or `[...]`.
+                            self.advance();
+                        }
                         Some('{') => {
                             self.advance();
                             self.skip_braced(false);

@@ -1752,12 +1752,11 @@ impl Executor {
         let current = &self.shell_state.env_vars;
         let mut changed: Vec<String> = Vec::new();
         for key in saved_table.keys().chain(current.keys()) {
-            if saved_table.get(key) != current.get(key)
-                || saved_table.attr_of(key) != current.attr_of(key)
+            if (saved_table.get(key) != current.get(key)
+                || saved_table.attr_of(key) != current.attr_of(key))
+                && !changed.contains(key)
             {
-                if !changed.contains(key) {
-                    changed.push(key.clone());
-                }
+                changed.push(key.clone());
             }
         }
         for key in &changed {
@@ -1844,10 +1843,7 @@ impl Executor {
             .is_some_and(|member| member.pipe.is_some())
         {
             let mut end = index;
-            loop {
-                let Some(member) = commands.get(end) else {
-                    break;
-                };
+            while let Some(member) = commands.get(end) {
                 let qualifies =
                     !member.words.is_empty() && command_word_is_array_element_assignment(member, 0);
                 if qualifies {
@@ -2616,7 +2612,9 @@ impl Executor {
 
         // rubash#1141: hand the enclosing stream's timing back.
         self.timed_stdin = entry_timed_stdin;
-        let final_command = commands.last().expect("pipeline has at least one stage");
+        let final_command = commands.last().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has no stages"))
+        })?;
         // rubash#1552: ambient-`2>&1` stage stderr precedes the final
         // stage's output on the shared stream (GNU starts the elements
         // concurrently, so a non-final element's diagnostic is written
@@ -2927,6 +2925,8 @@ impl Executor {
         saw_read.then_some((output, last_status))
     }
 
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn timed_read_options(
         &mut self,
         command: &CommandNode,
@@ -3014,6 +3014,8 @@ impl Executor {
     /// plain external `|` pipelines; builtins, compound commands, redirects,
     /// and `|&` retain the shell-aware path above.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -3129,10 +3131,9 @@ impl Executor {
         else {
             return Ok(None);
         };
-        self.write_concurrent_pipeline_output(
-            commands[commands.len() - 1],
-            results.last_mut().unwrap(),
-        )?;
+        if let Some(last_result) = results.last_mut() {
+            self.write_concurrent_pipeline_output(commands[commands.len() - 1], last_result)?;
+        }
         let statuses = results
             .iter()
             .map(|(_, _, status)| *status)
@@ -3281,6 +3282,96 @@ impl Executor {
             return false;
         }
         !self.command_first_word_is_function(command)
+    }
+
+    /// rubash#4445 follow-up: the inline echo/printf slot arms render
+    /// their payload in memory and hand the driver the whole stage
+    /// output, so the consumer-boundary reconstruction sees a payload
+    /// past the pipe capacity and rewrites the element to the SIGPIPE
+    /// shape (141) without ever consulting the disposition. GNU's
+    /// forked element instead writes into the reader-less pipe: past
+    /// the capacity the write fails EPIPE and the disposition decides
+    /// the verdict — SIGPIPE ignored (`trap '' PIPE`, the disposition
+    /// a fork inherits) folds the failure into the builtin's
+    /// sh_chkwrite verdict (`<builtin>: write error: Broken pipe`,
+    /// status 1 — the modernish BUG_PUTIOERR face), while the default
+    /// disposition and an inherited caught trap (reset in the element's
+    /// fork) die silently at 141 (oracle bash 5.3.20 probes: g1/g4
+    /// transcripts in the regression pins). Only fires when the driver
+    /// armed `pipeline_stage_dead_pipe` (the downstream slot never
+    /// reads stdin) and the payload passes the capacity — at or under
+    /// it the whole write completes and the element succeeds. The
+    /// payload truncates at the capacity in every verdict, exactly
+    /// what the dead-pipe capture budget admits for the compound and
+    /// builtin funnels, so the boundary reconstruction
+    /// (written > read + capacity) stays quiet and does not
+    /// double-handle this element.
+    ///
+    /// Returns `Some((kept_bytes, stderr_line, status))` when the
+    /// verdict applies; `None` leaves the arm's nominal result.
+    fn inline_slot_dead_pipe_verdict(
+        &self,
+        builtin: &str,
+        output_len: usize,
+    ) -> Option<(usize, String, i32)> {
+        if !self.pipeline_stage_dead_pipe
+            || output_len <= crate::executor::shell_options::DEAD_PIPE_CAPACITY
+        {
+            return None;
+        }
+        let kept = crate::executor::shell_options::DEAD_PIPE_CAPACITY;
+        match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE") {
+            // Ignored survives the fork: sh_chkwrite folds the failure
+            // into the builtin's status with the diagnostic. Returning
+            // it as the arm's stderr hands it to the driver's stage
+            // routing — the stage's own fd-2 binding, emitted before
+            // the next stage runs, the element-fork ordering.
+            Some(action) if action.is_empty() => {
+                let line = format!(
+                    "{}{builtin}: write error: Broken pipe\n",
+                    self.diagnostic_prefix()
+                );
+                Some((kept, line, 1))
+            }
+            // Default dies; an inherited caught trap was reset in the
+            // element's fork (execute_cmd.c reset_signal_handlers), so
+            // it dies too — both silently at 141, no trap dispatch.
+            _ => Some((kept, String::new(), 141)),
+        }
+    }
+
+    /// rubash#4620: fold a reader-less-pipe write error on an inline emulated
+    /// external producer (`cat`, `sed`, `grep`, `tr`, `head`), mirroring
+    /// [`Self::inline_slot_dead_pipe_verdict`] (`#4609`) with bare
+    /// `{program}: write error: Broken pipe\n` diagnostics (no shell prefix)
+    /// routed through the stage's own fd-2 binding. Truncating at
+    /// `DEAD_PIPE_CAPACITY` keeps the boundary reconstruction
+    /// (`written > read + PIPE_STAGE_CAPACITY`) from rewriting status 1 back
+    /// to 141.
+    fn fold_inline_external_dead_pipe(
+        &self,
+        program: &str,
+        output: String,
+        mut stderr: String,
+        status: i32,
+    ) -> (String, String, i32) {
+        let cap = crate::executor::shell_options::DEAD_PIPE_CAPACITY;
+        if !self.pipeline_stage_dead_pipe || output.len() <= cap {
+            return (output, stderr, status);
+        }
+        let mut raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(&output);
+        if raw.len() <= cap {
+            return (output, stderr, status);
+        }
+        raw.truncate(cap);
+        let truncated = crate::executor::substitution_metadata::bytes_to_shell_text(&raw);
+        match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, "SIGPIPE") {
+            Some(action) if action.is_empty() => {
+                stderr.push_str(&format!("{program}: write error: Broken pipe\n"));
+                (truncated, stderr, 1)
+            }
+            _ => (truncated, stderr, 141),
+        }
     }
 
     fn stage_first_word_is_function_speculative(&mut self, command: &CommandNode) -> bool {
@@ -3600,17 +3691,21 @@ impl Executor {
             // rubash#1564: the tempenv application expands the
             // element's assignment values on this shared executor —
             // bracket it so binds land only in the child's env.
-            let saved_env = self.snapshot_spec_env(&consumers[index]);
+            let saved_env = self.snapshot_spec_env(consumers[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&consumers[index], &mut process, program);
+            self.apply_external_environment(consumers[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
             // Consumer j's stdin is pipe[j]'s read end.
             {
                 let (read, _) = &mut pipes[index];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < consumer_count {
                 // Wire the consumer's own fd-2 redirect before its stdout
@@ -3627,12 +3722,16 @@ impl Executor {
                 // Piped-plan member without one keeps the capture pipe
                 // the drain below relays through the fd-table face.
                 stderr_plan.wire(&mut process)?;
-                self.configure_stage_stderr(&consumers[index], &mut process, outgoing_stdout)?;
+                self.configure_stage_stderr(consumers[index], &mut process, outgoing_stdout)?;
                 // Consumer j's stdout is pipe[j+1]'s write end.
                 let (_, write) = &mut pipes[index + 1];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
@@ -3793,13 +3892,14 @@ impl Executor {
         // stays gated on producer_error, the collected stderr is still
         // only written on a clean producer, and the Err still propagates).
         let last_index = consumer_count - 1;
-        let stdout_target = if self.final_member_stdout_streams_to_host(
-            consumers.last().expect("pipeline has at least two stages"),
-        ) {
-            PipelineDrainTarget::StreamHostStdout
-        } else {
-            PipelineDrainTarget::Collect
-        };
+        let stdout_target =
+            if self.final_member_stdout_streams_to_host(consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?) {
+                PipelineDrainTarget::StreamHostStdout
+            } else {
+                PipelineDrainTarget::Collect
+            };
         let last_stdout = processes[last_index]
             .as_mut()
             .and_then(|member| member.stdout.take())
@@ -3898,7 +3998,7 @@ impl Executor {
         // rubash#2244 above): wait each member against its immediate
         // downstream so the Windows broken-pipe window only arms after
         // that downstream exited.
-        for index in 0..last_index {
+        for (index, result_slot) in results[..last_index].iter_mut().enumerate() {
             let (head, tail) = processes.split_at_mut(index + 1);
             let Some(member) = head.last_mut().and_then(|slot| slot.as_mut()) else {
                 // A spawn-failed member has no child to reap — its
@@ -3906,12 +4006,9 @@ impl Executor {
                 // (rubash#3091).
                 continue;
             };
-            let downstream = tail
-                .first_mut()
-                .expect("downstream member after index")
-                .as_mut();
+            let downstream = tail.first_mut().and_then(|slot| slot.as_mut());
             let status = wait_for_windows_pipeline_member(self, member, downstream)?;
-            results[index] = (
+            *result_slot = (
                 String::new(),
                 String::new(),
                 crate::executor::wait_status::process_exit_status(&status),
@@ -3920,7 +4017,9 @@ impl Executor {
         self.note_foreground_wait();
         if let Some(last) = processes
             .pop()
-            .expect("pipeline has at least two stages")
+            .ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?
             .as_mut()
         {
             let status = wait_pipeline_member_interruptibly(self, last)?;
@@ -3979,7 +4078,9 @@ impl Executor {
         }
 
         if producer_error.is_none() {
-            let final_command = *consumers.last().expect("pipeline has at least two stages");
+            let final_command = *consumers.last().ok_or_else(|| {
+                ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+            })?;
             self.write_concurrent_pipeline_output(final_command, &mut results[last_index])?;
         }
 
@@ -4425,6 +4526,8 @@ impl Executor {
     /// (rubash#2763) — the element died in its own do_redirections, and
     /// the sequential stage loop owns the dead-element verdict.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn spawn_wait_concurrent_external_stages(
         &mut self,
         commands: &[&CommandNode],
@@ -4624,9 +4727,9 @@ impl Executor {
             // rubash#1564: the application expands the values on this
             // shared executor — bracket it so binds land only in the
             // child's env (see restore_spec_env_into_process).
-            let saved_env = self.snapshot_spec_env(&commands[index]);
+            let saved_env = self.snapshot_spec_env(commands[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&commands[index], &mut process, program);
+            self.apply_external_environment(commands[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
@@ -4638,9 +4741,13 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("pipeline reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index + 1 < commands.len() {
                 // rubash#3402: the ambient fd-2 default comes from the
@@ -4653,11 +4760,15 @@ impl Executor {
                 stderr_plan.wire(&mut process)?;
                 // The member's own `2>...`/`2>&1` claims its stderr; wire
                 // it before the stdout pipe writer is transferred below.
-                self.configure_stage_stderr(&commands[index], &mut process, outgoing_stdout)?;
+                self.configure_stage_stderr(commands[index], &mut process, outgoing_stdout)?;
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
             } else {
                 if stream_stdout {
                     process.stdout(Stdio::inherit());
@@ -4671,12 +4782,12 @@ impl Executor {
             // diagnostic — a bare `line 1: Unknown error` hid which stage's
             // CreateProcess failed (and with which binary).
             // rubash#1688: pin the ambient descriptors for the stage.
-            let mut parent_side_dups = self.attach_ambient_fd_pins(&commands[index], &mut process);
+            let mut parent_side_dups = self.attach_ambient_fd_pins(commands[index], &mut process);
             // rubash#2308: the Text half of the ambient delivery
             // (heredoc bodies have no handle to pin); the parent-side
             // dups live until this stage's spawn resolves.
             parent_side_dups
-                .extend(self.attach_ambient_text_delivery(&commands[index], &mut process));
+                .extend(self.attach_ambient_text_delivery(commands[index], &mut process));
             self.stamp_spawn_cwd(&mut process);
             suppress_orphan_console(&mut process);
             // rubash#3456: a fatal arithmetic error in this member's
@@ -4843,7 +4954,9 @@ impl Executor {
             self.finish_dev_fd_operands(std::mem::take(&mut stage_dev_ops[index]));
             drop(std::mem::take(&mut stage_proc_ops[index]));
         }
-        let mut last = processes.pop().expect("pipeline has at least two stages");
+        let mut last = processes.pop().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
+        })?;
         debug_assert_eq!(processes.len(), last_index);
         self.note_foreground_wait();
         if let Some(last_child) = last.as_mut() {
@@ -4876,6 +4989,219 @@ impl Executor {
             }
         }
         Ok(Some(results))
+    }
+
+    /// rubash#4474: spawn an async pipeline body's external members DIRECTLY
+    /// as children of this shell, the way GNU's async path runs `a | b &` —
+    /// execute_async_command forks every member off the main shell and `$!`
+    /// names the LAST member (jobs.c carries that fork's pid; kill.def's pid
+    /// arm signals exactly one process, so `kill $!` takes down only the
+    /// last stage while the earlier members keep running). The `rubash -c`
+    /// wrapper respawn instead makes `$!` the wrapper pid, so `kill $!`
+    /// tore down a pipeline-level supervisor identity no member shared.
+    ///
+    /// The resolved background stdio triple (resolve_background_stdio) is
+    /// the job's fd face: member 0's stdin, and the LAST member's
+    /// stdout/stderr, land on it; inter-member plumbing is real OS pipes
+    /// created here. Members are admitted by the same per-stage resolver the
+    /// foreground concurrent path uses (concurrent_external_stage_spec),
+    /// tightened to the shapes this spawner can wire faithfully: no
+    /// output-side redirects on any member (GNU applies a member's own
+    /// redirects inside its forked child — the sequential/concurrent stage
+    /// executors own those), no input-side payload carriers on member 0,
+    /// no /dev/fd or /proc operands (they need the materializers the
+    /// foreground spawner drives), and no piped stderr plan (its drain
+    /// threads are a foreground relay). Any declined shape returns None and
+    /// keeps the wrapper respawn, whose behavior is unchanged.
+    ///
+    /// Returns the spawned members in pipeline order; a member whose
+    /// CreateProcess failed after resolution is GNU's execve-dead fork
+    /// child (rubash#3091): its diagnostic rides the shell's stderr, the
+    /// pipeline keeps running, and no pid is recorded for the dead slot.
+    /// An empty result means every member failed — the caller records no
+    /// job and answers the last member's spawn status, like the foreground
+    /// concurrent path's all-dead verdict.
+    ///
+    /// Windows-only for now: unix keeps the make_child-shaped wrapper
+    /// (whose members carry PR_SET_PDEATHSIG), because a unix twin of this
+    /// path must also setpgid each member into the job's process group
+    /// under job control (jobs.c:2390) before it can claim GNU's shape —
+    /// a follow-up that needs its own unix-side differential run.
+    #[cfg(windows)]
+    pub(in crate::executor) fn spawn_async_external_pipeline_stages(
+        &mut self,
+        stages: &[CommandNode],
+        stdio: [crate::executor::compound_exec::BackgroundStdio; 3],
+    ) -> Result<Option<Vec<(u32, std::process::Child)>>, ExecuteError> {
+        // Persistent fd>=3 entries need the wrapper's __RUBASH_FD_* channel
+        // (rubash#180) — the same veto the bare-simple direct spawn applies.
+        if self
+            .fd_table
+            .entries
+            .iter()
+            .any(|(fd, entry)| *fd >= 3 && !entry.closed)
+        {
+            return Ok(None);
+        }
+        // A piped fd-2 plan needs the foreground drain-and-relay threads;
+        // the wrapper owns those shapes.
+        let stderr_plan = self.concurrent_pipeline_stderr_plan();
+        if matches!(stderr_plan, ConcurrentPipelineStderr::Piped) {
+            return Ok(None);
+        }
+        let mut specs = Vec::with_capacity(stages.len());
+        for (index, stage) in stages.iter().enumerate() {
+            let is_last = index + 1 == stages.len();
+            // Output-side redirects, heredoc/here-string carriers and any
+            // explicit redirect list keep the wrapper: this spawner wires
+            // only the plain pipe face between members.
+            if !stage.redirects.is_empty()
+                || stage.redirect_out.is_some()
+                || stage.append.is_some()
+                || stage.redirect_err.is_some()
+                || stage.redirect_err_append.is_some()
+                || stage.heredoc.is_some()
+                || stage.heredoc_body.is_some()
+                || stage.heredoc_delimiter.is_some()
+                || !stage.heredoc_redirects.is_empty()
+                || stage.here_string.is_some()
+                || stage.here_string_carrier.is_some()
+            {
+                return Ok(None);
+            }
+            let Some(spec) = self.concurrent_external_stage_spec(stage, index, is_last) else {
+                return Ok(None);
+            };
+            // /dev/fd and /proc operands need the materializer passes the
+            // foreground spawner drives (dev_fd_operands/proc_operands);
+            // decline instead of leaking the raw spelling into argv.
+            if spec
+                .2
+                .iter()
+                .any(|arg| arg.contains("/dev/") || arg.contains("/proc/"))
+            {
+                return Ok(None);
+            }
+            specs.push(spec);
+        }
+
+        let member_count = stages.len();
+        let mut pipes: Vec<(Option<os_pipe::PipeReader>, Option<os_pipe::PipeWriter>)> =
+            Vec::with_capacity(member_count - 1);
+        for _ in 0..member_count - 1 {
+            let (read, write) = self.create_pipeline_pipe()?;
+            pipes.push((Some(read), Some(write)));
+        }
+        let background_stdio =
+            |resolved: &crate::executor::compound_exec::BackgroundStdio| -> Result<Stdio, ExecuteError> {
+                Ok(match resolved {
+                    crate::executor::compound_exec::BackgroundStdio::Inherit => Stdio::inherit(),
+                    crate::executor::compound_exec::BackgroundStdio::Null => Stdio::null(),
+                    crate::executor::compound_exec::BackgroundStdio::File(file) => {
+                        file.try_clone()
+                            .map_err(ExecuteError::IoError)?
+                            .into_stdio()
+                    }
+                })
+            };
+        let member0_stdin = || background_stdio(&stdio[0]);
+        let last_stdout = || background_stdio(&stdio[1]);
+        let last_stderr = || background_stdio(&stdio[2]);
+        let current_exe = std::env::current_exe()?;
+        let mut spawned: Vec<(u32, std::process::Child)> = Vec::with_capacity(member_count);
+        let mut last_failure: Option<i32> = None;
+        for (index, (program, expanded_name, args)) in specs.iter().enumerate() {
+            let is_last = index + 1 == member_count;
+            let (mut process, _) = if let Some(name) = internal_pipeline_program_name(program) {
+                let mut process = std::process::Command::new(&current_exe);
+                process.arg(format!("--internal-{name}")).args(args);
+                (process, false)
+            } else {
+                external_command_for_named_program_with_exec_name(
+                    program,
+                    Some(expanded_name),
+                    args,
+                    &self.shell_state.env_vars,
+                    self.bash_argv0_env_supplied(&stages[index].assignments),
+                    crate::executor::path::spawn_exec_name(
+                        expanded_name,
+                        program,
+                        &self.shell_state.env_vars,
+                    )
+                    .as_deref(),
+                )
+            };
+            // rubash#3932: a direct async spawn exports live-1
+            // (execute_cmd.c:4553/5816) — same fold as the bare-simple path.
+            if self.nofork_spawn_adjust_allowed() {
+                process.env("SHLVL", self.nofork_spawn_adjusted_shlvl());
+            }
+            let saved_env = self.snapshot_spec_env(&stages[index]);
+            let prefix_arith_before = self.snapshot_arithmetic_error_flags();
+            self.apply_external_environment(&stages[index], &mut process, program);
+            let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
+            self.restore_spec_env_into_process(saved_env, &mut process);
+            if index == 0 {
+                process.stdin(member0_stdin()?);
+            } else {
+                let read = pipes[index - 1].0.take().ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "pipeline reader already transferred",
+                    ))
+                })?;
+                process.stdin(stdio_from_transferred_handle(read));
+            }
+            if is_last {
+                process.stdout(last_stdout()?);
+            } else {
+                let write = pipes[index].1.take().ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "pipeline writer already transferred",
+                    ))
+                })?;
+                process.stdout(stdio_from_transferred_handle(write));
+            }
+            // Every member's fd 2 is the job's resolved stderr (GNU: the
+            // async fork inherits the shell's fd 2 as redirected).
+            process.stderr(last_stderr()?);
+            self.stamp_spawn_cwd(&mut process);
+            suppress_orphan_console(&mut process);
+            if let Some(status) = prefix_arith_status {
+                // The diagnostic already printed once during composition;
+                // GNU discards the element, so the child must never spawn.
+                drop(process);
+                last_failure = Some(status);
+                continue;
+            }
+            match crate::fault_injection::spawn_command(&mut process) {
+                Ok(child) => {
+                    let pid = child.id();
+                    adopt_orphan_console(pid);
+                    spawned.push((pid, child));
+                }
+                Err(error) => {
+                    // rubash#3091: a dead member does not abort the
+                    // pipeline — the diagnostic rides the member's fd 2
+                    // face (here the shell's stderr) and the pipeline
+                    // continues; dropping the Command releases this
+                    // member's pipe ends, so the neighbors see EOF/EPIPE
+                    // exactly as they would around a child that exited.
+                    let (diagnostic, status) =
+                        self.member_spawn_failure(program, expanded_name, &error);
+                    let _ = self.write_default_stderr(
+                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                            &diagnostic,
+                        ),
+                    );
+                    last_failure = Some(status);
+                }
+            }
+        }
+        if spawned.is_empty() {
+            self.exit_code = last_failure.unwrap_or(0);
+            return Ok(Some(Vec::new()));
+        }
+        Ok(Some(spawned))
     }
 
     /// rubash#761: an unbounded external producer chain feeding a pipeline
@@ -5029,14 +5355,22 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             let (_, write) = &mut pipes[index];
-            process.stdout(stdio_from_transferred_handle(
-                write.take().expect("producer writer already transferred"),
-            ));
+            process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                || {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "producer writer already transferred",
+                    ))
+                },
+            )?));
             // rubash#3308: the member's fd 2 is the ambient fd-table
             // binding — see the plan computed above the spawn loop.
             stderr_plan.wire(&mut process)?;
@@ -5119,10 +5453,9 @@ impl Executor {
         use std::os::unix::io::IntoRawFd;
         #[cfg(windows)]
         use std::os::windows::io::IntoRawHandle;
-        let tail_reader = pipes[tail_index - 1]
-            .0
-            .take()
-            .expect("tail reader already transferred");
+        let tail_reader = pipes[tail_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other("tail reader already transferred"))
+        })?;
         #[cfg(windows)]
         let tail_handle = tail_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -5136,6 +5469,7 @@ impl Executor {
                     adopted: false,
                     path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
                     is_socket: false,
+                    datagram_buf: Default::default(),
                 }))),
                 write: None,
                 closed: false,
@@ -5165,7 +5499,7 @@ impl Executor {
         // window (wait_for_windows_pipeline_member -> 141); on Unix the
         // wait is unbounded and the producer's reaped status is reported
         // verbatim — a genuine SIGPIPE death included (rubash#2250).
-        for index in 0..tail_index {
+        for (index, status_slot) in statuses[..tail_index].iter_mut().enumerate() {
             let (head, downstream) = processes.split_at_mut(index + 1);
             let Some(member) = head.last_mut().and_then(|slot| slot.as_mut()) else {
                 // A spawn-failed member has no child to reap — its
@@ -5181,7 +5515,7 @@ impl Executor {
                 // it exactly as it always did.
                 downstream.first_mut().and_then(|slot| slot.as_mut()),
             )?;
-            statuses[index] = crate::executor::wait_status::process_exit_status(&status);
+            *status_slot = crate::executor::wait_status::process_exit_status(&status);
         }
 
         // rubash#3308: relay the prefix members' collected stderr
@@ -5199,10 +5533,7 @@ impl Executor {
             }
         }
 
-        let mut tail_result = match tail_result? {
-            Some(triple) => triple,
-            None => (String::new(), String::new(), 0),
-        };
+        let mut tail_result = tail_result?.unwrap_or_default();
         // The in-shell tail's own fd-2 redirects (`2>/dev/null`, `2>file`,
         // `2>&1`) are routed here; the prefix producers already died on the
         // tail's dropped fd 0, so a discarded diagnostic cannot deadlock.
@@ -5510,18 +5841,26 @@ impl Executor {
                 }
             } else {
                 let (read, _) = &mut pipes[index - 1];
-                process.stdin(stdio_from_transferred_handle(
-                    read.take().expect("producer reader already transferred"),
-                ));
+                process.stdin(stdio_from_transferred_handle(read.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "producer reader already transferred",
+                        ))
+                    },
+                )?));
             }
             if index == last_index {
                 process.stdout(Stdio::piped());
                 process.stderr(Stdio::piped());
             } else {
                 let (_, write) = &mut pipes[index];
-                process.stdout(stdio_from_transferred_handle(
-                    write.take().expect("pipeline writer already transferred"),
-                ));
+                process.stdout(stdio_from_transferred_handle(write.take().ok_or_else(
+                    || {
+                        ExecuteError::IoError(std::io::Error::other(
+                            "pipeline writer already transferred",
+                        ))
+                    },
+                )?));
                 // Intermediate members keep the shell's fd 2 (GNU: the
                 // element's diagnostics land on the shared stream as
                 // produced) — the fd-table binding, never the raw
@@ -5596,7 +5935,11 @@ impl Executor {
             let position = processes
                 .iter()
                 .position(|(stage_index, _)| *stage_index == last_index)
-                .expect("last member process was spawned above");
+                .ok_or_else(|| {
+                    ExecuteError::IoError(std::io::Error::other(
+                        "last member process was spawned above",
+                    ))
+                })?;
             let mut child = processes.remove(position).1;
             if let Some(member) = child.as_mut() {
                 let stdout_target =
@@ -5632,10 +5975,11 @@ impl Executor {
         use std::os::unix::io::{AsRawFd, IntoRawFd};
         #[cfg(windows)]
         use std::os::windows::io::{AsRawHandle, IntoRawHandle};
-        let stage_reader = pipes[shell_index - 1]
-            .0
-            .take()
-            .expect("shell stage reader already transferred");
+        let stage_reader = pipes[shell_index - 1].0.take().ok_or_else(|| {
+            ExecuteError::IoError(std::io::Error::other(
+                "shell stage reader already transferred",
+            ))
+        })?;
         #[cfg(windows)]
         let stage_handle = stage_reader.into_raw_handle() as crate::fd::HANDLE;
         #[cfg(unix)]
@@ -5649,6 +5993,7 @@ impl Executor {
                     adopted: false,
                     path: std::path::PathBuf::from("<rubash-pipeline-stdin>"),
                     is_socket: false,
+                    datagram_buf: Default::default(),
                 }))),
                 write: None,
                 closed: false,
@@ -5705,7 +6050,9 @@ impl Executor {
         if let Some(mut last) = last_child {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -5722,7 +6069,9 @@ impl Executor {
         } else {
             for position in 0..processes.len() {
                 let (head, tail) = processes.split_at_mut(position + 1);
-                let (stage_idx, member) = head.last_mut().expect("member inside pipeline");
+                let Some((stage_idx, member)) = head.last_mut() else {
+                    continue;
+                };
                 let Some(member) = member.as_mut() else {
                     continue;
                 };
@@ -5747,10 +6096,7 @@ impl Executor {
             }
         }
 
-        let (shell_out, shell_err, shell_status) = match stage_result? {
-            Some(triple) => triple,
-            None => (String::new(), String::new(), 0),
-        };
+        let (shell_out, shell_err, shell_status) = stage_result?.unwrap_or_default();
         statuses[shell_index] = shell_status;
 
         let write_status = if last_is_process {
@@ -5849,6 +6195,8 @@ impl Executor {
     /// per-member statuses) or None when no >=2-member run precedes a
     /// shell-side tail.
     #[cfg(windows)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -5912,6 +6260,8 @@ impl Executor {
     /// keeps handling mixed pipelines. Full-materialization avoidance for
     /// Unix is the #206 follow-up.
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_prefix_concurrently(
         &mut self,
         _commands: &[&CommandNode],
@@ -5979,6 +6329,8 @@ impl Executor {
     /// control the terminal belongs to the job, so a terminal ^C never
     /// reaches the shell — the members' SIGINT death is the interrupt.
     #[cfg(unix)]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn wait_pipeline_job_control(
         &mut self,
         processes: Vec<std::process::Child>,
@@ -6253,7 +6605,7 @@ impl Executor {
         error: &io::Error,
     ) -> (String, i32) {
         let (message, status, sys_error) = crate::executor::external_inner::spawn_error_diagnostic(
-            &program.to_path_buf(),
+            program,
             &self.shell_state.cwd,
             error,
         );
@@ -6304,6 +6656,8 @@ impl Executor {
     }
 
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn execute_external_pipeline_concurrently(
         &mut self,
         commands: &[&CommandNode],
@@ -6583,7 +6937,7 @@ impl Executor {
             );
             dev_ops.exclude_std_fd_records();
             let (mut process, _) = external_command_for_named_program_with_exec_name(
-                &program,
+                program,
                 // The spec's already-expanded first field; re-reading
                 // words[0] with expand_word would re-strip data quotes
                 // (rubash#205) and re-run side effects.
@@ -6595,16 +6949,16 @@ impl Executor {
                 // shell-writer spawn above).
                 crate::executor::path::spawn_exec_name(
                     expanded_name,
-                    &program,
+                    program,
                     &self.shell_state.env_vars,
                 )
                 .as_deref(),
             );
             // Same tempenv application as the os_pipe path above.
             // rubash#1564: tempenv bracket, as in spawn_wait above.
-            let saved_env = self.snapshot_spec_env(&commands[index]);
+            let saved_env = self.snapshot_spec_env(commands[index]);
             let prefix_arith_before = self.snapshot_arithmetic_error_flags();
-            self.apply_external_environment(&commands[index], &mut process, program);
+            self.apply_external_environment(commands[index], &mut process, program);
             let prefix_arith_status = self.take_prefix_arith_failure(&prefix_arith_before);
             self.restore_spec_env_into_process(saved_env, &mut process);
 
@@ -6641,7 +6995,7 @@ impl Executor {
             stderr_plan.wire(&mut process)?;
 
             // rubash#1688: pin the ambient descriptors for the stage.
-            let mut parent_side_dups = self.attach_ambient_fd_pins(&commands[index], &mut process);
+            let mut parent_side_dups = self.attach_ambient_fd_pins(commands[index], &mut process);
             // rubash#2589: the operand pass's descriptor deliveries
             // (fresh-open handles, endpoint pipes) pin AFTER the
             // ambient pins so they win their own slots — the order
@@ -6651,7 +7005,7 @@ impl Executor {
             // (heredoc bodies have no handle to pin); the parent-side
             // dups live until this stage's spawn resolves.
             parent_side_dups
-                .extend(self.attach_ambient_text_delivery(&commands[index], &mut process));
+                .extend(self.attach_ambient_text_delivery(commands[index], &mut process));
             self.stamp_spawn_cwd(&mut process);
             suppress_orphan_console(&mut process);
             // rubash#2836 slice 4: under job control every stage joins
@@ -7010,12 +7364,12 @@ impl Executor {
                 crate::executor::wait_status::process_exit_status(&status),
             );
         }
-        return self.finish_concurrent_pipeline_results(
+        self.finish_concurrent_pipeline_results(
             commands,
             results,
             intermediate_stderr,
             capture_intermediate_stderr,
-        );
+        )
     }
 
     /// Shared tail of the Unix concurrent pipeline path (rubash#2836
@@ -7028,6 +7382,8 @@ impl Executor {
     /// drops at the caller's scope end, after this returns — that is the
     /// ordering the #2589/#2602 comment below records.
     #[cfg(not(windows))]
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn finish_concurrent_pipeline_results(
         &mut self,
         commands: &[&CommandNode],
@@ -7070,16 +7426,14 @@ impl Executor {
                 let _ = self.write_default_stderr(&output);
             }
         }
-        let write_status = self.write_pipeline_output(
-            commands[commands.len() - 1],
-            &results.last().unwrap().0,
-            false,
-        )?;
+        let last_stdout_text = results.last().map(|(out, _, _)| out.as_str()).unwrap_or("");
+        let write_status =
+            self.write_pipeline_output(commands[commands.len() - 1], last_stdout_text, false)?;
         if let Some((_, stderr, _)) = results.last() {
             if !stderr.is_empty() {
                 if let Some(capture) = &mut self.stderr_capture {
                     capture.write_all(
-                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&stderr),
+                        &crate::executor::substitution_metadata::shell_text_to_raw_bytes(stderr),
                     )?;
                 } else {
                     // rubash#3308: the last stage's collected stderr is
@@ -7189,14 +7543,12 @@ impl Executor {
             metadata.push(entry);
         }
         rebuilt.word_metadata = metadata;
-        rebuilt.word_kinds = std::iter::repeat(crate::lexer::TokenKind::Word)
-            .take(fields.len())
+        rebuilt.word_kinds = std::iter::repeat_n(crate::lexer::TokenKind::Word, fields.len())
             .chain(command.word_kinds.iter().skip(lead_idx + 1).cloned())
             .collect();
         if command.word_start_lines.len() == command.words.len() {
             let head_line = command.word_start_lines[lead_idx];
-            rebuilt.word_start_lines = std::iter::repeat(head_line)
-                .take(fields.len())
+            rebuilt.word_start_lines = std::iter::repeat_n(head_line, fields.len())
                 .chain(command.word_start_lines[lead_idx + 1..].iter().copied())
                 .collect();
         }
@@ -8817,6 +9169,18 @@ impl Executor {
                     args.iter().map(String::as_str),
                     &mut output,
                 )?;
+                // rubash#4445: the reader-less-pipe verdict for a payload
+                // past the pipe capacity (see inline_slot_dead_pipe_verdict).
+                if let Some((kept, stderr_line, status)) =
+                    self.inline_slot_dead_pipe_verdict("echo", output.len())
+                {
+                    output.truncate(kept);
+                    return Ok(Some((
+                        crate::executor::substitution_metadata::bytes_to_shell_text(&output),
+                        stderr_line,
+                        status,
+                    )));
+                }
                 Ok(Some((
                     crate::executor::substitution_metadata::bytes_to_shell_text(&output),
                     String::new(),
@@ -8831,7 +9195,7 @@ impl Executor {
                 // diagnostics (e.g. `printf '%d\n' 5 bad 7` prints 5,
                 // the `bad: invalid number` diagnostic, then 0, 7), and
                 // the two-Vec split loses that order.
-                let log = super::trap_stack_builtins::OrderedOutputLog::new();
+                let mut log = super::trap_stack_builtins::OrderedOutputLog::new();
                 // rubash#3453: tag printf's rendering pass boundaries
                 // into the log — the driver's stream routing drops the
                 // passes GNU's printf.def:819 ferror abort never
@@ -8845,6 +9209,26 @@ impl Executor {
                     &mut log.stderr_writer(),
                     Some(&mut pass_boundary),
                 )?;
+                // rubash#4445: the reader-less-pipe verdict for a payload
+                // past the pipe capacity (see inline_slot_dead_pipe_verdict).
+                // The fold runs on the ordered log so the stream routing
+                // sees the truncated fd-1 channel plus the trailing
+                // diagnostic chunk, keeping every transport consistent.
+                let mut status = status;
+                {
+                    let written: usize = log
+                        .chunks()
+                        .iter()
+                        .filter(|(fd, _)| *fd == 1)
+                        .map(|(_, bytes)| bytes.len())
+                        .sum();
+                    if let Some((kept, stderr_line, verdict)) =
+                        self.inline_slot_dead_pipe_verdict("printf", written)
+                    {
+                        log.truncate_stdout_channel(kept, stderr_line.as_bytes());
+                        status = verdict;
+                    }
+                }
                 let mut output = Vec::new();
                 let mut stderr = Vec::new();
                 let mut chunks = Vec::new();
@@ -8998,7 +9382,12 @@ impl Executor {
                 // `cat <&3` continues from — this report is the missing
                 // consumption-amount channel for the inline arm.
                 self.pipeline_stdin_consumed.set(Some(spec.consumed(input)));
-                Ok(Some((output, String::new(), 0)))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "head",
+                    output,
+                    String::new(),
+                    0,
+                )))
             }
             Some(PipelineSlot::Cat) => {
                 // rubash#2066: this arm IS the in-process layer, so the
@@ -9218,7 +9607,9 @@ impl Executor {
                     let output = crate::executor::substitution_metadata::bytes_to_shell_text(
                         &cat_format(&stream, &options),
                     );
-                    return Ok(Some((output, stderr, status)));
+                    return Ok(Some(
+                        self.fold_inline_external_dead_pipe("cat", output, stderr, status),
+                    ));
                 }
                 let output = if options.identity() {
                     // Byte-identical passthrough keeps the transport text
@@ -9239,7 +9630,12 @@ impl Executor {
                         &options,
                     ))
                 };
-                Ok(Some((output, String::new(), 0)))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "cat",
+                    output,
+                    String::new(),
+                    0,
+                )))
             }
             Some(PipelineSlot::Sed) => {
                 // rubash#2066: same host-flag gate as the cat arm above —
@@ -9287,7 +9683,12 @@ impl Executor {
                     // folds the shared cursor (a stream reader's sed
                     // consumes its whole input).
                     self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((output, String::new(), 0)))
+                    Ok(Some(self.fold_inline_external_dead_pipe(
+                        "sed",
+                        output,
+                        String::new(),
+                        0,
+                    )))
                 } else {
                     self.execute_external_pipeline_stage(
                         command,
@@ -9363,7 +9764,12 @@ impl Executor {
                 // report the full consumption so the driver folds the
                 // shared cursor (a stream reader's grep reads to EOF).
                 self.pipeline_stdin_consumed.set(Some(input.len()));
-                Ok(Some((output, String::new(), i32::from(selected == 0))))
+                Ok(Some(self.fold_inline_external_dead_pipe(
+                    "grep",
+                    output,
+                    String::new(),
+                    i32::from(selected == 0),
+                )))
             }
             Some(PipelineSlot::Wc) => {
                 let args: Vec<String> = command.words[1..]
@@ -9474,13 +9880,33 @@ impl Executor {
                         Some(&mut stage_preopened),
                     )
                 } else if args.len() == 2 && matches!(args[0].as_str(), "\\n" | "\n") {
-                    // rubash#3456: committed to the inline arm — probe the prefix.
-                    if let Some(status) = self.pipeline_prefix_arith_status(command) {
-                        return Ok(Some((String::new(), String::new(), status)));
+                    if let Some(target_set) =
+                        inline_expand_tr_set(&args[1]).filter(|set| set.len() == 1)
+                    {
+                        // rubash#3456: committed to the inline arm — probe the prefix.
+                        if let Some(status) = self.pipeline_prefix_arith_status(command) {
+                            return Ok(Some((String::new(), String::new(), status)));
+                        }
+                        // rubash#2029: full consumer — fold report (see wc).
+                        self.pipeline_stdin_consumed.set(Some(input.len()));
+                        let mut buf = [0u8; 4];
+                        let replacement = target_set[0].encode_utf8(&mut buf);
+                        Ok(Some(self.fold_inline_external_dead_pipe(
+                            "tr",
+                            input.replace('\n', replacement),
+                            String::new(),
+                            0,
+                        )))
+                    } else {
+                        // rubash#4524: SET2 has escapes, multiple chars, classes, or is
+                        // empty — defer to the real external `tr`.
+                        self.execute_external_pipeline_stage(
+                            command,
+                            input,
+                            stdin_inherit,
+                            Some(&mut stage_preopened),
+                        )
                     }
-                    // rubash#2029: full consumer — fold report (see wc).
-                    self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((input.replace('\n', &args[1]), String::new(), 0)))
                 } else if args.len() == 2
                     && inline_expand_tr_set(&args[0]).is_some()
                     && inline_expand_tr_set(&args[1]).is_some()
@@ -9491,7 +9917,8 @@ impl Executor {
                     }
                     // rubash#2029: full consumer — fold report (see wc).
                     self.pipeline_stdin_consumed.set(Some(input.len()));
-                    Ok(Some((
+                    Ok(Some(self.fold_inline_external_dead_pipe(
+                        "tr",
                         translate_tr(input, &args[0], &args[1]),
                         String::new(),
                         0,
@@ -10155,7 +10582,7 @@ impl Executor {
     /// donor's offset unmoved. Mirrors stage_fd_alias_source's
     /// winner search (the redirects list first, then the
     /// synthesized `redirect_in`); only consulted when that search
-
+    ///
     /// rubash#2003: leave the fd that element 0's payload was resolved
     /// from holding that payload as a buffered endpoint, so the stage's
     /// descriptor-channel consumers read the same bytes through the
@@ -10455,16 +10882,14 @@ pub(in crate::executor) fn parse_head_line_count(args: &[String]) -> Option<Head
             value
         } else if let Some(value) = arg.strip_prefix("-n") {
             value
-        } else if let Some(value) = arg.strip_prefix('-') {
+        } else {
+            let value = arg.strip_prefix('-')?;
             if value.is_empty() || !value.chars().all(|ch| ch.is_ascii_digit()) {
                 return None;
             }
             count = Some(HeadLineCount::First(value.parse::<usize>().ok()?));
             index += 1;
             continue;
-        } else {
-            // A bare operand (file or `-`) is not representable inline.
-            return None;
         };
         count = Some(parse_head_count_operand(value)?);
         index += 1;
@@ -10978,6 +11403,7 @@ fn normalize_pipeerr_stage(command: &CommandNode) -> CommandNode {
         target_start_position: None,
         append: false,
         clobber: false,
+        memo_source: None,
     };
     normalized.redirects.push(dup.clone());
     normalized.redirect_err = Some(Box::new(dup));
@@ -11029,7 +11455,7 @@ fn fold_trivial_group_stderr(command: CommandNode) -> CommandNode {
     {
         return command;
     }
-    let group_stderr: Vec<_> = command.redirects.iter().cloned().collect();
+    let group_stderr: Vec<_> = command.redirects.to_vec();
     if group_stderr.is_empty() {
         return command;
     }

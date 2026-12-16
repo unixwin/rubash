@@ -233,16 +233,15 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
             return Some(close);
         }
     }
-    let replacement_context = input.find('/').is_some_and(|slash| {
-        !input[..slash].contains(':')
-            && input[..slash]
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '#')
-    });
+    // rubash#4513: GNU parse.y (`read_token_word` / `parse_matched_pair`,
+    // :5419-5437) and subst.c (`extract_dollar_brace_string` :1954 /
+    // `skip_to_delim` :2199) treat single/double quotes inside `${var/pat/repl}`
+    // as normal quoted segments where `}` is literal data, never as an
+    // unquoted closer. Keep `replacement_context: false` unconditionally.
     let context = BraceContext {
         outer_double_quote,
         posix,
-        replacement_context,
+        replacement_context: false,
         initial_state: DolbraceState::Param,
     };
     if let Some(scan) = scan_braced_parameter_body(input, context) {
@@ -253,16 +252,6 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
     let mut single = false;
     let mut double = false;
     let mut saw_quote = false;
-    // In `${var/pattern/replacement}`, quotes in the pattern and replacement
-    // are part of the parameter operation. They must not hide the operation's
-    // closing brace from the outer `${...}` scanner. A colon before the slash
-    // identifies other forms such as `${var:-word/with/slashes}`.
-    let replacement_context = input.find('/').is_some_and(|slash| {
-        !input[..slash].contains(':')
-            && input[..slash]
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '#')
-    });
     while let Some((index, ch)) = chars.next() {
         // GNU Bash treats `\` plus the next character as one unit while
         // scanning `${...}` (extract_dollar_brace_string advances by two).
@@ -296,7 +285,7 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
             depth += 1;
             continue;
         }
-        if ch == '}' && (replacement_context || (!single && (!double || depth > 0 || !saw_quote))) {
+        if ch == '}' && !single && (!double || depth > 0 || !saw_quote) {
             if depth == 0 {
                 return Some(index);
             }
@@ -741,14 +730,15 @@ fn parameter_substring_bytes(value: &str, offset: isize, length: Option<isize>) 
 /// The byte view of a word: raw-byte marker pairs (substitution_metadata)
 /// decode back to the bytes they carry, everything else keeps its UTF-8 bytes.
 fn locale_byte_span(value: &str) -> Vec<u8> {
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
+    let has_raw_marker =
+        char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+            .is_some_and(|sentinel| value.contains(sentinel));
     // rubash#1635: decode under the same two-trigger condition as
     // parameter_char_length — a U+E400 literal-escape pair is one data
     // character, so substring offsets/lengths must walk the decoded
     // view for it too, not only for raw-byte pairs.
     let literal_escape = crate::executor::markers::LITERAL_CHAR_ESCAPE;
-    if value.contains(sentinel) || value.contains(literal_escape) {
+    if has_raw_marker || value.contains(literal_escape) {
         crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes())
     } else {
         value.as_bytes().to_vec()
@@ -1130,6 +1120,29 @@ mod tests {
     }
 
     #[test]
+    fn matching_parameter_brace_skips_quoted_brace_in_patsub_replacement() {
+        let single_quoted = "y//a/'${B}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, true, false),
+            Some(single_quoted.len() - 1)
+        );
+        assert_eq!(
+            matching_parameter_brace_in_context(single_quoted, false, false),
+            Some(single_quoted.len() - 1)
+        );
+        let sq_brace = "y//a/'}'}";
+        assert_eq!(
+            matching_parameter_brace_in_context(sq_brace, true, false),
+            Some(sq_brace.len() - 1)
+        );
+        let dq_brace = r#"y//a/"}"}"#;
+        assert_eq!(
+            matching_parameter_brace_in_context(dq_brace, true, false),
+            Some(dq_brace.len() - 1)
+        );
+    }
+
+    #[test]
     fn matching_parameter_brace_plain_body_fast_arm_matches_scanner() {
         // The inert-prefix fast arm returns the first `}`; every one of
         // these has no byte that GNU's extract_dollar_brace_string
@@ -1257,7 +1270,7 @@ mod tests {
         // A 3-byte character sequence: cutting two bytes must land mid-way
         // through the first character rather than back off to a boundary.
         let value = "ಇಳಿಕೆ";
-        let byte_total = value.as_bytes().len();
+        let byte_total = value.len();
         let cut = parameter_substring_bytes(value, 0, Some(2));
         assert_eq!(
             crate::executor::substitution_metadata::shell_text_to_raw_bytes(&cut),

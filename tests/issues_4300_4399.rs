@@ -11,6 +11,8 @@ mod issue4322_quoted_nested_comsub_regressions;
 mod issue4323_arith_prescan_verdict_regressions;
 #[path = "issues_4300_4399/issue4323_arith_seed_scratch_regressions.rs"]
 mod issue4323_arith_seed_scratch_regressions;
+#[path = "issues_4300_4399/issue4324_expansion_operator_fastpath_regressions.rs"]
+mod issue4324_expansion_operator_fastpath_regressions;
 #[path = "issues_4300_4399/issue4325_redirect_walk_collapse_regressions.rs"]
 mod issue4325_redirect_walk_collapse_regressions;
 #[path = "issues_4300_4399/issue4332_foreground_wait_quantum_regressions.rs"]

@@ -36,10 +36,8 @@ fn xtrace_contains_shell_metas(value: &str) -> bool {
                     return true;
                 }
             }
-            '#' => {
-                if index == 0 {
-                    return true;
-                }
+            '#' if index == 0 => {
+                return true;
             }
             _ => {}
         }
@@ -265,7 +263,7 @@ impl Executor {
         if self.pattern_word_is_silent(&format!("!{ref_expr}"), true, false) {
             return Some(String::new());
         }
-        let values = self.indirect_target_values(&target_expr);
+        let values = self.indirect_target_values(target_expr);
         if values.is_empty() {
             return Some(String::new());
         }
@@ -300,7 +298,7 @@ impl Executor {
                 ),
             })
             .collect::<Vec<_>>();
-        Some(self.join_expanded_array_values(values, &target_expr))
+        Some(self.join_expanded_array_values(values, target_expr))
     }
 
     pub(in crate::executor) fn indirect_target_values(&self, target_expr: &str) -> Vec<String> {
@@ -312,6 +310,9 @@ impl Executor {
         // target — element 0, most often "0" — as an unset variable
         // (rubash#1566). GNU's valid_number (general.c:248) accepts
         // leading zeros, so "007" designates $7 (rubash#3784).
+        if matches!(target_expr, "@" | "*") {
+            return self.shell_state.positional_window().to_vec();
+        }
         if let Ok(index) = target_expr.parse::<usize>() {
             return self.numeric_parameter_value(index).into_iter().collect();
         }
@@ -1352,7 +1353,7 @@ where
             None => break,
         }
     }
-    if !window.iter().all(|ch| ch.to_digit(8).is_some()) {
+    if !window.iter().all(|ch| ch.is_digit(8)) {
         return PromptOctal::Literal;
     }
     for _ in 1..window.len() {

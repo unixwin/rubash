@@ -431,7 +431,7 @@ impl Executor {
                     let option = word[1..].chars().next().unwrap_or('-');
                     return self.mapfile_invalid_option(cmd, command_name, option, &mut stderr);
                 }
-                word if word.is_empty() => {
+                "" => {
                     if array_name.is_none() {
                         // GNU builtins/mapfile.def:330: empty array name
                         // reports "empty array variable name" (EX_USAGE),

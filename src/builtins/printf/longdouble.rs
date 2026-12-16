@@ -273,7 +273,10 @@ impl BigUint {
         while !work.is_zero() {
             chunks.push(work.divmod_small(1_000_000_000));
         }
-        let mut out = chunks.pop().unwrap().to_string();
+        let Some(first) = chunks.pop() else {
+            return "0".to_string();
+        };
+        let mut out = first.to_string();
         while let Some(chunk) = chunks.pop() {
             out.push_str(&format!("{chunk:09}"));
         }
@@ -333,12 +336,12 @@ fn round_scaled_to_ld(
 ) -> (FloatVal, bool) {
     debug_assert!(!n.is_zero() && !d.is_zero());
     let binary_exp = floor_log2_ratio(n, d) + shift;
-    if binary_exp >= LD_MAX_UNBIASED_EXP + 1 {
+    if binary_exp > LD_MAX_UNBIASED_EXP {
         // At or above 2^16384: rounds to infinity (ERANGE always: the
         // rounded result differs from any finite value here).
         return (FloatVal::Infinite { neg }, true);
     }
-    if binary_exp <= LD_MIN_NORMAL_UNBIASED_EXP - 1 {
+    if binary_exp < LD_MIN_NORMAL_UNBIASED_EXP {
         // Denormal range: round value * 2^16445 to an integer.
         let (doubled, rem) = scaled_divmod(n, d, shift + 16446);
         debug_assert!(doubled.bit_len() <= 64);
@@ -391,7 +394,7 @@ fn round_scaled_to_ld(
             // (larger values returned early above).
             mant = 1u64 << 63;
             exp += 1;
-            if exp + 63 >= LD_MAX_UNBIASED_EXP + 1 {
+            if exp + 63 > LD_MAX_UNBIASED_EXP {
                 return (FloatVal::Infinite { neg }, true);
             }
         }

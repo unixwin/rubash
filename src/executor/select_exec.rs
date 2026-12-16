@@ -235,7 +235,7 @@ impl Executor {
         let result = self.with_loop_fd_heredocs(cmd, |executor| {
             executor.with_command_input_redirects(cmd, |executor| {
                 executor.with_ambient_line(select_line, |executor| {
-                    executor.execute_select_loop(&select_command, &values)
+                    executor.execute_select_loop(select_command, &values)
                 })
             })
         });
@@ -683,21 +683,17 @@ impl Executor {
         let indices_len = number_len(list_len);
         max_elem_len += indices_len + RP_SPACE_LEN + 2;
 
-        let mut cols = if max_elem_len > 0 {
-            cols_width / max_elem_len
-        } else {
-            1
-        };
+        let mut cols = cols_width.checked_div(max_elem_len).unwrap_or(1);
         if cols == 0 {
             cols = 1;
         }
         let mut rows = if list_len > 0 {
-            list_len / cols + usize::from(list_len % cols != 0)
+            list_len / cols + usize::from(!list_len.is_multiple_of(cols))
         } else {
             1
         };
         cols = if list_len > 0 {
-            list_len / rows + usize::from(list_len % rows != 0)
+            list_len / rows + usize::from(!list_len.is_multiple_of(rows))
         } else {
             1
         };

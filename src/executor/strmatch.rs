@@ -432,10 +432,8 @@ fn patscan(pat: &[char], delim: char, flags: u32) -> Option<usize> {
                     pnest -= 1;
                 }
             }
-            '|' => {
-                if bnest == 0 && pnest == 0 && delim == '|' {
-                    return Some(s + 1);
-                }
+            '|' if bnest == 0 && pnest == 0 && delim == '|' => {
+                return Some(s + 1);
             }
             _ => {}
         }

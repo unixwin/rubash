@@ -148,7 +148,7 @@ fn simple_glob_matches(pattern: &str, word: &str, nocase: bool) -> Option<bool> 
     let matches_char = |pat: char, target: char| {
         pat == '?'
             || (if nocase {
-                pat.to_ascii_lowercase() == target.to_ascii_lowercase()
+                chars_match_nocase_locale(pat, target)
             } else {
                 pat == target
             })
@@ -224,11 +224,29 @@ fn simple_glob_matches(pattern: &str, word: &str, nocase: bool) -> Option<bool> 
 fn literal_pattern_equality(pattern: &str, word: &str, nocase: bool) -> Option<bool> {
     pattern_is_plain_literal(pattern).then(|| {
         if nocase {
-            word.eq_ignore_ascii_case(pattern)
+            eq_ignore_case_locale(word, pattern)
         } else {
             word == pattern
         }
     })
+}
+
+pub(in crate::executor) fn eq_ignore_case_locale(left: &str, right: &str) -> bool {
+    if (left.is_ascii() && right.is_ascii()) || !crate::locale::is_utf8() {
+        return left.eq_ignore_ascii_case(right);
+    }
+    left.chars()
+        .map(crate::locale::simple_case_lower)
+        .eq(right.chars().map(crate::locale::simple_case_lower))
+}
+
+#[inline]
+fn chars_match_nocase_locale(a: char, b: char) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(&b)
+    } else {
+        crate::locale::simple_case_lower(a) == crate::locale::simple_case_lower(b)
+    }
 }
 
 /// Whether `pattern` belongs to the plain-literal class gated on in
@@ -347,7 +365,9 @@ pub(in crate::executor) fn split_text_chars_into_byte_units(chars: Vec<char>) ->
         if char_is_text_non_ascii(ch) {
             let mut buf = [0u8; 4];
             for byte in ch.encode_utf8(&mut buf).as_bytes() {
-                out.push(char::from_u32(BYTE_CHAR_BASE + u32::from(*byte)).unwrap());
+                if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + u32::from(*byte)) {
+                    out.push(byte_char);
+                }
             }
         } else {
             out.push(ch);
@@ -432,10 +452,11 @@ pub(in crate::executor) fn flatten_pattern_to_byte_chars(pattern: &str) -> Vec<c
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
                 {
                     chars.next();
-                    output.push(
+                    if let Some(byte_char) =
                         char::from_u32(BYTE_CHAR_BASE + (next as u32 - RAW_BYTE_MARKER_FIRST))
-                            .expect("byte-char is valid"),
-                    );
+                    {
+                        output.push(byte_char);
+                    }
                 }
                 _ => output.push(ch),
             }
@@ -469,13 +490,17 @@ pub(in crate::executor) fn flatten_pattern_to_byte_chars(pattern: &str) -> Vec<c
             // arm below must not claim it: mapping the marker to byte 0x18
             // matches nothing and turned `${red//\\[\\e/}` (exp.tests
             // exp5.sub) into a silent no-op.
-            output.push(char::from_u32(BYTE_CHAR_BASE + 0x5C).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + 0x5C) {
+                output.push(byte_char);
+            }
         } else if (ch as u32) < 0x20 {
             // A literal C0 char (0x01..=0x1f) is a re-materialized byte
             // (substitution_result_visible_text / printf octal escapes):
             // normalize to its byte-char so it meets the pair spelling of
             // the same byte on the other side.
-            output.push(char::from_u32(BYTE_CHAR_BASE + ch as u32).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + ch as u32) {
+                output.push(byte_char);
+            }
         } else {
             // Verbatim: syntax chars (* ? [ ] \) stay for the matcher's
             // operator arms, ASCII members stay so bracket class names
@@ -512,11 +537,9 @@ fn try_consume_ctlesc_quoted_pair(
     if !(RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(payload as u32)) {
         return None;
     }
+    let byte_char = char::from_u32(BYTE_CHAR_BASE + (payload as u32 - RAW_BYTE_MARKER_FIRST))?;
     *chars = probe;
-    Some(
-        char::from_u32(BYTE_CHAR_BASE + (payload as u32 - RAW_BYTE_MARKER_FIRST))
-            .expect("byte-char is valid"),
-    )
+    Some(byte_char)
 }
 
 /// Rewrite the `U+E319<hex><hex>;` payload spelling
@@ -558,11 +581,13 @@ fn decode_payload_sentinels_to_pairs(text: &str) -> String {
         };
         match byte {
             Some(byte) => {
-                output.push(char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid"));
-                output.push(
-                    char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32)
-                        .expect("marker char is valid"),
-                );
+                if let (Some(esc), Some(marker)) = (
+                    char::from_u32(RAW_BYTE_MARKER_ESCAPE),
+                    char::from_u32(RAW_BYTE_MARKER_FIRST + byte as u32),
+                ) {
+                    output.push(esc);
+                    output.push(marker);
+                }
                 chars.next();
                 chars.next();
                 chars.next();
@@ -591,10 +616,11 @@ pub(in crate::executor) fn flatten_word_to_byte_chars(word: &str) -> Vec<char> {
                     if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
                 {
                     chars.next();
-                    output.push(
+                    if let Some(byte_char) =
                         char::from_u32(BYTE_CHAR_BASE + (next as u32 - RAW_BYTE_MARKER_FIRST))
-                            .expect("byte-char is valid"),
-                    );
+                    {
+                        output.push(byte_char);
+                    }
                 }
                 _ => output.push(ch),
             }
@@ -618,7 +644,9 @@ pub(in crate::executor) fn flatten_word_to_byte_chars(word: &str) -> Vec<char> {
             }
         } else if (ch as u32) < 0x20 {
             // Literal C0 char = re-materialized byte (see the pattern side).
-            output.push(char::from_u32(BYTE_CHAR_BASE + ch as u32).expect("byte-char"));
+            if let Some(byte_char) = char::from_u32(BYTE_CHAR_BASE + ch as u32) {
+                output.push(byte_char);
+            }
         } else {
             // Verbatim literal (see the pattern side for the arity note).
             output.push(ch);
@@ -718,64 +746,6 @@ fn case_pattern_atom_matches(
         // sc == '\\' && n+1 == se breaks out as a match).
         '\\' => (candidate == '\\' && is_last_word_char, pattern_index + 1),
         literal => (chars_match(literal, candidate, nocase), pattern_index + 1),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{case_pattern_matches, case_pattern_matches_nocase};
-
-    #[test]
-    fn wildcard_matching_handles_long_words_without_recursion() {
-        let word = "x".repeat(32 * 1024);
-
-        assert!(case_pattern_matches("*x*", &word));
-        assert!(!case_pattern_matches("*missing*", &word));
-    }
-
-    #[test]
-    fn wildcard_matching_backtracks_after_a_partial_literal_match() {
-        assert!(case_pattern_matches("*ab", "aab"));
-        assert!(case_pattern_matches_nocase("*foo*", "PATH_FOO_VALUE"));
-    }
-
-    /// exp.tests exp5.sub pins `${red//\\[\\e/}` -> `[0;31m\]` and the
-    /// follow-up `${foo//[0;31m\\/}` -> `]`. Both patterns carry the
-    /// literal-backslash marker (\x18), which trips the byte-char gate, so
-    /// these exercise the flattened path end to end. The #729 rewrite
-    /// mapped the marker through the generic C0 arm to byte 0x18 (which
-    /// matches nothing) and both substitutions went silent; the marker
-    /// must normalize to the backslash byte.
-    #[test]
-    fn flattened_literal_backslash_marker_matches_backslash() {
-        assert!(case_pattern_matches("\u{18}[\u{18}e", "\\[\\e"));
-        assert!(!case_pattern_matches("\u{18}[\u{18}e", "\\[\\E"));
-        assert!(case_pattern_matches("[0;31m\u{18}", "[0;31m\\"));
-        assert!(!case_pattern_matches("[0;31m\u{18}", "[0;31m]"));
-    }
-
-    /// GNU matches bytes, not chars (subst.c glob_pattern_patscan walks
-    /// unsigned char buffers): a word carrying a raw-byte marker pair for
-    /// a single byte must match a single-char pattern. Regression test
-    /// for the word-side blind spot in the byte-spelling gate: previously
-    /// only the pattern side was checked, so `[[ $x == ? ]]` with a
-    /// carried 0x11 byte fell through to the plain char-wise matcher and
-    /// wrongly failed (the two-char marker spelling never equals one `?`).
-    #[test]
-    fn carried_byte_matches_single_char_pattern() {
-        // \u{e000}\u{e012} is the stored spelling of byte 0x11
-        // (RAW_BYTE_MARKER_ESCAPE + FIRST + byte).
-        let carried = "\u{e000}\u{e012}";
-        assert!(case_pattern_matches("?", carried));
-        assert!(case_pattern_matches_nocase("?", carried));
-        assert!(case_pattern_matches("*", carried));
-        assert!(!case_pattern_matches("??", carried));
-        assert!(!case_pattern_matches("x", carried));
-        // Plain words without marker spellings keep the old behavior.
-        assert!(case_pattern_matches("?", "q"));
-        assert!(!case_pattern_matches("??", "q"));
-        assert!(case_pattern_matches("a", "a"));
-        assert!(!case_pattern_matches("a", "b"));
     }
 }
 
@@ -1131,7 +1101,7 @@ fn chars_match(pattern: char, candidate: char, nocase: bool) -> bool {
         return pattern.is_ascii() && pattern as u32 == c as u32;
     }
     if nocase {
-        pattern.eq_ignore_ascii_case(&candidate)
+        chars_match_nocase_locale(pattern, candidate)
     } else {
         pattern == candidate
     }
@@ -1146,7 +1116,7 @@ fn comparable_char(ch: char, nocase: bool) -> char {
         return char::from(byte);
     }
     if nocase {
-        ch.to_ascii_lowercase()
+        crate::locale::simple_case_lower(ch)
     } else {
         ch
     }
@@ -1211,3 +1181,61 @@ fn posix_class_matches(class: &str, candidate: char) -> bool {
     }
 }
 use super::extglob::extglob_matches_at_with_case;
+
+#[cfg(test)]
+mod tests {
+    use super::{case_pattern_matches, case_pattern_matches_nocase};
+
+    #[test]
+    fn wildcard_matching_handles_long_words_without_recursion() {
+        let word = "x".repeat(32 * 1024);
+
+        assert!(case_pattern_matches("*x*", &word));
+        assert!(!case_pattern_matches("*missing*", &word));
+    }
+
+    #[test]
+    fn wildcard_matching_backtracks_after_a_partial_literal_match() {
+        assert!(case_pattern_matches("*ab", "aab"));
+        assert!(case_pattern_matches_nocase("*foo*", "PATH_FOO_VALUE"));
+    }
+
+    /// exp.tests exp5.sub pins `${red//\\[\\e/}` -> `[0;31m\]` and the
+    /// follow-up `${foo//[0;31m\\/}` -> `]`. Both patterns carry the
+    /// literal-backslash marker (\x18), which trips the byte-char gate, so
+    /// these exercise the flattened path end to end. The #729 rewrite
+    /// mapped the marker through the generic C0 arm to byte 0x18 (which
+    /// matches nothing) and both substitutions went silent; the marker
+    /// must normalize to the backslash byte.
+    #[test]
+    fn flattened_literal_backslash_marker_matches_backslash() {
+        assert!(case_pattern_matches("\u{18}[\u{18}e", "\\[\\e"));
+        assert!(!case_pattern_matches("\u{18}[\u{18}e", "\\[\\E"));
+        assert!(case_pattern_matches("[0;31m\u{18}", "[0;31m\\"));
+        assert!(!case_pattern_matches("[0;31m\u{18}", "[0;31m]"));
+    }
+
+    /// GNU matches bytes, not chars (subst.c glob_pattern_patscan walks
+    /// unsigned char buffers): a word carrying a raw-byte marker pair for
+    /// a single byte must match a single-char pattern. Regression test
+    /// for the word-side blind spot in the byte-spelling gate: previously
+    /// only the pattern side was checked, so `[[ $x == ? ]]` with a
+    /// carried 0x11 byte fell through to the plain char-wise matcher and
+    /// wrongly failed (the two-char marker spelling never equals one `?`).
+    #[test]
+    fn carried_byte_matches_single_char_pattern() {
+        // \u{e000}\u{e012} is the stored spelling of byte 0x11
+        // (RAW_BYTE_MARKER_ESCAPE + FIRST + byte).
+        let carried = "\u{e000}\u{e012}";
+        assert!(case_pattern_matches("?", carried));
+        assert!(case_pattern_matches_nocase("?", carried));
+        assert!(case_pattern_matches("*", carried));
+        assert!(!case_pattern_matches("??", carried));
+        assert!(!case_pattern_matches("x", carried));
+        // Plain words without marker spellings keep the old behavior.
+        assert!(case_pattern_matches("?", "q"));
+        assert!(!case_pattern_matches("??", "q"));
+        assert!(case_pattern_matches("a", "a"));
+        assert!(!case_pattern_matches("a", "b"));
+    }
+}

@@ -179,8 +179,8 @@ pub(super) fn parse_arithmetic_for_command(
     let (body_open_delimiter_metadata, body_close_delimiter_metadata) =
         command_body_delimiter_metadata(
             body_kind,
-            do_keyword_metadata.as_ref(),
-            end_keyword_metadata.as_ref(),
+            do_keyword_metadata.as_deref(),
+            end_keyword_metadata.as_deref(),
             body_open_delimiter.as_deref(),
             body_close_delimiter.as_deref(),
         );

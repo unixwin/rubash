@@ -124,7 +124,7 @@ pub(crate) fn derived_level(is_flag_set: impl Fn(&str) -> bool, bash_compat: Opt
     }
     match bash_compat {
         None => DEFAULT_COMPAT_LEVEL,
-        Some(raw) if raw.is_empty() => DEFAULT_COMPAT_LEVEL,
+        Some("") => DEFAULT_COMPAT_LEVEL,
         Some(raw) => parse_bash_compat_value(raw).unwrap_or(DEFAULT_COMPAT_LEVEL),
     }
 }

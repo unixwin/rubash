@@ -1,5 +1,6 @@
 use super::*;
 use std::hash::BuildHasher;
+use std::path::Path;
 
 /// rubash#2272: the command's own pre_exec pin list. On Unix the
 /// pins carry raw fds; on other platforms the list stays empty (the
@@ -40,8 +41,7 @@ impl AmbientDevicePin {
     pub(in crate::executor) fn full_device(readable: bool, slot: u32) -> Self {
         /// SAFETY: the byte string is NUL-terminated with no
         /// interior NUL.
-        const PATH: &std::ffi::CStr =
-            unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(b"/dev/full\0") };
+        const PATH: &std::ffi::CStr = c"/dev/full";
         Self {
             path: PATH,
             readable,
@@ -556,6 +556,9 @@ pub(in crate::executor) fn pin_ambient_fds_and_close_carriers(
 
 /// Whether `fd` is currently open in this process as an anonymous pipe.
 #[cfg(unix)]
+// clippy::useless_conversion: the widenings are load-bearing on
+// bionic/darwin where the raw types are narrower than u32.
+#[allow(clippy::useless_conversion)]
 fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -572,6 +575,8 @@ fn fd_is_anonymous_pipe(fd: std::os::unix::io::RawFd) -> bool {
 /// is what lets the pin guard tell the spawn's own fd arrangement
 /// apart from std's exec-error channel (a pipe of its own).
 #[cfg(unix)]
+// clippy::useless_conversion: see fd_is_anonymous_pipe above.
+#[allow(clippy::useless_conversion)]
 fn pipe_identity(fd: std::os::unix::io::RawFd) -> Option<(u64, u64)> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
@@ -778,8 +783,9 @@ pub(in crate::executor) enum CpRoot {
         /// resolution time so the engine's run holds the inode
         /// open independently of the session's later moves.
         dir: std::sync::Arc<std::fs::File>,
-        /// The operand itself, relative to the anchor ("." when
-        /// the operand was the empty string).
+        /// The operand itself, relative to the anchor. (The empty
+        /// operand never takes this form — cp_operand_root keeps it
+        /// a Plain empty root; niubash#1243.)
         rel: std::path::PathBuf,
         /// The joined spelling session_path produced for this
         /// operand — diagnostics only. An At root has no honest
@@ -1016,7 +1022,10 @@ impl Executor {
                 self.exit_code = 125;
                 return Ok(());
             }
-            process.current_dir(directory);
+            // rubash#4471: the env -C stamp crosses the same
+            // CreateProcessW lpCurrentDirectory boundary as the session
+            // cwd stamp — a deep -C directory takes the shallow alias.
+            process.current_dir(spawn_cwd_for_command(&directory));
         }
         // rubash#3875: the env leg runs the same preflight gate as
         // the plain external path — without it the leg's spawn
@@ -1033,7 +1042,10 @@ impl Executor {
         self.apply_external_redirects(cmd, &mut process, Some(&mut preopened))?;
         // rubash#1832: the environment was composed to finality by
         // the env emulation above — the seam must not stamp SHLVL
-        // over it (env_composed_final).
+        // over it (env_composed_final). rubash#4629: under `-i` the
+        // composition EMPTIED the child environment first (GNU env
+        // execve's with exactly the -i command-line assignments), so
+        // the fd-carrier stamps must not ride it either (env_cleared).
         self.spawn_external_process(
             cmd,
             &program,
@@ -1041,6 +1053,7 @@ impl Executor {
             used_shell,
             dev_ops,
             true,
+            config.ignore_environment,
             Some(&mut preopened),
         )
     }
@@ -1855,6 +1868,7 @@ impl Executor {
             used_shell || enoexec_lead.is_some(),
             dev_ops,
             false,
+            false,
             Some(&mut preopened),
         )
     }
@@ -2351,7 +2365,6 @@ impl Executor {
         // written). GNU has no wrapper interposed: the delivery
         // reaches the script process and its trap runs. The guard
         // is inert outside wrapper-role processes (and off unix).
-        let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
         #[cfg(not(unix))]
         {
             // jobs.c:3064 wait_for blocks in waitchld — reaping any
@@ -2367,6 +2380,7 @@ impl Executor {
             // a console ^Z addresses (jobs.c:2400 give_terminal_to);
             // see foreground_stop_window for when the channel is live.
             let stop_window = self.foreground_stop_window();
+            let quit_window = self.foreground_quit_window();
             const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
             loop {
                 if let Err(err) = crate::fault_injection::maybe_inject_wait_eintr() {
@@ -2406,6 +2420,17 @@ impl Executor {
                         return Ok(status);
                     }
                 }
+                // rubash#4607: the console Ctrl-\ reached this foreground
+                // child — terminate it as a SIGQUIT death ($?=131, Quit
+                // notice) while keeping the interactive shell alive.
+                if quit_window
+                    .as_ref()
+                    .is_some_and(|window| window.take_request())
+                {
+                    if let Some(status) = self.windows_quit_fg_child(child, command)? {
+                        return Ok(status);
+                    }
+                }
             }
         }
         #[cfg(unix)]
@@ -2428,6 +2453,15 @@ impl Executor {
             // dying mid-wait, and the wait's tail adjudicates it by
             // the child's outcome.
             let script_guard = ForegroundWaitSigintGuard::hold_for_script_wait(self);
+            // rubash#4630: publish the wrapper relay target AFTER
+            // `hold_for_script_wait` arms SIGINT on the mailbox handler.
+            // That keeps non-SIGINT signals (SIGTERM/SIGHUP/SIGUSR*) relayed
+            // to `child.id()` while letting `hold_for_script_wait` own SIGINT
+            // via WCE: a group `kill -SIGINT -- -$pid` delivers SIGINT once
+            // to `child` directly without the wrapper dying (PDEATHSIG) AND
+            // without the wrapper relaying a duplicate second SIGINT to `child`
+            // (which made `issue2983` run its INT trap twice).
+            let _wrapper_relay_guard = crate::signals::WrapperRelayTargetGuard::publish(child.id());
             self.note_foreground_wait();
             // rubash#1990: with the guard armed (interactive, untrapped),
             // wait in slices so a recorded terminal SIGINT can be
@@ -2440,6 +2474,14 @@ impl Executor {
             } else if script_guard.records_for_script() {
                 let mut sigint_received = false;
                 let status = wait_fg_child_recording(self, child, &mut sigint_received)?;
+                // rubash#4630: release the foreground SIGINT hold before
+                // adjudicating `sigint_received`, and drain any SIGINT that
+                // landed in the kernel mailbox between `waitpid` returning and
+                // `release_fg_sigint` restoring SIG_DFL.
+                let released_sigint = script_guard.release_and_take_sigint();
+                if released_sigint {
+                    sigint_received = true;
+                }
                 // jobs.c:4157-4163 + 4410ff wait_for cleanup: the
                 // recorded shell-side SIGINT acts only when the job
                 // itself died by SIGINT (child_caught_sigint == 0).
@@ -2466,17 +2508,27 @@ impl Executor {
                         if trapped.is_some() {
                             crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                         } else {
+                            if self.comsub_drain_permit.get() {
+                                // GNU jobs.c:3337-3351: inside SUBSHELL_COMSUB
+                                // with SIGINT untrapped, the subshell dies by
+                                // SIGINT and hands the signal back to the
+                                // parent (subst.c:7449-7465).
+                                self.comsub_termsig_pending.set(Some(libc::SIGINT));
+                            }
                             self.termsig_death_trap_status = Some(self.exit_code);
                             self.exit_code = 128 + libc::SIGINT;
                             self.termsig_death_pending = Some(libc::SIGINT);
                             return Err(ExecuteError::ExitCode(128 + libc::SIGINT));
                         }
-                    } else if trapped.as_deref().is_some_and(|action| !action.is_empty()) {
+                    } else if trapped.as_deref().is_some_and(|action| !action.is_empty())
+                        || self.comsub_drain_permit.get()
+                    {
                         // jobs.c:4384-4396: non-interactive shell received SIGINT
                         // while waiting for a foreground job that caught/ignored it
                         // (child_caught_sigint != 0) and SIGINT is trapped — run
                         // the trap handler at the boundary without treating the job
-                        // as interrupted.
+                        // as interrupted. Inside a comsub conduit, forward SIGINT
+                        // so the parent's boundary poll adjudicates its trap.
                         crate::signals::requeue_pending_signals(vec![libc::SIGINT]);
                     }
                 }
@@ -2555,6 +2607,32 @@ impl Executor {
         self.background_children
             .insert(pid, crate::fd::SpawnedChild::from_owned_handle(owned, pid));
         Some(std::process::ExitStatus::from_raw((128 + stop) as u32))
+    }
+
+    /// rubash#4607 (Windows only): terminate a foreground external child on
+    /// console `Ctrl-\` (`SIGQUIT`), emit the synchronous `Quit` notice, and
+    /// synthesize exit status `128 + SIGQUIT` (`131`). If the child already
+    /// exited in the race before termination, report its natural exit status.
+    #[cfg(not(unix))]
+    fn windows_quit_fg_child(
+        &mut self,
+        child: &mut std::process::Child,
+        command: &str,
+    ) -> Result<Option<std::process::ExitStatus>, ExecuteError> {
+        use std::os::windows::process::ExitStatusExt;
+        if let Some(natural) = child.try_wait().map_err(ExecuteError::IoError)? {
+            super::read_helpers::note_reaped_child_cpu(child);
+            return Ok(Some(natural));
+        }
+        let quit = crate::signals::SIGQUIT_NUMBER;
+        let pid = child.id();
+        let _ = child.kill();
+        let _ = child.wait();
+        super::read_helpers::note_reaped_child_cpu(child);
+        self.print_fg_signal_notice_now(pid, quit, command.to_string())?;
+        Ok(Some(std::process::ExitStatus::from_raw(
+            (128 + quit) as u32,
+        )))
     }
 
     /// rubash#2398: the interactive foreground wait with job control
@@ -2891,7 +2969,7 @@ impl Executor {
     fn exec_replace_tail_ready(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         dev_ops: &crate::executor::dev_fd_operands::DevOperandMaterialization,
     ) -> bool {
         // rubash#4211: process replacement is a process-owner-only
@@ -3023,7 +3101,15 @@ impl Executor {
     pub(in crate::executor) fn stamp_spawn_cwd(&self, process: &mut Command) {
         let cwd = self.shell_state.cwd.clone();
         if self.session_cwd_path_resolves(&cwd) {
-            process.current_dir(cwd);
+            // rubash#4471: CreateProcessW's lpCurrentDirectory keeps the
+            // MAX_PATH limit and rejects the \\?\ form, so a deep session
+            // cwd crosses this boundary as a shallow junction alias (a
+            // shallow cwd passes through unchanged).
+            process.current_dir(spawn_cwd_for_command(&cwd));
+            // load-bearing on unix: the cfg(unix) anchor block below must
+            // not run once the cwd was stamped by path (clippy sees this
+            // as a needless tail return on windows-only builds).
+            #[allow(clippy::needless_return)]
             return;
         }
         // The path no longer resolves. Spend the anchor if it names
@@ -3423,26 +3509,33 @@ impl Executor {
     /// (execute_cmd.c:5771 execute_disk_command — bash keeps no cwd
     /// string; the child simply inherits the inode). Every other
     /// shape — an absolute operand, a resolvable cwd, no anchor —
-    /// keeps the plain joined path exactly as before. The empty
-    /// operand names the anchor directory itself ("." — the same
-    /// normalization read_via_cwd_anchor applies).
+    /// keeps the plain joined path exactly as before.
+    ///
+    /// The empty operand is NOT one of those shapes (niubash#1243):
+    /// it names nothing, and neither the anchor nor the joined path
+    /// may stand in for it — an earlier version of this resolver
+    /// rewrote it to "." under the anchor, and the joined spelling
+    /// was the cwd itself (session_path's join), so `rm -rf ""`
+    /// removed the cwd's contents, `cp file ""` aimed the copy at
+    /// the cwd, and `chmod 755 ""` chmod'ed the cwd and reported
+    /// success. The empty path itself is the root here: every node
+    /// operation on it fails ENOENT, the kernel's verdict for ""
+    /// and therefore GNU's, for every arm drinking from this funnel.
     pub(in crate::executor) fn cp_operand_root(
         &self,
         operand: &std::path::Path,
         joined: &std::path::Path,
     ) -> CpRoot {
+        if operand.as_os_str().is_empty() {
+            return CpRoot::Plain(operand.to_path_buf());
+        }
         #[cfg(unix)]
         {
             if operand.is_relative() {
                 if let Some(dir) = self.cwd_anchor_dir_for_dead_cwd() {
-                    let rel = if operand.as_os_str().is_empty() {
-                        std::path::PathBuf::from(".")
-                    } else {
-                        operand.to_path_buf()
-                    };
                     return CpRoot::At {
                         dir,
-                        rel,
+                        rel: operand.to_path_buf(),
                         spelling: joined.to_path_buf(),
                     };
                 }
@@ -3543,6 +3636,9 @@ impl Executor {
     /// a FIFO (background defer, procsub decline) key on this; the
     /// probe below adds the access verdict.
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn anchor_operand_is_fifo(
         &self,
         operand: &std::path::Path,
@@ -3614,6 +3710,9 @@ impl Executor {
     /// real openat (a consume open of a FIFO blocks until a writer
     /// arrives, as GNU's single open does).
     #[cfg(unix)]
+    // clippy::useless_conversion: the widenings are load-bearing on
+    // bionic/darwin where the raw types are narrower than u32.
+    #[allow(clippy::useless_conversion)]
     pub(in crate::executor) fn open_input_redirect_via_anchor(
         &self,
         operand: &std::path::Path,
@@ -3780,7 +3879,20 @@ impl Executor {
                 }
             }
             if let Some(write) = &entry.write {
-                if let Some((handle, _label)) = write.standard_backing() {
+                // rubash#4535: when a numbered fd was bound to stdout inside a
+                // live `$(...)` capture scope (e.g. `$( { bash -c 'echo c >&3'; } 3>&1 )`),
+                // pin the capture scope's pipe write end instead of the process
+                // stdout so the child's writes land in the capture buffer.
+                if matches!(write, crate::executor::fd_table::FdWriteEndpoint::Stdout) {
+                    if let Some(file) = self
+                        .capture_bound_stream_write_end(*fd)
+                        .or_else(|| self.capture_bound_stdout_write_end(*fd))
+                    {
+                        delivery.push_standard_backing_pin(file.handle, *fd);
+                    } else if let Some((handle, _label)) = write.standard_backing() {
+                        delivery.push_standard_backing_pin(handle, *fd);
+                    }
+                } else if let Some((handle, _label)) = write.standard_backing() {
                     delivery.push_standard_backing_pin(handle, *fd);
                 }
             }
@@ -4031,7 +4143,7 @@ impl Executor {
     pub(in crate::executor) fn collect_external_fd_delivery(
         &mut self,
         cmd: &CommandNode,
-        mut process: &mut Command,
+        process: &mut Command,
         stage_stdio: Option<&StageStdioContext>,
         mut preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
@@ -4108,7 +4220,7 @@ impl Executor {
                     _ => None,
                 }),
                 false,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
@@ -4118,10 +4230,81 @@ impl Executor {
                     _ => None,
                 }),
                 true,
-                &mut process,
+                process,
                 &mut parent_side_dups,
                 &mut fd_carriers,
             );
+            // rubash#4535: stamp ambient standard-stream endpoints (`exec 3>&1`,
+            // `exec 3>&2`, `exec 3<&0`) and capture-bound stdout aliases onto
+            // the `__RUBASH_FD_*` env channel so Windows child shells (and
+            // rubash children restoring their fd table from env) inherit them
+            // instead of failing with `Bad file descriptor`.
+            if !matches!(
+                entry.read.as_ref(),
+                Some(crate::executor::fd_table::FdReadEndpoint::File(_))
+            ) {
+                if let Some((handle, label)) =
+                    entry.read.as_ref().and_then(|read| read.standard_backing())
+                {
+                    #[cfg(windows)]
+                    let usable = handle != 0;
+                    #[cfg(not(windows))]
+                    let usable = true;
+                    if usable {
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                            process.env(format!("__RUBASH_FD_HANDLE_{fd}"), format!("{dup:#x}"));
+                            process.env(format!("__RUBASH_FD_PATH_{fd}"), label);
+                            parent_side_dups.push(dup);
+                            fd_carriers.push((dup, *fd));
+                        }
+                    }
+                }
+            }
+            if !matches!(
+                entry.write.as_ref(),
+                Some(
+                    crate::executor::fd_table::FdWriteEndpoint::File(_)
+                        | crate::executor::fd_table::FdWriteEndpoint::FullDevice
+                )
+            ) {
+                let capture_file = if matches!(
+                    entry.write.as_ref(),
+                    Some(crate::executor::fd_table::FdWriteEndpoint::Stdout)
+                ) {
+                    self.capture_bound_stream_write_end(*fd)
+                        .or_else(|| self.capture_bound_stdout_write_end(*fd))
+                } else {
+                    None
+                };
+                if let Some(file) = capture_file {
+                    if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
+                        process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                        process.env(
+                            format!("__RUBASH_FD_WPATH_{fd}"),
+                            file.path.to_string_lossy().into_owned(),
+                        );
+                        parent_side_dups.push(dup);
+                        fd_carriers.push((dup, *fd));
+                    }
+                } else if let Some((handle, label)) = entry
+                    .write
+                    .as_ref()
+                    .and_then(|write| write.standard_backing())
+                {
+                    #[cfg(windows)]
+                    let usable = handle != 0;
+                    #[cfg(not(windows))]
+                    let usable = true;
+                    if usable {
+                        if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                            process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                            process.env(format!("__RUBASH_FD_WPATH_{fd}"), label);
+                            parent_side_dups.push(dup);
+                            fd_carriers.push((dup, *fd));
+                        }
+                    }
+                }
+            }
             // rubash#3997: a symbolic device write endpoint has no
             // handle to stamp — materialize the device itself for the
             // env channel (the AmbientDevicePin the pin assembly
@@ -4152,7 +4335,7 @@ impl Executor {
                     };
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(raw) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
-                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full".to_string());
+                        process.env(format!("__RUBASH_FD_WPATH_{fd}"), "/dev/full");
                         parent_side_dups.push(dup);
                         fd_carriers.push((dup, *fd));
                     }
@@ -4193,7 +4376,7 @@ impl Executor {
         // the walk owns — see deliver_ambient_text_endpoints).
         self.deliver_ambient_text_endpoints(
             cmd,
-            &mut process,
+            process,
             &mut command_fd_pins,
             &mut parent_side_dups,
             &mut fd_carriers,
@@ -4211,7 +4394,7 @@ impl Executor {
                 pending_close_idx += 1;
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4225,7 +4408,7 @@ impl Executor {
                     cmd,
                     position,
                     redirect,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut parent_side_dups,
                     &mut fd_carriers,
@@ -4324,7 +4507,7 @@ impl Executor {
                         redirect,
                         fd,
                         source_fd,
-                        &mut process,
+                        process,
                         &mut command_fd_pins,
                         &mut parent_side_dups,
                         &mut fd_carriers,
@@ -4380,7 +4563,7 @@ impl Executor {
                     ) {
                         let raw = file.as_raw();
                         self.stamp_child_fd_handle(
-                            &mut process,
+                            process,
                             &mut command_fd_pins,
                             &mut parent_side_dups,
                             &mut fd_carriers,
@@ -4427,7 +4610,7 @@ impl Executor {
             if is_closed_redirect_target(&target) {
                 apply_pending_close_at(
                     self,
-                    &mut process,
+                    process,
                     &mut command_fd_pins,
                     &mut walk_opened,
                     &mut numbered_dup_bindings,
@@ -4644,7 +4827,7 @@ impl Executor {
             pending_close_idx += 1;
             apply_pending_close_at(
                 self,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut walk_opened,
                 &mut numbered_dup_bindings,
@@ -4669,7 +4852,7 @@ impl Executor {
             self.deliver_fd_var_text_binding(
                 var_fd,
                 var_fd,
-                &mut process,
+                process,
                 &mut command_fd_pins,
                 &mut parent_side_dups,
                 &mut fd_carriers,
@@ -4774,6 +4957,8 @@ impl Executor {
     /// stamp leaves the other channel's ambient value in place — a
     /// `>&N` dup then wrote through the at-position description
     /// while reads still served the ambient one (rubash#2562).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn stamp_child_fd_description(
         &mut self,
         process: &mut Command,
@@ -4828,6 +5013,8 @@ impl Executor {
     ///   only). GNU walks ONE ordered list in the child
     ///   (redir.c:237), so deliver_fd_var_dup resolves the source
     ///   here — own list first, then the ambient table.
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn deliver_fd_var_redirect(
         &mut self,
         cmd: &CommandNode,
@@ -5281,17 +5468,29 @@ impl Executor {
                 .read_endpoint(source_fd)
                 .and_then(|endpoint| endpoint.standard_backing())
         };
-        if let Some((handle, _label)) = standard_backing {
-            #[cfg(unix)]
-            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
-                command_fd_pins.push((dup, fd));
-                parent_side_dups.push(dup);
-                fd_carriers.push((dup, fd));
-                numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
-                return;
+        if let Some((handle, label)) = standard_backing {
+            #[cfg(windows)]
+            let usable = handle != 0;
+            #[cfg(not(windows))]
+            let usable = true;
+            if usable {
+                if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                    #[cfg(unix)]
+                    command_fd_pins.push((dup, fd));
+                    process.env(
+                        format!("__RUBASH_FD_{}HANDLE_{fd}", if write { "W" } else { "" }),
+                        format!("{dup:#x}"),
+                    );
+                    process.env(
+                        format!("__RUBASH_FD_{}PATH_{fd}", if write { "W" } else { "" }),
+                        label,
+                    );
+                    parent_side_dups.push(dup);
+                    fd_carriers.push((dup, fd));
+                    numbered_dup_bindings.insert(fd, NumberedDupBinding::Handle(dup));
+                    return;
+                }
             }
-            #[cfg(not(unix))]
-            let _ = handle;
         }
         if !write && self.fd_table.input_snapshot(source_fd).is_some() {
             // A text endpoint (a heredoc body, a materialized
@@ -5397,7 +5596,83 @@ impl Executor {
             #[cfg(unix)]
             command_fd_pins.push((source_fd as std::os::unix::io::RawFd, fd));
             #[cfg(not(unix))]
-            let _ = &*command_fd_pins;
+            {
+                let _ = &*command_fd_pins;
+                // rubash#4535: on Windows, child shells learn fd >= 3 from the
+                // `__RUBASH_FD_*` env channel; stamp `3>&1` / `3>&2` / `3<&0`
+                // directly (preferring the live capture write end for fd 1).
+                let capture_file = if write && source_fd == 1 {
+                    crate::executor::shell_options::active_capture_stream()
+                        .and_then(|stream| crate::fd::duplicate_handle_cloexec(stream).ok())
+                        .map(|handle| {
+                            std::rc::Rc::new(crate::executor::fd_table::FileFd {
+                                handle,
+                                closed: std::cell::Cell::new(false),
+                                adopted: false,
+                                path: std::path::PathBuf::from("ambient:stdout"),
+                                is_socket: crate::fd::is_socket_handle(handle),
+                                datagram_buf: Default::default(),
+                            })
+                        })
+                        .or_else(|| {
+                            crate::executor::shell_options::background_capture_write_end().map(
+                                |file| {
+                                    crate::executor::fd_table::FileFd::from_file(
+                                        file,
+                                        std::path::PathBuf::from("ambient:stdout"),
+                                    )
+                                },
+                            )
+                        })
+                } else {
+                    None
+                };
+                if let Some(file) = capture_file {
+                    if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
+                        process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
+                        process.env(
+                            format!("__RUBASH_FD_WPATH_{fd}"),
+                            file.path.to_string_lossy().into_owned(),
+                        );
+                        parent_side_dups.push(dup);
+                        fd_carriers.push((dup, fd));
+                    }
+                } else {
+                    let std_backing = match source_fd {
+                        0 => crate::executor::fd_table::FdReadEndpoint::InheritedProcessStdin
+                            .standard_backing(),
+                        1 => crate::executor::fd_table::FdWriteEndpoint::Stdout.standard_backing(),
+                        2 => crate::executor::fd_table::FdWriteEndpoint::Stderr.standard_backing(),
+                        _ => None,
+                    };
+                    if let Some((handle, label)) = std_backing {
+                        #[cfg(windows)]
+                        let usable = handle != 0;
+                        #[cfg(not(windows))]
+                        let usable = true;
+                        if usable {
+                            if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
+                                process.env(
+                                    format!(
+                                        "__RUBASH_FD_{}HANDLE_{fd}",
+                                        if write { "W" } else { "" }
+                                    ),
+                                    format!("{dup:#x}"),
+                                );
+                                process.env(
+                                    format!(
+                                        "__RUBASH_FD_{}PATH_{fd}",
+                                        if write { "W" } else { "" }
+                                    ),
+                                    label,
+                                );
+                                parent_side_dups.push(dup);
+                                fd_carriers.push((dup, fd));
+                            }
+                        }
+                    }
+                }
+            }
             numbered_dup_bindings.insert(fd, NumberedDupBinding::ChildSlot(source_fd));
         }
     }
@@ -5552,7 +5827,7 @@ impl Executor {
         // would print for the same command).
         let fail_prefix = format!("{}{}: ", self.error_prefix(), exec_path.display());
         let (enoent_message, enoent_status, enoent_sys_error) = spawn_error_diagnostic(
-            &exec_path.to_path_buf(),
+            exec_path,
             cwd,
             &std::io::Error::from_raw_os_error(libc::ENOENT),
         );
@@ -5621,10 +5896,12 @@ impl Executor {
         Ok(pid as u32)
     }
 
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     fn spawn_external_process(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         mut process: Command,
         used_shell: bool,
         mut dev_ops: crate::executor::dev_fd_operands::DevOperandMaterialization,
@@ -5636,6 +5913,18 @@ impl Executor {
         // fact; the direct disk-command path composes from shell
         // state and passes false.
         env_composed_final: bool,
+        // rubash#4629: true when the caller EMPTIED the child
+        // environment before composing it (`env -i` — GNU env execve's
+        // with exactly what the command line adds). The fd-carrier
+        // delivery below must not stamp the __RUBASH_FD_* transport
+        // keys into such an environment: GNU semantics govern the
+        // ENVIRONMENT, and the carriers are rubash's private fd
+        // channel, not env content. Descriptors still cross through
+        // the pin plan (the fork-exec dup2 channel, which never
+        // touches the environment); Windows, where the env channel is
+        // the only delivery, keeps the clean-env contract with no fd
+        // bindings instead — the documented cost of the ruling.
+        env_cleared: bool,
         // rubash#3828: descriptions the caller's preflight walk
         // already opened for this list, by redirect position (see
         // `OutputFdState::preopened`) — the fd>=3 delivery adopts
@@ -5651,12 +5940,31 @@ impl Executor {
         // command's own numbered redirects, the unix pin
         // registration) is shared with the sequential pipeline stage
         // spawner — see apply_external_fd_delivery.
-        let parent_side_dups = self.apply_external_fd_delivery(
-            cmd,
-            &mut process,
-            None,
-            preopened.as_mut().map(|opened| &mut **opened),
-        );
+        // rubash#4629: under an explicitly cleared child environment
+        // (`env -i`) the delivery collects against a scratch Command —
+        // the same shape exec_child_fd_setup already runs — so the
+        // __RUBASH_FD_* stamps land nowhere and only the pin plan
+        // replays onto the real child. `env -i` hands the child a
+        // CLEAN environment (GNU coreutils env execve's with exactly
+        // the -i command-line assignments); the carriers are rubash's
+        // private fd-transport channel and must not surface as child
+        // env content on that face. The pins are the OS-level
+        // descriptor channel and never touch the environment, so
+        // descriptors GNU's fork would keep crossing still cross —
+        // env -i clears the environment, not the descriptor table.
+        let parent_side_dups = if env_cleared {
+            let mut scratch = std::process::Command::new("rubash-envi-fd-delivery");
+            let delivery = self.collect_external_fd_delivery(
+                cmd,
+                &mut scratch,
+                None,
+                preopened.as_deref_mut(),
+            );
+            delivery.pins.register(&mut process);
+            delivery.parent_side_dups
+        } else {
+            self.apply_external_fd_delivery(cmd, &mut process, None, preopened.as_deref_mut())
+        };
         // rubash#2398: the job-control channel (see job_control_wait)
         // claims a plain interactive foreground spawn end to end —
         // the child leads its own process group (pre_exec below), the
@@ -5810,6 +6118,31 @@ impl Executor {
             // exec-specific.
             let exec_replace_face = self.exec_replace_dispatch_stamp.get() != 0
                 && self.exec_replace_tail_state_ready_any();
+            // rubash#4446: a nofork / exec-replacement spawn takes
+            // this layer's own fork slot — the child replaces the
+            // layer's process image (GNU should_suppress_fork), so
+            // its parent is the layer ABOVE this one, not this layer:
+            // restamp the spawn-PPID over the child-of-layer value
+            // the composition produced, or clear it when the layer
+            // above is the real process level (getppid answers
+            // correctly there). Ordinary spawns keep the composed
+            // child-of-layer stamp. The unconditional face is the
+            // async dispatch (execute_background_ast_command arms
+            // CMD_NO_FORK for the SHLVL fold only): a background job
+            // is a child of the layer that launched it — the layer
+            // outlives it — so it is never restamped.
+            if (self.nofork_spawn_dispatch_stamp.get() != 0
+                && !self.nofork_spawn_face_unconditional.get())
+                || exec_replace_face
+            {
+                let real_pid = std::process::id();
+                let parent_layer = self.nofork_effective_parent_layer_pid();
+                if parent_layer != real_pid {
+                    process.env(SPAWN_PPID_KEY, format!("{parent_layer}:{real_pid}"));
+                } else {
+                    process.env_remove(SPAWN_PPID_KEY);
+                }
+            }
             if !env_composed_final && (self.nofork_spawn_adjust_allowed() || exec_replace_face) {
                 let adjusted = if self.nofork_spawn_dispatch_stamp.get() != 0 {
                     self.nofork_spawn_adjusted_shlvl()
@@ -6190,7 +6523,7 @@ impl Executor {
                                 if let Err(error) = self.apply_external_redirects(
                                     cmd,
                                     &mut exe_process,
-                                    preopened.as_mut().map(|opened| &mut **opened),
+                                    preopened.as_deref_mut(),
                                 ) {
                                     dev_ops.disarm_finish();
                                     return Err(error);
@@ -6202,6 +6535,7 @@ impl Executor {
                                     true,
                                     dev_ops,
                                     env_composed_final,
+                                    env_cleared,
                                     preopened,
                                 );
                             }
@@ -6222,7 +6556,7 @@ impl Executor {
                         if let Err(error) = self.apply_external_redirects(
                             cmd,
                             &mut shell_process,
-                            preopened.as_mut().map(|opened| &mut **opened),
+                            preopened.as_deref_mut(),
                         ) {
                             dev_ops.disarm_finish();
                             return Err(error);
@@ -6234,6 +6568,7 @@ impl Executor {
                             true,
                             dev_ops,
                             env_composed_final,
+                            env_cleared,
                             preopened,
                         );
                     }
@@ -6260,7 +6595,7 @@ impl Executor {
     pub(in crate::executor) fn exec_format_refusal(
         &self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
     ) -> Option<(String, i32)> {
         let sample = std::fs::read(program).ok()?;
         if sample.len() >= 2 && sample[0] == b'#' && sample[1] == b'!' {
@@ -6319,8 +6654,13 @@ impl Executor {
                     let diagnostic = if env_launcher {
                         format!("env: '{effective_interp}': No such file or directory")
                     } else {
+                        let interp = match interp.strip_suffix('\r') {
+                            Some(stem) => format!("{stem}^M"),
+                            None => interp.to_string(),
+                        };
                         format!(
-                            "bash: {}: {}: bad interpreter",
+                            "{}{}: {}: bad interpreter: No such file or directory",
+                            self.sys_error_prefix(),
                             cmd.words.first().map(String::as_str).unwrap_or_default(),
                             interp
                         )
@@ -6351,7 +6691,7 @@ impl Executor {
     fn report_external_spawn_error(
         &mut self,
         cmd: &CommandNode,
-        program: &PathBuf,
+        program: &Path,
         error: io::Error,
     ) -> Result<(), ExecuteError> {
         let mut stderr = Vec::new();
@@ -6519,6 +6859,15 @@ impl ForegroundWaitSigintGuard {
 
     pub(in crate::executor) fn sigint_epoch_at_arm(&self) -> u64 {
         self.sigint_epoch_at_arm
+    }
+
+    pub(in crate::executor) fn release_and_take_sigint(mut self) -> bool {
+        if self.held {
+            self.held = false;
+            crate::signals::release_fg_sigint_and_take_pending()
+        } else {
+            false
+        }
     }
 }
 
@@ -6953,7 +7302,7 @@ impl Drop for ForegroundBuiltinSigintGuard {
 /// line segment, rubash#2755) and every sibling classification
 /// through internal_error / file_error (error_prolog(1)).
 pub(crate) fn spawn_error_diagnostic(
-    program: &PathBuf,
+    program: &Path,
     cwd: &std::path::Path,
     error: &io::Error,
 ) -> (String, i32, bool) {
@@ -6993,7 +7342,7 @@ pub(crate) fn spawn_error_diagnostic(
     // different file and misclassifies a missing recorded target as
     // a bad interpreter.
     let probe = if program.is_absolute() {
-        program.clone()
+        program.to_path_buf()
     } else {
         cwd.join(program)
     };
@@ -7138,8 +7487,7 @@ unsafe fn raw_fork_async_child(
     }
     for target in 0..3 {
         if stdio_null[target] {
-            let fd =
-                unsafe { libc::open(b"/dev/null\0".as_ptr() as *const libc::c_char, libc::O_RDWR) };
+            let fd = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDWR) };
             if fd >= 0 {
                 unsafe {
                     libc::dup2(fd, target as libc::c_int);

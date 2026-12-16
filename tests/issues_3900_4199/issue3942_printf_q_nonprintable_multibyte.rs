@@ -86,7 +86,7 @@ fn printable_multibyte_and_format_chars_stay_raw() {
         "printf %q $'\\360\\237\\230\\200'; echo\n",
     );
     let stdout = run_script_locale(script, "C.UTF-8");
-    assert_eq!(stdout, "é\n​\n­\n😀\n");
+    assert_eq!(stdout, "é\n\u{200B}\n\u{AD}\n😀\n");
 }
 
 #[test]
@@ -97,6 +97,7 @@ fn lone_invalid_byte_stays_one_octal_escape() {
 }
 
 #[test]
+#[allow(non_snake_case)]
 fn atQ_control_unchanged() {
     // ${x@Q} is a different quoter (already byte-correct on both shells).
     let script = "x=$'\\302\\202'; printf '%s\\n' \"${x@Q}\"\n";

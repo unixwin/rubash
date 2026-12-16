@@ -90,6 +90,8 @@ mod issue2898_wait_pid_range_regressions;
 mod issue2900_bash_completion_chain;
 #[path = "issues_2800_2999/issue2902_shellquote_escaped_dollar_backtick.rs"]
 mod issue2902_shellquote_escaped_dollar_backtick;
+#[path = "issues_2800_2999/issue2905_bash_completion_battery_gnu_parity.rs"]
+mod issue2905_bash_completion_battery_gnu_parity;
 #[path = "issues_2800_2999/issue2905_compgen_word_unescape_scope.rs"]
 mod issue2905_compgen_word_unescape_scope;
 #[path = "issues_2800_2999/issue2905_completion_split_escapes.rs"]
@@ -112,6 +114,8 @@ mod issue2915_bind_set_colon_regressions;
 mod issue2916_bind_keymap_option_case_regressions;
 #[path = "issues_2800_2999/issue2918_coproc_diagnostic_line_echo_regressions.rs"]
 mod issue2918_coproc_diagnostic_line_echo_regressions;
+#[path = "issues_2800_2999/issue2919_windows_path_backslash.rs"]
+mod issue2919_windows_path_backslash;
 #[path = "issues_2800_2999/issue2923_bind_prefix_meta_keymap_regressions.rs"]
 mod issue2923_bind_prefix_meta_keymap_regressions;
 #[path = "issues_2800_2999/issue2924_inputrc_old_style_binding_regressions.rs"]

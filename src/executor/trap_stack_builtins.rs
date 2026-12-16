@@ -28,6 +28,8 @@ fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> Vec<u8> {
 /// for operand N+1. Each writer appends one chunk per `write` call,
 /// so the log preserves the production order across both fds.
 pub(in crate::executor) struct OrderedOutputLog {
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     chunks: std::rc::Rc<std::cell::RefCell<Vec<(u8, Vec<u8>)>>>,
     // rubash#3921 (D1): printf's fd-1 chunks are FINAL bytes — its Text
     // segments already passed through `escape::raw_bytes`
@@ -89,6 +91,36 @@ impl OrderedOutputLog {
         self.chunks.borrow().is_empty()
     }
 
+    /// rubash#4445: cut the fd-1 channel at `keep` bytes total — the
+    /// reader-less pipe capacity the dead-pipe verdict admits — and
+    /// append `diagnostic` as the trailing fd-2 chunk (GNU sh_chkwrite
+    /// prints once, after the last successful output). Pass-boundary
+    /// markers survive; fd-1 chunks emptied by the cut are dropped.
+    pub(in crate::executor) fn truncate_stdout_channel(&mut self, keep: usize, diagnostic: &[u8]) {
+        let mut chunks = self.chunks.borrow_mut();
+        let mut remaining = keep;
+        let mut overflowed = false;
+        for (fd, bytes) in chunks.iter_mut() {
+            if *fd != 1 {
+                continue;
+            }
+            if overflowed {
+                bytes.clear();
+                continue;
+            }
+            if bytes.len() > remaining {
+                bytes.truncate(remaining);
+                overflowed = true;
+            } else {
+                remaining -= bytes.len();
+            }
+        }
+        chunks.retain(|(fd, bytes)| *fd == u8::MAX || !bytes.is_empty());
+        if !diagnostic.is_empty() {
+            chunks.push((2, diagnostic.to_vec()));
+        }
+    }
+
     pub(in crate::executor) fn chunks(&self) -> std::cell::Ref<'_, Vec<(u8, Vec<u8>)>> {
         self.chunks.borrow()
     }
@@ -96,6 +128,8 @@ impl OrderedOutputLog {
 
 pub(in crate::executor) struct OrderedChunkWriter {
     fd: u8,
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     log: std::rc::Rc<std::cell::RefCell<Vec<(u8, Vec<u8>)>>>,
 }
 
@@ -354,6 +388,10 @@ impl Executor {
         None
     }
 
+    // clippy::if_same_then_else: the buffered-write dispatch chain uses
+    // deliberately empty no-op arms (a closed target or an fd-redirect
+    // arm that already wrote simply consume the stage).
+    #[allow(clippy::if_same_then_else)]
     fn write_buffered_stdout_block(
         &mut self,
         cmd: &CommandNode,
@@ -362,46 +400,49 @@ impl Executor {
         if let Some(redirect) = &cmd.redirect_out {
             let target = self.expand_redirect_target(redirect);
             if is_closed_redirect_target(&target) {
-            } else if self.write_output_fd_redirect(&target, &stdout)? {
+            } else if self.write_output_fd_redirect(&target, stdout)? {
             } else if redirect_target_fd(&target) == Some(2) {
-                super::write_stderr_bytes(&stdout)?;
+                super::write_stderr_bytes(stdout)?;
             } else if redirect_target_fd(&target) == Some(1) {
-                super::write_stdout_bytes(&stdout)?;
+                super::write_stdout_bytes(stdout)?;
             } else {
                 let file =
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
-                file.write_all(&stdout)?;
+                file.write_all(stdout)?;
             }
         } else if let Some(redirect) = &cmd.append {
             // Injected group redirect already bound on fd 1: write through
             // the shared open file description (see
             // injected_redirect_fd_is_bound).
             if self.injected_redirect_fd_is_bound(redirect, 1) {
-                self.write_default_stdout(&stdout)?;
+                self.write_default_stdout(stdout)?;
             } else {
                 let target = self.expand_redirect_target(redirect);
                 if is_closed_redirect_target(&target) {
-                } else if self.write_output_fd_redirect(&target, &stdout)? {
+                } else if self.write_output_fd_redirect(&target, stdout)? {
                 } else if redirect_target_fd(&target) == Some(2) {
-                    super::write_stderr_bytes(&stdout)?;
+                    super::write_stderr_bytes(stdout)?;
                 } else if redirect_target_fd(&target) == Some(1) {
-                    super::write_stdout_bytes(&stdout)?;
+                    super::write_stdout_bytes(stdout)?;
                 } else {
                     let mut file =
                         open_redirect_append(&self.session_path(shell_path_to_windows(
                             &target,
                             &self.shell_state.env_vars,
                         )))?;
-                    file.write_all(&stdout)?;
+                    file.write_all(stdout)?;
                 }
             }
         } else {
-            self.write_default_stdout(&stdout)?;
+            self.write_default_stdout(stdout)?;
         }
 
         Ok(())
     }
 
+    // clippy::if_same_then_else: see write_buffered_stdout_block — the
+    // buffered-write dispatch chain uses deliberately empty no-op arms.
+    #[allow(clippy::if_same_then_else)]
     fn write_buffered_stderr_block(
         &mut self,
         cmd: &CommandNode,
@@ -410,32 +451,32 @@ impl Executor {
         if let Some(redirect) = &cmd.redirect_err {
             let target = self.expand_redirect_target(redirect);
             if is_closed_redirect_target(&target) {
-            } else if self.write_output_fd_redirect(&target, &stderr)? {
+            } else if self.write_output_fd_redirect(&target, stderr)? {
             } else if redirect_target_fd(&target) == Some(1) {
                 if let Some(capture) = &mut self.stdout_capture {
-                    capture.write_all(&stderr)?;
+                    capture.write_all(stderr)?;
                 } else {
-                    super::write_stdout_bytes(&stderr)?;
+                    super::write_stdout_bytes(stderr)?;
                 }
             } else if !is_null_device(&target) {
                 let file =
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?;
-                file.write_all(&stderr)?;
+                file.write_all(stderr)?;
             }
         } else if let Some(redirect) = &cmd.redirect_err_append {
             // Injected group redirect already bound on fd 2: write through
             // the shared open file description.
             if self.injected_redirect_fd_is_bound(redirect, 2) {
-                self.write_default_stderr(&stderr)?;
+                self.write_default_stderr(stderr)?;
             } else {
                 let target = self.expand_redirect_target(redirect);
                 if is_closed_redirect_target(&target) {
-                } else if self.write_output_fd_redirect(&target, &stderr)? {
+                } else if self.write_output_fd_redirect(&target, stderr)? {
                 } else if redirect_target_fd(&target) == Some(1) {
                     if let Some(capture) = &mut self.stdout_capture {
-                        capture.write_all(&stderr)?;
+                        capture.write_all(stderr)?;
                     } else {
-                        super::write_stdout_bytes(&stderr)?;
+                        super::write_stdout_bytes(stderr)?;
                     }
                 } else {
                     let mut file =
@@ -443,11 +484,11 @@ impl Executor {
                             &target,
                             &self.shell_state.env_vars,
                         )))?;
-                    file.write_all(&stderr)?;
+                    file.write_all(stderr)?;
                 }
             }
         } else {
-            self.write_default_stderr(&stderr)?;
+            self.write_default_stderr(stderr)?;
         }
 
         Ok(())

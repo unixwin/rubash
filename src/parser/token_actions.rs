@@ -1002,9 +1002,12 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 if fd.is_none() {
                     // GNU stores `here_doc_eof` dequoted (make_cmd.c
                     // string_quote_removal); no carrier bytes may leak
-                    // into the `wanted `%s'` warning text.
-                    state.current_cmd.heredoc_delimiter =
-                        Some(super::redirections::heredoc_delimiter_text(&delimiter));
+                    // into the `wanted `%s'` warning text. Quote removal
+                    // runs on the RAW word (the value's carrier transport
+                    // collapses `\X` and `\\X`, rubash#2919).
+                    state.current_cmd.heredoc_delimiter = Some(
+                        crate::lexer::dequote_heredoc_delimiter(&delimiter_token.raw),
+                    );
                 }
                 correct_first_word_end_for_redirect_target(&mut state.current_cmd, delimiter_token);
                 *i += 1;
@@ -1463,8 +1466,8 @@ fn adjacent_run_has_process_substitution(tokens: &[Token], start: usize) -> bool
     false
 }
 
-fn collect_adjacent_assignment_process_substitution<'a>(
-    tokens: &'a [Token],
+fn collect_adjacent_assignment_process_substitution(
+    tokens: &[Token],
     current: usize,
     assignment: &Token,
 ) -> Option<(String, String, usize)> {
@@ -2070,16 +2073,17 @@ fn find_unquoted_ctrl_op_with_line(value: &str, extglob: bool) -> Option<(String
             // NOT followed by `(` is still the redirection operator and the
             // compound loop's yyerror names it (`a=(<x)` -> `unexpected
             // token \`<'`, GNU-verified).
-            b'<' | b'>'
-                if !in_single
-                    && !in_double
-                    && bytes.get(i + 1) == Some(&b'(')
-                    && let Some(end) = skip_procsub_paren(bytes, i + 2) =>
-            {
-                i = end;
-                prev_word_byte = b')';
-                word_start = false;
-                continue;
+            b'<' | b'>' if !in_single && !in_double => {
+                if bytes.get(i + 1) == Some(&b'(') {
+                    if let Some(end) = skip_procsub_paren(bytes, i + 2) {
+                        i = end;
+                        prev_word_byte = b')';
+                        word_start = false;
+                        continue;
+                    }
+                }
+                let line_delta = bytes[..i].iter().filter(|&&b| b == b'\n').count();
+                return Some((ctrl_op_token_text(bytes, i, word_begin), line_delta));
             }
             // An element-LEADING `[` opens the subscript span GNU
             // read_token_word consumes with parse_matched_pair
@@ -2097,7 +2101,7 @@ fn find_unquoted_ctrl_op_with_line(value: &str, extglob: bool) -> Option<(String
                 word_start = false;
                 continue;
             }
-            b'&' | b'|' | b';' | b'<' | b'>' if !in_single && !in_double => {
+            b'&' | b'|' | b';' if !in_single && !in_double => {
                 let line_delta = bytes[..i].iter().filter(|&&b| b == b'\n').count();
                 return Some((ctrl_op_token_text(bytes, i, word_begin), line_delta));
             }
@@ -2309,18 +2313,17 @@ fn skip_procsub_paren(bytes: &[u8], mut i: usize) -> Option<usize> {
             // gate is `!in_single` only — a backquote group stays
             // active inside double quotes. An unclosed group falls
             // through to the plain walk below.
-            b'`' if !in_single && let Some(end) = skip_backtick_bytes(bytes, i) => {
-                i = end;
-                continue;
+            b'`' if !in_single => {
+                if let Some(end) = skip_backtick_bytes(bytes, i) {
+                    i = end;
+                    continue;
+                }
             }
-            b'$' if !in_single
-                && !in_double
-                && i + 1 < bytes.len()
-                && bytes[i + 1] == b'('
-                && let Some(end) = skip_procsub_paren(bytes, i + 2) =>
-            {
-                i = end;
-                continue;
+            b'$' if !in_single && !in_double && i + 1 < bytes.len() && bytes[i + 1] == b'(' => {
+                if let Some(end) = skip_procsub_paren(bytes, i + 2) {
+                    i = end;
+                    continue;
+                }
             }
             b'(' if !in_single && !in_double => depth += 1,
             b')' if !in_single && !in_double => depth -= 1,

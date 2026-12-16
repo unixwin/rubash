@@ -308,7 +308,7 @@ fn embedded_procsub_close(chars: &[char], open: usize) -> Option<usize> {
             // this file: a backquote group stays active inside
             // double quotes. An unclosed group falls through to the
             // plain walk below.
-            if let Some(end) = backquote_group_end(&chars, index) {
+            if let Some(end) = backquote_group_end(chars, index) {
                 index = end;
                 continue;
             }
@@ -634,7 +634,6 @@ fn collect_process_substitution_target_with_prefix(
     output: bool,
 ) -> Option<(ProcessSubstitution, usize)> {
     let mut index = source_start;
-    let source_start = index;
     let mut depth = 1usize;
     let mut case_depth = 0usize;
     while index < tokens.len() {

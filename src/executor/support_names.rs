@@ -180,6 +180,45 @@ pub(in crate::executor) fn real_euid() -> u32 {
     0
 }
 
+/// rubash#4446: key stamped by a rubash parent into the environment
+/// of a directly spawned child when the spawn happens inside a
+/// fabricated fork level — an in-process subshell, command
+/// substitution, or pipeline-stage layer whose $BASHPID is
+/// pid + depth rather than a real process pid (bashpid_value). A real
+/// child process's getppid() can only ever name the one OS process
+/// hosting every layer, so without this stamp a child shell spawned
+/// inside such a layer reports the main shell's pid as $PPID and the
+/// layer presents as non-forking (modernish NONFORKSUBSH). The value
+/// spelling is "<emulated ppid>:<spawner real pid>"; the child
+/// adopts the emulated value only when its real parent pid equals
+/// the stamped spawner pid, so an intermediary process — or a foreign
+/// ambient copy — fails the check and the stamp is ignored.
+pub(in crate::executor) const SPAWN_PPID_KEY: &str = "__RUBASH_SPAWN_PPID";
+
+/// $PPID as bound at shell startup: the stamped emulated value when
+/// a valid SPAWN_PPID stamp is present (see SPAWN_PPID_KEY), else the
+/// real parent pid (ppid_value). GNU variables.c:970-982 set_ppid
+/// binds getppid(2) once; the stamp is the emulation channel for the
+/// fork rubash did not perform, and is honored only for the process
+/// the stamp was minted for.
+pub(in crate::executor) fn ppid_startup_value(
+    env_vars: &crate::shell::var_table::VarTable,
+) -> String {
+    if let Some(stamp) = env_vars.get(SPAWN_PPID_KEY) {
+        if let Some(value) = stamped_spawn_ppid(stamp) {
+            return value;
+        }
+    }
+    ppid_value()
+}
+
+fn stamped_spawn_ppid(stamp: &str) -> Option<String> {
+    let (emulated, spawner) = stamp.split_once(':')?;
+    let emulated: u32 = emulated.parse().ok()?;
+    let spawner: u32 = spawner.parse().ok()?;
+    (parent_process_id() == Some(spawner) && emulated != spawner).then(|| emulated.to_string())
+}
+
 pub(in crate::executor) fn ppid_value() -> String {
     // GNU variables.c:700 (initialize_shell_variables): set_ppid binds
     // $PPID from getppid(2) at startup — an imported PPID environment
@@ -270,8 +309,10 @@ fn snapshot_parent_process_id() -> Option<u32> {
         if snapshot == INVALID_HANDLE_VALUE {
             return None;
         }
-        let mut entry = PROCESSENTRY32W::default();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut parent = None;
         if Process32FirstW(snapshot, &mut entry) != 0 {
             loop {
@@ -526,8 +567,8 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
         // shields its body from the outer redirect entirely: GNU opens the
         // inner redirect before the body runs, so `{ { echo a; } >n1; } >n2`
         // sends `a` to n1 and never lets n2 reach the body (niubash#118).
-        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(|r| own_fd1(r))
-            || command.append.as_deref().is_some_and(|r| own_fd1(r))
+        let has_own_output_redirect = command.redirect_out.as_deref().is_some_and(own_fd1)
+            || command.append.as_deref().is_some_and(own_fd1)
             || command.redirects.iter().any(|existing| {
                 matches!(
                     existing.kind,
@@ -540,12 +581,12 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
                 ) && existing.fd.unwrap_or(1) == 1
                     && !is_injected_group_redirect(existing)
             });
-        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(|r| own_fd1(r))
-            && !command.append.as_deref().is_some_and(|r| own_fd1(r));
+        let no_own_stdout_field = !command.redirect_out.as_deref().is_some_and(own_fd1)
+            && !command.append.as_deref().is_some_and(own_fd1);
         if own_output_is_fd_alias {
             command
                 .redirects
-                .insert(0, injected_group_redirect(&redirect));
+                .insert(0, injected_group_redirect(redirect));
         } else if no_own_stdout_field {
             command.append = Some(Box::new(injected_group_redirect(redirect)));
             if command.redirects.iter().any(|existing| {
@@ -556,11 +597,11 @@ pub(in crate::executor) fn apply_stdout_append_redirect(
                         | crate::parser::RedirectKind::ClobberOutput
                 )
             }) {
-                command.redirects.push(injected_group_redirect(&redirect));
+                command.redirects.push(injected_group_redirect(redirect));
             } else {
                 command
                     .redirects
-                    .insert(0, injected_group_redirect(&redirect));
+                    .insert(0, injected_group_redirect(redirect));
             }
         }
         if has_own_output_redirect {
@@ -849,6 +890,57 @@ fn is_windows_drive_colon(bytes: &[u8], entry_start: usize, colon: usize) -> boo
             .is_some_and(|next| matches!(next, b'\\' | b'/'))
 }
 
+pub(in crate::executor) fn executable_extensions() -> Vec<String> {
+    crate::executor::session_env::active_session_env_var("PATHEXT")
+        .map(|value| {
+            value
+                .split(';')
+                .filter_map(|ext| ext.trim().trim_start_matches('.').split_whitespace().next())
+                .filter(|ext| !ext.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        })
+        .unwrap_or_else(|| vec!["exe".into(), "com".into(), "bat".into(), "cmd".into()])
+}
+
+/// The `command -v`/`-V` describe-argument parse, shared by the direct
+/// path and the command-substitution shortcut. Reimplemented on the
+/// (table row + `BuiltinOpt` + `Diag`) triple (Stage-2 ④ Phase 2):
+/// the scan is `internal_getopt (list, "pvV")`
+/// (builtins/command.def:74-75); a missing mode, an invalid option, or
+/// `--help` all return `None` (the caller falls through to the
+/// builtin's own scan, which reports them). The `Diag` is a discard
+/// sink where the parse is only a predicate — the full face re-reports
+/// on fall-through — so its status is never read here.
+pub(in crate::executor) fn parse_command_describe_args<'a>(
+    args: &'a [String],
+    diag: &mut super::builtin_diag::Diag<'a>,
+) -> Option<(TypeDescribeMode, bool, usize)> {
+    let row = super::builtin_table::builtin_table_row("command")?;
+    let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, diag, false);
+    let mut mode = None;
+    let mut use_standard_path = false;
+    loop {
+        match opt.next() {
+            super::builtin_opt::OptEvent::Opt(b'p') => use_standard_path = true,
+            super::builtin_opt::OptEvent::Opt(b'v') => mode = Some(TypeDescribeMode::Reusable),
+            super::builtin_opt::OptEvent::Opt(b'V') => mode = Some(TypeDescribeMode::Verbose),
+            super::builtin_opt::OptEvent::Help => return None,
+            super::builtin_opt::OptEvent::End => break,
+            // The row's spec is `"pvV"`: no other option character
+            // (and no argument-taking option) can ever arrive.
+            super::builtin_opt::OptEvent::Opt(_) | super::builtin_opt::OptEvent::OptArg(_, _) => {
+                unreachable!("command spec is \"pvV\"")
+            }
+        }
+    }
+    let first_name = args.len() - opt.operands().len();
+    if diag.status() != 0 {
+        return None;
+    }
+    mode.map(|mode| (mode, use_standard_path, first_name))
+}
+
 #[cfg(test)]
 mod split_shell_path_tests {
     use super::*;
@@ -915,57 +1007,4 @@ mod split_shell_path_tests {
             assert_eq!(split_shell_path(path), expected, "PATH={path:?}");
         }
     }
-}
-
-pub(in crate::executor) fn executable_extensions() -> Vec<String> {
-    crate::executor::session_env::active_session_env_var("PATHEXT")
-        .map(|value| {
-            value
-                .split(';')
-                .filter_map(|ext| ext.trim().trim_start_matches('.').split_whitespace().next())
-                .filter(|ext| !ext.is_empty())
-                .map(str::to_ascii_lowercase)
-                .collect()
-        })
-        .unwrap_or_else(|| vec!["exe".into(), "com".into(), "bat".into(), "cmd".into()])
-}
-
-/// The `command -v`/`-V` describe-argument parse, shared by the direct
-/// path and the command-substitution shortcut. Reimplemented on the
-/// (table row + `BuiltinOpt` + `Diag`) triple (Stage-2 ④ Phase 2):
-/// the scan is `internal_getopt (list, "pvV")`
-/// (builtins/command.def:74-75); a missing mode, an invalid option, or
-/// `--help` all return `None` (the caller falls through to the
-/// builtin's own scan, which reports them). The `Diag` is a discard
-/// sink where the parse is only a predicate — the full face re-reports
-/// on fall-through — so its status is never read here.
-pub(in crate::executor) fn parse_command_describe_args<'a>(
-    args: &'a [String],
-    diag: &mut super::builtin_diag::Diag<'a>,
-) -> Option<(TypeDescribeMode, bool, usize)> {
-    let row =
-        super::builtin_table::builtin_table_row("command").expect("command row in BUILTIN_TABLE");
-    let mut opt = super::builtin_opt::BuiltinOpt::new(row, args, diag, false);
-    let mut mode = None;
-    let mut use_standard_path = false;
-    loop {
-        match opt.next() {
-            super::builtin_opt::OptEvent::Opt(b'p') => use_standard_path = true,
-            super::builtin_opt::OptEvent::Opt(b'v') => mode = Some(TypeDescribeMode::Reusable),
-            super::builtin_opt::OptEvent::Opt(b'V') => mode = Some(TypeDescribeMode::Verbose),
-            super::builtin_opt::OptEvent::Help => return None,
-            super::builtin_opt::OptEvent::End => break,
-            // The row's spec is `"pvV"`: no other option character
-            // (and no argument-taking option) can ever arrive.
-            super::builtin_opt::OptEvent::Opt(_) | super::builtin_opt::OptEvent::OptArg(_, _) => {
-                unreachable!("command spec is \"pvV\"")
-            }
-        }
-    }
-    let first_name = args.len() - opt.operands().len();
-    drop(opt);
-    if diag.status() != 0 {
-        return None;
-    }
-    mode.map(|mode| (mode, use_standard_path, first_name))
 }

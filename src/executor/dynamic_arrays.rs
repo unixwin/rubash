@@ -68,7 +68,7 @@ impl ArithDynamicContext {
             "FUNCNAME" => self.funcname_top.clone(),
             // groups_words() is the single GROUPS source (general.c
             // get_groupset port); keep both readers on it.
-            "GROUPS" => Some(groups_words().get(0).cloned().unwrap_or_default()),
+            "GROUPS" => Some(groups_words().first().cloned().unwrap_or_default()),
             "BASH_COMMAND" => Some(
                 self.debug_trap_command
                     .clone()
@@ -955,9 +955,7 @@ impl Executor {
             // PIPESTATUS arm above.
             "BASH_ARGV0" => {
                 let cells = self.shell_state.dynamic_cells.borrow();
-                let Some(value) = cells.values.get("BASH_ARGV0") else {
-                    return None;
-                };
+                let value = cells.values.get("BASH_ARGV0")?;
                 let mut flags = String::new();
                 flags.push_str(readonly);
                 flags.push_str(exported);
@@ -1497,9 +1495,11 @@ impl Executor {
     /// BASH_SOURCE=(bash), BASH_LINENO=(2), all empty at top level;
     /// `printf 'f\n' | bash -s` → FUNCNAME=(f), BASH_SOURCE=().
     pub(in crate::executor) fn has_script_main_frame(&self) -> bool {
-        self.shell_state
-            .env_vars
-            .contains_key("__RUBASH_SCRIPT_NAME")
+        !self.shell_state.script_name_from_argv0
+            && self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_SCRIPT_NAME")
             && !self.shell_state.env_vars.contains_key("__RUBASH_IS_C")
             && !self
                 .shell_state
@@ -1876,10 +1876,10 @@ impl Executor {
     /// - exactly one own frame: it is element 0 unless the seed pop
     ///   removes it, in which case the innermost inherited source is;
     /// - no own frames: the innermost inherited source, if any.
-    /// The nameref and UNSET_DYNAMIC_VARS gates are the same ones
-    /// the general view applies; a name that resolves AWAY from
-    /// BASH_SOURCE keeps the general path, which stays the single
-    /// implementation for every other shape.
+    ///   The nameref and UNSET_DYNAMIC_VARS gates are the same ones
+    ///   the general view applies; a name that resolves AWAY from
+    ///   BASH_SOURCE keeps the general path, which stays the single
+    ///   implementation for every other shape.
     pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
         match self.nameref_resolution("BASH_SOURCE") {
             NamerefResolution::Target(target) => {
@@ -2451,6 +2451,49 @@ impl Executor {
         self.sync_dynamic_assoc_vars();
     }
 
+    /// The $BASHPID of the layer above this one — the pid a
+    /// fork-suppressed child of this layer reports as its $PPID
+    /// (the child occupies this layer's fork slot, so its parent is
+    /// the layer that created this one). Saturates to the bare pid
+    /// at the spawn-realized level: that level's parent lives in
+    /// another process and answers through getppid instead
+    /// (rubash#4446).
+    /// The fabricated BASHPID of the layer at `depth` in this process.
+    pub(in crate::executor) fn bashpid_at_depth(&self, depth: usize) -> u32 {
+        std::process::id().saturating_add(
+            u32::try_from(depth.saturating_sub(self.bashpid_origin_depth)).unwrap_or(u32::MAX),
+        )
+    }
+
+    /// rubash#4446: the BASHPID of the layer directly above the
+    /// current one, skipping
+    /// layers GNU never forked (ShellState::nofork_transparent_
+    /// depths): a `( ( cmd ) )` chain collapses to the nearest real
+    /// ancestor layer, whose BASHPID the suppressed spawn reports.
+    pub(in crate::executor) fn nofork_effective_parent_layer_pid(&self) -> u32 {
+        let depths = self.shell_state.nofork_transparent_depths.borrow();
+        let mut m = self.shell_state.subshell_depth.get();
+        while m >= 1 && depths.contains(&(m as u32)) {
+            m -= 1;
+        }
+        if m == 0 {
+            // Every layer above is transparent: the spawn takes this
+            // process's own image, so its parent is this shell's $PPID.
+            if let Some(ppid) = self
+                .shell_state
+                .env_vars
+                .get("PPID")
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                return ppid;
+            }
+            return super::support_names::ppid_value()
+                .parse()
+                .unwrap_or_else(|_| self.bashpid_at_depth(0));
+        }
+        self.bashpid_at_depth(m - 1)
+    }
+
     pub(in crate::executor) fn bashpid_value(&self) -> u32 {
         let pid = std::process::id();
         let depth = self.shell_state.subshell_depth.get();
@@ -2554,9 +2597,6 @@ impl Executor {
     /// name keeps the mirror-only state every read already renders live.
     pub(in crate::executor) fn sync_dynamic_assoc_cells(&mut self) {
         for name in ["BASH_ALIASES", "BASH_CMDS"] {
-            if is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name) {
-                continue;
-            }
             if !matches!(
                 self.shell_state
                     .variables
@@ -2564,6 +2604,9 @@ impl Executor {
                     .map(|variable| &variable.value),
                 Some(crate::shell::ShellValue::AssociativeArray(_))
             ) {
+                continue;
+            }
+            if is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name) {
                 continue;
             }
             let storage = if name == "BASH_ALIASES" {

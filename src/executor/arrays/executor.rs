@@ -322,12 +322,10 @@ impl Executor {
         let pre_attrs = self.shell_state.env_vars.attr_of(array_name);
         let storage_owned: String;
         let storage_name: &str = if pre_attrs.nameref {
-            match self.resolved_variable_name(array_name) {
-                Some(resolved) => {
-                    storage_owned = resolved;
-                    &storage_owned
-                }
-                None => return None,
+            {
+                let resolved = self.resolved_variable_name(array_name)?;
+                storage_owned = resolved;
+                &storage_owned
             }
         } else {
             array_name
@@ -409,7 +407,7 @@ impl Executor {
                 return Some(
                     assoc_hash_ordered_values(
                         &self.parameter_array_storage(array_name).unwrap_or_default(),
-                        assoc_nbuckets(&self.shell_state.env_vars, &storage_name),
+                        assoc_nbuckets(&self.shell_state.env_vars, storage_name),
                     )
                     .join(&self.ifs_first_char_separator()),
                 );
@@ -461,7 +459,7 @@ impl Executor {
                 if let Some(cell_value) = self
                     .shell_state
                     .variables
-                    .associative_element(&storage_name, &key)
+                    .associative_element(storage_name, &key)
                 {
                     let typed = cell_value.to_string();
                     // Safety net (debug builds = the test suite): the cell
@@ -540,10 +538,8 @@ impl Executor {
                 || self.shell_state.env_vars.cell_is_fresh(storage_name))
         {
             if let Some(negative) = clean_negative_literal_subscript(key) {
-                if let Some((_, Some(max_index))) = self
-                    .shell_state
-                    .variables
-                    .indexed_array_shape(&storage_name)
+                if let Some((_, Some(max_index))) =
+                    self.shell_state.variables.indexed_array_shape(storage_name)
                 {
                     let normalized = max_index
                         .checked_add(1)
@@ -553,7 +549,7 @@ impl Executor {
                             if let Some(cell_value) = self
                                 .shell_state
                                 .variables
-                                .indexed_element(&storage_name, normalized)
+                                .indexed_element(storage_name, normalized)
                             {
                                 let typed = crate::executor::arrays::normalize_array_expanded_value(
                                     cell_value.to_string(),
@@ -603,7 +599,7 @@ impl Executor {
                     if let Some(cell_value) = self
                         .shell_state
                         .variables
-                        .indexed_element(&storage_name, typed_index)
+                        .indexed_element(storage_name, typed_index)
                     {
                         let typed = crate::executor::arrays::normalize_array_expanded_value(
                             cell_value.to_string(),
@@ -661,9 +657,8 @@ impl Executor {
             } else {
                 let expr = key
                     .strip_prefix("$((")
-                    .unwrap()
-                    .strip_suffix("))")
-                    .unwrap()
+                    .and_then(|s| s.strip_suffix("))"))
+                    .unwrap_or(key)
                     .trim();
                 // Still expand special parameters ($#, $-) inside the expression.
                 let expr = expr
@@ -954,7 +949,7 @@ impl Executor {
                 if let Some(cell_value) = self
                     .shell_state
                     .variables
-                    .indexed_element(&storage_name, typed_index)
+                    .indexed_element(storage_name, typed_index)
                 {
                     let typed = crate::executor::arrays::normalize_array_expanded_value(
                         cell_value.to_string(),
@@ -1013,7 +1008,7 @@ impl Executor {
         let storage = storage_opt.unwrap_or_default();
         if !assoc_marked
             && dynamic_values.is_none()
-            && !self.parameter_is_array_variable(&storage_name)
+            && !self.parameter_is_array_variable(storage_name)
         {
             // GNU subst.c get_var_and_type: a scalar base is VT_VARIABLE, so
             // element 0 is the whole string and no other element exists.
@@ -1040,7 +1035,7 @@ impl Executor {
             // any other missing element. A set-but-empty scalar keeps
             // its empty element 0.
             if index == 0 {
-                if let Some(dynamic) = self.dynamic_parameter_value(&storage_name) {
+                if let Some(dynamic) = self.dynamic_parameter_value(storage_name) {
                     return Some(dynamic);
                 }
                 if storage_is_none {
@@ -1057,8 +1052,8 @@ impl Executor {
             eprintln!("{}{}: bad array subscript", self.error_prefix(), array_name);
             return None;
         };
-        let result = array_value_at(&storage, index);
-        result
+
+        array_value_at(&storage, index)
     }
 
     pub(in crate::executor) fn array_length(&self, name: &str) -> usize {
@@ -1273,80 +1268,89 @@ impl Executor {
         if let Some(values) = self.array_pattern_word_values(word, quoted_array_word) {
             return Some(values);
         }
-        if !quoted_array_word {
-            if let Some(body) =
-                crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
+        if let Some(body) = crate::executor::parameter_ops::whole_word_braced_parameter_body(word) {
+            // A probe that does not claim the word must not leave
+            // its offset/length diagnostics behind (rubash#3296):
+            // the parse evaluates the operands and records events,
+            // but only a claim owns them.
+            let mark = crate::executor::arithmetic::arith_eval_events_len();
+            if let Some(((name, offset, length), writes)) =
+                self.parse_parameter_substring_with_writes(body)
             {
-                // A probe that does not claim the word must not leave
-                // its offset/length diagnostics behind (rubash#3296):
-                // the parse evaluates the operands and records events,
-                // but only a claim owns them.
-                let mark = crate::executor::arithmetic::arith_eval_events_len();
-                if let Some(((name, offset, length), writes)) =
-                    self.parse_parameter_substring_with_writes(body)
+                if let Some(indirect_name) = self
+                    .indirect_parameter_body(name)
+                    .filter(|body| !body.is_empty())
                 {
-                    if let Some(array_name) = name
-                        .strip_suffix("[@]")
-                        .or_else(|| name.strip_suffix("[*]"))
-                    {
-                        // rubash#3649: this parse's result is the expansion,
-                        // so commit its offset/length arithmetic writes.
-                        self.queue_pending_subscript_writes(writes);
-                        return self.array_subscript_range_values(array_name, offset, length);
+                    // rubash#4633: resolve every indirect holder (`y`,
+                    // `y[@]`, `y[*]`, `y[0]`, specials) uniformly through
+                    // `indirect_holder_target_name` instead of raw
+                    // `env_vars.get(indirect_name)`, and never fall through
+                    // to `name.strip_suffix("[@]")` with `!y` as an array.
+                    let is_bare_nameref = is_shell_name(indirect_name)
+                        && self.nameref_target_name(indirect_name).is_some();
+                    if !is_bare_nameref {
+                        if let Some(target_expr) = self
+                            .indirect_holder_target_name(indirect_name)
+                            .filter(|target| Self::is_valid_indirect_target(target))
+                        {
+                            if target_expr == "@" {
+                                self.queue_pending_subscript_writes(writes);
+                                return Some(
+                                    crate::executor::positional_parameter_substring_with_zero(
+                                        self.shell_state.positional_window(),
+                                        &self.script_name_value(),
+                                        offset,
+                                        length,
+                                    ),
+                                );
+                            }
+                            let target_array_base = if quoted_array_word {
+                                target_expr.strip_suffix("[@]")
+                            } else {
+                                target_expr
+                                    .strip_suffix("[@]")
+                                    .or_else(|| target_expr.strip_suffix("[*]"))
+                            };
+                            if let Some(base) = target_array_base {
+                                self.queue_pending_subscript_writes(writes);
+                                if base == "GROUPS" && !self.groups_shadowed() {
+                                    return Some(slice_array_values(
+                                        self.groups_words(),
+                                        offset,
+                                        length.and_then(|length| usize::try_from(length).ok()),
+                                    ));
+                                }
+                                return self.array_subscript_range_values(base, offset, length);
+                            }
+                        }
                     }
+                    crate::executor::arithmetic::truncate_arith_eval_events(mark);
+                    return None;
                 }
-                crate::executor::arithmetic::truncate_arith_eval_events(mark);
+                let direct_array_base = if quoted_array_word {
+                    name.strip_suffix("[@]")
+                } else {
+                    name.strip_suffix("[@]")
+                        .or_else(|| name.strip_suffix("[*]"))
+                };
+                if let Some(array_name) = direct_array_base {
+                    if quoted_array_word && array_name == "GROUPS" && !self.groups_shadowed() {
+                        self.queue_pending_subscript_writes(writes);
+                        return Some(slice_array_values(
+                            self.groups_words(),
+                            offset,
+                            length.and_then(|length| usize::try_from(length).ok()),
+                        ));
+                    }
+                    // rubash#3649: this parse's result is the expansion,
+                    // so commit its offset/length arithmetic writes.
+                    self.queue_pending_subscript_writes(writes);
+                    return self.array_subscript_range_values(array_name, offset, length);
+                }
             }
+            crate::executor::arithmetic::truncate_arith_eval_events(mark);
         }
         if quoted_array_word {
-            if let Some(body) =
-                crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
-            {
-                // Same rejected-probe discipline as the unquoted arm
-                // (rubash#3296).
-                let mark = crate::executor::arithmetic::arith_eval_events_len();
-                if let Some(((name, offset, length), writes)) =
-                    self.parse_parameter_substring_with_writes(body)
-                {
-                    if let Some(indirect_name) = name.strip_prefix('!') {
-                        let Some(target_expr) = self.shell_state.env_vars.get(indirect_name) else {
-                            // Preserve the original `?` early-None, but
-                            // drop this probe's diagnostics first.
-                            crate::executor::arithmetic::truncate_arith_eval_events(mark);
-                            return None;
-                        };
-                        let expands_as_array = target_expr.ends_with("[@]")
-                            || (!quoted_array_word && target_expr.ends_with("[*]"));
-                        if expands_as_array {
-                            // rubash#3649: this parse's result is the
-                            // expansion, so commit its offset/length writes.
-                            self.queue_pending_subscript_writes(writes);
-                            return Some(slice_array_values(
-                                self.indirect_target_values(target_expr),
-                                offset,
-                                length.and_then(|length| usize::try_from(length).ok()),
-                            ));
-                        }
-                    }
-                    if let Some(array_name) = name.strip_suffix("[@]") {
-                        if array_name == "GROUPS" && !self.groups_shadowed() {
-                            // rubash#3649: this parse's result is the
-                            // expansion, so commit its offset/length writes.
-                            self.queue_pending_subscript_writes(writes);
-                            return Some(slice_array_values(
-                                self.groups_words(),
-                                offset,
-                                length.and_then(|length| usize::try_from(length).ok()),
-                            ));
-                        }
-                        // rubash#3649: this parse's result is the expansion,
-                        // so commit its offset/length arithmetic writes.
-                        self.queue_pending_subscript_writes(writes);
-                        return self.array_subscript_range_values(array_name, offset, length);
-                    }
-                }
-                crate::executor::arithmetic::truncate_arith_eval_events(mark);
-            }
             if let Some(values) = self.indirect_array_reference_word_values(word, true) {
                 return Some(values);
             }
@@ -1911,7 +1915,7 @@ fn array_value_transform_splits_words(transform: ParameterTransform) -> bool {
 fn assignment_transform_split_separator_from_ifs(ifs: Option<&str>) -> String {
     match ifs {
         None => " \t\n".to_string(),
-        Some(value) if value.is_empty() => " ".to_string(),
+        Some("") => " ".to_string(),
         Some(value) => value.to_string(),
     }
 }

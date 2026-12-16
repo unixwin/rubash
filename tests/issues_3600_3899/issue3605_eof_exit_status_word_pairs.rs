@@ -2,25 +2,25 @@
 //! pinned against GNU bash 5.3.20 (local oracle, 2026-11-15).
 //!
 //! 1. ANSI-C `$'...'` inside a `$(`/`(` unit: several parenthesis /
-//! quote walkers tracked `'` as a plain toggle, so an escaped quote
-//! inside the ANSI-C string closed the span early — `\'` then let the
-//! `)` byte inside the string balance the enclosing `$(`. The fix
-//! feeds the ANSI-C span through the escape-aware close scan in
-//! `skip_parenthesized_unit_ex`,
-//! `skip_parenthesized_unit_corrected_ex`, `advance_quote_state`,
-//! and the alias_stream paren walkers (GNU anchor:
-//! parse.y:5476-5480 -> parse_matched_pair P_ALLOWESC; `\'` is an
-//! escaped quote, never the close).
+//!    quote walkers tracked `'` as a plain toggle, so an escaped quote
+//!    inside the ANSI-C string closed the span early — `\'` then let the
+//!    `)` byte inside the string balance the enclosing `$(`. The fix
+//!    feeds the ANSI-C span through the escape-aware close scan in
+//!    `skip_parenthesized_unit_ex`,
+//!    `skip_parenthesized_unit_corrected_ex`, `advance_quote_state`,
+//!    and the alias_stream paren walkers (GNU anchor:
+//!    parse.y:5476-5480 -> parse_matched_pair P_ALLOWESC; `\'` is an
+//!    escaped quote, never the close).
 //!
 //! 2. EOF exit status of the unmatched-delimiter diagnostics: GNU
-//! splits the family on the innermost construct. Word-internal
-//! matched pairs — `'`, `"`, backquote, `${`'s `}`, `[`'s `]`, and
-//! the `$((`/`((` arithmetic `)` — die inside read_token_word at
-//! EXECUTION_FAILURE = 1, while command-position constructs and the
-//! `$(` hunt reported at the EOF line go through `error yacc_EOF`
-//! -> EX_BADUSAGE = 2 (parse.y:489-490). error.c:324-327 forces 2
-//! under live errexit. Every case below is measured byte-for-byte
-//! against GNU 5.3.20.
+//!    splits the family on the innermost construct. Word-internal
+//!    matched pairs — `'`, `"`, backquote, `${`'s `}`, `[`'s `]`, and
+//!    the `$((`/`((` arithmetic `)` — die inside read_token_word at
+//!    EXECUTION_FAILURE = 1, while command-position constructs and the
+//!    `$(` hunt reported at the EOF line go through `error yacc_EOF`
+//!    -> EX_BADUSAGE = 2 (parse.y:489-490). error.c:324-327 forces 2
+//!    under live errexit. Every case below is measured byte-for-byte
+//!    against GNU 5.3.20.
 
 use std::process::{Command, Stdio};
 

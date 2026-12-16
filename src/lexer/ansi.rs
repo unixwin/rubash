@@ -341,8 +341,9 @@ fn flush_raw_byte_buf(output: &mut String, buf: &mut Vec<u8>) {
             Err(e) => {
                 let valid_len = e.valid_up_to();
                 if valid_len > 0 {
-                    let s = std::str::from_utf8(&bytes[start..start + valid_len]).unwrap();
-                    output.push_str(s);
+                    if let Ok(s) = std::str::from_utf8(&bytes[start..start + valid_len]) {
+                        output.push_str(s);
+                    }
                 }
                 // The byte at valid_up_to is invalid — emit as marker pair.
                 let invalid_byte = bytes[start + valid_len];
@@ -512,8 +513,8 @@ fn push_ansi_c_codepoint(output: &mut String, value: u32) {
 /// values >= 0x80 are single bytes, not UTF-8 encodings (nquote4.tests
 /// `$'ab\x{cd}e'` -> `ab\xcd e`). Rubash words are Rust Strings, so bytes
 /// >= 0x80 travel as the owner-tagged U+E000 raw-byte marker pair and are
-/// decoded exactly once at the output boundary
-/// (write_buffered_builtin_output / pipeline materialization).
+/// > decoded exactly once at the output boundary
+/// > (write_buffered_builtin_output / pipeline materialization).
 ///
 /// A decoded control byte that collides with one of the assignment walker's
 /// C0 carriers must be tagged the same way. `$'\037'` is a genuine U+001F

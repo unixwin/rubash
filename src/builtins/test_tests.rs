@@ -4,7 +4,7 @@ use std::io::IsTerminal;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(unix)]
-use std::path::PathBuf;
+use std::path::Path;
 
 #[cfg(unix)]
 fn make_fifo(path: &str) {
@@ -307,7 +307,7 @@ fn unix_file_unary_operators_check_file_types_and_mode_bits() {
 }
 
 #[cfg(unix)]
-fn path_arg(path: &PathBuf) -> String {
+fn path_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
@@ -581,4 +581,40 @@ fn dash_t_dash_v_complement() {
     );
     assert_eq!(run(&["-z", ""], false).0, EXECUTION_SUCCESS);
     assert_eq!(run(&["-n", ""], false).0, EXECUTION_FAILURE);
+}
+
+#[test]
+fn fast_test_eval_matches_parser_precedence_and_errors_fall_back() {
+    let env_vars = crate::shell::var_table::VarTable::default();
+    assert_eq!(super::fast_test_eval(&["x"], &env_vars), Some(true));
+    assert_eq!(super::fast_test_eval(&[""], &env_vars), Some(false));
+    assert_eq!(super::fast_test_eval(&["!", ""], &env_vars), Some(true));
+    assert_eq!(super::fast_test_eval(&["!", "x"], &env_vars), Some(false));
+    assert_eq!(super::fast_test_eval(&["-n", "x"], &env_vars), Some(true));
+    assert_eq!(super::fast_test_eval(&["-z", ""], &env_vars), Some(true));
+    assert_eq!(
+        super::fast_test_eval(&["!", "=", "!"], &env_vars),
+        Some(true)
+    );
+    assert_eq!(
+        super::fast_test_eval(&["(", "-a", ")"], &env_vars),
+        Some(true)
+    );
+    assert_eq!(
+        super::fast_test_eval(&["(", "", ")"], &env_vars),
+        Some(false)
+    );
+    assert_eq!(
+        super::fast_test_eval(&["!", "-n", "x"], &env_vars),
+        Some(false)
+    );
+    assert_eq!(
+        super::fast_test_eval(&["!", "-z", ""], &env_vars),
+        Some(false)
+    );
+    // Virtual / error / unsupported cases must fall back (`None`).
+    assert_eq!(super::fast_test_eval(&["-Q", "x"], &env_vars), None);
+    assert_eq!(super::fast_test_eval(&["-e", "/dev/null"], &env_vars), None);
+    assert_eq!(super::fast_test_eval(&["abc", "-eq", "1"], &env_vars), None);
+    assert_eq!(super::fast_test_eval(&["-t", "0"], &env_vars), None);
 }

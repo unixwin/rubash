@@ -32,9 +32,8 @@ pub(crate) const ANSI_C_DQUOTE_MARKER: char = crate::executor::markers::ANSI_C_D
 
 /// `&str` forms for the `.replace(...)` restore sites, whose receivers are
 /// already `String` and therefore require `&str` arguments.
-pub(crate) const ANSI_C_QUOTE_MARKER_STR: &'static str =
-    crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
-pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &'static str =
+pub(crate) const ANSI_C_QUOTE_MARKER_STR: &str = crate::executor::markers::ANSI_C_QUOTE_MARKER_STR;
+pub(crate) const ANSI_C_DQUOTE_MARKER_STR: &str =
     crate::executor::markers::ANSI_C_DQUOTE_MARKER_STR;
 
 pub(crate) fn remove_shell_quotes(raw: &str) -> String {
@@ -350,6 +349,25 @@ fn q22_name_start_byte(b: u8) -> bool {
     b == b'_' || b.is_ascii_alphabetic()
 }
 
+/// True when `s` is exactly an assignment prefix (`name=` or `name+=`):
+/// the text before an escape is then the start of the RHS, which counts
+/// as a word start for the rubash#2919 UNC rule.
+#[inline]
+fn q22_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty() && q22_name_start_byte(name[0]) && name.iter().all(|&c| q22_name_byte(c))
+}
+
 /// The raw->value dequote walk (GNU read_token_word quote removal,
 /// parse.y:5305+): `rest` walks the raw word byte-by-byte and runs of
 /// non-trigger bytes are pushed as one `&str` span.
@@ -401,6 +419,14 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                 }
                 pending_name = false;
                 match rest.as_bytes().get(1) {
+                    Some(&b'$') => {
+                        // rubash#4634: `$$` is the 2-char PID special
+                        // parameter; consume both `$` together so the second
+                        // `$` never forms `$'...'` / `$"..."` with a
+                        // following quote (`$$'hi'` -> `<pid>hi`).
+                        out.push_str("$$");
+                        rest = &rest[2..];
+                    }
                     Some(&b'(') => {
                         rest = copy_dollar_paren_substitution_cursor(&mut out, rest);
                     }
@@ -547,7 +573,22 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         rest = &rest[2..];
                     }
                     b'\\' => {
+                        // rubash#2919: a leading `\\` pair is the UNC
+                        // prefix, not an escaped backslash, when a path
+                        // segment byte follows the pair — both backslashes
+                        // stay literal so `\\server\share` survives
+                        // verbatim. "Leading" is the start of the word or
+                        // the start of an assignment RHS (`P=\\srv\share`).
+                        let pos = raw.len() - rest.len();
+                        let unc_leading = (pos == 0 || q22_assignment_prefix(&raw[..pos]))
+                            && rest
+                                .as_bytes()
+                                .get(2)
+                                .is_some_and(|&b| q22_name_byte(b) || b == b'.');
                         out.push(crate::executor::markers::DATA_BACKSLASH);
+                        if unc_leading {
+                            out.push(crate::executor::markers::DATA_BACKSLASH);
+                        }
                         rest = &rest[2..];
                     }
                     // rubash#742: escaped IFS whitespace is quoted data. GNU's
@@ -565,8 +606,28 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                         out.push(char::from(escaped));
                         rest = &rest[2..];
                     }
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_' => {
+                        // rubash#2919 (owner-ruled deviation from GNU
+                        // parse.y:5366 read_token_word): a backslash before
+                        // a Windows path-segment byte (letter, digit, `.`,
+                        // `_`) is a literal path separator, not an escape.
+                        // Unquoted UNC (`\\server\share`), drive
+                        // (`C:\Users`) and relative (`..\..\foo`,
+                        // `.venv\Scripts\activate`) paths therefore survive
+                        // verbatim instead of silently collapsing to a
+                        // different path. The backslash travels as the
+                        // DATA_BACKSLASH carrier (the same literal the `\\`
+                        // arm emits), the follower as plain data. Escapes
+                        // before shell-meaningful bytes ($ ` " ' \ blank,
+                        // glob and operator punctuation) keep GNU semantics
+                        // in the sibling arms; the accepted cost is that a
+                        // non-path `\b` also stays literal (`a\b` -> `a\b`).
+                        out.push(crate::executor::markers::DATA_BACKSLASH);
+                        out.push(char::from(escaped));
+                        rest = &rest[2..];
+                    }
                     b'*' | b'?' | b'[' | b']' | b'@' | b'+' | b'!' | b'(' | b')' | b'|' | b'/'
-                    | b'-' | b'^' | b'.' | b'=' | b':' => {
+                    | b'-' | b'^' | b'=' | b':' => {
                         // GNU parse.y:5694-5706 got_escaped_character marks
                         // pattern-significant escaped chars with CTLESC.
                         out.push(crate::executor::markers::CTLESC);
@@ -582,9 +643,12 @@ fn remove_shell_quotes_inner_cursor(raw: &str, posix: bool) -> String {
                     }
                     _ => {
                         // Non-ASCII escaped char: push the whole char.
-                        let ch = rest[1..].chars().next().unwrap();
-                        out.push(ch);
-                        rest = &rest[1 + ch.len_utf8()..];
+                        if let Some(ch) = rest[1..].chars().next() {
+                            out.push(ch);
+                            rest = &rest[1 + ch.len_utf8()..];
+                        } else {
+                            rest = &rest[1..];
+                        }
                     }
                 }
             }
@@ -1186,8 +1250,7 @@ fn copy_arith_paren_body_cursor(out: &mut String, rest: &str) -> usize {
     let mut double = false;
     let mut escaped = false;
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if escaped {
@@ -1275,8 +1338,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
     // marks how many `)`s the nested substitution owns.
     let mut nested_case_subst = 0usize;
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if ch == '\\' {
@@ -1326,6 +1388,12 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
             prev_sig = Some(ch);
         }
         match ch {
+            '$' if rest.as_bytes().get(idx) == Some(&b'$') => {
+                idx += 1;
+                out.push('$');
+                word.push('$');
+                word_boundary = false;
+            }
             '$' if rest.as_bytes().get(idx) == Some(&b'{')
                 && rest
                     .as_bytes()
@@ -1433,9 +1501,7 @@ fn copy_dollar_paren_body_raw_cursor<'a>(out: &mut String, rest: &'a str) -> &'a
                 // underflows/wraps identically (never observed on real
                 // scripts; the case_depth tracker owns pattern parens).
                 depth -= 1;
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     return &rest[idx..];
                 }
@@ -1495,8 +1561,7 @@ fn copy_ansi_c_single_quoted_raw_cursor(out: &mut String, rest: &str) -> usize {
 /// honoring `\\` pairs and nested `$(...)` bodies verbatim.
 fn copy_double_quoted_raw_cursor(out: &mut String, rest: &str) -> usize {
     let mut idx = 0usize;
-    while idx < rest.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         match ch {
@@ -1607,10 +1672,11 @@ fn decode_ansi_c_span_cursor<'a>(out: &mut String, rest: &'a str) -> &'a str {
             if b < 0x80 {
                 quoted.push(char::from(b));
                 idx += 1;
-            } else {
-                let ch = rest[idx..].chars().next().unwrap();
+            } else if let Some(ch) = rest[idx..].chars().next() {
                 quoted.push(ch);
                 idx += ch.len_utf8();
+            } else {
+                break;
             }
             continue;
         }
@@ -1626,10 +1692,11 @@ fn decode_ansi_c_span_cursor<'a>(out: &mut String, rest: &'a str) -> &'a str {
         if b < 0x80 {
             quoted.push(char::from(b));
             idx += 1;
-        } else {
-            let ch = rest[idx..].chars().next().unwrap();
+        } else if let Some(ch) = rest[idx..].chars().next() {
             quoted.push(ch);
             idx += ch.len_utf8();
+        } else {
+            break;
         }
     }
     if escaped {
@@ -2171,8 +2238,7 @@ fn copy_braced_parameter_inner_cursor<'a>(
     let bytes = rest.as_bytes();
     let mut idx = 1usize; // past '{'
     let mut depth = 1usize;
-    while idx < bytes.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
         if ch == '$' && bytes.get(idx) == Some(&b'{') {
@@ -2200,17 +2266,20 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
     let mut depth = 1usize;
     let mut single = false;
     let mut double = false;
-    while idx < bytes.len() {
-        let ch = rest[idx..].chars().next().unwrap();
+    while let Some(ch) = rest[idx..].chars().next() {
         out.push(ch);
         idx += ch.len_utf8();
+        if ch == '$' && bytes.get(idx) == Some(&b'$') && !single && !double {
+            out.push('$');
+            idx += 1;
+            continue;
+        }
         // $'...' ANSI-C quoting: consume to the closing ' (honoring \').
         if ch == '$' && bytes.get(idx) == Some(&b'\'') && !single && !double {
             out.push('\'');
             idx += 1;
             let mut escaped = false;
-            while idx < bytes.len() {
-                let sub = rest[idx..].chars().next().unwrap();
+            while let Some(sub) = rest[idx..].chars().next() {
                 out.push(sub);
                 idx += sub.len_utf8();
                 if escaped {
@@ -2433,6 +2502,14 @@ pub(super) fn remove_shell_quotes_outside_backticks(raw: &str) -> String {
                 pending_name = false;
                 out.push(ch);
                 copy_backtick_body_preserving_syntax(&mut out, &mut chars);
+            }
+            '$' if chars.peek() == Some(&'$') => {
+                if pending_name {
+                    out.push(PARAM_NAME_END_MARKER);
+                }
+                pending_name = false;
+                chars.next();
+                out.push_str("$$");
             }
             '$' if chars.peek() == Some(&'"') => {
                 pending_name = false;
@@ -2774,7 +2851,9 @@ fn copy_dollar_bracket_body_raw(
                     };
                     consumed += 1;
                     if ch == '\\' && consumed < end && matches!(chars.peek(), Some('"')) {
-                        out.push(chars.next().expect("peeked escape char"));
+                        if let Some(escaped) = chars.next() {
+                            out.push(escaped);
+                        }
                         consumed += 1;
                         continue;
                     }
@@ -3041,7 +3120,7 @@ fn copy_dollar_paren_body_raw(
             continue;
         }
         if ch == '#' && token_boundary {
-            while let Some(comment) = chars.next() {
+            for comment in chars.by_ref() {
                 out.push(comment);
                 if comment == '\n' {
                     break;
@@ -3187,9 +3266,7 @@ fn copy_dollar_paren_body_raw(
             }
             ')' if case_depth == 0 || nested_case_subst > 0 => {
                 depth = depth.saturating_sub(1);
-                if nested_case_subst > 0 {
-                    nested_case_subst -= 1;
-                }
+                nested_case_subst = nested_case_subst.saturating_sub(1);
                 if depth == 0 {
                     break;
                 }
@@ -3366,7 +3443,10 @@ fn copy_braced_parameter_inner(
         return;
     }
     // Fallback: copy character by character, tracking ${...} nesting.
-    out.push(chars.next().unwrap());
+    let Some(open) = chars.next() else {
+        return;
+    };
+    out.push(open);
     let mut depth = 1usize;
     while let Some(ch) = chars.next() {
         out.push(ch);
@@ -3446,7 +3526,10 @@ fn copy_braced_parameter_with_ansi_c(
     _outer_double_quote: bool,
     _posix: bool,
 ) {
-    out.push(chars.next().unwrap()); // '{'
+    let Some(open) = chars.next() else {
+        return;
+    };
+    out.push(open); // '{'
     let mut depth = 1usize;
     let mut single = false;
     let mut double = false;
@@ -3562,6 +3645,9 @@ pub(crate) fn raw_word_has_unquoted_glob_char(raw: &str) -> bool {
                     }
                 }
                 index = scan + 1;
+            }
+            '$' if matches!(chars.get(index + 1), Some('$')) => {
+                index += 2;
             }
             '$' if matches!(chars.get(index + 1), Some('\'')) => {
                 // ANSI-C `$'...'`: escape-aware, no glob semantics.

@@ -821,7 +821,7 @@ impl Executor {
         // entirely and the body saw the outer values).
         let assignment_raws = (materialized_command.assignment_raws.len()
             == materialized_command.assignments.len())
-        .then(|| materialized_command.assignment_raws.as_slice());
+        .then_some(materialized_command.assignment_raws.as_slice());
         let (temporary_assignments, assignments_failed) = subshell.apply_temporary_assignments(
             &materialized_command.assignments,
             assignment_raws,
@@ -1411,7 +1411,7 @@ impl Executor {
         command: &CommandNode,
         input: &str,
         stdin_inherit: bool,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
@@ -1441,12 +1441,7 @@ impl Executor {
         let result = if fd_var_failed {
             Ok(Some((String::new(), String::new(), 1)))
         } else {
-            self.execute_external_pipeline_stage_inner(
-                &command,
-                input,
-                stdin_inherit,
-                preopened.as_deref_mut(),
-            )
+            self.execute_external_pipeline_stage_inner(&command, input, stdin_inherit, preopened)
         };
         // rubash#2590: the stage's child has exited by now (the inner
         // funnel reaps it before returning), so settle any own-binding
@@ -1501,11 +1496,13 @@ impl Executor {
         self.expand_command_word(command, 0, name, first_raw)
             .into_iter()
             .map(|word| {
-                crate::executor::command_prepare::restore_pathname_escape_markers(
-                    &word
-                        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-                        .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
-                )
+                crate::executor::command_prepare::restore_pathname_escape_markers(&word.replace(
+                    [
+                        crate::executor::markers::PROTECTED_BACKSLASH,
+                        crate::executor::markers::DATA_BACKSLASH,
+                    ],
+                    "\\",
+                ))
             })
             .collect()
     }
@@ -1541,9 +1538,13 @@ impl Executor {
                 .map(|metadata| metadata.raw.as_str());
             for expanded in self.expand_command_word(command, index, word, raw) {
                 let value = crate::executor::command_prepare::restore_pathname_escape_markers(
-                    &expanded
-                        .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\")
-                        .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
+                    &expanded.replace(
+                        [
+                            crate::executor::markers::PROTECTED_BACKSLASH,
+                            crate::executor::markers::DATA_BACKSLASH,
+                        ],
+                        "\\",
+                    ),
                 )
                 .to_string();
                 // \x1d marks a fully quoted word and \x1b a quoted tilde;
@@ -1625,7 +1626,7 @@ impl Executor {
         command: &CommandNode,
         input: &str,
         stdin_inherit: bool,
-        mut preopened: Option<
+        preopened: Option<
             &mut std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
         >,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
@@ -2312,12 +2313,8 @@ impl Executor {
         // there, the spawn here) — the stage's fd>=3 delivery binds
         // the gate's descriptions instead of re-opening by path
         // (the probe-then-bind residual of rubash#3828).
-        let stage_fd_delivery_dups = self.apply_external_fd_delivery(
-            command,
-            &mut process,
-            Some(&stage_stdio),
-            preopened.as_deref_mut(),
-        );
+        let stage_fd_delivery_dups =
+            self.apply_external_fd_delivery(command, &mut process, Some(&stage_stdio), preopened);
         // rubash#438: pin the buffered process-substitution pipe read ends at
         // their /dev/fd/N numbers in the child (fork-exec dup2), so the
         // literal argv word resolves through the OS /dev/fd layer.

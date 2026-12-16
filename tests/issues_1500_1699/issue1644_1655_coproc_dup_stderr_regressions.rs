@@ -69,6 +69,14 @@ fn rubash_script(script: &str) -> (String, String, Option<i32>) {
     result
 }
 
+/// Windows temp paths carry backslashes, which the shell lexer
+/// eats as escape characters; hand scripts the forward-slash
+/// form of a scratch path so the script and this process name
+/// the same file (the #4439 session-cwd pin portability fix).
+fn script_path(p: &std::path::Path) -> String {
+    p.display().to_string().replace('\\', "/")
+}
+
 #[test]
 fn simple_coproc_dup_stderr_goes_to_shell_stderr() {
     // #1644: the pipe must read EOF; err must be on stderr.
@@ -107,7 +115,7 @@ fn coproc_redirect_order_matters_both_ways() {
             .as_nanos()
     ));
     std::fs::create_dir(&dir).expect("create scratch dir");
-    let file = dir.join("o.txt").display().to_string();
+    let file = script_path(&dir.join("o.txt"));
     // `>file 2>&1`: stderr follows stdout into the file.
     let (stdout, _, _) = rubash_c(&format!(
         "coproc bash -c \"echo O; echo E >&2\" > {file} 2>&1; sleep 0.3; wait $COPROC_PID; cat {file}"
@@ -132,7 +140,7 @@ fn coproc_dup_stderr_follows_rebound_parent_stderr() {
             .as_nanos()
     ));
     std::fs::create_dir(&dir).expect("create scratch dir");
-    let file = dir.join("e.txt").display().to_string();
+    let file = script_path(&dir.join("e.txt"));
     let script = format!(
         "exec 2> {file}\ncoproc echo err >&2\nsleep 0.3; wait $COPROC_PID 2>/dev/null\ncat {file}\n"
     );
@@ -151,7 +159,7 @@ fn coproc_word_target_is_r_err_and_out_and_fd2_word_is_ambiguous() {
             .as_nanos()
     ));
     std::fs::create_dir(&dir).expect("create scratch dir");
-    let file = dir.join("w.txt").display().to_string();
+    let file = script_path(&dir.join("w.txt"));
     let (stdout, _, _) = rubash_c(&format!(
         "coproc bash -c \"echo O; echo E >&2\" >& {file}; sleep 0.3; wait $COPROC_PID; cat {file}"
     ));
@@ -177,7 +185,7 @@ fn coproc_plain_redirects_unchanged() {
             .as_nanos()
     ));
     std::fs::create_dir(&dir).expect("create scratch dir");
-    let file = dir.join("p.txt").display().to_string();
+    let file = script_path(&dir.join("p.txt"));
     let (stdout, _, _) = rubash_c(&format!(
         "coproc echo hi > {file}; sleep 0.3; wait $COPROC_PID; cat {file}"
     ));

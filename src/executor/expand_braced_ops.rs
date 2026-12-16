@@ -19,16 +19,13 @@ impl Executor {
             }
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":=") {
-            if self
+            if let Some(value) = self
                 .parameter_operator_value(var_name)
-                .is_some_and(|value| !value.is_empty())
+                .filter(|value| !value.is_empty())
             {
-                return Some(
-                    self.parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .map(super::parameter_words::dequote_stored_parameter_value)
-                        .unwrap_or_default(),
-                );
+                return Some(super::parameter_words::dequote_stored_parameter_value(
+                    shell_safe_value(&value),
+                ));
             }
             // GNU evaluates the `:=` operator once per `${}` occurrence
             // (subst.c:9777 parameter_brace_expand -> subst.c:10346
@@ -58,16 +55,13 @@ impl Executor {
             ));
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":-") {
-            if self
+            if let Some(value) = self
                 .parameter_operator_value(var_name)
-                .is_some_and(|value| !value.is_empty())
+                .filter(|value| !value.is_empty())
             {
-                return Some(
-                    self.parameter_operator_value(var_name)
-                        .map(|value| shell_safe_value(&value))
-                        .map(super::parameter_words::dequote_stored_parameter_value)
-                        .unwrap_or_default(),
-                );
+                return Some(super::parameter_words::dequote_stored_parameter_value(
+                    shell_safe_value(&value),
+                ));
             }
             return Some(self.expand_parameter_word(word));
         }
@@ -82,15 +76,11 @@ impl Executor {
         }
         if let Some((var_name, word)) = split_once_outside_subscript_str(name, ":?") {
             if !var_name.is_empty() {
-                if self
+                if let Some(value) = self
                     .parameter_operator_value(var_name)
-                    .is_some_and(|value| !value.is_empty())
+                    .filter(|value| !value.is_empty())
                 {
-                    return Some(
-                        self.parameter_operator_value(var_name)
-                            .map(|value| shell_safe_value(&value))
-                            .unwrap_or_default(),
-                    );
+                    return Some(shell_safe_value(&value));
                 }
                 return Some(self.expand_parameter_word(word));
             }
@@ -359,10 +349,10 @@ impl Executor {
 /// at the top level of the braced parameter body; an `=` inside a subscript
 /// like `${_ENV[(_=1)]}` is an arithmetic assignment, not a `${var=word}`
 /// operator (new-exp.tests line 45).
-pub(in crate::executor) fn split_once_outside_subscript<'a>(
-    name: &'a str,
+pub(in crate::executor) fn split_once_outside_subscript(
+    name: &str,
     op: char,
-) -> Option<(&'a str, &'a str)> {
+) -> Option<(&str, &str)> {
     let op_byte = op as u8;
     split_once_outside_subscript_impl(name, &[op_byte])
 }
@@ -419,7 +409,7 @@ pub(in crate::executor) struct TopLevelOpIndex {
     first_pairs: [u32; 4],
 }
 
-const PAIR_SECONDS: [u8; 4] = [b'-', b'=', b'+', b'?'];
+const PAIR_SECONDS: [u8; 4] = *b"-=+?";
 const NO_POS: u32 = u32::MAX;
 
 impl TopLevelOpIndex {
@@ -610,10 +600,12 @@ fn split_once_outside_subscript_impl<'a>(name: &'a str, op: &[u8]) -> Option<(&'
             index += 1;
             continue;
         }
-        if bracket_depth == 0 && brace_depth == 0 && index + op.len() <= bytes.len() {
-            if bytes[index..index + op.len()] == *op {
-                return Some((&name[..index], &name[index + op.len()..]));
-            }
+        if bracket_depth == 0
+            && brace_depth == 0
+            && index + op.len() <= bytes.len()
+            && bytes[index..index + op.len()] == *op
+        {
+            return Some((&name[..index], &name[index + op.len()..]));
         }
         index += 1;
     }

@@ -295,17 +295,16 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     // Decode both sides to raw bytes while keeping bare-protocol provenance
     // (`Glue` for bare IFS_GLUE, `BareCarrier` for bare CTLESC/protocol chars,
     // `Data` for pair-encoded payload bytes — rubash#3004, rubash#4276).
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     // Build the IFS character list: each entry is a byte sequence for one
     // IFS character (1 byte for ASCII, 1-4 bytes for UTF-8 multibyte).
@@ -423,14 +422,13 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
         encode_split_field_with_protocol, SplitByteOrigin, RAW_BYTE_MARKER_ESCAPE,
     };
 
-    let sentinel = char::from_u32(RAW_BYTE_MARKER_ESCAPE).expect("sentinel is valid");
-
     let (value_bytes, value_origins) = decode_split_value_with_protocol(value);
-    let ifs_bytes = if ifs.contains(sentinel) {
-        decode_raw_byte_markers(ifs.as_bytes())
-    } else {
-        ifs.as_bytes().to_vec()
-    };
+    let ifs_bytes =
+        if char::from_u32(RAW_BYTE_MARKER_ESCAPE).is_some_and(|sentinel| ifs.contains(sentinel)) {
+            decode_raw_byte_markers(ifs.as_bytes())
+        } else {
+            ifs.as_bytes().to_vec()
+        };
 
     let mut ifs_set = [false; 256];
     for byte in &ifs_bytes {
@@ -672,9 +670,9 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     // falsely match the marker sentinel. Decode to bytes and split at the
     // byte level while respecting UTF-8 character boundaries, matching GNU
     // subst.c:1210-1240 (mbrtowc + wcschr against the IFS wchar list).
-    let sentinel = char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
-        .expect("raw-byte sentinel is a valid char");
-    if value.contains(sentinel) || ifs.contains(sentinel) {
+    if char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
+        .is_some_and(|sentinel| value.contains(sentinel) || ifs.contains(sentinel))
+    {
         return field_split_with_raw_byte_markers(value, ifs);
     }
 
@@ -1174,6 +1172,8 @@ impl IndexedDecodeBase<'_> {
 /// reports a failglob pathname-expansion failure on one element word: GNU
 /// expand_compound_array_assignment (arrayfunc.c:557) aborts the whole
 /// assignment then, leaving the target's previous binding untouched.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(super) fn append_array_value(
     current: &str,
     cell: Option<&BTreeMap<i64, String>>,
@@ -1184,9 +1184,13 @@ pub(super) fn append_array_value(
     env_vars: &crate::shell::var_table::VarTable,
     cwd: &std::path::Path,
 ) -> Result<IndexedAppendOutcome, String> {
+    // A replacement (a=(...)) starts with a known empty base. Its
+    // ordered mutations already are the complete result (arrayfunc.c:700
+    // assign_compound_array_list). Keep populated += on the delta path.
+    let empty_base = cell.is_none() && current == "()";
     let mut entries = IndexedDecodeBase {
         cell,
-        parsed: if cell.is_some() {
+        parsed: if cell.is_some() || empty_base {
             BTreeMap::new()
         } else {
             indexed_array_entries(current)
@@ -1230,7 +1234,21 @@ pub(super) fn append_array_value(
             }
         })
         .collect::<Vec<_>>();
-    for token in tokens {
+    let plain_compound = !scalar_append && !integer && entries.case == ElementCase::None;
+    for mut token in tokens {
+        // Field and brace preprocessing is complete. For one whole quoted
+        // literal without any shell operators or carriers, the only work
+        // left by expand_compound_array_assignment (arrayfunc.c:557-610)
+        // is removing the outer quotes. Reuse its owned buffer and bind
+        // at the normal sequential index (assign_compound_array_list).
+        // A scalar append already carries final data, including any quotes.
+        if plain_compound && storage::plain_quoted_member(&token).is_some() {
+            token.truncate(token.len() - 1);
+            token.remove(0);
+            entries.insert(next_index, token);
+            next_index += 1;
+            continue;
+        }
         // A scalar append (`arr+=word`, no parens) is not a compound list
         // at all: GNU binds the one expanded word to element 0 verbatim
         // (expand_string_assignment, subst.c:4345 — no pathname expansion;
@@ -1512,6 +1530,14 @@ pub(super) fn append_array_value(
         });
     }
 
+    if empty_base {
+        return Ok(IndexedAppendOutcome {
+            entries: Some(entries.mutations),
+            appended: Vec::new(),
+            appended_only: false,
+            bad_subscript,
+        });
+    }
     let appended = entries.appended_above(old_max);
     // A pure append is described entirely by `appended`, which the caller can
     // apply to the canonical mirror in place; only an overwrite (a subscript
@@ -1819,25 +1845,25 @@ pub(super) fn array_parameter_slice(
     // length. A negative offset counts back from one past the maximum index
     // (subst.c:8446: len = array_max_index(a) + (*e1p < 0); *e1p += len),
     // and a start below the smallest index yields nothing.
-    let entries = indexed_array_entries(value);
-    if entries.is_empty() {
-        return Vec::new();
-    }
-    let max_index = *entries.keys().next_back().expect("non-empty entries");
+    // The parse already owns an ordered map. Borrow it through the Arc and
+    // only copy values actually selected by array_subrange (array.c:377).
+    let entries = indexed_array_entries_cached(value);
     let start: i128 = if offset < 0 {
+        let Some(&max_index) = entries.keys().next_back() else {
+            return Vec::new();
+        };
         max_index as i128 + 1 + offset as i128
     } else {
         offset as i128
     };
-    if start < 0 {
+    let Ok(start) = usize::try_from(start) else {
         return Vec::new();
-    }
+    };
 
     entries
-        .into_iter()
-        .filter(|(index, _)| *index as i128 >= start)
+        .range(start..)
         .take(length.unwrap_or(usize::MAX))
-        .map(|(_, element)| element)
+        .map(|(_, element)| element.clone())
         .collect()
 }
 
@@ -1847,7 +1873,15 @@ pub(super) fn slice_array_values(
     length: Option<usize>,
 ) -> Vec<String> {
     let start = if offset < 0 {
-        values.len().saturating_sub(offset.unsigned_abs())
+        // GNU array slices: a negative offset counts back from the end and
+        // one reaching past the start selects NOTHING — an out-of-range
+        // negative offset is an empty slice, never a clamp to element 0
+        // (rubash#4447: `${!y: -9:-1}` on y="arr[@]" printed the whole
+        // array). Same rule as positional_parameter_substring's checked_sub.
+        values
+            .len()
+            .checked_sub(offset.unsigned_abs())
+            .unwrap_or(values.len())
     } else {
         offset as usize
     };

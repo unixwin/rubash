@@ -12,12 +12,12 @@ pub enum StdinBody {
     NeedsExpansion(String),
 }
 
-impl StdinBody {
-    /// Returns the string content for storage in the legacy body field.
-    pub fn to_string(&self) -> String {
+impl std::fmt::Display for StdinBody {
+    /// Renders the string content for storage in the legacy body field.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            StdinBody::Preexpanded(s) => s.clone(),
-            StdinBody::NeedsExpansion(s) => s.clone(),
+            StdinBody::Preexpanded(s) => f.write_str(s),
+            StdinBody::NeedsExpansion(s) => f.write_str(s),
         }
     }
 }
@@ -41,6 +41,11 @@ pub struct Redirect {
     pub target_start_position: Option<(usize, usize)>,
     pub append: bool,
     pub clobber: bool,
+    /// rubash#4660: when this Redirect is a synthesized fd-2 mirror of an fd-1
+    /// redirect (`> word 2>&1`, `>> word 2>&1`, `&> word`, `&>> word`), stores
+    /// the source redirect's `(kind, operator, fd)` so `redirect_target_memo_key`
+    /// hits the same memo entry and expands the redirect word only once.
+    pub(crate) memo_source: Option<(RedirectKind, String, Option<u32>)>,
 }
 
 impl Redirect {
@@ -1148,6 +1153,64 @@ pub enum CoprocBodyKind {
     CompoundCommand,
 }
 
+/// Lazily cached rendered source text for `CommandNode` (used by
+/// `Executor::set_current_command` for `$BASH_COMMAND`). Resets on `Clone`
+/// so a cloned and mutated node never serves stale text.
+// clippy::box_collection: the indirection keeps CommandNode inside its
+// size budget (parser::nodes::node_size_budget_tests::command_node_size_budget).
+#[allow(clippy::box_collection)]
+#[derive(Default)]
+pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<String>>);
+
+impl CachedCommandText {
+    pub(crate) fn get_or_init(&self, init: impl FnOnce() -> String) -> &str {
+        self.0.get_or_init(|| Box::new(init())).as_str()
+    }
+}
+
+impl Clone for CachedCommandText {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for CachedCommandText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("CachedCommandText")
+            .field(&self.0.get().is_some())
+            .finish()
+    }
+}
+
+/// Lazily cached static parse-diagnostics clean bit for `CommandNode`.
+/// Resets to `false` on `Clone` so mutated clones always re-validate.
+#[derive(Default)]
+pub(crate) struct StaticDiagCache(std::sync::atomic::AtomicBool);
+
+impl StaticDiagCache {
+    pub(crate) fn is_clean(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn mark_clean(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+impl Clone for StaticDiagCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for StaticDiagCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("StaticDiagCache")
+            .field(&self.is_clean())
+            .finish()
+    }
+}
+
 /// Represents a parsed command
 #[derive(Debug, Clone)]
 pub struct CommandNode {
@@ -1375,6 +1438,8 @@ pub struct CommandNode {
     /// `;`. Only the AST-reprint paths (exportstr / declare -f,
     /// rubash#2500) read this flag.
     pub separator_newline: bool,
+    pub(crate) cached_command_text: CachedCommandText,
+    pub(crate) static_diag_clean: StaticDiagCache,
 }
 
 impl CommandNode {
@@ -1478,6 +1543,8 @@ impl CommandNode {
             heredoc_gather_line: None,
             heredoc_end_line: None,
             separator_newline: false,
+            cached_command_text: CachedCommandText::default(),
+            static_diag_clean: StaticDiagCache::default(),
         }
     }
 
@@ -1571,9 +1638,9 @@ fn apply_command_line_spans_inner(
     iter: &mut std::slice::Iter<'_, CommandLineSpan>,
 ) {
     for node in commands.iter_mut() {
-        let span = iter
-            .next()
-            .expect("span count pre-checked by apply_command_line_spans");
+        let Some(span) = iter.next() else {
+            return;
+        };
         node.line = span.line;
         node.end_line = span.end_line;
         node.logical_line = span.logical_line;

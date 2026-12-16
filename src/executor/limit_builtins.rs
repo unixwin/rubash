@@ -113,11 +113,36 @@ impl Executor {
             return None;
         }
         let name = super::trap_exec::signal_trap_name(request.signal)?;
-        if crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name).is_some() {
-            // Trapped (action) or explicitly ignored (empty action):
-            // GNU would deliver to the layer and run its trap there;
-            // that delivery channel does not exist in-process.
-            return None;
+        match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name) {
+            Some(action) if !action.is_empty() => {
+                // Trapped. GNU's forked layer takes the delivery here: the
+                // kernel handler accepts it against the disposition armed
+                // at kill(2) time (trap.c:545-627 pending_traps[sig]++) and
+                // runs the action at the next execute_cmd.c:643
+                // run_pending_traps boundary INSIDE the layer — a `trap -`
+                // before that boundary cannot unrun it (modernish's
+                // BUG_TRAPFNEXI probe shape, and the trap-stack workflows
+                // die()/harden() build on insubshell). Falling through to
+                // the raw delivery instead pushed the PROJECTED pid into
+                // the OS pid space, where it hit whatever live process the
+                // pid+depth projection collides with — the host shell's
+                // neighbor on Windows, where parent and child pids come up
+                // adjacent — and killed it with 128+sig (rubash#4442: the
+                // modernish suite's capability cache died by this hand
+                // before process.t could run). The layer-addressed lane
+                // replays the delivery at this layer's own boundary, the
+                // same verdict-at-delivery / action-at-boundary split GNU
+                // takes, and the kill itself reports success like the
+                // pid==self arm of deliver_rubash_signal.
+                crate::signals::mailbox::queue_layer_addressed_signal(depth, request.signal);
+                return Some(Ok(0));
+            }
+            Some(_) => {
+                // Explicitly ignored (empty action): GNU's delivery is
+                // absorbed by SIG_IGN and the kill still reports success.
+                return Some(Ok(0));
+            }
+            None => {}
         }
         self.subshell_signal_death = Some((depth, request.signal));
         Some(Err(ExecuteError::ExitCode(128 + request.signal)))
@@ -674,9 +699,7 @@ fn kill_request(words: &[String]) -> Option<KillRequest> {
             {
                 return None;
             }
-            let Some(sigspec) = words.get(index + 1) else {
-                return None;
-            };
+            let sigspec = words.get(index + 1)?;
             signal = crate::signals::signal_number_for_spec(sigspec)?;
             check_only |= signal == 0;
             saw_signal = true;

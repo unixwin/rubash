@@ -35,9 +35,7 @@ impl crate::executor::Executor {
         // declared variable still occupies env storage with an empty value,
         // and the empty-string check below covers eval.c:329-330's
         // `command_to_execute && *command_to_execute`.
-        let Some(value) = self.get_env("PROMPT_COMMAND").map(str::to_owned) else {
-            return None;
-        };
+        let value = self.get_env("PROMPT_COMMAND").map(str::to_owned)?;
         if value.trim().is_empty() {
             return None;
         }
@@ -69,7 +67,7 @@ impl crate::executor::Executor {
             // (rubash#430). Existing elements in index order (GNU
             // array_to_argv walks the element list — sparse holes never
             // stop the walk), empties skipped (eval.c:296-298).
-            let storage = array_storage.unwrap();
+            let storage = array_storage?;
             let mut last = 0;
             for (_, element) in crate::executor::arrays::indexed_array_entries(&storage) {
                 let element = crate::executor::arrays::normalize_array_expanded_value(element);
@@ -321,7 +319,7 @@ mod tests {
         let mut executor = Executor::new();
         executor.set_env("PROMPT_COMMAND", "exit 3");
         assert_eq!(executor.execute_prompt_command(), Some(3));
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 3);
         // The nohist marker must not leak past an exiting run either.
         assert_eq!(executor.get_env(Executor::PROMPT_COMMAND_NOHIST), None);
@@ -339,7 +337,7 @@ mod tests {
         // The longjmp unwound execute_array_command: the later element never
         // ran and the jump is armed for the reader.
         assert_eq!(executor.get_env("__pc_c"), None);
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 7);
     }
 
@@ -355,7 +353,7 @@ mod tests {
         // values, and NO exit jump is armed — the shell must prompt again.
         assert_eq!(executor.last_exit_code(), 0);
         assert_eq!(executor.shell_state.pipestatus, vec![(0, 0)]);
-        assert_eq!(executor.exit_jump_pending.get(), false);
+        assert!(!executor.exit_jump_pending.get());
     }
 
     #[test]
@@ -366,7 +364,7 @@ mod tests {
         let mut executor = Executor::new();
         seed(&mut executor, "PROMPT_COMMAND='set -e; false'");
         assert_eq!(executor.execute_prompt_command(), Some(1));
-        assert_eq!(executor.exit_jump_pending.get(), true);
+        assert!(executor.exit_jump_pending.get());
         assert_eq!(executor.last_exit_code(), 1);
     }
 

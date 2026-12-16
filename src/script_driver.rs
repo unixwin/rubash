@@ -433,6 +433,8 @@ pub(crate) fn expand_group_aliases(executor: &Executor, source: &str) -> String 
     expand_group_aliases_inner(executor, source).0
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 fn expand_group_aliases_inner(
     executor: &Executor,
     source: &str,
@@ -440,7 +442,7 @@ fn expand_group_aliases_inner(
     if !executor.alias_expansion_enabled() || executor.shell_state.aliases.is_empty() {
         return (source.to_string(), Vec::new(), Vec::new());
     }
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let lookup = move |word: &str| {
         executor.shell_state.aliases.get(word).map(|alias| {
             (
@@ -460,8 +462,8 @@ fn expand_group_aliases_inner(
 /// (parse.y:2504), so those newlines must not advance the token line
 /// stamps (rubash#3605 run-nquote: `alias foo=$'echo foo\\n\\nquux\\n'`
 /// + `foo` on line N reports `quux` at line N, not N+2).
-/// Also records per-comsub-body expansion newline marks on `executor`
-/// (rubash#3838).
+///   Also records per-comsub-body expansion newline marks on `executor`
+///   (rubash#3838).
 pub(crate) fn expand_group_aliases_marked(
     executor: &mut Executor,
     source: &str,
@@ -1258,28 +1260,28 @@ impl ParkShadow {
 ///     re-lex producing byte-identical streams (parse.y:5466 gates
 ///     pattern chars per token; tokens snapshot the gate they were
 ///     lexed under, `Token::extglob_gate`).
-/// The trailing line-break separator the feeder emits per committed
-/// logical line is left in place; the caller pops it with the same rule
-/// `tokenize_comsub_body_with_origin` applies to the fresh stream.
-
-/// GNU `set -v` (verbose): echo input lines to stderr as they are
-/// READ, never at execution time (flags.c:284
-/// `echo_input_at_read = verbose_flag`; parse.y:2712 prints
-/// `shell_input_line` with `fprintf (stderr, "%s\n", ...)`). Every
-/// read point routes here: the grouped reader's per-line consumption
-/// ([`read_next_source_group`] — script files, `-c` strings and host
-/// submissions on the grouped route, plus the `source` builtin's
-/// groups), the stdin script reader's per-line read
-/// ([`run_stdin_script`]), and the whole-string read units whose
-/// callers hand over their full text at its single read boundary (the
-/// `-c` and Session whole-source routes — reached only when
-/// [`script_may_toggle_verbose`] shows no mid-text toggle, so the
-/// entry state is the state at every line's read — and
-/// parse_and_execute strings via `execute_eval_source`). The verbose
-/// state is sampled at the read
-/// moment: a `set -v` line is not itself echoed (the flag was off when
-/// it was read) and a `set +v` line still is (it was on) — execution
-/// never echoes (rubash#2773).
+///     The trailing line-break separator the feeder emits per committed
+///     logical line is left in place; the caller pops it with the same rule
+///     `tokenize_comsub_body_with_origin` applies to the fresh stream.
+///
+///     GNU `set -v` (verbose): echo input lines to stderr as they are
+///     READ, never at execution time (flags.c:284
+///     `echo_input_at_read = verbose_flag`; parse.y:2712 prints
+///     `shell_input_line` with `fprintf (stderr, "%s\n", ...)`). Every
+///     read point routes here: the grouped reader's per-line consumption
+///     ([`read_next_source_group`] — script files, `-c` strings and host
+///     submissions on the grouped route, plus the `source` builtin's
+///     groups), the stdin script reader's per-line read
+///     ([`run_stdin_script`]), and the whole-string read units whose
+///     callers hand over their full text at its single read boundary (the
+///     `-c` and Session whole-source routes — reached only when
+///     [`script_may_toggle_verbose`] shows no mid-text toggle, so the
+///     entry state is the state at every line's read — and
+///     parse_and_execute strings via `execute_eval_source`). The verbose
+///     state is sampled at the read
+///     moment: a `set -v` line is not itself echoed (the flag was off when
+///     it was read) and a `set +v` line still is (it was on) — execution
+///     never echoes (rubash#2773).
 pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
     if !executor
         .shell_state
@@ -1302,6 +1304,8 @@ pub fn echo_verbose_input_lines(executor: &Executor, text: &str) {
     }
 }
 
+// nested aggregate named by its use sites; an alias would only restate it
+#[allow(clippy::type_complexity)]
 pub(crate) fn read_next_source_group(
     executor: &Executor,
     raw_lines: &[&str],
@@ -1323,7 +1327,7 @@ pub(crate) fn read_next_source_group(
     let mut heredoc_scan_state = HeredocScanState::default();
     let mut group: Vec<(String, bool)> = Vec::new();
     let start_line = *index + 1;
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     // rubash#3205: the extglob parse gate at this group's entry,
     // captured before the gather's feeder can land any of the
     // group's own flips at its unit boundaries. Callers that
@@ -1335,7 +1339,7 @@ pub(crate) fn read_next_source_group(
     // rubash#1961: the feeder now runs in BOTH arms. The alias-live arm
     // feeds it the streaming expansion's committed output (below), the
     // non-alias arm the raw lines as before.
-    let mut scan = Some(crate::lexer::GroupScanFeeder::new(posix));
+    let mut scan = crate::lexer::GroupScanFeeder::new(posix);
     // The alias-live arm's streaming expander, with the same lookup
     // expand_group_aliases builds (the table cannot change mid-gather:
     // nothing executes between the gather's lines).
@@ -1443,7 +1447,7 @@ pub(crate) fn read_next_source_group(
             }
             Front::None => {
                 let declared =
-                    stdin_heredoc_line_declarations(&expanded_line, &mut heredoc_scan_state);
+                    stdin_heredoc_line_declarations(expanded_line, &mut heredoc_scan_state);
                 saw_heredoc = saw_heredoc
                     || (!declared.is_empty()
                         && (expanded_line.contains("$(")
@@ -1453,11 +1457,11 @@ pub(crate) fn read_next_source_group(
             }
         }
         if !is_body {
-            paren_depth += line_paren_delta(&expanded_line);
+            paren_depth += line_paren_delta(expanded_line);
         }
         group.push((text.to_string(), is_body));
         pending.push_str(raw);
-        if aliases_live {
+        if let Some(scanner) = alias_scan.as_mut() {
             // rubash#1961: advance the streaming expander by this raw
             // line and feed whatever output it commits to the same
             // machines the non-alias arm feeds raw lines to. The
@@ -1465,7 +1469,6 @@ pub(crate) fn read_next_source_group(
             // text here; `pending` above stays the raw group text.
             // Committed output is append-only, so the battery's
             // checkpoints stay valid, exactly as in the raw arm.
-            let scanner = alias_scan.as_mut().expect("alias arm scanner");
             scanner.push_line(raw);
             let delta = scanner.take_committed();
             if !delta.is_empty() {
@@ -1481,9 +1484,7 @@ pub(crate) fn read_next_source_group(
                 while let Some(rel) = expanded_tail[cursor..].find('\n') {
                     let nl = cursor + rel;
                     expanded_fed_len += nl + 1 - cursor;
-                    scan.as_mut()
-                        .expect("feeder")
-                        .push_line(&expanded_tail[cursor..nl], expanded_fed_len);
+                    scan.push_line(&expanded_tail[cursor..nl], expanded_fed_len);
                     cursor = nl + 1;
                 }
                 expanded_tail.drain(..cursor);
@@ -1496,15 +1497,11 @@ pub(crate) fn read_next_source_group(
                 // arm's final push_line.
                 expanded_fed_len += expanded_tail.len();
                 let piece = std::mem::take(&mut expanded_tail);
-                scan.as_mut()
-                    .expect("feeder")
-                    .push_line(&piece, expanded_fed_len);
+                scan.push_line(&piece, expanded_fed_len);
             }
         } else {
             text_scans.push_raw_line(raw);
-            if let Some(scan) = scan.as_mut() {
-                scan.push_line(text, pending.len());
-            }
+            scan.push_line(text, pending.len());
         }
         if pending_heredocs.is_empty() && (!saw_heredoc || paren_depth <= 0) {
             // rubash#1961 parked-candidate verdicts. While the
@@ -1542,62 +1539,59 @@ pub(crate) fn read_next_source_group(
             //    large group costs seconds). A speculative break
             //    earns no certification: the real feeder never
             //    lexed the tail.
-            let scanner_parked = alias_scan.as_ref().is_some_and(|scanner| scanner.parked());
-            if scanner_parked
-                && *index < raw_lines.len()
-                && !alias_scan.as_ref().expect("scanner").park_needs_batch()
-            {
-                // Trivial park: batch verdict is "needs more" by
-                // construction — the group simply stays open.
-                park_shadow = None;
-                continue;
-            }
-            if scanner_parked && *index < raw_lines.len() {
-                // Unit park, not the final line: the speculative
-                // verdict, computed over the ParkShadow's
-                // incrementally advanced clones of the machines.
-                // Inside the shadow's refresh window the standing
-                // "needs more" verdict is reused as-is.
-                if let Some(shadow) = &park_shadow {
-                    if shadow.base_pending_len == expanded_pending.len()
-                        && shadow.base_fed_len == expanded_fed_len
-                        && pending.len() < shadow.next_refresh_at
-                    {
-                        continue;
+            if let Some(parked_scanner) = alias_scan.as_ref().filter(|scanner| scanner.parked()) {
+                if *index < raw_lines.len() && !parked_scanner.park_needs_batch() {
+                    // Trivial park: batch verdict is "needs more" by
+                    // construction — the group simply stays open.
+                    park_shadow = None;
+                    continue;
+                }
+                if *index < raw_lines.len() {
+                    // Unit park, not the final line: the speculative
+                    // verdict, computed over the ParkShadow's
+                    // incrementally advanced clones of the machines.
+                    // Inside the shadow's refresh window the standing
+                    // "needs more" verdict is reused as-is.
+                    if let Some(shadow) = &park_shadow {
+                        if shadow.base_pending_len == expanded_pending.len()
+                            && shadow.base_fed_len == expanded_fed_len
+                            && pending.len() < shadow.next_refresh_at
+                        {
+                            continue;
+                        }
                     }
+                    let spec_scanner = parked_scanner.clone();
+                    let spec_delta = spec_scanner.finish();
+                    let shadow = match park_shadow.as_mut() {
+                        Some(sh)
+                            if sh.matches(&expanded_pending, expanded_fed_len, &spec_delta) =>
+                        {
+                            sh
+                        }
+                        _ => park_shadow.insert(ParkShadow::snapshot(
+                            &scan,
+                            &text_scans,
+                            &expanded_pending,
+                            &expanded_tail,
+                            expanded_fed_len,
+                        )),
+                    };
+                    shadow.advance(&spec_delta);
+                    let needs_more = shadow.needs_more(group_has_body);
+                    shadow.next_refresh_at = pending.len() + 1024;
+                    if !needs_more {
+                        broke_complete = true;
+                        break;
+                    }
+                    continue;
                 }
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
-                let spec_delta = spec_scanner.finish();
-                if park_shadow
-                    .as_ref()
-                    .is_none_or(|sh| !sh.matches(&expanded_pending, expanded_fed_len, &spec_delta))
-                {
-                    park_shadow = Some(ParkShadow::snapshot(
-                        scan.as_ref().expect("feeder"),
-                        &text_scans,
-                        &expanded_pending,
-                        &expanded_tail,
-                        expanded_fed_len,
-                    ));
-                }
-                let shadow = park_shadow.as_mut().expect("shadow");
-                shadow.advance(&spec_delta);
-                let needs_more = shadow.needs_more(group_has_body);
-                shadow.next_refresh_at = pending.len() + 1024;
-                if !needs_more {
-                    broke_complete = true;
-                    break;
-                }
-                continue;
-            }
-            if scanner_parked {
                 // Final line of the input with the expander still
                 // parked: if a ParkShadow is live and the final
                 // speculative expansion still extends it, finish the
                 // verdict on the shadow (feeding its buffered
                 // partial piece as the final line) instead of
                 // re-feeding the whole tail into fresh clones.
-                let spec_scanner = alias_scan.as_ref().expect("scanner").clone();
+                let spec_scanner = parked_scanner.clone();
                 let spec_delta = spec_scanner.finish();
                 if let Some(mut shadow) = park_shadow.take() {
                     if shadow.base_pending_len == expanded_pending.len()
@@ -1617,7 +1611,7 @@ pub(crate) fn read_next_source_group(
                         continue;
                     }
                 }
-                let mut spec_scan = scan.as_ref().expect("feeder").clone();
+                let mut spec_scan = scan.clone();
                 let mut spec_scans = text_scans.clone();
                 // The speculative feeder input is everything the
                 // real feeder has not consumed yet: the committed
@@ -1682,7 +1676,6 @@ pub(crate) fn read_next_source_group(
                 // text, the battery's duplicate quotes/comsub machines can
                 // take the answer instead of re-advancing (see
                 // GroupScanFeeder::gates_prove_quotes_comsub_closed).
-                let scan = scan.as_ref().expect("feeder");
                 let skip_quote_comsub = !group_has_body && scan.gates_prove_quotes_comsub_closed();
                 // rubash#1961: the battery's mirror is the raw pending
                 // in the non-alias arm and the committed expansion in
@@ -1716,12 +1709,8 @@ pub(crate) fn read_next_source_group(
         known_incomplete: !broke_complete,
         entry_extended_glob,
     };
-    let feeder_tokens = match scan {
-        Some(mut scan)
-            if broke_complete
-                && !scan.extglob_toggled()
-                && (!aliases_live || alias_machines_break) =>
-        {
+    let feeder_tokens =
+        if broke_complete && !scan.extglob_toggled() && (!aliases_live || alias_machines_break) {
             if aliases_live {
                 // The machines' break certifies the committed
                 // expansion: unparked committed output IS the batch
@@ -1731,9 +1720,9 @@ pub(crate) fn read_next_source_group(
                 info.certified_expanded = Some(expanded_pending);
             }
             Some(scan.finish())
-        }
-        _ => None,
-    };
+        } else {
+            None
+        };
     Some((pending, start_line, group, feeder_tokens, info))
 }
 
@@ -2215,6 +2204,8 @@ impl GroupTextScans {
 /// Process one syntactically complete group: expand (when history expansion
 /// is on), record the delimited entry, then execute. Lines whose expansion
 /// fails or is print-only do not execute; print-only lines still record.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_history_group(
     executor: &mut Executor,
     session: &Rc<RefCell<SessionHistory>>,
@@ -2226,8 +2217,8 @@ fn run_history_group(
     entry_extended_glob: Option<bool>,
     trailing_newline: bool,
 ) -> i32 {
-    let history_on = executor.get_env("__RUBASH_SETOPT_history").as_deref() == Some("1");
-    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand").as_deref() == Some("1");
+    let history_on = executor.get_env("__RUBASH_SETOPT_history") == Some("1");
+    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand") == Some("1");
     // SEVAL_NOHIST contexts (PROMPT_COMMAND runner, eval.c:305 ->
     // execute_variable_command -> parse_and_execute): the runner text is
     // not a readline line — GNU neither history-expands nor records it, and
@@ -2235,10 +2226,8 @@ fn run_history_group(
     // inside PROMPT_COMMAND still act on the live session list. Skipping
     // the record here is what keeps a theme's `history -a` from flushing
     // the runner itself into $HISTFILE on every prompt.
-    let seval_nohist = executor
-        .get_env(crate::executor::Executor::PROMPT_COMMAND_NOHIST)
-        .as_deref()
-        == Some("1");
+    let seval_nohist =
+        executor.get_env(crate::executor::Executor::PROMPT_COMMAND_NOHIST) == Some("1");
     let history_on = history_on && !seval_nohist;
     let histexpand_on = histexpand_on && !seval_nohist;
     // rubash#2072: respawn transport text (a respawned `&`/coproc/procsub
@@ -2256,7 +2245,7 @@ fn run_history_group(
         crate::executor::RESPAWNED_CHILD.load(std::sync::atomic::Ordering::Relaxed);
     let history_on = history_on && !respawn_transport;
     let histexpand_on = histexpand_on && !respawn_transport;
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let cmdhist = shopt_state_enabled(executor, "cmdhist", true);
     let lithist = shopt_state_enabled(executor, "lithist", false);
     let histverify = shopt_state_enabled(executor, "histverify", false);
@@ -2653,6 +2642,7 @@ fn advance_quote_state(state: Option<char>, text: &str) -> Option<char> {
             }
             _ => match c {
                 '\\' => i += 1,
+                '$' if chars.get(i + 1) == Some(&'$') => i += 1,
                 '$' if chars.get(i + 1) == Some(&'\'') => {
                     // ANSI-C `$'...'`: escape-aware close scan
                     // (parse.y:5476-5480 — `\'` inside is an escaped
@@ -2748,10 +2738,10 @@ pub(crate) fn unclosed_compound_open_line(text: &str) -> Option<usize> {
                     stack.pop();
                 }
             }
-            "esac" | "fi" | "done" | "}" => {
-                if stack.last().map(|(closer, _)| *closer) == Some(token.value.as_str()) {
-                    stack.pop();
-                }
+            "esac" | "fi" | "done" | "}"
+                if stack.last().map(|(closer, _)| *closer) == Some(token.value.as_str()) =>
+            {
+                stack.pop();
             }
             _ => {}
         }
@@ -3175,13 +3165,23 @@ fn dollar_quote_prefix(chars: &[char], pos: usize) -> bool {
     if pos == 0 || chars[pos - 1] != '$' {
         return false;
     }
+    let mut dollars = 0usize;
+    let mut j = pos;
+    while j > 0 && chars[j - 1] == '$' {
+        dollars += 1;
+        j -= 1;
+    }
     let mut backslashes = 0usize;
-    let mut j = pos - 1;
     while j > 0 && chars[j - 1] == '\\' {
         backslashes += 1;
         j -= 1;
     }
-    backslashes % 2 == 0
+    let effective_dollars = if backslashes % 2 == 1 {
+        dollars.saturating_sub(1)
+    } else {
+        dollars
+    };
+    effective_dollars % 2 == 1
 }
 
 fn quote_context(chars: &[char], pos: usize) -> HeredocScanContext {
@@ -4005,11 +4005,7 @@ impl CommentAwareScan {
             return false;
         }
         // parse.y:3937: `#` opens a comment only at word start.
-        if ch == '#'
-            && !self.double
-            && self
-                .prev
-                .map_or(true, |p| p == '\n' || p == ' ' || p == '\t')
+        if ch == '#' && !self.double && self.prev.is_none_or(|p| p == '\n' || p == ' ' || p == '\t')
         {
             self.in_comment = true;
             self.prev = Some(ch);
@@ -4113,6 +4109,62 @@ pub fn inject_console_ctrl_c() {
 /// always answers `false`, matching its no-op.
 pub fn inject_console_ctrl_z() -> bool {
     crate::signals::note_console_ctrl_z()
+}
+
+/// Tier B host hook (rubash#4607, companion to niubash#1215 DT3): forward a
+/// console `Ctrl-\` (`0x1c`) keypress from an interactive Windows host into
+/// the engine's foreground-quit channel (`signals::console_quit`), mirroring
+/// [`inject_console_ctrl_z`]. On Unix it is a no-op by design: the kernel
+/// delivers `SIGQUIT` to the foreground process group and `waitpid` reports
+/// the signal death.
+///
+/// Returns whether the request was ACCEPTED: `true` when an interactive
+/// foreground wait (not ignoring `SIGQUIT` via `trap '' QUIT`) held an open
+/// quit window at call time, so the request landed on that wait's job
+/// (`$? = 131`, `Quit` notice, shell stays alive); `false` when the shell
+/// itself held the terminal or `SIGQUIT` is ignored, so the keypress is a
+/// no-op (GNU's interactive-shell `SIG_IGN`). Unix always answers `false`.
+pub fn inject_console_ctrl_quit() -> bool {
+    crate::signals::note_console_ctrl_quit()
+}
+
+#[cfg(test)]
+mod console_ctrl_quit_driver_tests {
+    use super::inject_console_ctrl_quit;
+
+    static ARM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ARM_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn face_refuses_with_no_foreground_wait_open() {
+        let _lock = lock();
+        assert!(
+            !inject_console_ctrl_quit(),
+            "no quit window: the shell's SIG_IGN drops the Ctrl-\\"
+        );
+    }
+
+    #[test]
+    fn face_accepts_inside_a_quit_window_and_refuses_after() {
+        let _lock = lock();
+        let accepted = {
+            let _window = crate::signals::console_quit::console_quit_channel().arm();
+            inject_console_ctrl_quit()
+        };
+        #[cfg(unix)]
+        assert!(!accepted, "unix arms no window: the face stays inert");
+        #[cfg(not(unix))]
+        assert!(accepted, "an open quit window takes the request");
+        assert!(
+            !inject_console_ctrl_quit(),
+            "the closed window must not leak acceptance to the next offer"
+        );
+    }
 }
 
 /// niubash#1139: the driver face's contract, one level above
@@ -4819,11 +4871,7 @@ pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNod
 /// returns ExitCode(2), with none of its unit-mates running. Returns
 /// true when a parse error was found (and the list rewritten).
 pub(crate) fn apply_parse_error_unit_voiding(ast: &mut crate::parser::Ast) -> bool {
-    let Some(err_pos) = ast
-        .commands
-        .iter()
-        .position(|command| command_tree_has_parse_error(command))
-    else {
+    let Some(err_pos) = ast.commands.iter().position(command_tree_has_parse_error) else {
         return false;
     };
     let error_node = first_parse_error_node(&ast.commands[err_pos])
@@ -4924,6 +4972,8 @@ fn run_source_prefix_diagnostic_owned(
 /// when the fatal fires: run that prefix first (the same prefix model as
 /// the delimiter-quote arm, rubash#351), then report and return 2. Nothing
 /// at or after the offending line runs.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn report_heredoc_overflow_fatal(
     executor: &mut Executor,
     input: &str,
@@ -5041,6 +5091,8 @@ fn apply_respawn_root_line_spans(executor: &mut Executor, commands: &mut [Comman
     }
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_source_impl(
     executor: &mut Executor,
     input: &str,
@@ -5145,6 +5197,8 @@ fn run_source_impl_inner(
     result
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn run_source_impl_inner_body(
     executor: &mut Executor,
     input: &str,
@@ -5182,7 +5236,7 @@ fn run_source_impl_inner_body(
     // The heredoc collector must see the complete script before command
     // substitution balance is checked: parentheses in a heredoc body are
     // literal data, not shell syntax.
-    let parse_posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let parse_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     // rubash#351: a `<<` whose delimiter word carries an unterminated quote
     // fails the WORD read at EOF — GNU read_token_word (parse.y:5419-5437)
     // reports `unexpected EOF while looking for matching `q'' and gathers
@@ -6390,10 +6444,10 @@ pub fn bind_interactive_console_winsize(executor: &mut Executor) {
 ///   3. env COLUMNS / env LINES (getenv, not shell vars) when unset;
 ///   4. the 80x24 defaults (terminal.c:366-371), with `width <= 1 -> 80`
 ///      applied last so a degenerate 1-column console still binds 80.
-/// Windows has no termcap/tgetnum("co"/"li") step; the defaults 80/24
-/// replace it exactly (GNU with tgetent but no winsize also lands on
-/// 80/24, verified: no-ctty WSL GNU binds COLUMNS=80 LINES=24 at the
-/// first prompt while the rcfile still sees them unset).
+///      Windows has no termcap/tgetnum("co"/"li") step; the defaults 80/24
+///      replace it exactly (GNU with tgetent but no winsize also lands on
+///      80/24, verified: no-ctty WSL GNU binds COLUMNS=80 LINES=24 at the
+///      first prompt while the rcfile still sees them unset).
 pub fn bind_interactive_screen_size(executor: &mut Executor) {
     // terminal.c:318-319 with a working stdin ioctl: wc/ws_col, wr/ws_row.
     if let Some((rows, cols)) = stdin_console_size() {
@@ -7419,7 +7473,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                 operate_and_get_next,
                             } => {
                                 guard.restore();
-                                eprint!("\n");
+                                eprintln!();
                                 accept_line!(&line);
                                 operate_next = operate_and_get_next;
                                 break 'tty_read;
@@ -7758,6 +7812,8 @@ struct EditState {
     /// family, cached against the registry generation
     /// (Executor::bind_registry_generation) so per-keystroke dispatch
     /// does not re-decode every written keyseq.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     bind_cache: Option<(u64, Vec<(Vec<char>, crate::shell::bind_registry::BindKind)>)>,
     /// rubash#2905: a completion attempt's match-list display, staged
     /// for the reader loop: the loops write it (ahead of the repaint
@@ -8154,12 +8210,12 @@ fn bind_table_for<'a>(
         let vi = executor.bind_editing_mode().as_deref() == Some("vi");
         let in_family = |entry: &crate::shell::bind_registry::BindEntry| {
             let keymap = entry.keymap.as_deref().map(normalize_keymap_name);
-            match (vi, keymap) {
-                (_, None) => true,
-                (false, Some("emacs-standard" | "emacs-meta" | "emacs-ctlx")) => true,
-                (true, Some("vi-insert")) => true,
-                _ => false,
-            }
+            matches!(
+                (vi, keymap),
+                (_, None)
+                    | (false, Some("emacs-standard" | "emacs-meta" | "emacs-ctlx"))
+                    | (true, Some("vi-insert"))
+            )
         };
         let snapshot = executor.bind_registry_snapshot();
         let mut table: Vec<(Vec<char>, crate::shell::bind_registry::BindKind)> = snapshot
@@ -8747,9 +8803,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
     // variable's -1 form, "never ask", always lists).
     let list = if !insert {
         true
-    } else if candidates.len() <= 1 {
-        false
-    } else if query_items >= 0 && candidates.len() as i64 > query_items {
+    } else if candidates.len() <= 1 || (query_items >= 0 && candidates.len() as i64 > query_items) {
         false
     } else {
         show_all || (show_unmodified && !extended) || (!extended && was_tabbed)
@@ -9288,9 +9342,10 @@ impl UnixTtyEditGuard {
             if !self.pending.is_empty() {
                 match std::str::from_utf8(&self.pending) {
                     Ok(text) => {
-                        let c = text.chars().next().expect("nonempty pending");
-                        self.pending.drain(..c.len_utf8());
-                        return Ok(Some(c));
+                        if let Some(c) = text.chars().next() {
+                            self.pending.drain(..c.len_utf8());
+                            return Ok(Some(c));
+                        }
                     }
                     Err(err) if err.error_len().is_some() => {
                         // Not valid UTF-8: deliver the byte as its own
@@ -9582,7 +9637,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
             ));
         }
 
-        let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+        let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
         if !pending_heredocs.is_empty() || stdin_source_needs_more_posix(&pending, stdin_posix) {
             continue;
         }
@@ -9716,7 +9771,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
 /// line between `set -o history' and the first `history' builtin was
 /// silently dropped (rubash#1629, #1668).
 fn record_stdin_group_if_armed(executor: &mut Executor, pending: &str) {
-    if executor.get_env("__RUBASH_SETOPT_history").as_deref() != Some("1") {
+    if executor.get_env("__RUBASH_SETOPT_history") != Some("1") {
         return;
     }
     let Some(session) = executor.ensure_session_history() else {
@@ -9735,7 +9790,7 @@ fn record_stdin_group_if_armed(executor: &mut Executor, pending: &str) {
         || executor.get_env("HISTTIMEFORMAT").is_some();
     session
         .borrow_mut()
-        .record(trimmed, &control, &ignore, histsize, comment_char_armed);
+        .record(trimmed, control, ignore, histsize, comment_char_armed);
 }
 
 /// Whether a finish pass's stream-end duties write the engine
@@ -9879,7 +9934,7 @@ impl<'e> FinishPass<'e> {
         // dying by another terminating signal — dies by the
         // signal without it.
         #[cfg(unix)]
-        if termsig_death == Some(libc::SIGHUP as i32) && self.executor.invocation_interactive() {
+        if termsig_death == Some(libc::SIGHUP) && self.executor.invocation_interactive() {
             self.executor.hangup_all_jobs();
         }
         // rubash#1853: end-of-stream job notifications. The
@@ -9946,8 +10001,7 @@ impl<'e> FinishPass<'e> {
             // NOT gated on interactivity: a non-interactive shell that ran
             // `set -o history` appends its session lines at exit too
             // (rubash#1049 — the save used to sit inside `if interactive`).
-            let remember_on_history =
-                self.executor.get_env("__RUBASH_SETOPT_history").as_deref() == Some("1");
+            let remember_on_history = self.executor.get_env("__RUBASH_SETOPT_history") == Some("1");
             if remember_on_history {
                 if let Some(session) = self.executor.get_session_history() {
                     let write_ts = self.executor.get_env("HISTTIMEFORMAT").is_some();
@@ -10088,7 +10142,7 @@ impl<'e> FinishPass<'e> {
         let termsig_death = match self.executor.take_termsig_death_pending() {
             Some(late) => {
                 if self.termsig_death.is_none()
-                    && late == libc::SIGHUP as i32
+                    && late == libc::SIGHUP
                     && self.executor.invocation_interactive()
                 {
                     self.executor.hangup_all_jobs();
@@ -10233,7 +10287,7 @@ pub enum InteractiveExpansion {
 /// HISTEXPAND_DEFAULT (bashhist.c:288): on. Expansion state (histexpand.c
 /// statics) persists in the shell state across calls.
 pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> InteractiveExpansion {
-    let posix = executor.get_env("__RUBASH_POSIX_MODE").as_deref() == Some("1");
+    let posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
     let chars = executor.get_env("histchars").unwrap_or("!^#");
     let mut chars = chars.chars();
     let ctx = HistCtx {
@@ -10262,7 +10316,7 @@ pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> Inte
     let wants_expansion = line.contains(ctx.chars.expand) || line.contains(ctx.chars.subst);
     // bashhist.c:574 gate on history_expansion; `set +H` writes the flag
     // off, unset means the interactive default (bashhist.c:288).
-    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand").as_deref() != Some("0");
+    let histexpand_on = executor.get_env("__RUBASH_SETOPT_histexpand") != Some("0");
     if !wants_expansion || !histexpand_on {
         return InteractiveExpansion::Execute(line.to_string());
     }
@@ -10294,7 +10348,6 @@ pub fn pre_process_interactive_line(executor: &mut Executor, line: &str) -> Inte
             // report_prolog via get_name_for_error).
             let name = executor
                 .get_env("__RUBASH_SHELL_NAME")
-                .as_deref()
                 .unwrap_or("bash")
                 .to_string();
             eprintln!("{name}: {}", result.text);
@@ -10411,791 +10464,5 @@ pub fn read_script_bytes(path: &std::path::Path) -> std::io::Result<String> {
 }
 
 #[cfg(test)]
-mod group_text_scans_tests {
-    use super::{
-        fnbody_residuals_advance, stdin_source_has_unclosed_function_delimited_body,
-        stdin_source_is_function_signature, stdin_source_text_needs_more, FnBodyResidualState,
-        GroupTextScans,
-    };
-
-    /// Drive one FnBody delimiter scanner exactly like
-    /// GroupTextScans::advance_fnbody (raw line + '\n' per prefix) and
-    /// assert the answer equals the oracle's at EVERY prefix.
-    fn assert_fnbody_matches_full(lines: &[&str], delim: char) {
-        let mut chars: Vec<char> = Vec::new();
-        let mut pending = String::new();
-        let mut resume = 0usize;
-        let mut snapshot = FnBodyResidualState::default();
-        for (line_index, line) in lines.iter().enumerate() {
-            chars.extend(line.chars());
-            chars.push('\n');
-            pending.push_str(line);
-            pending.push('\n');
-            let mut state = snapshot.clone();
-            let park = fnbody_residuals_advance(&chars, resume, &mut state, delim, &pending);
-            assert_eq!(
-                state.is_open(),
-                stdin_source_has_unclosed_function_delimited_body(&pending, delim),
-                "fnbody {delim} answer at prefix {line_index} of {lines:?} ({pending:?})"
-            );
-            match park {
-                Some(park) => {
-                    resume = park.pos;
-                    snapshot = park.snapshot;
-                }
-                None => {
-                    resume = chars.len();
-                    snapshot = state;
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn fnbody_incremental_matches_full_required_shapes() {
-        // Classic function definitions: the body delimiter holds the group
-        // open until its closer arrives.
-        for delim in ['{', '('] {
-            assert_fnbody_matches_full(&["f() {", "  :", "}"], delim);
-            assert_fnbody_matches_full(&["function f {", "  :", "}"], delim);
-            assert_fnbody_matches_full(&["f()", "{", "}"], delim);
-            // Non-signature prefixes: the delimiter is found but the
-            // signature check fails — never open.
-            assert_fnbody_matches_full(&["echo {", "a", "}"], delim);
-            assert_fnbody_matches_full(&["x=(1", "2)", "y"], delim);
-            // Quoted/commented delimiters are not openers.
-            assert_fnbody_matches_full(&["f() '#{'", "x", "y"], delim);
-            // Deeply nested same-delimiter bodies.
-            assert_fnbody_matches_full(&["f() {", "{ {", "} }", "}"], delim);
-            // Subshell in the signature area (rejected `(` for the paren
-            // scanner, plain text for the brace scanner).
-            assert_fnbody_matches_full(&["(a", "b)", "f() {", "}"], delim);
-        }
-    }
-
-    #[test]
-    fn fnbody_incremental_matches_full_park_shapes() {
-        // The paren scanner's undecided `(`-followed-by-whitespace tail:
-        // prefix 1 accepts the `(` as the body delimiter (EOF decides),
-        // prefix 2's `)` flips the rejection and the search restarts fresh
-        // from just past it.
-        assert_fnbody_matches_full(&["f (", ")", "{ :; }"], '(');
-        assert_fnbody_matches_full(&["f (  ", "\t)", "{ :; }"], '(');
-        assert_fnbody_matches_full(&["f (", ") { :; }", ""], '(');
-        assert_fnbody_matches_full(&["a=1 f (", ")"], '(');
-        // The brace scanner has no park (monotone search + depth fold) but
-        // must still agree on every shape that CAN flip: a `{` arriving on
-        // a later line inside a still-open group.
-        assert_fnbody_matches_full(&["f() {", "{", "}"], '{');
-        // CRLF-shaped input: the '\r' before '\n' is word data.
-        assert_fnbody_matches_full(&["f() {\r", "\r}\r"], '{');
-    }
-
-    /// Deterministic LCG so a failure reproduces bit for bit.
-    struct Lcg(u64);
-    impl Lcg {
-        fn next(&mut self) -> u64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            self.0 >> 33
-        }
-    }
-
-    /// Seeded fuzz (>=2000 required; 4000 for parity) over both delimiters.
-    #[test]
-    fn fnbody_incremental_matches_full_randomized() {
-        const FRAGMENTS: &[&str] = &[
-            "f() ",
-            "function f ",
-            "{ ",
-            "} ",
-            "( ",
-            ") ",
-            "((",
-            ")) ",
-            "'q'",
-            "\"q",
-            "q\"",
-            "$( ",
-            "$(( ",
-            "` ",
-            "${x}",
-            "#c ",
-            "case ",
-            "esac",
-            " in ",
-            "; ",
-            "&&",
-            "|",
-            " a ",
-            "echo ",
-            "x=( ",
-            "\\ ",
-            "f1 (",
-            ") ",
-            "name ()",
-            " { ",
-            "if ",
-            "then",
-            "fi",
-        ];
-        let mut rng = Lcg(0x292_0000_0005);
-        for case in 0..4000u64 {
-            let fragment_count = 2 + (rng.next() % 6) as usize;
-            let mut fragments = Vec::with_capacity(fragment_count);
-            for _ in 0..fragment_count {
-                fragments.push(FRAGMENTS[(rng.next() as usize) % FRAGMENTS.len()]);
-            }
-            let max_lines = 4.min(fragment_count) as u64;
-            let line_count = (1 + (rng.next() % max_lines)) as usize;
-            let mut lines: Vec<String> = vec![String::new(); line_count];
-            for (i, fragment) in fragments.iter().enumerate() {
-                let target = if line_count == 1 {
-                    0
-                } else {
-                    (i * line_count / fragment_count).min(line_count - 1)
-                };
-                lines[target].push_str(fragment);
-            }
-            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-            assert_fnbody_matches_full(&lines, if case % 2 == 0 { '{' } else { '(' });
-        }
-    }
-
-    /// The whole battery: GroupTextScans::needs_more must equal
-    /// stdin_source_text_needs_more (the fresh scan it replaces) at EVERY
-    /// appended-line prefix, for both POSIX modes — covering the quotes and
-    /// comsub machines re-driven over the pending mirror as well as the
-    /// perf9 machines and the fresh-tail probes.
-    fn assert_battery_matches_fresh(lines: &[&str], posix: bool) {
-        let mut scans = GroupTextScans::new(posix);
-        let mut pending = String::new();
-        for (line_index, line) in lines.iter().enumerate() {
-            let raw = format!("{line}\n");
-            pending.push_str(&raw);
-            scans.push_raw_line(&raw);
-            assert_eq!(
-                scans.needs_more(&pending, false),
-                stdin_source_text_needs_more(&pending, posix),
-                "battery at prefix {line_index} of {lines:?} posix={posix} ({pending:?})"
-            );
-        }
-    }
-
-    #[test]
-    fn battery_matches_fresh_required_shapes() {
-        for posix in [false, true] {
-            // Multi-line quotes / comsub / subshell / funsub / subscript.
-            assert_battery_matches_fresh(&["echo 'a", "b' c"], posix);
-            assert_battery_matches_fresh(&["echo $(a", "b) c"], posix);
-            assert_battery_matches_fresh(&["echo ${ a", "; } b"], posix);
-            assert_battery_matches_fresh(&["(a", "b)"], posix);
-            assert_battery_matches_fresh(&["x=(1", "2)"], posix);
-            assert_battery_matches_fresh(&["a[b", "c"], posix);
-            // Function bodies keep the group open (the delimiter scans).
-            assert_battery_matches_fresh(&["f() {", "  :", "}"], posix);
-            assert_battery_matches_fresh(&["f (", ") { :; }", ""], posix);
-            assert_battery_matches_fresh(&["function f {", ":"], posix);
-            // Backslash continuations.
-            assert_battery_matches_fresh(&["echo a \\", "b"], posix);
-            assert_battery_matches_fresh(&["f() { \\", ":"], posix);
-            // The residual-false-positive override family: the corrected
-            // balancer says balanced, the group must NOT stay open on this
-            // arm (whatever the token level does with it).
-            assert_battery_matches_fresh(&["echo $(case a in a) echo x", "esac)"], posix);
-            // POSIX Interp 221: `'` inside `"${...}"` is literal.
-            assert_battery_matches_fresh(&["echo \"${IFS+'bar", "}\" x"], posix);
-            // Closed everything.
-            assert_battery_matches_fresh(&["echo a b", "c d"], posix);
-        }
-    }
-
-    #[test]
-    fn battery_matches_fresh_park_shapes() {
-        for posix in [false, true] {
-            // Every tail-lookahead park, exercised by a second line that
-            // materializes the lookahead.
-            assert_battery_matches_fresh(&["echo ${", " x; } b"], posix);
-            assert_battery_matches_fresh(&["echo $(", "(1+2))"], posix);
-            assert_battery_matches_fresh(&["echo $", "'a'"], posix);
-            assert_battery_matches_fresh(&["echo x=\\", "(1 2)"], posix);
-            assert_battery_matches_fresh(&["a[$", "(b)]"], posix);
-            assert_battery_matches_fresh(&["a[`b", "c`]", "=1"], posix);
-            assert_battery_matches_fresh(&["echo $(case a in x) esac)", ";; )"], posix);
-            // The fnbody paren park flipping on the next line.
-            assert_battery_matches_fresh(&["f (", ")", "{ :; }"], posix);
-        }
-    }
-
-    /// Seeded fuzz (>=2000 required; 4000, both POSIX modes).
-    #[test]
-    fn battery_matches_fresh_randomized() {
-        const FRAGMENTS: &[&str] = &[
-            "$( ",
-            ") ",
-            "$((",
-            ")) ",
-            "` ",
-            "${",
-            "${ ",
-            "${x}",
-            "}",
-            "'a'",
-            "\"q",
-            "q\"",
-            "\\",
-            "#c ",
-            "case ",
-            "esac",
-            "esac)",
-            " in ",
-            "; ",
-            ";; ",
-            "&&",
-            "|",
-            "f() ",
-            "function f ",
-            "{ ",
-            "} ",
-            "( ",
-            "a[",
-            "] ",
-            "x=(",
-            " a ",
-            "echo ",
-            " $' ",
-            "'",
-            "\"",
-            "$(",
-            "`",
-            ")",
-            "${a:-${b",
-            "name ()",
-            "if ",
-            "then",
-            "fi",
-        ];
-        let mut rng = Lcg(0x292_0000_0006);
-        for case in 0..4000u64 {
-            let fragment_count = 2 + (rng.next() % 6) as usize;
-            let mut fragments = Vec::with_capacity(fragment_count);
-            for _ in 0..fragment_count {
-                fragments.push(FRAGMENTS[(rng.next() as usize) % FRAGMENTS.len()]);
-            }
-            let max_lines = 4.min(fragment_count) as u64;
-            let line_count = (1 + (rng.next() % max_lines)) as usize;
-            let mut lines: Vec<String> = vec![String::new(); line_count];
-            for (i, fragment) in fragments.iter().enumerate() {
-                let target = if line_count == 1 {
-                    0
-                } else {
-                    (i * line_count / fragment_count).min(line_count - 1)
-                };
-                lines[target].push_str(fragment);
-            }
-            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-            assert_battery_matches_fresh(&lines, case % 2 == 0);
-        }
-    }
-
-    /// The fresh signature probe the battery keeps (fast-reject) must agree
-    /// with the oracle's own shapes at group prefixes.
-    #[test]
-    fn function_signature_probe_shapes() {
-        assert!(stdin_source_is_function_signature("f()\n"));
-        assert!(stdin_source_is_function_signature("function f\n"));
-        assert!(stdin_source_is_function_signature("'a b c' ()\n"));
-        assert!(!stdin_source_is_function_signature("echo hi\n"));
-        assert!(!stdin_source_is_function_signature("a=2 (\n"));
-    }
-}
-
-#[cfg(test)]
-mod issue302_tests {
-    use super::*;
-
-    #[test]
-    fn function_keyword_paren_form_is_a_signature() {
-        // parse.y:1056 FUNCTION WORD '(' ')' newline_list function_body:
-        // `function f()` awaits its body exactly like `f()` (parse.y:1054)
-        // and `function f` (parse.y:1058).
-        assert!(stdin_source_is_function_signature("function f()"));
-        assert!(stdin_source_is_function_signature("function f ()"));
-        assert!(stdin_source_is_function_signature("function f"));
-        assert!(stdin_source_is_function_signature("f()"));
-        assert!(stdin_source_is_function_signature("f ()"));
-        // Complete constructs are not bare signatures.
-        assert!(!stdin_source_is_function_signature("function f() { :; }"));
-        assert!(!stdin_source_is_function_signature("echo function f()"));
-    }
-
-    #[test]
-    fn function_keyword_paren_form_keeps_body_open() {
-        assert!(stdin_source_text_needs_more("function f()\n", false));
-        assert!(stdin_source_text_needs_more("function f()\n{\n", false));
-        assert!(!stdin_source_text_needs_more(
-            "function f()\n{ :; }\n",
-            false
-        ));
-    }
-}
-
-/// perf10 token-reuse differential: the source driver's gather
-/// (read_next_source_group) may hand its committed tokens to the group parse
-/// in place of a fresh whole-text re-lex, under the three certified
-/// conditions (non-alias arm / complete break / no effective extglob
-/// toggle — see read_next_source_group's doc). These tests drive the real
-/// gather over corpus texts and assert, for every group the PRODUCT
-/// actually parses through reuse, that the reused stream (after the
-/// caller's tokenize_comsub_body_with_origin trailing-separator pop) is
-/// byte-identical — every Token field — to a fresh re-lex of the same
-/// group bytes, with the same gather-then-parse interleaving production
-/// uses (so the extglob global's timeline matches too).
-///
-/// Trim-empty groups are outside that contract and skipped by the
-/// comparison, mirroring the consumer exactly: run_source_groups gates
-/// `if exec_text.trim().is_empty() { continue; }` BEFORE the token stage
-/// (builtins/source/execution.rs), and the fresh route short-circuits the
-/// same predicate inside tokenize_comsub_body_with_origin — so a group
-/// whose text is Rust-trim-empty parses NOTHING through either route and
-/// the two representations are never compared or parsed. Their internal
-/// difference is real but product-unreachable and platform-dependent: on
-/// non-Windows a `\r`-only line keeps its CR (push_main_line's
-/// cfg!(windows) strip) and reaches scanner.rs's `'\r'` arm, which lexes
-/// it as a line-break Semicolon (GNU keeps `\r` as word data — a CRLF
-/// script under GNU prints `$'\r': command not found`), while the fresh
-/// route's trim shortcut returns []. The skipped-group assertion below
-/// pins the fresh side of that carve-out so the predicate cannot drift
-/// silently.
-#[cfg(test)]
-mod perf10_token_reuse_tests {
-    use super::*;
-
-    fn assert_reuse_matches_fresh(text: &str) -> usize {
-        crate::lexer::set_parse_extended_glob(false);
-        let mut executor = Executor::new();
-        executor.shell_state.aliases.clear();
-        executor.shell_state.bump_alias_generation();
-        let raw_lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let mut index = 0usize;
-        let mut reused = 0usize;
-        while let Some((pending, _start_line, _group, feeder_tokens, _info)) =
-            read_next_source_group(&executor, &raw_lines, &mut index)
-        {
-            // run_source_groups' own first gate: a trim-empty group is
-            // skipped before any tokens exist on either route.
-            if pending.trim().is_empty() {
-                assert!(
-                    tokenize_with_initial_posix(&pending, false).is_empty(),
-                    "trim-empty group {:?} must lex to nothing via the fresh route",
-                    &pending[..pending.len().min(80)]
-                );
-                continue;
-            }
-            let Some(mut tokens) = feeder_tokens else {
-                continue;
-            };
-            if tokens
-                .last()
-                .is_some_and(|token| token.kind == TokenKind::Semicolon)
-            {
-                tokens.pop();
-            }
-            let fresh = tokenize_with_initial_posix(&pending, false);
-            let head = &pending[..pending.len().min(160)];
-            assert_eq!(
-                format!("{tokens:?}"),
-                format!("{fresh:?}"),
-                "reused vs fresh token streams differ for group starting {head:?}"
-            );
-            reused += 1;
-        }
-        assert!(
-            reused > 0,
-            "no group exercised token reuse for text starting {:?}",
-            &text[..text.len().min(80)]
-        );
-        reused
-    }
-
-    #[test]
-    fn reuse_matches_fresh_plain_and_function_groups() {
-        assert_reuse_matches_fresh("echo hi\necho there\n");
-        assert_reuse_matches_fresh("nvm_install() {\n  echo a\n  echo b\n}\necho done\n");
-        assert_reuse_matches_fresh("{\n  echo one\n  echo two\n}\nafter\n");
-    }
-
-    #[test]
-    fn reuse_matches_fresh_brace_group_with_noise() {
-        // `}` bytes inside strings, comments, and case patterns while the
-        // outer brace group stays open (the nvm.sh shape).
-        assert_reuse_matches_fresh(
-            "{\n  x='str with } inside'\n  # comment with } brace\n  case $x in\n    a) echo A ;;\n    *) echo B ;;\n  esac\n}\n",
-        );
-    }
-
-    #[test]
-    fn reuse_matches_fresh_heredocs() {
-        assert_reuse_matches_fresh("cat <<EOF\nbody line 1\nbody } line\nEOF\necho after\n");
-        assert_reuse_matches_fresh("cat <<'EOF'\nquoted $body }\nEOF\necho after\n");
-        assert_reuse_matches_fresh("cat <<-EOF\n\tindented body\n\tEOF\necho after\n");
-        assert_reuse_matches_fresh("cat <<EOF && cat <<EOF2\nbody1\nEOF\nbody2\nEOF2\n");
-    }
-
-    #[test]
-    fn reuse_matches_fresh_continuations_and_connectors() {
-        assert_reuse_matches_fresh("echo one \\n  two \\n  three\necho next\n");
-        assert_reuse_matches_fresh("echo one &&\n  echo two ||\n  echo three\n");
-        assert_reuse_matches_fresh("a=b \\n c=d \\n echo $a$c\n");
-    }
-
-    #[test]
-    fn reuse_matches_fresh_comsub_and_param_spans() {
-        assert_reuse_matches_fresh("x=$(echo sub\n  continued)\necho $x\n");
-        assert_reuse_matches_fresh("echo ${var:-\n  default}\n");
-        assert_reuse_matches_fresh("arr=(\n  one\n  two\n)\necho ${arr[1]}\n");
-    }
-
-    #[test]
-    fn reuse_matches_fresh_crlf_and_blank_lines() {
-        assert_reuse_matches_fresh("echo a\r\necho b\r\n\r\necho c\n");
-        assert_reuse_matches_fresh("echo a\n\n\necho b\n");
-        assert_reuse_matches_fresh("echo tail-no-newline");
-    }
-
-    #[test]
-    fn sourced_blank_crlf_line_executes_nothing_on_every_platform() {
-        // Product-level guard for the trim-empty carve-out documented on
-        // assert_reuse_matches_fresh: a line holding ONLY a CR (a blank CRLF
-        // line) must not execute as a command through the source group
-        // driver (where token reuse lands). run_source_groups'
-        // `exec_text.trim().is_empty()` gate skips the group before tokens
-        // exist on either route, and a bare `\r` never forms a word anyway
-        // (scanner.rs's '\r' arm lexes a line-start CR as a line-break
-        // Semicolon — `\r` only becomes word DATA when glued behind a word
-        // character, which is why the commands around the blank line are
-        // LF-terminated here). Observable contract, identical pre- and
-        // post-reuse on every platform: the assignment AFTER the blank line
-        // runs (X == 2) and no stray `$'\r': command not found` leaks into
-        // the sourced status (0).
-        let mut executor = Executor::new();
-        executor.shell_state.aliases.clear();
-        executor.shell_state.bump_alias_generation();
-        crate::builtins::source::execute_text(&mut executor, "X=1\n\r\nX=2\n")
-            .expect("source of a three-group text with a blank CRLF line");
-        assert_eq!(
-            executor.get_env("X").map(str::to_string),
-            Some("2".to_string()),
-            "the group after the blank CRLF line must run"
-        );
-        assert_eq!(
-            executor.last_exit_code(),
-            0,
-            "blank CRLF group must be skipped, not executed as a command"
-        );
-    }
-
-    /// rubash#1961 alias-arm certification differential: with a live
-    /// alias table the gather feeds the streaming expansion to the same
-    /// feeder the raw arm uses. Whenever it hands back tokens, they
-    /// must be byte-identical (after the caller's trailing-separator
-    /// pop) to a fresh re-lex of the batch expansion of the group, and
-    /// the certified text must BE that batch expansion. Groups that
-    /// break on a parked candidate's batch fallback carry no tokens
-    /// and no certification; EOF-tail groups must report
-    /// known_incomplete and carry neither.
-    fn assert_alias_reuse_matches_fresh(text: &str) -> usize {
-        crate::lexer::set_parse_extended_glob(false);
-        let mut executor = Executor::new();
-        executor.set_env("__RUBASH_SHOPT_STATE", "expand_aliases");
-        executor.shell_state.aliases.insert(
-            "ll".to_string(),
-            crate::builtins::alias::Alias::new("ls -l"),
-        );
-        executor
-            .shell_state
-            .aliases
-            .insert("ec".to_string(), crate::builtins::alias::Alias::new("echo"));
-        executor.shell_state.bump_alias_generation();
-        let raw_lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let mut index = 0usize;
-        let mut reused = 0usize;
-        while let Some((pending, _start_line, _group, feeder_tokens, info)) =
-            read_next_source_group(&executor, &raw_lines, &mut index)
-        {
-            if info.known_incomplete {
-                assert!(
-                    feeder_tokens.is_none(),
-                    "EOF-tail group must not carry tokens: {pending:?}"
-                );
-                assert!(
-                    info.certified_expanded.is_none(),
-                    "EOF-tail group must not certify: {pending:?}"
-                );
-                continue;
-            }
-            let exec_text = expand_group_aliases(&executor, &pending);
-            if exec_text.trim().is_empty() {
-                continue;
-            }
-            let Some(mut tokens) = feeder_tokens else {
-                continue;
-            };
-            assert_eq!(
-                info.certified_expanded.as_deref(),
-                Some(exec_text.as_str()),
-                "certified text must be the batch expansion for group {pending:?}"
-            );
-            if tokens
-                .last()
-                .is_some_and(|token| token.kind == TokenKind::Semicolon)
-            {
-                tokens.pop();
-            }
-            let fresh = tokenize_with_initial_posix(&exec_text, false);
-            assert_eq!(
-                format!("{tokens:?}"),
-                format!("{fresh:?}"),
-                "alias-arm reused vs fresh token streams differ for group starting {:?}",
-                &pending[..pending.len().min(160)]
-            );
-            reused += 1;
-        }
-        reused
-    }
-
-    #[test]
-    fn alias_arm_reuse_matches_fresh_expansion() {
-        assert!(assert_alias_reuse_matches_fresh("ll /tmp\nec hi\n") >= 1);
-        assert!(
-            assert_alias_reuse_matches_fresh("nvm_install() {\n  ll a\n  ec b\n}\nec done\n") >= 1
-        );
-        assert_alias_reuse_matches_fresh("cat <<EOF\nll in body stays raw\nEOF\nll after\n");
-        assert_alias_reuse_matches_fresh("ec 'one\ntwo'\nll x\n");
-        assert_alias_reuse_matches_fresh("x=$(ec inner)\nll after\n");
-        // EOF tail: an unclosed brace group reports known_incomplete
-        // and reuses nothing.
-        assert_eq!(assert_alias_reuse_matches_fresh("{\n  ll a\n"), 0);
-    }
-
-    #[test]
-    fn reuse_matches_fresh_posix_flip_lines_inside_group() {
-        // `set -o posix` mid-file flips the feeder's internal parse mode per
-        // logical line; both the streaming feed and a fresh re-lex replay
-        // the same flip at the same line, so reuse stays equivalent. (The
-        // EXECUTOR mode only changes at exec time, group by group.)
-        assert_reuse_matches_fresh(
-            "echo before\nset -o posix\necho '\"$x\"' inside\nset +o posix\necho after\n",
-        );
-    }
-
-    #[test]
-    fn extglob_flip_group_refuses_reuse() {
-        crate::lexer::set_parse_extended_glob(false);
-        let mut executor = Executor::new();
-        executor.shell_state.aliases.clear();
-        executor.shell_state.bump_alias_generation();
-        let text = "echo before-extglob\nshopt -s extglob\ncase x in ?(a)) echo pat ;; esac\n";
-        let raw_lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let mut index = 0usize;
-        let mut refused_seen = false;
-        while let Some((_pending, _start, _group, feeder_tokens, _info)) =
-            read_next_source_group(&executor, &raw_lines, &mut index)
-        {
-            if feeder_tokens.is_none() {
-                refused_seen = true;
-            }
-        }
-        assert!(
-            refused_seen,
-            "a group with an effective shopt extglob toggle must refuse reuse"
-        );
-        crate::lexer::set_parse_extended_glob(false);
-    }
-
-    #[test]
-    fn reuse_matches_fresh_nvm_corpus() {
-        // The vendored nvm.sh v0.40.8 (172906 bytes): the load probe's
-        // exact fixture. Exercises the whole gather over ~4500 lines.
-        let text = std::fs::read_to_string("benchmarks/corpus/nvm.sh")
-            .expect("benchmarks/corpus/nvm.sh vendored in-repo");
-        assert_reuse_matches_fresh(&text);
-    }
-}
-
-#[cfg(test)]
-mod completion_wiring_tests {
-    use super::*;
-
-    fn executor_with(spec: &str) -> Executor {
-        let mut executor = Executor::new();
-        run_source(&mut executor, spec, false);
-        executor
-    }
-
-    fn state(buffer: &str) -> EditState {
-        EditState {
-            buffer: buffer.to_string(),
-            cursor: buffer.len(),
-            ..Default::default()
-        }
-    }
-
-    /// rubash#2905: TAB in the standalone editor used to fall
-    /// through to the inert catch-all (the #1722 residual), so no
-    /// completion ever ran interactively. The attempt now runs and
-    /// inserts the common prefix.
-    #[test]
-    fn tab_inserts_common_prefix_without_display() {
-        let mut executor = executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f");
-        let mut st = state("f a");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        assert_eq!(st.buffer, "f ap");
-        assert_eq!(st.cursor, 4);
-        assert!(st.completion_display.is_none());
-    }
-
-    #[test]
-    fn tab_unique_match_appends_space() {
-        let mut executor = executor_with("_f() { COMPREPLY=(apple); }; complete -F _f f");
-        let mut st = state("f a");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        assert_eq!(st.buffer, "f apple ");
-        assert_eq!(st.cursor, 8);
-    }
-
-    /// The second consecutive TAB stages the match list (one per
-    /// line at this width) without touching the buffer.
-    #[test]
-    fn second_tab_stages_match_list() {
-        let mut executor =
-            executor_with("_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10");
-        let mut st = state("f a");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        assert_eq!(st.buffer, "f ap");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        assert_eq!(st.buffer, "f ap");
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
-    }
-
-    /// rubash#2905 rework (CWE-78): with no governing compspec,
-    /// the filename fallback inserted candidates UNQUOTED, so a
-    /// file named `x;id;#` completed verbatim and Enter ran the
-    /// embedded command. Filename quoting keys off the attempt's
-    /// filename intent; the metacharacters take backslashes.
-    #[test]
-    fn tab_quotes_metachar_filename_without_compspec() {
-        let dir = std::env::temp_dir().join(format!("rubash2905-cwe78-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("x;id;#"), "FILECONTENT").unwrap();
-        let mut executor = executor_with("");
-        // The `cd` operand is a shell word: a native Windows
-        // path's backslashes would be eaten as escapes, so hand
-        // `cd` the forward-slash form (accepted on every OS).
-        let cd_arg = dir.display().to_string().replace('\\', "/");
-        run_source(&mut executor, &format!("cd {}", cd_arg), false);
-        let mut st = state("cat x");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(st.buffer, "cat x\\;id\\;# ");
-    }
-
-    /// The -o noquote opt-out still wins over filename intent:
-    /// with -o filenames -o noquote the insertion stays raw.
-    #[test]
-    fn noquote_keeps_filename_insertion_raw() {
-        let mut executor =
-            executor_with("_f() { COMPREPLY=('a;b'); }; complete -F _f -o filenames -o noquote f");
-        let mut st = state("f a");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        assert_eq!(st.buffer, "f a;b ");
-    }
-
-    /// rubash#2905 rework: the directory stat for a kind-less
-    /// candidate resolves against the SESSION cwd, not the
-    /// process cwd (which in this test is the crate root, where
-    /// `thedir` does not exist).
-    #[test]
-    fn directory_stat_uses_session_cwd() {
-        let dir = std::env::temp_dir().join(format!("rubash2905-cwd-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("thedir")).unwrap();
-        let mut executor =
-            executor_with("_f() { COMPREPLY=(thedir); }; complete -F _f -o filenames f");
-        // The `cd` operand is a shell word: a native Windows
-        // path's backslashes would be eaten as escapes, so hand
-        // `cd` the forward-slash form (accepted on every OS).
-        let cd_arg = dir.display().to_string().replace('\\', "/");
-        run_source(&mut executor, &format!("cd {}", cd_arg), false);
-        let mut st = state("f t");
-        apply_edit_char(&mut executor, &mut st, '\t');
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(st.buffer, "f thedir/");
-    }
-
-    /// rubash#2905 rework: cursor movement is by code point.
-    /// Byte-wise movement landed inside `é` and the next repaint
-    /// (or TAB) panicked on the non-boundary slice.
-    #[test]
-    fn cursor_moves_by_code_point_over_multibyte() {
-        let mut executor = executor_with("");
-        let mut st = state("f \u{e9}");
-        assert_eq!(st.cursor, 4);
-        // ESC [ D (Left)
-        apply_edit_char(&mut executor, &mut st, '\x1b');
-        apply_edit_char(&mut executor, &mut st, '[');
-        apply_edit_char(&mut executor, &mut st, 'D');
-        assert_eq!(st.cursor, 2);
-        // C-f / C-b are code-point moves too.
-        apply_edit_char(&mut executor, &mut st, '\x06');
-        assert_eq!(st.cursor, 4);
-        apply_edit_char(&mut executor, &mut st, '\x02');
-        assert_eq!(st.cursor, 2);
-        // Typing and TAB at the boundary-safe point must not panic.
-        apply_edit_char(&mut executor, &mut st, 'x');
-        assert_eq!(st.buffer, "f x\u{e9}");
-        apply_edit_char(&mut executor, &mut st, '\t');
-    }
-
-    /// rubash#2905 rework: `complete` bound to a non-TAB key
-    /// still lists on the second consecutive press — the chain
-    /// flag must survive the key sequence's introducer chars.
-    #[test]
-    fn bound_complete_key_lists_on_second_press() {
-        let mut executor = executor_with(
-            "_f() { COMPREPLY=(apple apricot); }; complete -F _f f; COLUMNS=10; bind '\"\\e?\": complete'",
-        );
-        let mut st = state("f a");
-        apply_edit_char(&mut executor, &mut st, '\x1b');
-        apply_edit_char(&mut executor, &mut st, '?');
-        assert_eq!(st.buffer, "f ap");
-        assert!(st.completion_display.is_none());
-        apply_edit_char(&mut executor, &mut st, '\x1b');
-        apply_edit_char(&mut executor, &mut st, '?');
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
-    }
-
-    #[test]
-    fn word_span_covers_plain_and_gap_words() {
-        let breaks = crate::builtins::complete::DEFAULT_COMP_WORDBREAKS;
-        assert_eq!(
-            crate::builtins::complete::completion_word_span("f ab/", 5, breaks),
-            (2, 5)
-        );
-        assert_eq!(
-            crate::builtins::complete::completion_word_span("f a", 3, breaks),
-            (2, 3)
-        );
-        assert_eq!(
-            crate::builtins::complete::completion_word_span("f ", 2, breaks),
-            (2, 2)
-        );
-        assert_eq!(
-            crate::builtins::complete::completion_word_span("", 0, breaks),
-            (0, 0)
-        );
-    }
-}
+#[path = "script_driver_tests.rs"]
+mod tests;

@@ -312,7 +312,12 @@ impl Executor {
         // Phase 4): the invalid-option diagnostic + usage come from
         // the Diag, and the flush runs before the buffered stderr is
         // read by the caller.
-        let row = crate::executor::builtin_table::builtin_table_row("export").expect("export row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("export") else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "export row missing from BUILTIN_TABLE",
+            ));
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         let mut unset = false;
         let mut print = false;
@@ -336,7 +341,6 @@ impl Executor {
                 }
             }
             let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-            drop(opt);
             if diag.status() != 0 {
                 diag.usage();
                 diag.flush_with(|| self.diagnostic_prolog());

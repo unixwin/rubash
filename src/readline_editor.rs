@@ -476,12 +476,10 @@ impl LineEditor {
                         self.cursor = self.buffer.len();
                     }
                 }
-                "6" => {
-                    if self.history_index.is_some() {
-                        self.history_index = None;
-                        self.buffer = self.saved_line.clone();
-                        self.cursor = self.buffer.len();
-                    }
+                "6" if self.history_index.is_some() => {
+                    self.history_index = None;
+                    self.buffer = self.saved_line.clone();
+                    self.cursor = self.buffer.len();
                 }
                 _ => {}
             },

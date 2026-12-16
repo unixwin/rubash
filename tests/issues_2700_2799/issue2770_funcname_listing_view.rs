@@ -17,6 +17,7 @@
 //!     composition: bare `declare`/`set` print
 //!     `FUNCNAME=([0]="f" [1]="main")`, the declare forms print
 //!     `declare -a FUNCNAME=([0]="f" [1]="main")`.
+//!
 //! Rubash composes FUNCNAME for expansion, the test -v overlay
 //! and the named `declare -p FUNCNAME` form, but the ENUMERATION
 //! supply (dynamic_declaration_class / dynamic_set_views in

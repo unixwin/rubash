@@ -82,7 +82,7 @@ pub fn execute(args: &[String], env_vars: &crate::shell::var_table::VarTable) ->
         // fail with an I/O error here (spawn/write/wait); any other
         // variant would come from a session wait, which `None` never
         // takes. Map it to a generic I/O error rather than panicking.
-        other => io::Error::new(io::ErrorKind::Other, other.to_string()),
+        other => io::Error::other(other.to_string()),
     })
 }
 
@@ -297,6 +297,8 @@ pub(crate) fn replace_process_image(
 /// widens from `io::Result` so the termsig unwind
 /// (`ExecuteError::ExitCode(128+sig)`) propagates to the dispatcher
 /// instead of collapsing into a status.
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_io<W, E>(
     executor: Option<&mut Executor>,
     args: &[String],
@@ -879,8 +881,7 @@ fn report_exec_spawn_failure<E: Write>(
     error: &io::Error,
     stderr: &mut E,
 ) -> io::Result<i32> {
-    let (message, status, sys_error) =
-        crate::executor::spawn_error_diagnostic(&program.to_path_buf(), cwd, error);
+    let (message, status, sys_error) = crate::executor::spawn_error_diagnostic(program, cwd, error);
     let prefix = if sys_error {
         sys_error_prefix(env_vars)
     } else {
@@ -1095,6 +1096,8 @@ fn in_subshell_paren(executor: Option<&crate::executor::Executor>) -> bool {
         .unwrap_or(false)
 }
 
+// wide flat parameter list mirrors the upstream bash call shape
+#[allow(clippy::too_many_arguments)]
 fn external_exec_process(
     program: &std::path::Path,
     command_name: &str,
@@ -1170,7 +1173,11 @@ fn external_exec_process(
     // the spawn on the dead spelling.
     match cwd_stamp {
         crate::executor::ChildCwdStamp::Path => {
-            process.current_dir(cwd);
+            // rubash#4471: the exec stamp crosses the same
+            // CreateProcessW lpCurrentDirectory boundary as the
+            // Command faces — a deep session cwd takes the shallow
+            // junction alias (a shallow cwd passes through unchanged).
+            process.current_dir(crate::executor::spawn_cwd_for_command(cwd));
         }
         crate::executor::ChildCwdStamp::AnchorFd(fd) => {
             #[cfg(unix)]
@@ -1239,9 +1246,9 @@ fn external_exec_process(
 /// builtin's child environment: an absent, empty, or unparseable
 /// SHLVL counts as 0, the level drops by 1, and clamps at 0. The
 /// >= 1000 warning-and-reset-to-1 arm is not reproduced here — it
-/// is likewise absent from the sibling ports (initialize_shell_level,
-/// exec_replace_adjusted_shlvl), so a one-face warning would split
-/// the spelling; see REPORT.md.
+/// > is likewise absent from the sibling ports (initialize_shell_level,
+/// > exec_replace_adjusted_shlvl), so a one-face warning would split
+/// > the spelling; see REPORT.md.
 fn exec_decremented_shlvl(env_vars: &crate::shell::var_table::VarTable) -> String {
     let current = env_vars
         .get("SHLVL")

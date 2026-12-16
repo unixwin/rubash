@@ -124,7 +124,7 @@ pub(super) fn parse_coproc_command(tokens: &[Token], start: usize) -> Option<(Co
         if !is_compound {
             // This might be a name. Check if the token *after* it is a brace group or subshell.
             let next_after = tokens.get(i + 1);
-            let next_is_compound = next_after.is_some_and(|t| is_brace_group_token(t))
+            let next_is_compound = next_after.is_some_and(is_brace_group_token)
                 || is_keyword(tokens, i + 1, "{")
                 || is_keyword(tokens, i + 1, "(")
                 || is_coproc_shell_command_start(tokens, i + 1);

@@ -6,8 +6,8 @@
 //! builtins/common.c:592-624), and the move still stands; rubash
 //! emitted none. The count is per attempt, not per invocation:
 //! the CDPATH candidates in order, then the plain operand, then the
-//! cdable_vars value (oracle p2/p2b/p14/p15 — 1 failed CDPATH unit
-//! + hit = 2 lines; 2 failed units + plain fail = 3; cdable_vars
+//! cdable_vars value (oracle p2/p2b/p14/p15 — a failed CDPATH unit
+//! plus its hit = 2 lines; 2 failed units + plain fail = 3; cdable_vars
 //! success = plain + cdable_vars = 2). Early returns that never
 //! reach change_to_directory (too many arguments, null directory,
 //! unset HOME/OLDPWD) owe no line (oracle p8/p9).

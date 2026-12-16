@@ -11,7 +11,8 @@
 //! through the same view, and keep GNU's one-way gate (change_flag
 //! refuses FLAG_OFF while the option is on, flags.c:231-233).
 //!
-//! Like tests/session_api.rs this file sees only the published
+//! Like tests/compat_runtime_api/session_api.rs (rubash#4202 fold) this
+//! file sees only the published
 //! `rubash::api` surface and drives it the way an embedding host
 //! would.
 

@@ -40,21 +40,21 @@ fn rubash_stdout(script: &str) -> Vec<u8> {
 #[test]
 fn literal_typed_glyph_unquoted() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/\u{E312}x}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// The same typed glyph inside a single-quoted replacement span.
 #[test]
 fn literal_typed_glyph_single_quoted() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/'\u{E312}x'}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// The same typed glyph inside a double-quoted replacement span.
 #[test]
 fn literal_typed_glyph_double_quoted() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/\"\u{E312}x\"}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// A backslash-escaped typed glyph: the backslash is consumed as quoting
@@ -62,7 +62,7 @@ fn literal_typed_glyph_double_quoted() {
 #[test]
 fn literal_typed_glyph_backslash_escaped() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/\\\u{E312}x}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// A typed glyph inside an ANSI-C span body (the literal form of the
@@ -70,7 +70,7 @@ fn literal_typed_glyph_backslash_escaped() {
 #[test]
 fn literal_typed_glyph_inside_ansi_c_span() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/$'\u{E312}x'}\"");
-    assert_eq!(out, format!("a\u{E312}xc").into_bytes());
+    assert_eq!(out, "a\u{E312}xc".to_string().into_bytes());
 }
 
 /// Zone glyphs typed literally, one per shape: the escape introducer
@@ -129,5 +129,5 @@ fn literal_typed_adjacent_glyphs_roundtrip() {
 #[test]
 fn literal_typed_e000_unchanged() {
     let out = rubash_stdout("v=abc\nprintf '%s' \"${v/b/\u{E000}x}\"");
-    assert_eq!(out, format!("a\u{E000}xc").into_bytes());
+    assert_eq!(out, "a\u{E000}xc".to_string().into_bytes());
 }

@@ -25,11 +25,11 @@ pub(super) fn parse_conditional_command(
         .enumerate()
         .map(|(index, (arg, raw))| build_word_metadata(index, arg, raw))
         .collect::<Vec<_>>();
-    let expression_arg_parts = merged_args
-        .last()
-        .is_some_and(|(arg, _, _, _)| arg == "]]")
-        .then(|| &merged_args[..merged_args.len() - 1])
-        .unwrap_or(merged_args.as_slice());
+    let expression_arg_parts = if merged_args.last().is_some_and(|(arg, _, _, _)| arg == "]]") {
+        &merged_args[..merged_args.len() - 1]
+    } else {
+        merged_args.as_slice()
+    };
     let expression_args: Vec<(String, String)> = expression_arg_parts
         .iter()
         .map(|(value, raw, _, _)| (value.clone(), raw.clone()))
@@ -86,8 +86,8 @@ pub(super) fn parse_conditional_command(
 
 /// parse.y cond_term/cond_and/cond_or (5038-5246) + cond_error (5013-5029)
 /// + report_syntax_error (6833-6900): run GNU's recursive-descent
-/// conditional grammar over the collected arguments and encode the exact
-/// diagnostic sequence GNU prints for `[[` syntax errors.
+///   conditional grammar over the collected arguments and encode the exact
+///   diagnostic sequence GNU prints for `[[` syntax errors.
 ///
 /// Marker spec for `__RUBASH_PARSE_ERROR_COND__` (PARSE_ERROR_FIELD_SEP):
 ///   `near` SEP near_token SEP near_line SEP (msg_line SOH msg)*
@@ -514,12 +514,12 @@ fn unclosed_regex_paren_line_in_raw(raw: &str, base_line: usize) -> Option<usize
                     quote = None;
                 }
             }
-            Some(_) => {
+            Some(q) => {
                 if escaped {
                     escaped = false;
                 } else if ch == '\\' {
                     escaped = true;
-                } else if ch == quote.unwrap() {
+                } else if ch == q {
                     quote = None;
                 }
             }
@@ -1001,7 +1001,11 @@ impl<'a> CondCursor<'a> {
                 ("(", true) => CondTok::LParen,
                 (")", true) => CondTok::RParen,
                 ("]]", true) => CondTok::End,
-                ("&" | "|" | ";" | "<" | ">", true) => CondTok::Char(value.chars().next().unwrap()),
+                ("&", true) => CondTok::Char('&'),
+                ("|", true) => CondTok::Char('|'),
+                (";", true) => CondTok::Char(';'),
+                ("<", true) => CondTok::Char('<'),
+                (">", true) => CondTok::Char('>'),
                 _ => CondTok::Word,
             };
             return (tok, *line, Some(self.index), self.index);
@@ -1152,7 +1156,9 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
         }
         CondTok::Bang => cond_term(cursor),
         CondTok::Word => {
-            let word_index = index.unwrap();
+            let Some(word_index) = index else {
+                return Ok(());
+            };
             let word = cursor.args[word_index].0.clone();
             // GNU parse.y:5125 tests the parser's word text, which still
             // carries quote characters (quote removal is deferred to
@@ -1161,7 +1167,7 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
             // quote markers when collecting args, so gate the unary path on
             // the raw text being unquoted (rubash#129: `[[ "-a" =~ -a ]]`
             // mis-took the quoted LHS for unary `-a` and errored).
-            let unquoted = cursor.args[index.unwrap()].1 == word;
+            let unquoted = cursor.args[word_index].1 == word;
             if is_conditional_unary_operator(&word) && word.len() == 2 && unquoted {
                 let (tok, line, index, anchor) = cursor.next();
                 if tok != CondTok::Word {
@@ -1178,8 +1184,8 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
             }
             // Left argument of a binary operator, or the bare `-n` shortcut.
             let (tok, line, index, anchor) = cursor.next();
-            let binop = match &tok {
-                CondTok::Word => {
+            let binop = match (&tok, index) {
+                (CondTok::Word, Some(op_idx)) => {
                     // GNU parse.y:5156-5174: the binary-operator slot
                     // matches the parser's word TEXT — quote removal has
                     // not run (parse.y cond_term reads cond_token words),
@@ -1188,26 +1194,23 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
                     // branch (`unexpected token `\<', conditional binary
                     // operator expected`, rubash#360). The unescaped char
                     // operators arrive as Char tokens below.
-                    let (op, raw) = (
-                        &cursor.args[index.unwrap()].0,
-                        &cursor.args[index.unwrap()].1,
-                    );
+                    let (op, raw) = (&cursor.args[op_idx].0, &cursor.args[op_idx].1);
                     raw == op && is_conditional_binary_operator(op)
                 }
-                CondTok::Char('<') | CondTok::Char('>') => true,
+                (CondTok::Char('<') | CondTok::Char('>'), _) => true,
                 _ => false,
             };
             if binop {
                 // parse.y:5163-5174: only `=~` sets PST_REGEXP (==/!= set
                 // PST_EXTPAT), and the parse.y:5443 `(`-folding arm is
                 // PST_REGEXP-only — gate the unclosed-paren shape on it.
-                let op_is_regex = match &tok {
-                    CondTok::Word => cursor.args[index.unwrap()].0 == "=~",
+                let op_is_regex = match (&tok, index) {
+                    (CondTok::Word, Some(op_idx)) => cursor.args[op_idx].0 == "=~",
                     _ => false,
                 };
-                let op_is_pattern = match &tok {
-                    CondTok::Word => {
-                        matches!(cursor.args[index.unwrap()].0.as_str(), "==" | "!=" | "=")
+                let op_is_pattern = match (&tok, index) {
+                    (CondTok::Word, Some(op_idx)) => {
+                        matches!(cursor.args[op_idx].0.as_str(), "==" | "!=" | "=")
                     }
                     _ => false,
                 };
@@ -1224,7 +1227,10 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
                 // offending-line echo (#551 C4, 2026-10-12 WSL GNU 5.3.0
                 // probes n6 / `[[ x =~ (unclosed`).
                 if op_is_regex && tok == CondTok::Word {
-                    let (value, raw, _, arg_line) = &cursor.args[index.unwrap()];
+                    let Some(rhs_idx) = index else {
+                        return Ok(());
+                    };
+                    let (value, raw, _, arg_line) = &cursor.args[rhs_idx];
                     // An unquoted first fragment makes raw == value and the
                     // cooked word is the scan text. When the merge swallowed
                     // following lines into the RHS (the unclosed scan's own
@@ -1267,7 +1273,10 @@ fn cond_term(cursor: &mut CondCursor) -> Result<(), CondFail> {
                 // rubash#3229: `[[ ab == @(ab ]]` printed the generic
                 // `]]' EOF shape instead.
                 if op_is_pattern && tok == CondTok::Word {
-                    let (value, raw, _, arg_line) = &cursor.args[index.unwrap()];
+                    let Some(rhs_idx) = index else {
+                        return Ok(());
+                    };
+                    let (value, raw, _, arg_line) = &cursor.args[rhs_idx];
                     let group_line = if raw == value {
                         unclosed_pattern_group_line(value, *arg_line)
                     } else {
@@ -1520,8 +1529,7 @@ fn collect_conditional_args(tokens: &[Token], mut index: usize, end: usize) -> V
             // merge_pattern_rhs_fragments' operator predicate: a `=~'
             // whose own predecessor is not a structural token opens a
             // single-word regexp RHS (parse.y:5166 PST_REGEXP).
-            regexp_rhs_pending =
-                value == "=~" && !args.last().is_some_and(|prev| is_cond_structure(prev));
+            regexp_rhs_pending = value == "=~" && !args.last().is_some_and(is_cond_structure);
             args.push((value, raw, ws, tokens[index].position));
             index = next_i;
             continue;
@@ -1804,8 +1812,7 @@ fn strip_conditional_quote_markers(value: &str) -> String {
 /// here. Mirrors conditional_end_candidates' paren-depth walk.
 fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> {
     let mut depth = 0isize;
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
@@ -1835,7 +1842,7 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
                     | "&&"
                     | "||"
             ) {
-                return Some(index);
+                return Some(start + 1 + offset);
             }
         }
     }
@@ -1845,14 +1852,13 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
 fn conditional_end_candidates(tokens: &[Token], start: usize) -> Vec<usize> {
     let mut depth = 0isize;
     let mut candidates = Vec::new();
-    for index in start + 1..tokens.len() {
-        let token = &tokens[index];
+    for (offset, token) in tokens[start + 1..].iter().enumerate() {
         if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
             depth += 1;
         } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
             depth = (depth - 1).max(0);
         } else if token.raw == "]]" && depth == 0 {
-            candidates.push(index);
+            candidates.push(start + 1 + offset);
         }
     }
     candidates

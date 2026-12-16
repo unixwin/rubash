@@ -677,15 +677,11 @@ impl<W: Write + 'static> Server<W> {
             .get("stopOnEntry")
             .and_then(Json::as_bool)
             .unwrap_or(true);
-        if let Some(env) = arguments.get("env") {
-            if let Json::Object(pairs) = env {
-                self.launch_env = pairs
-                    .iter()
-                    .filter_map(|(name, value)| {
-                        value.as_str().map(|v| (name.clone(), v.to_string()))
-                    })
-                    .collect();
-            }
+        if let Some(Json::Object(pairs)) = arguments.get("env") {
+            self.launch_env = pairs
+                .iter()
+                .filter_map(|(name, value)| value.as_str().map(|v| (name.clone(), v.to_string())))
+                .collect();
         }
         self.launch_cwd = arguments
             .get("cwd")
@@ -824,27 +820,40 @@ impl<W: Write + 'static> Server<W> {
         }
         input.push('\n');
 
-        let detached;
-        let status;
-        if self.no_debug {
-            status = crate::script_driver::run_source(&mut executor, &input, false);
-            detached = false;
+        let (status, detached) = if self.no_debug {
+            (
+                crate::script_driver::run_source(&mut executor, &input, false),
+                false,
+            )
         } else {
             let session = self.session.take().unwrap_or_default();
             let stop_loop = DapStopLoop::new(self.shared.clone());
-            *self.shared.borrow_mut().bridge.session_flag.lock().unwrap() =
-                Some(session.async_stop_flag());
+            *self
+                .shared
+                .borrow_mut()
+                .bridge
+                .session_flag
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(session.async_stop_flag());
             let driver = SessionDriver::new(session, Box::new(stop_loop));
             executor.install_debug_session(driver);
-            status = crate::script_driver::run_source(&mut executor, &input, false);
-            detached = executor.debug_driver().is_none();
-        }
+            (
+                crate::script_driver::run_source(&mut executor, &input, false),
+                executor.debug_driver().is_none(),
+            )
+        };
         self.shared
             .borrow_mut()
             .bridge
             .running
             .store(false, Ordering::Release);
-        *self.shared.borrow_mut().bridge.session_flag.lock().unwrap() = None;
+        *self
+            .shared
+            .borrow_mut()
+            .bridge
+            .session_flag
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 
         // Epilogue: remaining debuggee output first, then the
         // session's last events, then exited/terminated.
@@ -871,7 +880,12 @@ impl<W: Write + 'static> Server<W> {
             let mut shared = self.shared.borrow_mut();
             // A pause the reader thread applied but the run
             // outlived: answer it as failed before terminating.
-            let pending_pause = shared.bridge.pause_reply_seq.lock().unwrap().take();
+            let pending_pause = shared
+                .bridge
+                .pause_reply_seq
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
             if let Some(seq) = pending_pause {
                 shared.transport.error_response(
                     seq,
@@ -1675,7 +1689,7 @@ impl<W: Write + 'static> StopLoop for DapStopLoop<W> {
                 .bridge
                 .pause_reply_seq
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
             if let Some(seq) = pending {
                 self.shared

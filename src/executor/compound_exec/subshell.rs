@@ -347,11 +347,33 @@ impl Executor {
                     // should_optimize_fork with subshell==0, whose
                     // redirects==0 arm holds (evalstring.c:106-117).
                     executor.nofork_spawn_face_allows_redirects.set(false);
+                    executor.nofork_spawn_body_walk_pending.set(true);
                     let timed_free = executor.timed_dispatch_depth.get() == 0;
                     executor
                         .nofork_spawn_body_candidate_pending
                         .set(timed_free && Self::nofork_spawn_body_tail_ok(body, false));
+                    // rubash#4446: if the walk marked this node (sole
+                    // body command or connection tail), GNU ran it in
+                    // the parent frame's image — record this layer as
+                    // transparent so a fork-suppressed spawn below it
+                    // names the nearest real ancestor as its parent.
+                    let transparent_layer = executor.nofork_spawn_tail_chain.get();
+                    executor.nofork_spawn_tail_chain.set(false);
+                    if transparent_layer {
+                        executor
+                            .shell_state
+                            .nofork_transparent_depths
+                            .borrow_mut()
+                            .push(executor.shell_state.subshell_depth.get() as u32);
+                    }
                     let body_result = executor.execute_ast_inner(body);
+                    if transparent_layer {
+                        executor
+                            .shell_state
+                            .nofork_transparent_depths
+                            .borrow_mut()
+                            .pop();
+                    }
                     // GNU execute_cmd.c execute_in_subshell: expr.c
                     // evalerror's jump_to_top_level(DISCARD) reaches only the
                     // forked subshell's own top level — the abort dies with
@@ -638,12 +660,15 @@ impl Executor {
         // an explicit binding (e.g. `>/dev/null`) beats the capture
         // pipe, exactly like GNU's ordering (the subshell's redirect
         // rebinds the capture child's fd 1 before the body forks).
+        let mut captured_pipe_writer = false;
         for slot in 1..=2u32 {
-            if let Some(seeded) = self.background_stdio_from_fd_table(slot) {
+            if let Some((seeded, is_capture)) = self.background_stdio_from_fd_table(slot) {
                 stdio[slot as usize] = seeded;
+                if is_capture {
+                    captured_pipe_writer = true;
+                }
             }
         }
-        let mut captured_pipe_writer = false;
         if matches!(stdio[1], BackgroundStdio::Inherit) {
             if let Some(write) = crate::executor::shell_options::background_capture_write_end() {
                 stdio[1] = BackgroundStdio::File(write.into());
@@ -662,6 +687,8 @@ impl Executor {
         // so a deferral can roll each slot back to exactly the value
         // its surviving writes imply.
         let base_stdio = stdio.clone();
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)]
         let mut slot_writes: [Vec<(usize, BackgroundStdio, Option<u32>, bool)>; 3] =
             [Vec::new(), Vec::new(), Vec::new()];
         let mut deferred_fd = [false; 3];
@@ -896,13 +923,22 @@ impl Executor {
                     }
                     // niubash#519: CON rejects a read+write handle; the
                     // stdin side needs only its CONIN$ half.
+                    // rubash#4470: with no controlling terminal the
+                    // console device cannot stand for /dev/tty — the
+                    // shell-side bind's gate already failed the redirect
+                    // ENXIO, so this defer falls through like any other
+                    // open failure instead of binding the console.
                     let opened = if is_con_device_path(&path) {
+                        if crate::fd::controlling_terminal_missing() {
+                            continue;
+                        }
                         File::open("CONIN$")
                     } else {
                         OpenOptions::new()
                             .read(true)
                             .write(true)
                             .create(true)
+                            .truncate(false)
                             .open(&path)
                     };
                     match opened {
@@ -989,24 +1025,49 @@ impl Executor {
     /// child cannot hold — the same shapes the foreground faces serve
     /// in-process instead. A CLOSED slot maps to Null, matching this
     /// resolver's own treatment of the command's `>&-` redirects.
-    fn background_stdio_from_fd_table(&self, fd: u32) -> Option<BackgroundStdio> {
+    /// True when `fd` carries a `stdout_alias_generation` matching the
+    /// currently active capture scope (rubash#4538).
+    pub(super) fn fd_alias_matches_active_capture(&self, fd: u32) -> bool {
+        crate::executor::shell_options::stdout_capture_active()
+            && self
+                .fd_table
+                .stdout_alias_generation
+                .get(&fd)
+                .copied()
+                .flatten()
+                == Some(crate::executor::shell_options::stdout_capture_generation())
+    }
+
+    fn background_stdio_from_fd_table(&self, fd: u32) -> Option<(BackgroundStdio, bool)> {
         use crate::executor::fd_table::FdWriteEndpoint;
         if self.fd_table.is_closed(fd) {
-            return Some(BackgroundStdio::Null);
+            return Some((BackgroundStdio::Null, false));
         }
-        let dup_file = |handle: crate::fd::HANDLE| -> Option<BackgroundStdio> {
-            crate::fd::duplicate_handle(handle)
-                .ok()
-                .map(|dup| BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)))
+        let dup_file = |handle: crate::fd::HANDLE| -> Option<(BackgroundStdio, bool)> {
+            crate::fd::duplicate_handle(handle).ok().map(|dup| {
+                (
+                    BackgroundStdio::File(crate::fd::handle_to_redirect_file(dup)),
+                    false,
+                )
+            })
         };
         match self.fd_table.write_endpoint(fd) {
             Some(FdWriteEndpoint::File(file_fd)) => dup_file(file_fd.handle),
             Some(FdWriteEndpoint::CoprocStdin { fd: file_fd, .. }) => dup_file(file_fd.handle),
             // The slot was dup'd from the sibling stdio slot (e.g.
-            // `2>&1` at compound level): the marker names the process
-            // descriptor as bound at entry, so hand the child a
-            // duplicate of that live process descriptor.
-            Some(FdWriteEndpoint::Stdout) if fd != 1 => dup_file(1),
+            // `2>&1` at compound level): when it aliases the active capture
+            // scope (rubash#4538), hand the child the shared capture pipe
+            // write end rather than the process's real stdout.
+            Some(FdWriteEndpoint::Stdout) if fd != 1 => {
+                if self.fd_alias_matches_active_capture(fd) {
+                    if let Some(write) =
+                        crate::executor::shell_options::background_capture_write_end()
+                    {
+                        return Some((BackgroundStdio::File(write.into()), true));
+                    }
+                }
+                dup_file(1)
+            }
             Some(FdWriteEndpoint::Stderr) if fd != 2 => dup_file(2),
             _ => None,
         }
@@ -1046,10 +1107,14 @@ impl Executor {
     /// staged heredoc: its parent-materialized temp file cannot be
     /// replayed from the child's source, so that fd mix keeps today's
     /// parent resolution.
+    // nested aggregate named by its use sites; an alias would only restate it
+    #[allow(clippy::type_complexity)]
     fn background_stdio_defer_fifo_fds(
         stdio: &mut [BackgroundStdio; 3],
         base_stdio: &[BackgroundStdio; 3],
-        slot_writes: &mut [Vec<(usize, BackgroundStdio, Option<u32>, bool)>; 3],
+        // nested aggregate named by its use sites; an alias would only restate it
+        #[allow(clippy::type_complexity)] slot_writes: &mut [Vec<(usize, BackgroundStdio, Option<u32>, bool)>;
+                 3],
         consumed: &mut [bool],
         deferred_fd: &mut [bool; 3],
         fds: &[usize],
@@ -1150,7 +1215,10 @@ impl Executor {
     /// slot keeps the parent's read position in lockstep with any child's
     /// dup (shared file object), which is exactly what GNU's inherited fd
     /// gives a forked async subshell.
-    fn materialize_virtual_stdin_fd0(&mut self, bytes: &[u8]) -> Option<std::fs::File> {
+    pub(in crate::executor) fn materialize_virtual_stdin_fd0(
+        &mut self,
+        bytes: &[u8],
+    ) -> Option<std::fs::File> {
         let path = self.process_substitution_temp_path().ok()?;
         // rubash#2409: GNU's here_document_to_fd (redir.c:423) makes the
         // document "really temporary" (redir.c:548-551): the scratch

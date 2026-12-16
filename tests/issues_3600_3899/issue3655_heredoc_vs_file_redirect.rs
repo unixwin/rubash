@@ -19,7 +19,7 @@
 //! The `ulimit -n 16` preludes mirror the issue3578 pin's harness so
 //! fd 14 stays below the soft limit.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn run_script(name: &str, script: &str) -> (String, String, Option<i32>, PathBuf) {
@@ -41,7 +41,7 @@ fn run_script(name: &str, script: &str) -> (String, String, Option<i32>, PathBuf
     )
 }
 
-fn read_probe_file(dir: &PathBuf, name: &str) -> String {
+fn read_probe_file(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).unwrap_or_else(|_| panic!("probe file {name} missing"))
 }
 

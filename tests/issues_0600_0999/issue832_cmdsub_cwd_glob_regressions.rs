@@ -18,13 +18,13 @@
 //!   expression `['s']` over the class {`'`, `s`};
 //! - with a matching file the word is REPLACED by the matched filename
 //!   (`s`), without one the literal survives quote removal (`['s']`).
-//! WSL GNU Bash 5.3.0 oracle (script file, 2026-10-19): byte-identical to
-//! rubash on the whole class in every CWD state — see the pins below.
-//! The cargo-test pollution was the TEST: the probe wrapped comsub output
-//! in an unquoted `[...]` display word, which is exactly the glob face.
-//! tests/cli_tests/compat_issue_regressions.rs now quotes its wrappers;
-//! this file pins the CWD-sensitive face itself so no future change can
-//! "fix" it into GNU divergence.
+//!   WSL GNU Bash 5.3.0 oracle (script file, 2026-10-19): byte-identical to
+//!   rubash on the whole class in every CWD state — see the pins below.
+//!   The cargo-test pollution was the TEST: the probe wrapped comsub output
+//!   in an unquoted `[...]` display word, which is exactly the glob face.
+//!   tests/cli_tests/compat_issue_regressions.rs now quotes its wrappers;
+//!   this file pins the CWD-sensitive face itself so no future change can
+//!   "fix" it into GNU divergence.
 //!
 //! Family sweep (same admission function, glob.rs pathname_expand_word):
 //! the legacy text sniffs `starts_with('"')/starts_with('\'')` and

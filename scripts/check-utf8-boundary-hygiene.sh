@@ -37,15 +37,15 @@ fi
 ALLOWLIST=$(cat <<'EOF'
 # bind.rs: `d` is a delimiter byte parsed from the spec (always ASCII quote);
 # the error message only echoes it.
-src/builtins/bind.rs::no closing.*d as char
+src/builtins/bind/mod.rs::no closing.*d as char
 # bind.rs: `delimiter: Some(d as char)` — same `d` as above: isolate_sequence
 # only accepts b'"' (0x22) / b'\'' (0x27), so the widened byte is ASCII by
 # construction (never a UTF-8 continuation); the value is echoed in
 # diagnostics and compared for equality (BindSpecError::delimiter).
-src/builtins/bind.rs::delimiter: Some\(d as char\)
+src/builtins/bind/mod.rs::delimiter: Some\(d as char\)
 # bind.rs: `upper & 0x1f` is <= 0x1F by construction — a C0 control char,
 # never a UTF-8 continuation byte (bind -x \C-x keyspec lowering).
-src/builtins/bind.rs::\(upper as u8 & 0x1f\) as char
+src/builtins/bind/mod.rs::\(upper as u8 & 0x1f\) as char
 # cd.rs: `windows_bare_drive_operand` folds a bare `D:` operand to the `/d/`
 # slash-drive form (niubash#481); `bytes[0].is_ascii_alphabetic()` on the same
 # condition pins the widened byte to ASCII, never a UTF-8 continuation byte.
@@ -87,13 +87,13 @@ src/executor/builtin_opt.rs::sign as char
 src/executor/command_substitution_pipelines.rs::as_bytes\(\)\[[0-9]+\] as char
 src/executor/conditional.rs::is_shell_name_char\(bytes\[name_start - 1\] as char\)
 src/executor/conditional.rs::is_shell_name_start\(bytes\[name_start\] as char\)
-src/executor/declare_local.rs::is_shell_name_(start|char)\(c as char\)
+src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
 # declare_local.rs: `Opt(c)` only fires for a byte found in the row's
 # spec ("+acfgilnprtuxAFGI", all ASCII), so the widened byte is ASCII
 # by construction, never a UTF-8 continuation byte. (The `optopt`
 # half of the same scan is NOT allowlisted: it comes from user argv
 # and is rendered lossy, see declare_option_scan.)
-src/executor/declare_local.rs::Opt\(c\) => letters\.push\(\(c as char
+src/executor/declare_local/mod.rs::Opt\(c\) => letters\.push\(\(c as char
 # declare_local.rs: `scan_flag_only_spec` (the byte-scan twin of the
 # machine path above) pushes `c` only after `letter_bytes.contains(&c)`
 # succeeds, where `letter_bytes` is the same row spec's letter bytes
@@ -101,14 +101,14 @@ src/executor/declare_local.rs::Opt\(c\) => letters\.push\(\(c as char
 # construction, never a UTF-8 continuation byte. (The `optopt` half of
 # the same scan is NOT allowlisted: it comes from user argv and is
 # rendered lossy via String::from_utf8_lossy, see scan_flag_only_spec.)
-src/executor/declare_local.rs::letters\.push\(\(c as char, sign == b'-'\)\)
+src/executor/declare_local/mod.rs::letters\.push\(\(c as char, sign == b'-'\)\)
 src/executor/execution_misc.rs::(as_bytes\(\)\[0\] as char|out\.push\(byte as char\)|b'0' \+ .*as char)
 # external_file_builtins.rs: `mkdir_drive_root_prefix` (#4150) widens the
 # matched byte only under the same match arm's `is_ascii_alphabetic()`
 # guard — the byte is an ASCII drive letter by construction, never a
 # UTF-8 continuation byte (same shape as the cd.rs/pwd.rs drive entries).
 src/executor/external_file_builtins.rs::\*letter as char
-src/executor/init.rs::bytes\[0\] as char
+src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char

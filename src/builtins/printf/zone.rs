@@ -112,7 +112,7 @@ impl TimeZoneRule {
         // fell through the POSIX parse straight into the UTC fallback.
         match tz {
             // glibc maps an empty TZ to UTC under the name "Universal".
-            Some(value) if value.is_empty() => Self {
+            Some("") => Self {
                 standard_name: "Universal".to_string(),
                 daylight_name: None,
                 standard_offset: 0,
@@ -366,8 +366,9 @@ impl<'a> TzifCursor<'a> {
     }
 
     fn be_u32(&mut self) -> Option<u32> {
-        self.take(4)
-            .map(|slice| u32::from_be_bytes(slice.try_into().expect("4-byte slice")))
+        let slice = self.take(4)?;
+        let bytes: [u8; 4] = slice.try_into().ok()?;
+        Some(u32::from_be_bytes(bytes))
     }
 
     fn be_i32(&mut self) -> Option<i32> {
@@ -375,8 +376,9 @@ impl<'a> TzifCursor<'a> {
     }
 
     fn be_i64(&mut self) -> Option<i64> {
-        self.take(8)
-            .map(|slice| i64::from_be_bytes(slice.try_into().expect("8-byte slice")))
+        let slice = self.take(8)?;
+        let bytes: [u8; 8] = slice.try_into().ok()?;
+        Some(i64::from_be_bytes(bytes))
     }
 }
 
@@ -690,7 +692,7 @@ fn system_timezone() -> Option<TimeZoneRule> {
     // local_time() delegate per-epoch to localtime_r (tm_gmtoff/tm_zone).
     #[cfg(unix)]
     {
-        return Some(TimeZoneRule {
+        Some(TimeZoneRule {
             standard_name: String::new(),
             daylight_name: None,
             standard_offset: 0,
@@ -699,7 +701,7 @@ fn system_timezone() -> Option<TimeZoneRule> {
             end_rule: None,
             system_local: true,
             tzif: None,
-        });
+        })
     }
     #[cfg(not(unix))]
     {

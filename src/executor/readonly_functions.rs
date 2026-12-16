@@ -282,8 +282,12 @@ impl Executor {
     {
         // Same Diag-over-the-face's-stderr shape as the export face
         // (Stage-2 ④ Phase 4).
-        let row =
-            crate::executor::builtin_table::builtin_table_row("readonly").expect("readonly row");
+        let Some(row) = crate::executor::builtin_table::builtin_table_row("readonly") else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "readonly row missing from BUILTIN_TABLE",
+            ));
+        };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         let mut print = false;
         let operands: Vec<&str> = {
@@ -310,7 +314,6 @@ impl Executor {
                 }
             }
             let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-            drop(opt);
             if diag.status() != 0 {
                 diag.usage();
                 diag.flush_with(|| self.diagnostic_prolog());
@@ -538,6 +541,24 @@ impl Executor {
         }
         for (name, value) in self.exported_function_env_pairs() {
             pairs.supercede(name, value);
+        }
+        // rubash#4446: when this spawn leaves a fabricated fork level
+        // (bashpid_value != the real pid: an in-process subshell,
+        // command-substitution, or pipeline-stage layer), stamp the
+        // layer's emulated pid as the child's $PPID. The child's real
+        // getppid() names this one hosting process for every layer;
+        // the stamp lets a child shell report the layer that logically
+        // spawned it, validated against the real spawner pid at the
+        // child's startup (ppid_startup_value). Top-level spawns
+        // (layer pid == real pid) need no stamp: getppid already
+        // names the layer.
+        let real_pid = std::process::id();
+        let layer_pid = self.bashpid_value();
+        if layer_pid != real_pid {
+            pairs.supercede(
+                SPAWN_PPID_KEY.to_string(),
+                format!("{layer_pid}:{real_pid}"),
+            );
         }
         pairs.into_pairs()
     }

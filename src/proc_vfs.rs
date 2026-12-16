@@ -67,16 +67,18 @@ const PID_ENTRIES: [&str; 8] = [
 
 /// The canonical entry name when `path` is exactly a top-level synthetic
 /// file spelling (`/proc/<name>`, no further components), else None.
-/// Pure table membership — the operand-materialization face
-/// (rubash#1905) asks it on every platform, because the rewrite decision
-/// must be an exact-spelling judgment: looser shapes the content
-/// generator happens to answer (a trailing slash, a per-pid spelling)
-/// are NOT operand-materializable, each for its own ruled reason
-/// (see `executor::proc_operands`). The generation face stays
+/// Pure table membership — the operand-materialization faces
+/// ([`proc_operand_plan_label`] / [`proc_operand_plan`], rubash#1905 and
+/// rubash#4473) ask it, because the rewrite decision must be an
+/// exact-spelling judgment: looser shapes the content generator happens
+/// to answer (a trailing slash, a per-pid spelling) are NOT
+/// operand-materializable, each for its own ruled reason (see
+/// `executor::proc_operands`). The generation face stays
 /// `proc_file_content`'s; this face only names the spelling, and the
 /// caller's content fetch goes through the registry as usual, so a
 /// table/generator drift would surface as a kept literal word (a loud
 /// failure in the child), never as a wrong snapshot.
+#[cfg(windows)]
 pub(crate) fn top_level_file_name(path: &str) -> Option<&'static str> {
     let name = path.strip_prefix("/proc/")?;
     if name.contains('/') {
@@ -86,6 +88,161 @@ pub(crate) fn top_level_file_name(path: &str) -> Option<&'static str> {
         .iter()
         .find(|entry| **entry == name)
         .copied()
+}
+
+/// The spawn-boundary materialization plan for a synthetic /proc
+/// spelling (rubash#4473): what `executor::proc_operands` places on
+/// disk so a child without a /proc layer of its own can open the
+/// spelling through the filesystem. Data only — writing it is the
+/// operand pass's job.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProcOperandPlan {
+    /// One snapshot file: write `content` to a temp file named after
+    /// `label`.
+    File {
+        /// Filesystem-safe temp-name component (a table entry name or
+        /// decimal pid).
+        label: String,
+        /// The generator's bytes at the moment of the spawn.
+        content: Vec<u8>,
+    },
+    /// A snapshot directory: create a temp dir named after `label`,
+    /// then `files` (relative paths, parents created on demand) and
+    /// `dirs` (relative paths, created empty). The root plan's
+    /// per-pid children are the empty-dir shape: enumerating `/proc`
+    /// needs their NAMES, and a follow-up `ls /proc/<pid>` is its own
+    /// spawn whose operand materializes fully on demand.
+    Dir {
+        /// Filesystem-safe temp-name component.
+        label: String,
+        /// Relative path -> snapshot bytes.
+        files: Vec<(String, Vec<u8>)>,
+        /// Relative paths of directories to create (possibly empty).
+        dirs: Vec<String>,
+    },
+}
+
+/// The cheap shape judgment behind [`proc_operand_plan`]: the temp-name
+/// label a /proc spelling materializes as, without generating any
+/// content (the operand pass's split probe asks it per word, then the
+/// plan fetch generates once — the same two-step as the old
+/// `synthetic_proc_top_level_name` + `synthetic_proc_content` pair it
+/// extends). Answers None for the spellings a child keeps literal:
+/// link entries (cwd/exe/root — no bytes of their own), fd tails
+/// (shell fd-table state, not snapshotable), dead pids (the procfs
+/// dir-vanish rule: the child must fail loudly), and every
+/// non-canonical shape. Windows-only judgment; off Windows the class
+/// is empty and the stub answers None (rubash#4473).
+#[cfg(windows)]
+pub(crate) fn proc_operand_plan_label(path: &str) -> Option<String> {
+    if path == "/proc" {
+        return Some("proc".to_string());
+    }
+    if path == "/proc/net" {
+        return Some("net".to_string());
+    }
+    if path == "/proc/net/dev" {
+        return Some("dev".to_string());
+    }
+    if let Some((pid_ref, tail)) = parse_pid_spelling(path) {
+        if !pid_ref_alive(pid_ref) {
+            return None;
+        }
+        return match (pid_ref, tail) {
+            (PidRef::SelfPid, "") => Some("self".to_string()),
+            (PidRef::SelfPid, tail) if PID_CONTENT_FILES.contains(&tail) => Some(tail.to_string()),
+            (PidRef::Pid(pid), "") => Some(pid.to_string()),
+            (PidRef::Pid(_), tail) if PID_CONTENT_FILES.contains(&tail) => Some(tail.to_string()),
+            _ => None,
+        };
+    }
+    top_level_file_name(path).map(str::to_string)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn proc_operand_plan_label(_path: &str) -> Option<String> {
+    None
+}
+
+/// The materialization plan behind [`proc_operand_plan_label`]: the
+/// snapshot(s) a spawn boundary writes for the spelling. Each call
+/// generates fresh snapshots, matching procfs read-time generation —
+/// the read the child is about to do is anchored to its spawn, the
+/// same anchoring rule the rubash#1905 top-level pass applies. `None`
+/// answers when a generator declines a spelling the label face
+/// admitted (liveness lost mid-pass, a name-table/generator drift) or
+/// off Windows; the caller keeps the literal word, the loud failure —
+/// never a wrong snapshot.
+#[cfg(windows)]
+pub(crate) fn proc_operand_plan(path: &str) -> Option<ProcOperandPlan> {
+    if path == "/proc" {
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        for name in TOP_LEVEL_FILES {
+            let content = proc_file_content(&format!("/proc/{name}"))?;
+            files.push(((*name).to_string(), content));
+        }
+        files.push(("net/dev".to_string(), proc_file_content("/proc/net/dev")?));
+        for name in PID_CONTENT_FILES {
+            let content = proc_file_content(&format!("/proc/self/{name}"))?;
+            files.push((format!("self/{name}"), content));
+        }
+        let mut dirs: Vec<String> = vec!["net".to_string(), "self".to_string()];
+        dirs.extend(list_pids().into_iter().map(|pid| pid.to_string()));
+        return Some(ProcOperandPlan::Dir {
+            label: "proc".to_string(),
+            files,
+            dirs,
+        });
+    }
+    if path == "/proc/net" {
+        return Some(ProcOperandPlan::Dir {
+            label: "net".to_string(),
+            files: vec![("dev".to_string(), proc_file_content("/proc/net/dev")?)],
+            dirs: Vec::new(),
+        });
+    }
+    if let Some((pid_ref, tail)) = parse_pid_spelling(path) {
+        if !pid_ref_alive(pid_ref) {
+            return None;
+        }
+        let prefix = match pid_ref {
+            PidRef::SelfPid => "/proc/self".to_string(),
+            PidRef::Pid(pid) => format!("/proc/{pid}"),
+        };
+        let label = match pid_ref {
+            PidRef::SelfPid => "self".to_string(),
+            PidRef::Pid(pid) => pid.to_string(),
+        };
+        if tail.is_empty() {
+            let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+            for name in PID_CONTENT_FILES {
+                let content = proc_file_content(&format!("{prefix}/{name}"))?;
+                files.push(((*name).to_string(), content));
+            }
+            return Some(ProcOperandPlan::Dir {
+                label,
+                files,
+                dirs: Vec::new(),
+            });
+        }
+        if !PID_CONTENT_FILES.contains(&tail) {
+            return None;
+        }
+        return Some(ProcOperandPlan::File {
+            label: tail.to_string(),
+            content: proc_file_content(path)?,
+        });
+    }
+    let name = top_level_file_name(path)?;
+    Some(ProcOperandPlan::File {
+        label: name.to_string(),
+        content: proc_file_content(path)?,
+    })
+}
+
+#[cfg(not(windows))]
+pub(crate) fn proc_operand_plan(_path: &str) -> Option<ProcOperandPlan> {
+    None
 }
 
 // Count of ToolHelp process snapshots taken by this module on the
@@ -1015,7 +1172,7 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
             // non-empty, even-length UTF-16 string of bounded size;
             // anything else means the offsets addressed the wrong
             // layout (cross-bitness) and the read is void.
-            if length == 0 || length % 2 != 0 || length > 32766 || buffer_addr == 0 {
+            if length == 0 || !length.is_multiple_of(2) || length > 32766 || buffer_addr == 0 {
                 return None;
             }
             let mut raw = vec![0u8; length];
@@ -1023,7 +1180,9 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
                 return None;
             }
             Some(
-                raw.chunks_exact(2)
+                raw.as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u16::from_ne_bytes([pair[0], pair[1]]))
                     .collect(),
             )
@@ -1049,7 +1208,9 @@ fn peb_strings(pid: u32) -> Option<PebStrings> {
                     }
                     units.extend(
                         chunk
-                            .chunks_exact(2)
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
                             .map(|pair| u16::from_ne_bytes([pair[0], pair[1]])),
                     );
                     if let Some(end) = units.windows(2).position(|pair| pair == [0, 0]) {
@@ -1367,7 +1528,7 @@ fn pid_stat(pid: u32, image: &str, ppid: u32, threads: u32, facts: &ProcessFacts
         .take(15)
         .collect();
     if comm.is_empty() {
-        comm.push_str("?");
+        comm.push('?');
     }
     const PAGE: u64 = 4096;
     let mut fields: Vec<String> = vec![
@@ -1431,6 +1592,11 @@ fn cpu_count() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
+}
+
+#[cfg(not(windows))]
+pub fn list_pids() -> Vec<u32> {
+    Vec::new()
 }
 
 #[cfg(windows)]
@@ -1884,6 +2050,37 @@ fn cpuid_identity() -> (&'static str, u32, u32, u32, String, u64) {
     )
 }
 
+/// Pids to list for `/proc` enumeration (ToolHelp snapshot), ascending.
+/// Empty on non-Windows (the real procfs lists itself there).
+#[cfg(windows)]
+pub fn list_pids() -> Vec<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        Process32FirstW, Process32NextW, PROCESSENTRY32W,
+    };
+    let Some(snapshot) = open_process_snapshot() else {
+        return Vec::new();
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    let mut pids = Vec::new();
+    unsafe {
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                pids.push(entry.th32ProcessID);
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+    }
+    pids.sort_unstable();
+    pids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2041,7 +2238,7 @@ mod tests {
             }
             assert!(root.iter().any(|e| e == "self"));
             let own = std::process::id().to_string();
-            assert!(root.iter().any(|e| *e == own), "root missing own pid");
+            assert!(root.contains(&own), "root missing own pid");
             // 4294967294 cannot be a live pid (outside the pid space the
             // allocator hands out), so its directory must not enumerate,
             // its files must not generate, and its links must not classify.
@@ -2357,40 +2554,4 @@ mod tests {
             assert!(entries.iter().any(|e| e == "root"), "{entries:?}");
         }
     }
-}
-
-/// Pids to list for `/proc` enumeration (ToolHelp snapshot), ascending.
-/// Empty on non-Windows (the real procfs lists itself there).
-#[cfg(windows)]
-pub fn list_pids() -> Vec<u32> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        Process32FirstW, Process32NextW, PROCESSENTRY32W,
-    };
-    let Some(snapshot) = open_process_snapshot() else {
-        return Vec::new();
-    };
-    let mut entry = PROCESSENTRY32W {
-        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-        ..unsafe { std::mem::zeroed() }
-    };
-    let mut pids = Vec::new();
-    unsafe {
-        if Process32FirstW(snapshot, &mut entry) != 0 {
-            loop {
-                pids.push(entry.th32ProcessID);
-                if Process32NextW(snapshot, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snapshot);
-    }
-    pids.sort_unstable();
-    pids
-}
-
-#[cfg(not(windows))]
-pub fn list_pids() -> Vec<u32> {
-    Vec::new()
 }

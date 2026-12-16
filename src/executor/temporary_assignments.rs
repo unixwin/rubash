@@ -455,7 +455,7 @@ impl Executor {
             let saved_attrs = capture_var_attrs(&self.shell_state.env_vars, base_name);
             self.tempenv_previous.insert(
                 base_name.to_string(),
-                (saved_env.clone(), saved_typed.clone(), saved_attrs.clone()),
+                (saved_env.clone(), saved_typed.clone(), saved_attrs),
             );
             previous.push((
                 base_name.to_string(),
@@ -1030,6 +1030,8 @@ impl Executor {
     /// referenced array carries the integer attribute) is written to that
     /// element of the referenced array (nameref23.sub: declare -in b="a[0]";
     /// b+=1 increments a[0]).
+    // wide flat parameter list mirrors the upstream bash call shape
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::executor) fn apply_nameref_array_element_assignment(
         &mut self,
         elem_base: &str,
@@ -1366,10 +1368,10 @@ impl Executor {
         command: &str,
         name: &str,
         value: String,
-        mut diag: Option<&mut Diag>,
+        diag: Option<&mut Diag>,
     ) -> bool {
         let previous = self.assignment_command_name.replace(command.to_string());
-        let result = self.apply_shell_assignment(name, value, diag.as_deref_mut());
+        let result = self.apply_shell_assignment(name, value, diag);
         self.assignment_command_name = previous;
         result
     }
@@ -1553,19 +1555,16 @@ impl Executor {
         // cell OFF (handled in the unset builtin). A set-but-null value
         // must NOT enable dotglob by itself (rubash#313: bash-completion's
         // `local GLOBIGNORE=""` made `*` match `.gitignore`).
-        if result && base == "GLOBIGNORE" {
-            if self
+        if result
+            && base == "GLOBIGNORE"
+            && self
                 .shell_state
                 .env_vars
                 .get("GLOBIGNORE")
                 .is_some_and(|value| !value.is_empty())
-            {
-                let _ = crate::builtins::shopt::set_option(
-                    &mut self.shell_state.env_vars,
-                    "dotglob",
-                    true,
-                );
-            }
+        {
+            let _ =
+                crate::builtins::shopt::set_option(&mut self.shell_state.env_vars, "dotglob", true);
         }
         // GNU variables.c:5817 { "OPTIND", sv_optind }: a bind of
         // OPTIND resets the getopt scan state from the variable's
@@ -1605,7 +1604,7 @@ impl Executor {
                 // reports bare `BASH_COMPAT: ...`), so the plain
                 // diagnostic_prefix is used, not the assignment one.
                 let line = format!("{}{diagnostic}\n", self.diagnostic_prefix());
-                self.emit_assignment_diag_for(diag.as_deref_mut(), line);
+                self.emit_assignment_diag_for(diag, line);
             }
         }
         // GNU variables.c:5819 { "PATH", sv_path } -> variables.c:5919
@@ -2637,7 +2636,7 @@ impl Executor {
             // GNU arrayfunc err_badarraysub (report_error family): honors
             // gnu_errfmt (rubash#1038).
             let line = format!("{}{}: bad array subscript\n", self.error_prefix(), word);
-            self.emit_assignment_diag_for(diag.as_deref_mut(), line);
+            self.emit_assignment_diag_for(diag, line);
             self.exit_code = 1;
             // Bad-subscript class for the eval boundary (rubash#637), armed
             // alongside the abort the top-level list needs.
@@ -2683,7 +2682,14 @@ impl Executor {
     ///   arrays (BASHPID, BASH_SUBSHELL, FUNCNAME, LINENO, BASH_COMMAND,
     ///   BASH_ARGC / BASH_ARGV, BASH_LINENO, BASH_SOURCE, PIPESTATUS),
     ///   and the sv_ignoreeof option sync (IGNOREEOF / ignoreeof,
-    ///   variables.c:6205). OPTIND is deliberately NOT in it: GNU
+    ///   variables.c:6205). GLOBIGNORE is the one funnel-side name in
+    ///   the registry: its sv_globignore dotglob sync (variables.c:5778)
+    ///   runs in apply_shell_assignment AFTER the inner call, so a bind
+    ///   performed here would still see the hook on the inner path —
+    ///   but this lane's other caller (command_prepare's
+    ///   bare-assignment fast path) never runs the funnel, so the name
+    ///   is refused here to keep every bind of it on a hook-running
+    ///   path. OPTIND is deliberately NOT in it: GNU
     ///   creates OPTIND with att_integer (`declare -i OPTIND="1"`),
     ///   so it reaches this lane through the integer-literal shape
     ///   above, not as a plain name — its only inner act beyond the
@@ -2701,7 +2707,11 @@ impl Executor {
     ///   (GNU bind_variable_internal does the same under
     ///   mark_modified_vars, variables.c:3170), which the lane performs
     ///   on its success exits below.
-    fn bind_marks_free_scalar(&mut self, base: &str, value: &str) -> Option<bool> {
+    pub(in crate::executor) fn bind_marks_free_scalar(
+        &mut self,
+        base: &str,
+        value: &str,
+    ) -> Option<bool> {
         // Attribute shape: no att_* bit other than att_exported — plus
         // one shape more: att_integer ALONE (with or without exported)
         // whose RHS is a pure numeric literal. A GNU integer bind runs
@@ -2747,6 +2757,7 @@ impl Executor {
                     | "BASH_LINENO"
                     | "BASH_SOURCE"
                     | "PIPESTATUS"
+                    | "GLOBIGNORE"
             )
             || shell_assignment_needs_session_env(base)
             || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
@@ -2767,22 +2778,9 @@ impl Executor {
             }
             None => value,
         };
-        // Identical rebinds skip both stores. The cell flag rides along:
-        // a readonly rebind still falls through to the generic bind's
-        // diagnostic even when the value is unchanged (GNU
-        // variables.c:3258 bind_variable refuses before comparing).
-        if self
-            .shell_state
-            .env_vars
-            .get(base)
-            .is_some_and(|cur| cur == value)
-            && matches!(self.shell_state.variables.get(base), Some(v) if !v.readonly && matches!(&v.value, crate::shell::ShellValue::Scalar(cur) if cur == value))
-        {
-            if allexport {
-                self.mark_exported(base);
-            }
-            return Some(true);
-        }
+        // Single lookup per store: check readonly, update in place only when
+        // the existing string differs (skipping allocations and writes on
+        // identical rebinds without doing separate `get` probes first).
         match self.shell_state.variables.get_mut(base) {
             Some(v) => {
                 // The in-place write below skips VariableStore::set, so
@@ -2793,8 +2791,10 @@ impl Executor {
                 }
                 match &mut v.value {
                     crate::shell::ShellValue::Scalar(cur) => {
-                        cur.clear();
-                        cur.push_str(value);
+                        if cur != value {
+                            cur.clear();
+                            cur.push_str(value);
+                        }
                     }
                     _ => return None,
                 }
@@ -2811,8 +2811,10 @@ impl Executor {
             }
         }
         if let Some(cur) = self.shell_state.env_vars.get_mut(base) {
-            cur.clear();
-            cur.push_str(value);
+            if cur != value {
+                cur.clear();
+                cur.push_str(value);
+            }
         } else {
             self.shell_state
                 .env_vars

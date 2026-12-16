@@ -81,6 +81,19 @@ pub enum SpecialPathClass {
     /// and no modern Linux semantics either (getrandom-era random
     /// and urandom behave identically once the pool is seeded).
     RandomDevice,
+    /// `/dev/tty` — the controlling terminal (rubash#4470). GNU's
+    /// open("/dev/tty") resolves the process's controlling-terminal
+    /// association and fails ENXIO when there is none; it must never
+    /// fall through to a console binding that silently succeeds (a
+    /// write lands wherever the console points — reported as stdout
+    /// pollution) and never leave a reader blocked forever. The
+    /// class is judged on every platform; on Unix the kernel answers
+    /// the native open with exactly this semantics, and on Windows
+    /// the open faces consult
+    /// `crate::fd::controlling_terminal_missing` (the same console
+    /// std-handle judgment `test -t` makes) and fail ENXIO before
+    /// the `\\.\CON` mapping can bind.
+    ControllingTerminal,
     /// `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/fd/N`,
     /// `/proc/self/fd/N`, `/proc/<own-pid>/fd/N` — an alias for a dup
     /// of the named fd in the shell's fd table, never a filesystem
@@ -127,6 +140,8 @@ pub fn classify_special_path(target: &str) -> SpecialPathClass {
         SpecialPathClass::FullDevice
     } else if is_random_device(target) {
         SpecialPathClass::RandomDevice
+    } else if is_controlling_terminal_device(target) {
+        SpecialPathClass::ControllingTerminal
     } else if let Some(fd) = fd_alias_target(target) {
         SpecialPathClass::FdAlias(fd)
     } else if is_synthetic_link_path(target) {
@@ -205,6 +220,18 @@ pub(crate) fn is_random_device(path: &str) -> bool {
     normalized == "/dev/random" || normalized == "/dev/urandom"
 }
 
+/// Whether `path` spells the controlling terminal (rubash#4470):
+/// `/dev/tty`, backslashes normalized — the same judgment shape as
+/// the zero/full/random devices. GNU redir.c treats the spelling as
+/// a plain open() the kernel answers through the process's
+/// controlling-terminal association (ENXIO when there is none); the
+/// registry judges the spelling on every platform so every open
+/// face asks one question and the Windows faces add the
+/// [`crate::fd::controlling_terminal_missing`] gate on top.
+pub fn is_controlling_terminal_device(path: &str) -> bool {
+    path.replace('\\', "/") == "/dev/tty"
+}
+
 /// GNU redir.c opens `/dev/stdin`/`/dev/stdout`/`/dev/stderr`,
 /// `/dev/fd/N`, and `/proc/self/fd/N` through the OS's fd-alias device
 /// files, which the kernel resolves to a dup of fd N — behaviorally
@@ -279,21 +306,32 @@ pub fn synthetic_proc_content(target: &str) -> Option<Vec<u8>> {
     crate::proc_vfs::proc_file_content(target)
 }
 
-/// The registry's exact-spelling face for the top-level synthetic
-/// files: the canonical entry name when `target` is exactly
-/// `/proc/<name>` for a generated top-level file, else None. The
-/// spawn-boundary operand materialization (rubash#1905) rewrites only
-/// these spellings: their content depends on no reader and no process,
-/// so a snapshot taken at spawn time is faithful. Per-pid spellings
-/// (whose referent is a process that may exit, or `self`, whose
-/// referent is the READER) and sub-path shapes deliberately answer
-/// None here even where the content generator would answer Some —
-/// classification breadth is for the shell's own faces; operand
-/// hand-off to a child is a narrower contract. Crate-internal: the
-/// host faces have no consumer for this judgment, so the public API
-/// (and its ledger) does not grow.
-pub(crate) fn synthetic_proc_top_level_name(target: &str) -> Option<&'static str> {
-    crate::proc_vfs::top_level_file_name(target)
+/// The registry's exact-spelling face for the spawn-boundary operand
+/// materialization (rubash#1905, widened by rubash#4473): the temp-name
+/// label when `target` is a /proc spelling a child without its own
+/// /proc layer can be handed as a snapshot — top-level files, per-pid
+/// content files (including `self`, anchored by the simulation to the
+/// shell's own process), `/proc/net/dev`, and the enumerable
+/// directories (`/proc`, `/proc/net`, `/proc/self`, a live
+/// `/proc/<pid>`) — else None. Link entries, fd tails, dead pids and
+/// non-canonical shapes answer None: the child keeps the literal word
+/// and fails loudly there. Crate-internal: the host faces have no
+/// consumer for this judgment, so the public API (and its ledger) does
+/// not grow.
+pub(crate) fn synthetic_proc_operand_label(target: &str) -> Option<String> {
+    crate::proc_vfs::proc_operand_plan_label(target)
+}
+
+/// The snapshot plan behind [`synthetic_proc_operand_label`]: the file
+/// bytes or directory population the operand pass writes at the spawn
+/// boundary. Fresh snapshots per call, matching procfs read-time
+/// generation. None when the generator declines a spelling the label
+/// face admitted (liveness lost mid-pass) or off Windows — the caller
+/// keeps the literal word.
+pub(crate) fn synthetic_proc_operand_plan(
+    target: &str,
+) -> Option<crate::proc_vfs::ProcOperandPlan> {
+    crate::proc_vfs::proc_operand_plan(target)
 }
 
 /// Whether a write-direction open of a synthetic /proc content entry
@@ -357,7 +395,17 @@ pub(crate) fn synthetic_proc_dir_entries_with_fds(
     target: &str,
     open_fds: &[u32],
 ) -> Option<Vec<String>> {
-    crate::proc_vfs::proc_dir_entries_with_fds(target, open_fds)
+    if let Some(entries) = crate::proc_vfs::proc_dir_entries_with_fds(target, open_fds) {
+        return Some(entries);
+    }
+    #[cfg(windows)]
+    {
+        let trimmed = target.strip_suffix('/').unwrap_or(target);
+        if trimmed == "/dev/fd" {
+            return Some(open_fds.iter().map(|fd| fd.to_string()).collect());
+        }
+    }
+    None
 }
 
 /// Whether `target` names an fd DIRECTORY itself (not a leaf):
@@ -395,15 +443,18 @@ pub(crate) fn is_fd_directory_spelling(target: &str) -> bool {
 /// pairs; the dir itself is listed as the guide form, and nothing
 /// completes past it — GNU has no hostname completion there).
 ///
-/// Spellings the registry does not classify — `/dev/tty` today —
-/// are deliberately absent: to the open points they are plain
-/// filesystem paths (the enclave's real directory serves them), so
-/// listing them here would invent a simulation the engine does not
-/// perform. `/dev/zero` and `/dev/full` joined the registry with
-/// the audit-D5 simulation (rubash#1898), so they are listed here
-/// in the same change, as the consistency pin below requires.
-/// `/dev/random` and `/dev/urandom` joined the same way with the
-/// niubash#758 completeness wave.
+/// Spellings the registry does not classify are deliberately absent:
+/// to the open points they are plain filesystem paths (the enclave's
+/// real directory serves them), so listing them here would invent a
+/// simulation the engine does not perform. `/dev/zero` and
+/// `/dev/full` joined the registry with the audit-D5 simulation
+/// (rubash#1898), so they are listed here in the same change, as the
+/// consistency pin below requires. `/dev/random` and `/dev/urandom`
+/// joined the same way with the niubash#758 completeness wave, and
+/// `/dev/tty` with the rubash#4470 controlling-terminal gate — its
+/// open faces now answer every spelling (ENXIO without a controlling
+/// terminal, the console device with one), so hiding the name would
+/// hide a served family.
 pub fn special_dev_entries() -> &'static [(&'static str, bool)] {
     &[
         ("null", false),
@@ -411,6 +462,7 @@ pub fn special_dev_entries() -> &'static [(&'static str, bool)] {
         ("full", false),
         ("random", false),
         ("urandom", false),
+        ("tty", false),
         ("stdin", false),
         ("stdout", false),
         ("stderr", false),
@@ -635,8 +687,15 @@ mod tests {
             ("/dev/urandom", RandomDevice),
             ("\\dev\\urandom", RandomDevice),
             ("/dev/randomx", Filesystem),
-            // Ordinary paths stay Filesystem.
-            ("/dev/tty", Filesystem),
+            // The controlling terminal (rubash#4470): the registry
+            // class on every platform; the Windows faces gate the
+            // mapped CON open on
+            // fd::controlling_terminal_missing (ENXIO without a
+            // controlling terminal — the shell's own test -t
+            // judgment).
+            ("/dev/tty", ControllingTerminal),
+            ("\\dev\\tty", ControllingTerminal),
+            ("/dev/ttyx", Filesystem),
             ("etc/hosts", Filesystem),
             ("/tmp/x", Filesystem),
             ("", Filesystem),
@@ -680,6 +739,11 @@ mod tests {
                 is_random_device(target),
                 class == RandomDevice,
                 "random query vs classify for {target:?}"
+            );
+            assert_eq!(
+                is_controlling_terminal_device(target),
+                class == ControllingTerminal,
+                "tty query vs classify for {target:?}"
             );
             assert_eq!(
                 fd_alias_target(target),

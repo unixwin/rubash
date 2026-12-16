@@ -42,16 +42,32 @@ impl Executor {
         }
         let fast = if bracket {
             match args {
-                [left, op, right, close] if close == "]" => {
-                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                [a, close] if close == "]" => {
+                    crate::builtins::test::fast_test_eval(&[strip(a)], &self.shell_state.env_vars)
                 }
+                [a, b, close] if close == "]" => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b)],
+                    &self.shell_state.env_vars,
+                ),
+                [a, b, c, close] if close == "]" => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b), strip(c)],
+                    &self.shell_state.env_vars,
+                ),
                 _ => None,
             }
         } else {
             match args {
-                [left, op, right] => {
-                    crate::builtins::test::fast_arith_three(strip(left), strip(op), strip(right))
+                [a] => {
+                    crate::builtins::test::fast_test_eval(&[strip(a)], &self.shell_state.env_vars)
                 }
+                [a, b] => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b)],
+                    &self.shell_state.env_vars,
+                ),
+                [a, b, c] => crate::builtins::test::fast_test_eval(
+                    &[strip(a), strip(b), strip(c)],
+                    &self.shell_state.env_vars,
+                ),
                 _ => None,
             }
         };
@@ -86,10 +102,8 @@ impl Executor {
             if current.starts_with("/dev/fd/")
                 || current.starts_with("/proc/self/fd/")
                 || current.starts_with("/dev/std")
-            {
-                has_fd_alias = true;
-            } else if current.starts_with("/proc/")
-                && crate::special_paths::fd_alias_target(current).is_some()
+                || (current.starts_with("/proc/")
+                    && crate::special_paths::fd_alias_target(current).is_some())
             {
                 has_fd_alias = true;
             }
