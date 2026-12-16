@@ -189,7 +189,7 @@ impl PtySession {
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             };
-            libc::ioctl(slave, libc::TIOCSWINSZ, &size as *const _ as *mut _);
+            libc::ioctl(slave, libc::TIOCSWINSZ, &size);
             let stdin_f = std::fs::File::from_raw_fd(libc::dup(slave));
             let stdout_f = std::fs::File::from_raw_fd(libc::dup(slave));
             let stderr_f = std::fs::File::from_raw_fd(slave);
