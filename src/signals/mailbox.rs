@@ -545,6 +545,32 @@ pub(crate) fn take_adjudicated_signal_death() -> Option<i32> {
         .take()
 }
 
+/// This process's pid without a syscall per call. glibc's `getpid()` is a
+/// real syscall, and the per-command boundary poll asked for it twice per
+/// command (rubash#3232). The value changes only across `fork()`; rubash's
+/// own fork children exec or `_exit` at once, and the atfork hook clears
+/// the cache for any other forked child (an embedding host).
+pub(crate) fn own_pid() -> u32 {
+    static PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    #[cfg(unix)]
+    static ATFORK: std::sync::Once = std::sync::Once::new();
+    #[cfg(unix)]
+    extern "C" fn forget_pid() {
+        PID.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+    let cached = PID.load(std::sync::atomic::Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    #[cfg(unix)]
+    ATFORK.call_once(|| unsafe {
+        libc::pthread_atfork(None, None, Some(forget_pid));
+    });
+    let pid = std::process::id();
+    PID.store(pid, std::sync::atomic::Ordering::Relaxed);
+    pid
+}
+
 pub fn take_pending_signals(pid: u32) -> io::Result<Vec<i32>> {
     // Unix: real kernel deliveries drain through the in-process queue; no
     // filesystem traffic, and no cross-process file mailbox exists.

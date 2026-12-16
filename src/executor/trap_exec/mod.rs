@@ -2237,8 +2237,8 @@ impl Executor {
                 return Err(ExecuteError::ExitCode(128 + signal));
             }
         }
-        let in_flat_layer =
-            self.shell_state.subshell_depth.get() > 0 && self.shell_pid == std::process::id();
+        let in_flat_layer = self.shell_state.subshell_depth.get() > 0
+            && self.shell_pid == crate::signals::own_pid();
 
         // rubash#4442: a flat layer's OWN kill deliveries (`kill $BASHPID`
         // with a trap armed — the layer-addressed lane) adjudicate at this
@@ -2287,7 +2287,7 @@ impl Executor {
             // so the CURRENT (restored top-level) trap table below is
             // their only judge (trapped -> run, ignored -> drop,
             // untrapped -> the 128+sig death).
-            let signals = crate::signals::take_pending_signals(std::process::id())?;
+            let signals = crate::signals::take_pending_signals(crate::signals::own_pid())?;
             // #682: with_capacity(4) heap-allocated at every command boundary
             // even when no delivery is pending (the common case); Vec::new()
             // defers the allocation to the first push — identical growth
