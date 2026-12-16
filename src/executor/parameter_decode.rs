@@ -630,7 +630,7 @@ fn remove_matching_prefix_bytes(
         let val_units: Vec<char> = value_bytes
             .iter()
             .map(|&b| {
-                if b < 0x20 || b >= 0x80 {
+                if !(0x20..0x80).contains(&b) {
                     char::from_u32(base + u32::from(b)).unwrap_or(char::REPLACEMENT_CHARACTER)
                 } else {
                     char::from(b)
@@ -678,7 +678,7 @@ fn remove_matching_suffix_bytes(
         let val_units: Vec<char> = value_bytes
             .iter()
             .map(|&b| {
-                if b < 0x20 || b >= 0x80 {
+                if !(0x20..0x80).contains(&b) {
                     char::from_u32(base + u32::from(b)).unwrap_or(char::REPLACEMENT_CHARACTER)
                 } else {
                     char::from(b)
