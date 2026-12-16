@@ -11,8 +11,13 @@
 # (dash on Linux) and measures nothing about the intended shell. The shell
 # under test must therefore BE the interpreter:
 #     MSH_SHELL=<shell-under-test> <shell-under-test> upstream/bin/modernish --test
-# MSH_SHELL is still required: modernish's init probes it for helper shells
-# (insubshell/SIGPIPESTATUS machinery).
+# MSH_SHELL must name that same shell, so this driver exports it: modernish's
+# init uses it for every helper-shell spawn (insubshell detection, the
+# SIGPIPESTATUS probe, the `use loop find` helpers). Left unset, modernish's
+# goodsh.sh confirms the first suitable shell it finds on $DEFPATH/$PATH
+# (observed 2026-12-16: /bin/bash, the Ubuntu 5.2 shell, while the shell
+# under test was /usr/local/bin/bash 5.3.20), and the run measures a mix.
+# The helper-shell row reports the shell modernish actually confirmed.
 #
 # Usage:
 #   run-own-suite.sh [<shell-under-test>]
@@ -28,19 +33,26 @@
 # Output: TSV rows on stdout
 #   pin-sha256\tok|fail\t<detail>
 #   init\tok|fail\trc=<n>\t<first output line>
+#   helper-shell\tok|fail|unknown\t<helper shell modernish confirmed>
 #   case\t<set>.t\t<NNN: title>\tok|FAIL|xfail|skipped|warning\t<failbody>
 #   suite-summary\tok=<n>\tskipped=<n>\twarnings=<n>\txfail=<n>\tfail=<n>\trc=<n>
 #   suite-death\trc=<n>\t<last suite output line>
 # Exit code: 0 normally; 1 only when the byte-pin verification fails (a
 # corrupted vendored tree is a hard inventory error). Suite verdicts —
 # including a mid-run death under a diverging shell — are recorded as
-# pin-liveness evidence, not gated here.
+# pin-liveness evidence, not gated here. A helper-shell fail row (modernish
+# could not confirm the shell under test and fell back to another shell) is
+# reported the same way, not gated.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 suite_dir=$(cd "$here/.." && pwd)
 shell_under_test=${1:-${BASH:-bash}}
 shell_under_test=$(command -v -- "$shell_under_test" 2>/dev/null || echo "$shell_under_test")
+
+# The helper shell must be the shell under test (see PROTOCOL above). Export
+# overrides an inherited MSH_SHELL so the run never measures a mix.
+export MSH_SHELL=$shell_under_test
 
 fail=0
 
@@ -68,6 +80,17 @@ if [ "$init_rc" -eq 0 ]; then
 else
   printf 'init\tfail\trc=%s\t%.100s\n' "$init_rc" "$init_first"
 fi
+
+# Helper-shell check: `--version` reports the shell modernish confirmed in
+# goodsh.sh. It must be the shell under test; anything else means modernish
+# silently fell back to another shell for its helper spawns.
+helper=$(printf '%s\n' "$init_out" | sed -n 's/^Known-good shell:[[:space:]]*MSH_SHELL=//p' | head -1)
+helper=${helper%% ->*}
+case $helper in
+  ( "$shell_under_test" ) printf 'helper-shell\tok\t%s\n' "$helper" ;;
+  ( '' ) printf 'helper-shell\tunknown\tno "Known-good shell" line in --version output\n' ;;
+  ( * ) printf 'helper-shell\tfail\twanted=%s\thelper=%s\n' "$shell_under_test" "$helper" ;;
+esac
 if [ -n "$artifacts" ]; then
   printf '%s\n' "$init_out" > "$artifacts/init.out"
 fi
