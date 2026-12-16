@@ -1,3 +1,4 @@
+file	test	verdict	failbody
 @sanitychecks.t	001: availability of POSIX utils in $DEFPATH	ok	-
 @sanitychecks.t	002: ASCII chars and control char constants	ok	CESCQUOT
 @sanitychecks.t	003: check for fatal bug/quirk combinations	ok	-
