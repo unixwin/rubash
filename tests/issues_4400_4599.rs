@@ -37,6 +37,9 @@ mod issue4460_globignore_fastpath_regressions;
 #[path = "issues_4400_4599/issue4447_negative_length_declare_slice.rs"]
 mod issue4447_negative_length_declare_slice;
 
+#[path = "issues_4400_4599/issue4416_raw_pre_scan_quoting.rs"]
+mod issue4416_raw_pre_scan_quoting;
+
 #[path = "issues_4400_4599/issue4442_bg_subshell_bashpid_trap_delivery.rs"]
 mod issue4442_bg_subshell_bashpid_trap_delivery;
 #[path = "issues_4400_4599/issue4475_ulimit_enforcement.rs"]
