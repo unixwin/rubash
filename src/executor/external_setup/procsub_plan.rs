@@ -558,6 +558,87 @@ impl Executor {
     /// a `FileFd` so process substitutions (`<(...)`, `>(...)`), background
     /// jobs (`&`), and `coproc` children inherit a real readable descriptor
     /// matching GNU's fork of `here_document_to_fd`.
+    /// rubash#4696: promote every ambient `FdReadEndpoint::Text(_)` on fd >= 3
+    /// (excluding walk-save slots) in place to an OS-backed
+    /// `FdReadEndpoint::File(Rc<FileFd>)` positioned at its current read offset,
+    /// mirroring GNU's `here_document_to_fd` (redir.c:423). Replacing every slot
+    /// sharing the same `Rc<RefCell<TextInput>>` ensures that parent, dup'd fds
+    /// (`exec 5<&4`), and spawned children (`&`, `<(...)`, `>(...)`, `coproc`)
+    /// share one OS open-file description and advance the same read position.
+    pub(in crate::executor) fn promote_ambient_text_fds(&mut self) {
+        use std::io::{Seek as _, SeekFrom, Write as _};
+        let text_fds: Vec<u32> = self
+            .fd_table
+            .entries
+            .iter()
+            .filter_map(|(&fd, entry)| {
+                if fd >= 3
+                    && !entry.closed
+                    && !self.fd_is_walk_save_slot(fd)
+                    && matches!(entry.read.as_ref(), Some(FdReadEndpoint::Text(_)))
+                {
+                    Some(fd)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for fd in text_fds {
+            let Some(FdReadEndpoint::Text(text_rc)) = self.fd_table.read_endpoint(fd) else {
+                continue;
+            };
+            let Some((text, offset)) = self.fd_table.input_snapshot(fd) else {
+                continue;
+            };
+            let Ok(path) = self.process_substitution_temp_path() else {
+                continue;
+            };
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).write(true).create(true).truncate(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt as _;
+                // FILE_FLAG_DELETE_ON_CLOSE so the carrier disappears when the
+                // last shared handle (parent + children) closes.
+                options.custom_flags(0x0400_0000);
+            }
+            let Ok(mut scratch) = options.open(&path) else {
+                continue;
+            };
+            if scratch.write_all(text.as_bytes()).is_err() {
+                #[cfg(unix)]
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            let Ok(mut file) = std::fs::File::open(&path) else {
+                #[cfg(unix)]
+                let _ = std::fs::remove_file(&path);
+                continue;
+            };
+            #[cfg(unix)]
+            let _ = std::fs::remove_file(&path);
+            let clamped = offset.min(text.len()) as u64;
+            if clamped > 0 && file.seek(SeekFrom::Start(clamped)).is_err() {
+                continue;
+            }
+            let handle = crate::fd::into_handle(file);
+            let file_fd = Rc::new(crate::executor::fd_table::FileFd {
+                handle,
+                closed: std::cell::Cell::new(false),
+                adopted: false,
+                path,
+                is_socket: false,
+                datagram_buf: Default::default(),
+            });
+            for entry in self.fd_table.entries.values_mut() {
+                if matches!(&entry.read, Some(FdReadEndpoint::Text(other)) if Rc::ptr_eq(&text_rc, other))
+                {
+                    entry.read = Some(FdReadEndpoint::File(file_fd.clone()));
+                }
+            }
+        }
+    }
+
     pub(in crate::executor) fn materialize_ambient_text_fd(
         &self,
         fd: u32,

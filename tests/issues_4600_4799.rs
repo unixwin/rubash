@@ -41,6 +41,8 @@ mod issue4684_unquoted_command_word_escape;
 mod issue4685_completion_list_wire;
 #[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
 mod issue4691_completion_printable_part;
+#[path = "issues_4600_4799/issue4696_herestring_fd_shared_offset.rs"]
+mod issue4696_herestring_fd_shared_offset;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
