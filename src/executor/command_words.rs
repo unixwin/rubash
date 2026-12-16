@@ -71,18 +71,28 @@ impl Executor {
         // same outcome (readonly keeps the old value, everything else
         // swaps the value in place, no other field moves) is a guarded
         // get_mut with zero clones.
-        let old_readonly = self
-            .shell_state
-            .variables
-            .get("_")
-            .is_some_and(|old| old.readonly);
-        if !old_readonly {
+        //
+        // issue #2245, #4675 follow-up: decide the write through the BORROW funnel
+        // first. Readonly and value equality are both observable through
+        // `get`; `get_mut` — which on a shared store (every command
+        // substitution child) unshares the whole map shell and clones the
+        // cell BEFORE it can even return — now runs only when a real
+        // value rewrite is due. The unchanged case (`:` in a tight loop,
+        // `[` tests re-binding the same last word) and the readonly case
+        // keep the store shared instead of paying the per-command
+        // unshare; the absent-cell outcome is unchanged (no cell, no
+        // write — the old `get_mut` returned None there without
+        // unsharing, and the skip preserves exactly that).
+        let needs_write = match self.shell_state.variables.get("_") {
+            Some(old) => {
+                !old.readonly
+                    && !matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value)
+            }
+            None => false,
+        };
+        if needs_write {
             if let Some(old) = self.shell_state.variables.get_mut("_") {
-                let unchanged =
-                    matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value);
-                if !unchanged {
-                    old.value = crate::shell::ShellValue::Scalar(value.to_string());
-                }
+                old.value = crate::shell::ShellValue::Scalar(value.to_string());
             }
         }
     }
