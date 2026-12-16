@@ -1,0 +1,151 @@
+//! rubash#4689: under `set -u`, `${#name[@]}` and `${#name[*]}` on an absent,
+//! declared-unset, or scalar (non-array) variable produce a single non-fatal
+//! `unbound variable` expansion error (matching GNU bash `subst.c:7502-7517`
+//! `array_length_reference`), abandoning the current arithmetic command /
+//! arithmetic `for` header with `$?=1` without emitting duplicate diagnostics
+//! or follow-on arithmetic syntax errors, and without leaking the error flag
+//! across subsequent lines.
+
+use std::process::{Command, Output};
+
+fn run_script(script: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script])
+        .output()
+        .expect("rubash binary runs")
+}
+
+fn stderr_lines(out: &Output) -> Vec<String> {
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+#[test]
+fn arith_cmd_and_for_undef_array_len_are_nonfatal_single_diagnostic() {
+    for script in [
+        "set -u\n(( i < ${#UNDEF[@]} ))\necho after=$?",
+        "set -u\n(( i < ${#UNDEF[*]} ))\necho after=$?",
+        "set -u\nfor ((i=0; i<${#UNDEF[@]}; i++)); do echo x; done\necho after=$?",
+        "set -u\nfor ((i=0; i<${#UNDEF[*]}; i++)); do echo x; done\necho after=$?",
+    ] {
+        let out = run_script(script);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "script={script:?} stderr={:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "after=1\n");
+        let errs = stderr_lines(&out);
+        assert_eq!(
+            errs.len(),
+            1,
+            "expected exactly 1 diagnostic for {script:?}, got {errs:?}"
+        );
+        assert!(
+            errs[0].ends_with("UNDEF: unbound variable"),
+            "unexpected diagnostic for {script:?}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn arith_cmd_and_for_scalar_array_len_no_spurious_syntax_error() {
+    for (script, var_name) in [
+        ("set -u\nSCALAR=abc\n(( i < ${#SCALAR[@]} ))\necho after=$?", "SCALAR"),
+        (
+            "set -u\nSCALAR=abc\nfor ((i=0; i<${#SCALAR[@]}; i++)); do echo x; done\necho after=$?",
+            "SCALAR",
+        ),
+        (
+            "set -u\nSCALAR=abc\nfor ((i=0; i<${#SCALAR[*]}; i++)); do echo x; done\necho after=$?",
+            "SCALAR",
+        ),
+        (
+            "set -u\nf() { for ((i=0; i<${#COMP_WORDS[@]}; i++)); do echo x; done; }\nCOMP_WORDS=() f\necho after=$?",
+            "COMP_WORDS",
+        ),
+        (
+            "set -u\ndeclare -a ARR\nfor ((i=0; i<${#ARR[@]}; i++)); do echo x; done\necho after=$?",
+            "ARR",
+        ),
+    ] {
+        let out = run_script(script);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "script={script:?} stderr={:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "after=1\n");
+        let errs = stderr_lines(&out);
+        assert_eq!(
+            errs.len(),
+            1,
+            "expected exactly 1 diagnostic for {script:?}, got {errs:?}"
+        );
+        assert!(
+            errs[0].ends_with(&format!("{var_name}: unbound variable")),
+            "unexpected diagnostic for {script:?}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn nonfatal_array_len_discards_same_line_but_continues_next_line() {
+    for script in [
+        "set -u\n(( i < ${#UNDEF[@]} )); echo same_line=$?\necho next_line=$?",
+        "set -u\nfor ((i=0; i<${#UNDEF[@]}; i++)); do echo x; done; echo same_line=$?\necho next_line=$?",
+        "set -u\n(( i < ${#UNDEF[@]} )) || echo fallback=$?\necho next_line=$?",
+    ] {
+        let out = run_script(script);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "script={script:?} stderr={:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "next_line=1\n");
+        let errs = stderr_lines(&out);
+        assert_eq!(
+            errs.len(),
+            1,
+            "expected exactly 1 diagnostic for {script:?}, got {errs:?}"
+        );
+        assert!(errs[0].ends_with("UNDEF: unbound variable"));
+    }
+}
+
+#[test]
+fn set_eu_and_controls_preserve_gnu_behavior() {
+    // Under set -eu, the non-fatal status 1 still triggers errexit.
+    for script in [
+        "set -eu\n(( i < ${#UNDEF[@]} ))\necho never",
+        "set -eu\nfor ((i=0; i<${#UNDEF[@]}; i++)); do echo x; done\necho never",
+    ] {
+        let out = run_script(script);
+        assert_eq!(out.status.code(), Some(1), "script={script:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+        let errs = stderr_lines(&out);
+        assert_eq!(errs.len(), 1, "script={script:?} errs={errs:?}");
+        assert!(errs[0].ends_with("UNDEF: unbound variable"));
+    }
+
+    // Scalar length `${#UNDEF}` (without `[@]`/`[*]`) remains fatal under `set -u` (GNU bash rc=127).
+    let out = run_script("set -u\n(( i < ${#UNDEF} ))\necho never");
+    assert_eq!(out.status.code(), Some(127));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 1, "errs={errs:?}");
+    assert!(errs[0].ends_with("UNDEF: unbound variable"));
+
+    // An initialized empty indexed array succeeds cleanly under `set -u`.
+    let out = run_script(
+        "set -u\ndeclare -a EMPTY=()\nfor ((i=0; i<${#EMPTY[@]}; i++)); do echo x; done\necho after=$?",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "after=0\n");
+    assert!(stderr_lines(&out).is_empty());
+}
