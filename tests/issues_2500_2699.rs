@@ -233,3 +233,6 @@ mod issue2666_globsort_session_cwd;
 
 #[path = "issues_2500_2699/issue2666_glob_keep_word_dequote.rs"]
 mod issue2666_glob_keep_word_dequote;
+
+#[path = "issues_2500_2699/issue2666_quoted_class_name.rs"]
+mod issue2666_quoted_class_name;

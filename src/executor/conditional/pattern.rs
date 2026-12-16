@@ -1134,7 +1134,53 @@ fn bracket_posix_class_matches(
     let mut end = start + 2;
     while end + 1 < pattern.len() {
         if pattern[end] == ':' && pattern[end + 1] == ']' {
-            let class: String = pattern[start + 2..end].iter().collect();
+            // lib/glob/sm_loop.c:460-474 BRACKMATCH: the class name is the
+            // span between `[:` and the first `:]` copied VERBATIM, and then
+            // DEQUOTE_PATHNAME (ccname) — glob.c:431 udequote_pathname /
+            // glob.c:452 wcdequote_pathname — removes the escape carrier in
+            // front of each character ("As a result of a POSIX discussion,
+            // char class names are allowed to be quoted", sm_loop.c:471).
+            // That is bash 5.3's "quoted character classes work as if they
+            // were unquoted now" (glob3.sub): `[[:"al"p"ha":]]` and
+            // `[[:al\pha:]]` both classify as `alpha`, while an invalid name
+            // still yields no match (sm_loop.c:475-486).
+            //
+            // Every other byte of the span is DATA: GNU never drops a quote
+            // character there, so an unquoted expansion that produces one
+            // makes the name invalid (`q='"'; case x in [[:${q}alpha${q}:]])`
+            // is `bad` on 5.3.20). Quote characters written in the SOURCE
+            // never reach this matcher — the pattern builders remove them
+            // and protect what they quoted (compound_exec/case.rs
+            // escape_case_pattern_literal, glob.rs compound_element_glob_
+            // pattern), which is where GNU's parser leaves CTLESC too
+            // (parse.y:5694-5706).
+            //
+            // GNU's matcher never sees a CTLESC: quote_string_for_globbing
+            // (pathexp.c:212) has already turned each quoted character into
+            // `\c` or a bare `c` before strmatch. Rubash's patterns keep the
+            // CTLESC carrier and this matcher reads it as an escape
+            // everywhere else (case_pattern_atom_matches and the member loop
+            // in case_bracket_expression_matches_with_case), so the
+            // class-name dequote folds the same three carriers that loop
+            // reads: `\`, the CTLESC port, and the pattern-domain literal
+            // backslash. A carrier at the very end of the span has nothing
+            // to quote and is dropped, like udequote_pathname's trailing
+            // backslash (glob.c:436-440).
+            let mut class = String::new();
+            let mut scan = start + 2;
+            while scan < end {
+                let carrier = matches!(
+                    pattern[scan],
+                    '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
+                        | crate::executor::markers::CTLESC
+                );
+                scan += usize::from(carrier);
+                if scan >= end {
+                    break;
+                }
+                class.push(pattern[scan]);
+                scan += 1;
+            }
             return Some((posix_class_matches(&class, candidate), end + 2));
         }
         end += 1;
