@@ -4,6 +4,7 @@
 //! `builtins/declare.def`. The executor's legacy environment map remains an
 //! adapter while callers migrate to this owner.
 
+use std::borrow::Borrow;
 #[cfg(debug_assertions)]
 use std::collections::HashSet;
 use std::collections::{BTreeMap, HashMap};
@@ -42,6 +43,44 @@ impl Variable {
     }
 }
 
+/// Key of the typed cell map: a reference-counted name.
+///
+/// issue #2245 slice 2. The cell map is copy-on-write (see `VariableStore`),
+/// and a command-substitution child writes one cell every round (`_`, see
+/// `bind_underscore`), so it unshares the map shell on every round. With
+/// owned `String` keys that shell clone reallocated — and the child's drop
+/// freed — one name per cell. A shared key makes the shell clone a
+/// reference-count bump per cell and its drop a decrement; the name bytes
+/// are never copied.
+///
+/// Ordering and equality are the NAME TEXT (the derives delegate to
+/// `Rc`'s content comparison, i.e. `String`'s), the same order an owned
+/// `String` key has, and `Borrow<str>` keeps every `&str` lookup
+/// (`get`/`get_mut`/`remove`/`contains_key`) allocation-free. Only the name
+/// string is shared — never a cell: each `Rc<Variable>` still unshares at
+/// its own first write.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct SharedName(Rc<String>);
+
+impl SharedName {
+    /// A fresh key holding a copy of `name` (the bind path: the cell is new).
+    fn new(name: &str) -> Self {
+        SharedName(Rc::new(name.to_string()))
+    }
+
+    /// The name text as the owned `String` the map has always been read
+    /// through (`VariableStore::iter` hands out `&String`).
+    fn as_string(&self) -> &String {
+        &self.0
+    }
+}
+
+impl Borrow<str> for SharedName {
+    fn borrow(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct VariableStore {
     /// The typed cells. issue #2245 slice 1 (COW): the map rides an `Rc`
@@ -63,8 +102,10 @@ pub struct VariableStore {
     /// share safe. Absent-key mutation probes (`get_mut`/`remove`/`unset`
     /// of a name that is not bound) deliberately do NOT unshare: a miss
     /// leaves a child sharing its parent's map, the same discipline as
-    /// `FunctionTable::remove`.
-    variables: Rc<BTreeMap<String, Rc<Variable>>>,
+    /// `FunctionTable::remove`. The keys are `SharedName` (issue #2245
+    /// slice 2): the shell clone bumps reference counts instead of
+    /// copying name bytes.
+    variables: Rc<BTreeMap<SharedName, Rc<Variable>>>,
     /// rubash#1956: registry of names that may currently hold a
     /// structured cell, feeding the debug-only command-boundary
     /// verifier's candidate set. Over-approximation is the safe side
@@ -125,23 +166,43 @@ impl VariableStore {
             variable.value,
             ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
         );
-        match Rc::make_mut(&mut self.variables).entry(name.clone()) {
-            std::collections::btree_map::Entry::Occupied(mut occupied) => {
-                // In-place cell replace on the (overwhelmingly common)
-                // unique-store path: no new allocation, and a shared cell
-                // unshares to exactly one cloned `Variable`.
-                *Rc::make_mut(occupied.get_mut()) = variable;
-            }
-            std::collections::btree_map::Entry::Vacant(vacant) => {
-                vacant.insert(Rc::new(variable));
-            }
-        }
         if is_cell {
             self.note_cell_candidate(&name);
         } else {
             self.drop_cell_candidate(&name);
         }
+        let map = Rc::make_mut(&mut self.variables);
+        // The name is looked up by text first: rebinding an existing cell
+        // (the overwhelmingly common path) allocates nothing — no key
+        // copy — and a shared cell unshares to exactly one cloned
+        // `Variable`. Only a new cell pays for its key.
+        if let Some(cell) = map.get_mut(name.as_str()) {
+            *Rc::make_mut(cell) = variable;
+        } else {
+            map.insert(SharedName(Rc::new(name)), Rc::new(variable));
+        }
         Ok(())
+    }
+
+    /// The mutable cell of `name` in an already-unshared map, seeded with
+    /// `seed` when the name has no cell yet (the element writers' empty
+    /// array). Like `set`, the existing-cell path copies no key.
+    fn cell_or_insert<'map>(
+        map: &'map mut BTreeMap<SharedName, Rc<Variable>>,
+        name: &str,
+        seed: ShellValue,
+    ) -> &'map mut Rc<Variable> {
+        if map.get_mut(name).is_none() {
+            map.insert(
+                SharedName::new(name),
+                Rc::new(Variable {
+                    value: seed,
+                    ..Variable::scalar("")
+                }),
+            );
+        }
+        map.get_mut(name)
+            .expect("VariableStore: a cell inserted above is present")
     }
 
     #[cfg(debug_assertions)]
@@ -197,15 +258,12 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                Rc::new(Variable {
-                    value: ShellValue::IndexedArray(BTreeMap::new()),
-                    ..Variable::scalar("")
-                })
-            });
-        let variable = Rc::make_mut(variable);
+        let map = Rc::make_mut(&mut self.variables);
+        let variable = Rc::make_mut(Self::cell_or_insert(
+            map,
+            name,
+            ShellValue::IndexedArray(BTreeMap::new()),
+        ));
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -230,15 +288,12 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                Rc::new(Variable {
-                    value: ShellValue::IndexedArray(BTreeMap::new()),
-                    ..Variable::scalar("")
-                })
-            });
-        let variable = Rc::make_mut(variable);
+        let map = Rc::make_mut(&mut self.variables);
+        let variable = Rc::make_mut(Self::cell_or_insert(
+            map,
+            name,
+            ShellValue::IndexedArray(BTreeMap::new()),
+        ));
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -271,15 +326,12 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                Rc::new(Variable {
-                    value: ShellValue::IndexedArray(BTreeMap::new()),
-                    ..Variable::scalar("")
-                })
-            });
-        let variable = Rc::make_mut(variable);
+        let map = Rc::make_mut(&mut self.variables);
+        let variable = Rc::make_mut(Self::cell_or_insert(
+            map,
+            name,
+            ShellValue::IndexedArray(BTreeMap::new()),
+        ));
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -458,15 +510,12 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                Rc::new(Variable {
-                    value: ShellValue::AssociativeArray(HashMap::new()),
-                    ..Variable::scalar("")
-                })
-            });
-        let variable = Rc::make_mut(variable);
+        let map = Rc::make_mut(&mut self.variables);
+        let variable = Rc::make_mut(Self::cell_or_insert(
+            map,
+            name,
+            ShellValue::AssociativeArray(HashMap::new()),
+        ));
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -490,15 +539,12 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
-            .entry(name.to_string())
-            .or_insert_with(|| {
-                Rc::new(Variable {
-                    value: ShellValue::AssociativeArray(HashMap::new()),
-                    ..Variable::scalar("")
-                })
-            });
-        let variable = Rc::make_mut(variable);
+        let map = Rc::make_mut(&mut self.variables);
+        let variable = Rc::make_mut(Self::cell_or_insert(
+            map,
+            name,
+            ShellValue::AssociativeArray(HashMap::new()),
+        ));
         if variable.readonly {
             return Err("readonly variable");
         }
@@ -566,7 +612,7 @@ impl VariableStore {
     pub fn iter(&self) -> impl Iterator<Item = (&String, &Variable)> {
         self.variables
             .iter()
-            .map(|(name, variable)| (name, &**variable))
+            .map(|(name, variable)| (name.as_string(), &**variable))
     }
 
     /// Import the process environment as exported scalar shell variables.
@@ -597,7 +643,7 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = true;
-            variables.insert(name.clone(), Rc::new(variable));
+            variables.insert(SharedName(Rc::new(name.clone())), Rc::new(variable));
         }
         Self {
             variables: Rc::new(variables),
@@ -634,7 +680,7 @@ impl VariableStore {
             }
             let mut variable = Variable::scalar(value.clone());
             variable.exported = table.attr_of(name).exported;
-            variables.insert(name.clone(), Rc::new(variable));
+            variables.insert(SharedName(Rc::new(name.clone())), Rc::new(variable));
         }
         Self {
             variables: Rc::new(variables),
@@ -662,7 +708,7 @@ impl VariableStore {
                 } else {
                     value.clone()
                 };
-                Some((name.clone(), value))
+                Some((name.as_string().clone(), value))
             })
             .collect()
     }
