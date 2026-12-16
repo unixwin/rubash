@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use super::function_body_opener_signature;
-use crate::lexer::{tokenize, Token, TokenKind};
+use crate::lexer::{tokenize, TokenKind};
 
 pub fn stdin_source_needs_more(source: &str) -> bool {
     stdin_source_needs_more_posix(source, false)

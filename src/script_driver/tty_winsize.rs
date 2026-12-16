@@ -1,6 +1,3 @@
-use std::fs;
-use std::io;
-
 use crate::executor::Executor;
 use crate::history::SessionHistory;
 
