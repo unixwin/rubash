@@ -10,8 +10,8 @@ use guards_diag::*;
 
 #[cfg(unix)]
 pub(in crate::executor) use fd_setup::{cd_target_via_cwd_anchor, pin_ambient_fds_in_child};
-pub(in crate::executor) use fd_setup::{CpRoot, StageStdioContext};
 pub(crate) use fd_setup::{ChildCwdStamp, ChildFdSetup};
+pub(in crate::executor) use fd_setup::{CpRoot, StageStdioContext};
 #[cfg(unix)]
 pub(in crate::executor) use guards_diag::{
     fg_forward_drain, is_enoexec_candidate, ForegroundBuiltinSigintGuard, ForegroundWaitSigintGuard,
