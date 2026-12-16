@@ -167,6 +167,11 @@ impl Executor {
                 plan.fds.push((fd, disposition));
             }
         }
+        // rubash#4696: promote ambient fd >= 3 here-string/heredoc Text
+        // endpoints before capturing prefix dup plans (e.g. `5<&4 > >(...)`),
+        // so prefix dups share the promoted OS file description instead of
+        // materializing a separate private carrier.
+        self.promote_ambient_text_fds();
         let mut plan = ProcsubSpawnPlan::default();
         for (index, redirect) in list.iter().enumerate().take(position) {
             if redirect.fd_var.is_some() {
@@ -587,7 +592,7 @@ impl Executor {
             let Some(FdReadEndpoint::Text(text_rc)) = self.fd_table.read_endpoint(fd) else {
                 continue;
             };
-            let Some((text, offset)) = self.fd_table.input_snapshot(fd) else {
+            let Some((bytes, offset)) = self.fd_table.input_snapshot_bytes(fd) else {
                 continue;
             };
             let Ok(path) = self.process_substitution_temp_path() else {
@@ -595,6 +600,11 @@ impl Executor {
             };
             let mut options = std::fs::OpenOptions::new();
             options.read(true).write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt as _;
@@ -605,7 +615,12 @@ impl Executor {
             let Ok(mut scratch) = options.open(&path) else {
                 continue;
             };
-            if scratch.write_all(text.as_bytes()).is_err() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let _ = scratch.set_permissions(std::fs::Permissions::from_mode(0o600));
+            }
+            if scratch.write_all(&bytes).is_err() {
                 #[cfg(unix)]
                 let _ = std::fs::remove_file(&path);
                 continue;
@@ -617,7 +632,7 @@ impl Executor {
             };
             #[cfg(unix)]
             let _ = std::fs::remove_file(&path);
-            let clamped = offset.min(text.len()) as u64;
+            let clamped = offset.min(bytes.len()) as u64;
             if clamped > 0 && file.seek(SeekFrom::Start(clamped)).is_err() {
                 continue;
             }
