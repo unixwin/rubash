@@ -41,9 +41,9 @@ pub use pre_scan::{
     script_may_set_onecmd, script_may_toggle_verbose, script_uses_aliases, script_uses_history,
     script_uses_runtime_parse_gates,
 };
-pub(crate) use stdin_scan::unclosed_compound_open_line;
 #[cfg(test)]
 use stdin_scan::stdin_source_has_unclosed_function_delimited_body;
+pub(crate) use stdin_scan::unclosed_compound_open_line;
 use stdin_scan::{
     function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name,
     stdin_heredoc_declarations_with_state, stdin_source_is_function_signature,
