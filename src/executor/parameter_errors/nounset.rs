@@ -428,7 +428,10 @@ impl Executor {
     /// evaluates it (expr.c:1190-1216 expr_streval traps a bare unset
     /// name), both before the walk moves on to the next word. Returns
     /// the trapped name (if any) plus the comsub bodies met on the way.
-    pub(super) fn nounset_arith_expansion_verdict(&self, body: &str) -> (Option<String>, Vec<String>) {
+    pub(super) fn nounset_arith_expansion_verdict(
+        &self,
+        body: &str,
+    ) -> (Option<String>, Vec<String>) {
         let reads = crate::executor::arithmetic::arith_body_expansion_reads(body);
         let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(&reads);
         if unbound.is_some() {
@@ -1460,7 +1463,11 @@ impl Executor {
     /// caller (subst.c:9945-9951 parameter_brace_expand) turns into a fatal
     /// `base[sub]: unbound variable`. A real array/assoc base never reaches
     /// that branch: unset elements report length 0 (subst.c:7538-7539).
-    pub(super) fn nounset_length_reference_unbound(&self, base: &str, reported: &str) -> Option<String> {
+    pub(super) fn nounset_length_reference_unbound(
+        &self,
+        base: &str,
+        reported: &str,
+    ) -> Option<String> {
         let storage = self.parameter_array_storage(base);
         let resolved = self
             .resolved_variable_name(base)

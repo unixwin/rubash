@@ -2064,7 +2064,6 @@ impl Executor {
                 .map(String::as_str)
                 != Some("1")
     }
-
 }
 
 /// The body of the `$((...))` whose first `(` sits at `chars[open]`
