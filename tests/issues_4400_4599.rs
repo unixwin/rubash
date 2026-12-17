@@ -102,6 +102,8 @@ mod issue4537_combined_dev_stdio_redirect;
 mod issue4538_bg_capture_alias_fd;
 #[path = "issues_4400_4599/issue4569_embedded_argv0_funcname.rs"]
 mod issue4569_embedded_argv0_funcname;
+#[path = "issues_4400_4599/issue4572_4594_rework_pins.rs"]
+mod issue4572_4594_rework_pins;
 #[path = "issues_4400_4599/issue4586_background_loop_redirect_memo.rs"]
 mod issue4586_background_loop_redirect_memo;
 #[path = "issues_4400_4599/issue4620_inline_external_sigpipe_write_error.rs"]
@@ -110,5 +112,3 @@ mod issue4620_inline_external_sigpipe_write_error;
 mod issue4633_indirect_array_source_substring_regressions;
 #[path = "issues_4400_4599/issue4634_dollar_dollar_single_quote_regressions.rs"]
 mod issue4634_dollar_dollar_single_quote_regressions;
-#[path = "issues_4400_4599/issue4572_4594_rework_pins.rs"]
-mod issue4572_4594_rework_pins;

@@ -98,7 +98,11 @@ fn assert_shape(tag: &str, script: &str, expected_stdout: &str) {
 
 #[test]
 fn issue4572_alias_empty_inversion_marker_still_runs() {
-    assert_shape("inv", "! false\necho rc1=$?\n! true\necho rc2=$?\n", "rc1=0\nrc2=1\n");
+    assert_shape(
+        "inv",
+        "! false\necho rc1=$?\n! true\necho rc2=$?\n",
+        "rc1=0\nrc2=1\n",
+    );
 }
 
 #[test]
@@ -209,12 +213,14 @@ fn issue4572_alias_empty_wordless_command_keeps_chain() {
 #[test]
 fn issue4572_alias_empty_al_for_is_syntax_error_like_gnu() {
     let dir = tempdir("al-none");
-    let (stdout, stderr, code) = run_rubash(
-        "al for i in 1 2; do echo n=$i; done\necho rc=$?\n",
-        &dir,
-    );
+    let (stdout, stderr, code) =
+        run_rubash("al for i in 1 2; do echo n=$i; done\necho rc=$?\n", &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(code, Some(2), "syntax error exit: stdout={stdout} stderr={stderr}");
+    assert_eq!(
+        code,
+        Some(2),
+        "syntax error exit: stdout={stdout} stderr={stderr}"
+    );
     assert!(
         stderr.contains("syntax error near unexpected token `do'"),
         "GNU's diagnostic:\nstderr={stderr}"
