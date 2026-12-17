@@ -258,3 +258,227 @@ echo \"[$(cd g && echo [[:al\u{18}pha:]])]\"
         "a raw control byte in a class name is data (stdout: {stdout:?})"
     );
 }
+
+/// One grid row: append `line` to the script and `id=gnu` to the expected
+/// output.
+fn push_row(script: &mut String, expected: &mut String, id: &str, line: &str, gnu: &str) {
+    script.push_str(line);
+    script.push('\n');
+    expected.push_str(&format!("{id}={gnu}\n"));
+}
+
+/// Append the grid rows of one control byte for the given
+/// `(source form, matcher context)` cells, at the three positions of the
+/// class name. Source forms: `R` — the byte written literally and
+/// unquoted; `Q` — written literally inside double quotes; `E` — arriving
+/// from an expansion (`v=$'...\xNN...'`, pattern `[[:${v}:]]`). The
+/// script needs the `r` helper and the directory `g` holding `x` and `y`.
+fn push_raw_carrier_rows(
+    script: &mut String,
+    expected: &mut String,
+    tag: &str,
+    byte: u32,
+    cells: &[(&str, &str)],
+) {
+    let raw = char::from_u32(byte).expect("byte is a scalar value");
+    let hex = format!("\\x{byte:02x}");
+    let positions = [
+        (
+            "mid",
+            format!("al{raw}pha"),
+            format!("al\"{raw}\"pha"),
+            format!("$'al{hex}pha'"),
+        ),
+        (
+            "start",
+            format!("{raw}alpha"),
+            format!("\"{raw}\"alpha"),
+            format!("$'{hex}alpha'"),
+        ),
+        (
+            "end",
+            format!("alpha{raw}"),
+            format!("alpha\"{raw}\""),
+            format!("$'alpha{hex}'"),
+        ),
+    ];
+    for (position, core_raw, core_quoted, value) in &positions {
+        for &(form, context) in cells {
+            let id = format!("{tag}_{form}_{position}_{context}");
+            // The pattern, a prelude that sets `v`, and the pattern as it
+            // spells once the expansion produced it.
+            let (pattern, prelude, literal) = match form {
+                "Q" => (
+                    format!("[[:{core_quoted}:]]"),
+                    String::new(),
+                    format!("[[:{core_quoted}:]]"),
+                ),
+                "E" => (
+                    "[[:${v}:]]".to_string(),
+                    format!("v={value}; "),
+                    format!("[[:{core_raw}:]]"),
+                ),
+                _ => (
+                    format!("[[:{core_raw}:]]"),
+                    String::new(),
+                    format!("[[:{core_raw}:]]"),
+                ),
+            };
+            let line = match context {
+                "case" => format!(
+                    "case x in {pattern}) x=match ;; *) x=nomatch ;; esac; r {id} \"$x\""
+                ),
+                "extcase" => format!(
+                    "shopt -s extglob; case x in {pattern}) x=match ;; *) x=nomatch ;; esac; \
+                     shopt -u extglob; r {id} \"$x\""
+                ),
+                "nccase" => format!(
+                    "shopt -s nocasematch; case x in {pattern}) x=match ;; *) x=nomatch ;; esac; \
+                     shopt -u nocasematch; r {id} \"$x\""
+                ),
+                "cond" => format!(
+                    "if [[ x == {pattern} ]]; then x=match; else x=nomatch; fi; r {id} \"$x\""
+                ),
+                "nccond" => format!(
+                    "shopt -s nocasematch; if [[ x == {pattern} ]]; then x=match; else x=nomatch; fi; \
+                     shopt -u nocasematch; r {id} \"$x\""
+                ),
+                "pfx" => format!("v=xalphab; r {id} \"[${{v#{pattern}}}]\""),
+                "psub" => format!("v=xalphab; r {id} \"[${{v//{pattern}/X}}]\""),
+                "sfx" => format!("v=xalphab; r {id} \"[${{v%{pattern}b}}]\""),
+                "glob" => format!("r {id} \"[$(cd g && echo {pattern})]\""),
+                other => panic!("unknown context {other}"),
+            };
+            let gnu = match context {
+                "glob" => format!("[{literal}]"),
+                "pfx" | "psub" | "sfx" => "[xalphab]".to_string(),
+                _ => "nomatch".to_string(),
+            };
+            push_row(script, expected, &id, &format!("{prelude}{line}"), &gnu);
+        }
+    }
+}
+
+/// The 48-row regression family of the class-name dequote (review grid: 6
+/// control bytes x 3 source forms x 3 positions of the name x 12 matcher
+/// contexts, GNU 5.3.20 against main `c278082af` and `36f041b16`): a
+/// carrier byte written literally in the source — raw and unquoted, raw
+/// inside double quotes, or arriving from an expansion — inside a POSIX
+/// class name, in every producer that hands the matcher a pattern.
+///
+/// GNU never resolves the class. read_token_word puts a CTLESC in front of
+/// a raw CTLESC/CTLNUL byte at read time (parse.y:5695-5700 got_character),
+/// so the byte reaches every matcher as data: BRACKMATCH copies the class
+/// name verbatim and DEQUOTE_PATHNAME (sm_loop.c:460-474) leaves the byte
+/// in it — an invalid name (sm_loop.c:475-486). Filename expansion goes
+/// through shell_glob_filename (pathexp.c:449), where
+/// quote_string_for_globbing spells the protected byte `\` + byte
+/// (pathexp.c:271-274): a literal no filename contains.
+///
+/// Rubash's lexer tags such a byte as a raw-byte marker pair (rubash#3816)
+/// and the class-name dequote honors the port's quoting spellings (`\`,
+/// CTLESC). Four producers handed the engine the byte UNTAGGED — the case
+/// parser's raw pattern word, the `${...}` body copy and the pattern
+/// builders' double-quoted segment (lexer), and the glob entry fold — so
+/// it arrived as the carrier it collides with (CTLESC, DATA_BACKSLASH,
+/// PROTECTED_BACKSLASH), the dequote honored that quoting, the class read
+/// as `alpha`, and all 48 rows matched where neither base did. The
+/// producers now apply the lexer's entry contract and the glob entry
+/// spells a carrier pair as the matcher's byte char; every row prints the
+/// no-match spelling of its context.
+#[test]
+fn issue2666_raw_carrier_byte_is_data_in_every_pattern_producer() {
+    let dir = tempdir("rawcarrier");
+    let mut script =
+        String::from("r() { printf '%s=%s\\n' \"$1\" \"$2\"; }\nmkdir -p g\n: > g/x\n: > g/y\n");
+    let mut expected = String::new();
+    push_raw_carrier_rows(
+        &mut script,
+        &mut expected,
+        "b11",
+        0x11,
+        &[
+            ("R", "pfx"),
+            ("R", "psub"),
+            ("R", "sfx"),
+            ("R", "glob"),
+            ("Q", "cond"),
+            ("Q", "nccond"),
+            ("Q", "pfx"),
+            ("Q", "psub"),
+            ("Q", "sfx"),
+            ("E", "glob"),
+        ],
+    );
+    push_raw_carrier_rows(
+        &mut script,
+        &mut expected,
+        "b14",
+        0x14,
+        &[("R", "case"), ("R", "extcase"), ("R", "nccase")],
+    );
+    push_raw_carrier_rows(
+        &mut script,
+        &mut expected,
+        "b15",
+        0x15,
+        &[("R", "pfx"), ("R", "psub"), ("R", "sfx")],
+    );
+    let stdout = run_script(&dir, "s.sh", &script);
+    assert_eq!(
+        stdout, expected,
+        "a raw carrier byte is data in every pattern producer (stdout: {stdout:?})"
+    );
+}
+
+/// The same family where both bases ALREADY differed from GNU: a raw
+/// U+0011 in a `case` pattern (plain, extglob, nocasematch). The case
+/// parser keeps the quote-free pattern word as its raw source spelling
+/// and stripped the byte as a lexer CTLESC, so the class read as `alpha`
+/// and the arm matched. GNU 5.3.20 prints `nomatch` on all nine rows; the
+/// owner-tagged raw word keeps the byte in the class name.
+#[test]
+fn issue2666_raw_esc_byte_in_case_patterns_is_data() {
+    let dir = tempdir("rawesc");
+    let mut script = String::from("r() { printf '%s=%s\\n' \"$1\" \"$2\"; }\n");
+    let mut expected = String::new();
+    push_raw_carrier_rows(
+        &mut script,
+        &mut expected,
+        "b11",
+        0x11,
+        &[("R", "case"), ("R", "extcase"), ("R", "nccase")],
+    );
+    let stdout = run_script(&dir, "s.sh", &script);
+    assert_eq!(
+        stdout, expected,
+        "a raw U+0011 in a case pattern is data (stdout: {stdout:?})"
+    );
+}
+
+/// Guard for the producer change: a raw unquoted control byte in a `[[ ]]`
+/// pattern — the one producer that always kept the lexer's tag — is
+/// unchanged. GNU 5.3.20 prints `nomatch` for each of the six bytes
+/// (U+0001, U+0011, U+0014, U+0015, U+0018, U+007F) at each of the three
+/// positions; main and the fail-first base print the same.
+#[test]
+fn issue2666_raw_unquoted_control_byte_in_conditional_pattern_is_unchanged() {
+    let dir = tempdir("rawcond");
+    let mut script = String::from("r() { printf '%s=%s\\n' \"$1\" \"$2\"; }\n");
+    let mut expected = String::new();
+    for (tag, byte) in [
+        ("b01", 0x01u32),
+        ("b11", 0x11),
+        ("b14", 0x14),
+        ("b15", 0x15),
+        ("b18", 0x18),
+        ("b7f", 0x7f),
+    ] {
+        push_raw_carrier_rows(&mut script, &mut expected, tag, byte, &[("R", "cond")]);
+    }
+    let stdout = run_script(&dir, "s.sh", &script);
+    assert_eq!(
+        stdout, expected,
+        "a raw unquoted control byte in a [[ ]] pattern (stdout: {stdout:?})"
+    );
+}
