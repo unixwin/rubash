@@ -13,7 +13,8 @@ pub(crate) use storage::{ansic_quote, ansic_shouldquote};
 // builtins::printf (executor/mod.rs re-exports them at crate visibility).
 pub(super) use storage::{
     append_indexed_mirror_segments, array_indices, array_store_enabled, array_values,
-    clean_negative_literal_subscript, format_indexed_array_storage, format_indexed_array_values,
+    clean_negative_literal_subscript, decode_rendered_array_value,
+    format_indexed_array_storage, format_indexed_array_values,
     indexed_array_entries, indexed_array_entries_cached, is_array_storage, is_marked_array_var,
     normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
     parse_array_subscript, parse_expanded_array_subscript, quote_array_value,

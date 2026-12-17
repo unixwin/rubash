@@ -1202,7 +1202,7 @@ pub(super) fn plain_quoted_member(token: &str) -> Option<&str> {
 }
 
 /// Restore C escapes, octal bytes and quoted data at the read boundary.
-fn decode_rendered_array_value(value: &str) -> String {
+pub(in crate::executor) fn decode_rendered_array_value(value: &str) -> String {
     if let Some(inner) = plain_quoted_member(value) {
         return inner.to_owned();
     }
