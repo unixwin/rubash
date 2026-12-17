@@ -1,3 +1,4 @@
+#[allow(unused_imports)]
 use super::shell_root_map::*;
 use super::windows_argv::*;
 use super::*;

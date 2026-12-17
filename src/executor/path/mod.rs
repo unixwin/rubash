@@ -20,6 +20,7 @@ mod command_spawn;
 mod shell_root_map;
 mod windows_argv;
 
+pub(crate) use crate::special_paths::is_shell_null_device;
 #[cfg(windows)]
 pub(crate) use command_spawn::file_identity;
 #[cfg(windows)]
@@ -31,23 +32,30 @@ pub(crate) use command_spawn::{
     suppress_orphan_console,
 };
 #[cfg(test)]
-use command_spawn::{argv_dialect_legacy, push_external_args};
+use command_spawn::argv_dialect_legacy;
+#[cfg(all(test, windows))]
+use command_spawn::push_external_args;
+#[allow(unused_imports)]
 pub(in crate::executor) use command_spawn::{
     child_resolves_synthetic_proc, program_dir_hosts_posix_runtime, synthetic_proc_skip_positions,
 };
+#[allow(unused_imports)]
 pub use command_spawn::{
     external_command_for_named_program, external_command_for_named_program_with_exec_name,
     external_command_for_program, script_zero_word, shell_wrapped_command,
 };
-#[cfg(all(test, windows))]
+#[cfg(windows)]
 use command_spawn::{
-    find_winuxcmd_dispatcher, path_starts_with_ignore_case, posix_aware_child, under_winuxcmd_tree,
+    find_winuxcmd_absolute_command, find_winuxcmd_dispatcher, winuxcmd_has_command_cached,
 };
-pub(crate) use crate::special_paths::is_shell_null_device;
+#[cfg(all(test, windows))]
+use command_spawn::{path_starts_with_ignore_case, posix_aware_child, under_winuxcmd_tree};
+use shell_root_map::configured_shell_root;
 #[cfg(windows)]
 pub(crate) use shell_root_map::pin_startup_tools_dir_source;
 #[cfg(windows)]
 pub(crate) use shell_root_map::windows_posix_tools_dir;
+#[allow(unused_imports)]
 pub(crate) use shell_root_map::{
     collapse_posix_leading_slashes, path_buf_from_folded_name, resolve_shell_path_from_env,
     shell_path_display_from_windows, shell_path_to_windows, shell_path_to_windows_for_lookup,
@@ -56,26 +64,36 @@ pub(crate) use shell_root_map::{
 };
 #[cfg(test)]
 use shell_root_map::{configured_machine_shell_root, map_ntfs_colon_components};
-use shell_root_map::configured_shell_root;
+#[allow(unused_imports)]
 pub(in crate::executor) use shell_root_map::{windows_shm_dir, windows_var_tmp_dir};
+#[cfg(all(test, windows))]
+use std::process::Command;
+#[cfg(not(windows))]
+use windows_argv::file_is_executable;
 #[cfg(all(test, windows))]
 use windows_argv::windows_shell_namespace_argument;
 pub use windows_argv::{
     apply_required_windows_child_environment, required_windows_child_environment_pairs,
 };
 #[cfg(test)]
-use windows_argv::{
-    cmd_compatible_windows_path, dispatcher_command_name, external_argument_path,
-    native_null_device_argument, windows_external_absolute_argument_needs_translation,
-    windows_mnt_drive_argument, windows_virtual_system_root_argument,
-};
+use windows_argv::{dispatcher_command_name, native_null_device_argument};
+#[allow(unused_imports)]
 pub(crate) use windows_argv::{
     completion_executable_qualifies, has_path_separator, is_executable_file,
     literal_executable_file, process_path_to_shell, shell_path_process_entries,
     shell_path_to_process, slash_name_is_describable, windows_operand_file_path,
 };
-use windows_argv::{executable_candidate, file_is_executable, find_standard_unix_shell};
+use windows_argv::{executable_candidate, find_standard_unix_shell};
+#[cfg(windows)]
+use windows_argv::{executable_extensions, is_standard_unix_bash_path, unix_bin_basename};
+#[allow(unused_imports)]
 pub(in crate::executor) use windows_argv::{external_child_uses_native_env, external_env_value};
+#[cfg(all(test, windows))]
+use windows_argv::{
+    cmd_compatible_windows_path, external_argument_path,
+    windows_external_absolute_argument_needs_translation, windows_mnt_drive_argument,
+    windows_virtual_system_root_argument,
+};
 
 /// Process-wide command-resolution cache, sliced per session (rubash#2078).
 ///
