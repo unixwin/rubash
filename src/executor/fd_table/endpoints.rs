@@ -604,6 +604,7 @@ impl FdEntry {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MaterializedFd {
     pub(crate) read: Option<MaterializedRead>,
@@ -618,6 +619,7 @@ pub(crate) enum MaterializedRead {
     CoprocStdout(u32),
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MaterializedWrite {
     Stdout,

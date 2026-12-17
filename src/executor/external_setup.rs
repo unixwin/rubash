@@ -4132,7 +4132,7 @@ impl Executor {
     }
 
     pub(in crate::executor) fn virtual_fd_stdin_remaining_bytes(&self, fd: u32) -> Option<Vec<u8>> {
-        match self.fd_table.materialize_for_child().remove(&fd)?.read? {
+        match self.fd_table.materialize_read_of(fd)? {
             MaterializedRead::Bytes(input) => Some(input),
             MaterializedRead::InheritedProcessStdin => None,
             _ => None,

@@ -2648,31 +2648,21 @@ impl FdTable {
         self.entries.get(&fd)?.write.clone()
     }
 
+    /// `materialize_for_child()[fd].read` for one descriptor, without
+    /// materializing the rest of the table (rubash#3232: every function
+    /// call asked for fd 0 through the whole-table snapshot).
+    pub(crate) fn materialize_read_of(&self, fd: u32) -> Option<MaterializedRead> {
+        let entry = self.entries.get(&fd).filter(|entry| !entry.closed)?;
+        entry.read.as_ref().map(materialize_read)
+    }
+
+    #[cfg(test)]
     pub(crate) fn materialize_for_child(&self) -> BTreeMap<u32, MaterializedFd> {
         self.entries
             .iter()
             .filter(|(_, entry)| !entry.closed)
             .map(|(fd, entry)| {
-                let read = entry.read.as_ref().map(|endpoint| match endpoint {
-                    FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => {
-                        let input = input.borrow();
-                        MaterializedRead::Bytes(input.data[input.offset..].to_vec())
-                    }
-                    FdReadEndpoint::File(file) => MaterializedRead::File(file.path.clone()),
-                    FdReadEndpoint::InheritedProcessStdin => {
-                        MaterializedRead::InheritedProcessStdin
-                    }
-                    FdReadEndpoint::CoprocStdout { pid, .. } => {
-                        MaterializedRead::CoprocStdout(*pid)
-                    }
-                    FdReadEndpoint::Directory => {
-                        // rubash#1937: the snapshot has no directory
-                        // shape; the rebound fd reads as empty
-                        // instead of failing EISDIR (cross-boundary
-                        // residual — the in-shell faces are exact).
-                        MaterializedRead::Bytes(Vec::new())
-                    }
-                });
+                let read = entry.read.as_ref().map(materialize_read);
                 let write = entry.write.as_ref().map(|endpoint| match endpoint {
                     FdWriteEndpoint::Stdout => MaterializedWrite::Stdout,
                     FdWriteEndpoint::Stderr => MaterializedWrite::Stderr,
@@ -2752,6 +2742,25 @@ impl FdTable {
 
     fn occupied(entry: &FdEntry) -> bool {
         !entry.closed && (entry.read.is_some() || entry.write.is_some())
+    }
+}
+
+fn materialize_read(endpoint: &FdReadEndpoint) -> MaterializedRead {
+    match endpoint {
+        FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => {
+            let input = input.borrow();
+            MaterializedRead::Bytes(input.data[input.offset..].to_vec())
+        }
+        FdReadEndpoint::File(file) => MaterializedRead::File(file.path.clone()),
+        FdReadEndpoint::InheritedProcessStdin => MaterializedRead::InheritedProcessStdin,
+        FdReadEndpoint::CoprocStdout { pid, .. } => MaterializedRead::CoprocStdout(*pid),
+        FdReadEndpoint::Directory => {
+            // rubash#1937: the snapshot has no directory
+            // shape; the rebound fd reads as empty
+            // instead of failing EISDIR (cross-boundary
+            // residual — the in-shell faces are exact).
+            MaterializedRead::Bytes(Vec::new())
+        }
     }
 }
 
