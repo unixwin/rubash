@@ -682,7 +682,10 @@ impl Executor {
     /// (`x=hello`, `y=$x`, `y="$x"`): avoids parameter pre-scan, `String`
     /// allocation on read, and post-assignment hook overhead when every binding
     /// is a plain scalar without special side-effect names.
-    fn try_execute_fast_plain_scalar_assignments(&mut self, cmd: &CommandNode) -> bool {
+    pub(in crate::executor) fn try_execute_fast_plain_scalar_assignments(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> bool {
         use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
         for ((name, value), raw) in cmd.assignments.iter().zip(cmd.assignment_raws.iter()) {
             if name.ends_with('+')

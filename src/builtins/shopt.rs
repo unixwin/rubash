@@ -628,6 +628,10 @@ fn set_option_inner(
     enabled: bool,
     rebind_bashopts: bool,
 ) -> Option<String> {
+    // rubash#3232 R1: the XPG_ECHO / SOURCEPATH / CHECKHASH / extglob
+    // process statics below live outside the env map, so the funnel
+    // bump cannot see them; every shopt flip moves the plan epoch.
+    crate::executor::loop_plan::bump_armed_epoch();
     // rubash#2576: GNU builtins/shopt.def:750-757 (set_restricted_shell):
     // a shopt attempt to change restricted_shell is silently forced
     // back to the invocation value (the setter ignores `mode` and
