@@ -125,3 +125,24 @@ fn compound_subscript_element_control_is_unchanged() {
         "x\"M\""
     );
 }
+
+#[test]
+fn compound_dquoted_element_keeps_literal_e308_user_data() {
+    // A literal U+E308 typed into a wholly double-quoted element is user
+    // data, not the hoisted-backslash carrier: at the dequote boundary it
+    // rides as the escaped member of an E400 literal-char pair, and GNU
+    // stores the character itself (bytes EE 8C 88). The blind .replace()
+    // fold read the pair member as live protocol and corrupted the stored
+    // value to U+E30D (bytes EE 8C 8D).
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg("name=M; a=(\"p\u{E308}q$name\"); printf '%s' \"${a[0]}\"")
+        .output()
+        .expect("run rubash");
+    assert!(
+        output.status.success(),
+        "rubash failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b"p\xEE\x8C\x88qM".as_slice());
+}

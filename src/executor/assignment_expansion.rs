@@ -4725,10 +4725,17 @@ pub(in crate::executor) fn decode_compound_expansion_carriers(text: &str) -> Str
 /// a backslash keeps its special meaning only before $, `, ", \ and
 /// newline (syntax.h:26 slashify_in_quotes); before any other character
 /// both bytes survive.
+/// The fold is E400-aware (restore_bare_sentinels): a typed literal
+/// U+E308 arrives as the escaped member of an E400 pair and is user
+/// data, never a hoisted carrier -- a blind .replace() read it as
+/// protocol and stored U+E30D instead.
 fn dequote_compound_dquote_interior(text: &str) -> String {
-    let text = text.replace(
-        crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
-        crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH_STR,
+    let text = crate::executor::markers::restore_bare_sentinels(
+        text,
+        &[(
+            crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
+            crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH_STR,
+        )],
     );
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
