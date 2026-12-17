@@ -228,3 +228,33 @@ esac
         "expansion-sourced quote stays data (stdout: {stdout:?})"
     );
 }
+
+/// A control byte written LITERALLY in the source is data, not a carrier.
+/// GNU read_token_word puts a CTLESC in front of a raw carrier byte at read
+/// time (parse.y:5695-5699 got_character), so a raw U+0011 or U+0018 inside
+/// a class name makes the name invalid: GNU 5.3.20 prints `nomatch`,
+/// `nomatch`, `[xalphab]` and the untouched pattern for the four lines.
+///
+/// Regression guard for the class-name dequote. Its first shape also folded
+/// PATTERN_LITERAL_BACKSLASH (U+0018: the pattern-domain spelling of an
+/// already-dequoted literal backslash, markers.rs). The filename-glob path
+/// hands the matcher the pattern as plain chars, so a raw U+0018 byte
+/// written in the source arrived as that marker: the class read as `alpha`
+/// and the last line printed `[x]` instead of the pattern.
+#[test]
+fn issue2666_raw_control_byte_in_class_name_is_data() {
+    let dir = tempdir("rawbyte");
+    let body = "\
+mkdir -p g
+: > g/x
+case x in [[:al\u{18}pha:]]) echo match ;; *) echo nomatch ;; esac
+if [[ x == [[:al\u{11}pha:]] ]]; then echo match; else echo nomatch; fi
+v=xalphab; echo \"[${v#[[:al\u{18}pha:]]}]\"
+echo \"[$(cd g && echo [[:al\u{18}pha:]])]\"
+";
+    let stdout = run_script(&dir, "s.sh", body);
+    assert_eq!(
+        stdout, "nomatch\nnomatch\n[xalphab]\n[[[:al\u{18}pha:]]]\n",
+        "a raw control byte in a class name is data (stdout: {stdout:?})"
+    );
+}

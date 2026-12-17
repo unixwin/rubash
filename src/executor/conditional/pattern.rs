@@ -1161,19 +1161,28 @@ fn bracket_posix_class_matches(
             // CTLESC carrier and this matcher reads it as an escape
             // everywhere else (case_pattern_atom_matches and the member loop
             // in case_bracket_expression_matches_with_case), so the
-            // class-name dequote folds the same three carriers that loop
-            // reads: `\`, the CTLESC port, and the pattern-domain literal
-            // backslash. A carrier at the very end of the span has nothing
-            // to quote and is dropped, like udequote_pathname's trailing
-            // backslash (glob.c:436-440).
+            // class-name dequote folds the two quoting carriers that loop
+            // reads: `\` and the CTLESC port. A carrier at the very end of
+            // the span has nothing to quote and is dropped, like
+            // udequote_pathname's trailing backslash (glob.c:436-440).
+            //
+            // PATTERN_LITERAL_BACKSLASH (\x18) is deliberately NOT folded.
+            // It names an already-dequoted literal backslash: GNU's
+            // quote_string_for_globbing spells a quoted backslash as TWO
+            // pattern backslashes (pathexp.c:271-274) precisely so that
+            // DEQUOTE_PATHNAME leaves one in the name, and a backslash in a
+            // class name is an invalid name (`[[:al\\pha:]]` matches nothing
+            // on 5.3.20). The staged path already presents the marker that
+            // way (flatten_pattern_to_byte_chars turns it into the
+            // backslash byte-char); on the unstaged glob path it only ever
+            // arrives as a raw U+0018 byte written in the source, which GNU
+            // keeps as data (parse.y:5695-5699 quotes a raw carrier byte at
+            // read time) — folding it turned `echo [[:al\x18pha:]]` beside a
+            // file `x` into a match.
             let mut class = String::new();
             let mut scan = start + 2;
             while scan < end {
-                let carrier = matches!(
-                    pattern[scan],
-                    '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
-                        | crate::executor::markers::CTLESC
-                );
+                let carrier = matches!(pattern[scan], '\\' | crate::executor::markers::CTLESC);
                 scan += usize::from(carrier);
                 if scan >= end {
                     break;
