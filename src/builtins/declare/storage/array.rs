@@ -357,9 +357,11 @@ pub(in crate::builtins) fn fold_indexed_storage_dupes(value: &str, rendered: &st
     // re-renders such mirrors through the display quoter, which decodes
     // the element back to the GNU form. Mirrors without zone chars keep
     // the byte-identical verbatim print.
-    let holds_zone_char = entries
-        .values()
-        .any(|value| value.chars().any(crate::executor::markers::is_marker_zone_char));
+    let holds_zone_char = entries.values().any(|value| {
+        value
+            .chars()
+            .any(crate::executor::markers::is_marker_zone_char)
+    });
     if split_storage_words(inner).count() > entries.len() || !ascending || holds_zone_char {
         // The re-render carries the storage prefix for store-shape
         // consistency, but print output never shows it (the verbatim path

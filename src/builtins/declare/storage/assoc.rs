@@ -44,9 +44,7 @@ fn parse_assoc_words_with_unquote(
                         let key = pair.first()?;
                         Some((
                             unquote(key),
-                            pair.get(1)
-                                .map(|value| unquote(value))
-                                .unwrap_or_default(),
+                            pair.get(1).map(|value| unquote(value)).unwrap_or_default(),
                         ))
                     })
                     .collect(),
