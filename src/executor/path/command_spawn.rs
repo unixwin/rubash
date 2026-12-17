@@ -803,7 +803,11 @@ pub(super) fn read_shebang_line(program: &Path) -> Option<String> {
 /// WinuxCmd-dispatcher program takes the applet name as its first
 /// argument, so a dispatcher-resolved interpreter is spawned with
 /// `word`'s applet name ahead of `leading`.
-pub(super) fn dispatch_prefixed(program: &Path, word: &str, mut leading: Vec<String>) -> Vec<String> {
+pub(super) fn dispatch_prefixed(
+    program: &Path,
+    word: &str,
+    mut leading: Vec<String>,
+) -> Vec<String> {
     if is_winuxcmd_dispatcher(program) {
         let name = dispatcher_command_name(word);
         if !matches!(
@@ -1120,7 +1124,10 @@ pub(super) fn mask_first_positional_data(
 /// stay translatable (unixwin/WinuxCmd#1170: the start operand is the path
 /// position `find` itself cannot resolve in POSIX form).
 #[cfg(windows)]
-pub(super) fn mask_find_pattern_primaries(args: &[String], masked: &mut std::collections::HashSet<usize>) {
+pub(super) fn mask_find_pattern_primaries(
+    args: &[String],
+    masked: &mut std::collections::HashSet<usize>,
+) {
     const PATTERN_PRIMARIES: &[&str] = &[
         "-name",
         "-path",
@@ -1475,4 +1482,3 @@ pub(super) fn find_winuxcmd_absolute_command<S: BuildHasher>(
     let dispatcher = find_winuxcmd_dispatcher(env_vars)?;
     winuxcmd_has_command_cached(&dispatcher, &command_name, env_vars).then_some(dispatcher)
 }
-

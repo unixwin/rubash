@@ -39,7 +39,7 @@ pub(crate) fn process_path_to_shell(path: &str) -> String {
     if !cfg!(windows) {
         return path.to_string();
     }
-    super::support_names::split_windows_shell_path(path)
+    super::super::support_names::split_windows_shell_path(path)
         .into_iter()
         .map(|entry| windows_drive_entry_to_shell(&entry))
         .collect::<Vec<_>>()
@@ -717,7 +717,9 @@ pub(super) fn is_windows_batch_file(path: &Path) -> bool {
             .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "bat" | "cmd"))
 }
 
-pub(super) fn windows_powershell_processor<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> PathBuf {
+pub(super) fn windows_powershell_processor<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> PathBuf {
     find_user_command("pwsh", env_vars)
         .or_else(|| find_user_command("powershell", env_vars))
         .or_else(|| {
@@ -1042,7 +1044,9 @@ pub(super) fn executable_extension_candidate<S: BuildHasher>(
     None
 }
 
-pub(super) fn executable_extensions<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Vec<String> {
+pub(super) fn executable_extensions<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<String> {
     let mut exts = env_vars
         .get("PATHEXT")
         .cloned()
@@ -1164,4 +1168,3 @@ pub(super) fn unix_bin_basename(name: &str) -> Option<&str> {
         .next()
         .filter(|base| !base.is_empty())
 }
-

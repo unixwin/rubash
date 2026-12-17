@@ -28,6 +28,71 @@ pub use windows_argv::{
     apply_required_windows_child_environment, required_windows_child_environment_pairs,
 };
 #[cfg(windows)]
+pub(crate) use command_spawn::file_identity;
+#[cfg(windows)]
+pub(crate) use command_spawn::orphan_console_creation_flags;
+pub(crate) use command_spawn::{
+    adopt_orphan_console, foreign_shebang_interpreter, shebang_interpreter_command,
+    suppress_orphan_console,
+};
+pub(crate) use crate::special_paths::is_shell_null_device;
+#[cfg(windows)]
+pub(crate) use shell_root_map::pin_startup_tools_dir_source;
+#[cfg(windows)]
+pub(crate) use shell_root_map::windows_posix_tools_dir;
+pub(crate) use shell_root_map::{
+    collapse_posix_leading_slashes, path_buf_from_folded_name, resolve_shell_path_from_env,
+    shell_path_display_from_windows, shell_path_to_windows, shell_path_to_windows_for_lookup,
+    shell_path_to_windows_for_write, shell_path_to_windows_with_intent, shell_root_configured,
+    winuxcmd_installation_root_from_path, ShellPathIntent,
+};
+pub(crate) use windows_argv::{
+    completion_executable_qualifies, has_path_separator, is_executable_file,
+    literal_executable_file, process_path_to_shell, shell_path_process_entries,
+    shell_path_to_process, slash_name_is_describable, windows_operand_file_path,
+};
+#[cfg(windows)]
+pub(in crate::executor) use command_spawn::winuxcmd_fifo_marker_aware;
+pub(in crate::executor) use command_spawn::{
+    child_resolves_synthetic_proc, program_dir_hosts_posix_runtime, synthetic_proc_skip_positions,
+};
+pub(in crate::executor) use shell_root_map::{windows_shm_dir, windows_var_tmp_dir};
+pub(in crate::executor) use windows_argv::{external_child_uses_native_env, external_env_value};
+use shell_root_map::configured_shell_root;
+use windows_argv::{executable_candidate, file_is_executable, find_standard_unix_shell};
+#[cfg(test)]
+use command_spawn::{argv_dialect_legacy, posix_aware_child, push_external_args};
+#[cfg(all(test, windows))]
+use command_spawn::{find_winuxcmd_dispatcher, path_starts_with_ignore_case, under_winuxcmd_tree};
+#[cfg(test)]
+use shell_root_map::{
+    configured_machine_shell_root, configured_shell_root as _test_configured_shell_root,
+    map_ntfs_colon_components,
+};
+#[cfg(test)]
+use windows_argv::{
+    cmd_compatible_windows_path, dispatcher_command_name,
+    external_argument_path,
+    native_null_device_argument, windows_external_absolute_argument_needs_translation,
+    windows_mnt_drive_argument, windows_virtual_system_root_argument,
+};
+#[cfg(all(test, windows))]
+use windows_argv::windows_shell_namespace_argument;
+
+pub(crate) const COMPATIBLE_SHELL_PATH_ENV: &str = "__RUBASH_COMPATIBLE_SHELL_PATH";
+
+mod command_spawn;
+mod shell_root_map;
+mod windows_argv;
+
+pub use command_spawn::{
+    external_command_for_named_program, external_command_for_named_program_with_exec_name,
+    external_command_for_program, script_zero_word, shell_wrapped_command,
+};
+pub use windows_argv::{
+    apply_required_windows_child_environment, required_windows_child_environment_pairs,
+};
+#[cfg(windows)]
 pub(crate) use command_spawn::adopt_orphan_console;
 #[cfg(windows)]
 pub(crate) use command_spawn::orphan_console_creation_flags;
@@ -2076,7 +2141,6 @@ pub fn program_execs_directly(path: &Path) -> bool {
         // directly exec-able there (rubash#3510 rework).
         || (cfg!(target_os = "macos") && is_macho_binary_magic(prefix))
 }
-
 
 #[cfg(test)]
 #[path = "../path_tests.rs"]

@@ -543,7 +543,6 @@ pub(crate) fn resolve_shell_path_from_env<S: BuildHasher>(
 /// The null-device judgment now lives in the special-path registry
 /// (vfs audit §4.5 slice S1); this re-export keeps existing call
 /// sites pointed at the one definition.
-pub(crate) use crate::special_paths::is_shell_null_device;
 
 /// Base directory backing the shell-visible `/tmp` on Windows. Prefers the
 /// executor's TMPDIR value; a TMPDIR that is empty or points back into the
@@ -611,7 +610,9 @@ pub(super) fn configured_root_from_names<S: BuildHasher>(
     Some(PathBuf::from(value))
 }
 
-pub(super) fn configured_shell_root<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> Option<PathBuf> {
+pub(super) fn configured_shell_root<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
     configured_root_from_names(env_vars, &["__RUBASH_SHELL_ROOT", "RUBASH_ROOT"])
 }
 
@@ -865,4 +866,3 @@ pub(super) fn map_logical_path(normalized: &str, root: &Path) -> Option<PathBuf>
     }
     Some(mapped)
 }
-
