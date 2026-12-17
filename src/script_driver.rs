@@ -8544,13 +8544,7 @@ fn quote_completion_insertion(
     line: &str,
     word_start: usize,
 ) -> String {
-    if !policy.filename_quoting_desired && !policy.full_quoting_desired {
-        return text.to_string();
-    }
-    if !policy.filenames_intent
-        && !policy.filename_completion_desired
-        && !policy.full_quoting_desired
-    {
+    if !completion_quoting_desired(policy) {
         return text.to_string();
     }
     let mut in_single = false;
@@ -8626,6 +8620,190 @@ fn quote_completion_insertion(
         }
     }
     out
+}
+
+/// Whether readline quotes a completed match at all (complete.c:364-365
+/// `QUOTING_DESIRED`, :1836 `make_quoted_replacement`): full quoting, or
+/// filename completion with filename quoting on — read here through the
+/// engine's policy, whose filenames-intent bit is the widened form of
+/// `rl_filename_completion_desired` (niubash#863 GAP-11). `-o noquote`
+/// turns it off.
+fn completion_quoting_desired(policy: &crate::api::capabilities::CompletionPolicy) -> bool {
+    (policy.filename_quoting_desired || policy.full_quoting_desired)
+        && (policy.filenames_intent
+            || policy.filename_completion_desired
+            || policy.full_quoting_desired)
+}
+
+/// bashline.c:317 `default_filename_quote_characters`: a match holding
+/// one of these is quoted on insertion (complete.c:1848-1851).
+const FILENAME_QUOTE_CHARACTERS: &str = " \t\n\\\"'@<>=;|&()#$`?*[!:{~";
+
+/// lib/sh/shquote.c:95 `sh_single_quote`.
+fn sh_single_quote(text: &str) -> String {
+    if text == "'" {
+        return "\\'".to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for c in text.chars() {
+        out.push(c);
+        if c == '\'' {
+            out.push_str("\\''");
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// lib/sh/shquote.c:134 `sh_double_quote`: backslash the characters the
+/// shell escapes inside double quotes (syntax.c:23-109 CBSDQUOTE).
+fn sh_double_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        if matches!(c, '$' | '`' | '"' | '\\' | '\n') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// lib/sh/shquote.c:181 `sh_mkdoublequoted`: only the double quote
+/// character is escaped; an expansion character stays live.
+fn sh_mkdoublequoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        if c == '"' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+/// bashline.c `bash_quote_filename`, the arms a match completed inside an
+/// unclosed quote takes (complete.c:1821 `make_quoted_replacement` quotes
+/// only when the match holds a filename quote character; the user's
+/// opening quote selects the style): `'` single-quotes, `"` double-quotes
+/// — leaving `$` or a backquote unescaped when the match holds one
+/// (`COMPLETE_DQUOTE2`, bashline.c `bash_check_expchar`). With several
+/// matches the closing quote is cut off: the common denominator is
+/// inserted into the still-open quote.
+fn quote_quoted_completion(
+    text: &str,
+    policy: &crate::api::capabilities::CompletionPolicy,
+    quote_char: char,
+    multiple: bool,
+) -> String {
+    if !completion_quoting_desired(policy)
+        || !text.chars().any(|c| FILENAME_QUOTE_CHARACTERS.contains(c))
+    {
+        return text.to_string();
+    }
+    let dquote2 = text.contains('$') || (!text.starts_with('~') && text.contains('`'));
+    let mut out = match quote_char {
+        '\'' => sh_single_quote(text),
+        '"' if dquote2 => sh_mkdoublequoted(text),
+        _ => sh_double_quote(text),
+    };
+    if multiple {
+        out.pop();
+    }
+    out
+}
+
+/// Insert a match into a word that sits inside an unclosed quote —
+/// readline's own insertion for that word, complete.c:1867 `insert_match`
+/// and :1924 `append_to_match`. The match is quoted in the typed quote's
+/// style (so the typed opening quote is kept, never doubled), a closing
+/// quote already on the line is not doubled either, and a single match
+/// gets the closing quote it lacks plus the append character — except a
+/// directory, which gets `/` and nothing else. Returns whether the line
+/// changed.
+fn insert_quoted_completion(
+    executor: &Executor,
+    st: &mut EditState,
+    candidates: &[crate::api::capabilities::Candidate],
+    policy: &crate::api::capabilities::CompletionPolicy,
+    line: &str,
+    point: usize,
+    start: usize,
+    quote_char: char,
+) -> bool {
+    let single = candidates.len() == 1;
+    let directory = single && candidate_is_directory(&candidates[0], policy, executor.env_vars());
+    let insertion = if single {
+        // The engine marks a directory candidate with a trailing `/` — an
+        // insert-layer signal, not part of the name. readline adds the
+        // slash itself, behind the closing quote (append_to_match).
+        let text = candidates[0].text.as_str();
+        if directory {
+            text.strip_suffix('/').unwrap_or(text).to_string()
+        } else {
+            text.to_string()
+        }
+    } else {
+        let texts: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
+        common_prefix(&texts)
+    };
+    // rl_complete_internal inserts only a non-empty denominator
+    // (complete.c:2169 `if (*matches[0])`); the typed word is never
+    // deleted.
+    if insertion.is_empty() {
+        return false;
+    }
+    let replacement = quote_quoted_completion(&insertion, policy, quote_char, !single);
+    // Don't double an opening quote character.
+    let start = if replacement.starts_with(quote_char) && line[..start].ends_with(quote_char) {
+        start - quote_char.len_utf8()
+    } else {
+        start
+    };
+    // Don't double a closing quote character.
+    let mut end = point;
+    if line[end..].starts_with(quote_char) && replacement.ends_with(quote_char) {
+        end += quote_char.len_utf8();
+    }
+    // complete.c:1976,1983 `rl_point == rl_end` once the match is in:
+    // nothing follows the replaced range.
+    let at_end = line[end..].is_empty();
+    let mut buffer = String::with_capacity(line.len() + replacement.len() + 2);
+    buffer.push_str(&line[..start]);
+    buffer.push_str(&replacement);
+    let mut cursor = start + replacement.len();
+    if single {
+        let mut tail = String::new();
+        if !buffer.ends_with(quote_char) {
+            tail.push(quote_char);
+        }
+        if !policy.suppress_append {
+            tail.push(' ');
+        }
+        if directory {
+            // No double slash at the end of the line, none before a `/`
+            // the line already holds after the match.
+            if !(at_end && buffer.ends_with('/')) && !line[end..].starts_with('/') {
+                buffer.push('/');
+                cursor += 1;
+            }
+        } else if at_end && !tail.is_empty() {
+            buffer.push_str(&tail);
+            cursor += tail.len();
+        }
+    }
+    buffer.push_str(&line[end..]);
+    if buffer == line {
+        return false;
+    }
+    st.buffer = buffer;
+    st.cursor = cursor;
+    st.history_index = None;
+    true
 }
 
 /// The display form of one match (display.c's fnprint): control
@@ -8758,7 +8936,28 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
         return;
     }
     let mut extended = false;
-    if insert {
+    // lib/readline/complete.c:1137 `_rl_find_completion_word`: a word
+    // inside an unclosed quote is completed from the character after the
+    // opening quote and inserted by readline's quoted-word rules
+    // (rubash#4686).
+    let open_quote = if insert {
+        crate::builtins::complete::completion_open_quote(&line, point)
+    } else {
+        None
+    };
+    if let Some((start, quote_char)) = open_quote {
+        extended = insert_quoted_completion(
+            executor,
+            st,
+            &candidates,
+            &policy,
+            &line,
+            point,
+            start,
+            quote_char,
+        );
+    }
+    if insert && open_quote.is_none() {
         let wordbreaks = crate::builtins::complete::comp_wordbreaks(&executor.shell_state.env_vars);
         let (word_start, _) =
             crate::builtins::complete::completion_word_span(&line, point, &wordbreaks);

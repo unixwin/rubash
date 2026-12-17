@@ -1549,6 +1549,55 @@ pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) 
     (cursor, cursor)
 }
 
+/// lib/readline/complete.c:1153-1202 (the scan in `_rl_find_completion_word`):
+/// walk the line up to `end` looking for an unclosed quoted substring. A
+/// backslash outside single quotes skips the next character; a quote
+/// character opens a substring and a matching one abandons it (readline
+/// then completes from the end of the line). Returns where the unclosed
+/// substring's text starts (right after its opening quote) together with
+/// that quote, and FOUND_QUOTE — whether the prefix holds any quoting at
+/// all (a backslash, or a quote character).
+fn scan_completion_quotes(line: &str, end: usize) -> (Option<(usize, char)>, bool) {
+    let mut open: Option<(usize, char)> = None;
+    let mut quote_char: Option<char> = None;
+    let mut found_quote = false;
+    let mut chars = line[..end].char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if quote_char != Some('\'') && c == '\\' {
+            chars.next();
+            found_quote = true;
+            continue;
+        }
+        match quote_char {
+            // Found matching close. Abandon this substring.
+            Some(opening) if c == opening => {
+                quote_char = None;
+                open = None;
+            }
+            // Ignore everything until the matching close quote char.
+            Some(_) => {}
+            // Found start of a quoted substring.
+            None if c == '\'' || c == '"' => {
+                quote_char = Some(c);
+                open = Some((index + c.len_utf8(), c));
+                found_quote = true;
+            }
+            None => {}
+        }
+    }
+    (open, found_quote)
+}
+
+/// lib/readline/complete.c:1137 `_rl_find_completion_word` for a word
+/// being completed inside an unclosed quote: readline completes the text
+/// that starts AFTER the opening quote (`f 'ab/` completes `ab/` from
+/// offset 4) and remembers the quote character. `None` when the text
+/// before `cursor` does not end inside an unclosed quote.
+pub(crate) fn completion_open_quote(line: &str, cursor: usize) -> Option<(usize, char)> {
+    let end = line.floor_char_boundary(cursor.min(line.len()));
+    scan_completion_quotes(line, end).0
+}
+
 /// Which compspec governs a completion, if any (bashline.c
 /// attempt_shell_completion): the command's own registration first; the
 /// `-D` default compspec when the command has none; the `-E` compspec only

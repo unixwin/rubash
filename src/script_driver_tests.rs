@@ -724,6 +724,148 @@ mod completion_wiring_tests {
         assert_eq!(st.buffer, "f thedir/");
     }
 
+    /// rubash#4686: a word inside an unclosed quote is completed the way
+    /// readline does it (lib/readline/complete.c:1137 _rl_find_completion_word,
+    /// :1867 insert_match, :1924 append_to_match): the typed opening quote
+    /// stays, the match goes in after it in that quote's style, and a single
+    /// match gets the closing quote. Expected lines are GNU 5.3.20's on a
+    /// raw pty; the first is bash-completion's test_unit_compgen_filedir
+    /// test_9 (`f 'a$b/` + TAB). `-o filenames` is what the filedir
+    /// completion asks for (`compopt -o filenames`), and with it readline
+    /// quotes the match.
+    #[test]
+    fn tab_in_open_quote_single_keeps_the_quote_and_closes_after_the_match() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a$b/h'); }; complete -F _f -o filenames f");
+        let mut st = state("f 'a$b/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'a$b/h' ");
+        assert_eq!(st.cursor, st.buffer.len());
+    }
+
+    /// A match with nothing to quote goes in unquoted and the closing quote
+    /// follows it (test_11: `f "ab/` → `f "ab/e" `).
+    #[test]
+    fn tab_in_open_quote_double_inserts_a_plain_match_and_closes() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(ab/e); }; complete -F _f -o filenames f");
+        let mut st = state("f \"ab/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f \"ab/e\" ");
+        assert_eq!(st.cursor, st.buffer.len());
+    }
+
+    /// The typed quote's style quotes a match that needs it: inside `"`
+    /// sh_double_quote (test_12 `f "a b/` → `f "a b/i" `, test_23
+    /// `f "a\"b/` → `f "a\"b/d" `), and a `$` in the match stays live in
+    /// the double quotes (COMPLETE_DQUOTE2; GNU `f "a$b/h` + TAB →
+    /// `f "a$b/h" `).
+    #[test]
+    fn tab_in_open_quote_double_quotes_the_match_in_double_quotes() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a b/i'); }; complete -F _f -o filenames f");
+        let mut st = state("f \"a b/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f \"a b/i\" ");
+
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a\"b/d'); }; complete -F _f -o filenames f");
+        let mut st = state("f \"a\\\"b/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f \"a\\\"b/d\" ");
+
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a$b/h'); }; complete -F _f -o filenames f");
+        let mut st = state("f \"a$b/h");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f \"a$b/h\" ");
+    }
+
+    /// A single directory match goes in by its name and gets `/` after the
+    /// closing quote — never a space (complete.c:1955-1967, the directory
+    /// arm inserts only the slash). GNU: `f 'a$b` + TAB → `f 'a$b'/`,
+    /// `f 'ab` + TAB → `f 'ab/`.
+    #[test]
+    fn tab_directory_in_open_quote_gets_a_slash_after_the_match() {
+        let dir = std::env::temp_dir().join(format!("rubash4686-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["a$b", "ab"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a$b'); }; complete -F _f -o filenames f");
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {cd_arg}"), false);
+        let mut st = state("f 'a$b");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'a$b'/");
+        assert_eq!(st.cursor, st.buffer.len());
+
+        let mut executor = executor_with("_f() { COMPREPLY=(ab); }; complete -F _f -o filenames f");
+        run_source(&mut executor, &format!("cd {cd_arg}"), false);
+        let mut st = state("f 'ab");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(st.buffer, "f 'ab/");
+        assert_eq!(st.cursor, st.buffer.len());
+    }
+
+    /// `-o nospace` closes the quote and appends nothing (GNU:
+    /// `f 'a$b/h` + TAB with nospace → `f 'a$b/h'`).
+    #[test]
+    fn tab_nospace_in_open_quote_closes_the_quote_only() {
+        let mut executor = executor_with(
+            "_f() { compopt -o nospace; COMPREPLY=('a$b/h'); }; complete -F _f -o filenames f",
+        );
+        let mut st = state("f 'a$b/h");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'a$b/h'");
+    }
+
+    /// An ambiguous attempt inserts the common denominator into the still
+    /// open quote — quoted, closing quote cut (bashline.c
+    /// `bash_quote_filename`, MULT_MATCH; GNU: `f 'qq/q` + TAB → `f 'qq/q `
+    /// and the list) — and an empty one leaves the typed quote alone (GNU:
+    /// `f '` + TAB → line as is).
+    #[test]
+    fn tab_ambiguous_in_open_quote_inserts_the_denominator_or_nothing() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('qq/q 1' 'qq/q 2'); }; complete -F _f -o filenames f");
+        let mut st = state("f 'qq/q");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'qq/q ");
+        assert_eq!(st.cursor, st.buffer.len());
+
+        let mut executor = executor_with("_f() { COMPREPLY=(ab brackets); }; complete -F _f f");
+        let mut st = state("f '");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f '");
+        assert_eq!(st.cursor, 3);
+    }
+
+    /// Text after the cursor survives, and a closing quote already on the
+    /// line is not doubled (complete.c:1890-1892). GNU: `f 'a$b/e' x` with
+    /// the cursor on the closing quote stays as is; `f 'a$b/ x` with the
+    /// cursor after the slash becomes `f 'a$b/h' x`.
+    #[test]
+    fn tab_in_open_quote_keeps_the_rest_of_the_line() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a$b/e'); }; complete -F _f -o filenames f");
+        let mut st = state("f 'a$b/e' x");
+        st.cursor = "f 'a$b/e".len();
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'a$b/e' x");
+        assert_eq!(st.cursor, "f 'a$b/e".len());
+
+        let mut executor =
+            executor_with("_f() { COMPREPLY=('a$b/h'); }; complete -F _f -o filenames f");
+        let mut st = state("f 'a$b/ x");
+        st.cursor = "f 'a$b/".len();
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 'a$b/h' x");
+        assert_eq!(st.cursor, "f 'a$b/h'".len());
+    }
+
     /// rubash#2905 rework: cursor movement is by code point.
     /// Byte-wise movement landed inside `é` and the next repaint
     /// (or TAB) panicked on the non-boundary slice.
