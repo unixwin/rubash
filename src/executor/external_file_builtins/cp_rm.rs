@@ -1,9 +1,12 @@
-use super::cp_node::{cp_apply_preserved, cp_apply_preserved_attributes, cp_copy_tree, CpNode};
+use super::cp_node::{
+    cp_apply_preserve_list, cp_apply_preserved, cp_apply_preserved_attributes, cp_copy_file,
+    cp_copy_tree, CpNode,
+};
 use super::options_diag::*;
 use super::*;
 
 impl Executor {
-    fn external_cp(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_cp(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#1636 narrowing (2026-10-27 ruling): option shapes
         // the parse below accepts but does not implement decline
         // before any work happens (cp_declines): link creation,
@@ -636,7 +639,7 @@ impl Executor {
         Ok(true)
     }
 
-    fn external_rm(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_rm(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#1636 narrowing (2026-10-27 ruling): -i/-I/
         // --interactive and --one-file-system are accepted by the
         // parse below but never implemented — the files are deleted
@@ -963,7 +966,7 @@ impl Executor {
         Ok(true)
     }
 
-    fn external_rmdir(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_rmdir(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#1636 narrowing (2026-10-27 ruling): this emulation
         // is a stub, not a subset — it treats every option as an
         // operand, swallows every failure, and always exits 0, so

@@ -134,7 +134,12 @@ pub(super) fn diag_unrecognized_option(stderr: &mut Vec<u8>, prog: &str, whole_w
 
 /// `<prog>: option '--<whole typed word>' is ambiguous; possibilities:
 /// '--a' '--b'` + Try line, candidates in table order.
-pub(super) fn diag_ambiguous_option(stderr: &mut Vec<u8>, prog: &str, whole_word: &str, candidates: &[&str]) {
+pub(super) fn diag_ambiguous_option(
+    stderr: &mut Vec<u8>,
+    prog: &str,
+    whole_word: &str,
+    candidates: &[&str],
+) {
     let listed: Vec<String> = candidates
         .iter()
         .map(|name| format!("'--{name}'"))
@@ -682,7 +687,10 @@ pub(super) fn cp_declines(words: &[String]) -> bool {
 /// link to the root still counts. Identity is canonical-path
 /// equality with the root's own mapping, which covers the `//`
 /// spelling and symlink chains without any name matching.
-pub(super) fn rm_operand_resolves_to_root(target: &std::path::Path, root: &std::path::Path) -> bool {
+pub(super) fn rm_operand_resolves_to_root(
+    target: &std::path::Path,
+    root: &std::path::Path,
+) -> bool {
     match fs::symlink_metadata(target) {
         Ok(metadata) if metadata.file_type().is_symlink() => return false,
         Ok(_) => {}
@@ -867,4 +875,3 @@ pub(super) fn cp_inode_key(source: &std::path::Path) -> Option<(u64, u64)> {
 pub(super) fn cp_inode_key(_source: &std::path::Path) -> Option<(u64, u64)> {
     None
 }
-

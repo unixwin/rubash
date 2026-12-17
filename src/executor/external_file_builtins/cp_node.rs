@@ -1215,7 +1215,11 @@ pub(super) fn cp_apply_preserve_list(
 /// attributes copy through the platform xattr store; Windows has no
 /// xattr namespace and no SELinux context, so the flags are accepted
 /// no-ops there (there is no GNU cp for Windows to diverge from).
-pub(super) fn cp_apply_preserved_attributes(source: &CpNode, target: &CpNode, preserve: CpPreserve) {
+pub(super) fn cp_apply_preserved_attributes(
+    source: &CpNode,
+    target: &CpNode,
+    preserve: CpPreserve,
+) {
     #[cfg(unix)]
     {
         if source.is_plain() && target.is_plain() {
@@ -1362,12 +1366,20 @@ pub(super) fn cp_copy_xattrs_nodes(source: &CpNode, target: &CpNode, context_onl
 /// macOS; these shims fold them to zero so the copy walk below is
 /// shared across unix flavors.
 #[cfg(all(unix, target_os = "macos"))]
-pub(super) unsafe fn xattr_list(path: *const libc::c_char, buf: *mut libc::c_char, size: usize) -> isize {
+pub(super) unsafe fn xattr_list(
+    path: *const libc::c_char,
+    buf: *mut libc::c_char,
+    size: usize,
+) -> isize {
     unsafe { libc::listxattr(path, buf, size, 0) }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub(super) unsafe fn xattr_list(path: *const libc::c_char, buf: *mut libc::c_char, size: usize) -> isize {
+pub(super) unsafe fn xattr_list(
+    path: *const libc::c_char,
+    buf: *mut libc::c_char,
+    size: usize,
+) -> isize {
     unsafe { libc::listxattr(path, buf, size) }
 }
 
@@ -1418,7 +1430,11 @@ pub(super) unsafe fn xattr_set(
 /// otherwise every listed attribute moves, security.selinux
 /// included, as gnulib's xattr_copy does.
 #[cfg(unix)]
-pub(super) fn cp_copy_xattrs(source: &std::path::Path, target: &std::path::Path, context_only: bool) {
+pub(super) fn cp_copy_xattrs(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    context_only: bool,
+) {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
     let Ok(source_c) = CString::new(source.as_os_str().as_bytes()) else {

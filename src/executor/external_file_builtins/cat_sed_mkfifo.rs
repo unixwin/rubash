@@ -3,7 +3,7 @@ use super::*;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 
 impl Executor {
-    fn external_cat(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_cat(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#415: GNU cat parses its whole option surface (getopt_long
         // with argv permutation) before opening anything — a usage error
         // reports `cat: invalid option -- 'Z'' + the Try line and exits 1
@@ -997,7 +997,7 @@ impl Executor {
         Ok(true)
     }
 
-    fn external_sed(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_sed(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#1903 residual census (S6, 2026-10-29): this arm can
         // never read a file operand — sed_script_args declines any
         // invocation carrying one — so there is no emulated-reader
@@ -1036,7 +1036,7 @@ impl Executor {
         Ok(true)
     }
 
-    fn external_mkfifo(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
+    pub(super) fn external_mkfifo(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
         // rubash#1725 (2026-10-27 narrowing ruling): off Windows the
         // platform has a real fifo object, so the emulation must not
         // answer at all — decline and let the resolved PATH binary
