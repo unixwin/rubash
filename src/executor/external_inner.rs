@@ -5317,6 +5317,87 @@ impl Executor {
     /// already diagnosed on the redirect preflight face, exactly
     /// as in the {var} ladder.
     #[allow(clippy::too_many_arguments)]
+
+    /// rubash#4599: the plain-file binding this command's own list
+    /// gives a stdio slot before `position`, as an opened FileFd.
+    /// GNU's ordered walk binds the slot when the earlier entry
+    /// runs (redir.c:237 do_redirections), so a numbered dup
+    /// sourcing the slot copies THAT file binding — `>bound.txt
+    /// 3>&1` makes fd 3 a dup of bound.txt, not of the process
+    /// stdout. Returns None when the winning earlier entry is not
+    /// a plain file (dup chain, close, heredoc, alias spelling):
+    /// the caller's ambient resolution keeps those shapes.
+    #[cfg(not(unix))]
+    fn in_list_stdio_file(
+        &mut self,
+        cmd: &CommandNode,
+        position: usize,
+        source_fd: u32,
+    ) -> Option<std::rc::Rc<crate::executor::fd_table::FileFd>> {
+        use crate::executor::external_setup::InListBinding;
+        let path = match self.in_list_binding(cmd, position, source_fd) {
+            InListBinding::File(path) => path,
+            _ => return None,
+        };
+        // The winning entry (the last one binding the slot before
+        // the dup) decides the open mode; confirm it is the plain
+        // entry in_list_binding resolved to `path`.
+        for entry in cmd.redirects[..position].iter().rev() {
+            if entry.fd_var.is_some() {
+                continue;
+            }
+            let binds = match entry.kind {
+                crate::parser::RedirectKind::CombinedOutput
+                | crate::parser::RedirectKind::CombinedAppend => matches!(source_fd, 1 | 2),
+                crate::parser::RedirectKind::Input
+                | crate::parser::RedirectKind::DuplicateInput
+                | crate::parser::RedirectKind::CloseInput
+                | crate::parser::RedirectKind::HereDoc
+                | crate::parser::RedirectKind::HereString
+                | crate::parser::RedirectKind::ReadWrite => entry.fd.unwrap_or(0) == source_fd,
+                crate::parser::RedirectKind::Output
+                | crate::parser::RedirectKind::Append
+                | crate::parser::RedirectKind::ClobberOutput
+                | crate::parser::RedirectKind::DuplicateOutput
+                | crate::parser::RedirectKind::CloseOutput => entry.fd.unwrap_or(1) == source_fd,
+                _ => false,
+            };
+            if !binds {
+                continue;
+            }
+            if !matches!(
+                entry.kind,
+                crate::parser::RedirectKind::Output
+                    | crate::parser::RedirectKind::Append
+                    | crate::parser::RedirectKind::ClobberOutput
+                    | crate::parser::RedirectKind::CombinedOutput
+                    | crate::parser::RedirectKind::CombinedAppend
+                    | crate::parser::RedirectKind::ReadWrite
+            ) {
+                return None;
+            }
+            let target = self.expand_redirect_target(entry);
+            let resolved = self.session_path(self.redirect_target_filesystem_path(&target));
+            if resolved != path {
+                return None;
+            }
+            let append = matches!(
+                entry.kind,
+                crate::parser::RedirectKind::Append | crate::parser::RedirectKind::CombinedAppend
+            );
+            let read_write = matches!(entry.kind, crate::parser::RedirectKind::ReadWrite);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .read(read_write)
+                .append(append)
+                .create(true)
+                .open(&path)
+                .ok()?;
+            return Some(crate::executor::fd_table::FileFd::from_file(file, path));
+        }
+        None
+    }
+
     fn deliver_numbered_dup(
         &mut self,
         cmd: &CommandNode,
@@ -5598,10 +5679,23 @@ impl Executor {
             #[cfg(not(unix))]
             {
                 let _ = &*command_fd_pins;
+                // rubash#4599: an earlier entry of THIS list bound the
+                // source stdio slot to a plain file (`>bound.txt
+                // 3>&1`): the dup copies that file binding, not the
+                // process standard stream (see in_list_stdio_file).
+                // The stdio faces own the slot's own wiring; this
+                // stamp only names the dup's target.
+                let in_list_file = if write {
+                    self.in_list_stdio_file(cmd, position, source_fd)
+                } else {
+                    None
+                };
                 // rubash#4535: on Windows, child shells learn fd >= 3 from the
                 // `__RUBASH_FD_*` env channel; stamp `3>&1` / `3>&2` / `3<&0`
                 // directly (preferring the live capture write end for fd 1).
-                let capture_file = if write && source_fd == 1 {
+                let capture_file = if in_list_file.is_some() {
+                    None
+                } else if write && source_fd == 1 {
                     crate::executor::shell_options::active_capture_stream()
                         .and_then(|stream| crate::fd::duplicate_handle_cloexec(stream).ok())
                         .map(|handle| {
@@ -5627,7 +5721,7 @@ impl Executor {
                 } else {
                     None
                 };
-                if let Some(file) = capture_file {
+                if let Some(file) = in_list_file.or(capture_file) {
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
                         process.env(

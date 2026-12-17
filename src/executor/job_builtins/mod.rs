@@ -2917,6 +2917,25 @@ impl Executor {
                     break status;
                 }
             }
+            // rubash#4599: a background capture writer blocked on a
+            // full capture pipe can never exit, so this wait must
+            // drain what has arrived into the capture buffer at
+            // every poll — the same splice the retire path performs
+            // at reap time (see
+            // shell_options::drain_background_capture_available).
+            // The thread-local capture drains itself inside
+            // stdout_capture_write; the executor-field capture
+            // takes the raw drain.
+            if crate::executor::shell_options::stdout_capture_active() {
+                let _ = crate::executor::shell_options::stdout_capture_write(&[]);
+            } else if self.stdout_capture.is_some() {
+                let drained = crate::executor::shell_options::drain_background_capture_available();
+                if !drained.is_empty() {
+                    if let Some(buffer) = self.stdout_capture.as_mut() {
+                        buffer.extend_from_slice(&drained);
+                    }
+                }
+            }
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         self.join_coproc_stderr_forwarder(pid)?;
