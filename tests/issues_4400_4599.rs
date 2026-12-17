@@ -110,3 +110,5 @@ mod issue4620_inline_external_sigpipe_write_error;
 mod issue4633_indirect_array_source_substring_regressions;
 #[path = "issues_4400_4599/issue4634_dollar_dollar_single_quote_regressions.rs"]
 mod issue4634_dollar_dollar_single_quote_regressions;
+#[path = "issues_4400_4599/issue4572_4594_rework_pins.rs"]
+mod issue4572_4594_rework_pins;
