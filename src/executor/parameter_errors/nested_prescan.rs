@@ -607,7 +607,11 @@ impl Executor {
     /// substitution still executes exactly once (subst.c:9777 single
     /// fetch). In pure (pipeline-admission) mode no span is ever
     /// evaluated: an undecidable span is provisional.
-    pub(super) fn scan_question_is_error(&self, name: &str, require_non_empty: bool) -> QuestionOutcome {
+    pub(super) fn scan_question_is_error(
+        &self,
+        name: &str,
+        require_non_empty: bool,
+    ) -> QuestionOutcome {
         // GNU subst.c:10060-10076: a `!`-indirect source is resolved FIRST —
         // parameter_brace_expand_indir -> parameter_brace_find_indir
         // (subst.c:7839-7881) turns `!src` into the VALUE of src (t), and
@@ -824,7 +828,11 @@ impl Executor {
     /// the scan returns nothing here and the real expansion reports
     /// (or stays silent for an unevaluated word), exactly as it did
     /// when the census was green.
-    pub(super) fn scan_bad_substitution_defers_to_expansion(&self, word: &str, inner: &str) -> bool {
+    pub(super) fn scan_bad_substitution_defers_to_expansion(
+        &self,
+        word: &str,
+        inner: &str,
+    ) -> bool {
         // Compound assignment value: the parser's compound marker at
         // the value start, an unmarked parenthesised value, or a
         // `name=<marker>(...)` declare operand (the marker sits after
