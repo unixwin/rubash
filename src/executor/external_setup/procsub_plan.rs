@@ -568,9 +568,23 @@ impl Executor {
         ) {
             return None;
         }
-        let (text, offset) = self.fd_table.input_snapshot(fd)?;
-        let body = text.get(offset.min(text.len())..).unwrap_or("");
-        let carrier = self.write_process_substitution_temp(body).ok()?;
+        // rubash#4598: carry the endpoint's RAW remaining bytes.
+        // The old body went through input_snapshot, whose
+        // bytes_to_shell_text round-trip handed the child the
+        // marker encoding of any non-UTF-8 byte instead of the
+        // byte itself; GNU's here_document_to_fd carrier holds
+        // the raw body.
+        let (bytes, offset) = self.fd_table.input_snapshot_bytes(fd)?;
+        let body = bytes.get(offset.min(bytes.len())..).unwrap_or(&[]);
+        let carrier = self.write_process_substitution_temp_bytes(body).ok()?;
+        // rubash#4598: hand-out consumes the parent's cursor. The
+        // child receives this stream through a fork-like delivery,
+        // and GNU's forked consumer shares the description's
+        // offset — bytes it takes are gone for the next reader.
+        // Drain at hand-out so a second materialization of the
+        // same fd starts from the new offset instead of
+        // re-delivering the whole stream.
+        self.fd_table.drain_input_to_eof(fd);
         self.shell_state
             .procsub_adhoc_carriers
             .borrow_mut()
