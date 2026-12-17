@@ -1,6 +1,11 @@
 use super::*;
 
 impl Executor {
+    /// `quote_aware` mirrors GNU word expansion (subst.c): quotes in a word
+    /// delimit data, so `${` inside `'...'`, a $'...' string, a backtick
+    /// body or a $(...) body is not an expansion start of THIS word
+    /// (quote.tests:117 `echo \`echo '${'\```). Heredoc bodies keep the raw
+    /// scan because quotes are literal there.
     /// The nested-error verdict for the operator word of one `${...}`
     /// span: GNU expands that word exactly when the operator selects it
     /// (`-`/`=` when the parameter is unset, `:-`/`:=` when unset or
