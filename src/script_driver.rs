@@ -8657,12 +8657,14 @@ fn sh_single_quote(text: &str) -> String {
 }
 
 /// lib/sh/shquote.c:134 `sh_double_quote`: backslash the characters the
-/// shell escapes inside double quotes (syntax.c:23-109 CBSDQUOTE).
+/// shell escapes inside double quotes (syntax.c:23-109 CBSDQUOTE) — but
+/// not a newline, since `sh_double_quote` skips it (a backslash-newline
+/// pair disappears inside double quotes).
 fn sh_double_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
-        if matches!(c, '$' | '`' | '"' | '\\' | '\n') {
+        if matches!(c, '$' | '`' | '"' | '\\') {
             out.push('\\');
         }
         out.push(c);
@@ -8723,8 +8725,9 @@ fn quote_quoted_completion(
 /// style (so the typed opening quote is kept, never doubled), a closing
 /// quote already on the line is not doubled either, and a single match
 /// gets the closing quote it lacks plus the append character — except a
-/// directory, which gets `/` and nothing else. Returns whether the line
-/// changed.
+/// directory, which gets `/` and nothing else. `open_quote` is what
+/// `completion_open_quote` found: the start of the completed text and the
+/// quote character. Returns whether the line changed.
 fn insert_quoted_completion(
     executor: &Executor,
     st: &mut EditState,
@@ -8732,9 +8735,9 @@ fn insert_quoted_completion(
     policy: &crate::api::capabilities::CompletionPolicy,
     line: &str,
     point: usize,
-    start: usize,
-    quote_char: char,
+    open_quote: (usize, char),
 ) -> bool {
+    let (start, quote_char) = open_quote;
     let single = candidates.len() == 1;
     let directory = single && candidate_is_directory(&candidates[0], policy, executor.env_vars());
     let insertion = if single {
@@ -8945,17 +8948,9 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
     } else {
         None
     };
-    if let Some((start, quote_char)) = open_quote {
-        extended = insert_quoted_completion(
-            executor,
-            st,
-            &candidates,
-            &policy,
-            &line,
-            point,
-            start,
-            quote_char,
-        );
+    if let Some(open_quote) = open_quote {
+        extended =
+            insert_quoted_completion(executor, st, &candidates, &policy, &line, point, open_quote);
     }
     if insert && open_quote.is_none() {
         let wordbreaks = crate::builtins::complete::comp_wordbreaks(&executor.shell_state.env_vars);

@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod quoted_word_tests {
+mod quoted_word_cases {
     use super::super::*;
     use std::collections::HashMap;
 
