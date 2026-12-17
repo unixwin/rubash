@@ -5398,6 +5398,7 @@ impl Executor {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn deliver_numbered_dup(
         &mut self,
         cmd: &CommandNode,
