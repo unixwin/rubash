@@ -866,6 +866,40 @@ mod completion_wiring_tests {
         assert_eq!(st.cursor, "f 'a$b/h'".len());
     }
 
+    /// rubash#4686, end to end through the engine: a completion function
+    /// that hands `compgen -f` the spelling of the current word
+    /// bash-completion's `_comp_compgen_filedir` builds (`printf %q`, the
+    /// leading `'` of a single-quoted word stripped; matches collected
+    /// with `compgen -V`). GNU 5.3.20, raw pty: `f "q b/` + TAB →
+    /// `f "q b/i" `; `f "q\$b/` + TAB → `f "q$b/h" `; `f 'q$b/` + TAB →
+    /// `f 'q$b/h' `.
+    #[test]
+    fn tab_compgen_for_an_open_quote_word_matches_through_the_completion_function() {
+        let dir = std::env::temp_dir().join(format!("rubash4686-compgen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (sub, file) in [("q b", "i"), ("q$b", "h")] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join(file), "x").unwrap();
+        }
+        let mut executor = executor_with(
+            "_g() { local cur=$2 q; if [[ $cur == \\'* ]]; then q=${cur:1}; else printf -v q %q \"$cur\"; fi; \
+             COMPREPLY=(); compgen -V COMPREPLY -f -- \"$q\"; compopt -o filenames; }; \
+             complete -F _g g",
+        );
+        let cd_arg = dir.display().to_string().replace('\\', "/");
+        run_source(&mut executor, &format!("cd {cd_arg}"), false);
+        for (typed, completed) in [
+            ("g \"q b/", "g \"q b/i\" "),
+            ("g \"q\\$b/", "g \"q$b/h\" "),
+            ("g 'q$b/", "g 'q$b/h' "),
+        ] {
+            let mut st = state(typed);
+            apply_edit_char(&mut executor, &mut st, '\t');
+            assert_eq!(st.buffer, completed, "{typed:?} + TAB");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// rubash#2905 rework: cursor movement is by code point.
     /// Byte-wise movement landed inside `é` and the next repaint
     /// (or TAB) panicked on the non-boundary slice.

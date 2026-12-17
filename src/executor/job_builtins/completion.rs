@@ -434,6 +434,11 @@ impl Executor {
                     // valueless declare shapes stay att_invisible in
                     // GNU and an absent cell is no variable at all.
                     resolved.pipestatus = self.pipestatus_listing();
+                    // rubash#4686: inside a live completion attempt the
+                    // -f action works on readline's quoting facts of the
+                    // word being completed (pcomplete.c:715-718: compgen
+                    // running from a completion function).
+                    resolved.completion_quote = self.live_completion_quote_context();
                     if let Some(funcname) = parsed.funcname.as_deref() {
                         // GNU pcomplete.c:1058-1066 gen_shell_function_matches:
                         // a missing -F function is internal_error
@@ -549,6 +554,39 @@ impl Executor {
             self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         }
         Ok(status)
+    }
+
+    /// rubash#4686: the readline quoting facts (lib/readline/complete.c:1137
+    /// `_rl_find_completion_word`; published by complete.c:1270
+    /// `gen_completion_matches`) of the word the enclosing completion
+    /// attempt is completing, for a `compgen` its completion function
+    /// runs — GNU's `RL_ISSTATE (RL_STATE_COMPLETING)` test in
+    /// pcomplete.c:716. The attempt's line and point are the COMP_LINE /
+    /// COMP_POINT `bind_compfunc_variables_live` bound; outside an
+    /// attempt (depth 0) or without them there is no such state.
+    fn live_completion_quote_context(
+        &self,
+    ) -> Option<crate::builtins::complete::CompletionQuoteContext> {
+        if self.shell_state.line_completion_depth == 0 {
+            return None;
+        }
+        let line = self.shell_state.env_vars.get("COMP_LINE")?;
+        let point: usize = self
+            .shell_state
+            .env_vars
+            .get("COMP_POINT")
+            .and_then(|point| point.trim().parse().ok())?;
+        let token_word = crate::builtins::complete::split_for_completion(
+            line,
+            point,
+            &crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars),
+        )
+        .cur_word;
+        Some(crate::builtins::complete::completion_quote_context(
+            line,
+            point,
+            &token_word,
+        ))
     }
 
     /// pcomplete.c:1046 gen_shell_function_matches specialized to compgen:
