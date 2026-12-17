@@ -33,3 +33,6 @@ mod niubash993_pwd_w;
 
 #[path = "niubash_regressions/niubash995_compound_bare_element_backslash.rs"]
 mod niubash995_compound_bare_element_backslash;
+
+#[path = "niubash_regressions/niubash1312_array_dquote_escape.rs"]
+mod niubash1312_array_dquote_escape;
