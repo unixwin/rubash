@@ -62,7 +62,7 @@ fn armed_epoch() -> u64 {
 /// `__RUBASH_*` key carries shell state (option bits, trap actions, posix
 /// mode, attribute lists, ...) except the per-command bookkeeping keys the
 /// walker and the plan themselves rewrite on every command, and the four
-/// arithmetic-evaluator scratch flags (`__RUBASH_ARITH_*`: set and consumed
+/// arithmetic-evaluator scratch flags listed below (set and consumed
 /// inside one evaluation, read by nothing the plan admission looks at; an
 /// arithmetic `for` header would otherwise move the epoch on every
 /// iteration).
