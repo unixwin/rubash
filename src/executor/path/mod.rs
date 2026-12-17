@@ -21,20 +21,20 @@ mod shell_root_map;
 mod windows_argv;
 
 pub(crate) use crate::special_paths::is_shell_null_device;
+#[cfg(test)]
+use command_spawn::argv_dialect_legacy;
 #[cfg(windows)]
 pub(crate) use command_spawn::file_identity;
 #[cfg(windows)]
 pub(crate) use command_spawn::orphan_console_creation_flags;
+#[cfg(all(test, windows))]
+use command_spawn::push_external_args;
 #[cfg(windows)]
 pub(in crate::executor) use command_spawn::winuxcmd_fifo_marker_aware;
 pub(crate) use command_spawn::{
     adopt_orphan_console, foreign_shebang_interpreter, shebang_interpreter_command,
     suppress_orphan_console,
 };
-#[cfg(test)]
-use command_spawn::argv_dialect_legacy;
-#[cfg(all(test, windows))]
-use command_spawn::push_external_args;
 #[allow(unused_imports)]
 pub(in crate::executor) use command_spawn::{
     child_resolves_synthetic_proc, program_dir_hosts_posix_runtime, synthetic_proc_skip_positions,
@@ -75,25 +75,25 @@ use windows_argv::windows_shell_namespace_argument;
 pub use windows_argv::{
     apply_required_windows_child_environment, required_windows_child_environment_pairs,
 };
-#[cfg(test)]
-use windows_argv::{dispatcher_command_name, native_null_device_argument};
-#[allow(unused_imports)]
-pub(crate) use windows_argv::{
-    completion_executable_qualifies, has_path_separator, is_executable_file,
-    literal_executable_file, process_path_to_shell, shell_path_process_entries,
-    shell_path_to_process, slash_name_is_describable, windows_operand_file_path,
-};
-use windows_argv::{executable_candidate, find_standard_unix_shell};
-#[cfg(windows)]
-use windows_argv::{executable_extensions, is_standard_unix_bash_path, unix_bin_basename};
-#[allow(unused_imports)]
-pub(in crate::executor) use windows_argv::{external_child_uses_native_env, external_env_value};
 #[cfg(all(test, windows))]
 use windows_argv::{
     cmd_compatible_windows_path, external_argument_path,
     windows_external_absolute_argument_needs_translation, windows_mnt_drive_argument,
     windows_virtual_system_root_argument,
 };
+#[allow(unused_imports)]
+pub(crate) use windows_argv::{
+    completion_executable_qualifies, has_path_separator, is_executable_file,
+    literal_executable_file, process_path_to_shell, shell_path_process_entries,
+    shell_path_to_process, slash_name_is_describable, windows_operand_file_path,
+};
+#[cfg(test)]
+use windows_argv::{dispatcher_command_name, native_null_device_argument};
+use windows_argv::{executable_candidate, find_standard_unix_shell};
+#[cfg(windows)]
+use windows_argv::{executable_extensions, is_standard_unix_bash_path, unix_bin_basename};
+#[allow(unused_imports)]
+pub(in crate::executor) use windows_argv::{external_child_uses_native_env, external_env_value};
 
 /// Process-wide command-resolution cache, sliced per session (rubash#2078).
 ///
