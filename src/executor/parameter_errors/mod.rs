@@ -2065,11 +2065,6 @@ impl Executor {
                 != Some("1")
     }
 
-    /// `quote_aware` mirrors GNU word expansion (subst.c): quotes in a word
-    /// delimit data, so `${` inside `'...'`, a $'...' string, a backtick
-    /// body or a $(...) body is not an expansion start of THIS word
-    /// (quote.tests:117 `echo \`echo '${'\```). Heredoc bodies keep the raw
-    /// scan because quotes are literal there.
 }
 
 /// The body of the `$((...))` whose first `(` sits at `chars[open]`
