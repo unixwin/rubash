@@ -66,6 +66,42 @@ pub(super) fn mixed_arm_admission(cmd: &CommandNode) -> bool {
         && (shape.has_plain || !cmd.assignments.is_empty())
 }
 
+/// rubash#4684: Under the owner-ruled rubash#2919 Windows-path contract,
+/// `src/lexer/quotes.rs` keeps an unquoted `\` before `[A-Za-z0-9._]` as
+/// `DATA_BACKSLASH` so unquoted Windows paths (`C:\Users`, `\\server\share`,
+/// `..\..\foo`, `.venv\Scripts\activate`) survive verbatim. In command-name
+/// position, however, POSIX/modernish's alias-bypass idiom writes a single
+/// leading unquoted backslash before a plain command word (`\exit`, `\command`,
+/// `\.`). Strip that leading `DATA_BACKSLASH` when the raw command word starts
+/// with a single unquoted `\` followed by a `#2919` path-segment byte and has
+/// no further path separators (`\` or `/`), so:
+/// - `\exit`, `\command`, `\.`, `\ex"it"` resolve to `exit`, `command`, `.`, `exit`;
+/// - quoted controls (`'\exit'`, `"\ex"it`, `\\exit`) keep their literal `\`;
+/// - `#2919` Windows paths (`C:\...`, `\\srv\share`, `.\foo`, `..\foo`,
+///   `.venv\Scripts\activate`, `\Windows\System32\cmd.exe`) stay untouched;
+/// - `word_metadata[0].raw` stays `\exit`, so `raw_word_is_quoted` still
+///   suppresses alias expansion (matching POSIX/GNU).
+pub(super) fn strip_unquoted_command_word_escape<'a>(word: &'a str, raw: Option<&str>) -> &'a str {
+    let Some(raw) = raw else {
+        return word;
+    };
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2
+        && bytes[0] == b'\\'
+        && matches!(
+            bytes[1],
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'_'
+        )
+        && !raw[1..].contains('\\')
+        && !raw[1..].contains('/')
+    {
+        if let Some(stripped) = word.strip_prefix(crate::executor::markers::DATA_BACKSLASH) {
+            return stripped;
+        }
+    }
+    word
+}
+
 pub(super) fn assignment_builtin_receives_assignment_word(
     cmd: &CommandNode,
     index: usize,
@@ -74,8 +110,14 @@ pub(super) fn assignment_builtin_receives_assignment_word(
     if index == 0 || split_assignment_word(word).is_none() {
         return false;
     }
+    let first = cmd.words.first().map(|w| {
+        strip_unquoted_command_word_escape(
+            w.as_str(),
+            cmd.word_metadata.first().map(|m| m.raw.as_str()),
+        )
+    });
     matches!(
-        cmd.words.first().map(String::as_str),
+        first,
         Some("export" | "readonly" | "declare" | "typeset" | "local")
     )
 }
@@ -94,7 +136,13 @@ pub(super) fn assignment_builtin_receives_assignment_word(
 /// yields no names.
 pub(super) fn declare_assoc_operand_names(cmd: &CommandNode) -> Vec<String> {
     let words = &cmd.words;
-    let mut index = match words.first().map(String::as_str) {
+    let first = words.first().map(|w| {
+        strip_unquoted_command_word_escape(
+            w.as_str(),
+            cmd.word_metadata.first().map(|m| m.raw.as_str()),
+        )
+    });
+    let mut index = match first {
         Some("declare" | "typeset" | "local") => 1,
         Some("command" | "builtin")
             if matches!(
