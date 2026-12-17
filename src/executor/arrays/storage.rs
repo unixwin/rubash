@@ -838,8 +838,24 @@ pub(in crate::executor) fn quote_array_value(value: &str) -> String {
     // non-printing character (strtrans.c ansic_shouldquote, 341-361) and
     // through sh_double_quote otherwise. Printable non-ASCII stays in the
     // double-quoted form (ansic_wshouldquote passes it).
-    if ansic_shouldquote(value) {
-        return ansic_quote(value);
+    // Storage transport safety (niubash#1312, UTF-8-locale face): the
+    // serialized element is re-parsed at readback, so marker-zone text
+    // must take the storage ansic form even when the locale deems the
+    // decoded char printable. ansic_shouldquote resolves E400 pairs
+    // before judging printability, so a literal U+E308 element passes
+    // it under a UTF-8 locale and the sh_double_quote form below would
+    // leave the pair raw inside "..."; the re-parse resolves the pair
+    // to a bare U+E308 and claims it as the hoisted-backslash carrier,
+    // storing a single backslash for the user's character. A non-UTF-8
+    // locale already ansic-quotes the same value (every high-bit byte
+    // forces quoting); this aligns the locales for storage only — the
+    // declare/display faces keep the shared GNU rendering.
+    if ansic_shouldquote(value)
+        || value
+            .chars()
+            .any(crate::executor::markers::is_marker_zone_char)
+    {
+        return ansic_quote_impl(value, true);
     }
 
     format!(
@@ -954,6 +970,18 @@ pub(crate) fn ansic_shouldquote(value: &str) -> bool {
 /// printable UTF-8 characters under a UTF-8 locale, 266-282) literal, and
 /// every other byte as a three-digit octal escape (291-294).
 pub(crate) fn ansic_quote(value: &str) -> String {
+    ansic_quote_impl(value, false)
+}
+
+/// Storage-serialization variant of [`ansic_quote`]: with
+/// `octal_escape_zone`, a registry-zone char is octal-escaped byte by
+/// byte even under a UTF-8 locale, where the display form emits the
+/// printable wide char raw. The array storage form is re-parsed at
+/// readback, and a raw zone char inside either quoting form is
+/// indistinguishable from a live carrier there (niubash#1312: a
+/// literal U+E308 element came back as a single backslash). Values
+/// without zone chars serialize identically under both variants.
+fn ansic_quote_impl(value: &str, octal_escape_zone: bool) -> String {
     // strtrans.c ansic_quote (230-308) walks the raw byte stream; decode
     // raw-byte markers first (same boundary as ansic_quote_with_markers in
     // execution_misc.rs) so stored non-printing bytes render as octal.
@@ -1015,7 +1043,12 @@ pub(crate) fn ansic_quote(value: &str) -> String {
                 // branch (strtrans.c:266-282); under a non-UTF-8 locale
                 // each high-bit byte falls to the octal arm below, one
                 // byte at a time (rubash#1464).
-                Some(ch) if utf8 && is_printable_wide(ch) => {
+                Some(ch)
+                    if utf8
+                        && is_printable_wide(ch)
+                        && !(octal_escape_zone
+                            && crate::executor::markers::is_marker_zone_char(ch)) =>
+                {
                     out.push(ch);
                     index += ch.len_utf8();
                 }
