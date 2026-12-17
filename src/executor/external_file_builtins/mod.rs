@@ -9,7 +9,6 @@ mod cp_node;
 mod cp_rm;
 mod options_diag;
 
-use cp_node::cp_apply_preserved;
 pub(in crate::executor) use cp_node::CpNode;
 use options_diag::*;
 

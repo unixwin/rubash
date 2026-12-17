@@ -1,6 +1,4 @@
-use super::options_diag::*;
 use super::*;
-use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 
 impl Executor {
     pub(super) fn external_cat(&mut self, cmd: &CommandNode) -> Result<bool, ExecuteError> {
