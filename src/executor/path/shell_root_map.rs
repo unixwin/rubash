@@ -544,7 +544,6 @@ pub(crate) fn resolve_shell_path_from_env<S: BuildHasher>(
 /// The null-device judgment now lives in the special-path registry
 /// (vfs audit §4.5 slice S1); this re-export keeps existing call
 /// sites pointed at the one definition.
-
 /// Base directory backing the shell-visible `/tmp` on Windows. Prefers the
 /// executor's TMPDIR value; a TMPDIR that is empty or points back into the
 /// virtual `/tmp` tree falls back to the process temp dir so resolution can
