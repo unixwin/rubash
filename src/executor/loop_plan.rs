@@ -301,10 +301,8 @@ fn classify_builtin(cmd: &CommandNode) -> Option<PlanKind> {
             && !word.starts_with('-')
         {
             LastWord::Literal(word.clone())
-        } else if let Some(name) = quoted_var_name(word, &meta.raw) {
-            LastWord::QuotedVar(name.to_string())
         } else {
-            return None;
+            LastWord::QuotedVar(quoted_var_name(word, &meta.raw)?.to_string())
         };
         if is_last {
             last = arg;
