@@ -275,6 +275,7 @@ src/parser/case_command.rs | L3 | replace:CTLESC | owner restore chain: input is
 src/parser/conditional_command.rs | L2 | \\u\{0*1\} | field separator inside an internal diagnostic record string (domain-local 0x01)
 src/parser/command_substitution.rs | L2 | \\u\{0*1\} | inert placeholder byte fed to the case-word machine for an opaquely-skipped nested $( span (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/parser/conditional_command.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/parser/nodes.rs | L2 | \\u\{0*1} | field separator inside the __RUBASH_PARSE_ERROR_COND__ follow-on diagnostic payload fields ({line}<0x01>{message}); the same domain-local 0x01 record separator the conditional_command/parse_diagnostics reader entries cover (#4209 typed decode mirror)
 src/parser/redirections.rs | L3 | contains:PREEXPANDED_STDIN_BODY | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
 src/script_driver.rs | L2 | \\u\{0*1F\} | field separator of the __RUBASH_SETOPT_* env serialization; 0x1F as a domain-local unit separator (not DATA_DOLLAR semantics)
 src/script_driver.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data

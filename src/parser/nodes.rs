@@ -1438,6 +1438,16 @@ pub struct CommandNode {
     /// `;`. Only the AST-reprint paths (exportstr / declare -f,
     /// rubash#2500) read this flag.
     pub separator_newline: bool,
+    /// #4209 slice 1: the structured parse-error payload, the typed form
+    /// of the `__RUBASH_PARSE_ERROR_*` pseudo-assignments this node used
+    /// to carry exclusively in `assignments`. Slice 1 is a dual-write
+    /// migration: every parser producer records the typed payload here
+    /// AND keeps writing the legacy marker assignments byte-identically,
+    /// so the executor/api consumers (which still decode the legacy
+    /// encoding) stay byte-green. Boxed: a payload is only ever present
+    /// on an error node, and every `Vec<CommandNode>` in the system pays
+    /// the inline size (see the size budget test below).
+    pub parse_error: Option<Box<ParseErrorNode>>,
     pub(crate) cached_command_text: CachedCommandText,
     pub(crate) static_diag_clean: StaticDiagCache,
 }
@@ -1471,7 +1481,8 @@ impl CommandNode {
     /// diagnostic replace the first error (rubash#2750: a word after
     /// an errored `[[ ]]` discarded the conditional's own report).
     pub fn has_parse_error_marker(&self) -> bool {
-        self.has_assignment("__RUBASH_PARSE_ERROR__")
+        self.parse_error.is_some()
+            || self.has_assignment("__RUBASH_PARSE_ERROR__")
             || self.has_assignment("__RUBASH_PARSE_ERROR_NEAR__")
             || self.has_assignment("__RUBASH_PARSE_ERROR_COND__")
             || self.has_assignment("__RUBASH_PARSE_ERROR_EOF__")
@@ -1543,6 +1554,7 @@ impl CommandNode {
             heredoc_gather_line: None,
             heredoc_end_line: None,
             separator_newline: false,
+            parse_error: None,
             cached_command_text: CachedCommandText::default(),
             static_diag_clean: StaticDiagCache::default(),
         }
@@ -1557,6 +1569,580 @@ impl CommandNode {
 impl Default for CommandNode {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+// =====================================================================
+// rubash#4209 slice 1: CommandNode tagged-union scaffolding and the
+// typed parse-error payload.
+//
+// The target shape (issue acceptance) is `CommandNode` evolving into an
+// `enum CommandKind` with an explicit `ParseError` variant, ending the
+// era where syntax errors were smuggled into `CommandNode.assignments`
+// as `__RUBASH_PARSE_ERROR_*` pseudo-assignments joined by field
+// separators. This slice lands the scaffolding plus ONE migrated
+// subtree — the parse-error family — as a dual-write migration:
+//
+// * [`ParseErrorNode`] is the typed payload of the explicit
+//   `ParseError` variant. It is stored on every error node
+//   (`CommandNode::parse_error`) and mirrors, field for field, the
+//   legacy marker encodings.
+// * Every parser producer of error markers now writes through the
+//   typed setter API below, which (a) keeps writing the legacy
+//   assignments byte-identically — the executor/api consumers still
+//   decode the legacy encoding, and stay byte-green — and (b) records
+//   the structured payload.
+// * [`CommandNode::decode_parse_error`] is the typed read path later
+//   slices migrate consumers onto: it prefers the structured payload
+//   and falls back to decoding the legacy assignments (nodes built by
+//   test fixtures or pre-migration code paths).
+// * Later slices: migrate consumers (executor diagnostics, trap_exec
+//   line shifting, session/api/debugger readers), then delete the
+//   legacy write-through, then convert the remaining mutually
+//   exclusive command payloads into `CommandKind` variants.
+// =====================================================================
+
+/// Field separator inside `__RUBASH_PARSE_ERROR_*` assignment payloads
+/// (the executor-side registry const, re-aliased for the encoder; see
+/// `executor::markers`).
+const PARSE_ERROR_FIELD_SEP: char = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
+/// Field separator inside a `__RUBASH_PARSE_ERROR_COND__` follow-on
+/// diagnostic field (`{line}\u{1}{message}`; see the executor's COND
+/// rendering arm).
+const PARSE_ERROR_DIAG_SEP: char = '\u{1}';
+/// Key prefix of the indexed heredoc-gather warnings
+/// (`__RUBASH_PARSE_ERROR_HD_WARN_{n}__`).
+const PARSE_ERROR_HD_WARN_PREFIX: &str = "__RUBASH_PARSE_ERROR_HD_WARN_";
+/// Sibling in-band key for compound-token syntax errors
+/// (`{`/`(`/`;;` heads re-reported by the executor's near-token arm).
+const COMPOUND_SYNTAX_ERROR_KEY: &str = "__RUBASH_COMPOUND_SYNTAX_ERROR__";
+
+/// A syntax-error node's typed diagnostic payload — the structured form
+/// of the `__RUBASH_PARSE_ERROR_*` pseudo-assignment family (rubash#4209
+/// slice 1). Every field pairs with exactly one legacy key; the decoder
+/// mirrors the executor readers' fallback-for-invalid-field behavior so
+/// a decoded payload renders the same diagnostic the legacy decode does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParseErrorNode {
+    /// `__RUBASH_PARSE_ERROR__`: the plain message body —
+    /// "unexpected token `X'" (possibly re-worded by the renderer),
+    /// "unexpected end of file", or a verbatim `syntax error:`-prefixed
+    /// diagnostic.
+    pub message: Option<String>,
+    /// `__RUBASH_PARSE_ERROR_NEAR__`: the near-token report
+    /// (`syntax error near unexpected token `X'`). `line` is `None`
+    /// when the payload field is absent or not a number; the renderer
+    /// then falls back to the node's own line, exactly as the legacy
+    /// readers do.
+    pub near: Option<ParseErrorNear>,
+    /// `__RUBASH_PARSE_ERROR_EOF__` (value "1"): input ran out mid-list;
+    /// the renderer reports at node line + 1.
+    pub bare_eof: bool,
+    /// `__RUBASH_PARSE_ERROR_EOF_COMPOUND__`: the unclosed-compound EOF
+    /// report naming the innermost open compound.
+    pub eof_compound: Option<ParseEofCompound>,
+    /// `__RUBASH_PARSE_ERROR_EOF_SUBSHELL__`: the unclosed-`(` EOF
+    /// report.
+    pub eof_subshell: Option<ParseEofSubshell>,
+    /// `__RUBASH_PARSE_ERROR_EOF_PAREN__`: the matched-pair EOF message
+    /// ("unexpected EOF while looking for matching `)'"), rendered
+    /// verbatim.
+    pub eof_paren_message: Option<String>,
+    /// `__RUBASH_PARSE_ERROR_COND__`: the `[[ ]]` conditional syntax
+    /// error (shape + near/EOF tail + follow-on parser_error lines).
+    pub conditional: Option<ParseErrorConditional>,
+    /// `__RUBASH_COMPOUND_SYNTAX_ERROR__`: the compound-head token
+    /// error, a sibling encoding the trap/transport readers group with
+    /// this family.
+    pub compound_syntax_error: Option<String>,
+    /// `__RUBASH_PARSE_ERROR_HD_WARN_{n}__` in emission order:
+    /// here-document gathers that hit EOF and already warned during the
+    /// parse (make_cmd.c:626).
+    pub heredoc_warnings: Vec<ParseHeredocWarning>,
+    /// `__RUBASH_PARSE_SOURCE__`: the offending input line echo.
+    pub source_line: Option<String>,
+}
+
+impl ParseErrorNode {
+    /// Whether `assignments` carries any member of the parse-error
+    /// marker family (the presence test, mirroring
+    /// `CommandNode::has_parse_error_marker`'s legacy checks plus the
+    /// sibling compound-syntax-error key). A lone `PARSE_SOURCE` echo
+    /// without an error key does NOT count — the coproc replay path
+    /// tests marker + source separately.
+    fn family_present(assignments: &[(String, String)]) -> bool {
+        assignments.iter().any(|(name, _)| {
+            name == "__RUBASH_PARSE_ERROR__"
+                || name == "__RUBASH_PARSE_ERROR_NEAR__"
+                || name == "__RUBASH_PARSE_ERROR_COND__"
+                || name == "__RUBASH_PARSE_ERROR_EOF__"
+                || name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__"
+                || name == "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__"
+                || name == "__RUBASH_PARSE_ERROR_EOF_PAREN__"
+                || name.starts_with(PARSE_ERROR_HD_WARN_PREFIX)
+                || name == COMPOUND_SYNTAX_ERROR_KEY
+        })
+    }
+
+    /// Decode the legacy marker assignments into the typed payload.
+    /// Field fallbacks mirror the executor readers exactly (missing or
+    /// non-numeric line fields degrade to the reader defaults), so a
+    /// decoded payload and the legacy encoding render identical
+    /// diagnostics. Returns `None` when no family key is present.
+    pub fn decode_from_assignments(assignments: &[(String, String)]) -> Option<Self> {
+        if !Self::family_present(assignments) {
+            return None;
+        }
+        let mut error = Self::default();
+        for (name, value) in assignments {
+            match name.as_str() {
+                "__RUBASH_PARSE_ERROR__" => {
+                    if error.message.is_none() {
+                        error.message = Some(value.clone());
+                    }
+                }
+                "__RUBASH_PARSE_ERROR_NEAR__" => {
+                    if error.near.is_none() {
+                        let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
+                        error.near = Some(ParseErrorNear {
+                            token: fields.next().unwrap_or_default().to_string(),
+                            line: fields.next().and_then(|field| field.parse::<usize>().ok()),
+                        });
+                    }
+                }
+                "__RUBASH_PARSE_ERROR_EOF__" => error.bare_eof = true,
+                "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" => {
+                    if error.eof_compound.is_none() {
+                        let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
+                        error.eof_compound = Some(ParseEofCompound {
+                            name: fields.next().unwrap_or("(").to_string(),
+                            open_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                            eof_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                        });
+                    }
+                }
+                "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__" => {
+                    if error.eof_subshell.is_none() {
+                        let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
+                        error.eof_subshell = Some(ParseEofSubshell {
+                            open_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                            eof_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                        });
+                    }
+                }
+                "__RUBASH_PARSE_ERROR_EOF_PAREN__" => {
+                    if error.eof_paren_message.is_none() {
+                        error.eof_paren_message = Some(value.clone());
+                    }
+                }
+                "__RUBASH_PARSE_ERROR_COND__" => {
+                    if error.conditional.is_none() {
+                        error.conditional = Some(decode_cond_spec(value));
+                    }
+                }
+                COMPOUND_SYNTAX_ERROR_KEY => {
+                    if error.compound_syntax_error.is_none() {
+                        error.compound_syntax_error = Some(value.clone());
+                    }
+                }
+                "__RUBASH_PARSE_SOURCE__" => {
+                    if error.source_line.is_none() {
+                        error.source_line = Some(value.clone());
+                    }
+                }
+                other => {
+                    if other.starts_with(PARSE_ERROR_HD_WARN_PREFIX) && other.ends_with("__") {
+                        let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
+                        error.heredoc_warnings.push(ParseHeredocWarning {
+                            delimiter: fields.next().unwrap_or_default().to_string(),
+                            gather_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                            warn_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+                        });
+                    }
+                }
+            }
+        }
+        Some(error)
+    }
+}
+
+/// The `syntax error near unexpected token `X'' report: the offender
+/// and the line it was reported at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseErrorNear {
+    pub token: String,
+    /// Reported line; `None` mirrors a missing/non-numeric payload
+    /// field (readers fall back to the node's own line).
+    pub line: Option<usize>,
+}
+
+/// `__RUBASH_PARSE_ERROR_EOF_COMPOUND__`: "unexpected end of file from
+/// `X' command on line N" (parse.y:6890-6901).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseEofCompound {
+    /// The innermost unclosed compound (`(`, `{`, `if`, ...).
+    pub name: String,
+    /// The compound opener's line.
+    pub open_line: usize,
+    /// The physical line the reader reached EOF on.
+    pub eof_line: usize,
+}
+
+/// `__RUBASH_PARSE_ERROR_EOF_SUBSHELL__`: the unclosed command-position
+/// `(` EOF report (rubash#413 event ordering included the same shape).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseEofSubshell {
+    pub open_line: usize,
+    pub eof_line: usize,
+}
+
+/// `__RUBASH_PARSE_ERROR_COND__` shape tag. `Near` renders the
+/// `syntax error near `X'' tail, `Eof` the compound-EOF tail naming the
+/// `[[` opener, `Bare` no tail at all (the follow-on diagnostics said
+/// everything).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseErrorCondShape {
+    Near,
+    Eof,
+    Bare,
+}
+
+/// One follow-on `parser_error` line of a conditional error
+/// (`{line}\u{1}{message}` payload field).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseErrorDiagnostic {
+    pub line: usize,
+    pub message: String,
+}
+
+/// The decoded `[[ ]]` conditional syntax error. `aux_a`/`aux_b` keep
+/// the shape's two auxiliary payload fields (for `Near`: the near token
+/// and its report line; for `Eof`: the opener name line and the EOF
+/// report line — the same fields the executor's COND arm reads), so a
+/// re-encode is byte-faithful.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseErrorConditional {
+    pub shape: ParseErrorCondShape,
+    pub aux_a: String,
+    pub aux_b: usize,
+    pub diagnostics: Vec<ParseErrorDiagnostic>,
+}
+
+/// Decode the `__RUBASH_PARSE_ERROR_COND__` payload. Total: field
+/// fallbacks mirror the executor COND arm (shape "near", aux_a empty,
+/// aux_b 1, diagnostic line 1).
+fn decode_cond_spec(spec: &str) -> ParseErrorConditional {
+    let mut fields = spec.split(PARSE_ERROR_FIELD_SEP);
+    let shape = match fields.next().unwrap_or("near") {
+        "eof" => ParseErrorCondShape::Eof,
+        "bare" => ParseErrorCondShape::Bare,
+        _ => ParseErrorCondShape::Near,
+    };
+    let aux_a = fields.next().unwrap_or_default().to_string();
+    let aux_b = fields
+        .next()
+        .and_then(|field| field.parse::<usize>().ok())
+        .unwrap_or(1);
+    let diagnostics = fields
+        .map(|field| match field.split_once(PARSE_ERROR_DIAG_SEP) {
+            Some((line, message)) => ParseErrorDiagnostic {
+                line: line.parse::<usize>().unwrap_or(1),
+                message: message.to_string(),
+            },
+            None => ParseErrorDiagnostic {
+                line: 1,
+                message: field.to_string(),
+            },
+        })
+        .collect();
+    ParseErrorConditional {
+        shape,
+        aux_a,
+        aux_b,
+        diagnostics,
+    }
+}
+
+/// A pending here-document gather that hit EOF while a syntax error was
+/// being reported (`__RUBASH_PARSE_ERROR_HD_WARN_{n}__`; the warning
+/// itself printed during the parse, make_cmd.c:626).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseHeredocWarning {
+    pub delimiter: String,
+    /// The `<<` gather line (the warning's "here-document at line N").
+    pub gather_line: usize,
+    /// The physical line the EOF-terminated gather ended on (the
+    /// warning prefix line).
+    pub warn_line: usize,
+}
+
+/// Tagged-union discriminant for `CommandNode` (rubash#4209 slice 1
+/// scaffolding). The target architecture replaces the 15+ mutually
+/// exclusive `Option<Box<..>>` command-body fields with a genuine
+/// enum; until those slices land, [`CommandNode::kind`] derives this
+/// classification from the legacy fields so new code can already
+/// dispatch on the node taxonomy. Slice 1's explicit error variant
+/// (`ParseError`) is the authoritative one: a node carrying any
+/// parse-error marker — including the sibling compound-syntax-error
+/// key — classifies as `ParseError` even when a compound payload
+/// rides along (an errored `[[ ]]` node keeps its `conditional_command`
+/// body but is an error node first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandKind {
+    /// A plain simple command (words/assignments/redirects; includes
+    /// process-substitution carriers, which ride simple commands).
+    Simple,
+    /// Wrapper whose stages live in `pipeline_command`.
+    Pipeline,
+    /// Wrapper whose list lives in `and_or_list`.
+    AndOrList,
+    /// `time [-p] [!] command` wrapper (`time_command`).
+    Time,
+    /// `command &` wrapper (`background_command`).
+    Background,
+    /// `! command` wrapper (`inverted_command`).
+    Inverted,
+    /// `( compound_list )` (`subshell_command`).
+    Subshell,
+    /// `{ compound_list; }` (`brace_group`).
+    BraceGroup,
+    /// `(( expression ))` (`arithmetic_command`).
+    Arithmetic,
+    /// `[[ expression ]]` (`conditional_command`).
+    Conditional,
+    /// `case word in ... esac` (`case_command`).
+    Case,
+    /// `for name [in words]; do ...; done` / `for ((...))` (`for_command`).
+    For,
+    /// `while/until condition; do ...; done` (`loop_command`).
+    Loop,
+    /// `if/elif/else/fi` (`if_command`).
+    If,
+    /// `select name [in words]; do ...; done` (`select_command`).
+    Select,
+    /// `name() { ... }` (`function_command`). The simple coproc form
+    /// (`coproc cmd` words on the node itself) still classifies as
+    /// `Coproc`.
+    Function,
+    /// `coproc NAME command` (`coproc_command`).
+    Coproc,
+    /// A parse-error node: carries the typed [`ParseErrorNode`] payload
+    /// (and, during the dual-write slices, its legacy marker mirror).
+    ParseError,
+}
+
+impl CommandNode {
+    /// Classify this node (see [`CommandKind`]). The compound payload
+    /// checks run in the canonical order below; in practice at most one
+    /// payload is set, and the error markers always win.
+    pub fn kind(&self) -> CommandKind {
+        if self.has_parse_error_marker() || self.has_assignment(COMPOUND_SYNTAX_ERROR_KEY) {
+            return CommandKind::ParseError;
+        }
+        if self.function_command.is_some() {
+            return CommandKind::Function;
+        }
+        if self.coproc_command.is_some() {
+            return CommandKind::Coproc;
+        }
+        if self.case_command.is_some() {
+            return CommandKind::Case;
+        }
+        if self.select_command.is_some() {
+            return CommandKind::Select;
+        }
+        if self.for_command.is_some() {
+            return CommandKind::For;
+        }
+        if self.loop_command.is_some() {
+            return CommandKind::Loop;
+        }
+        if self.if_command.is_some() {
+            return CommandKind::If;
+        }
+        if self.conditional_command.is_some() {
+            return CommandKind::Conditional;
+        }
+        if self.subshell_command.is_some() {
+            return CommandKind::Subshell;
+        }
+        if self.brace_group.is_some() {
+            return CommandKind::BraceGroup;
+        }
+        if self.arithmetic_command.is_some() {
+            return CommandKind::Arithmetic;
+        }
+        if self.time_command.is_some() {
+            return CommandKind::Time;
+        }
+        if self.background_command.is_some() {
+            return CommandKind::Background;
+        }
+        if self.inverted_command.is_some() {
+            return CommandKind::Inverted;
+        }
+        if self.pipeline_command.is_some() {
+            return CommandKind::Pipeline;
+        }
+        if self.and_or_list.is_some() {
+            return CommandKind::AndOrList;
+        }
+        CommandKind::Simple
+    }
+
+    /// The structured parse-error payload. Prefers the typed field;
+    /// falls back to decoding the legacy marker assignments (fixtures
+    /// and pre-migration producers). `None` when the node is not a
+    /// parse-error node.
+    pub fn decode_parse_error(&self) -> Option<ParseErrorNode> {
+        if let Some(error) = &self.parse_error {
+            return Some((**error).clone());
+        }
+        ParseErrorNode::decode_from_assignments(&self.assignments)
+    }
+
+    /// Recompute the structured payload from the legacy assignments.
+    /// Called by the two in-band mutators that rewrite legacy marker
+    /// VALUES after the fact (the trap rebase's line shifting and the
+    /// EOF_COMPOUND physical-EOF re-stamp) so the typed payload never
+    /// diverges from the legacy mirror those slices still serve.
+    pub(crate) fn resync_parse_error_from_assignments(&mut self) {
+        self.parse_error = ParseErrorNode::decode_from_assignments(&self.assignments).map(Box::new);
+    }
+
+    /// Record the plain-message form (`__RUBASH_PARSE_ERROR__`):
+    /// writes the legacy assignment byte-identically and stores the
+    /// typed payload's message.
+    pub fn set_parse_error_message(&mut self, message: String) {
+        self.parse_error_mut().message = Some(message.clone());
+        self.assignments
+            .push(("__RUBASH_PARSE_ERROR__".to_string(), message));
+    }
+
+    /// Record the near-token form (`__RUBASH_PARSE_ERROR_NEAR__`,
+    /// payload `{token}{SEP}{line}`).
+    pub fn set_parse_error_near(&mut self, token: &str, line: usize) {
+        self.parse_error_mut().near = Some(ParseErrorNear {
+            token: token.to_string(),
+            line: Some(line),
+        });
+        self.assignments.push((
+            "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
+            format!("{token}{PARSE_ERROR_FIELD_SEP}{line}"),
+        ));
+    }
+
+    /// Record the bare-EOF form (`__RUBASH_PARSE_ERROR_EOF__`, "1"):
+    /// the input ran out mid-list; the renderer reports at node line + 1.
+    pub fn mark_parse_error_eof(&mut self) {
+        self.parse_error_mut().bare_eof = true;
+        self.assignments
+            .push(("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string()));
+    }
+
+    /// Record the unclosed-compound EOF form
+    /// (`__RUBASH_PARSE_ERROR_EOF_COMPOUND__`,
+    /// payload `{name}{SEP}{open_line}{SEP}{eof_line}`).
+    pub fn set_parse_error_eof_compound(&mut self, name: &str, open_line: usize, eof_line: usize) {
+        self.parse_error_mut().eof_compound = Some(ParseEofCompound {
+            name: name.to_string(),
+            open_line,
+            eof_line,
+        });
+        self.assignments.push((
+            "__RUBASH_PARSE_ERROR_EOF_COMPOUND__".to_string(),
+            format!("{name}{PARSE_ERROR_FIELD_SEP}{open_line}{PARSE_ERROR_FIELD_SEP}{eof_line}"),
+        ));
+    }
+
+    /// Record the unclosed-`(` EOF form
+    /// (`__RUBASH_PARSE_ERROR_EOF_SUBSHELL__`,
+    /// payload `{open_line}{SEP}{eof_line}`).
+    pub fn set_parse_error_eof_subshell(&mut self, open_line: usize, eof_line: usize) {
+        self.parse_error_mut().eof_subshell = Some(ParseEofSubshell {
+            open_line,
+            eof_line,
+        });
+        self.assignments.push((
+            "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__".to_string(),
+            format!("{open_line}{PARSE_ERROR_FIELD_SEP}{eof_line}"),
+        ));
+    }
+
+    /// Record the matched-pair EOF message
+    /// (`__RUBASH_PARSE_ERROR_EOF_PAREN__`).
+    pub fn set_parse_error_eof_paren(&mut self, message: &str) {
+        self.parse_error_mut().eof_paren_message = Some(message.to_string());
+        self.assignments.push((
+            "__RUBASH_PARSE_ERROR_EOF_PAREN__".to_string(),
+            message.to_string(),
+        ));
+    }
+
+    /// Record the `[[ ]]` conditional error from its encoded spec
+    /// (`__RUBASH_PARSE_ERROR_COND__`). The spec is stored verbatim in
+    /// the legacy mirror and decoded into the typed shape for the
+    /// structured payload.
+    pub fn set_parse_error_cond_spec(&mut self, spec: &str) {
+        self.parse_error_mut().conditional = Some(decode_cond_spec(spec));
+        self.assignments
+            .push(("__RUBASH_PARSE_ERROR_COND__".to_string(), spec.to_string()));
+    }
+
+    /// Record the compound-head token error
+    /// (`__RUBASH_COMPOUND_SYNTAX_ERROR__`).
+    pub fn set_compound_syntax_error(&mut self, message: String) {
+        self.parse_error_mut().compound_syntax_error = Some(message.clone());
+        self.assignments
+            .push((COMPOUND_SYNTAX_ERROR_KEY.to_string(), message));
+    }
+
+    /// Append a here-document EOF warning
+    /// (`__RUBASH_PARSE_ERROR_HD_WARN_{n}__`; `n` is the emission
+    /// index, payload `{delimiter}{SEP}{gather_line}{SEP}{warn_line}`).
+    pub fn push_parse_error_heredoc_warning(
+        &mut self,
+        delimiter: &str,
+        gather_line: usize,
+        warn_line: usize,
+    ) {
+        let index = self.parse_error_mut().heredoc_warnings.len();
+        self.parse_error
+            .as_mut()
+            .expect("parse_error_mut just created the payload")
+            .heredoc_warnings
+            .push(ParseHeredocWarning {
+                delimiter: delimiter.to_string(),
+                gather_line,
+                warn_line,
+            });
+        self.assignments.push((
+            format!("{PARSE_ERROR_HD_WARN_PREFIX}{index}__"),
+            format!(
+                "{delimiter}{PARSE_ERROR_FIELD_SEP}{gather_line}{PARSE_ERROR_FIELD_SEP}{warn_line}"
+            ),
+        ));
+    }
+
+    /// Record the offending input line echo (`__RUBASH_PARSE_SOURCE__`).
+    /// The structured payload keeps the FIRST echo (the legacy readers
+    /// use first-match lookup). A source echo alone never makes the
+    /// node a parse-error node: the typed payload is only updated when
+    /// one already exists (in production the echo always follows an
+    /// error key on the same node), matching the legacy presence test.
+    pub fn set_parse_error_source(&mut self, source: &str) {
+        if let Some(error) = self.parse_error.as_mut() {
+            if error.source_line.is_none() {
+                error.source_line = Some(source.to_string());
+            }
+        }
+        self.assignments
+            .push(("__RUBASH_PARSE_SOURCE__".to_string(), source.to_string()));
+    }
+
+    /// The typed payload, created on first write.
+    fn parse_error_mut(&mut self) -> &mut ParseErrorNode {
+        self.parse_error.get_or_insert_with(Default::default)
     }
 }
 
@@ -1945,11 +2531,21 @@ mod node_size_budget_tests {
     // These budgets keep the fat from silently growing back: a new
     // payload belongs behind a Box, and a new record vector needs a
     // live consumer (see the wt44/parse4 note in WordMetadata::new).
+    // rubash#4209 slice 1: 1088 -> 1096 for the typed parse-error
+    // payload pointer (Option<Box<ParseErrorNode>>; the payload itself
+    // is Boxed per the rule above, the residual cost is the pointer).
+    // This is a PLANNED, reviewed increase mandated by the #4209 arc,
+    // whose endpoint moves the node's whole representation into
+    // enum CommandKind: the 15+ mutually exclusive Option<Box<..>>
+    // command-body slots (~120+ bytes of pointers on today's struct)
+    // collapse into ONE enum payload, shrinking the struct well below
+    // the pre-#4209 budget. Hold the line here; later #4209 slices
+    // lower it again.
     #[test]
     fn command_node_size_budget() {
         assert!(
-            std::mem::size_of::<super::CommandNode>() <= 1088,
-            "CommandNode grew to {} bytes (budget 1088)",
+            std::mem::size_of::<super::CommandNode>() <= 1096,
+            "CommandNode grew to {} bytes (budget 1096)",
             std::mem::size_of::<super::CommandNode>()
         );
     }
@@ -1963,3 +2559,6 @@ mod node_size_budget_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod parse_error_payload_tests;

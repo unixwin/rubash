@@ -548,18 +548,8 @@ fn coproc_missing_command_error(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{blame}{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            blame_position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, source_index, None, 0),
-    );
+    command.set_parse_error_near(&blame, blame_position);
+    command.set_parse_error_source(&offending_line_text(tokens, source_index, None, 0));
     let mut end = bad.min(tokens.len());
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;
@@ -582,18 +572,8 @@ fn coproc_funcdef_error(tokens: &[Token], start: usize, paren: usize) -> (Comman
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "){}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[paren].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, paren, None, 0),
-    );
+    command.set_parse_error_near(")", tokens[paren].position);
+    command.set_parse_error_source(&offending_line_text(tokens, paren, None, 0));
     let mut end = paren;
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;
@@ -615,18 +595,8 @@ fn coproc_empty_brace_body_error(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "}}{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[close].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, close, None, 0),
-    );
+    command.set_parse_error_near("}", tokens[close].position);
+    command.set_parse_error_source(&offending_line_text(tokens, close, None, 0));
     finish_coproc_command(command, tokens, close + 1)
 }
 
@@ -634,18 +604,8 @@ fn coproc_bang_error(tokens: &[Token], start: usize, bang: usize) -> (CommandNod
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|t| t.position);
     command.logical_line = tokens.get(start).map(|t| t.logical_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "!{}{}",
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            tokens[bang].position,
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, bang, None, 0),
-    );
+    command.set_parse_error_near("!", tokens[bang].position);
+    command.set_parse_error_source(&offending_line_text(tokens, bang, None, 0));
     let mut end = bang;
     while end < tokens.len() && tokens[end].kind != TokenKind::Semicolon {
         end += 1;

@@ -141,8 +141,7 @@ pub(super) fn fold_and_or_list_commands(commands: Vec<CommandNode>) -> Vec<Comma
                 if let Some(end_line) = command.end_line {
                     command.line = Some(end_line);
                 }
-                command
-                    .insert_assignment("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string());
+                command.mark_parse_error_eof();
                 folded.push(command);
                 continue;
             }
@@ -233,8 +232,7 @@ pub(super) fn fold_pipeline_commands(commands: Vec<CommandNode>) -> Vec<CommandN
                 if let Some(line) = last_line {
                     command.line = Some(line);
                 }
-                command
-                    .insert_assignment("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string());
+                command.mark_parse_error_eof();
                 folded.push(command);
                 continue;
             }

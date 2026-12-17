@@ -99,24 +99,13 @@ pub(super) fn parse_for_command(
             if !legal_follower {
                 let mut command = CommandNode::new();
                 command.line = tokens.get(start).map(|token| token.position);
-                command.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "{}{}{}",
-                        token.value,
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        token.position
-                    ),
-                );
-                command.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    super::parse_loop::offending_line_text(
-                        tokens,
-                        i,
-                        source.map(|rc| &**rc),
-                        source_line_offset,
-                    ),
-                );
+                command.set_parse_error_near(&token.value, token.position);
+                command.set_parse_error_source(&super::parse_loop::offending_line_text(
+                    tokens,
+                    i,
+                    source.map(|rc| &**rc),
+                    source_line_offset,
+                ));
                 return Some(finish_compound_command(command, tokens, tokens.len()));
             }
         }
@@ -187,23 +176,13 @@ pub(super) fn parse_for_command(
             {
                 let mut command = CommandNode::new();
                 command.line = tokens.get(start).map(|token| token.position);
-                command.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "({}{}",
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        tokens[i].position
-                    ),
-                );
-                command.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    super::parse_loop::offending_line_text(
-                        tokens,
-                        i,
-                        source.map(|rc| &**rc),
-                        source_line_offset,
-                    ),
-                );
+                command.set_parse_error_near("(", tokens[i].position);
+                command.set_parse_error_source(&super::parse_loop::offending_line_text(
+                    tokens,
+                    i,
+                    source.map(|rc| &**rc),
+                    source_line_offset,
+                ));
                 return Some(finish_compound_command(command, tokens, tokens.len()));
             }
             // GNU's lexer returns SEMI_SEMI for the case-terminator
@@ -478,24 +457,13 @@ fn head_unexpected_token_node(
     let token = &tokens[bad_index];
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{}{}{}",
-            near_blame_text(token),
-            crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-            token.position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        super::parse_loop::offending_line_text(
-            tokens,
-            bad_index,
-            source.map(|rc| &**rc),
-            source_line_offset,
-        ),
-    );
+    command.set_parse_error_near(&near_blame_text(token), token.position);
+    command.set_parse_error_source(&super::parse_loop::offending_line_text(
+        tokens,
+        bad_index,
+        source.map(|rc| &**rc),
+        source_line_offset,
+    ));
     finish_compound_command(command, tokens, tokens.len())
 }
 

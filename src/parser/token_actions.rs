@@ -30,22 +30,18 @@ pub(super) fn missing_redirect_target_node(
     let offending = |name: &str, line: usize| {
         let mut command = CommandNode::new();
         command.line = Some(line);
-        command.insert_assignment(
-            "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-            format!(
-                "{name}{}{line}",
-                crate::executor::markers::PARSE_ERROR_FIELD_SEP
-            ),
-        );
+        command.set_parse_error_near(name, line);
         // GNU report_syntax_error (parse.y:6833) echoes the offending
         // input line via print_offending_line (parse.y:6814) in every
         // non-interactive `near unexpected token' report — the physical
         // line the OPERATOR sits on, taken from the source text because a
         // comment tail (parse.y:3630) never survives in token raws.
-        command.insert_assignment(
-            "__RUBASH_PARSE_SOURCE__".to_string(),
-            offending_line_text(tokens, index, diagnostic_text, line_offset),
-        );
+        command.set_parse_error_source(&offending_line_text(
+            tokens,
+            index,
+            diagnostic_text,
+            line_offset,
+        ));
         command
     };
     match tokens.get(index + 1) {
@@ -140,7 +136,6 @@ fn attach_pending_heredoc_eof_warnings(tokens: &[Token], index: usize, command: 
             pending_delimiters.push_back(delimiter);
         }
     }
-    let mut warn_index = 0usize;
     for token in tokens[index + 1..]
         .iter()
         .take_while(|token| token.kind == TokenKind::HereDocBody)
@@ -163,15 +158,7 @@ fn attach_pending_heredoc_eof_warnings(tokens: &[Token], index: usize, command: 
         let warn_line = token
             .heredoc_end_line
             .unwrap_or_else(|| gather_line + body_text.lines().count());
-        command.insert_assignment(
-            format!("__RUBASH_PARSE_ERROR_HD_WARN_{warn_index}__"),
-            format!(
-                "{delimiter}{}{gather_line}{}{warn_line}",
-                crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                crate::executor::markers::PARSE_ERROR_FIELD_SEP
-            ),
-        );
-        warn_index += 1;
+        command.push_parse_error_heredoc_warning(&delimiter, gather_line, warn_line);
     }
 }
 
@@ -229,10 +216,9 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 && token.value.contains(';')
                 && !token.value.contains('}')
             {
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_ERROR__".to_string(),
-                    "unexpected end of file".to_string(),
-                );
+                state
+                    .current_cmd
+                    .set_parse_error_message("unexpected end of file".to_string());
             }
             if let Some((value, raw, next_i)) =
                 collect_adjacent_process_substitution_word(tokens, *i)
@@ -337,10 +323,9 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                     .rsplit_once('=')
                     .is_some_and(|(_, value)| value.is_empty())
             {
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_ERROR__".to_string(),
-                    "unexpected token `('".to_string(),
-                );
+                state
+                    .current_cmd
+                    .set_parse_error_message("unexpected token `('".to_string());
             }
             if let Some(pos) = token.value.find('=') {
                 if state.current_cmd.words.is_empty() {
@@ -366,9 +351,8 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                         // "unexpected EOF while looking for matching `)'"
                         // with EXECUTION_FAILURE (exit 1) and never stores
                         // the truncated list.
-                        state.current_cmd.insert_assignment(
-                            "__RUBASH_PARSE_ERROR_EOF_PAREN__".to_string(),
-                            "unexpected EOF while looking for matching `)'".to_string(),
+                        state.current_cmd.set_parse_error_eof_paren(
+                            "unexpected EOF while looking for matching `)'",
                         );
                     } else if var_value.is_empty() && token.raw.ends_with("=(") {
                         if let Some((compound_value, next_i)) =
@@ -395,9 +379,8 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                             // was never closed before EOF (parse.y:
                             // "unexpected EOF while looking for matching `)'",
                             // reported with status 1 and no source echo).
-                            state.current_cmd.insert_assignment(
-                                "__RUBASH_PARSE_ERROR_EOF_PAREN__".to_string(),
-                                "unexpected EOF while looking for matching `)'".to_string(),
+                            state.current_cmd.set_parse_error_eof_paren(
+                                "unexpected EOF while looking for matching `)'",
                             );
                         }
                     } else if token.raw.ends_with(')') && token.raw.contains("=(") {
@@ -653,28 +636,18 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 // `&|` and `;|` are mksh operators GNU rejects).
                 let mut error = CommandNode::new();
                 error.line = Some(token.position);
-                error.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "|{}{}",
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        token.position
-                    ),
-                );
+                error.set_parse_error_near("|", token.position);
                 // GNU report_syntax_error echoes the offending line in
                 // every non-interactive near-token report (parse.y:6814);
                 // without the source assignment the executor's NEAR arm
                 // cannot echo it (rubash#1140: `echo hi | | echo there`
                 // lost the line echo the `|;' shape already had).
-                error.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    super::parse_loop::offending_line_text(
-                        tokens,
-                        *i,
-                        state.diagnostic_text.as_deref(),
-                        state.source_line_offset,
-                    ),
-                );
+                error.set_parse_error_source(&super::parse_loop::offending_line_text(
+                    tokens,
+                    *i,
+                    state.diagnostic_text.as_deref(),
+                    state.source_line_offset,
+                ));
                 abort_parse_at_syntax_error(state, error, tokens[*i].position);
                 return TokenAction::Break;
             } else {
@@ -1147,28 +1120,18 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                 // exactly that nothing-consumed predicate.
                 let mut error = CommandNode::new();
                 error.line = Some(token.position);
-                error.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                    format!(
-                        "!{}{}",
-                        crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                        token.position
-                    ),
-                );
+                error.set_parse_error_near("!", token.position);
                 // GNU report_syntax_error echoes the offending line in
                 // every non-interactive near-token report (parse.y:6814);
                 // without the source assignment the executor's NEAR arm
                 // cannot echo it (rubash#3647: `echo hi | ! true` lost
                 // the line echo the `|'-after-`|' shape already had).
-                error.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    super::parse_loop::offending_line_text(
-                        tokens,
-                        *i,
-                        state.diagnostic_text.as_deref(),
-                        state.source_line_offset,
-                    ),
-                );
+                error.set_parse_error_source(&super::parse_loop::offending_line_text(
+                    tokens,
+                    *i,
+                    state.diagnostic_text.as_deref(),
+                    state.source_line_offset,
+                ));
                 abort_parse_at_syntax_error(state, error, tokens[*i].position);
                 return TokenAction::Break;
             }
@@ -1249,19 +1212,16 @@ pub(super) fn handle_token(tokens: &[Token], i: &mut usize, state: &mut ParseSta
                     state.ast.commands.pop();
                 }
                 note_command_line(&mut state.current_cmd, token);
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_ERROR__".to_string(),
-                    format!("unexpected token `{}`", token.value),
-                );
+                state
+                    .current_cmd
+                    .set_parse_error_message(format!("unexpected token `{}`", token.value));
                 if let Some(source) = parse_error_source_line(
                     tokens,
                     *i,
                     state.diagnostic_text.as_deref(),
                     state.source_line_offset,
                 ) {
-                    state
-                        .current_cmd
-                        .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+                    state.current_cmd.set_parse_error_source(&source);
                 }
                 state
                     .ast
@@ -1812,19 +1772,16 @@ fn reject_compound_assignment_position(
     {
         state.ast.commands.pop();
     }
-    state.current_cmd.insert_assignment(
-        "__RUBASH_PARSE_ERROR__".to_string(),
-        "unexpected token `('".to_string(),
-    );
+    state
+        .current_cmd
+        .set_parse_error_message("unexpected token `('".to_string());
     if let Some(source) = parse_error_source_line(
         tokens,
         *i,
         state.diagnostic_text.as_deref(),
         state.source_line_offset,
     ) {
-        state
-            .current_cmd
-            .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+        state.current_cmd.set_parse_error_source(&source);
     }
     state
         .ast
@@ -1958,13 +1915,10 @@ fn reject_compound_assignment_ctrl_op(
         .unwrap_or_else(|| token.raw.clone());
     state.current_cmd = CommandNode::default();
     state.current_cmd.line = Some(error_line);
-    state.current_cmd.insert_assignment(
-        "__RUBASH_COMPOUND_SYNTAX_ERROR__".to_string(),
-        format!("unexpected token `{op}'"),
-    );
     state
         .current_cmd
-        .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+        .set_compound_syntax_error(format!("unexpected token `{op}'"));
+    state.current_cmd.set_parse_error_source(&source);
     state
         .ast
         .commands

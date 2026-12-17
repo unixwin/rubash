@@ -47,7 +47,7 @@ pub(super) fn parse_conditional_command(
         diagnostic_text,
         source_line_offset,
     ) {
-        command.insert_assignment("__RUBASH_PARSE_ERROR_COND__".to_string(), spec);
+        command.set_parse_error_cond_spec(&spec);
         if let Some(source) = conditional_offending_line(
             tokens,
             start,
@@ -56,7 +56,7 @@ pub(super) fn parse_conditional_command(
             diagnostic_text,
             source_line_offset,
         ) {
-            command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+            command.set_parse_error_source(&source);
         }
     }
     command.words.push("[[".to_string());
@@ -1953,7 +1953,7 @@ pub(super) fn conditional_eof_error_command(
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
     command.logical_line = tokens.get(start).map(|token| token.logical_line);
-    command.insert_assignment("__RUBASH_PARSE_ERROR_COND__".to_string(), spec);
+    command.set_parse_error_cond_spec(&spec);
     if let Some(source) = conditional_offending_line(
         tokens,
         start,
@@ -1962,7 +1962,7 @@ pub(super) fn conditional_eof_error_command(
         diagnostic_text,
         source_line_offset,
     ) {
-        command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+        command.set_parse_error_source(&source);
     }
     (command, tokens.len())
 }

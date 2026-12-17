@@ -829,10 +829,7 @@ fn mark_parse_time_extglob_errors(ast: &mut Ast, tokens: &[Token]) {
         if extglob_enabled_in_unit && is_unquoted_extglob_word(token) {
             for command in &mut ast.commands {
                 if command.words.iter().any(|word| word == &token.value) {
-                    command.insert_assignment(
-                        "__RUBASH_PARSE_ERROR__".to_string(),
-                        "unexpected token `('".to_string(),
-                    );
+                    command.set_parse_error_message("unexpected token `('".to_string());
                     break;
                 }
             }
@@ -1063,6 +1060,7 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
                 + text.chars().filter(|c| *c == '\n').count()
                 + usize::from(!text.ends_with('\n'))
                 + 1;
+            let mut restamped = false;
             for (name, value) in command.assignments.iter_mut() {
                 if name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" {
                     let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
@@ -1071,7 +1069,14 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
                     *value = format!(
                         "{compound}{PARSE_ERROR_FIELD_SEP}{open_line}{PARSE_ERROR_FIELD_SEP}{physical_eof}"
                     );
+                    restamped = true;
                 }
+            }
+            // rubash#4209: the structured payload mirrors the legacy
+            // encoding — after rewriting the legacy EOF_COMPOUND line
+            // fields, refresh the typed view so the two never diverge.
+            if restamped {
+                command.resync_parse_error_from_assignments();
             }
         }
         // Keep the original token stream available to the executor.  Bash
@@ -1309,16 +1314,15 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
                 state.current_cmd.line = Some(error_line);
                 state
                     .current_cmd
-                    .insert_assignment("__RUBASH_PARSE_ERROR__".to_string(), format!("`{near}'"));
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_SOURCE__".to_string(),
-                    offending_line_text(
+                    .set_parse_error_message(format!("`{near}'"));
+                state
+                    .current_cmd
+                    .set_parse_error_source(&offending_line_text(
                         tokens,
                         close,
                         state.diagnostic_text.as_deref(),
                         state.source_line_offset,
-                    ),
-                );
+                    ));
                 state
                     .ast
                     .commands
@@ -1341,8 +1345,7 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
                 state.current_cmd.line = tokens.get(opener_start).map(|token| token.position);
                 state.current_cmd.logical_line =
                     tokens.get(opener_start).map(|token| token.logical_line);
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_ERROR__".to_string(),
+                state.current_cmd.set_parse_error_message(
                     "unexpected EOF while looking for matching `)'".to_string(),
                 );
                 state
@@ -1420,12 +1423,8 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
             // site (report_command_parse_error).
             state.current_cmd.line = Some(tokens[i].position);
             state.current_cmd.logical_line = Some(tokens[i].logical_line);
-            state
-                .current_cmd
-                .insert_assignment("__RUBASH_PARSE_ERROR__".to_string(), error_msg);
-            state
-                .current_cmd
-                .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+            state.current_cmd.set_parse_error_message(error_msg);
+            state.current_cmd.set_parse_error_source(&source);
             state
                 .ast
                 .commands
@@ -1560,19 +1559,13 @@ fn try_parse_compound_start(tokens: &[Token], i: usize, state: &mut ParseState) 
                         None => {
                             let mut command = CommandNode::new();
                             command.line = Some(first.position);
-                            command.insert_assignment(
-                                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                                format!("newline{PARSE_ERROR_FIELD_SEP}{}", first.position),
-                            );
-                            command.insert_assignment(
-                                "__RUBASH_PARSE_SOURCE__".to_string(),
-                                offending_line_text(
-                                    tokens,
-                                    i + 1 + tail_start,
-                                    state.diagnostic_text.as_deref(),
-                                    state.source_line_offset,
-                                ),
-                            );
+                            command.set_parse_error_near("newline", first.position);
+                            command.set_parse_error_source(&offending_line_text(
+                                tokens,
+                                i + 1 + tail_start,
+                                state.diagnostic_text.as_deref(),
+                                state.source_line_offset,
+                            ));
                             Some(command)
                         }
                         // `a |` continues the pattern - still inside the

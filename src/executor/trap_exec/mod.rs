@@ -89,20 +89,58 @@ pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) 
     /// `{delim}{SEP}{at_line}{SEP}{warn_line}`. The message-only
     /// shapes (EOF_PAREN, COMPOUND_SYNTAX_ERROR, plain PARSE_ERROR)
     /// carry no line numbers and need nothing.
+    /// Shift one typed line field of the structured parse-error payload
+    /// (#4209 slice 1) with the same clamp-at-1 semantics as shift_slot.
+    fn shift_error_line(line: &mut usize, delta: i64) {
+        let shifted = (*line as i64 + delta).max(1) as usize;
+        *line = shifted;
+    }
     fn shift_parse_error_lines(node: &mut CommandNode, delta: i64) {
+        // rubash#4209: when the node carries the structured parse-error
+        // payload (#4209 slice 1), shift ITS typed line fields too — the
+        // structured payload and the legacy assignment mirror must stay
+        // in lockstep until the legacy write-through is retired.
+        if let Some(error) = node.parse_error.as_mut() {
+            if let Some(near) = &mut error.near {
+                shift_slot(&mut near.line, delta);
+            }
+            if let Some(compound) = &mut error.eof_compound {
+                shift_error_line(&mut compound.open_line, delta);
+                shift_error_line(&mut compound.eof_line, delta);
+            }
+            if let Some(subshell) = &mut error.eof_subshell {
+                shift_error_line(&mut subshell.open_line, delta);
+                shift_error_line(&mut subshell.eof_line, delta);
+            }
+            for warning in &mut error.heredoc_warnings {
+                shift_error_line(&mut warning.gather_line, delta);
+                shift_error_line(&mut warning.warn_line, delta);
+            }
+        }
+        let mut shifted_any = false;
         for (name, value) in node.assignments.iter_mut() {
             if name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" {
                 shift_error_field(value, 1, delta);
                 shift_error_field(value, 2, delta);
+                shifted_any = true;
             } else if name == "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__" {
                 shift_error_field(value, 0, delta);
                 shift_error_field(value, 1, delta);
+                shifted_any = true;
             } else if name == "__RUBASH_PARSE_ERROR_NEAR__" {
                 shift_error_field(value, 1, delta);
+                shifted_any = true;
             } else if name.starts_with("__RUBASH_PARSE_ERROR_HD_WARN_") && name.ends_with("__") {
                 shift_error_field(value, 1, delta);
                 shift_error_field(value, 2, delta);
+                shifted_any = true;
             }
+        }
+        // A node with markers but no structured payload (pre-migration
+        // fixture) needs no resync; a shifted node WITH one gets the
+        // typed view refreshed from the rewritten legacy values.
+        if shifted_any && node.parse_error.is_some() {
+            node.resync_parse_error_from_assignments();
         }
     }
     fn shift_node(node: &mut CommandNode, delta: i64) {

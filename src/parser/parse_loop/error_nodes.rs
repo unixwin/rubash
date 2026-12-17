@@ -1,6 +1,6 @@
 use super::super::*;
 use super::{source_line_by_number, ParseState};
-use crate::executor::markers::{DATA_DOLLAR, PARSE_ERROR_FIELD_SEP};
+use crate::executor::markers::DATA_DOLLAR;
 use crate::lexer::{Token, TokenKind};
 
 pub(super) fn separator_lacks_preceding_command(
@@ -77,10 +77,9 @@ pub(in crate::parser) fn push_unexpected_token_error_named(
             tokens[i].value.as_str()
         }
     });
-    state.current_cmd.insert_assignment(
-        "__RUBASH_PARSE_ERROR__".to_string(),
-        format!("unexpected token `{token_text}'"),
-    );
+    state
+        .current_cmd
+        .set_parse_error_message(format!("unexpected token `{token_text}'"));
     // GNU's parser aborts the input line at the error, so commands already
     // parsed from the same line never run (`{ a; } { b; }' does not run
     // `a').  Drop the trailing commands parsed from the offending line.
@@ -143,9 +142,7 @@ pub(in crate::parser) fn push_unexpected_token_error_named(
         }
         joined
     });
-    state
-        .current_cmd
-        .insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+    state.current_cmd.set_parse_error_source(&source);
     state.current_cmd.line = Some(error_line);
     state
         .ast
@@ -162,7 +159,7 @@ pub(super) fn push_parse_error_until(
 ) -> usize {
     state
         .current_cmd
-        .insert_assignment("__RUBASH_PARSE_ERROR__".to_string(), message.to_string());
+        .set_parse_error_message(message.to_string());
     let mut next_i = start + 1;
     while tokens.get(next_i).is_some() {
         let is_terminator = is_keyword(tokens, next_i, terminator);
@@ -245,10 +242,9 @@ pub(super) fn push_unclosed_paren_error(
             let token = &tokens[scan];
             if token.compound_unclosed {
                 state.current_cmd.line = Some(token.position);
-                state.current_cmd.insert_assignment(
-                    "__RUBASH_PARSE_ERROR_EOF_PAREN__".to_string(),
-                    "unexpected EOF while looking for matching `)'".to_string(),
-                );
+                state
+                    .current_cmd
+                    .set_parse_error_eof_paren("unexpected EOF while looking for matching `)'");
                 state
                     .ast
                     .commands
@@ -264,23 +260,13 @@ pub(super) fn push_unclosed_paren_error(
                         if matches!(next.kind, TokenKind::Word | TokenKind::Assignment) {
                             let mut command = CommandNode::new();
                             command.line = Some(next.position);
-                            command.insert_assignment(
-                                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                                format!(
-                                    "{raw}{PARSE_ERROR_FIELD_SEP}{}",
-                                    next.position,
-                                    raw = next.raw
-                                ),
-                            );
-                            command.insert_assignment(
-                                "__RUBASH_PARSE_SOURCE__".to_string(),
-                                offending_line_text(
-                                    tokens,
-                                    scan + 1,
-                                    state.diagnostic_text.as_deref(),
-                                    state.source_line_offset,
-                                ),
-                            );
+                            command.set_parse_error_near(&next.raw, next.position);
+                            command.set_parse_error_source(&offending_line_text(
+                                tokens,
+                                scan + 1,
+                                state.diagnostic_text.as_deref(),
+                                state.source_line_offset,
+                            ));
                             state.current_cmd = command;
                             state
                                 .ast
@@ -349,21 +335,16 @@ pub(super) fn push_unclosed_paren_error(
     }
     let eof_line = last_line + 1;
     state.current_cmd.line = state.current_cmd.line.or(Some(paren_line));
-    state.current_cmd.insert_assignment(
-        "__RUBASH_PARSE_ERROR__".to_string(),
-        "unexpected end of file".to_string(),
-    );
-    state.current_cmd.insert_assignment(
-        "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__".to_string(),
-        format!("{paren_line}{PARSE_ERROR_FIELD_SEP}{eof_line}"),
-    );
-    for (warn_index, (delimiter, at_line, warn_line)) in warned.iter().enumerate() {
-        state.current_cmd.insert_assignment(
-            format!("__RUBASH_PARSE_ERROR_HD_WARN_{warn_index}__"),
-            format!(
-                "{delimiter}{PARSE_ERROR_FIELD_SEP}{at_line}{PARSE_ERROR_FIELD_SEP}{warn_line}"
-            ),
-        );
+    state
+        .current_cmd
+        .set_parse_error_message("unexpected end of file".to_string());
+    state
+        .current_cmd
+        .set_parse_error_eof_subshell(paren_line, eof_line);
+    for (delimiter, at_line, warn_line) in warned.iter() {
+        state
+            .current_cmd
+            .push_parse_error_heredoc_warning(delimiter, *at_line, *warn_line);
     }
     state
         .ast
@@ -1166,19 +1147,13 @@ pub(in crate::parser) fn mismatched_closer_node(
     let bad = &tokens[bad_index];
     let mut command = CommandNode::new();
     command.line = Some(bad.position);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-        format!(
-            "{}{}{}",
-            bad.value.trim_end(),
-            PARSE_ERROR_FIELD_SEP,
-            bad.position
-        ),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_SOURCE__".to_string(),
-        offending_line_text(tokens, bad_index, diagnostic_text, line_offset),
-    );
+    command.set_parse_error_near(bad.value.trim_end(), bad.position);
+    command.set_parse_error_source(&offending_line_text(
+        tokens,
+        bad_index,
+        diagnostic_text,
+        line_offset,
+    ));
     command
 }
 
@@ -1367,21 +1342,10 @@ pub(super) fn compound_eof_error_node(
 
     let mut command = CommandNode::new();
     command.line = Some(open_line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR__".to_string(),
-        "unexpected end of file".to_string(),
-    );
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR_EOF_COMPOUND__".to_string(),
-        format!("{name}{PARSE_ERROR_FIELD_SEP}{name_line}{PARSE_ERROR_FIELD_SEP}{eof_line}"),
-    );
-    for (warn_index, (delimiter, at_line, warn_line)) in warned.iter().enumerate() {
-        command.insert_assignment(
-            format!("__RUBASH_PARSE_ERROR_HD_WARN_{warn_index}__"),
-            format!(
-                "{delimiter}{PARSE_ERROR_FIELD_SEP}{at_line}{PARSE_ERROR_FIELD_SEP}{warn_line}"
-            ),
-        );
+    command.set_parse_error_message("unexpected end of file".to_string());
+    command.set_parse_error_eof_compound(&name, name_line, eof_line);
+    for (delimiter, at_line, warn_line) in warned.iter() {
+        command.push_parse_error_heredoc_warning(delimiter, *at_line, *warn_line);
     }
     command
 }

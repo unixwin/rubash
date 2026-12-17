@@ -34,16 +34,13 @@ fn unexpected_token_error_node(
 ) -> CommandNode {
     let mut command = CommandNode::new();
     command.line = Some(line);
-    command.insert_assignment(
-        "__RUBASH_PARSE_ERROR__".to_string(),
-        format!("unexpected token `{token_text}'"),
-    );
+    command.set_parse_error_message(format!("unexpected token `{token_text}'"));
     if let Some(text) = diagnostic_text {
         if let Some(source) = line
             .checked_sub(source_line_offset)
             .and_then(|line_in_text| super::parse_loop::source_line_by_number(text, line_in_text))
         {
-            command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+            command.set_parse_error_source(&source);
         }
     }
     command
@@ -54,7 +51,7 @@ fn unexpected_token_error_node(
 fn unexpected_eof_error_node(tokens: &[Token], start: usize) -> CommandNode {
     let mut command = CommandNode::new();
     command.line = tokens.get(start).map(|token| token.position);
-    command.insert_assignment("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string());
+    command.mark_parse_error_eof();
     command
 }
 
@@ -111,23 +108,13 @@ pub(super) fn parse_function_command_with_diagnostic(
         let near_error = |name: &str, blame: usize, source_index: usize| {
             let mut command = CommandNode::new();
             command.line = Some(tokens[start].position);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                format!(
-                    "{name}{}{}",
-                    crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                    blame
-                ),
-            );
-            command.insert_assignment(
-                "__RUBASH_PARSE_SOURCE__".to_string(),
-                super::parse_loop::offending_line_text(
-                    tokens,
-                    source_index,
-                    diagnostic_text.map(|rc| &**rc),
-                    source_line_offset,
-                ),
-            );
+            command.set_parse_error_near(name, blame);
+            command.set_parse_error_source(&super::parse_loop::offending_line_text(
+                tokens,
+                source_index,
+                diagnostic_text.map(|rc| &**rc),
+                source_line_offset,
+            ));
             Some((command, tokens.len()))
         };
         match tokens.get(start + 1) {
@@ -258,23 +245,13 @@ pub(super) fn parse_function_command_with_diagnostic(
         if token.kind == TokenKind::Semicolon {
             let mut command = CommandNode::new();
             command.line = Some(tokens[start].position);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-                format!(
-                    ";{}{}",
-                    crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                    token.position
-                ),
-            );
-            command.insert_assignment(
-                "__RUBASH_PARSE_SOURCE__".to_string(),
-                super::parse_loop::offending_line_text(
-                    tokens,
-                    i,
-                    diagnostic_text.map(|rc| &**rc),
-                    source_line_offset,
-                ),
-            );
+            command.set_parse_error_near(";", token.position);
+            command.set_parse_error_source(&super::parse_loop::offending_line_text(
+                tokens,
+                i,
+                diagnostic_text.map(|rc| &**rc),
+                source_line_offset,
+            ));
             return Some((command, tokens.len()));
         }
     } else {
@@ -286,7 +263,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                 .max()
                 .unwrap_or(tokens[start].position),
         );
-        command.insert_assignment("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string());
+        command.mark_parse_error_eof();
         return Some((command, tokens.len()));
     }
     if tokens
@@ -301,7 +278,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                 .max()
                 .unwrap_or(tokens[start].position),
         );
-        command.insert_assignment("__RUBASH_PARSE_ERROR_EOF__".to_string(), "1".to_string());
+        command.mark_parse_error_eof();
         return Some((command, tokens.len()));
     }
     if let Some(group) = tokens
@@ -355,10 +332,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                         .count()
             });
             command.line = Some(close_line);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR__".to_string(),
-                "unexpected token `}'".to_string(),
-            );
+            command.set_parse_error_message("unexpected token `}'".to_string());
             let source_line = diagnostic_text.and_then(|text| {
                 close_line
                     .checked_sub(source_line_offset)
@@ -367,7 +341,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                     })
             });
             if let Some(line) = source_line {
-                command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), line);
+                command.set_parse_error_source(&line);
             }
             return Some((command, i + 1));
         }
@@ -599,10 +573,7 @@ pub(super) fn parse_function_command_with_diagnostic(
             };
             let mut command = CommandNode::new();
             command.line = Some(body_token.position);
-            command.insert_assignment(
-                "__RUBASH_PARSE_ERROR__".to_string(),
-                format!("unexpected token `{blame}'"),
-            );
+            command.set_parse_error_message(format!("unexpected token `{blame}'"));
             if let Some(text) = diagnostic_text {
                 if let Some(source) = body_token
                     .position
@@ -611,10 +582,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                         super::parse_loop::source_line_by_number(text, line_in_text)
                     })
                 {
-                    command.insert_assignment(
-                        "__RUBASH_PARSE_SOURCE__".to_string(),
-                        source.to_string(),
-                    );
+                    command.set_parse_error_source(&source);
                 }
             }
             return Some((command, tokens.len()));
@@ -629,24 +597,13 @@ pub(super) fn parse_function_command_with_diagnostic(
         // as a subshell and name `(' instead (rubash#2747).
         let mut command = CommandNode::new();
         command.line = Some(tokens[start].position);
-        command.insert_assignment(
-            "__RUBASH_PARSE_ERROR_NEAR__".to_string(),
-            format!(
-                "{}{}{}",
-                body_token.value,
-                crate::executor::markers::PARSE_ERROR_FIELD_SEP,
-                body_token.position
-            ),
-        );
-        command.insert_assignment(
-            "__RUBASH_PARSE_SOURCE__".to_string(),
-            super::parse_loop::offending_line_text(
-                tokens,
-                i,
-                diagnostic_text.map(|rc| &**rc),
-                source_line_offset,
-            ),
-        );
+        command.set_parse_error_near(&body_token.value, body_token.position);
+        command.set_parse_error_source(&super::parse_loop::offending_line_text(
+            tokens,
+            i,
+            diagnostic_text.map(|rc| &**rc),
+            source_line_offset,
+        ));
         return Some((command, tokens.len()));
     }
     let open_brace = i;
@@ -694,10 +651,7 @@ pub(super) fn parse_function_command_with_diagnostic(
         let mut command = CommandNode::new();
         command.line = tokens.get(i).map(|token| token.position);
         command.logical_line = tokens.get(i).map(|token| token.logical_line);
-        command.insert_assignment(
-            "__RUBASH_PARSE_ERROR__".to_string(),
-            "unexpected token `}'".to_string(),
-        );
+        command.set_parse_error_message("unexpected token `}'".to_string());
         let close_line = tokens.get(i).map_or(1, |token| token.position);
         if let Some(text) = diagnostic_text {
             if let Some(source) =
@@ -707,7 +661,7 @@ pub(super) fn parse_function_command_with_diagnostic(
                         super::parse_loop::source_line_by_number(text, line_in_text)
                     })
             {
-                command.insert_assignment("__RUBASH_PARSE_SOURCE__".to_string(), source);
+                command.set_parse_error_source(&source);
             }
         }
         return Some((command, i + 1));
