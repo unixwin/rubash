@@ -147,15 +147,22 @@ if [[ x == [[:\"bogus\":]] ]]; then echo match; else echo nomatch; fi
     );
 }
 
-/// Quotes inside the `[:` introducer keep the non-class reading: GNU prints
-/// `ok` (= no match) for `[[[:":alpha":]]]` and for `[[:":alpha":]]` — in
-/// the latter the span is `:alpha`, an invalid name.
+/// A quote right after the `[:` introducer does not make a class. GNU 5.3.20
+/// prints `ok` (= no match against `x`) for all three lines. The first and
+/// the third ARE class syntax, but the quote puts a second `:` in front of
+/// the name, so the span is `:alpha` — an invalid name (sm_loop.c:475-486).
+/// The second has no `:]` at all: it is not a class but a plain bracket
+/// expression followed by a literal `]`.
 #[test]
 fn issue2666_quote_inside_introducer_still_fails() {
     let dir = tempdir("introducer");
     let body = "\
 case x in
-[[[:\"alpha\"]])\techo bad ;;
+[[[:\":alpha\":]]])\techo bad ;;
+*)\t\techo ok ;;
+esac
+case x in
+[[[:\":alpha\"]])\techo bad ;;
 *)\t\techo ok ;;
 esac
 case x in
@@ -165,7 +172,7 @@ esac
 ";
     let stdout = run_script(&dir, "s.sh", body);
     assert_eq!(
-        stdout, "ok\nok\n",
+        stdout, "ok\nok\nok\n",
         "quotes inside the introducer are not a class (stdout: {stdout:?})"
     );
 }
