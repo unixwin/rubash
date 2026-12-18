@@ -16,6 +16,14 @@ impl Executor {
     where
         I: IntoIterator<Item = i32>,
     {
+        let statuses: Vec<i32> = statuses.into_iter().collect();
+        self.set_pipestatus_slice(&statuses);
+    }
+
+    /// `set_pipestatus` over a status slice already in hand: the plan path
+    /// writes one status per command and must not pay a `Vec` per call
+    /// (rubash#3232 R2). `set_pipestatus` is this body behind a collect.
+    pub(in crate::executor) fn set_pipestatus_slice(&mut self, statuses: &[i32]) {
         // GNU variables.c:6291 set_pipestatus_array stores into the
         // PIPESTATUS ARRAY object directly and never consults
         // att_readonly: the update lands iff the cell currently holds
@@ -56,8 +64,7 @@ impl Executor {
         // stay below the status count. Only when the cell holds MORE
         // elements than statuses does GNU delete: array_flush plus a
         // dense rebuild at 0..n, indices NOT preserved.
-        let statuses: Vec<i32> = statuses.into_iter().collect();
-        let statuses: &[i32] = if statuses.is_empty() { &[0] } else { &statuses };
+        let statuses: &[i32] = if statuses.is_empty() { &[0] } else { statuses };
         let entries = &mut self.shell_state.pipestatus;
         let count = entries.len();
         if count == 0 || count > statuses.len() {

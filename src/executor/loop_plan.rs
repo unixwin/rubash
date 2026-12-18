@@ -741,7 +741,7 @@ impl Executor {
 
             // Walker post-dispatch: PIPESTATUS for a simple command.
             if !self.pipestatus_write_absorbed.replace(false) {
-                self.set_pipestatus([self.exit_code]);
+                self.set_pipestatus_slice(&[self.exit_code]);
             }
         }
         // Walker list tail: a comsub parse error recorded by the last
