@@ -488,6 +488,85 @@ fn multiword_literal_fast_path_admits_and_constructs() {
     }
 }
 
+/// Declaration-builtin literal assignment operands (`declare x=1`) take the
+/// multi-word literal fast path; the classifier admits only plain
+/// `NAME[+]=value` with fast-literal value bytes, and the constructed node
+/// must equal the live pipeline's.
+#[test]
+fn declaration_literal_assignment_fast_path_admits_and_constructs() {
+    use super::Executor;
+    use crate::executor::assignment_helpers::is_declaration_literal_assignment_word;
+    for word in [
+        "x=1",
+        "x=",
+        "x+=1",
+        "_a1=b/c:d",
+        "x=a=b",
+        "N=1+2",
+        "x=-5",
+        "x=a,b@c%d.e",
+    ] {
+        assert!(
+            is_declaration_literal_assignment_word(word),
+            "{word:?} should admit"
+        );
+    }
+    for word in [
+        "x", "=1", "-x=1", "x=~", "x=a:~", "x=*", "x=?", "x=[a]", "x=(1 2)", "x=$y", "x=`y`",
+        "x='q'", "x=\"q\"", "x=a\\b", "x={a,b}", "x[1]=2", "x[1]+=2", "1x=1", "x=\u{e9}", "x=a b",
+        "x=<(y)",
+    ] {
+        assert!(
+            !is_declaration_literal_assignment_word(word),
+            "{word:?} should reject"
+        );
+    }
+    let mut executor = Executor::new();
+    let shapes = [
+        ("declare x=1", true),
+        ("typeset x=1", true),
+        ("local x=1", true),
+        ("export A=1 B=2", true),
+        ("readonly r=1", true),
+        ("declare -i n=1+2", true),
+        ("declare -- x+=1", true),
+        ("declare x=~", false),
+        ("declare x=a:~", false),
+        ("declare x=*", false),
+        ("declare -a a=(1 2)", false),
+        ("declare x='q'", false),
+        ("declare x=$y", false),
+        ("declare x\\=1", false),
+        ("declare a[1]=2", false),
+        ("declare -- -x=1", false),
+        // Only declaration builtins admit assignment-shaped operands.
+        ("echo x=1", false),
+        ("x=1 declare y", false),
+        ("command declare x=1", false),
+    ];
+    for (src, admitted) in shapes {
+        let tokens = crate::lexer::tokenize(src);
+        let ast = crate::parser::parse(&tokens);
+        assert_eq!(ast.commands.len(), 1, "{src:?} parses to one command");
+        let cmd = &ast.commands[0];
+        let fast = executor.try_expand_literal_words_command(cmd);
+        assert_eq!(
+            fast.is_some(),
+            admitted,
+            "{src:?} admission changed (words={:?})",
+            cmd.words
+        );
+        if let Some(expanded) = fast {
+            let piped = executor.expand_command_words(cmd).expect("pipeline failed");
+            assert_eq!(
+                format!("{expanded:?}"),
+                format!("{piped:?}"),
+                "{src:?} fast != pipeline node"
+            );
+        }
+    }
+}
+
 // rubash#875: the raw-skip helpers return beyond-the-buffer sentinels for
 // unclosed spans whose trailing escape hop (`index += 2`) lands one past
 // the end. The `$()` and backtick copy loops in mark_literal_ifs_chars

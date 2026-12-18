@@ -1717,8 +1717,17 @@ impl Executor {
         if cmd.words.len() < 2 {
             return None;
         }
+        let declaration = crate::executor::assignment_helpers::is_declaration_builtin_name(
+            cmd.words.first().map(String::as_str).unwrap_or(""),
+        );
         for (index, word) in cmd.words.iter().enumerate() {
-            if !crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
+            if !crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
+                && !(declaration
+                    && index > 0
+                    && crate::executor::assignment_helpers::is_declaration_literal_assignment_word(
+                        word,
+                    ))
+            {
                 return None;
             }
             let raw_matches = cmd

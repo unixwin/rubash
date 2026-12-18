@@ -53,6 +53,40 @@ pub(in crate::executor) fn is_expand_fast_literal_word(word: &str) -> bool {
     })
 }
 
+/// First words whose later `NAME=value` operands are assignment words
+/// (GNU parse.y W_ASSIGNMENT on declaration builtins).
+pub(in crate::executor) fn is_declaration_builtin_name(word: &str) -> bool {
+    matches!(
+        word,
+        "declare" | "typeset" | "local" | "export" | "readonly"
+    )
+}
+
+/// Literal `NAME=value` / `NAME+=value` operand of a declaration builtin:
+/// `NAME` a shell name and `value` drawn only from the fast-literal byte set
+/// (plus further `=`). No `$`, backquote, quote, backslash, brace, glob,
+/// `~`, `(`, `[` or non-ASCII byte can occur, so tilde-after-`=`/`:`
+/// expansion, word splitting, pathname expansion and compound-array
+/// handling all have nothing to act on, and the expansion pipeline returns
+/// the word unchanged (pinned against the live pipeline by
+/// `declaration_literal_assignment_fast_path_admits_and_constructs`).
+/// Anything else (arrays, `[sub]=`, quoted or expanding values) keeps the
+/// slow path; a false negative only costs speed.
+pub(in crate::executor) fn is_declaration_literal_assignment_word(word: &str) -> bool {
+    let Some((name, value)) = word.split_once('=') else {
+        return false;
+    };
+    let (base, _) = assignment_name_and_append(name);
+    is_shell_name(base)
+        && value.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'_' | b'.' | b'/' | b':' | b',' | b'-' | b'+' | b'%' | b'@' | b'='
+                )
+        })
+}
+
 pub(in crate::executor) fn assignment_name_and_append(name: &str) -> (&str, bool) {
     name.strip_suffix('+')
         .map(|base| (base, true))
