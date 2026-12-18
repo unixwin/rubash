@@ -257,8 +257,11 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
     // A background Rubash process owns its own mailbox even though it
     // inherits the parent shell identity for expansion semantics. Do not
     // reject that child merely because the marker names the parent.
-    // SIGKILL is not trappable. STOP/TSTP/CONT must use the native Windows
-    // process-state backend rather than a mailbox event.
+    // SIGKILL is not trappable. SIGSTOP must use the native Windows
+    // process-state backend rather than a mailbox event. SIGCONT (18) IS
+    // trappable (rubash#4725): deliver it to the mailbox so a `trap ... CONT`
+    // fires, and for cross-process targets also resume suspended threads via
+    // `signal_process` below.
     //
     // NOTE: these are Linux wire-format numbers (9=KILL, 17=CHLD, 18=CONT,
     // 19=STOP), and this whole branch is reachable only on the non-unix
@@ -268,7 +271,7 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
     // real kill(2) in signal_process with platform numbering. Do NOT
     // constant-ize these against libc — that would renumber the Windows
     // mailbox wire format.
-    if matches!(signal, 9 | 17 | 18 | 19) {
+    if matches!(signal, 9 | 17 | 19) {
         return Ok(false);
     }
     if !process_exists(pid) {
@@ -309,6 +312,12 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
     )?;
     std::fs::rename(&part, &full)?;
     signal_hint::signal_target(pid);
+    // rubash#4725: SIGCONT (18) must also resume a stopped target process
+    // after queuing the mailbox entry so a stopped rubash child wakes up
+    // and dispatches its CONT trap (or ignores it if untrapped).
+    if signal == 18 {
+        let _ = signal_process(pid, signal);
+    }
     Ok(true)
 }
 

@@ -167,6 +167,7 @@ pub(crate) fn fifo_wait_interrupted<S: BuildHasher>(env_vars: &HashMap<String, S
             Some(action) if !action.is_empty() => interrupted = true,
             Some(_) => {}
             None if signal == crate::signals::SIGCHLD_NUMBER => {}
+            None if signal == crate::signals::SIGCONT_NUMBER => {}
             None if signal == crate::signals::SIGQUIT_NUMBER => {}
             None => interrupted = true,
         }

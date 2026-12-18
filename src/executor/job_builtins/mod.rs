@@ -3366,6 +3366,9 @@ impl Executor {
                 // stop class for itself — a SIGTSTP addressed to the
                 // shell neither stops nor interrupts its `wait`
                 // (rubash#3467, see interactive_shell_ignores_stop_signal).
+                // POSIX / GNU: untrapped SIGCONT is non-fatal and does not
+                // interrupt `wait` (rubash#4725).
+                None if signal == crate::signals::SIGCONT_NUMBER => continue,
                 None if self.interactive_shell_ignores_stop_signal(signal) => continue,
                 None => {
                     // rubash#2233/#2346: an untrapped terminating

@@ -26,3 +26,6 @@ mod issue4660_redirect_target_expanded_once;
 mod issue4661_sleep_fastpath_redirects;
 #[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
 mod issue4729_handout_does_not_drain_parent;
+
+#[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
+mod issue4725_sigcont_trap;
