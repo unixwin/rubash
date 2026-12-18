@@ -738,6 +738,9 @@ impl Executor {
     }
 
     pub(in crate::executor) fn eval_integer_assignment_value(&self, value: &str) -> i128 {
+        if let Some(literal) = crate::builtins::test::fast_decimal(value) {
+            return i128::from(literal);
+        }
         eval_conditional_arith_value(value, &self.shell_state.env_vars).unwrap_or(0)
     }
 

@@ -2845,6 +2845,11 @@ impl Executor {
         &self,
         value: &str,
     ) -> Option<String> {
+        // A canonical decimal literal reads no variable and cannot fail:
+        // skip the scratch-table seeding (rubash#3232).
+        if crate::builtins::test::fast_decimal(value).is_some() {
+            return None;
+        }
         if eval_conditional_arith_value(value, &self.shell_state.env_vars).is_some() {
             return None;
         }
@@ -3025,6 +3030,58 @@ pub(in crate::executor) fn dense_view_element(values: &[String], index: i128) ->
     values
         .get(resolved)
         .map(|value| normalize_array_expanded_value(value.clone()))
+}
+
+#[cfg(test)]
+mod integer_literal_fast_path_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_decimal_literals_skip_scratch_eval_and_agree_with_it() {
+        let executor = Executor::new();
+        let env = &executor.shell_state.env_vars;
+        for text in ["0", "5", "42", "-7", "-0", "999999999999999999", "-12"] {
+            assert!(
+                crate::builtins::test::fast_decimal(text).is_some(),
+                "{text}"
+            );
+            assert_eq!(
+                Some(i128::from(
+                    crate::builtins::test::fast_decimal(text).unwrap()
+                )),
+                eval_conditional_arith_value(text, env),
+                "{text}"
+            );
+            assert_eq!(
+                executor.eval_integer_assignment_value(text),
+                eval_conditional_arith_value(text, env).unwrap()
+            );
+            assert!(executor.integer_assignment_eval_failure(text).is_none());
+        }
+        // Anything that is not a canonical decimal keeps the evaluator:
+        // octal-looking, signed-plus, padded, hex, empty, overlong, names.
+        for text in [
+            "08",
+            "010",
+            "+5",
+            " 5",
+            "5 ",
+            "0x10",
+            "",
+            "-",
+            "1000000000000000000",
+            "x",
+            "1+1",
+            "5#12",
+        ] {
+            assert!(
+                crate::builtins::test::fast_decimal(text).is_none(),
+                "{text}"
+            );
+        }
+        assert_eq!(executor.eval_integer_assignment_value("010"), 8);
+        assert!(executor.integer_assignment_eval_failure("08").is_some());
+    }
 }
 
 #[cfg(test)]
