@@ -24,3 +24,5 @@ mod issue4660_redirect_combined_single_expand;
 mod issue4660_redirect_target_expanded_once;
 #[path = "issues_4600_4799/issue4661_sleep_fastpath_redirects.rs"]
 mod issue4661_sleep_fastpath_redirects;
+#[path = "issues_4600_4799/issue4683_quoted_posix_class_names.rs"]
+mod issue4683_quoted_posix_class_names;
