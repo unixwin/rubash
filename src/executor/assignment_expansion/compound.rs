@@ -1,9 +1,8 @@
-use super::*;
 #[allow(unused_imports)]
 use super::scan_helpers::*;
+use super::*;
 
 impl Executor {
-
     /// Whether the compound-assignment target `name` is an associative
     /// array: the live ASSOC_VARS marking, or the declare-assoc hint for a
     /// name this command is about to declare with `declare -A` /

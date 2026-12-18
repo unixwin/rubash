@@ -1,13 +1,6 @@
 #[allow(unused_imports)]
-use super::*;
-use crate::executor::embedded_mutations::collect_command_substitution_source;
-use crate::executor::markers::{
-    ASSIGN_DATA_DQUOTE, ASSIGN_HOISTED_SQUOTE, DATA_DOLLAR, STORAGE_WORD_PREFIX,
-};
+use crate::executor::markers::{ASSIGN_DATA_DQUOTE, STORAGE_WORD_PREFIX};
 use crate::lexer::dolbrace::{scan_braced_parameter_body, BraceContext, DolbraceState};
-
-use super::*;
-
 
 /// Whether a compound-assignment element word carries ANY quoting or escape
 /// — GNU parse.y:5781 read_token_word sets W_QUOTED for a quoted segment and
@@ -140,9 +133,9 @@ pub(super) enum GluedListKind {
 /// before the span ends at `prefix_end` (char index), the text after
 /// the span resumes at `resume`.
 struct GluedListSpan {
-    prefix_end: usize,
-    resume: usize,
-    kind: GluedListKind,
+    pub(super) prefix_end: usize,
+    pub(super) resume: usize,
+    pub(super) kind: GluedListKind,
 }
 
 fn glued_list_kind(body: &str) -> Option<GluedListKind> {
@@ -296,8 +289,7 @@ pub(in crate::executor) fn token_has_hoisted_quote_carriers(token_raw: &str) -> 
     // BARE sentinels only: the escaped member of an `E400 + c` pair is
     // user data, not a hoisted carrier (rubash#840).
     [
-        crate::executor::markers::ASSIGN_HOISTED_SQUOTE,
-        crate::executor::markers::ASSIGN_DATA_DQUOTE,
+        crate::executor::markers::crate::executor::markers::ASSIGN_DATA_DQUOTE,
         crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
     ]
     .iter()
@@ -543,7 +535,7 @@ pub(super) fn compound_element_expansion_text(expanded: &str) -> String {
     }
     let text = text;
     // Command-substitution output spliced by the walker carries its
-    // protection carriers (`$`->\x1f DATA_DOLLAR, backtick->\x1a,
+    // protection carriers (`$`->\x1f backtick->\x1a,
     // backslash->\x15, control bytes as U+E319<hex>; payload escapes). At this element-text boundary they must decode to real
     // characters before quote_array_value serializes them — GNU's spliced
     // comsub bytes (subst.c:6682 read_comsub output) are plain word data

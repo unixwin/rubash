@@ -3,7 +3,7 @@ use crate::executor::embedded_mutations::collect_command_substitution_source;
 use crate::executor::markers::{
     ASSIGN_DATA_DQUOTE, ASSIGN_HOISTED_SQUOTE, DATA_DOLLAR, STORAGE_WORD_PREFIX,
 };
-use crate::lexer::dolbrace::{scan_braced_parameter_body, BraceContext, DolbraceState};
+use crate::lexer::dolbrace::{BraceContext, DolbraceState};
 
 mod compound;
 mod scan_helpers;
@@ -556,7 +556,9 @@ pub(super) fn compound_element_diag_word(token_raw: &str, assoc: bool) -> Compou
 ///   word as a bare `[`. Quoting just the bracket keeps the rest of the
 ///   product's text (and its expansions) untouched. A product with its
 ///   own `]` is safe: the span closes inside the word.
-pub(super) fn compound_brace_product_transport(product: &crate::expand::braces::BraceProduct) -> String {
+pub(super) fn compound_brace_product_transport(
+    product: &crate::expand::braces::BraceProduct,
+) -> String {
     if product.sequence_null {
         "''".to_string()
     } else if product.text == "`" {
