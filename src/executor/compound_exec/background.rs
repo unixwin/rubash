@@ -1131,6 +1131,14 @@ impl Executor {
         };
         let mut extra_handles: Vec<crate::fd::HANDLE> = Vec::new();
         let mut fd_shared_dups: HashMap<usize, crate::fd::HANDLE> = HashMap::new();
+        // rubash#4598: a materialized text carrier is keyed in
+        // fd_shared_dups by its Rc address. The Rc is local to one
+        // loop iteration, so without a keep-alive the address is
+        // freed at iteration end and a later fd's materialization
+        // can land on it, silently inheriting the earlier fd's dup
+        // (ABA). Every materialized Rc stays alive until the
+        // delivery loop is done.
+        let mut materialized_keepalive: Vec<Rc<crate::executor::fd_table::FileFd>> = Vec::new();
         for (fd, entry) in &self.fd_table.entries {
             if *fd < 3 || entry.closed {
                 continue;
@@ -1152,6 +1160,9 @@ impl Executor {
             } else {
                 None
             };
+            if let Some(materialized) = &materialized_text {
+                materialized_keepalive.push(materialized.clone());
+            }
             let read_delivery = match &entry.read {
                 Some(FdReadEndpoint::File(f)) => Some((
                     f.handle,

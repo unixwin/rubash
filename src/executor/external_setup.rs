@@ -3027,6 +3027,8 @@ impl Executor {
         // after the unlink.
         let adhoc = std::mem::take(&mut *self.shell_state.procsub_adhoc_carriers.borrow_mut());
         for path in adhoc {
+            // rubash#4598: the registry entry dies with its carrier.
+            self.forget_procsub_stream(&path);
             let _ = fs::remove_file(path);
         }
         if let Some(error) = error {
@@ -3171,6 +3173,8 @@ impl Executor {
         // script with the body's status. Diagnostics the body
         // itself prints still go out on its own stderr.
         let _ = self.execute_persistent_output_process_substitution(&source, input, None);
+        // rubash#4598: the registry entry dies with its carrier.
+        self.forget_procsub_stream(&path);
         let _ = fs::remove_file(path);
         // rubash#1871: the fd dies with the assignment command, exactly
         // like the input side's command-scoped close (#545 cell 2/3,
@@ -3192,9 +3196,12 @@ impl Executor {
         files: ProcessSubstitutionFiles,
     ) {
         for path in files.inputs {
+            // rubash#4598: the registry entry dies with its carrier.
+            self.forget_procsub_stream(&path);
             let _ = fs::remove_file(path);
         }
         for output in files.outputs {
+            self.forget_procsub_stream(&output.path);
             let _ = fs::remove_file(output.path);
         }
     }
@@ -4046,6 +4053,15 @@ impl Executor {
         Ok(path)
     }
 
+    /// rubash#4598: a registered stream's entry dies with its
+    /// carrier file. The registry is the in-shell serving index
+    /// for live carriers, not an archive — before this, entries
+    /// (each pinning a full copy of the stream's bytes)
+    /// accumulated for the life of the shell.
+    pub(in crate::executor) fn forget_procsub_stream(&self, path: &std::path::Path) {
+        self.shell_state.procsub_streams.borrow_mut().remove(path);
+    }
+
     /// Serve the remaining bytes of a process-substitution stream opened
     /// through its temp-path carrier, advancing the shared offset to EOF
     /// (GNU: the word is a `/dev/fd/N` pipe dup — redir.c:1183
@@ -4281,5 +4297,51 @@ mod mapfile_drain_redirect_form_tests {
             &words(&["mapfile", "arr"]),
             &functions
         ));
+    }
+}
+
+#[cfg(test)]
+mod procsub_stream_registry_tests {
+    /// rubash#4598: `write_process_substitution_temp_bytes` registers
+    /// every carrier in `ShellState::procsub_streams`, and nothing
+    /// ever removed an entry — a long-lived shell pinned a full copy
+    /// of every process substitution's bytes forever. Entries must
+    /// die with their carrier files at command finish.
+    #[test]
+    fn procsub_stream_entries_die_with_their_carriers() {
+        let mut executor = crate::executor::Executor::new();
+        let status = crate::script_driver::run_source(
+            &mut executor,
+            "read -r line < <(printf 'hi\\n')",
+            false,
+        );
+        assert_eq!(status, 0);
+        let streams = executor.shell_state.procsub_streams.borrow();
+        assert!(
+            streams.is_empty(),
+            "procsub_streams leaked {} entr{} past command finish: {:?}",
+            streams.len(),
+            if streams.len() == 1 { "y" } else { "ies" },
+            streams.keys().collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn procsub_stream_entries_die_for_materialized_text_carriers() {
+        let mut executor = crate::executor::Executor::new();
+        let status = crate::script_driver::run_source(
+            &mut executor,
+            "exec 4<<< four\ncat <(cat <&4)",
+            false,
+        );
+        assert_eq!(status, 0);
+        let streams = executor.shell_state.procsub_streams.borrow();
+        assert!(
+            streams.is_empty(),
+            "procsub_streams leaked {} entr{} past command finish: {:?}",
+            streams.len(),
+            if streams.len() == 1 { "y" } else { "ies" },
+            streams.keys().collect::<Vec<_>>()
+        );
     }
 }
