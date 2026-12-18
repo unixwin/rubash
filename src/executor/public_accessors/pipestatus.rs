@@ -97,13 +97,16 @@ impl Executor {
         // (rubash#2524). Sync cell and mirror from the vector
         // whenever they exist; absent representations stay absent
         // (the dynamic views own those faces).
-        let has_cell = matches!(
-            self.shell_state
-                .variables
-                .get("PIPESTATUS")
-                .map(|variable| &variable.value),
-            Some(crate::shell::ShellValue::IndexedArray(_))
-        );
+        // rubash#3232 R2: a store whose mutators never named PIPESTATUS
+        // cannot hold its array cell, so the ordered-map probe is skipped.
+        let has_cell = !self.shell_state.variables.pipestatus_cell_untouched()
+            && matches!(
+                self.shell_state
+                    .variables
+                    .get("PIPESTATUS")
+                    .map(|variable| &variable.value),
+                Some(crate::shell::ShellValue::IndexedArray(_))
+            );
         let has_mirror = self.shell_state.env_vars.get("PIPESTATUS").is_some();
         if has_cell || has_mirror {
             let entries_map: std::collections::BTreeMap<usize, String> = self
