@@ -2846,19 +2846,26 @@ fn seed_arith_scratch_env(
     // evaluator probes `nounset` off the table at the unbound check),
     // and the locale / line / exp-expanded channels the value reader
     // resolves through the table.
-    let mut implicit_keys: Vec<String> = vec![
-        crate::executor::types::UNSET_DYNAMIC_VARS.to_string(),
-        "LC_ALL".to_string(),
-        "__RUBASH_CURRENT_LINE".to_string(),
-        "__RUBASH_ARITH_EXP_EXPANDED".to_string(),
-    ];
-    for name in crate::builtins::set::shell_option_names() {
-        implicit_keys.push(format!("__RUBASH_SETOPT_{}", name.replace('-', "_")));
-    }
-    implicit_keys.push("__RUBASH_SETOPT_restricted".to_string());
+    // The key list is a pure function of the static option table, so it
+    // is built once per process (it used to be rebuilt with ~40
+    // `format!`/`to_string` allocations on every conditional evaluation).
+    static IMPLICIT_KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let implicit_keys = IMPLICIT_KEYS.get_or_init(|| {
+        let mut keys: Vec<String> = vec![
+            crate::executor::types::UNSET_DYNAMIC_VARS.to_string(),
+            "LC_ALL".to_string(),
+            "__RUBASH_CURRENT_LINE".to_string(),
+            "__RUBASH_ARITH_EXP_EXPANDED".to_string(),
+        ];
+        for name in crate::builtins::set::shell_option_names() {
+            keys.push(format!("__RUBASH_SETOPT_{}", name.replace('-', "_")));
+        }
+        keys.push("__RUBASH_SETOPT_restricted".to_string());
+        keys
+    });
     for key in implicit_keys {
-        if let Some(stored) = env_vars.get(&key) {
-            scratch.insert(key, stored.clone());
+        if let Some(stored) = env_vars.get(key) {
+            scratch.insert(key.clone(), stored.clone());
         }
     }
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
