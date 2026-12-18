@@ -2859,6 +2859,78 @@ fn pathmatrix_bridge_openssh_family_members_cross_verbatim() {
 
 #[cfg(windows)]
 #[test]
+fn pathmatrix_bridge_mosh_argv_crosses_verbatim() {
+    // rubash#4747 (ruling 2026-12-18): mosh joins the bridge class by
+    // the same platform property as ssh — its trailing command words
+    // are interpreted on the remote host, so whitelist-root shapes in
+    // them name files in the REMOTE namespace (`mosh host cat
+    // /etc/hosts` must not land on the local tree's etc\hosts). The
+    // token set mirrors the ssh pin's discriminating shapes: the
+    // /etc quartet face, the /tmp map, a root-mapped virtual root and
+    // the /mnt drive form all cross byte-for-byte.
+    let root = i164_fixture_root();
+    let env_vars = i164_rooted_env(&root);
+    let mosh = PathBuf::from(r"C:\Program Files\Mosh\mosh.exe");
+
+    let args = [
+        "deploy@build-box",
+        "cat",
+        "/etc/hosts",
+        "/tmp/x",
+        "/var/log/syslog",
+        "/mnt/c/Windows/win.ini",
+    ];
+    assert_eq!(
+        child_argv(&mosh, &args, &env_vars),
+        args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>()
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(windows)]
+#[test]
+fn pathmatrix_bridge_exclusion_docker_still_translates() {
+    // rubash#4747 boundary pin: docker is NOT a namespace bridge and
+    // stays out of the class — its argv mixes namespaces in a single
+    // command line (the -v host side and the image operand are local,
+    // only some words belong to the container), so no uniform
+    // namespace owns the whole argv the way it does for wsl/ssh/mosh.
+    // The same whitelist-root shapes therefore take the native funnel
+    // exactly as for any other native child (expectations mirror the
+    // class-scoped sibling pin). This guards the class boundary
+    // against widening by individual-tool requests.
+    let root = i164_fixture_root();
+    let env_vars = i164_rooted_env(&root);
+    let mut env_with_home = env_vars.clone();
+    env_with_home.insert("HOME".to_string(), r"C:\Users\i164home".to_string());
+    let docker = PathBuf::from(r"C:\Program Files\Docker\docker.exe");
+
+    assert_eq!(
+        child_argv(&docker, &["/tmp/x"], &env_vars),
+        vec![std::env::temp_dir()
+            .join("x")
+            .to_string_lossy()
+            .into_owned()]
+    );
+    assert_eq!(
+        child_argv(&docker, &["/home/u/x"], &env_with_home),
+        vec![r"C:\Users\u\x".to_string()]
+    );
+    assert_eq!(
+        child_argv(&docker, &["/usr/bin"], &env_vars),
+        vec![root.join("usr").join("bin").to_string_lossy().into_owned()]
+    );
+    assert_eq!(
+        child_argv(&docker, &["/c/Windows"], &env_vars),
+        vec![r"C:\Windows".to_string()]
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(windows)]
+#[test]
 fn pathmatrix_bridge_exclusion_is_class_scoped_native_still_translates() {
     // The exclusion is scoped to the bridge class: a native child
     // takes the same shapes through the funnel exactly as before
