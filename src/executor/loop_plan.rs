@@ -735,7 +735,13 @@ impl Executor {
                 self.shell_state.history_comment_char_armed = true;
             }
             self.retire_preopened_from_generation(command_generation);
-            self.sync_dynamic_assoc_cells();
+            // The boundary reconcile has nothing to do while no typed cell
+            // named BASH_ALIASES / BASH_CMDS can exist (the store records
+            // every mutator that names them), which spares two ordered-map
+            // probes per command.
+            if !self.shell_state.variables.dynamic_assoc_cells_untouched() {
+                self.sync_dynamic_assoc_cells();
+            }
             #[cfg(debug_assertions)]
             self.verify_typed_cells();
 
