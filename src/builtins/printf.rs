@@ -323,10 +323,22 @@ where
             assign_printf_output(env_vars, name, rendered.output_text(), variables, stderr)?;
     } else {
         let mut pass_boundary = pass_boundary;
+        // GNU line-buffers stdout (shell.c:1921-1922 sh_setlinebuf):
+        // stdout text stays buffered until a newline or the end-of-builtin
+        // flush, while stderr diagnostics emit immediately. That keeps
+        // multi-line conversions interleaved (`printf '%d\n' 5 bad 7` ->
+        // 5, diag, 0, 7; rubash#3324) while placing all diagnostics on a
+        // single line ahead of that line's formatted text (`printf '%d %d\n'
+        // 08 09 2>&1` -> diag 08, diag 09, `0 0`; rubash#4726).
+        let mut pending_stdout: Vec<u8> = Vec::new();
         for segment in &rendered.segments {
             match segment {
                 PrintfSegment::Text(text) => {
-                    stdout.write_all(&escape::raw_bytes(text))?;
+                    pending_stdout.extend_from_slice(&escape::raw_bytes(text));
+                    if let Some(last_nl) = pending_stdout.iter().rposition(|&b| b == b'\n') {
+                        stdout.write_all(&pending_stdout[..=last_nl])?;
+                        pending_stdout.drain(..=last_nl);
+                    }
                 }
                 PrintfSegment::Error(body) => {
                     writeln!(stderr, "{body}")?;
@@ -340,6 +352,9 @@ where
                     }
                 }
             }
+        }
+        if !pending_stdout.is_empty() {
+            stdout.write_all(&pending_stdout)?;
         }
     }
 
