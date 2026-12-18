@@ -3343,33 +3343,47 @@ impl Executor {
         }
         let posixly = self.shell_state.env_vars.shell_option_enabled("posix");
         let mut interrupt = None;
-        for &signal in &signals {
+        let mut requeue = Vec::with_capacity(signals.len());
+        let mut iter = signals.into_iter();
+        while let Some(signal) = iter.next() {
             // SIGCHLD only breaks out of `wait` under posixly_correct.
             // SIGCHLD follows the target numbering (17 Linux / 20 Darwin)
             // via kill::SIGCHLD_NUMBER; the non-unix mailbox wire format
             // keeps Linux numbering by contract.
             if signal == crate::signals::SIGCHLD_NUMBER && !posixly {
+                requeue.push(signal);
                 continue;
             }
             let Some(name) = super::trap_exec::signal_trap_name(signal) else {
+                requeue.push(signal);
                 continue;
             };
             match crate::builtins::trap::get_trap_action(&self.shell_state.env_vars, &name) {
                 Some(action) if !action.is_empty() => {
+                    requeue.push(signal);
+                    requeue.extend(iter);
                     interrupt = Some(signal);
                     break;
                 }
                 // Explicitly ignored (trap '' USR1) or SIGCHLD under posix:
                 // not fatal, not interrupting.
-                Some(_) => continue,
+                Some(_) => {
+                    requeue.push(signal);
+                    continue;
+                }
+                // POSIX / GNU: untrapped SIGCONT is non-fatal, does not
+                // interrupt `wait`, and is consumed rather than requeued so
+                // a trap installed later cannot fire on the stale delivery
+                // (rubash#4725).
+                None if signal == crate::signals::SIGCONT_NUMBER => continue,
                 // jobs.c:4949-4957: an interactive shell ignores the
                 // stop class for itself — a SIGTSTP addressed to the
                 // shell neither stops nor interrupts its `wait`
                 // (rubash#3467, see interactive_shell_ignores_stop_signal).
-                // POSIX / GNU: untrapped SIGCONT is non-fatal and does not
-                // interrupt `wait` (rubash#4725).
-                None if signal == crate::signals::SIGCONT_NUMBER => continue,
-                None if self.interactive_shell_ignores_stop_signal(signal) => continue,
+                None if self.interactive_shell_ignores_stop_signal(signal) => {
+                    requeue.push(signal);
+                    continue;
+                }
                 None => {
                     // rubash#2233/#2346: an untrapped terminating
                     // signal GNU catches, interrupting the wait, is the
@@ -3401,7 +3415,7 @@ impl Executor {
                   // gives None for out-of-range) are dropped with the rest.
             }
         }
-        crate::signals::requeue_pending_signals(signals);
+        crate::signals::requeue_pending_signals(requeue);
         Ok(interrupt.map(|signal| 128 + signal))
     }
 

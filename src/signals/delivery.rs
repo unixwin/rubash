@@ -260,8 +260,8 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
     // SIGKILL is not trappable. SIGSTOP must use the native Windows
     // process-state backend rather than a mailbox event. SIGCONT (18) IS
     // trappable (rubash#4725): deliver it to the mailbox so a `trap ... CONT`
-    // fires, and for cross-process targets also resume suspended threads via
-    // `signal_process` below.
+    // fires, while `kill_pid` also invokes `signal_process` for cross-process
+    // targets so suspended threads are resumed and native errors propagate.
     //
     // NOTE: these are Linux wire-format numbers (9=KILL, 17=CHLD, 18=CONT,
     // 19=STOP), and this whole branch is reachable only on the non-unix
@@ -312,12 +312,6 @@ pub(crate) fn deliver_rubash_signal(pid: u32, signal: i32) -> io::Result<bool> {
     )?;
     std::fs::rename(&part, &full)?;
     signal_hint::signal_target(pid);
-    // rubash#4725: SIGCONT (18) must also resume a stopped target process
-    // after queuing the mailbox entry so a stopped rubash child wakes up
-    // and dispatches its CONT trap (or ignores it if untrapped).
-    if signal == 18 {
-        let _ = signal_process(pid, signal);
-    }
     Ok(true)
 }
 
@@ -596,6 +590,19 @@ pub(crate) fn kill_pid(pid: i32, signal: i32) -> KillPidVerdict {
             KillPidVerdict::InvalidSignal
         } else {
             KillPidVerdict::Failed("No such process".to_string())
+        };
+    }
+
+    // rubash#4725: on the non-unix mailbox path, cross-process SIGCONT (18)
+    // must BOTH enqueue a mailbox notification (so a trapped CONT runs) AND
+    // natively resume any suspended threads via `signal_process` — a mailbox
+    // write error must not block resuming a stopped target, and a native
+    // resume failure must propagate rather than falsely reporting Delivered.
+    if signal == 18 && pid != std::process::id() {
+        let _ = deliver_rubash_signal(pid, signal);
+        return match signal_process(pid, signal) {
+            Ok(()) => KillPidVerdict::Delivered,
+            Err(message) => KillPidVerdict::Failed(message.to_string()),
         };
     }
 

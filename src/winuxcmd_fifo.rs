@@ -154,25 +154,35 @@ pub(crate) fn fifo_wait_interrupted<S: BuildHasher>(env_vars: &HashMap<String, S
         return false;
     }
     let mut interrupted = false;
-    for &signal in &signals {
+    let mut requeue = Vec::with_capacity(signals.len());
+    for signal in signals {
         // The trap_exec name composition (signal_trap_name), spelled
         // through the public kill path: that module is executor-private,
         // and its whole body is this one translate + SIG prefix.
         let Some(name) =
             crate::signals::translate_signal(&signal.to_string()).map(|n| format!("SIG{n}"))
         else {
+            requeue.push(signal);
             continue;
         };
         match crate::builtins::trap::get_trap_action(env_vars, &name) {
-            Some(action) if !action.is_empty() => interrupted = true,
-            Some(_) => {}
-            None if signal == crate::signals::SIGCHLD_NUMBER => {}
+            Some(action) if !action.is_empty() => {
+                interrupted = true;
+                requeue.push(signal);
+            }
+            Some(_) => requeue.push(signal),
+            None if signal == crate::signals::SIGCHLD_NUMBER => requeue.push(signal),
+            // Untrapped SIGCONT is non-fatal and consumed here so it cannot
+            // fire a `trap ... CONT` installed later (rubash#4725).
             None if signal == crate::signals::SIGCONT_NUMBER => {}
-            None if signal == crate::signals::SIGQUIT_NUMBER => {}
-            None => interrupted = true,
+            None if signal == crate::signals::SIGQUIT_NUMBER => requeue.push(signal),
+            None => {
+                interrupted = true;
+                requeue.push(signal);
+            }
         }
     }
-    crate::signals::requeue_pending_signals(signals);
+    crate::signals::requeue_pending_signals(requeue);
     interrupted
 }
 
