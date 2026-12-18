@@ -5,6 +5,8 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(CommandNode, ProcessSubstitutionFiles), ExecuteError> {
+        #[cfg(test)]
+        PROCSUB_MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
         let mut rewritten = cmd.clone();
         let mut files = ProcessSubstitutionFiles::default();
         // rubash#1184 f4: every output substitution materialized here is
