@@ -1874,6 +1874,193 @@ impl Executor {
         Some(expanded)
     }
 
+    /// Whitelist fast path for a simple command whose operands are fast
+    /// literals plus whole-word unquoted `$(( ... ))` expansions over a
+    /// side-effect-free integer grammar (`f $(( $1 - 1 ))`).
+    ///
+    /// The generic per-word pipeline (substitution-span scans, brace and
+    /// positional probes, IFS marking, field-split and glob stages) costs
+    /// more than the arithmetic itself for this shape. Admission is a
+    /// whitelist (rubash#117 discipline - doubt falls through, and a
+    /// failed evaluation falls through to the real pipeline so every
+    /// diagnostic and status flag comes from the one true site):
+    /// - first word is a fast literal outside the dispatch/declaration
+    ///   verbs, no expandable structure, every raw equals its cooked word;
+    /// - the body holds only digits, blanks, the operators
+    ///   `+ - * / % < > ! ~ & | ^ ? :` (no `=`, no `++`/`--`, no parens,
+    ///   quotes or backslashes) and `$1`..`$9` positional operands (named
+    ///   variables stay on the pipeline: dynamic ones such as RANDOM must
+    ///   be read exactly once);
+    /// - each operand resolves to a canonical non-negative decimal
+    ///   (the textual splice GNU's expand_arith_string performs is then
+    ///   the identity on spacing and cannot inject syntax or assignments),
+    ///   so the evaluation is pure and re-running it on fall-through is
+    ///   unobservable;
+    /// - IFS holds no digit or `-`, so the numeric result cannot split,
+    ///   and the result carries no glob/quote byte.
+    pub(in crate::executor) fn try_expand_arith_arg_command(
+        &mut self,
+        cmd: &CommandNode,
+    ) -> Option<CommandNode> {
+        if cmd.words.len() < 2 || !cmd.words.iter().skip(1).any(|word| word.starts_with("$((")) {
+            return None;
+        }
+        let first = cmd.words.first()?;
+        if !crate::executor::assignment_helpers::is_expand_fast_literal_word(first)
+            || matches!(
+                first.as_str(),
+                "[" | "]"
+                    | "="
+                    | "[["
+                    | "command"
+                    | "builtin"
+                    | "exec"
+                    | "eval"
+                    | "source"
+                    | "."
+                    | "declare"
+                    | "typeset"
+                    | "local"
+                    | "export"
+                    | "readonly"
+                    | "let"
+                    | "time"
+            )
+        {
+            return None;
+        }
+        if Self::command_has_expandable_structure(cmd) {
+            return None;
+        }
+        for (index, word) in cmd.words.iter().enumerate() {
+            if !cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| metadata.raw == *word)
+            {
+                return None;
+            }
+        }
+        let ifs = self
+            .shell_state
+            .env_vars
+            .get("IFS")
+            .map(String::as_str)
+            .unwrap_or(" \t\n");
+        if ifs.bytes().any(|b| b.is_ascii_digit() || b == b'-') {
+            return None;
+        }
+        // Resolve every operand first (pure reads), then evaluate in
+        // word order.
+        let mut sources: Vec<Option<String>> = Vec::with_capacity(cmd.words.len());
+        for (index, word) in cmd.words.iter().enumerate() {
+            if index == 0 {
+                sources.push(None);
+            } else if word.starts_with("$((") {
+                sources.push(Some(self.splice_arith_arg_operands(word)?));
+            } else if crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
+                sources.push(None);
+            } else {
+                return None;
+            }
+        }
+        let mut words = Vec::with_capacity(cmd.words.len());
+        for (word, source) in cmd.words.iter().zip(sources) {
+            match source {
+                None => words.push(word.clone()),
+                Some(expression) => {
+                    let value = self.eval_arithmetic_expansion_value(&expression)?;
+                    words.push(value.to_string());
+                }
+            }
+        }
+        debug_assert!(
+            self.arrayref_operand_marks(cmd)
+                .iter()
+                .all(|marked| !*marked),
+            "arith-arg words must never carry ARRAYREF marks: {:?}",
+            cmd.words
+        );
+        let mut expanded = CommandNode::new();
+        expanded.words = words;
+        if Self::preserves_word_metadata(cmd) {
+            expanded.word_metadata = cmd.word_metadata.clone();
+        }
+        expanded.time_head_plain_word = cmd.time_head_plain_word;
+        expanded.pipe = cmd.pipe;
+        expanded.background = cmd.background;
+        expanded.and_or = cmd.and_or;
+        expanded.inverted = cmd.inverted;
+        expanded.arithmetic_command = cmd.arithmetic_command.clone();
+        expanded.conditional_command = cmd.conditional_command.clone();
+        expanded.brace_group = cmd.brace_group.clone();
+        expanded.line = cmd.line;
+        expanded.first_word_end_line = cmd.first_word_end_line;
+        expanded.first_element_redirect = cmd.first_element_redirect;
+        expanded.time_prefix_first_element_end_line = cmd.time_prefix_first_element_end_line;
+        Some(expanded)
+    }
+
+    /// Admit one raw `$(( body ))` word for [`Self::try_expand_arith_arg_command`]
+    /// and return its body with every `$1`..`$9` operand replaced by
+    /// the canonical non-negative decimal it names. `None` declines.
+    fn splice_arith_arg_operands(&self, word: &str) -> Option<String> {
+        let body = word.strip_prefix("$((")?.strip_suffix("))")?;
+        if body.trim().is_empty() || body.contains("++") || body.contains("--") {
+            return None;
+        }
+        let bytes = body.as_bytes();
+        let mut out = String::with_capacity(body.len() + 8);
+        let mut i = 0;
+        while i < bytes.len() {
+            let b = bytes[i];
+            match b {
+                b' '
+                | b'0'..=b'9'
+                | b'+'
+                | b'-'
+                | b'*'
+                | b'/'
+                | b'%'
+                | b'<'
+                | b'>'
+                | b'!'
+                | b'~'
+                | b'&'
+                | b'|'
+                | b'^'
+                | b'?'
+                | b':' => {
+                    out.push(b as char);
+                    i += 1;
+                }
+                b'$' => {
+                    let start = i + 1;
+                    let first = *bytes.get(start)?;
+                    let value = if (b'1'..=b'9').contains(&first) {
+                        i = start + 1;
+                        self.shell_state
+                            .positional_window()
+                            .get(usize::from(first - b'0') - 1)?
+                            .clone()
+                    } else {
+                        return None;
+                    };
+                    // Canonical non-negative decimal only: no sign to fuse
+                    // with a neighbouring operator, no octal/padding forms.
+                    if value.starts_with('-')
+                        || crate::builtins::test::fast_decimal(&value).is_none()
+                    {
+                        return None;
+                    }
+                    out.push_str(&value);
+                }
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
     /// Resolve one `[ $VAR -op B ]` operand to its expanded word: literals
     /// pass through unchanged (the shared whitelist proves the pipeline is
     /// the identity on them); a simple `$NAME` reads through the same chain
@@ -2096,6 +2283,12 @@ impl Executor {
         // paid the full expansion pipeline per iteration for a single
         // scalar read. Same whitelist discipline, same constructed shape.
         if let Some(expanded) = self.try_expand_test_var_int_command(cmd) {
+            return Ok(expanded);
+        }
+        // Whole-word `$(( ... ))` argument twin (function-call recursion
+        // shape `f $(( $1 - 1 ))`): the per-word pipeline's pre-scans cost
+        // more than the pure integer evaluation they wrap.
+        if let Some(expanded) = self.try_expand_arith_arg_command(cmd) {
             return Ok(expanded);
         }
 

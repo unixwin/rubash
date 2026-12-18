@@ -353,6 +353,98 @@ fn test_var_int_fast_path_admits_and_constructs() {
     }
 }
 
+/// Whole-word `$(( ... ))` argument fast path (`f $(( $1 - 1 ))`):
+/// admission (side-effect-free integer grammar over `$1`..`$9`
+/// positionals holding canonical non-negative decimals) and construction
+/// identical to the slow pipeline. Every doubt shape declines.
+#[test]
+fn arith_arg_fast_path_admits_and_constructs() {
+    use super::Executor;
+    let mut executor = Executor::new();
+    executor.shell_state.positional_params = vec![
+        "10".to_string(),
+        "3".to_string(),
+        "-4".to_string(),
+        "007".to_string(),
+        "x=5".to_string(),
+        String::new(),
+    ];
+    for (src, expected) in [
+        ("f $(( $1 - 1 ))", vec!["f", "9"]),
+        ("f $(( $1 * $2 + 1 ))", vec!["f", "31"]),
+        ("f a $(( $1 / $2 )) b", vec!["f", "a", "3", "b"]),
+        ("f $(( 2 - 5 ))", vec!["f", "-3"]),
+        ("f $(( $1 > $2 ? 1 : 0 ))", vec!["f", "1"]),
+        ("f $(( $1 % $2 )) $(( $2 << 2 ))", vec!["f", "1", "12"]),
+    ] {
+        let tokens = crate::lexer::tokenize(src);
+        let ast = crate::parser::parse(&tokens);
+        assert_eq!(ast.commands.len(), 1, "{src:?} parses to one command");
+        let cmd = &ast.commands[0];
+        let Some(expanded) = executor.try_expand_arith_arg_command(cmd) else {
+            panic!("{src:?} declined (words={:?})", cmd.words);
+        };
+        let expected: Vec<String> = expected.into_iter().map(str::to_string).collect();
+        assert_eq!(expanded.words, expected, "{src:?} words changed");
+        let piped = executor.expand_command_words(cmd).expect("pipeline failed");
+        assert_eq!(
+            expanded.words, piped.words,
+            "{src:?} fast words != pipeline words"
+        );
+    }
+    // Declined shapes keep the slow path (admission unchanged).
+    for src in [
+        "f \"$(( $1 - 1 ))\"",
+        "f $(( $3 + 1 ))",
+        "f $(( $4 + 1 ))",
+        "f $(( $5 + 1 ))",
+        "f $(( $6 + 1 ))",
+        "f $(( $7 + 1 ))",
+        "f $(( $1 / 0 ))",
+        "f $(( x + 1 ))",
+        "f $(( $x + 1 ))",
+        "f $(( i++ ))",
+        "f $(( i = 3 ))",
+        "f $(( 1 == 1 ))",
+        "f $(( 3--1 ))",
+        "f $(( (1 + 2) ))",
+        "f $(( ))",
+        "f $(( 1 + 1 )) $x",
+        "f $(( $1 - 1 ))$x",
+        "f $(( 1 + 1 )) > out",
+        "FOO=1 f $(( 1 + 1 ))",
+        "eval $(( 1 + 1 ))",
+        "declare $(( 1 + 1 ))",
+        "$(( 1 + 1 ))",
+        "f $(( ${1} - 1 ))",
+    ] {
+        let tokens = crate::lexer::tokenize(src);
+        let ast = crate::parser::parse(&tokens);
+        if ast.commands.len() != 1 {
+            continue;
+        }
+        let cmd = &ast.commands[0];
+        assert!(
+            executor.try_expand_arith_arg_command(cmd).is_none(),
+            "{src:?} admitted (words={:?})",
+            cmd.words
+        );
+    }
+    // A digit or `-` in IFS can split the numeric result: decline.
+    executor
+        .shell_state
+        .env_vars
+        .insert("IFS".into(), "1".into());
+    let tokens = crate::lexer::tokenize("f $(( $1 - 1 ))");
+    let ast = crate::parser::parse(&tokens);
+    assert!(
+        executor
+            .try_expand_arith_arg_command(&ast.commands[0])
+            .is_none(),
+        "digit IFS admitted"
+    );
+}
+
 /// Proof pin for the ARRAYREF-marks argument in
 /// `try_expand_literal_words_command`: no word the shared whitelist
 /// admits can ever satisfy `split_assignment_word` (leading-word skip)
