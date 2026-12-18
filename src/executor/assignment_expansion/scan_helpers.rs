@@ -1,5 +1,8 @@
+use crate::executor::compound_exec::case::skip_braced_case_pattern_unit;
 #[allow(unused_imports)]
 use crate::executor::markers::{ASSIGN_DATA_DQUOTE, STORAGE_WORD_PREFIX};
+use crate::executor::parameter_ops::matching_parameter_brace;
+use crate::executor::support_names::is_shell_name;
 use crate::lexer::dolbrace::{scan_braced_parameter_body, BraceContext, DolbraceState};
 
 /// Whether a compound-assignment element word carries ANY quoting or escape
@@ -289,7 +292,7 @@ pub(in crate::executor) fn token_has_hoisted_quote_carriers(token_raw: &str) -> 
     // BARE sentinels only: the escaped member of an `E400 + c` pair is
     // user data, not a hoisted carrier (rubash#840).
     [
-        crate::executor::markers::crate::executor::markers::ASSIGN_DATA_DQUOTE,
+        crate::executor::markers::ASSIGN_DATA_DQUOTE,
         crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
     ]
     .iter()
