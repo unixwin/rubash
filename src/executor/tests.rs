@@ -1113,3 +1113,53 @@ mod dollar_flags_tests {
         assert_eq!(executor.expand_prompt_string(r"\W"), "e");
     }
 }
+
+mod arith_dynamic_context_tests {
+    use crate::executor::dynamic_arrays::ARITH_DYNAMIC_CONTEXT_BUILDS;
+    use crate::executor::Executor;
+
+    fn builds() -> usize {
+        ARITH_DYNAMIC_CONTEXT_BUILDS.with(|count| count.get())
+    }
+
+    /// Plain-decimal arithmetic (the `f $(( $1 - 1 ))` / `(( $1 ))` call
+    /// shapes) must not build the per-evaluation dynamic snapshot, while
+    /// every expression that can observe it still gets one and resolves
+    /// the dynamic names exactly as before.
+    #[test]
+    fn plain_decimal_arithmetic_skips_dynamic_snapshot() {
+        let mut executor = Executor::new();
+        let before = builds();
+        assert_eq!(executor.eval_arithmetic_expansion_value("10 - 1"), Some(9));
+        assert_eq!(
+            executor.eval_arithmetic_expansion_value("3 * 4 + 1"),
+            Some(13)
+        );
+        assert_eq!(
+            executor.eval_arithmetic_command_value_unlabeled("7"),
+            Some(7)
+        );
+        assert_eq!(
+            builds(),
+            before,
+            "plain decimal evaluations built a dynamic snapshot"
+        );
+
+        // A dynamic name still sees the snapshot.
+        let value = executor.eval_arithmetic_expansion_value("BASHPID");
+        assert!(builds() > before, "BASHPID must build the snapshot");
+        assert_eq!(value, Some(i128::from(executor.bashpid_value())));
+
+        // An identifier bound to a non-decimal value recurses: full path.
+        executor
+            .shell_state
+            .env_vars
+            .insert("n".to_string(), "BASHPID".to_string());
+        let before = builds();
+        assert_eq!(
+            executor.eval_arithmetic_expansion_value("n"),
+            Some(i128::from(executor.bashpid_value()))
+        );
+        assert!(builds() > before, "nested name must build the snapshot");
+    }
+}

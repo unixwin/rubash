@@ -1,6 +1,14 @@
 use super::*;
 use std::hash::BuildHasher;
 
+#[cfg(test)]
+thread_local! {
+    // Test-only count of full snapshots built on this thread, pinning
+    // that call-heavy plain-decimal arithmetic skips the snapshot.
+    pub(crate) static ARITH_DYNAMIC_CONTEXT_BUILDS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Lazy dynamic-parameter context for arithmetic evaluation — the port of
 /// GNU's read-time `dynamic_value` getters (variables.c:1844
 /// initialize_dynamic_variables / INIT_DYNAMIC_VAR at :1202, resolved
@@ -1417,6 +1425,8 @@ impl Executor {
     /// absent outside trap execution) and clone only in the contexts
     /// where the eager 9-entry HashMap snapshot cloned them anyway.
     pub(crate) fn arith_dynamic_context(&self) -> ArithDynamicContext {
+        #[cfg(test)]
+        ARITH_DYNAMIC_CONTEXT_BUILDS.with(|count| count.set(count.get() + 1));
         ArithDynamicContext {
             bashpid: self.bashpid_value(),
             subshell_depth: self.shell_state.subshell_depth.get(),

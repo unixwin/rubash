@@ -938,6 +938,30 @@ impl Executor {
         self.eval_arithmetic_command_value_with_flags(expression, true, None)
     }
 
+    /// Dynamic-context snapshot for an evaluation over the final
+    /// (post-expansion) `expression`, or `None` when no operand can
+    /// observe it. The snapshot costs a getpid, per-name shadow probes and
+    /// several clones, and a call-heavy `(( $1 ))` / `$(( 1 - 1 ))` shape
+    /// paid it per evaluation only to have the evaluator never read it.
+    /// Admission is the #607 fast-ticket whitelist applied to the text the
+    /// evaluator will actually parse: identity alphabet (no `$`, quotes or
+    /// `[`), shape gate (no dynamic-context or `__RUBASH_` name) and state
+    /// gate (every read identifier unset or plain decimal, so the
+    /// evaluator never recurses). Doubt builds the full snapshot.
+    fn arith_dynamic_context_for(
+        &self,
+        expression: &str,
+    ) -> Option<super::dynamic_arrays::ArithDynamicContext> {
+        if arithmetic_preexpansion_is_identity(expression.as_bytes())
+            && fast_arith_ticket_shape(expression).is_some()
+            && self.fast_arith_ticket_state_ok(expression)
+        {
+            None
+        } else {
+            Some(self.arith_dynamic_context())
+        }
+    }
+
     /// State half of the #607 fast-ticket gate: the current bindings must
     /// make every skipped ticket item unobservable. The write log must be
     /// empty on entry (it is drained by the sync below after every
@@ -1299,7 +1323,7 @@ impl Executor {
         let dynamic_values = if fast_ticket {
             None
         } else {
-            Some(self.arith_dynamic_context())
+            self.arith_dynamic_context_for(&expression)
         };
         let (value, category) = eval_mutable_arith_value_with_random_flags(
             &expression,
@@ -1970,7 +1994,7 @@ impl Executor {
         // GNU expr.c: the expansion pass above already ran, so the parser
         // evaluates under evalexp's already-expanded rules — a surviving
         // `$name`/`$(...)` is "operand expected" data, not a re-expansion.
-        let dynamic_values = self.arith_dynamic_context();
+        let dynamic_values = self.arith_dynamic_context_for(&expression);
         // GNU subst.c:10873-10878 arithsub clears this_command_name
         // around evalexp — diagnostics this evaluation produces carry
         // no command label (rubash#3295). Callers whose GNU window is
@@ -1983,7 +2007,7 @@ impl Executor {
                 &expression,
                 &mut self.shell_state.env_vars,
                 Some(&self.shell_state.random_state),
-                Some(&dynamic_values),
+                dynamic_values.as_ref(),
                 true,
                 // `$(( ))` runs expand_arith_string before evalexp
                 // (subst.c:3981 via the expansion pass above), so an
