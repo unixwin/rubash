@@ -390,7 +390,7 @@ MIT — 详见 [`LICENSE`](LICENSE)。
 ## 贡献者
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-21-orange.svg?style=flat-square)](#contributors)
+[![All Contributors](https://img.shields.io/badge/all_contributors-29-orange.svg?style=flat-square)](#contributors)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 感谢每一位提交代码、兼容性复现与修复的贡献者 ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
@@ -426,6 +426,18 @@ MIT — 详见 [`LICENSE`](LICENSE)。
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/dingyi580"><img src="https://avatars.githubusercontent.com/u/63770542?v=4&size=100" width="100px" height="100px" alt="dingyi580"/><br /><sub><b>dingyi580</b></sub></a><br /><a href="https://github.com/unixwin/rubash/commits?author=dingyi580" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/ShiomiHC"><img src="https://avatars.githubusercontent.com/u/136112345?v=4&size=100" width="100px" height="100px" alt="shiomi"/><br /><sub><b>shiomi</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AShiomiHC" title="Bug reports">🐛</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/xuangeyouneihan"><img src="https://avatars.githubusercontent.com/u/50788434?v=4&size=100" width="100px" height="100px" alt="轩哥有内涵"/><br /><sub><b>轩哥有内涵</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3Axuangeyouneihan" title="Bug reports">🐛</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/codex"><img src="https://avatars.githubusercontent.com/u/267193182?v=4&size=100" width="100px" height="100px" alt="Codex"/><br /><sub><b>Codex</b></sub></a><br /><a href="https://github.com/unixwin/rubash/commits?author=codex" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/QZLin"><img src="https://avatars.githubusercontent.com/u/38138000?v=4&size=100" width="100px" height="100px" alt="Q.Z.Lin"/><br /><sub><b>Q.Z.Lin</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AQZLin" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/FanetheDivine"><img src="https://avatars.githubusercontent.com/u/141594291?v=4&size=100" width="100px" height="100px" alt="Fane"/><br /><sub><b>Fane</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AFanetheDivine" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/KagaJiankui"><img src="https://avatars.githubusercontent.com/u/58453886?v=4&size=100" width="100px" height="100px" alt="Falken Sakurai"/><br /><sub><b>Falken Sakurai</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AKagaJiankui" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Zniece"><img src="https://avatars.githubusercontent.com/u/193718422?v=4&size=100" width="100px" height="100px" alt="Znie"/><br /><sub><b>Znie</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AZniece" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Azathothas"><img src="https://avatars.githubusercontent.com/u/58171889?v=4&size=100" width="100px" height="100px" alt="Ajam"/><br /><sub><b>Ajam</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3AAzathothas" title="Bug reports">🐛</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/leeefun"><img src="https://avatars.githubusercontent.com/u/66462907?v=4&size=100" width="100px" height="100px" alt="leeefun"/><br /><sub><b>leeefun</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3Aleeefun" title="Bug reports">🐛</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/lanbg1996"><img src="https://avatars.githubusercontent.com/u/291953475?v=4&size=100" width="100px" height="100px" alt="lanbg1996"/><br /><sub><b>lanbg1996</b></sub></a><br /><a href="https://github.com/unixwin/rubash/issues?q=author%3Alanbg1996" title="Bug reports">🐛</a></td>
     </tr>
   </tbody>
 </table>
