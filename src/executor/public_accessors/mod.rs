@@ -23,8 +23,15 @@ pub(in crate::executor) fn render_current_command_uncached(cmd: &CommandNode) ->
     }
 }
 
-fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
-    let mut buffer = [0u8; 20];
+/// What `stamp_current_file` has to do for the composed frame file.
+enum FileStampTarget {
+    /// Both storages already hold it (or already hold nothing).
+    Current,
+    /// Write this file name, or remove the carrier for `None`.
+    Write(Option<String>),
+}
+
+fn render_usize(buffer: &mut [u8; 20], line: usize) -> &str {
     let mut value = line;
     let mut position = buffer.len();
     loop {
@@ -35,7 +42,12 @@ fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
             break;
         }
     }
-    let rendered = std::str::from_utf8(&buffer[position..]).unwrap_or("0");
+    std::str::from_utf8(&buffer[position..]).unwrap_or("0")
+}
+
+fn stamp_env_usize(env_vars: &mut VarTable, key: &str, line: usize) -> bool {
+    let mut buffer = [0u8; 20];
+    let rendered = render_usize(&mut buffer, line);
     // Reuse the stored key's allocation: `insert(key.to_string(), ...)`
     // rebuilt the key String on every stamp (two stamps per command in the
     // reader loop), and the map already owns that key. `get_mut` hashes the
@@ -2145,6 +2157,61 @@ impl Executor {
         self.shell_state.read_generation = saved;
     }
 
+    /// `set_current_line` for a compiled-plan command (rubash#3232 R2).
+    ///
+    /// The plan admits only plain simple commands, for which the
+    /// walker-order helper below always takes the own-line arm and stamps
+    /// the ERR-trap tracker (`command_sets_own_line`,
+    /// `command_stamps_err_trap_line`); the two line numbers are static per
+    /// node and were resolved by `loop_plan::planned_line` at compile time.
+    /// Every storage this stamps is compared with the value it is about to
+    /// receive and left alone when equal, with no rendering allocation and
+    /// no `get_mut` (which would pay `note_mirror_write` for nothing). The
+    /// comparison is against the stored value, never a private cache, so a
+    /// rewrite by anything else in between (loop header, walker fallback)
+    /// is repaired exactly as the unconditional helper would.
+    pub(in crate::executor) fn set_current_line_planned(
+        &mut self,
+        planned: crate::executor::loop_plan::PlannedLine,
+    ) {
+        let start_line = planned.start_line;
+        let line = planned.line;
+        let mut start_buffer = [0u8; 20];
+        let start_text = render_usize(&mut start_buffer, start_line);
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_CMD_START_LINE")
+            .map(String::as_str)
+            != Some(start_text)
+        {
+            stamp_env_usize(
+                &mut self.shell_state.env_vars,
+                "__RUBASH_CMD_START_LINE",
+                start_line,
+            );
+        }
+        if !self.error_trap_running {
+            self.err_trap_line.set(Some(line));
+        }
+        let mut line_buffer = [0u8; 20];
+        let line_text = render_usize(&mut line_buffer, line);
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_CURRENT_LINE")
+            .map(String::as_str)
+            != Some(line_text)
+        {
+            self.set_current_line_value(line);
+        }
+        if self.line_session_env_value.borrow().as_deref() != Some(line_text) {
+            self.record_session_env("__RUBASH_CURRENT_LINE", Some(line_text));
+            *self.line_session_env_value.borrow_mut() = Some(line_text.to_string());
+        }
+        self.stamp_current_file();
+    }
+
     pub(in crate::executor) fn set_current_line(&mut self, cmd: &CommandNode) {
         // GNU execute_cmd.c: only some command kinds stamp `line_number`
         // from their own `->line` (cm_simple :936, cm_subshell :696,
@@ -2291,10 +2358,15 @@ impl Executor {
     /// names nothing, the carrier is removed and readers fall back
     /// to `__RUBASH_SCRIPT_NAME`, the pre-carrier behavior.
     fn stamp_current_file(&mut self) {
-        match self
-            .current_error_file_name()
-            .filter(|name| !name.is_empty())
-        {
+        // One composition of the frame file serves both the "nothing to
+        // write" test and the write itself (rubash#3232 R2): the common
+        // case, both storages already holding the composed name, returns
+        // without cloning it.
+        let name = match self.current_file_stamp_target() {
+            FileStampTarget::Current => return,
+            FileStampTarget::Write(name) => name,
+        };
+        match name {
             Some(name) => {
                 if self
                     .shell_state
@@ -2319,6 +2391,30 @@ impl Executor {
                     *self.file_session_env_value.borrow_mut() = None;
                 }
             }
+        }
+    }
+
+    /// Compose the frame file once and compare it with both storages (env
+    /// carrier and session view): `Current` when there is nothing to
+    /// write (equal, or the composed view names nothing and both are
+    /// already absent), otherwise the owned target to write.
+    fn current_file_stamp_target(&self) -> FileStampTarget {
+        let name = self
+            .current_error_file_name_cow()
+            .filter(|name| !name.is_empty());
+        let stored = self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_CURRENT_FILE")
+            .map(String::as_str);
+        let session = self.file_session_env_value.borrow();
+        match name {
+            Some(name) if stored == Some(&*name) && session.as_deref() == Some(&*name) => {
+                FileStampTarget::Current
+            }
+            Some(name) => FileStampTarget::Write(Some(name.into_owned())),
+            None if stored.is_none() && session.is_none() => FileStampTarget::Current,
+            None => FileStampTarget::Write(None),
         }
     }
 
