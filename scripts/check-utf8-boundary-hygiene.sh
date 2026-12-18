@@ -112,7 +112,7 @@ src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/pipeline_exec.rs::\|byte\| byte as char
+src/executor/pipeline_exec/inline_filters.rs::\|byte\| byte as char
 # read_split.rs: `byte_domain_text` (#2819) widens `*byte` only after the
 # `if *byte < 0x80` guard directly above (the else branch routes >= 0x80
 # bytes to `encode_raw_byte_marker`), so the widened byte is ASCII by
