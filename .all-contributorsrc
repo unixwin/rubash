@@ -203,6 +203,78 @@
       "contributions": [
         "bug"
       ]
+    },
+    {
+      "login": "codex",
+      "name": "Codex",
+      "avatar_url": "https://avatars.githubusercontent.com/u/267193182?v=4",
+      "profile": "https://github.com/codex",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "QZLin",
+      "name": "Q.Z.Lin",
+      "avatar_url": "https://avatars.githubusercontent.com/u/38138000?v=4",
+      "profile": "https://github.com/QZLin",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "FanetheDivine",
+      "name": "Fane",
+      "avatar_url": "https://avatars.githubusercontent.com/u/141594291?v=4",
+      "profile": "https://github.com/FanetheDivine",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "KagaJiankui",
+      "name": "Falken Sakurai",
+      "avatar_url": "https://avatars.githubusercontent.com/u/58453886?v=4",
+      "profile": "https://github.com/KagaJiankui",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "Zniece",
+      "name": "Znie",
+      "avatar_url": "https://avatars.githubusercontent.com/u/193718422?v=4",
+      "profile": "https://github.com/Zniece",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "Azathothas",
+      "name": "Ajam",
+      "avatar_url": "https://avatars.githubusercontent.com/u/58171889?v=4",
+      "profile": "https://github.com/Azathothas",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "leeefun",
+      "name": "leeefun",
+      "avatar_url": "https://avatars.githubusercontent.com/u/66462907?v=4",
+      "profile": "https://github.com/leeefun",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "lanbg1996",
+      "name": "lanbg1996",
+      "avatar_url": "https://avatars.githubusercontent.com/u/291953475?v=4",
+      "profile": "https://github.com/lanbg1996",
+      "contributions": [
+        "bug"
+      ]
     }
   ]
 }
