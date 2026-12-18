@@ -134,10 +134,38 @@ enum PlanKind {
     },
 }
 
+/// The two LINENO-family line numbers a plan command stamps, resolved once
+/// at compile time (rubash#3232 R2). Both are static per AST node: an
+/// admitted node is a plain simple command, so `set_current_line` always
+/// takes its own-line arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor) struct PlannedLine {
+    /// `__RUBASH_CURRENT_LINE` / `err_trap_line`: end of the first word.
+    pub(in crate::executor) line: usize,
+    /// `__RUBASH_CMD_START_LINE`: the command's first token line.
+    pub(in crate::executor) start_line: usize,
+}
+
+/// The line data `Executor::set_current_line` would derive for `cmd`, or
+/// `None` when the node is not one the plan may stamp statically (no line,
+/// or a kind that does not own its line / the ERR-trap tracker).
+fn planned_line(cmd: &CommandNode) -> Option<PlannedLine> {
+    use crate::executor::command_text::{
+        command_sets_own_line, command_stamps_err_trap_line, simple_command_first_word_end_line,
+    };
+    if !command_sets_own_line(cmd) || !command_stamps_err_trap_line(cmd) {
+        return None;
+    }
+    let start_line = cmd.line?;
+    let line = simple_command_first_word_end_line(cmd).or(cmd.line)?;
+    Some(PlannedLine { line, start_line })
+}
+
 /// A compiled loop body: one entry per body command, admitted under `epoch`.
 pub(in crate::executor) struct LoopPlan {
     epoch: u64,
     cmds: Box<[PlanKind]>,
+    lines: Box<[PlannedLine]>,
 }
 
 /// Per-loop-execution plan slot, a local of the loop driver.
@@ -334,12 +362,17 @@ fn classify_node(cmd: &CommandNode) -> Option<PlanKind> {
     classify_builtin(cmd)
 }
 
+/// The static half of a compiled body: command shapes and per-command stamp
+/// lines, index for index.
+type CompiledBody = (Box<[PlanKind]>, Box<[PlannedLine]>);
+
 /// All-or-nothing static compile of a loop body.
-fn compile_static(body: &[CommandNode]) -> Option<Box<[PlanKind]>> {
+fn compile_static(body: &[CommandNode]) -> Option<CompiledBody> {
     if body.is_empty() {
         return None;
     }
     let mut cmds = Vec::with_capacity(body.len());
+    let mut lines = Vec::with_capacity(body.len());
     for cmd in body {
         // A node that has not yet passed `command_parse_diagnostics` clean
         // would make that call act; the warmup walks make every reachable
@@ -348,8 +381,9 @@ fn compile_static(body: &[CommandNode]) -> Option<Box<[PlanKind]>> {
             return None;
         }
         cmds.push(classify_node(cmd)?);
+        lines.push(planned_line(cmd)?);
     }
-    Some(cmds.into_boxed_slice())
+    Some((cmds.into_boxed_slice(), lines.into_boxed_slice()))
 }
 
 /// Copy of a resolved `"$name"` value that outlives the `&self` borrow of the
@@ -511,8 +545,8 @@ impl Executor {
                 // bump racing the admission can only make the plan re-admit.
                 let epoch = armed_epoch();
                 match compile_static(body) {
-                    Some(cmds) if self.plan_state_admits(&cmds) => {
-                        *slot = LoopBodyPlan::Active(LoopPlan { epoch, cmds });
+                    Some((cmds, lines)) if self.plan_state_admits(&cmds) => {
+                        *slot = LoopBodyPlan::Active(LoopPlan { epoch, cmds, lines });
                     }
                     _ => {
                         *slot = LoopBodyPlan::Off;
@@ -598,6 +632,7 @@ impl Executor {
                 });
             }
             let kind = &plan.cmds[index];
+            let planned = plan.lines[index];
             // Resolve every `"$name"` operand before any state is touched, so
             // a refusal hands an untouched command to the walker.
             let mut last_buf = LastArgBuf::new();
@@ -625,7 +660,7 @@ impl Executor {
                     }
                 }
             }
-            self.set_current_line(command);
+            self.set_current_line_planned(planned);
             // The walker sets pre_stamped_line right before execute_command,
             // which consumes it on entry: net false.
             self.pre_stamped_line.set(false);
@@ -700,13 +735,19 @@ impl Executor {
                 self.shell_state.history_comment_char_armed = true;
             }
             self.retire_preopened_from_generation(command_generation);
-            self.sync_dynamic_assoc_cells();
+            // The boundary reconcile has nothing to do while no typed cell
+            // named BASH_ALIASES / BASH_CMDS can exist (the store records
+            // every mutator that names them), which spares two ordered-map
+            // probes per command.
+            if !self.shell_state.variables.dynamic_assoc_cells_untouched() {
+                self.sync_dynamic_assoc_cells();
+            }
             #[cfg(debug_assertions)]
             self.verify_typed_cells();
 
             // Walker post-dispatch: PIPESTATUS for a simple command.
             if !self.pipestatus_write_absorbed.replace(false) {
-                self.set_pipestatus([self.exit_code]);
+                self.set_pipestatus_slice(&[self.exit_code]);
             }
         }
         // Walker list tail: a comsub parse error recorded by the last
