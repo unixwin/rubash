@@ -71,18 +71,21 @@ impl Executor {
         // same outcome (readonly keeps the old value, everything else
         // swaps the value in place, no other field moves) is a guarded
         // get_mut with zero clones.
-        let old_readonly = self
-            .shell_state
-            .variables
-            .get("_")
-            .is_some_and(|old| old.readonly);
-        if !old_readonly {
+        //
+        // rubash#3232 R2: the readonly and "already holds the value"
+        // tests share ONE probe of the typed store (an ordered map keyed
+        // by String: every probe is a chain of key compares), and the
+        // mutable lookup — which also unshares a copy-on-write store —
+        // runs only for a cell that actually changes. A cell that is
+        // absent, readonly, or already equal is left exactly as it was,
+        // the same outcomes the get / get_mut pair produced.
+        let needs_write = self.shell_state.variables.get("_").is_some_and(|old| {
+            !old.readonly
+                && !matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value)
+        });
+        if needs_write {
             if let Some(old) = self.shell_state.variables.get_mut("_") {
-                let unchanged =
-                    matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value);
-                if !unchanged {
-                    old.value = crate::shell::ShellValue::Scalar(value.to_string());
-                }
+                old.value = crate::shell::ShellValue::Scalar(value.to_string());
             }
         }
     }
