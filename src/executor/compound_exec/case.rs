@@ -915,6 +915,12 @@ impl Executor {
                                 &stripped, word_chars,
                             )
                         }
+                    } else if let Some(verdict) = crate::executor::conditional::ascii_clean_pattern_matches(
+                        &stripped,
+                        word,
+                        nocasematch,
+                    ) {
+                        verdict
                     } else if nocasematch {
                         case_pattern_matches_nocase_with_word_chars(
                             &stripped,
