@@ -221,10 +221,40 @@ pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
     if name == "restricted" {
         return Some(SHELL_OPTIONS.len() as u32);
     }
-    SHELL_OPTIONS
-        .iter()
-        .position(|option| option.name == name)
-        .map(|index| index as u32)
+    // A `match` on the name switches on length first, so a hit is a
+    // couple of memcmps instead of a compare per table entry (the linear
+    // scan was ~10% of a `for` loop, rubash#3232). The arms are the
+    // SHELL_OPTIONS order; `shell_option_bit_matches_table_order` pins it.
+    match name {
+        "allexport" => Some(0),
+        "braceexpand" => Some(1),
+        "emacs" => Some(2),
+        "errexit" => Some(3),
+        "errtrace" => Some(4),
+        "functrace" => Some(5),
+        "hashall" => Some(6),
+        "histexpand" => Some(7),
+        "history" => Some(8),
+        "ignoreeof" => Some(9),
+        "interactive-comments" => Some(10),
+        "keyword" => Some(11),
+        "monitor" => Some(12),
+        "noclobber" => Some(13),
+        "noexec" => Some(14),
+        "noglob" => Some(15),
+        "nolog" => Some(16),
+        "notify" => Some(17),
+        "nounset" => Some(18),
+        "onecmd" => Some(19),
+        "physical" => Some(20),
+        "pipefail" => Some(21),
+        "posix" => Some(22),
+        "privileged" => Some(23),
+        "verbose" => Some(24),
+        "vi" => Some(25),
+        "xtrace" => Some(26),
+        _ => None,
+    }
 }
 
 /// The whole `set -o` option state as one bitmap (bit layout:
@@ -483,4 +513,21 @@ pub(crate) fn sync_posix_mode_from_variable(
 
 fn shellopts_includes_option(name: &str) -> bool {
     !matches!(name, "emacs" | "history" | "vi")
+}
+
+#[cfg(test)]
+mod shell_option_bit_tests {
+    use super::*;
+
+    #[test]
+    fn shell_option_bit_matches_table_order() {
+        for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+            assert_eq!(shell_option_bit(option.name), Some(index as u32));
+        }
+        assert_eq!(
+            shell_option_bit("restricted"),
+            Some(SHELL_OPTIONS.len() as u32)
+        );
+        assert_eq!(shell_option_bit("not-an-option"), None);
+    }
 }
