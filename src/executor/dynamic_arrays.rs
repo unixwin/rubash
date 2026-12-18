@@ -2544,7 +2544,31 @@ impl Executor {
         ))
     }
 
+    /// Proof that `sync_dynamic_assoc_vars` would change nothing: no typed
+    /// cell named BASH_ALIASES / BASH_CMDS has ever existed (so the
+    /// publish's cell refresh is unreachable and the mirror write marks
+    /// no tracked name), both owner tables render the empty `()`, and
+    /// each mirror already holds exactly `()` with the associative mark
+    /// set (or the name is lifetime-unset, where the publish returns
+    /// early). Every one of those is a read, so the skip is exact.
+    fn dynamic_assoc_mirrors_current(&self) -> bool {
+        if !self.shell_state.variables.dynamic_assoc_cells_untouched()
+            || !self.shell_state.aliases.is_empty()
+            || !crate::builtins::hash::hashed_entries(&self.shell_state.env_vars).is_empty()
+        {
+            return false;
+        }
+        ["BASH_ALIASES", "BASH_CMDS"].iter().all(|name| {
+            is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name)
+                || (self.shell_state.env_vars.get(*name).map(String::as_str) == Some("()")
+                    && is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name))
+        })
+    }
+
     pub(in crate::executor) fn sync_dynamic_assoc_vars(&mut self) {
+        if self.dynamic_assoc_mirrors_current() {
+            return;
+        }
         // DIRSTACK is deliberately NOT synced here. GNU materializes the
         // DIRSTACK array cell only when the variable is directly named:
         // variables.c get_dirstack (1618-1630) rebuilds the array from
@@ -3001,4 +3025,91 @@ pub(in crate::executor) fn dense_view_element(values: &[String], index: i128) ->
     values
         .get(resolved)
         .map(|value| normalize_array_expanded_value(value.clone()))
+}
+
+#[cfg(test)]
+mod dynamic_assoc_mirror_skip_tests {
+    use super::*;
+
+    #[test]
+    fn mirror_proof_holds_only_when_a_sync_would_be_a_no_op() {
+        let mut executor = Executor::new();
+        executor.sync_dynamic_assoc_vars();
+        assert!(executor.dynamic_assoc_mirrors_current());
+        for name in ["BASH_ALIASES", "BASH_CMDS"] {
+            assert_eq!(
+                executor.shell_state.env_vars.get(name).map(String::as_str),
+                Some("()")
+            );
+        }
+        // An owner table that moved without a mirror write: the proof
+        // must fail until the publish runs, then fail while non-empty.
+        executor
+            .shell_state
+            .aliases
+            .insert("a".to_string(), crate::builtins::alias::Alias::new("b"));
+        assert!(!executor.dynamic_assoc_mirrors_current());
+        executor.sync_dynamic_assoc_vars();
+        assert!(!executor.dynamic_assoc_mirrors_current());
+        assert_eq!(
+            executor
+                .shell_state
+                .env_vars
+                .get("BASH_ALIASES")
+                .map(String::as_str),
+            Some("([a]=b)")
+        );
+        // Back to empty owner: the stale mirror is not current, the
+        // publish restores it, and the proof holds again.
+        executor.shell_state.aliases.clear();
+        assert!(!executor.dynamic_assoc_mirrors_current());
+        executor.sync_dynamic_assoc_vars();
+        assert!(executor.dynamic_assoc_mirrors_current());
+        assert_eq!(
+            executor
+                .shell_state
+                .env_vars
+                .get("BASH_ALIASES")
+                .map(String::as_str),
+            Some("()")
+        );
+        // A lost associative mark or a typed cell defeats the proof.
+        executor
+            .shell_state
+            .env_vars
+            .unmark_name(ASSOC_VARS, "BASH_CMDS");
+        assert!(!executor.dynamic_assoc_mirrors_current());
+        executor.sync_dynamic_assoc_vars();
+        assert!(executor.dynamic_assoc_mirrors_current());
+        assert!(is_marked_var(
+            &executor.shell_state.env_vars,
+            ASSOC_VARS,
+            "BASH_CMDS"
+        ));
+    }
+
+    #[test]
+    fn operand_carrying_declare_gets_an_empty_listing_supply() {
+        let executor = Executor::new();
+        let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert!(executor
+            .dynamic_set_views_for_core(&args(&["x=1"]))
+            .is_empty());
+        assert!(executor
+            .dynamic_set_views_for_core(&args(&["-i", "n=3"]))
+            .is_empty());
+        assert!(executor
+            .dynamic_set_views_for_core(&args(&["--", "-x"]))
+            .is_empty());
+        assert!(executor
+            .dynamic_set_views_for_core(&args(&["-"]))
+            .is_empty());
+        let listing = executor.dynamic_set_views_for_core(&args(&["-x"]));
+        assert_eq!(listing.len(), executor.dynamic_set_views().len());
+        assert!(!listing.is_empty());
+        assert_eq!(
+            executor.dynamic_set_views_for_core(&args(&[])).len(),
+            listing.len()
+        );
+    }
 }
