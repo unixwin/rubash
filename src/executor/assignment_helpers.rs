@@ -692,6 +692,22 @@ fn assoc_parse_cache() -> &'static std::sync::Mutex<
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// Decode one assoc storage segment. A whole-token ansic segment is
+/// the storage quoter form (quote_array_value -> ansic_quote), so it
+/// takes the transport-preserving rendered-value decode the indexed
+/// side uses, not the stored-element decode: that decode runs the
+/// lexer ANSI-C decoder, whose octal escapes come back as lone
+/// chars, and a lone registry-zone char is folded a second time by
+/// every transport reader downstream (niubash#1312: an assoc value
+/// of U+E000 U+E001 read back as a single NUL). Other shapes keep
+/// the stored-element decode.
+fn unquote_assoc_stored_segment(value: &str) -> String {
+    if value.len() > 3 && value.starts_with("$'") && value.ends_with('\'') {
+        return crate::executor::decode_rendered_array_value(value);
+    }
+    unquote_stored_element_value(value)
+}
+
 fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
     let Some(inner) = value
         .strip_prefix('(')
@@ -709,14 +725,14 @@ fn assoc_entries_uncached(value: &str) -> Vec<(String, String)> {
                 // the key (assoc.tests assoc4: ["a]=test1;#a"]="123").
                 if let Some((key, value, _)) = assoc_assignment_token(&part) {
                     return Some((
-                        unquote_stored_element_value(key),
-                        unquote_stored_element_value(value),
+                        unquote_assoc_stored_segment(key),
+                        unquote_assoc_stored_segment(value),
                     ));
                 }
                 let (key, value) = part.split_once('=')?;
                 Some((
-                    unquote_stored_element_value(key.trim_start_matches('[').trim_end_matches(']')),
-                    unquote_stored_element_value(value),
+                    unquote_assoc_stored_segment(key.trim_start_matches('[').trim_end_matches(']')),
+                    unquote_assoc_stored_segment(value),
                 ))
             })
             .collect();
