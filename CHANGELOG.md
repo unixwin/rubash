@@ -10,6 +10,109 @@
 
 - **撤回了 E1 契约：会话内的 `PATH`/`PWD`/`OLDPWD`/`HOME`/`LC_*`/`__RUBASH_*` 写入不再对宿主可观察的进程 environ 中途可见。** 运行时改为每个 Session 自己持有环境视图，在 fork/exec 边界才把子进程的 environ 物化出来（#4205）。此前依赖 `docs/design/session-env-boundary.md` 里 E1 描述的嵌入方，如果要观察某个会话的环境，必须通过新的会话环境 API，而不是读进程 environ。这样改的原因是进程级 `setenv`/`getenv` 在多 Session、多线程下是未定义行为；不撤回 E1 就无法消除该 UB。该契约的撤回合入后，原文档段落标记为已被取代。
 
+## [1.5.8] - 2026-12-18
+
+### 新功能
+
+- Add script_driver::inject_console_ctrl_quit foreground channel (#4617)
+- Publish the Phase-1 host API contract faces for niubash (#4666)
+
+### 性能
+
+- Fast paths for 1-3 arg test/[ and plain scalars (#4460)
+- Braced parameter expansion & pattern trim fast paths (#4593)
+- Eliminate per-command global coordination, AST re-renders, and redundant scans (#4594)
+- Set-ness short-circuit fast path for the ${…} -/+/=/? operator family (#4651)
+- COW the VariableStore cell map (entry-level Rc) (#4675)
+- Skip scratch-env build for plain decimal integer assignments (#4699)
+- Cache the shell pid instead of a getpid syscall per command (#4707)
+- Skip the command-word walk verdict when a command has no redirects (#4708)
+
+### 修复
+
+- Dequote $(<file) operands and propagate comsub SIGINT (#4362)
+- Nounset pre-scan judges the cooked word, not raw spelling (#4420)
+- Clear DECLARED_UNSET_VARS on printf -v assignments (#4424)
+- Keep ignored DEBUG/ERR/RETURN traps visible in functions (#4425)
+- Keep backslash before Windows path-segment bytes literal (#4433)
+- Subshell spawn $PPID names the subshell layer — NONFORKSUBSH no longer misdetected (#4468)
+- Use sys_error_prefix and append reason in bad-interpreter refusal (#4486)
+- Fold non-ASCII Unicode case in nocasematch and nocaseglob (#4487)
+- Enumerate synthetic /dev/fd entries on Windows (#4492)
+- Preserve drive-root slash in path_completion_base (#4493)
+- Spill large Windows synthetic /proc snapshots to delete-on-close temp file (#4496)
+- Decode MSYS2/Cygwin SIGPIPE wait status 3328 to 141 on Windows (#4498)
+- Buffer full UDP datagrams on /dev/udp reads (#4500)
+- Preserve case preamble stage 2 across boundary words in comsub scan (#4505)
+- Clear pre-existing Windows integration test warnings (#4508)
+- Do not close outer patsub on quoted closing brace (#4512)
+- Include Windows system iphlpapi.dll in native-core allowlist (#4516)
+- Avoid exponential brace expansion on quoted words (#4523)
+- Validate SET2 in inline tr '\n' fast path (#4527)
+- Rebind fd 1 to Stdout in procsub and funsub captures (#4528)
+- Decline descriptor targets in combined external redirect (#4532)
+- Clear inherited fd 1 stdout_alias_generation in comsub/funsub (#4533)
+- Preserve and route stdout_alias_generation for external >&N and 2>&N (#4540)
+- Resolve /dev/stdout and /dev/fd/N in combined external redirects (#4542)
+- Route ProcessStdoutAt(None) to uncaptured stdout in stage routing (#4543)
+- Route capture-aliased fd >= 2 to background capture pipe (#4550)
+- Materialize virtual stdin on fd 0 for input procsub producers (#4553)
+- Pump >4 KiB synthetic /proc redirect pipes off-thread (#4583)
+- Clear per-command redirect memos before background stdio resolution (#4588)
+- Respect quotes for closing brace in patsub parameter scan (#4589)
+- Use sys_error_prefix and trailing reason in bad interpreter refusal (#4596)
+- Fold non-ASCII Unicode under nocasematch in UTF-8 locales (#4597)
+- Inherit ambient text endpoints in procsub/bg/coproc and handle coproc fd 0 dups (#4598)
+- Deliver ambient stdout/stderr/capture fd>=3 endpoints to child shells (#4599)
+- Gate test-only imports left by split PRs (#4603)
+- Fold inline echo/printf stage write errors when SIGPIPE is ignored (BUG_PUTIOERR, Fixes #4445) (#4609)
+- Materialize /proc per-pid and directory operands for layerless children (#4611)
+- Enforce ulimit semantics — reject above-hard, report enforced values (#4612)
+- Spawn deep-cwd externals through a shallow junction alias (#4613)
+- Background pipeline $! names the last member; kill $! ends only it (#4615)
+- /dev/tty fails ENXIO with no controlling terminal — writes no longer fall to stdout, reads no longer hang (#4616)
+- Deliver symbolic dups on Windows; scope the compound-redirect mark to the apply stage (#4618)
+- Honour GNU fifo open semantics for concurrent openers, exec N>, and comsub reads (#4619)
+- Route trapped kills of a flat layer's projected pid into the layer's own trap lane (#4621)
+- Fold dead-pipe write errors for inline cat/sed/grep/tr/head under ignored SIGPIPE (#4623)
+- Screen eval'd definitions' comsub bodies at read time so poisoned functions never export (#4624)
+- Resolve indirect and nameref targets for negative-length substring slices (#4627)
+- Resolve negative-length substring verdicts through indirection and namerefs (#4628)
+- Eliminate signal-timing races (issues 2729, 2983, 3300, 2241) (#4632)
+- Resolve subscripted indirect holders in ${!y[@]:off:len} substring slices (#4636)
+- Consume $$ as a 2-char special parameter so $$'hi' does not open ANSI-C quoting (#4637)
+- Point workflow branch references from master to main (#4642)
+- Clear four -D warnings failures exposed by cross-repo CI (#4643)
+- Keep file operands when stdin is a heredoc and stdout is redirected (#4645)
+- Keep __RUBASH_FD_* carrier keys out of env -i children (#4646)
+- Restore #175 shell-form PATH normalization on import (#4647)
+- Make rm -f with no operands exit 0 silently (#4650)
+- Collapse 3+ leading slashes in cd -P and Windows path mapping (#4656)
+- Convert UTF-8 byte offset to char count in mask_quoted_pattern_spans (#4657)
+- Perform quote removal in read-only stdin_string_for_command path (#4658)
+- Preserve inner quoting and carriers for substitutions in pattern words (#4659)
+- Apply redirections on sleep fast path (#4662)
+- Share redirect_target_memo key for synthesized fd-2 mirror nodes (#4663)
+- Expand combined output redirect target once (#4664)
+- Clear four -D warnings failures exposed by cross-repo CI (#4668)
+- Fix nounset transform and GLOBSORT cwd divergences (#2666) (#4669)
+- Dequote double-quoted compound element interiors after expansion (#4712)
+- Fix idle-line job-link expiry; tighten zero-alias admission (#4717)
+- Numbered dup of a stdio slot takes the in-list file binding; drain the capture pipe while waiting (#4718)
+- Complete the ambient text-endpoint hand-off for coproc and process substitution (six items) (#4720)
+- Map the /etc system-file quartet to the Windows resolver files (#4723)
+- Ambient text hand-out no longer drains the parent stream (#4735)
+
+### 重构与内部
+
+- 生产代码 unwrap/expect 清除系列（25 张）：#4499、#4501、#4506、#4507、#4511、#4514、#4525、#4541、#4544、#4545、#4547、#4548、#4552、#4554、#4555、#4556、#4558、#4559、#4560、#4561、#4562、#4565、#4566、#4567、#4568
+- 大文件模块拆分系列（21 张）：#4581、#4582、#4584、#4585、#4587、#4590、#4591、#4592、#4595、#4600、#4602、#4604、#4614、#4622、#4625、#4626、#4631、#4638、#4639、#4644、#4652
+- 测试组织与回归钉整理（11 张）：#4422、#4432、#4435、#4438、#4459、#4601、#4605、#4606、#4608、#4667、#4670
+- 外部生态测试套件引入与盘点（3 张）：#4648、#4665、#4672
+- 文档、贡献者名单与 API 台账同步（5 张）：#4557、#4730、#4732、#4733、#4734
+- Fix BASH_SOURCE fullpath push on Windows (#4466)
+- Extract trailing unit test modules (#4577)
+
 ## [1.5.4] - 2026-12-08
 
 ### 性能
