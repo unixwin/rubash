@@ -206,6 +206,22 @@ fn declare_invocation_sets_array_attribute(args: &[String]) -> bool {
 }
 
 impl Executor {
+    /// The `set`-style listing supply for one core call. The core reads
+    /// it in exactly one arm (`print_shell_variables`, reachable only
+    /// when the invocation carries no NAME operand), and the render is
+    /// a pure read of executor state, so an invocation with operands
+    /// gets an empty supply instead of paying the render per call.
+    pub(in crate::executor) fn dynamic_set_views_for_core(
+        &self,
+        args: &[String],
+    ) -> Vec<crate::builtins::set::DynamicSetView> {
+        if declare_invocation_has_operands(args) {
+            Vec::new()
+        } else {
+            self.dynamic_set_views()
+        }
+    }
+
     pub(in crate::executor) fn execute_declare_functions(
         &mut self,
         command_name: &str,
@@ -1948,7 +1964,7 @@ impl Executor {
                 if !print_requested {
                     self.fire_dynamic_operand_lookups(&args);
                 }
-                let dynamic_set_views = self.dynamic_set_views();
+                let dynamic_set_views = self.dynamic_set_views_for_core(&args);
                 // The Diag's sink is this command's own stderr buffer,
                 // so a readonly diagnostic lands in the command's
                 // redirection, not the shell's (A3-R1, rubash#2707).

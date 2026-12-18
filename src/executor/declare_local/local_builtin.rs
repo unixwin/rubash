@@ -375,7 +375,7 @@ impl Executor {
                 let mut oob_word = None;
                 // rubash#1569: same listing underlay as declare.
                 let underlay = self.tempenv_listing_underlay();
-                let dynamic_set_views = self.dynamic_set_views();
+                let dynamic_set_views = self.dynamic_set_views_for_core(&args);
                 // Same A3-R1 sink binding as the declare route above.
                 let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
                     return Ok(2);
