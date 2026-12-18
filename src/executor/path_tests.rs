@@ -927,6 +927,145 @@ fn etc_fallback_does_not_reach_outside_etc() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// /etc system-file quartet fixtures (rubash#4721): a scratch
+/// SystemRoot and a scratch shell root, plus an env naming both,
+/// so a resolution shows which root it landed under. Callers
+/// remove the returned base when done.
+#[cfg(windows)]
+fn etc_system_file_roots(tag: &str) -> (PathBuf, PathBuf, PathBuf, HashMap<String, String>) {
+    let base = std::env::temp_dir().join(format!("rubash-etc-system-{tag}"));
+    let _ = std::fs::remove_dir_all(&base);
+    let system_root = base.join("WinRoot");
+    let shell_root = base.join("shell");
+    std::fs::create_dir_all(system_root.join("System32").join("drivers").join("etc")).unwrap();
+    std::fs::create_dir_all(shell_root.join("etc")).unwrap();
+    let mut env_vars = HashMap::new();
+    env_vars.insert(
+        "SystemRoot".to_string(),
+        system_root.to_string_lossy().to_string(),
+    );
+    env_vars.insert(
+        "__RUBASH_SHELL_ROOT".to_string(),
+        shell_root.to_string_lossy().to_string(),
+    );
+    (base, system_root, shell_root, env_vars)
+}
+
+#[cfg(windows)]
+fn drivers_etc(system_root: &PathBuf) -> PathBuf {
+    system_root.join("System32").join("drivers").join("etc")
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_system_file_quartet_resolves_to_windows_drivers_etc() {
+    let (base, system_root, _shell_root, env_vars) = etc_system_file_roots("quartet");
+    let dir = drivers_etc(&system_root);
+    assert_eq!(
+        shell_path_to_windows("/etc/hosts", &env_vars),
+        dir.join("hosts")
+    );
+    assert_eq!(
+        shell_path_to_windows("/etc/networks", &env_vars),
+        dir.join("networks")
+    );
+    assert_eq!(
+        shell_path_to_windows("/etc/services", &env_vars),
+        dir.join("services")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_protocols_resolves_to_singular_windows_protocol() {
+    // The trap in the quartet: the POSIX name is plural, the
+    // Windows resolver file is the singular `protocol`. A basename
+    // passthrough would name a file that does not exist.
+    let (base, system_root, _shell_root, env_vars) = etc_system_file_roots("protocols");
+    let resolved = shell_path_to_windows("/etc/protocols", &env_vars);
+    assert_eq!(resolved, drivers_etc(&system_root).join("protocol"));
+    assert_ne!(resolved, drivers_etc(&system_root).join("protocols"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_system_file_quartet_beats_shell_root_for_read_and_write() {
+    // The quartet names the OS file itself, so it wins over the
+    // install-tree layers even when the user layer carries its own
+    // copy — and unlike the niubash#1144 machine-layer fallback it
+    // is not a read affordance: a write-intent resolution lands on
+    // the real file too.
+    let (base, system_root, shell_root, env_vars) = etc_system_file_roots("precedence");
+    std::fs::write(shell_root.join("etc").join("hosts"), b"# install copy\n").unwrap();
+    assert_eq!(
+        shell_path_to_windows("/etc/hosts", &env_vars),
+        drivers_etc(&system_root).join("hosts")
+    );
+    assert_eq!(
+        shell_path_to_windows_for_write("/etc/hosts", &env_vars),
+        drivers_etc(&system_root).join("hosts")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_system_file_quartet_applies_without_shell_root() {
+    let (base, system_root, _shell_root, mut env_vars) = etc_system_file_roots("no-root");
+    env_vars.remove("__RUBASH_SHELL_ROOT");
+    assert_eq!(configured_shell_root(&env_vars), None);
+    assert_eq!(
+        shell_path_to_windows("/etc/services", &env_vars),
+        drivers_etc(&system_root).join("services")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_non_quartet_paths_keep_the_root_map() {
+    // The set is closed: neighbours of the quartet stay on the
+    // install-tree mapping (user layer), and a quartet name with a
+    // trailing component is not the file itself.
+    let (base, _system_root, shell_root, env_vars) = etc_system_file_roots("non-quartet");
+    for name in ["hostname", "passwd", "profile", "protocols.bak"] {
+        assert_eq!(
+            shell_path_to_windows(&format!("/etc/{name}"), &env_vars),
+            shell_root.join("etc").join(name),
+            "/etc/{name} must stay on the shell root"
+        );
+    }
+    assert_eq!(
+        shell_path_to_windows("/etc/hosts/inner", &env_vars),
+        shell_root.join("etc").join("hosts").join("inner")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(windows)]
+#[test]
+fn etc_system_file_quartet_is_a_virtual_root_for_argv() {
+    // Native-child argv translation classifies the quartet as
+    // root-map-shaped even with no shell root configured, because
+    // shell_path_to_windows resolves the names in every
+    // configuration; a non-quartet /etc name keeps the root gate.
+    let (base, _system_root, _shell_root, mut env_vars) = etc_system_file_roots("argv");
+    env_vars.remove("__RUBASH_SHELL_ROOT");
+    for name in ["hosts", "networks", "services", "protocols"] {
+        assert!(
+            windows_virtual_system_root_argument(&format!("/etc/{name}"), &env_vars),
+            "/etc/{name} must classify as a virtual system root"
+        );
+    }
+    assert!(!windows_virtual_system_root_argument(
+        "/etc/hostname",
+        &env_vars
+    ));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn configured_machine_shell_root_takes_first_non_empty() {
     let mut env_vars = HashMap::new();
