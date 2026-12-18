@@ -1880,13 +1880,20 @@ impl Executor {
     ///   the general view applies; a name that resolves AWAY from
     ///   BASH_SOURCE keeps the general path, which stays the single
     ///   implementation for every other shape.
-    pub(in crate::executor) fn bash_source_first_value(&self) -> Option<String> {
+    ///
+    /// Returns the name borrowed when it is a stored string (the own-frame and
+    /// inherited shapes) so the per-command file stamp can compare it without
+    /// cloning (rubash#3232 R2); the nameref-away shape builds the general
+    /// view and owns its answer.
+    pub(in crate::executor) fn bash_source_first_value(&self) -> Option<std::borrow::Cow<'_, str>> {
+        use std::borrow::Cow;
         match self.nameref_resolution("BASH_SOURCE") {
             NamerefResolution::Target(target) => {
                 if target != "BASH_SOURCE" {
                     return self
                         .dynamic_stack_array_values("BASH_SOURCE")
-                        .and_then(|view| view.into_iter().next());
+                        .and_then(|view| view.into_iter().next())
+                        .map(Cow::Owned);
                 }
             }
             NamerefResolution::Circular | NamerefResolution::MaxDepth => return None,
@@ -1902,19 +1909,31 @@ impl Executor {
         let stack = &self.shell_state.bash_source_stack;
         let inherited = self.shell_state.inherited_fork_frames.as_ref();
         match stack.len() {
-            2.. => stack.first().cloned(),
+            2.. => stack.first().map(String::as_str).map(Cow::Borrowed),
             1 => {
                 let inherited_main = inherited.is_some_and(|frames| frames.has_main_frame);
                 if !self.has_script_main_frame()
                     && !inherited_main
                     && self.bash_source_bottom_is_seed(stack)
                 {
-                    inherited.and_then(|frames| frames.sources.first().cloned())
+                    inherited.and_then(|frames| {
+                        frames
+                            .sources
+                            .first()
+                            .map(String::as_str)
+                            .map(Cow::Borrowed)
+                    })
                 } else {
-                    stack.first().cloned()
+                    stack.first().map(String::as_str).map(Cow::Borrowed)
                 }
             }
-            _ => inherited.and_then(|frames| frames.sources.first().cloned()),
+            _ => inherited.and_then(|frames| {
+                frames
+                    .sources
+                    .first()
+                    .map(String::as_str)
+                    .map(Cow::Borrowed)
+            }),
         }
     }
 
