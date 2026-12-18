@@ -24,3 +24,5 @@ mod issue4660_redirect_combined_single_expand;
 mod issue4660_redirect_target_expanded_once;
 #[path = "issues_4600_4799/issue4661_sleep_fastpath_redirects.rs"]
 mod issue4661_sleep_fastpath_redirects;
+#[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
+mod issue4729_handout_does_not_drain_parent;
