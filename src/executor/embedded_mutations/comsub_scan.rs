@@ -998,7 +998,10 @@ pub(super) fn command_substitution_words_contain_here_string(words: &[String]) -
 /// is dropped. `source` is the raw body; `words` are the post-alias split
 /// words, checked too because alias expansion can inject characters the
 /// source never contained.
-pub(super) fn command_substitution_function_call_is_trivial(source: &str, words: &[String]) -> bool {
+pub(super) fn command_substitution_function_call_is_trivial(
+    source: &str,
+    words: &[String],
+) -> bool {
     fn plain_char(ch: char) -> bool {
         ch.is_ascii_alphanumeric()
             || matches!(

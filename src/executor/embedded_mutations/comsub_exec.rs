@@ -1,12 +1,16 @@
+use super::comsub_scan::{
+    command_substitution_contains_heredoc, command_substitution_function_call_is_trivial,
+    command_substitution_needs_ast_execution, command_substitution_status,
+    command_substitution_uses_specialized_path, command_substitution_words_contain_here_string,
+    is_specialized_command_substitution_word,
+};
 use super::*;
-use super::comsub_scan::{command_substitution_contains_heredoc, command_substitution_function_call_is_trivial, command_substitution_needs_ast_execution, command_substitution_status, command_substitution_uses_specialized_path, command_substitution_words_contain_here_string, is_specialized_command_substitution_word};
 #[allow(unused_imports)]
 use crate::executor::markers::{ASSIGN_DATA_DQUOTE, CTLESC, DATA_DOLLAR, STORAGE_WORD_PREFIX};
 #[allow(unused_imports)]
 use crate::executor::parameter_core::word_contains_current_shell_command_substitution;
 
 impl Executor {
-
     pub(super) fn expand_with_parameter_env<T>(
         &mut self,
         saved_parameter_state: Option<&(crate::shell::var_table::VarTable, Vec<(i64, i32)>)>,

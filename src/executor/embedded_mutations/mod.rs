@@ -6,13 +6,20 @@ mod comsub_exec;
 mod comsub_scan;
 
 #[allow(unused_imports)]
+use comsub_scan::{
+    arith_sub_parens_balanced, command_substitution_contains_here_string,
+    command_substitution_contains_heredoc, command_substitution_function_call_is_trivial,
+    command_substitution_needs_ast_execution, command_substitution_status,
+    command_substitution_uses_specialized_path, command_substitution_words_contain_here_string,
+    expand_here_string_segments_with, finalize_here_string_expansion,
+    is_specialized_command_substitution_word,
+};
+#[allow(unused_imports)]
 pub(in crate::executor) use comsub_scan::{
     collect_command_substitution_source, collect_command_substitution_source_ex,
     collect_dollar_bracket_arithmetic_expansion, collect_dollar_paren_arithmetic_expansion,
     update_command_substitution_case_depth_region,
 };
-#[allow(unused_imports)]
-use comsub_scan::{arith_sub_parens_balanced, command_substitution_contains_here_string, command_substitution_contains_heredoc, command_substitution_function_call_is_trivial, command_substitution_needs_ast_execution, command_substitution_status, command_substitution_uses_specialized_path, command_substitution_words_contain_here_string, expand_here_string_segments_with, finalize_here_string_expansion, is_specialized_command_substitution_word};
 
 // The quoted-null carrier (GNU subst.c CTLNUL): an empty quoted span
 // ('', "", an unset "$e", a no-output "$( : )") in a ${var+word}
