@@ -1,4 +1,4 @@
-use crate::executor::compound_exec::case::skip_braced_case_pattern_unit;
+use crate::executor::compound_exec::skip_braced_case_pattern_unit;
 #[allow(unused_imports)]
 use crate::executor::markers::{ASSIGN_DATA_DQUOTE, STORAGE_WORD_PREFIX};
 use crate::executor::parameter_ops::matching_parameter_brace;
@@ -135,7 +135,7 @@ pub(super) enum GluedListKind {
 /// One quoted list span located in a compound element token: the text
 /// before the span ends at `prefix_end` (char index), the text after
 /// the span resumes at `resume`.
-struct GluedListSpan {
+pub(super) struct GluedListSpan {
     pub(super) prefix_end: usize,
     pub(super) resume: usize,
     pub(super) kind: GluedListKind,
@@ -292,6 +292,7 @@ pub(in crate::executor) fn token_has_hoisted_quote_carriers(token_raw: &str) -> 
     // BARE sentinels only: the escaped member of an `E400 + c` pair is
     // user data, not a hoisted carrier (rubash#840).
     [
+        crate::executor::markers::ASSIGN_HOISTED_SQUOTE,
         crate::executor::markers::ASSIGN_DATA_DQUOTE,
         crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
     ]
