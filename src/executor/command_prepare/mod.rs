@@ -5548,11 +5548,23 @@ impl Executor {
             // even though the definition stays accepted. Default mode keeps
             // the function-first lookup.
             .filter(|name| !(self.posix_mode_enabled() && name.contains('/')))?;
-        let (materialized_cmd, process_substitution_files) =
+        // A call with no redirect, no recorded substitution and no
+        // substitution-shaped word is untouched by the materialization
+        // pass: borrow it instead of cloning the whole node per call.
+        let (materialized_cmd, process_substitution_files): (
+            std::borrow::Cow<'_, CommandNode>,
+            ProcessSubstitutionFiles,
+        ) = if super::external_setup::command_has_no_process_substitution_work(cmd) {
+            (
+                std::borrow::Cow::Borrowed(cmd),
+                ProcessSubstitutionFiles::default(),
+            )
+        } else {
             match self.command_with_process_substitution_files(cmd) {
-                Ok(materialized) => materialized,
+                Ok((materialized, files)) => (std::borrow::Cow::Owned(materialized), files),
                 Err(error) => return Some(Err(error)),
-            };
+            }
+        };
         // GNU applies one do_redirections list for every simple command
         // (redir.c:246) — builtin, external or function alike — so the
         // dup/file validation gate must run on the function fast path too.

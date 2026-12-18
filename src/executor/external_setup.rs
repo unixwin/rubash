@@ -243,6 +243,44 @@ fn exec_keeps_output_process_substitution(words: &[String], redirect: &Redirect)
         || matches!(words, [command, fd] if command == "exec" && dynamic_fd_word(fd).is_some())
 }
 
+#[cfg(test)]
+thread_local! {
+    // Test-only count of command_with_process_substitution_files calls on
+    // this thread, pinning that plain function invocations skip the
+    // clone-and-rewrite pass.
+    pub(crate) static PROCSUB_MATERIALIZATIONS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// True when `command_with_process_substitution_files` is provably the
+/// identity on `cmd`: no redirect of any kind, no recorded substitution
+/// (node aggregate or per-word metadata), no raw word spelling an unquoted
+/// substitution, and no word that begins like one (which also rules out
+/// the `name=` + `<(..)` re-merge). Stricter than
+/// `command_needs_process_substitution_materialization`, whose `read` /
+/// `exec` early-outs are right for the builtin funnel but not for a
+/// function that happens to carry those names.
+pub(in crate::executor) fn command_has_no_process_substitution_work(cmd: &CommandNode) -> bool {
+    cmd.redirects.is_empty()
+        && cmd.redirect_in.is_none()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirect_err.is_none()
+        && cmd.redirect_err_append.is_none()
+        && cmd.heredoc.is_none()
+        && cmd.heredoc_redirects.is_empty()
+        && cmd.here_string.is_none()
+        && cmd.process_substitutions.is_empty()
+        && !cmd
+            .word_metadata
+            .iter()
+            .any(word_metadata_needs_process_substitution_materialization)
+        && !cmd
+            .words
+            .iter()
+            .any(|word| word.starts_with("<(") || word.starts_with(">("))
+}
+
 pub(in crate::executor) fn command_needs_process_substitution_materialization(
     cmd: &CommandNode,
 ) -> bool {
@@ -1421,6 +1459,8 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(CommandNode, ProcessSubstitutionFiles), ExecuteError> {
+        #[cfg(test)]
+        PROCSUB_MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
         let mut rewritten = cmd.clone();
         let mut files = ProcessSubstitutionFiles::default();
         // rubash#1184 f4: every output substitution materialized here is
