@@ -13,7 +13,7 @@ resolver = "2"
 
 [package]
 name = "rubash"
-version = "1.5.7"
+version = "1.5.8"
 edition = "2021"
 rust-version = "1.91"
 authors = ["unixwin team <arookieofc@gmail.com>"]
