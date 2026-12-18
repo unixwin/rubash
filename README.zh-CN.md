@@ -395,6 +395,13 @@ MIT — 详见 [`LICENSE`](LICENSE)。
 
 感谢每一位提交代码、兼容性复现与修复的贡献者 ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
 
+<p align="center">
+  <a href="https://github.com/unixwin/rubash/graphs/contributors"><img src="https://contrib.rocks/image?repo=unixwin/rubash&max=100&columns=16" alt="Contributors" /></a>
+</p>
+
+<details>
+<summary>全部贡献者（含 issue 提报者，按贡献类型）</summary>
+
 <!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
 <!-- prettier-ignore-start -->
 <!-- markdownlint-disable -->
@@ -446,6 +453,8 @@ MIT — 详见 [`LICENSE`](LICENSE)。
 <!-- prettier-ignore-end -->
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
+
+</details>
 所有合入过代码的贡献者提交计数（不含机器人），由 `readme-stats` 工作流每周刷新（与英文 README 的 `AUTO:CONTRIBUTORS` 块同步）：
 
 | 贡献者 | 提交数 |
