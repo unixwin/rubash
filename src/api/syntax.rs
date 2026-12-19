@@ -727,11 +727,40 @@ fn span_value(kind: TokenKindView, raw_text: &str) -> String {
 /// ported here because that one is private to its builtin.
 /// A trailing lone backslash survives, as does an unterminated
 /// quote's content.
+/// True when `ch` is a Windows path-segment character that keeps a
+/// preceding unquoted backslash literal under the rubash#2919 contract
+/// (matching `lexer::quotes`: ASCII alphanumeric, `.`, or `_`).
+#[inline]
+fn is_windows_path_segment_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_')
+}
+
+/// True when `s` is an assignment prefix (`name=` or `name+=`), so a
+/// leading `\\` immediately after it counts as a UNC word start under
+/// rubash#2919.
+#[inline]
+fn is_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty()
+        && (name[0] == b'_' || name[0].is_ascii_alphabetic())
+        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 fn dequote_word(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    let mut chars = word.chars();
+    let mut chars = word.char_indices();
     let mut quote: Option<char> = None;
-    while let Some(ch) = chars.next() {
+    while let Some((idx, ch)) = chars.next() {
         match quote {
             Some('\'') => {
                 if ch == '\'' {
@@ -745,7 +774,7 @@ fn dequote_word(word: &str) -> String {
                     quote = None;
                 } else if ch == '\\' {
                     match chars.next() {
-                        Some(next) => out.push(next),
+                        Some((_, next)) => out.push(next),
                         None => out.push('\\'),
                     }
                 } else {
@@ -755,7 +784,25 @@ fn dequote_word(word: &str) -> String {
             _ => match ch {
                 '\'' | '"' => quote = Some(ch),
                 '\\' => match chars.next() {
-                    Some(next) => out.push(next),
+                    // rubash#4763 / rubash#2919: keep unquoted Windows path
+                    // separators and leading UNC `\\` intact in token values
+                    // so host/engine path completers see the separators.
+                    Some((_, '\\')) => {
+                        let unc_leading = (idx == 0 || is_assignment_prefix(&word[..idx]))
+                            && chars
+                                .clone()
+                                .next()
+                                .is_some_and(|(_, after)| is_windows_path_segment_char(after));
+                        out.push('\\');
+                        if unc_leading {
+                            out.push('\\');
+                        }
+                    }
+                    Some((_, next)) if is_windows_path_segment_char(next) => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    Some((_, next)) => out.push(next),
                     None => out.push('\\'),
                 },
                 _ => out.push(ch),

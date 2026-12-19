@@ -151,8 +151,18 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // session `cd` the listing missed and produced no candidates
     // (rubash#2846, second face).
     let physical_dir = anchor_at_session_cwd(shell_path_to_windows(search_dir, env_vars), env_vars);
-    let Ok(entries) = shell_directory_entries_in(&physical_dir) else {
-        return Vec::new();
+    let entries = match shell_directory_entries_in(&physical_dir) {
+        Ok(entries) => entries,
+        Err(_) if !cfg!(windows) && search_dir.contains('\\') => {
+            let slash_dir = search_dir.replace('\\', "/");
+            let fallback_dir =
+                anchor_at_session_cwd(shell_path_to_windows(&slash_dir, env_vars), env_vars);
+            let Ok(entries) = shell_directory_entries_in(&fallback_dir) else {
+                return Vec::new();
+            };
+            entries
+        }
+        Err(_) => return Vec::new(),
     };
 
     // rubash#2575: lib/readline/complete.c:2630-2640 — with
@@ -160,7 +170,7 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // typed filename part (after the last `/`) is empty; a typed prefix
     // (including a typed `.`) still reaches dotfiles through the
     // prefix filter, exactly like complete_fncmp.
-    let typed_part = word.rsplit('/').next().unwrap_or(word);
+    let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let skip_hidden = !settings.match_hidden_files && typed_part.is_empty();
     let mut candidates = Vec::new();
     for entry in entries {
