@@ -77,13 +77,13 @@ impl Executor {
         // not-a-shell-builtin report under the literal name).
         let mut operands = operands;
         if let Some(first) = operands.first().cloned() {
-            if let Some(dequoted) =
-                super::command_prepare::midword_backslash_fallback_builtin_word(
-                    self,
-                    &first,
-                    cmd.word_metadata.get(1).map(|metadata| metadata.raw.as_str()),
-                )
-            {
+            if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_builtin_word(
+                self,
+                &first,
+                cmd.word_metadata
+                    .get(1)
+                    .map(|metadata| metadata.raw.as_str()),
+            ) {
                 if crate::executor::builtin_names::is_shell_builtin_name(&dequoted) {
                     operands[0] = dequoted;
                 }
