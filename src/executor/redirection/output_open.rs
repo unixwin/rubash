@@ -928,11 +928,22 @@ impl Executor {
         if is_closed_redirect_target(target) {
             state.fds.insert(fd, OutputTarget::Closed);
         } else if is_null_device(target) {
-            let open_result = if redirect.append {
+            // rubash#3232: the setup walk already opened (and
+            // validated) this null-device entry once and recorded a
+            // ProbedInert verdict; the open here would be a discarded
+            // stand-in, so GNU's one open per entry stands.
+            let probed_inert = self
+                .redirect_probe_verdict(self.redirect_list_position(cmd, redirect), target)
+                == Some(RedirectProbeVerdict::ProbedInert);
+            let open_result = if probed_inert {
+                Ok(())
+            } else if redirect.append {
                 self.open_append_target_for(Some(redirect), target)
+                    .map(drop)
                     .map_err(|e| crate::posix_errors::path_error(target, e))
             } else {
                 self.create_redirect_output_for(Some(redirect), target, redirect.clobber)
+                    .map(drop)
             };
             if let Err(error) = open_result {
                 if state.open_failure_via_error {
