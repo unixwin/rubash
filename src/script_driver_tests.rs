@@ -665,7 +665,69 @@ mod completion_wiring_tests {
         assert_eq!(st.buffer, "f ap");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "f ap");
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+        let want = format!("apple{}apricot", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+    }
+
+    /// The match-list line terminator as the staged text must carry
+    /// it, byte-exact per platform: the GNU readline WIRE bytes with
+    /// the tty's ONLCR expansion undone. lib/readline/complete.c:1594
+    /// rl_display_match_list ends every listed line with rl_crlf()
+    /// (terminal.c:845 — a bare `\n` on a termios system), and
+    /// prepare_terminal_settings (rltty.c:515) leaves c_oflag alone,
+    /// so the kernel's ONLCR supplies the CR: exactly one `\r\n` per
+    /// listed line on the wire (WSL bash 5.3.20, raw pty, `cat pe` TAB
+    /// -> `\r\nperl/\r\nperldoc/\r\n`). A literal `\r\n` in the list
+    /// doubles the carriage return (`\r\r\n`; rubash#4685 — the #2905
+    /// bash-completion battery read an empty item between every pair
+    /// of candidates). The Windows console has no output
+    /// post-processing, so the explicit `\r\n` stays there.
+    fn gnu_match_list_eol() -> &'static str {
+        if cfg!(windows) {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// rubash#4685: one listed candidate per line (display width 0, or
+    /// a terminal too narrow for columns) is joined with the GNU
+    /// terminator above.
+    #[test]
+    fn match_list_eol_matches_gnu_wire_bytes() {
+        for spec in [
+            "_f() { COMPREPLY=(a1 b1 c1); }; complete -F _f f; COLUMNS=4",
+            "_f() { COMPREPLY=(a1 b1 c1); }; complete -F _f f; bind 'set completion-display-width 0'",
+        ] {
+            let mut executor = executor_with(spec);
+            let mut st = state("f ");
+            apply_edit_char(&mut executor, &mut st, '\t');
+            apply_edit_char(&mut executor, &mut st, '\t');
+            let display = st.completion_display.expect("match list staged");
+            let eol = gnu_match_list_eol();
+            assert_eq!(display, format!("a1{eol}b1{eol}c1"), "spec: {spec}");
+            if !cfg!(windows) {
+                assert!(
+                    !display.contains('\r'),
+                    "POSIX list must not embed literal CRs (ONLCR would double them): {display:?}"
+                );
+            }
+        }
+    }
+
+    /// rubash#4685: the column layout (complete.c:1594, items down
+    /// each column, rows padded to the column width) joins its ROWS
+    /// with the same GNU terminator.
+    #[test]
+    fn match_list_column_rows_use_gnu_eol() {
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(a1 a2 a3 a4 a5); }; complete -F _f f; COLUMNS=12");
+        let mut st = state("f ");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        apply_edit_char(&mut executor, &mut st, '\t');
+        let display = st.completion_display.expect("match list staged");
+        let eol = gnu_match_list_eol();
+        assert_eq!(display, format!("a1  a3  a5{eol}a2  a4"));
     }
 
     /// rubash#2905 rework (CWE-78): with no governing compspec,
@@ -939,7 +1001,8 @@ mod completion_wiring_tests {
         assert!(st.completion_display.is_none());
         apply_edit_char(&mut executor, &mut st, '\x1b');
         apply_edit_char(&mut executor, &mut st, '?');
-        assert_eq!(st.completion_display.as_deref(), Some("apple\r\napricot"));
+        let want = format!("apple{}apricot", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
     }
 
     #[test]
@@ -961,5 +1024,142 @@ mod completion_wiring_tests {
             crate::builtins::complete::completion_word_span("", 0, breaks),
             (0, 0)
         );
+    }
+
+    /// The replaced range starts PAST an unquoted word-break character
+    /// (lib/readline/complete.c:1137 _rl_find_completion_word: "If we
+    /// are at an unquoted word break, then advance past it"), even
+    /// though the COMP_WORDS split reports that break token as the
+    /// current word on an abutting boundary (`f a=` -> [f a =],
+    /// COMP_CWORD 2 — GNU bash 5.3.20 and 5.2.21, matched by
+    /// split_for_completion). A quoted or escaped break character is
+    /// word content.
+    #[test]
+    fn word_span_starts_past_a_word_break_run() {
+        let breaks = crate::builtins::complete::DEFAULT_COMP_WORDBREAKS;
+        let span = crate::builtins::complete::completion_word_span;
+        // on, inside, or right after a break run: the empty text at the cursor
+        assert_eq!(span("f a=", 4, breaks), (4, 4));
+        assert_eq!(span("f a==", 5, breaks), (5, 5));
+        assert_eq!(span("f a==b", 4, breaks), (4, 4));
+        assert_eq!(span("f a=b", 4, breaks), (4, 4));
+        // past the run: the word after it
+        assert_eq!(span("f a=b", 5, breaks), (4, 5));
+        // quoted / escaped break characters are word content
+        assert_eq!(span("f \"a=\"", 6, breaks), (2, 6));
+        assert_eq!(span("f \"=\"", 5, breaks), (2, 5));
+        assert_eq!(span("f '='", 5, breaks), (2, 5));
+        assert_eq!(span("f \\=", 4, breaks), (2, 4));
+        assert_eq!(span("f a\\=b", 6, breaks), (2, 6));
+    }
+
+    /// rubash#2905 battery: the five `fio` faces (`fio --unlink=`,
+    /// `--kb_base=`, `--crctest=`, `--debug=`, `--ioengine=` + TAB) came
+    /// back `<CompletionResult []>` after a 30 s pexpect timeout. The
+    /// editor replaced the split's current-word token — the `=` itself
+    /// — with the candidates' common prefix, so the `=` vanished from
+    /// the edit line and the suite's re-prompt regex never matched.
+    /// GNU readline keeps the break character in all three insertion
+    /// shapes (WSL bash 5.3.20, raw pty, `_f` + TAB on `f a=`):
+    /// ambiguous (0 1) -> line unchanged, list shown; unique (x) ->
+    /// `f a=x `; common prefix (abc abd) -> `f a=ab`.
+    #[test]
+    fn tab_after_word_break_char_keeps_the_break_char() {
+        // Ambiguous: nothing is inserted, the break character stays.
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(0 1); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=");
+        assert_eq!(st.cursor, 4);
+        // Unique: the match is inserted AFTER the break character.
+        let mut executor = executor_with("_f() { COMPREPLY=(x); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=x ");
+        assert_eq!(st.cursor, 6);
+        // Common prefix: extended in place, after the break character.
+        let mut executor =
+            executor_with("_f() { COMPREPLY=(abc abd); }; complete -F _f f; COLUMNS=240");
+        let mut st = state("f a=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a=ab");
+        assert_eq!(st.cursor, 6);
+    }
+
+    /// rubash#2905 battery: an ambiguous attempt whose candidates share no
+    /// prefix with the typed word deleted the word outright (`f 42,` +
+    /// TAB with `0 1 2` gave `f `; `kcov -l 42,` likewise) and the
+    /// suite's re-prompt regex timed out on the repaint. GNU readline
+    /// edits the line only on its own terms (lib/readline/complete.c:2163
+    /// rl_complete_internal): with the list shown at once (`!`/`@`), the
+    /// lowest common denominator is inserted only when it is at least as
+    /// long as the typed text (`mlen >= tlen`); on a plain TAB it is
+    /// inserted when non-empty, and an empty one over a non-empty word is
+    /// the word itself (complete.c:1453 compute_lcd_of_matches). GNU
+    /// bytes, WSL bash 5.3.20 raw pty, `_f` + TAB on `f 42,`:
+    ///   show-all-if-ambiguous, `0 1 2` | `ab ac` | `42x 42y`: line
+    ///     unchanged, list shown
+    ///   show-all-if-unmodified, `0 1 2`: line unchanged, list shown
+    ///   plain TAB, `0 1 2`: the first TAB leaves `f 42,` (bell), the
+    ///     second lists; plain TAB, `ab ac`: `f a` (the denominator `a`
+    ///     replaces the word).
+    #[test]
+    fn ambiguous_list_never_deletes_the_typed_word() {
+        const SHOW_ALL: &str =
+            "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'";
+        const PLAIN_TAB: &str =
+            "bind 'set show-all-if-ambiguous off'; bind 'set completion-display-width 0'";
+        let eol = gnu_match_list_eol();
+        for (reply, list) in [
+            ("0 1 2", format!("0{eol}1{eol}2")),
+            ("ab ac", format!("ab{eol}ac")),
+            ("42x 42y", format!("42x{eol}42y")),
+        ] {
+            let mut executor = executor_with(&format!(
+                "_f() {{ COMPREPLY=({reply}); }}; complete -F _f f; {SHOW_ALL}"
+            ));
+            let mut st = state("f 42,");
+            apply_edit_char(&mut executor, &mut st, '\t');
+            assert_eq!(st.buffer, "f 42,", "show-all, {reply}");
+            assert_eq!(st.cursor, 5, "show-all, {reply}");
+            assert_eq!(
+                st.completion_display.as_deref(),
+                Some(list.as_str()),
+                "show-all, {reply}"
+            );
+        }
+        // show-all-if-unmodified alone: `@`, the same length rule.
+        let mut executor = executor_with(
+            "_f() { COMPREPLY=(0 1 2); }; complete -F _f f; \
+             bind 'set show-all-if-ambiguous off'; bind 'set show-all-if-unmodified on'; \
+             bind 'set completion-display-width 0'",
+        );
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        let want = format!("0{eol}1{eol}2");
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+        // A plain TAB: nothing inserted, nothing listed; the second TAB lists.
+        let mut executor = executor_with(&format!(
+            "_f() {{ COMPREPLY=(0 1 2); }}; complete -F _f f; {PLAIN_TAB}"
+        ));
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        assert_eq!(st.cursor, 5);
+        assert_eq!(st.completion_display, None);
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f 42,");
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
+        // A plain TAB with a non-empty denominator: it replaces the word.
+        let mut executor = executor_with(&format!(
+            "_f() {{ COMPREPLY=(ab ac); }}; complete -F _f f; {PLAIN_TAB}"
+        ));
+        let mut st = state("f 42,");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "f a");
+        assert_eq!(st.cursor, 3);
+        assert_eq!(st.completion_display, None);
     }
 }

@@ -29,6 +29,8 @@ mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4768_subscript_nested_arith_expansion.rs"]
 mod issue4768_subscript_nested_arith_expansion;
 
+#[path = "issues_4600_4799/issue4685_completion_list_wire.rs"]
+mod issue4685_completion_list_wire;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
