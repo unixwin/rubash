@@ -13,7 +13,7 @@ Because `rubash` is embedded as a library via `rubash::api::Session`, a panic on
 | `src/api/` production files (`bind`, `cancel`, `capabilities`, `completion_attempt`, `completion_view`, `diagnostic`, `events`, `finish`, `mod`, `session`, `signal`, `syntax`, `views`) | **Clean (0)** | Zero non-test `.unwrap()`, `.expect()`, `panic!()`, `unreachable!()`, or `todo!()` calls. |
 | Remaining non-test `.unwrap()` / `.expect()` across `src/` | **3 sites** | All 3 are in `src/lexer/mod.rs` (lines 2513, 2601, 2964; deferred to avoid conflicting with open split PR `#4767`). |
 | Remaining non-test `panic!()` across `src/` | **1 site** | `src/executor/trap_stack_builtins.rs:592` (`BUILTIN_TABLE` static row lookup for `pushd`/`popd`/`dirs`). |
-| Remaining non-test `unreachable!()` across `src/` | **39 sites** | Exhaustive getopt-spec match arms (`src/builtins/*.rs`, `src/executor/*_builtins*.rs`) and invariant guards (`src/executor/`, `src/lexer/quotes.rs`, `src/shell/variables.rs`). |
+| Remaining non-test `unreachable!()` across `src/` | **42 sites** | Exhaustive getopt-spec match arms (14), option-validation guard (1), and table/parser/state invariant guards (27). |
 
 ### Eliminated in this audit
 - `src/executor/spawn_cwd.rs:104`: replaced `ALIAS_LOCK.lock().expect(...)` with `.unwrap_or_else(|e| e.into_inner())` so a poisoned mutex cannot panic a host process.
@@ -30,9 +30,10 @@ Because `rubash` is embedded as a library via `rubash::api::Session`, a panic on
 ### `panic!()` (1 site)
 - `src/executor/trap_stack_builtins.rs:592` — `.unwrap_or_else(|| panic!("{name} row in BUILTIN_TABLE"))` (static table invariant; candidate for compile-time lookup once `#4204` settles).
 
-### `unreachable!()` (39 sites)
-- **Builtin getopt spec exhaustiveness (14 sites)**: `src/builtins/{command,disown,echo,enable,fg_bg,hash,jobs,shopt,suspend,times,umask}.rs`, `src/executor/{builtin_direct_command,job_builtins/mod,support_names,type_builtin}.rs`.
-- **Table / parser / state invariants (25 sites)**: `src/builtins/umask.rs:302`, `src/executor/alias_helpers.rs:78`, `src/executor/bind_builtins.rs:642`, `src/executor/command_input_scope/heredoc.rs:211`, `src/executor/dynamic_arrays.rs:695`, `src/executor/expand_braced_patterns.rs:440`, `src/executor/external_file_builtins/{cp_node,cp_rm,mod}.rs` (6 sites), `src/executor/external_inner.rs` (2 sites), `src/executor/external_redirects.rs:1106`, `src/executor/job_builtins/mod.rs:4706`, `src/executor/parameter_words/mod.rs:1276`, `src/executor/pipeline_stages.rs:2033`, `src/executor/shell_options/output_io.rs:682`, `src/executor/strmatch.rs:331`, `src/lexer/quotes.rs:520`, `src/shell/variables.rs` (5 sites).
+### `unreachable!()` (42 sites)
+- **Builtin getopt spec exhaustiveness (14 sites)**: `src/builtins/{command,disown,enable,fg_bg,hash,jobs,shopt,suspend,times,umask}.rs` (10), `src/executor/{builtin_direct_command,job_builtins/mod,support_names,type_builtin}.rs` (4).
+- **Option-validation guard (1 site)**: `src/builtins/echo.rs:44` (`_ => unreachable!("validated by is_echo_option")`).
+- **Table / parser / state invariants (27 sites)**: `src/builtins/test.rs:1122`, `src/builtins/umask.rs:302`, `src/executor/alias_helpers.rs:78`, `src/executor/bind_builtins.rs:642`, `src/executor/command_input_scope/heredoc.rs:211`, `src/executor/dynamic_arrays.rs:695`, `src/executor/expand_braced_patterns.rs:440`, `src/executor/external_file_builtins/{cp_node,cp_rm,mod}.rs` (6 sites), `src/executor/external_inner.rs` (2 sites), `src/executor/external_redirects.rs:1106`, `src/executor/job_builtins/mod.rs:4706`, `src/executor/parameter_words/mod.rs:1276`, `src/executor/pipeline_stages.rs:2033`, `src/executor/shell_options/output_io.rs:682`, `src/executor/strmatch.rs:331`, `src/lexer/quotes.rs:520`, `src/shell/variables.rs` (5 sites).
 
 ## 3. PR Review Checklist for `src/api/` and Execution Hot Paths
 
