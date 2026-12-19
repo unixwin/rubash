@@ -562,11 +562,23 @@ impl Executor {
         // (general.c default_columns) and picks its column renderer by
         // the active locale's MB_CUR_MAX — both are session state, so
         // they travel from this variable table, not the process env.
-        let layout = crate::builtins::help::HelpListingLayout {
-            columns_var: self.shell_state.env_vars.get("COLUMNS").cloned(),
-            multibyte: crate::locale::locale_name_selects_utf8(
-                &crate::locale::locale_name_from_vars(&self.shell_state.env_vars),
-            ),
+        // Only the bare listing reads them, and it needs every argument
+        // to be an option word; a topic operand never does.
+        let listing_possible = cmd.words[1..]
+            .iter()
+            .all(|word| word.starts_with('-') && word != "-");
+        let layout = if listing_possible {
+            crate::builtins::help::HelpListingLayout {
+                columns_var: self.shell_state.env_vars.get("COLUMNS").cloned(),
+                multibyte: crate::locale::locale_name_selects_utf8(
+                    &crate::locale::locale_name_from_vars(&self.shell_state.env_vars),
+                ),
+            }
+        } else {
+            crate::builtins::help::HelpListingLayout {
+                columns_var: None,
+                multibyte: false,
+            }
         };
         let status = crate::builtins::help::execute_with_io_and_layout(
             &cmd.words[1..],
