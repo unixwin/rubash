@@ -1240,10 +1240,29 @@ impl Executor {
         // parse_comsub on, so its `$(` spans cite raw (rubash#3543).
         let pending_diag = crate::executor::expand_word::take_pending_diagnostic_word_record();
 
-        // Fast path for plain identifiers (`${var}`) and plain scalar pattern
-        // removals (`${var#pat}`, `${var##pat}`, `${var%pat}`, `${var%%pat}`):
+        // Fast path for plain scalar length (`${#var}`): when `name` is `#`
+        // followed by a plain set ASCII scalar identifier (non-dynamic,
+        // non-nameref, non-array, non-assoc, non-declared-unset) whose stored
+        // value is pure printable ASCII, byte length equals char count in every
+        // locale and all bad-substitution/operator probes are provably inert.
+        if let Some(len_var) = name.strip_prefix('#') {
+            if ascii_shell_identifier_prefix_len(len_var) == Some(len_var.len()) {
+                if let Some(frozen) =
+                    crate::executor::expand_braced_indices::frozen_fragment_for(name)
+                {
+                    return frozen;
+                }
+                if let Some(val) = self.plain_ascii_scalar_var_value(len_var) {
+                    return val.len().to_string();
+                }
+            }
+        }
+
+        // Fast path for plain identifiers (`${var}`), plain scalar pattern
+        // removals (`${var#pat}`, `${var##pat}`, `${var%pat}`, `${var%%pat}`),
+        // and plain literal ASCII replacements (`${var/pat/rep}`, `${var//pat/rep}`):
         // when `name` starts with an ASCII shell identifier followed by EOF or
-        // `#`/`%`, all bad-substitution gates, `TopLevelOpIndex` (512B stack
+        // `#`/`%`/`/`, all bad-substitution gates, `TopLevelOpIndex` (512B stack
         // table), and every other operator arm are provably inert.
         if let Some(ident_end) = ascii_shell_identifier_prefix_len(name) {
             if ident_end == name.len() {
@@ -1283,6 +1302,41 @@ impl Executor {
                     operation,
                     crate::executor::expand_word::extquote_name_quoted_context(),
                 );
+            }
+            if op_byte == b'/' {
+                if let Some(frozen) =
+                    crate::executor::expand_braced_indices::frozen_fragment_for(name)
+                {
+                    return frozen;
+                }
+                let var_name = &name[..ident_end];
+                let after_slash = &name[ident_end + 1..];
+                let (replace_all, body) = match after_slash.strip_prefix('/') {
+                    Some(rest) => (true, rest),
+                    None => (false, after_slash),
+                };
+                if !body.starts_with('#') && !body.starts_with('%') {
+                    let (pat, rep) = match body.find('/') {
+                        Some(pos) => (&body[..pos], &body[pos + 1..]),
+                        None => (body, ""),
+                    };
+                    if !pat.is_empty()
+                        && is_plain_ascii_literal_pattern(pat)
+                        && is_plain_ascii_literal_replacement(rep)
+                        && !crate::builtins::shopt::option_enabled(
+                            &self.shell_state.env_vars,
+                            "nocasematch",
+                        )
+                    {
+                        if let Some(val) = self.plain_ascii_scalar_var_value(var_name) {
+                            return if replace_all {
+                                val.replace(pat, rep)
+                            } else {
+                                val.replacen(pat, rep, 1)
+                            };
+                        }
+                    }
+                }
             }
         }
 
@@ -1453,6 +1507,8 @@ impl Executor {
                         Answer(String),
                         Ladder,
                     }
+                    let alt_word = &name[ident_end + 1 + usize::from(colon)..];
+                    let plain_alt = is_plain_ascii_alt_literal(alt_word);
                     let verdict = match (op, colon) {
                         // `-` arm: set answers (set-but-empty included);
                         // unset expands the default.
@@ -1460,6 +1516,7 @@ impl Executor {
                             Some(value) => OpVerdict::Answer(dequote_stored_parameter_value(
                                 shell_safe_value(&value),
                             )),
+                            None if plain_alt => OpVerdict::Answer(alt_word.to_string()),
                             None => OpVerdict::Ladder,
                         },
                         // `:-` arm: set-non-empty answers; set-empty and
@@ -1468,13 +1525,18 @@ impl Executor {
                             Some(value) if !value.is_empty() => OpVerdict::Answer(
                                 dequote_stored_parameter_value(shell_safe_value(&value)),
                             ),
+                            _ if plain_alt => OpVerdict::Answer(alt_word.to_string()),
                             _ => OpVerdict::Ladder,
                         },
                         // `+` arm: unset answers the empty string; set
                         // expands the alternate.
                         (b'+', false) => {
                             if value.is_some() {
-                                OpVerdict::Ladder
+                                if plain_alt {
+                                    OpVerdict::Answer(alt_word.to_string())
+                                } else {
+                                    OpVerdict::Ladder
+                                }
                             } else {
                                 OpVerdict::Answer(String::new())
                             }
@@ -1483,7 +1545,11 @@ impl Executor {
                         // string; set-non-empty expands the alternate.
                         (b'+', true) => {
                             if value.as_deref().is_some_and(|value| !value.is_empty()) {
-                                OpVerdict::Ladder
+                                if plain_alt {
+                                    OpVerdict::Answer(alt_word.to_string())
+                                } else {
+                                    OpVerdict::Ladder
+                                }
                             } else {
                                 OpVerdict::Answer(String::new())
                             }
@@ -2550,5 +2616,173 @@ mod secondary_assignment_tests {
         let eager = secondary_assignment_texts("a[${i:=1}]");
         assert_eq!(secondary_assignment_targets(&eager), ["i"]);
         assert_eq!(parameter_assignment_target("v=x:=y"), Some("v"));
+    }
+}
+
+fn is_plain_ascii_literal_pattern(pat: &str) -> bool {
+    pat.bytes().all(|b| {
+        (0x20..0x7f).contains(&b)
+            && !matches!(
+                b,
+                b'*' | b'?'
+                    | b'['
+                    | b']'
+                    | b'\\'
+                    | b'$'
+                    | b'`'
+                    | b'\''
+                    | b'"'
+                    | b'~'
+                    | b'('
+                    | b')'
+                    | b'@'
+                    | b'!'
+                    | b'+'
+                    | b'#'
+            )
+    })
+}
+
+fn is_plain_ascii_literal_replacement(rep: &str) -> bool {
+    rep.bytes().all(|b| {
+        (0x20..0x7f).contains(&b) && !matches!(b, b'\\' | b'$' | b'`' | b'\'' | b'"' | b'~' | b'&')
+    })
+}
+
+fn is_plain_ascii_alt_literal(alt: &str) -> bool {
+    alt.bytes().all(|b| {
+        (0x21..0x7f).contains(&b)
+            && !matches!(
+                b,
+                b'$' | b'`' | b'\\' | b'\'' | b'"' | b'~' | b'*' | b'?' | b'[' | b']' | b'{' | b'}'
+            )
+    })
+}
+
+impl Executor {
+    /// Returns the borrowed value of a plain set scalar ASCII variable (excluding
+    /// dynamic getters, namerefs, arrays, associative arrays, and declared-unset
+    /// variables) when its stored bytes are pure printable ASCII.
+    fn plain_ascii_scalar_var_value(&self, name: &str) -> Option<&str> {
+        if matches!(
+            name,
+            "SECONDS"
+                | "EPOCHSECONDS"
+                | "EPOCHREALTIME"
+                | "BASH_MONOSECONDS"
+                | "RANDOM"
+                | "SRANDOM"
+                | "BASHPID"
+                | "BASH_SUBSHELL"
+                | "BASH_ARGV0"
+                | "FUNCNAME"
+                | "BASH_SOURCE"
+                | "GROUPS"
+                | "LINENO"
+                | "BASH_COMMAND"
+                | "SHELLOPTS"
+                | "BASHOPTS"
+                | "PIPESTATUS"
+                | "HISTCMD"
+                | "BASH_LINENO"
+                | "BASH_ARGC"
+                | "BASH_ARGV"
+                | "BASH_REMATCH"
+                | "DIRSTACK"
+                | "UID"
+                | "EUID"
+                | "PPID"
+                | "SHLVL"
+                | "PWD"
+                | "OLDPWD"
+                | "IFS"
+                | "OPTIND"
+                | "OPTARG"
+        ) {
+            return None;
+        }
+        let env = &self.shell_state.env_vars;
+        let attrs = env.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        let value = env.get(name)?;
+        if value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod expw_default_subst_fastpath_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    /// Compare `expand_braced_parameter_fragment_in_word` (new fast paths) against
+    /// `expand_braced_parameter_word` (unmodified read-only reference path) on
+    /// pure `${...}` expressions to guarantee byte-for-byte equivalence.
+    fn assert_expw_equiv(setup: &str, exprs: &[&str]) {
+        let mut ex = Executor::new();
+        if !setup.is_empty() {
+            let ast = parse(&tokenize(setup));
+            ex.execute_ast(&ast).expect("setup");
+        }
+        for expr in exprs {
+            let name = expr
+                .strip_prefix("${")
+                .and_then(|s| s.strip_suffix('}'))
+                .expect("expr must be ${...}");
+            let fast = ex
+                .expand_braced_parameter_fragment_in_word(name, SubstitutionQuoteContext::Unquoted);
+            let reference = ex.expand_braced_parameter_word(expr, name);
+            assert_eq!(fast, reference, "mismatch on {expr} with setup={setup:?}");
+        }
+    }
+
+    #[test]
+    fn expw_len_subst_and_default_alt_fastpaths_match_reference() {
+        let setup = r#"x="hello_world_foo_bar"; empty=""; slash="a/b/c""#;
+        assert_expw_equiv(
+            setup,
+            &[
+                "${#x}",
+                "${#empty}",
+                "${#unset_var}",
+                "${x/world/WORLD}",
+                "${x//_/--}",
+                "${x/missing/X}",
+                "${x/hello_}",
+                "${x//_}",
+                "${slash/b/X/Y}",
+                "${x/world/a&b}",
+                "${x/#hello/HI}",
+                "${x/%bar/BAR}",
+                "${x:-fallback}",
+                "${empty:-fallback}",
+                "${unset_var:-fallback}",
+                "${empty-fallback}",
+                "${unset_var-fallback}",
+                "${x:+alt}",
+                "${empty:+alt}",
+                "${unset_var:+alt}",
+                "${empty+alt}",
+                "${unset_var+alt}",
+            ],
+        );
+    }
+
+    #[test]
+    fn expw_fastpaths_respect_nocasematch_and_special_vars() {
+        assert_expw_equiv(
+            r#"shopt -s nocasematch; x="Hello_World""#,
+            &["${x/hello/HI}", "${x//o/O}"],
+        );
+        assert_expw_equiv(
+            r#"arr=(one two); declare -n ref=x; x="hello_world"; declare u"#,
+            &["${#arr}", "${#ref}", "${#u}", "${ref/world/W}", "${u:-fb}"],
+        );
     }
 }
