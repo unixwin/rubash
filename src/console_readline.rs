@@ -157,14 +157,16 @@ pub fn prompt_display_width(line: &str) -> usize {
 /// the cursor at the edit point. The caller prints the full prompt once per
 /// read; this only refreshes the shared last line.
 /// Display columns to step backward with `\x08` across `slice`, or `None`
-/// if `slice` contains control characters where backspace motion is unsafe.
+/// if `slice` contains control or non-ASCII characters whose terminal display
+/// width cannot be relied on for column-counted backspace motion (falling
+/// back to full redraw).
 pub(crate) fn printable_backspace_cols(slice: &str) -> Option<usize> {
     let mut cols = 0usize;
     for c in slice.chars() {
-        if c < ' ' || c == '\x7f' {
+        if !(' '..='~').contains(&c) {
             return None;
         }
-        cols += char_width(c);
+        cols += 1;
     }
     Some(cols)
 }

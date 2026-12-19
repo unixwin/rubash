@@ -123,6 +123,17 @@ finally:
     p.wait()
     os.close(master)
 "#;
+    let python_ok = Command::new("python3")
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !python_ok {
+        eprintln!("skipping issue4690 PTY probe: python3 unavailable");
+        return;
+    }
     let out = Command::new("python3")
         .arg("-c")
         .arg(script)
@@ -134,5 +145,41 @@ finally:
         "PTY probe failed:\nstdout: {}\nstderr: {}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn retry_124_refreshes_functions_and_exhaustion_does_not_leak_literal_wordlist() {
+    use rubash::Executor;
+
+    fn run(ex: &mut Executor, script: &str) {
+        let tokens = rubash::lexer::tokenize(script);
+        let ast = rubash::parser::parse(&tokens);
+        ex.execute_ast(&ast).expect("execute");
+    }
+
+    // Thread 3: a -F hook returning 124 that defines a new function and installs
+    // `-A function` must expose the newly defined function on the very first TAB.
+    let mut ex = Executor::new();
+    run(
+        &mut ex,
+        r#"_loader() { my_loaded_fn() { :; }; complete -A function "$1"; return 124; }; complete -D -F _loader"#,
+    );
+    let (cands, _) = ex.complete_line_detailed("mycmd my_loaded_", "mycmd my_loaded_".len());
+    let texts: Vec<&str> = cands.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, vec!["my_loaded_fn"]);
+
+    // Thread 4: an infinite status-124 retry loop with `-W '$choice'` must not
+    // fall back to literally splitting `$choice` once retries are exhausted.
+    let mut ex2 = Executor::new();
+    run(
+        &mut ex2,
+        "_loop() { return 124; }; complete -F _loop -W '$choice' demo",
+    );
+    let (cands2, _) = ex2.complete_line_detailed("demo ", "demo ".len());
+    assert!(
+        cands2.is_empty(),
+        "exhausted 124 retry must yield no candidates, got: {:?}",
+        cands2.iter().map(|c| &c.text).collect::<Vec<_>>()
     );
 }
