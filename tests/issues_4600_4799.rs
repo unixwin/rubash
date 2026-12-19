@@ -4,14 +4,12 @@ mod common;
 
 #[path = "issues_4600_4799/issue4607_windows_ctrl_quit_regressions.rs"]
 mod issue4607_windows_ctrl_quit_regressions;
-
+#[path = "issues_4600_4799/issue4635_cd_physical_collapse_slashes.rs"]
+mod issue4635_cd_physical_collapse_slashes;
 #[path = "issues_4600_4799/issue4640_cat_heredoc_operands_regressions.rs"]
 mod issue4640_cat_heredoc_operands_regressions;
 #[path = "issues_4600_4799/issue4641_path_shell_form.rs"]
 mod issue4641_path_shell_form;
-
-#[path = "issues_4600_4799/issue4635_cd_physical_collapse_slashes.rs"]
-mod issue4635_cd_physical_collapse_slashes;
 #[path = "issues_4600_4799/issue4653_pattern_comsub_quoting.rs"]
 mod issue4653_pattern_comsub_quoting;
 #[path = "issues_4600_4799/issue4654_utf8_nested_brace_pattern_panic.rs"]
@@ -33,8 +31,14 @@ mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4768_subscript_nested_arith_expansion.rs"]
 mod issue4768_subscript_nested_arith_expansion;
 
+#[path = "issues_4600_4799/issue4679_piped_interactive_history_replay.rs"]
+mod issue4679_piped_interactive_history_replay;
+#[path = "issues_4600_4799/issue4684_unquoted_command_word_escape.rs"]
+mod issue4684_unquoted_command_word_escape;
 #[path = "issues_4600_4799/issue4685_completion_list_wire.rs"]
 mod issue4685_completion_list_wire;
+#[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
+mod issue4691_completion_printable_part;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
@@ -43,8 +47,3 @@ mod issue4742_nested_shell_root_inheritance;
 mod issue4755_midword_backslash_fallback;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
-
-#[path = "issues_4600_4799/issue4684_unquoted_command_word_escape.rs"]
-mod issue4684_unquoted_command_word_escape;
-#[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
-mod issue4691_completion_printable_part;
