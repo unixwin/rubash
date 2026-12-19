@@ -1,0 +1,17 @@
+# .gitignore for modernish
+
+# backups and patch artefacts
+*~
+*.bak
+*.orig
+*.rej
+
+# temp files, experiments
+/_*
+/test*
+/*.patch
+/*.diff
+
+# hidden and/or OS generated files
+.*
+*[Tt]humbs.db
