@@ -250,10 +250,15 @@ pub(super) fn external_argument_path<S: BuildHasher>(
         // this funnel without an in-child POSIX layer for the token)
         // receives `nul`. See native_null_device_argument for the class
         // boundary — /dev/std* and /dev/fd/N still pass through below.
-        if let Some(translated) = native_null_device_argument(arg) {
+        let normalized = normalize_external_posix_path(arg);
+        let null_candidate = if arg.starts_with("///") {
+            normalized.as_str()
+        } else {
+            arg
+        };
+        if let Some(translated) = native_null_device_argument(null_candidate) {
             return translated;
         }
-        let normalized = arg.replace('\\', "/");
         if !normalized.starts_with('/') {
             return arg.to_string();
         }
@@ -310,7 +315,11 @@ pub(super) fn external_argument_path<S: BuildHasher>(
                 .into_owned();
         }
 
-        arg.to_string()
+        if arg.starts_with("///") {
+            normalized
+        } else {
+            arg.to_string()
+        }
     } else {
         arg.to_string()
     }
@@ -641,7 +650,7 @@ pub(super) fn translated_virtual_system_root_argument<S: BuildHasher>(
     if shell_wrapped || argv_dialect_legacy(env_vars) || !arg.starts_with('/') {
         return None;
     }
-    let normalized = arg.replace('\\', "/");
+    let normalized = normalize_external_posix_path(arg);
     (windows_virtual_system_root_argument(&normalized, env_vars)
         || windows_mnt_drive_argument(&normalized))
     .then(|| {
@@ -675,7 +684,7 @@ pub(super) fn windows_shell_namespace_argument<S: BuildHasher>(
     if !arg.starts_with('/') {
         return false;
     }
-    let normalized = arg.replace('\\', "/");
+    let normalized = normalize_external_posix_path(arg);
     if normalized == "/" {
         return true;
     }

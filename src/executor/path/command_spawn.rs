@@ -374,7 +374,11 @@ pub fn external_command_for_named_program_with_exec_name<S: BuildHasher>(
                     // is resolved by the coreutils' own shell-tree layer, so
                     // hand it over verbatim.
                     if windows_shell_namespace_argument(arg, env_vars) {
-                        return arg.clone();
+                        return if arg.starts_with("///") {
+                            normalize_external_posix_path(arg)
+                        } else {
+                            arg.clone()
+                        };
                     }
                 }
                 external_argument_path(arg, env_vars)

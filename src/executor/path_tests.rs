@@ -2088,32 +2088,46 @@ fn windows_mnt_drive_paths_need_translation() {
     let env_vars = HashMap::new();
 
     // All /mnt/X paths should need translation
-    assert!(windows_external_absolute_argument_needs_translation(
-        "/mnt/c", &env_vars
-    ));
-    assert!(windows_external_absolute_argument_needs_translation(
-        "/mnt/d/some/path",
-        &env_vars
-    ));
-    assert!(windows_external_absolute_argument_needs_translation(
-        "/mnt/z", &env_vars
-    ));
+    assert!(
+        super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/c", &env_vars
+        )
+    );
+    assert!(
+        super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/d/some/path",
+            &env_vars
+        )
+    );
+    assert!(
+        super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/z", &env_vars
+        )
+    );
 
     // Invalid /mnt paths should not need translation
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/mnt", &env_vars
-    ));
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/mnt/", &env_vars
-    ));
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/mnt/123", &env_vars
-    ));
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt", &env_vars
+        )
+    );
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/", &env_vars
+        )
+    );
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/123", &env_vars
+        )
+    );
     // /mnt/cfoo should NOT match (letter not followed by / or end-of-string)
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/mnt/cfoo",
-        &env_vars
-    ));
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation(
+            "/mnt/cfoo",
+            &env_vars
+        )
+    );
 }
 
 #[cfg(windows)]
@@ -2131,13 +2145,13 @@ fn windows_bare_root_slash_argument_never_translates() {
         "__RUBASH_SHELL_ROOT".to_string(),
         std::env::temp_dir().to_string_lossy().to_string(),
     );
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/", &env_vars
-    ));
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation("/", &env_vars)
+    );
     let empty = HashMap::new();
-    assert!(!windows_external_absolute_argument_needs_translation(
-        "/", &empty
-    ));
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation("/", &empty)
+    );
     // Root-mapped logical dirs keep their (existence-checked)
     // translation so the gnu-compat fixture root still works.
     let root = std::env::temp_dir().join("rubash-logical-root-paths");
@@ -2147,9 +2161,9 @@ fn windows_bare_root_slash_argument_never_translates() {
         "__RUBASH_SHELL_ROOT".to_string(),
         root.to_string_lossy().into_owned(),
     );
-    assert!(windows_external_absolute_argument_needs_translation(
-        "/bin", &rooted
-    ));
+    assert!(
+        super::windows_argv::windows_external_absolute_argument_needs_translation("/bin", &rooted)
+    );
 }
 
 #[cfg(windows)]
@@ -4139,5 +4153,61 @@ fn collapse_posix_leading_slashes_preserves_double_slash_and_unc() {
     assert_eq!(
         collapse_posix_leading_slashes("rel/path", false),
         "rel/path"
+    );
+}
+
+#[test]
+fn issue4743_root_multi_slash_normalization_and_unc_preservation() {
+    let root = Path::new("/virtual-niu-root");
+    // /test/test.txt -> <root>/test/test.txt
+    assert_eq!(
+        super::shell_root_map::map_logical_path(
+            &normalize_external_posix_path("/test/test.txt"),
+            root
+        ),
+        Some(root.join("test").join("test.txt"))
+    );
+    // //test/test.txt -> preserved as UNC (never mapped under shell root)
+    assert_eq!(
+        normalize_external_posix_path("//test/test.txt"),
+        "//test/test.txt"
+    );
+    assert_eq!(
+        super::shell_root_map::map_logical_path(
+            &normalize_external_posix_path("//test/test.txt"),
+            root
+        ),
+        None
+    );
+    // /////test/test.txt -> collapsed to /test/test.txt -> <root>/test/test.txt
+    assert_eq!(
+        normalize_external_posix_path("/////test/test.txt"),
+        "/test/test.txt"
+    );
+    assert_eq!(
+        super::shell_root_map::map_logical_path(
+            &normalize_external_posix_path("/////test/test.txt"),
+            root
+        ),
+        Some(root.join("test").join("test.txt"))
+    );
+    // Virtual roots and /mnt/X with 3+ leading slashes classify identically to single slash.
+    let env: HashMap<String, String> = HashMap::new();
+    for (multi, single) in [
+        ("/////tmp/a", "/tmp/a"),
+        ("///etc/hosts", "/etc/hosts"),
+        ("////mnt/c/foo", "/mnt/c/foo"),
+    ] {
+        let norm = normalize_external_posix_path(multi);
+        assert_eq!(norm, single);
+        assert!(
+            super::windows_argv::windows_external_absolute_argument_needs_translation(&norm, &env)
+        );
+    }
+    assert!(
+        !super::windows_argv::windows_external_absolute_argument_needs_translation(
+            &normalize_external_posix_path("//test/test.txt"),
+            &env
+        )
     );
 }

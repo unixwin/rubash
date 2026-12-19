@@ -63,7 +63,9 @@ pub(crate) use shell_root_map::{
     winuxcmd_installation_root_from_path, ShellPathIntent,
 };
 #[cfg(test)]
-use shell_root_map::{configured_machine_shell_root, map_ntfs_colon_components};
+use shell_root_map::{
+    configured_machine_shell_root, map_ntfs_colon_components, normalize_external_posix_path,
+};
 #[allow(unused_imports)]
 pub(in crate::executor) use shell_root_map::{windows_shm_dir, windows_var_tmp_dir};
 #[cfg(all(test, windows))]
