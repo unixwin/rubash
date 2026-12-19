@@ -3,6 +3,7 @@
 //! GNU Bash source ownership:
 // - builtins/declare.def
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 mod assign;
@@ -1239,7 +1240,7 @@ where
     // -n/+n the attributes and assignment apply to the variable the nameref
     // chain references, via find_variable_last_nameref). `declare -p` never
     // follows the chain (nameref18.sub prints the nameref itself).
-    let mut effective_assign_names: Vec<String> = Vec::new();
+    let mut effective_assign_names: Vec<Cow<'_, str>> = Vec::new();
     if !print {
         for name in &assign_names {
             let (raw_lhs, value) = match name.split_once('=') {
@@ -1278,13 +1279,13 @@ where
                         continue;
                     }
                     if let Some(value) = value {
-                        effective_assign_names.push(if append {
+                        effective_assign_names.push(Cow::Owned(if append {
                             format!("{target}+={value}")
                         } else {
                             format!("{target}={value}")
-                        });
+                        }));
                     } else {
-                        effective_assign_names.push((*name).to_string());
+                        effective_assign_names.push(Cow::Borrowed(*name));
                     }
                     // declare.def:985-986: only the last nameref in the chain
                     // loses the attribute; its cell value is kept as the new
@@ -1323,22 +1324,22 @@ where
                         target
                     };
                     match value {
-                        Some(value) => effective_assign_names.push(if append {
+                        Some(value) => effective_assign_names.push(Cow::Owned(if append {
                             format!("{target}+={value}")
                         } else {
                             format!("{target}={value}")
-                        }),
-                        None => effective_assign_names.push(target),
+                        })),
+                        None => effective_assign_names.push(Cow::Owned(target)),
                     }
                     continue;
                 }
             }
-            effective_assign_names.push((*name).to_string());
+            effective_assign_names.push(Cow::Borrowed(*name));
         }
     } else {
-        effective_assign_names.extend(assign_names.iter().map(|name| (*name).to_string()));
+        effective_assign_names.extend(assign_names.iter().map(|name| Cow::Borrowed(*name)));
     }
-    let attr_names: Vec<&str> = effective_assign_names.iter().map(String::as_str).collect();
+    let attr_names: Vec<&str> = effective_assign_names.iter().map(AsRef::as_ref).collect();
     // GNU declare.def:1031-1034: a failed ASS_NAMEREF assignment to a
     // freshly-created (invisible/empty-cell) variable deletes it outright;
     // the attribute pass must not resurrect the name.
@@ -1350,8 +1351,11 @@ where
     // make_new_assoc_variable (variables.c:2851, 1024 buckets). Snapshot
     // operand names now -- after assign_declare_names an operand like
     // `declare -A foo=v` would look pre-existing even though GNU created it.
+    // Only the `-A` bucket pass in apply_declare_attrs reads the snapshot,
+    // so every other declare skips the per-operand String + hash-set build.
     let preexisting_vars: std::collections::HashSet<String> = attr_names
         .iter()
+        .filter(|_| assoc)
         .map(|name| {
             let base = name
                 .split_once('=')
