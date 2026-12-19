@@ -10,7 +10,7 @@ are not embedded-host lifetime paths.
 | Site | Lifetime owner / exit condition | Classification |
 | --- | --- | --- |
 | `src/builtins/exec.rs` stdout/stderr capture readers | Handles are joined after the child wait on the normal path. On a fatal signal path they are deliberately not joined because the process is dying and a grandchild may hold the pipe. | owned; bounded |
-| `src/debugger/dap.rs` reader bridge | Ends when the DAP input reaches EOF or the channel is broken. This is debugger-server infrastructure, not a `Session` word/pipeline pump. | endpoint-bounded |
+| `src/debugger/dap/mod.rs` reader bridge | Ends when the DAP input reaches EOF or the channel is broken. This is debugger-server infrastructure, not a `Session` word/pipeline pump. | endpoint-bounded |
 | `src/executor/command_substitution_values.rs` fast capture reader | Joined after the child is reaped on the normal path. Fatal-signal early return intentionally avoids waiting on grandchildren while the shell is dying. | owned; bounded |
 | `src/executor/compound_exec/coproc.rs` stderr forwarder | Stored in `coproc_stderr_forwarders` and joined by coproc retirement. | owned; joined |
 | `src/executor/compound_exec/coproc.rs` displaced-writer watcher (non-Unix) | Emulates GNU's child-held redirect save fd. It exits when the coproc process exits; keeping it beyond session close is semantically necessary when the coproc outlives the session. | child-lifetime emulation |
