@@ -294,7 +294,7 @@ impl Executor {
         // builtin shadow, redirections, tempenv, pipes/background) on the
         // full path; admission failure only costs speed (rubash#117).
         if bare_colon_command_is_fast(cmd)
-            && self.shell_state.aliases.is_empty()
+            && self.aliases_inactive()
             && !self.shell_state.env_vars.shell_option_enabled("xtrace")
             && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, ":")
             && !self.shell_state.functions.contains_key(":")
@@ -5289,7 +5289,8 @@ impl Executor {
         mut variable_expanded: CommandNode,
         original_raws: &[Option<&str>],
     ) -> CommandNode {
-        if self.shell_state.aliases.is_empty() {
+        if self.aliases_inactive() {
+            self.alias_introduced_words.set(0);
             return variable_expanded;
         }
 

@@ -1825,7 +1825,7 @@ impl Executor {
             // state and the alias table) when none can fire. `for`/`select`
             // may advance past empty-word commands before their marker test,
             // so an empty-words command keeps the chain.
-            let alias_chain_applicable = if self.shell_state.aliases.is_empty() {
+            let alias_chain_applicable = if self.aliases_inactive() {
                 matches!(
                     command.words.first().map(String::as_str),
                     Some(

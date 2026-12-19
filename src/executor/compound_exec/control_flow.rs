@@ -2428,7 +2428,7 @@ impl Executor {
         // expansion is the identity there too) — the raw first word IS the
         // expanded first word. Skip the per-command words.to_vec() plus the
         // per-word table probes of expand_aliases in that case.
-        if self.shell_state.aliases.is_empty() || self.alias_streamed() {
+        if self.aliases_inactive() || self.alias_streamed() {
             return commands.iter().any(|command| {
                 matches!(
                     command.words.first().map(String::as_str),
