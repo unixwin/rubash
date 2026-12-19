@@ -1186,7 +1186,9 @@ impl Executor {
         // The nested expansion already printed its diagnostic; parsing
         // on would synthesize a second, bogus one (`((: i<: arithmetic
         // syntax error: operand expected`) from the hollowed text.
-        if self.shell_state.arithmetic_fatal_error.get() {
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
             return None;
         }
         // GNU expr.c's expr_string/lasttp only matter once evalerror
@@ -1946,6 +1948,12 @@ impl Executor {
         };
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
+            self.shell_state.arithmetic_expansion_error.set(true);
+            return None;
+        }
         if self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: same S2 consultation as the command entry;
             // evalexp-time reads trap in the evaluator (rubash#3496).
@@ -2066,11 +2074,13 @@ impl Executor {
     ) -> Result<(), crate::executor::ExecuteError> {
         if !self.shell_state.arithmetic_fatal_error.get()
             && !self.shell_state.arithmetic_nounset_error.get()
+            && !self.shell_state.arithmetic_nonfatal_error.get()
         {
             return Ok(());
         }
         let nounset = self.shell_state.arithmetic_nounset_error.replace(false);
-        self.shell_state.arithmetic_fatal_error.set(false);
+        let fatal = self.shell_state.arithmetic_fatal_error.replace(false);
+        let nonfatal = self.shell_state.arithmetic_nonfatal_error.replace(false);
         self.shell_state.arithmetic_expansion_error.set(false);
         if nounset {
             // `set -u` unbound in a compound-expansion context (case words,
@@ -2081,10 +2091,18 @@ impl Executor {
             return Err(crate::executor::ExecuteError::ExitCode(127));
         }
         self.exit_code = 1;
-        // rubash#1518: compound-header arithmetic evalerror (case words,
-        // loop headers) is the same pure-DISCARD class — the reader's
-        // errexit promotion skips it.
-        self.evalerror_arith_pending.set(true);
+        if fatal {
+            // rubash#1518: compound-header arithmetic evalerror (case words,
+            // loop headers) is the same pure-DISCARD class — the reader's
+            // errexit promotion skips it.
+            self.evalerror_arith_pending.set(true);
+        } else if nonfatal {
+            // rubash#4689: non-fatal expansion error (e.g. `${#arr[@]}` under
+            // `set -u`, GNU subst.c:7510-7516 `&expand_wdesc_error`) abandons
+            // the command with status 1 and discards the rest of the line,
+            // while still honoring `set -e` (not marked evalerror_arith_pending).
+            self.command_expansion_failed.set(true);
+        }
         Err(crate::executor::ExecuteError::ExpansionFailure(1))
     }
 
@@ -3618,12 +3636,15 @@ fn unbound_in_parameter_expansion(
     let mut rest = inner;
     // `${#name}` (length) reads the name; `${#}` and `${#@}` / `${#*}`
     // are the positional count / set — always bound, nothing follows.
-    if let Some(stripped) = rest.strip_prefix('#') {
+    let is_length = if let Some(stripped) = rest.strip_prefix('#') {
         if stripped.is_empty() || stripped.starts_with(['@', '*']) {
             return None;
         }
         rest = stripped;
-    }
+        true
+    } else {
+        false
+    };
     // `${!name}` indirection reads the name it dereferences.
     if let Some(stripped) = rest.strip_prefix('!') {
         rest = stripped;
@@ -3660,16 +3681,24 @@ fn unbound_in_parameter_expansion(
     // A subscripted name expands its subscript (expand_subscript_string)
     // before the array is fetched, so a trapping read inside the
     // brackets precedes the name's own read.
+    let mut is_all_elements_subscript = false;
     if remainder.starts_with('[') {
         let end = assoc_subscript_end(remainder.as_bytes(), 0);
         if end > 1 && remainder.as_bytes()[end - 1] == b']' {
-            if let Some(found) =
-                first_unbound_dollar_read(&remainder[1..end - 1], env_vars, positional_count)
-            {
+            let subscript = &remainder[1..end - 1];
+            is_all_elements_subscript = matches!(subscript, "@" | "*");
+            if let Some(found) = first_unbound_dollar_read(subscript, env_vars, positional_count) {
                 return Some(found);
             }
             remainder = &remainder[end..];
         }
+    }
+    // rubash#4689: GNU subst.c:7510-7516 (`array_length_reference`): `${#arr[@]}`
+    // and `${#arr[*]}` under `set -u` are non-fatal `&expand_wdesc_error`
+    // handled by `expand_braced_indices.rs` (status 1, discard line, continue
+    // script), not a fatal `err_unboundvar` abort.
+    if is_length && is_all_elements_subscript && remainder.is_empty() {
+        return None;
     }
     match remainder.chars().next() {
         None => name_unbound.then(|| name.to_string()),
