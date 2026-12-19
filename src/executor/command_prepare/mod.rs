@@ -9,9 +9,11 @@ pub(in crate::executor) use ifs_marks::{
 use word_shape::*;
 pub(in crate::executor) use word_shape::{
     expand_braces_with_optional_raw, expand_braces_with_optional_raw_tagged,
-    mixed_assignment_statement_admission, raw_empty_word_keeps_field,
-    raw_quoted_at_word_has_quoted_null, raw_word_is_fully_single_quoted, raw_word_is_quoted,
-    raw_word_suppresses_pathname_expansion, restore_pathname_escape_markers,
+    midword_backslash_fallback_builtin_word, midword_backslash_fallback_no_function_word,
+    midword_backslash_fallback_word, mixed_assignment_statement_admission,
+    raw_empty_word_keeps_field, raw_quoted_at_word_has_quoted_null,
+    raw_word_is_fully_single_quoted, raw_word_is_quoted, raw_word_suppresses_pathname_expansion,
+    restore_pathname_escape_markers,
 };
 
 use super::glob::{pathname_expand_word, source_literal_glob_pattern, PathnameExpansion};
