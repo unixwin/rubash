@@ -9,9 +9,10 @@
 //! command in `command_registry.rs`), each carrying:
 //!
 //! * `handler` — the canonical processor identity (`HandlerSlot`), one
-//!   variant per distinct dispatch arm across the four existing slot
+//!   variant per distinct dispatch arm across the existing slot
 //!   enums (`PrimarySlot` / `LateSlot` / `CmdPrimarySlot` /
-//!   `CmdLateSlot` / `PipelineSlot` in `command_registry.rs`). Names
+//!   `PipelineSlot` in `command_registry.rs`; the `command`-prefix
+//!   late table reuses `LateSlot` since rubash#4204 slice 1). Names
 //!   sharing one arm share the variant (`.`/`source` → `Source`,
 //!   `declare`/`typeset` → `Declare`, `mapfile`/`readarray` →
 //!   `Mapfile`), exactly as GNU's `shell_builtins` table shares one
@@ -66,7 +67,7 @@
 
 use super::command_registry::Introspection;
 #[cfg(test)]
-use super::command_registry::{CmdLateSlot, CmdPrimarySlot, LateSlot, PipelineSlot, PrimarySlot};
+use super::command_registry::{CmdPrimarySlot, LateSlot, PipelineSlot, PrimarySlot};
 use std::ops::BitOr;
 
 /// One canonical processor identity: the distinct dispatch arm a
@@ -267,28 +268,30 @@ impl HandlerSlot {
 
     /// The `command`-prefix late arm for this handler, if the name
     /// is a `CMD_LATE_DISPATCH` claim (minus the non-builtin
-    /// entries `arch`, `basename`, `dirname`, `stty`, `uname`).
+    /// entries `arch`, `basename`, `dirname`, `stty`, `uname`). The
+    /// table reuses the funnel's `LateSlot` (rubash#4204 slice 1):
+    /// the two faces share one body set per name.
     #[cfg(test)]
-    pub(crate) fn cmd_late_slot(self) -> Option<CmdLateSlot> {
+    pub(crate) fn cmd_late_slot(self) -> Option<LateSlot> {
         Some(match self {
-            HandlerSlot::Bg => CmdLateSlot::Bg,
-            HandlerSlot::Bind => CmdLateSlot::Bind,
-            HandlerSlot::Caller => CmdLateSlot::Caller,
-            HandlerSlot::Compgen => CmdLateSlot::Compgen,
-            HandlerSlot::Complete => CmdLateSlot::Complete,
-            HandlerSlot::Compopt => CmdLateSlot::Compopt,
-            HandlerSlot::Disown => CmdLateSlot::Disown,
-            HandlerSlot::Fc => CmdLateSlot::Fc,
-            HandlerSlot::Fg => CmdLateSlot::Fg,
-            HandlerSlot::History => CmdLateSlot::History,
-            HandlerSlot::Jobs => CmdLateSlot::Jobs,
-            HandlerSlot::Suspend => CmdLateSlot::Suspend,
-            HandlerSlot::Test => CmdLateSlot::Test,
-            HandlerSlot::TestBracket => CmdLateSlot::TestBracket,
-            HandlerSlot::Times => CmdLateSlot::Times,
-            HandlerSlot::Trap => CmdLateSlot::Trap,
-            HandlerSlot::Type => CmdLateSlot::Type,
-            HandlerSlot::Wait => CmdLateSlot::Wait,
+            HandlerSlot::Bg => LateSlot::Bg,
+            HandlerSlot::Bind => LateSlot::Bind,
+            HandlerSlot::Caller => LateSlot::Caller,
+            HandlerSlot::Compgen => LateSlot::Compgen,
+            HandlerSlot::Complete => LateSlot::Complete,
+            HandlerSlot::Compopt => LateSlot::Compopt,
+            HandlerSlot::Disown => LateSlot::Disown,
+            HandlerSlot::Fc => LateSlot::Fc,
+            HandlerSlot::Fg => LateSlot::Fg,
+            HandlerSlot::History => LateSlot::History,
+            HandlerSlot::Jobs => LateSlot::Jobs,
+            HandlerSlot::Suspend => LateSlot::Suspend,
+            HandlerSlot::Test => LateSlot::Test,
+            HandlerSlot::TestBracket => LateSlot::TestBracket,
+            HandlerSlot::Times => LateSlot::Times,
+            HandlerSlot::Trap => LateSlot::Trap,
+            HandlerSlot::Type => LateSlot::Type,
+            HandlerSlot::Wait => LateSlot::Wait,
             _ => return None,
         })
     }
@@ -616,8 +619,8 @@ pub(crate) fn cmd_primary_projection() -> Vec<(&'static str, CmdPrimarySlot)> {
 /// `CMD_LATE_DISPATCH` minus its five non-builtin entries (`arch`,
 /// `basename`, `dirname`, `stty`, `uname`).
 #[cfg(test)]
-pub(crate) fn cmd_late_projection() -> Vec<(&'static str, CmdLateSlot)> {
-    let mut out: Vec<(&'static str, CmdLateSlot)> = BUILTIN_TABLE
+pub(crate) fn cmd_late_projection() -> Vec<(&'static str, LateSlot)> {
+    let mut out: Vec<(&'static str, LateSlot)> = BUILTIN_TABLE
         .iter()
         .filter_map(|row| row.handler.cmd_late_slot().map(|slot| (row.name, slot)))
         .collect();
@@ -879,7 +882,7 @@ mod tests {
     #[test]
     fn cmd_late_projection_matches_dispatch_table() {
         let non_builtin = ["arch", "basename", "dirname", "stty", "uname"];
-        let expected: Vec<(&str, CmdLateSlot)> = command_registry::CMD_LATE_DISPATCH
+        let expected: Vec<(&str, LateSlot)> = command_registry::CMD_LATE_DISPATCH
             .iter()
             .filter(|(name, _)| !non_builtin.contains(name))
             .copied()

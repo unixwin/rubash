@@ -1495,59 +1495,34 @@ pub(crate) const CMD_PRIMARY_DISPATCH: &[(&str, CmdPrimarySlot)] = &[
     ("unset", CmdPrimarySlot::Unset),
 ];
 
-/// A `command`-prefix late-dispatch arm (command_no_alias_late.rs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CmdLateSlot {
-    Arch,
-    Basename,
-    Bg,
-    Bind,
-    Caller,
-    Compgen,
-    Complete,
-    Compopt,
-    Dirname,
-    Disown,
-    Fc,
-    Fg,
-    History,
-    Jobs,
-    Stty,
-    Suspend,
-    Test,
-    TestBracket,
-    Times,
-    Trap,
-    Type,
-    Uname,
-    Wait,
-}
-
-/// The CmdLate claim set, sorted by name.
-pub(crate) const CMD_LATE_DISPATCH: &[(&str, CmdLateSlot)] = &[
-    ("[", CmdLateSlot::TestBracket),
-    ("arch", CmdLateSlot::Arch),
-    ("basename", CmdLateSlot::Basename),
-    ("bg", CmdLateSlot::Bg),
-    ("bind", CmdLateSlot::Bind),
-    ("caller", CmdLateSlot::Caller),
-    ("compgen", CmdLateSlot::Compgen),
-    ("complete", CmdLateSlot::Complete),
-    ("compopt", CmdLateSlot::Compopt),
-    ("dirname", CmdLateSlot::Dirname),
-    ("disown", CmdLateSlot::Disown),
-    ("fc", CmdLateSlot::Fc),
-    ("fg", CmdLateSlot::Fg),
-    ("history", CmdLateSlot::History),
-    ("jobs", CmdLateSlot::Jobs),
-    ("stty", CmdLateSlot::Stty),
-    ("suspend", CmdLateSlot::Suspend),
-    ("test", CmdLateSlot::Test),
-    ("times", CmdLateSlot::Times),
-    ("trap", CmdLateSlot::Trap),
-    ("type", CmdLateSlot::Type),
-    ("uname", CmdLateSlot::Uname),
-    ("wait", CmdLateSlot::Wait),
+/// The CmdLate claim set, sorted by name (rubash#4204 slice 1: the
+/// face's private enum retired — the rows reuse the funnel's
+/// `LateSlot` so the per-name bodies are `command_dispatch_late`'s
+/// own `execute_shared_late_slot` arms, not a duplicate switch).
+pub(crate) const CMD_LATE_DISPATCH: &[(&str, LateSlot)] = &[
+    ("[", LateSlot::TestBracket),
+    ("arch", LateSlot::Arch),
+    ("basename", LateSlot::Basename),
+    ("bg", LateSlot::Bg),
+    ("bind", LateSlot::Bind),
+    ("caller", LateSlot::Caller),
+    ("compgen", LateSlot::Compgen),
+    ("complete", LateSlot::Complete),
+    ("compopt", LateSlot::Compopt),
+    ("dirname", LateSlot::Dirname),
+    ("disown", LateSlot::Disown),
+    ("fc", LateSlot::Fc),
+    ("fg", LateSlot::Fg),
+    ("history", LateSlot::History),
+    ("jobs", LateSlot::Jobs),
+    ("stty", LateSlot::Stty),
+    ("suspend", LateSlot::Suspend),
+    ("test", LateSlot::Test),
+    ("times", LateSlot::Times),
+    ("trap", LateSlot::Trap),
+    ("type", LateSlot::Type),
+    ("uname", LateSlot::Uname),
+    ("wait", LateSlot::Wait),
 ];
 
 fn dispatch_slot<S: Copy>(table: &'static [(&'static str, S)], word: &str) -> Option<S> {
@@ -1576,8 +1551,8 @@ pub(crate) fn cmd_primary_dispatch_slot(word: &str) -> Option<CmdPrimarySlot> {
 }
 
 /// The `command`-prefix late-table slot for `word` (registry
-/// CmdLate projection).
-pub(crate) fn cmd_late_dispatch_slot(word: &str) -> Option<CmdLateSlot> {
+/// CmdLate projection, in the funnel's `LateSlot` shape).
+pub(crate) fn cmd_late_dispatch_slot(word: &str) -> Option<LateSlot> {
     dispatch_slot(CMD_LATE_DISPATCH, word)
 }
 
@@ -2292,13 +2267,18 @@ mod registry_consistency {
             SRC_DISPATCH_LATE
                 .matches("record_fastpath_command_resolution(")
                 .count(),
-            2
+            2,
+            "the shared dirname/basename bodies (rubash#4204 slice 1: \
+             both dispatch faces answer through them)"
         );
         assert_eq!(
             SRC_NO_ALIAS_LATE
                 .matches("record_fastpath_command_resolution(")
                 .count(),
-            2
+            0,
+            "the `command` face re-dispatches through the shared \
+             execute_shared_late_slot bodies and carries no record \
+             call of its own"
         );
     }
 
