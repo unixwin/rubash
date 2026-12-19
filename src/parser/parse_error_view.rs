@@ -274,6 +274,7 @@ impl ParseErrorView {
     /// payload is not part of the trap rebase and is left alone). Returns a
     /// new view; the assignment text is not touched (call
     /// [`shift_parse_error_assignments`] for that).
+    #[cfg(test)]
     pub(crate) fn shift_lines(&self, delta: i64) -> Self {
         if delta == 0 {
             return self.clone();
@@ -315,25 +316,25 @@ fn hd_warn_index(name: &str) -> Option<usize> {
 }
 
 /// Collect the numeric-indexed `__RUBASH_PARSE_ERROR_HD_WARN_{n}__` payloads
-/// in index order.
+/// in legacy index order (`0, 1, ...`), taking the first matching assignment
+/// for each canonical key and stopping at the first missing index.
 fn indexed_heredoc_warnings(assignments: &[(String, String)]) -> Vec<ParseHeredocWarning> {
-    let mut indexed: Vec<(usize, ParseHeredocWarning)> = assignments
-        .iter()
-        .filter_map(|(name, value)| {
-            let index = hd_warn_index(name)?;
-            let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
-            Some((
-                index,
-                ParseHeredocWarning {
-                    delimiter: fields.next().unwrap_or_default().to_string(),
-                    gather_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
-                    warn_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
-                },
-            ))
-        })
-        .collect();
-    indexed.sort_by_key(|(index, _)| *index);
-    indexed.into_iter().map(|(_, warning)| warning).collect()
+    let mut warnings = Vec::new();
+    let mut index = 0usize;
+    loop {
+        let key = format!("{KEY_PARSE_ERROR_HD_WARN_PREFIX}{index}__");
+        let Some((_, value)) = assignments.iter().find(|(name, _)| name == &key) else {
+            break;
+        };
+        let mut fields = value.split(PARSE_ERROR_FIELD_SEP);
+        warnings.push(ParseHeredocWarning {
+            delimiter: fields.next().unwrap_or_default().to_string(),
+            gather_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+            warn_line: fields.next().and_then(|f| f.parse().ok()).unwrap_or(1),
+        });
+        index += 1;
+    }
+    warnings
 }
 
 /// Decode the `__RUBASH_PARSE_ERROR_COND__` payload. Total: field fallbacks
@@ -391,11 +392,7 @@ pub(crate) fn shift_parse_error_assignments(assignments: &mut [(String, String)]
     if delta == 0 {
         return;
     }
-    let Some(view) = ParseErrorView::decode_from_assignments(assignments) else {
-        return;
-    };
-    let shifted = view.shift_lines(delta);
-    if shifted == view {
+    if ParseErrorView::decode_from_assignments(assignments).is_none() {
         return;
     }
     for (name, value) in assignments.iter_mut() {
@@ -931,5 +928,41 @@ mod tests {
         let before = other.clone();
         shift_parse_error_assignments(&mut other, 9);
         assert_eq!(other, before);
+    }
+
+    #[test]
+    fn heredoc_warnings_preserve_first_match_and_stop_at_gap() {
+        let sep = PARSE_ERROR_FIELD_SEP;
+        let assignments = vec![
+            (
+                format!("{KEY_PARSE_ERROR_HD_WARN_PREFIX}0__"),
+                format!("FIRST{sep}2{sep}5"),
+            ),
+            (
+                format!("{KEY_PARSE_ERROR_HD_WARN_PREFIX}0__"),
+                format!("DUP{sep}9{sep}10"),
+            ),
+            (
+                format!("{KEY_PARSE_ERROR_HD_WARN_PREFIX}2__"),
+                format!("AFTER_GAP{sep}3{sep}7"),
+            ),
+        ];
+        let warnings = indexed_heredoc_warnings(&assignments);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].delimiter, "FIRST");
+        assert_eq!(warnings[0].gather_line, 2);
+        assert_eq!(warnings[0].warn_line, 5);
+    }
+
+    #[test]
+    fn shift_parse_error_assignments_updates_duplicate_entries_when_first_is_non_numeric() {
+        let sep = PARSE_ERROR_FIELD_SEP;
+        let mut assignments = vec![
+            (KEY_PARSE_ERROR_NEAR.to_string(), format!("a{sep}bad")),
+            (KEY_PARSE_ERROR_NEAR.to_string(), format!("b{sep}5")),
+        ];
+        shift_parse_error_assignments(&mut assignments, 1);
+        assert_eq!(assignments[0].1, format!("a{sep}bad"));
+        assert_eq!(assignments[1].1, format!("b{sep}6"));
     }
 }
