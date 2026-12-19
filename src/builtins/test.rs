@@ -590,6 +590,18 @@ fn eval_unary(
     }
 }
 
+fn virtual_dev_dir_test(op: &str, operand: &str) -> Option<bool> {
+    if crate::special_paths::synthetic_dev_dir_entries_for_target(operand).is_none() {
+        return None;
+    }
+    Some(match op {
+        "-a" | "-e" | "-d" | "-r" | "-x" => true,
+        "-w" | "-f" | "-s" | "-b" | "-c" | "-p" | "-S" | "-u" | "-g" | "-k" | "-h" | "-L"
+        | "-O" | "-G" | "-N" => false,
+        _ => return None,
+    })
+}
+
 fn virtual_device_test(op: &str, operand: &str) -> Option<bool> {
     // GNU test.c:561-568: -O/-G compare the file's st_uid/st_gid with
     // the process's effective uid/gid — a stat fact about the concrete
@@ -601,6 +613,12 @@ fn virtual_device_test(op: &str, operand: &str) -> Option<bool> {
     // names have no stat-able filesystem node (Windows).
     if cfg!(unix) && matches!(op, "-O" | "-G") {
         return None;
+    }
+    // rubash#4744: virtual /dev directory body on Windows; Unix uses real /dev.
+    if !cfg!(unix) {
+        if let Some(result) = virtual_dev_dir_test(op, operand) {
+            return Some(result);
+        }
     }
     // rubash#1898: /dev/zero and /dev/full carry the null device's
     // exact truth table in GNU (measured against the 5.3.20 oracle:
@@ -1605,4 +1623,21 @@ pub(crate) fn emulated_file_mode(
         }
     }
     None
+}
+
+#[test]
+fn issue4744_virtual_dev_dir_truth_table() {
+    for spelling in ["/dev", "/dev/", "///dev", "////dev/"] {
+        assert_eq!(virtual_dev_dir_test("-d", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-e", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-a", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-r", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-x", spelling), Some(true));
+        assert_eq!(virtual_dev_dir_test("-f", spelling), Some(false));
+        assert_eq!(virtual_dev_dir_test("-w", spelling), Some(false));
+        assert_eq!(virtual_dev_dir_test("-c", spelling), Some(false));
+    }
+    // Exact double-slash UNC spelling stays outside virtual /dev.
+    assert_eq!(virtual_dev_dir_test("-d", "//dev"), None);
+    assert_eq!(virtual_dev_dir_test("-d", "/dev/null"), None);
 }
