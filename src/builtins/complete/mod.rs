@@ -15,6 +15,8 @@ use crate::builtins::alias::Alias;
 mod candidates;
 mod options_parse;
 #[cfg(test)]
+mod quoted_word_tests;
+#[cfg(test)]
 mod tests;
 
 use candidates::*;
@@ -703,6 +705,12 @@ pub(crate) struct CompgenDynamic {
     /// means no live resolution ran, so consumers use the registered
     /// spec's options.
     pub(crate) options_override: Option<u64>,
+    /// The readline quoting facts of the word the enclosing live
+    /// completion attempt is completing (see [`CompletionQuoteContext`]) —
+    /// the state `compgen -f` runs in when a completion function calls it
+    /// (pcomplete.c:715-716: `iscompgen` and `RL_STATE_COMPLETING`).
+    /// `None` for a command-line compgen, which has no such state.
+    pub(crate) completion_quote: Option<CompletionQuoteContext>,
 }
 
 /// PIPESTATUS cell shapes as the -A variable / -A arrayvar listings
@@ -1549,6 +1557,151 @@ pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) 
     (cursor, cursor)
 }
 
+/// lib/readline/complete.c:1153-1202 (the scan in `_rl_find_completion_word`):
+/// walk the line up to `end` looking for an unclosed quoted substring. A
+/// backslash outside single quotes skips the next character; a quote
+/// character opens a substring and a matching one abandons it (readline
+/// then completes from the end of the line). Returns where the unclosed
+/// substring's text starts (right after its opening quote) together with
+/// that quote, and FOUND_QUOTE — whether the prefix holds any quoting at
+/// all (a backslash, or a quote character).
+fn scan_completion_quotes(line: &str, end: usize) -> (Option<(usize, char)>, bool) {
+    let mut open: Option<(usize, char)> = None;
+    let mut quote_char: Option<char> = None;
+    let mut found_quote = false;
+    let mut chars = line[..end].char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if quote_char != Some('\'') && c == '\\' {
+            chars.next();
+            found_quote = true;
+            continue;
+        }
+        match quote_char {
+            // Found matching close. Abandon this substring.
+            Some(opening) if c == opening => {
+                quote_char = None;
+                open = None;
+            }
+            // Ignore everything until the matching close quote char.
+            Some(_) => {}
+            // Found start of a quoted substring.
+            None if c == '\'' || c == '"' => {
+                quote_char = Some(c);
+                open = Some((index + c.len_utf8(), c));
+                found_quote = true;
+            }
+            None => {}
+        }
+    }
+    (open, found_quote)
+}
+
+/// lib/readline/complete.c:1137 `_rl_find_completion_word` for a word
+/// being completed inside an unclosed quote: readline completes the text
+/// that starts AFTER the opening quote (`f 'ab/` completes `ab/` from
+/// offset 4) and remembers the quote character. `None` when the text
+/// before `cursor` does not end inside an unclosed quote.
+pub(crate) fn completion_open_quote(line: &str, cursor: usize) -> Option<(usize, char)> {
+    let end = line.floor_char_boundary(cursor.min(line.len()));
+    scan_completion_quotes(line, end).0
+}
+
+/// bashline.c:4211 `bash_dequote_filename`: remove the shell quoting from
+/// one filename piece, reading it as if `quote_char` were already open —
+/// readline hands the generators `rl_completion_quote_character`, the
+/// quote the completed word sits in. Outside single quotes a backslash
+/// escapes the next character (kept inside double quotes unless that
+/// character is one the shell escapes there: `$`, backquote, `"`,
+/// backslash, newline); quote characters open and close, never survive.
+pub(crate) fn dequote_filename(text: &str, quote_char: Option<char>) -> String {
+    let mut quoted = quote_char;
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if quoted != Some('\'') && c == '\\' {
+            let next = chars.next();
+            if quoted == Some('"') && !matches!(next, Some('$' | '`' | '"' | '\\' | '\n')) {
+                out.push('\\');
+            }
+            match next {
+                Some(next) => out.push(next),
+                None => return out,
+            }
+            continue;
+        }
+        if quoted == Some(c) {
+            quoted = None;
+            continue;
+        }
+        if quoted.is_none() && (c == '\'' || c == '"') {
+            quoted = Some(c);
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The readline facts about the word a completion attempt at `cursor`
+/// completes, as the generators see them: complete.c:1137
+/// `_rl_find_completion_word` computes them over the line prefix and
+/// complete.c:1270 `gen_completion_matches` publishes them
+/// (`rl_completion_quote_character`, `rl_completion_found_quote`);
+/// pcomplete.c:1526 `gen_shell_function_matches` keeps a copy of the text
+/// as `pcomp_curtxt`. `token_word` is the word-list split's current word
+/// (quote characters included) for the no-unclosed-quote case.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CompletionQuoteContext {
+    /// The text readline completes: complete.c:2103-2104 `text =
+    /// rl_copy_text (start, end)` — the current word, minus the unclosed
+    /// opening quote when there is one.
+    pub text: String,
+    /// `rl_completion_quote_character`: the unclosed opening quote.
+    pub quote_char: Option<char>,
+    /// `rl_completion_found_quote != 0`.
+    pub found_quote: bool,
+}
+
+pub(crate) fn completion_quote_context(
+    line: &str,
+    cursor: usize,
+    token_word: &str,
+) -> CompletionQuoteContext {
+    let cursor = line.floor_char_boundary(cursor.min(line.len()));
+    let (open, found_quote) = scan_completion_quotes(line, cursor);
+    let (text, quote_char) = match open {
+        Some((start, quote)) => (line[start..cursor].to_string(), Some(quote)),
+        None => (token_word.to_string(), None),
+    };
+    CompletionQuoteContext {
+        text,
+        quote_char,
+        found_quote,
+    }
+}
+
+/// The word the static generators of a completion attempt receive, in
+/// GNU's dequoted form. The file and directory actions match directory
+/// entries against the dequoted directory and filename parts whenever a
+/// quote was found (complete.c:2539 and :2585, in
+/// `rl_filename_completion_function`), and the list actions compare
+/// against `bash_dequote_text (text)` (pcomplete.c:657
+/// `gen_matches_from_itemlist`; bashline.c `bash_dequote_text`).
+///
+/// GNU counts a backslash as a found quote, because a backslash in a
+/// POSIX word only escapes. A path word of this engine keeps its
+/// backslashes — they are separators on the Windows host
+/// (`path_completion_base`, rubash#2846's drive prefixes) — so a word
+/// built from quote characters is dequoted and a bare backslash is left
+/// alone.
+pub(crate) fn completion_generators_word(quote: &CompletionQuoteContext) -> String {
+    if quote.quote_char.is_some() || quote.text.contains(['\'', '"']) {
+        dequote_filename(&quote.text, quote.quote_char)
+    } else {
+        quote.text.clone()
+    }
+}
+
 /// Which compspec governs a completion, if any (bashline.c
 /// attempt_shell_completion): the command's own registration first; the
 /// `-D` default compspec when the command has none; the `-E` compspec only
@@ -1863,6 +2016,11 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
     }
     let split = split_for_completion(line, cursor, &comp_wordbreaks(env_vars));
     let (words, cur_idx, cur_word) = (split.words, split.cur_idx, split.cur_word);
+    // lib/readline/complete.c:2103: the generators receive readline's own
+    // view of the word — the text after an unclosed opening quote, which
+    // they match dequoted when the line holds any quoting (rubash#4686).
+    let quote = completion_quote_context(line, cursor, &cur_word);
+    let generators_word = completion_generators_word(&quote);
     // rubash#2576: GNU bashline.c:1681 — programmable completion is
     // attempted only when prog_completion_enabled (the progcomp
     // shopt); `shopt -u progcomp` leaves plain command/file completion.
@@ -1901,7 +2059,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         if cs.actions != 0 {
             c.extend(apply_completion_actions_with_settings(
                 cs.actions,
-                &cur_word,
+                &generators_word,
                 env_vars,
                 aliases,
                 function_names,
@@ -1947,7 +2105,12 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
     } else if cur_idx == 0 {
         command_completion_candidates(env_vars, aliases, function_names)
     } else {
-        path_completion_candidates(&cur_word, PathCompletionKind::File, env_vars, settings)
+        path_completion_candidates(
+            &generators_word,
+            PathCompletionKind::File,
+            env_vars,
+            settings,
+        )
     };
 
     // Keep only static candidates that extend the partial word, then merge
@@ -1986,8 +2149,10 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         }
     }
     // rubash#2575: the prefix filter is readline's complete_fncmp —
-    // case- and map-aware when the bind variables say so.
-    candidates.retain(|c| completion_candidate_matches_word(&c.text, &cur_word, settings));
+    // case- and map-aware when the bind variables say so. It runs over the
+    // generators' dequoted word (complete.c:2043 `compare_match`, :2113-2119
+    // compare the dequoted text with the dequoted matches).
+    candidates.retain(|c| completion_candidate_matches_word(&c.text, &generators_word, settings));
     if let Some(dynamic) = dynamic.as_ref() {
         // Dynamic candidates are user text the engine did not
         // classify: they ride unmarked (niubash#863 GAP-11 Q-D).
@@ -2038,10 +2203,14 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         // are never -X filtered and never -P/-S wrapped, so this block
         // sits after both.
         if candidates.is_empty() && effective_options & COPT_DIRNAMES != 0 {
-            candidates = directory_candidates_matching(&cur_word, env_vars, settings);
+            candidates = directory_candidates_matching(&generators_word, env_vars, settings);
             filename_sourced = true;
         } else if effective_options & COPT_PLUSDIRS != 0 {
-            candidates.extend(directory_candidates_matching(&cur_word, env_vars, settings));
+            candidates.extend(directory_candidates_matching(
+                &generators_word,
+                env_vars,
+                settings,
+            ));
             filename_sourced = true;
         }
         // bashline.c:1801-1822 attempt_shell_completion: with the
@@ -2058,7 +2227,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         if candidates.is_empty() && effective_options & (COPT_DEFAULT | COPT_BASHDEFAULT) != 0 {
             if effective_options & COPT_BASHDEFAULT != 0 {
                 candidates.extend(bash_default_candidates(
-                    &cur_word,
+                    &quote.text,
                     cur_idx,
                     env_vars,
                     aliases,
@@ -2067,7 +2236,11 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
                 ));
             }
             if effective_options & COPT_DEFAULT != 0 {
-                candidates.extend(filename_candidates_matching(&cur_word, env_vars, settings));
+                candidates.extend(filename_candidates_matching(
+                    &generators_word,
+                    env_vars,
+                    settings,
+                ));
                 filename_sourced = true;
             }
         }
@@ -2257,6 +2430,49 @@ fn glob_unescape_word(word: &str) -> String {
     out
 }
 
+/// The filename the `-f` action of a compgen running INSIDE a completion
+/// attempt completes: pcomplete.c:693 `pcomp_filename_completion_function`
+/// over `rl_filename_completion_function` (complete.c:2476), state 0.
+///
+/// The completion function hands compgen its own spelling of the word —
+/// bash-completion's `_comp_quote_compgen` passes `printf %q "$cur"`,
+/// `\"ab/` for a word typed `"ab/` — so pcomplete.c:746-751 dequotes an
+/// argument that differs from readline's text and contains quotes or
+/// backslashes ("guess"), with the completed word's quote character as
+/// the starting quote state (pcomplete.c:730-734 do the same for the
+/// `''`/`""` an empty word is sometimes wrapped in). Then, because a
+/// quote was found in the word, complete.c:2539 and :2585 dequote the
+/// directory part and the non-empty filename part once more, and that
+/// dequoted form is what the directory listing and the prefix filter
+/// see (the candidates themselves carry no quotes; readline quotes them
+/// on insertion). With no quote found the text reaches `opendir` as is.
+///
+/// The result is spelled the way this engine's path generator expects a
+/// word: dequoted directory part (through its `/`) + dequoted filename
+/// part, or just the filename part when the word names no directory.
+fn pcomp_filename_word(word: &str, context: &CompletionQuoteContext) -> String {
+    let dfn = if (context.text.is_empty() && matches!(word, "''" | "\"\""))
+        || (word != context.text && word.contains(['\'', '"', '\\']))
+    {
+        dequote_filename(word, context.quote_char)
+    } else {
+        word.to_string()
+    };
+    if !context.found_quote {
+        return dfn;
+    }
+    // complete.c:2516-2533: FILENAME is the part after the last slash,
+    // DIRNAME everything through it (`.` when there is none).
+    match dfn.rfind('/') {
+        Some(slash) => format!(
+            "{}{}",
+            dequote_filename(&dfn[..=slash], context.quote_char),
+            dequote_filename(&dfn[slash + 1..], context.quote_char)
+        ),
+        None => dequote_filename(&dfn, context.quote_char),
+    }
+}
+
 // wide flat parameter list mirrors the upstream bash call shape
 #[allow(clippy::too_many_arguments)]
 fn execute_compgen<E>(
@@ -2299,7 +2515,17 @@ where
     // false-match (rubash#2905 rework).
     let dequoted = dequote_completion_word(parsed.word());
     let dequoted_word = if parsed.actions & CA_FILE != 0 {
-        glob_unescape_word(&dequoted)
+        // Inside a live completion attempt the filename generator works
+        // on GNU's own dequoting of the word (which knows the quote the
+        // completed word sits in); a command-line compgen keeps the
+        // backslash-unescape pass below.
+        match dynamic
+            .as_ref()
+            .and_then(|dynamic| dynamic.completion_quote.as_ref())
+        {
+            Some(context) => pcomp_filename_word(parsed.word(), context),
+            None => glob_unescape_word(&dequoted),
+        }
     } else {
         dequoted
     };
