@@ -395,10 +395,17 @@ impl Executor {
             } else {
                 self.expand_word(&marked)
             };
-            let fields = crate::executor::arrays::field_split_values_with_ifs(
-                &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&marked_expanded),
-                self.shell_state.env_vars.get("IFS").map(String::as_str),
-            );
+            let split_input =
+                crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&marked_expanded);
+            let ifs_opt = self.shell_state.env_vars.get("IFS").map(String::as_str);
+            let fields = if crate::executor::markers::contains_bare_sentinel(
+                &split_input,
+                crate::executor::markers::QUOTED_NULL_MARKER,
+            ) {
+                super::command_prepare::field_split_values_with_quoted_nulls(&split_input, ifs_opt)
+            } else {
+                crate::executor::arrays::field_split_values_with_ifs(&split_input, ifs_opt)
+            };
             let mut single_field: Option<String> = None;
             if quoted_simulation_ok || !raw_word_has_simulation_dependent_ifs(raw, ifs) {
                 field_count = Some(fields.len());
@@ -421,10 +428,13 @@ impl Executor {
                 // stripped, exactly as before (multi-field operands are
                 // never opened; untrusted and zero-field shapes keep
                 // the callers' existing rules).
-                None => crate::executor::markers::strip_split_on_spaces_sentinel(
-                    &crate::executor::markers::strip_ansi_c_ifs_guard(
-                        &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                None => crate::executor::markers::restore_bare_sentinels(
+                    &crate::executor::markers::strip_split_on_spaces_sentinel(
+                        &crate::executor::markers::strip_ansi_c_ifs_guard(
+                            &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                        ),
                     ),
+                    &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
                 ),
             }
         } else if !redirect.target_metadata.raw.is_empty() {
