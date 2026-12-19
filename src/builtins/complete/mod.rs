@@ -2135,7 +2135,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
                 .filter(|candidate| {
                     let name = candidate
                         .text
-                        .rsplit('/')
+                        .rsplit(['/', '\\'])
                         .next()
                         .unwrap_or(candidate.text.as_str());
                     !suffixes.iter().any(|suffix| name.ends_with(suffix))
@@ -2363,11 +2363,34 @@ fn bash_default_candidates(
 /// gen_compspec_completions — the word arrives with shell quotes stripped,
 /// an unterminated quote simply quotes the rest), so `compgen -W ... --
 /// '"al'` matches `alpha` (rubash#1087).
+#[inline]
+fn is_windows_path_segment_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_')
+}
+
+#[inline]
+fn is_assignment_prefix(s: &str) -> bool {
+    let b = s.as_bytes();
+    let Some(eq) = b.iter().position(|&c| c == b'=') else {
+        return false;
+    };
+    if eq != b.len() - 1 {
+        return false;
+    }
+    let mut name = &b[..eq];
+    if name.last() == Some(&b'+') {
+        name = &name[..name.len() - 1];
+    }
+    !name.is_empty()
+        && (name[0] == b'_' || name[0].is_ascii_alphabetic())
+        && name.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 fn dequote_completion_word(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    let mut chars = word.chars();
+    let mut chars = word.char_indices();
     let mut quote: Option<char> = None;
-    while let Some(ch) = chars.next() {
+    while let Some((idx, ch)) = chars.next() {
         match quote {
             Some('\'') => {
                 if ch == '\'' {
@@ -2381,7 +2404,7 @@ fn dequote_completion_word(word: &str) -> String {
                     quote = None;
                 } else if ch == '\\' {
                     match chars.next() {
-                        Some(next) => out.push(next),
+                        Some((_, next)) => out.push(next),
                         None => out.push('\\'),
                     }
                 } else {
@@ -2391,7 +2414,26 @@ fn dequote_completion_word(word: &str) -> String {
             _ => match ch {
                 '\'' | '"' => quote = Some(ch),
                 '\\' => match chars.next() {
-                    Some(next) => out.push(next),
+                    // rubash#4763 / rubash#2919: preserve unquoted Windows path
+                    // separators and leading UNC `\\` so path_completion_base
+                    // receives intact backslash paths while shell-special escapes
+                    // (`\ `, `\'`, `\&`, etc.) keep GNU semantics.
+                    Some((_, '\\')) => {
+                        let unc_leading = (idx == 0 || is_assignment_prefix(&word[..idx]))
+                            && chars
+                                .clone()
+                                .next()
+                                .is_some_and(|(_, after)| is_windows_path_segment_char(after));
+                        out.push('\\');
+                        if unc_leading {
+                            out.push('\\');
+                        }
+                    }
+                    Some((_, next)) if is_windows_path_segment_char(next) => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    Some((_, next)) => out.push(next),
                     None => out.push('\\'),
                 },
                 _ => out.push(ch),
@@ -2416,11 +2458,29 @@ fn dequote_completion_word(word: &str) -> String {
 /// backslash has nothing to quote and stays.
 fn glob_unescape_word(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    let mut chars = word.chars();
-    while let Some(ch) = chars.next() {
+    let mut chars = word.char_indices();
+    while let Some((idx, ch)) = chars.next() {
         if ch == '\\' {
             match chars.next() {
-                Some(next) => out.push(next),
+                // rubash#4763 / rubash#2919: keep Windows path separators and
+                // leading UNC `\\` intact while unescaping shell specials
+                // (`\ `, `\&`, `\$`, etc.) for bash-completion filedir.
+                Some((_, '\\')) => {
+                    let unc_leading = (idx == 0 || is_assignment_prefix(&word[..idx]))
+                        && chars
+                            .clone()
+                            .next()
+                            .is_some_and(|(_, after)| is_windows_path_segment_char(after));
+                    out.push('\\');
+                    if unc_leading {
+                        out.push('\\');
+                    }
+                }
+                Some((_, next)) if is_windows_path_segment_char(next) => {
+                    out.push('\\');
+                    out.push(next);
+                }
+                Some((_, next)) => out.push(next),
                 None => out.push('\\'),
             }
         } else {
