@@ -35,5 +35,7 @@ mod issue4685_completion_list_wire;
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
 mod issue4742_nested_shell_root_inheritance;
+#[path = "issues_4600_4799/issue4755_midword_backslash_fallback.rs"]
+mod issue4755_midword_backslash_fallback;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
