@@ -526,6 +526,18 @@ pub(super) fn windows_virtual_system_root_argument<S: BuildHasher>(
             || configured_shell_root(env_vars).is_some();
     }
 
+    // The /etc system-file quartet (rubash#4721) resolves through
+    // shell_path_to_windows to the Windows resolver files in every
+    // configuration - the mapping does not depend on a configured
+    // shell root - so the four names are root-map-shaped for argv
+    // translation unconditionally.
+    if matches!(
+        normalized,
+        "/etc/hosts" | "/etc/networks" | "/etc/services" | "/etc/protocols"
+    ) {
+        return true;
+    }
+
     if configured_shell_root(env_vars).is_some()
         && matches!(
             normalized.split('/').nth(1),

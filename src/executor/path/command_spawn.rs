@@ -1213,7 +1213,9 @@ pub(super) fn under_winuxcmd_tree(program: &Path) -> bool {
 /// Namespace bridges: programs whose argv is by design interpreted inside
 /// another filesystem namespace — `wsl` hands its words to a Linux guest,
 /// the OpenSSH client family (`ssh`/`scp`/`sftp`) hands its words to a
-/// remote host. A path spelling in such an argv names a file in THAT
+/// remote host, and `mosh` belongs with `ssh`: its trailing command
+/// words are words for the remote host too (rubash#4747). A path
+/// spelling in such an argv names a file in THAT
 /// namespace, so the spawn-boundary translation funnel must not touch any
 /// word of it (pathmatrix section 7 item 1; final ruling 2026-10-27 item
 /// (a)). The pre-exclusion funnel classified bridges as native and rewrote
@@ -1232,7 +1234,7 @@ pub(super) fn is_namespace_bridge_program(program: &Path) -> bool {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(stem.as_str(), "wsl" | "ssh" | "scp" | "sftp")
+    matches!(stem.as_str(), "wsl" | "ssh" | "scp" | "sftp" | "mosh")
 }
 
 /// Option B (niubash#124(b), the MSYS per-child dialect model): whether a

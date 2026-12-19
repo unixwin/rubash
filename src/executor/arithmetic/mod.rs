@@ -2846,21 +2846,23 @@ fn seed_arith_scratch_env(
     // evaluator probes `nounset` off the table at the unbound check),
     // and the locale / line / exp-expanded channels the value reader
     // resolves through the table.
-    let mut implicit_keys: Vec<String> = vec![
-        crate::executor::types::UNSET_DYNAMIC_VARS.to_string(),
-        "LC_ALL".to_string(),
-        "__RUBASH_CURRENT_LINE".to_string(),
-        "__RUBASH_ARITH_EXP_EXPANDED".to_string(),
-    ];
-    for name in crate::builtins::set::shell_option_names() {
-        implicit_keys.push(format!("__RUBASH_SETOPT_{}", name.replace('-', "_")));
-    }
-    implicit_keys.push("__RUBASH_SETOPT_restricted".to_string());
-    for key in implicit_keys {
-        if let Some(stored) = env_vars.get(&key) {
-            scratch.insert(key, stored.clone());
+    let mut key_buf = String::with_capacity(48);
+    let mut copy_implicit = |key: &str| {
+        if let Some(stored) = env_vars.get(key) {
+            scratch.insert(key.to_string(), stored.clone());
         }
+    };
+    copy_implicit(crate::executor::types::UNSET_DYNAMIC_VARS);
+    copy_implicit("LC_ALL");
+    copy_implicit("__RUBASH_CURRENT_LINE");
+    copy_implicit("__RUBASH_ARITH_EXP_EXPANDED");
+    for name in crate::builtins::set::shell_option_names() {
+        key_buf.clear();
+        key_buf.push_str("__RUBASH_SETOPT_");
+        key_buf.extend(name.chars().map(|c| if c == '-' { '_' } else { c }));
+        copy_implicit(&key_buf);
     }
+    copy_implicit("__RUBASH_SETOPT_restricted");
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut frontier: Vec<String> = Vec::new();
     collect_arith_seed_names(value, &mut frontier);
@@ -2891,10 +2893,32 @@ fn seed_arith_scratch_env(
     scratch
 }
 
+/// `Some(n)` for 1..=18 ASCII digits with no leading zero (or exactly "0").
+fn plain_decimal_literal(value: &str) -> Option<i128> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 18 || !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    if bytes[0] == b'0' && bytes.len() > 1 {
+        return None;
+    }
+    value.parse::<i128>().ok()
+}
+
 pub(crate) fn eval_conditional_arith_value(
     value: &str,
     env_vars: &crate::shell::var_table::VarTable,
 ) -> Option<i128> {
+    // Plain decimal literal (`declare -i x=5`): no identifiers, no
+    // operators, no octal/hex prefix, so the evaluation reads no table
+    // state and cannot fail. Mirror the evaluator's entry reset of the
+    // per-evaluation error/unbound-name records and skip the scratch
+    // table construction entirely.
+    if let Some(literal) = plain_decimal_literal(value) {
+        let _ = take_arith_eval_error();
+        let _ = take_arith_unbound_name();
+        return Some(literal);
+    }
     let mut env_vars = seed_arith_scratch_env(value, env_vars);
     eval_mutable_arith_value(value, &mut env_vars)
 }

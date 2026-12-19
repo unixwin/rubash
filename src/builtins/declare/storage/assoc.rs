@@ -1,6 +1,22 @@
 use super::{parse_array_tokens, split_storage_words, unquote_storage_value};
 
 pub(in crate::builtins) fn parse_assoc_words(value: &str) -> Vec<(String, String)> {
+    // Every consumer of this parser reads stored or expanded text,
+    // never raw source: a whole-token ansic segment is the storage
+    // quoter form, so it decodes through the transport-preserving
+    // storage decoder (the indexed side decode_ansic_storage_value),
+    // not the plain ANSI-C decode. The plain decode returns lone
+    // registry-zone chars, and every transport reader downstream
+    // folds a lone U+E000 pair a second time (niubash#1312: an assoc
+    // value of U+E000 U+E001 came back as a single NUL). All other
+    // segment shapes decode exactly as unquote_storage_value does.
+    parse_assoc_words_with_unquote(value, super::decode_ansic_storage_value)
+}
+
+fn parse_assoc_words_with_unquote(
+    value: &str,
+    unquote: fn(&str) -> String,
+) -> Vec<(String, String)> {
     // Every parse folds transient duplicated segments back to one binding per
     // key (rubash#618: the element-write path appends instead of re-rendering,
     // so repeats can be in flight). The fold lives in the single shared
@@ -27,10 +43,8 @@ pub(in crate::builtins) fn parse_assoc_words(value: &str) -> Vec<(String, String
                     .filter_map(|pair| {
                         let key = pair.first()?;
                         Some((
-                            unquote_storage_value(key),
-                            pair.get(1)
-                                .map(|value| unquote_storage_value(value))
-                                .unwrap_or_default(),
+                            unquote(key),
+                            pair.get(1).map(|value| unquote(value)).unwrap_or_default(),
                         ))
                     })
                     .collect(),
@@ -48,18 +62,33 @@ pub(in crate::builtins) fn parse_assoc_words(value: &str) -> Vec<(String, String
                 // the key (assoc.tests assoc4: ["a]=test1;#a"]="123").
                 if let Some((key, value, _)) = assoc_assignment_token(&part) {
                     let key = crate::executor::arithmetic::decode_arithmetic_assoc_key(key)
-                        .unwrap_or_else(|| unquote_storage_value(key));
-                    return Some((key, unquote_storage_value(value)));
+                        .unwrap_or_else(|| unquote(key));
+                    return Some((key, unquote(value)));
                 }
                 let (key, value) = part.split_once('=')?;
                 Some((
-                    unquote_storage_value(key.trim_start_matches('[').trim_end_matches(']')),
-                    unquote_storage_value(value),
+                    unquote(key.trim_start_matches('[').trim_end_matches(']')),
+                    unquote(value),
                 ))
             })
             .collect(),
     )
 }
+
+/// Decode one operand segment of a compound assoc assignment. The
+/// executor pre-resolves declare operands into storage-form segments
+/// (quote_array_value), so a whole-token ansic segment takes the
+/// transport-preserving storage decode (decode_ansic_storage_value),
+/// not the plain ANSI-C decode: the plain decode returns lone
+/// registry-zone chars for the octal-escaped bytes, and transport
+/// readers fold a lone U+E000 pair a second time (niubash#1312: a
+/// declare -A value of U+E000 U+E001 was stored as a single NUL).
+/// decode_ansic_storage_value defers to unquote_storage_value for
+/// every other segment shape, so only the ansic shape changes.
+fn unquote_assoc_operand_segment(value: &str) -> String {
+    super::decode_ansic_storage_value(value)
+}
+
 pub(in crate::builtins) fn append_assoc_value(
     current: &str,
     value: &str,
@@ -118,10 +147,10 @@ pub(in crate::builtins) fn append_assoc_value(
             let Some(key) = pair.first() else {
                 continue;
             };
-            let key = unquote_storage_value(key);
+            let key = unquote_assoc_operand_segment(key);
             let value = pair
                 .get(1)
-                .map(|value| unquote_storage_value(value))
+                .map(|value| unquote_assoc_operand_segment(value))
                 .unwrap_or_default();
             let value = eval_element(&value);
             match slot_of.get(&key) {
@@ -140,8 +169,8 @@ pub(in crate::builtins) fn append_assoc_value(
             // \x1e-hex encoded keys from rewrite_compound_element_subscripts
             // decode back to their literal text before storage.
             let key = crate::executor::arithmetic::decode_arithmetic_assoc_key(key)
-                .unwrap_or_else(|| unquote_storage_value(key));
-            let rhs = unquote_storage_value(rhs);
+                .unwrap_or_else(|| unquote_assoc_operand_segment(key));
+            let rhs = unquote_assoc_operand_segment(rhs);
             if append {
                 if let Some(&slot) = slot_of.get(&key) {
                     let entry_value = &mut entries[slot].1;
@@ -178,7 +207,7 @@ pub(in crate::builtins) fn append_assoc_value(
             }
             continue;
         }
-        let zero_value = eval_element(&unquote_storage_value(&token));
+        let zero_value = eval_element(&unquote_assoc_operand_segment(&token));
         match slot_of.get("0") {
             Some(&slot) => entries[slot].1 = zero_value,
             None => {

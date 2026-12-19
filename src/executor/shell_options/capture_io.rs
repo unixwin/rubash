@@ -356,6 +356,30 @@ pub(in crate::executor) fn retire_background_capture_writer(pid: u32) -> Vec<u8>
     })
 }
 
+/// rubash#4599: drain whatever the background capture pipe
+/// already holds, WITHOUT touching the writer set — the mid-wait
+/// counterpart of retire_background_capture_writer's last-writer
+/// drain. A blocking wait is a drain point: a background writer
+/// blocked on a full capture pipe can never exit, so a wait that
+/// never drains deadlocks against it (the writer waits for the
+/// reader, the reader's wait waits for the writer). GNU has no
+/// such wedge — the substitution pipe's reader is the parent
+/// process, draining concurrently by construction; rubash's
+/// in-process capture must drain at its blocking points instead.
+/// The retire path stays the accounting authority: bytes drained
+/// here are simply no longer in the pipe when the last writer is
+/// retired, and every drain appends in pipe order, so the merged
+/// byte order GNU's single pipe produces is preserved.
+pub(in crate::executor) fn drain_background_capture_available() -> Vec<u8> {
+    BG_CAPTURE.with(|capture| {
+        capture
+            .borrow_mut()
+            .as_mut()
+            .and_then(|state| state.drain_available().ok())
+            .unwrap_or_default()
+    })
+}
+
 pub(in crate::executor) fn stdout_capture_active() -> bool {
     STDOUT_CAPTURE.with(|capture| capture.borrow().is_some())
 }
