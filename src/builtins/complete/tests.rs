@@ -199,7 +199,7 @@ mod completion_hook_tests {
             command_candidates: Vec::new(),
             expanded_wordlist: None,
             open_fds: Vec::new(),
-            pipestatus: PipestatusListing::default(),
+            ..Default::default()
         };
         let out = complete_line_candidates_with_dynamic(
             "dyncmd al",
@@ -221,5 +221,43 @@ mod completion_hook_tests {
                 "zzz".to_string()
             ]
         );
+    }
+
+    /// rubash#4686: the static generators of a completion attempt see
+    /// readline's word — the text after an unclosed opening quote, which
+    /// they match dequoted (complete.c:2103, :2539/:2585; pcomplete.c:657).
+    #[test]
+    fn static_generators_inside_an_open_quote_match_the_dequoted_word() {
+        let dir = std::env::temp_dir().join(format!("rubash4686-static-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (sub, file) in [("q b", "i"), ("q$b", "h")] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+            std::fs::write(dir.join(sub).join(file), "x").unwrap();
+        }
+        let mut env = crate::shell::var_table::VarTable::default();
+        env.insert(
+            "PWD".to_string(),
+            dir.display().to_string().replace('\\', "/"),
+        );
+        let aliases = HashMap::new();
+        let (fns, jobs): (Vec<String>, Vec<JobCandidate>) = (Vec::new(), Vec::new());
+        let specs = CompletionRegistry::new();
+        // No compspec: the filename fallback.
+        assert_eq!(
+            complete_line_candidates("f \"q b/", 7, &specs, &env, &aliases, &fns, &jobs),
+            vec!["q b/i".to_string()]
+        );
+        assert_eq!(
+            complete_line_candidates("f 'q$b/", 7, &specs, &env, &aliases, &fns, &jobs),
+            vec!["q$b/h".to_string()]
+        );
+        // A word list behind a quote.
+        let mut specs = CompletionRegistry::new();
+        specs.insert("w", wordlist_compspec("alpha alpine beta"));
+        assert_eq!(
+            complete_line_candidates("w 'al", 5, &specs, &env, &aliases, &fns, &jobs),
+            vec!["alpha".to_string(), "alpine".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

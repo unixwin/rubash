@@ -404,8 +404,34 @@ pub(crate) fn synthetic_proc_dir_entries_with_fds(
         if trimmed == "/dev/fd" {
             return Some(open_fds.iter().map(|fd| fd.to_string()).collect());
         }
+        if let Some(entries) = synthetic_dev_dir_entries_for_target(target) {
+            return Some(entries);
+        }
     }
     None
+}
+
+/// Enumerate the virtual `/dev` directory body (rubash#4744) from the
+/// registry's single [`special_dev_entries`] table. Folds backslashes,
+/// collapses 3+ leading forward slashes (preserving exact `//dev` UNC),
+/// and strips trailing slashes so `/dev`, `/dev/`, and `///dev/` resolve
+/// identically. Callers gate simulation to Windows.
+pub(crate) fn synthetic_dev_dir_entries_for_target(target: &str) -> Option<Vec<String>> {
+    if target.starts_with("\\") {
+        return None;
+    }
+    let normalized =
+        crate::executor::path::collapse_posix_leading_slashes(&target.replace('\\', "/"), false);
+    if normalized.trim_end_matches('/') == "/dev" {
+        Some(
+            special_dev_entries()
+                .iter()
+                .map(|(name, _)| (*name).to_string())
+                .collect(),
+        )
+    } else {
+        None
+    }
 }
 
 /// Whether `target` names an fd DIRECTORY itself (not a leaf):
@@ -986,5 +1012,23 @@ mod tests {
                 "/dev table vs classification drift for {name}"
             );
         }
+    }
+
+    #[test]
+    fn issue4744_synthetic_dev_dir_entries_matches_supported_surface() {
+        let expected: Vec<String> = special_dev_entries()
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect();
+        for spelling in ["/dev", "/dev/", "///dev", "////dev/"] {
+            assert_eq!(
+                synthetic_dev_dir_entries_for_target(spelling),
+                Some(expected.clone()),
+                "spelling={spelling}"
+            );
+        }
+        // Double-slash UNC spelling must not be treated as virtual /dev.
+        assert_eq!(synthetic_dev_dir_entries_for_target("//dev"), None);
+        assert_eq!(synthetic_dev_dir_entries_for_target("/dev/null"), None);
     }
 }
