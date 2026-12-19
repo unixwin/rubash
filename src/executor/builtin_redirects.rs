@@ -162,8 +162,19 @@ impl Executor {
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
         let mut created = Vec::new();
-        let failed =
-            self.apply_redirect_setup_side_effects_tracked(cmd, Some(&mut created), false)?;
+        // rubash#3232: echo/printf deliver through the ordered output
+        // bind, which adopts a parked handle (rubash#3828) instead of
+        // opening the entry a second time. Entries this walk creates are
+        // excluded inside the walk (their file is undone below).
+        let retain_for_bind = cmd
+            .words
+            .first()
+            .is_some_and(|word| matches!(word.as_str(), "echo" | "printf"));
+        let failed = self.apply_redirect_setup_side_effects_tracked(
+            cmd,
+            Some(&mut created),
+            retain_for_bind,
+        )?;
         if !failed {
             for path in created {
                 if let Ok(meta) = std::fs::metadata(&path) {
@@ -398,7 +409,7 @@ impl Executor {
                                 if let Some(positions) = opened_positions.as_deref_mut() {
                                     positions.insert(position);
                                 }
-                                if retain_opened {
+                                if retain_opened && !created_here {
                                     self.retain_preopened_file(
                                         position,
                                         Some(redirect),
@@ -429,7 +440,7 @@ impl Executor {
                                 if let Some(positions) = opened_positions.as_deref_mut() {
                                     positions.insert(position);
                                 }
-                                if retain_opened {
+                                if retain_opened && !created_here {
                                     self.retain_preopened_file(
                                         position,
                                         Some(redirect),
@@ -500,7 +511,7 @@ impl Executor {
                                         if let Some(positions) = opened_positions.as_deref_mut() {
                                             positions.insert(position);
                                         }
-                                        if retain_opened {
+                                        if retain_opened && created.is_none() {
                                             self.retain_preopened_file(
                                                 position, None, &target, file,
                                             );

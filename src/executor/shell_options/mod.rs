@@ -2704,6 +2704,13 @@ impl Executor {
         if crate::special_paths::is_net_redirect_target(target) {
             return self.open_net_redirect(target);
         }
+        #[cfg(test)]
+        if matches!(
+            crate::special_paths::classify_special_path(target),
+            crate::special_paths::SpecialPathClass::Filesystem
+        ) {
+            FILE_REDIRECT_OPENS.with(|c| c.set(c.get() + 1));
+        }
         if is_null_device(target) {
             #[cfg(test)]
             NULL_DEVICE_OPENS.with(|c| c.set(c.get() + 1));
@@ -5122,4 +5129,10 @@ pub(in crate::executor) fn fd0_mirror_binding_keeps_pipe_fact(cmd: &CommandNode)
 thread_local! {
     /// Test-only count of `/dev/null` redirect opens (rubash#3232).
     pub(crate) static NULL_DEVICE_OPENS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of plain-file output redirect opens (rubash#3232).
+    pub(crate) static FILE_REDIRECT_OPENS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }

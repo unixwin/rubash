@@ -42,6 +42,25 @@ mod unit_tests {
         assert_eq!(executor.last_exit_code(), 0);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn existing_file_redirect_of_builtin_adopts_pregate_open() {
+        use crate::executor::shell_options::FILE_REDIRECT_OPENS;
+        let dir = std::env::temp_dir().join(format!("rubash-r12r-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("out.tmp");
+        std::fs::write(&file, "old\n").unwrap();
+        let ast = parse(&tokenize(&format!("echo x >{}", file.display())));
+        let mut executor = Executor::new();
+        FILE_REDIRECT_OPENS.with(|c| c.set(0));
+        executor.execute_ast(&ast).ok();
+        // gate probe (apply_dynamic_fd_var_redirects) + the pregate walk's
+        // open, which the bind adopts; GNU opens once.
+        assert_eq!(FILE_REDIRECT_OPENS.with(|c| c.get()), 2);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "x\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn test_colon_command() {
         let tokens = tokenize(":");
