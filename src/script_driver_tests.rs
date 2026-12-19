@@ -1047,6 +1047,9 @@ mod completion_wiring_tests {
         assert_eq!(span("f a=b", 5, breaks), (4, 5));
         // quoted / escaped break characters are word content
         assert_eq!(span("f \"a=\"", 6, breaks), (2, 6));
+        assert_eq!(span("f \"=\"", 5, breaks), (2, 5));
+        assert_eq!(span("f '='", 5, breaks), (2, 5));
+        assert_eq!(span("f \\=", 4, breaks), (2, 4));
         assert_eq!(span("f a\\=b", 6, breaks), (2, 6));
     }
 

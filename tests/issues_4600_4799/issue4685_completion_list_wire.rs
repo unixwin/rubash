@@ -55,7 +55,23 @@
 //!   pipe, `f 42,<TAB>f` (then run):           `\n0\n1\n2\n` then `LINE=[42,f]`
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+
+/// An empty readable inputrc file so `$HOME/.inputrc` (e.g.
+/// `set disable-completion on`) cannot leak into wire tests.
+fn empty_inputrc_path() -> &'static PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!(
+            "rubash_issue4685_empty_inputrc_{}.rc",
+            std::process::id()
+        ));
+        std::fs::write(&path, b"").expect("create empty inputrc temp file");
+        path
+    })
+}
 
 /// `rubash --norc -i` in a bare environment: a fixed prompt, no rc
 /// machinery, no inherited width (the pins set the readline display
@@ -68,7 +84,7 @@ fn rubash_command() -> Command {
         .env("LC_ALL", "C")
         .env_remove("BASH_ENV")
         .env_remove("ENV")
-        .env_remove("INPUTRC")
+        .env("INPUTRC", empty_inputrc_path())
         .env_remove("COLUMNS")
         .env_remove("LINES");
     cmd
