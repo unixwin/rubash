@@ -193,14 +193,15 @@ fn classify_staged_pattern_atoms(pat: &[char]) -> Option<Vec<PatternAtom>> {
                     pat, i, 'a', false, false,
                 );
                 if next == i + 1 {
-                    // Unclosed `[` acts as literal `[`.
-                    atoms.push(PatternAtom::Literal('['));
-                } else {
-                    atoms.push(PatternAtom::SingleAtom {
-                        start: i,
-                        end: next,
-                    });
+                    // Unclosed `[` cannot close anywhere in the remainder of
+                    // `pat`; bail out so adversarial inputs with many unclosed
+                    // `[` do not rescan the tail quadratically.
+                    return None;
                 }
+                atoms.push(PatternAtom::SingleAtom {
+                    start: i,
+                    end: next,
+                });
                 i = next;
             }
             ch => {
@@ -308,7 +309,7 @@ fn find_suffix_removal_unit_start(
 ) -> Option<usize> {
     if let Some(atoms) = classify_staged_pattern_atoms(pat) {
         if let Some(lit) = atoms_to_literal(&atoms) {
-            return val.ends_with(&lit).then_some(val.len() - lit.len());
+            return val.ends_with(&lit).then(|| val.len() - lit.len());
         }
         if matches!(atoms.last(), Some(PatternAtom::Star)) {
             let last_non_star = atoms
