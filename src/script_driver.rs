@@ -7282,7 +7282,8 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                     match apply_edit_char(executor, &mut st, c) {
                         EditOutcome::None => {
                             if let Some(display) = st.completion_display.take() {
-                                con.write(&format!("\r\n{display}\r\n"));
+                                let eol = completion_list_eol();
+                                con.write(&format!("{eol}{display}{eol}"));
                             }
                             let frame = crate::console_readline::redraw_line(
                                 &prompt_tail,
@@ -7447,11 +7448,13 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     // lines, then repaint the edited
                                     // line (redraw_line minus its
                                     // leading '\r' — the last list
-                                    // line already ended with "\r\n",
-                                    // leaving the cursor at column 0).
-                                    let mut frame = String::from("\r\n");
+                                    // line already ended with the
+                                    // list EOL, leaving the cursor at
+                                    // column 0).
+                                    let eol = completion_list_eol();
+                                    let mut frame = String::from(eol);
                                     frame.push_str(&display);
-                                    frame.push_str("\r\n");
+                                    frame.push_str(eol);
                                     let redraw = crate::console_readline::redraw_line(
                                         &prompt_tail,
                                         &st.buffer,
@@ -7726,7 +7729,8 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                         // No repaint channel on this path; the list
                         // goes to the error stream, where this path's
                         // other readline output goes.
-                        eprint!("\r\n{display}\r\n");
+                        let eol = completion_list_eol();
+                        eprint!("{eol}{display}{eol}");
                     }
                 }
                 EditOutcome::Eof => {
@@ -7818,8 +7822,10 @@ struct EditState {
     /// rubash#2905: a completion attempt's match-list display, staged
     /// for the reader loop: the loops write it (ahead of the repaint
     /// of the edited line) on the key that produced it, then it is
-    /// gone. The text is pre-formatted: match lines joined by "\r\n",
-    /// no leading or trailing newline.
+    /// gone. The text is pre-formatted: match lines joined by the
+    /// [`completion_list_eol`] terminator (bare `\n` on POSIX, where
+    /// the tty's ONLCR supplies the CR; `\r\n` on the Windows
+    /// console), no leading or trailing newline.
     completion_display: Option<String>,
     /// rubash#2905: the previous key was a completion attempt
     /// (readline's "list on the second consecutive TAB" state —
@@ -8829,6 +8835,27 @@ fn completion_display_form(text: &str) -> String {
     out
 }
 
+/// The line terminator the match-list display is joined and wrapped
+/// with: the bytes GNU readline puts on the wire. Every listed line
+/// ends in `rl_crlf()` (lib/readline/complete.c:1594
+/// rl_display_match_list; terminal.c:845 rl_crlf is a bare `\n` on a
+/// termios system) and `prepare_terminal_settings` (rltty.c:515)
+/// leaves `c_oflag` alone — as [`TtyRawGuard`] does — so a POSIX
+/// tty's ONLCR turns each `\n` into CR LF. Writing a literal `\r\n`
+/// there doubles the carriage return (`\r\r\n` on the wire): the
+/// #2905 bash-completion battery read an empty line between every
+/// pair of listed candidates (rubash#4685). A non-tty receiver gets
+/// the same bare `\n` GNU writes (no output processing). The Windows
+/// console has no output post-processing translation, so the explicit
+/// `\r\n` stays there.
+fn completion_list_eol() -> &'static str {
+    if cfg!(windows) {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
 /// Format the match list for the reader loops (display.c's
 /// rl_display_match_list): matches sorted unless the governing
 /// policy says nosort, exact duplicates removed, directory matches
@@ -8861,7 +8888,7 @@ fn format_completion_display(
     }
     items.dedup();
     let width = match display_width {
-        Some(0) => return items.join("\r\n"),
+        Some(0) => return items.join(completion_list_eol()),
         Some(w) if w > 0 => w as usize,
         _ => executor
             .get_env("COLUMNS")
@@ -8872,7 +8899,7 @@ fn format_completion_display(
     let colwidth = maxlen + 2;
     let ncols = (width / colwidth).max(1);
     if ncols <= 1 {
-        return items.join("\r\n");
+        return items.join(completion_list_eol());
     }
     let nrows = items.len().div_ceil(ncols);
     let mut lines = Vec::with_capacity(nrows);
@@ -8893,7 +8920,7 @@ fn format_completion_display(
         }
         lines.push(line);
     }
-    lines.join("\r\n")
+    lines.join(completion_list_eol())
 }
 
 /// Drive one completion attempt for the standalone editor
@@ -8957,20 +8984,41 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
         let (word_start, _) =
             crate::builtins::complete::completion_word_span(&line, point, &wordbreaks);
         let typed = &line[word_start..point];
-        let insertion = if candidates.len() == 1 {
+        let single = candidates.len() == 1;
+        let insertion = if single {
             candidates[0].text.clone()
         } else {
             let texts: Vec<String> = candidates.iter().map(|c| c.text.clone()).collect();
             common_prefix(&texts)
         };
+        // An ambiguous attempt edits the line only on readline's terms
+        // (lib/readline/complete.c:2163 rl_complete_internal, the TAB, `!`
+        // and `@` arms). TAB inserts the list's lowest common denominator
+        // when it is non-empty — and an empty one over a non-empty typed
+        // word is that word itself (complete.c:1453
+        // compute_lcd_of_matches) — so the typed word is never deleted.
+        // When the list shows at once (`!` = show-all-if-ambiguous, `@` =
+        // show-all-if-unmodified) the denominator is inserted only when it
+        // is at least as long as the typed text (`mlen >= tlen`).
+        // Replacing the word with anything that merely differed from it
+        // deleted it outright: `f 42,` + TAB with `0 1 2` gave `f ` where
+        // GNU repaints `f 42,` and lists (bash 5.3.20, raw pty), and the
+        // rubash#2905 battery's re-prompt regex timed out on the repaint
+        // (`kcov -l 42,`).
+        let inserts = single
+            || if show_all || show_unmodified {
+                insertion.len() >= typed.len()
+            } else {
+                !insertion.is_empty() || typed.is_empty()
+            };
         let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
-        extended = insertion != typed;
-        if extended || candidates.len() == 1 {
+        extended = inserts && insertion != typed;
+        if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
             buffer.push_str(&line[..word_start]);
             buffer.push_str(&insertion);
             let mut cursor = word_start + insertion.len();
-            if candidates.len() == 1 && !policy.suppress_append {
+            if single && !policy.suppress_append {
                 if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
                     if !insertion.ends_with('/') {
                         buffer.push('/');

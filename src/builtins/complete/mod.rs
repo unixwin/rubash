@@ -1530,14 +1530,31 @@ pub(crate) fn split_for_completion(line: &str, cursor: usize, wordbreaks: &str) 
     }
 }
 
-/// The byte span, in `line` coordinates, of the word a completion
-/// attempt at `cursor` edits: the token [`split_for_completion`]
-/// selects as the current word, as a `[start, end)` pair. An editor
-/// applying the attempt's candidates replaces `[start, cursor)` and
-/// preserves the rest of the line (including any token tail past the
-/// cursor). When the cursor sits in a whitespace gap or on an empty
-/// segment — the shapes where the split completes an inserted empty
-/// word — the span is the empty range at the cursor.
+/// The byte span, in `line` coordinates, of the text a completion
+/// attempt at `cursor` replaces when its candidates are inserted, as a
+/// `[start, end)` pair. An editor applying the attempt's candidates
+/// replaces `[start, cursor)` and preserves the rest of the line
+/// (including any token tail past the cursor). When the cursor sits in
+/// a whitespace gap or on an empty segment — the shapes where the
+/// split completes an inserted empty word — the span is the empty
+/// range at the cursor.
+///
+/// The span follows readline's insertion range, which is NOT always
+/// the split's current-word token (lib/readline/complete.c:1137
+/// `_rl_find_completion_word`): readline scans back to an unquoted
+/// word-break character and then advances PAST it ("If we are at an
+/// unquoted word break, then advance past it" — `rl_point++`), while
+/// the COMP_WORDS split reports that same break token as the current
+/// word on an abutting boundary (`f a=` -> [f a =], COMP_CWORD 2;
+/// split_for_completion matches GNU bash 5.3.20 there and must keep
+/// doing so). With the token used as the replaced range, an ambiguous
+/// attempt's empty common prefix deleted the break character from the
+/// edit line (`fio --unlink=` -> `fio --unlink`; GNU repaints
+/// `fio --unlink=`), and a unique match landed in front of it
+/// (`f ax ` where GNU gives `f a=x `) — the rubash#2905 battery's five
+/// `fio` faces timed out on that repaint. A token made of word-break
+/// characters only is therefore never replaced: the text a candidate
+/// replaces starts at the cursor.
 pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) -> (usize, usize) {
     let cursor = line.floor_char_boundary(cursor.min(line.len()));
     let (seg_start, seg_end) = completion_segment_bounds(line, cursor);
@@ -1549,8 +1566,11 @@ pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) 
     };
     let region = &line[list_start..seg_end];
     let sentinel = cursor - list_start;
-    for (ts, te, _) in tokenize_completion_region(region, wordbreaks) {
+    for (ts, te, text) in tokenize_completion_region(region, wordbreaks) {
         if ts <= sentinel && sentinel <= te {
+            if !text.is_empty() && text.chars().all(|c| wordbreaks.contains(c)) {
+                return (cursor, cursor);
+            }
             return (list_start + ts, list_start + te);
         }
     }
