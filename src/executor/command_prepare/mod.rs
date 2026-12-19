@@ -2965,6 +2965,14 @@ impl Executor {
             if let Some(value) = self.eval_arithmetic_expansion_value(expression) {
                 return vec![value.to_string()];
             }
+            // rubash#4689: preserve already-diagnosed non-fatal expansion errors
+            // (e.g. `${#UNDEF[@]}` under `set -u`) without promoting to fatal.
+            if self.shell_state.arithmetic_nonfatal_error.get()
+                && !self.shell_state.arithmetic_fatal_error.get()
+                && !self.shell_state.arithmetic_nounset_error.get()
+            {
+                return Vec::new();
+            }
             // GNU expr.c:1524-1535 evalerror prints its diagnostic from the
             // expansion site — `echo "$((7<=))"` reports exactly like the
             // unquoted form (probe 2026-09-27: this fast path used to set

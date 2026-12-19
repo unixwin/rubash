@@ -152,6 +152,9 @@ fn set_eu_and_controls_preserve_gnu_behavior() {
 
 #[test]
 fn arith_expansion_aborts_before_side_effects_on_unbound_array_len() {
+    // GNU bash 5.2+: `${#UNDEF[@]}` inside `$(( ... ))` under `set -u` is a
+    // non-fatal expansion error: it abandons the `echo` command with status 1
+    // before evaluating `(x=7)`, then continues the script with `x=0`.
     let out = run_script(
         r#"
 set -u
@@ -160,11 +163,34 @@ echo $(( ${#UNDEF[@]} + (x=7) ))
 echo "x=$x status=$?"
 "#,
     );
-    assert!(!out.status.success());
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("UNDEF: unbound variable"),
-        "stderr={:?}",
-        String::from_utf8_lossy(&out.stderr)
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "x=0 status=1\n");
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 1, "errs={errs:?}");
+    assert!(errs[0].ends_with("UNDEF: unbound variable"));
+}
+
+#[test]
+fn arith_command_stops_assign_default_binds_after_unbound_array_len() {
+    // GNU bash 5.2+ left-to-right expansion: `${#UNDEF[@]}` before `${y:=7}`
+    // aborts before binding `y`, while `${y:=7}` before `${#UNDEF[@]}` binds `y=7`.
+    let out = run_script(
+        r#"
+set -u
+y=
+(( ${#UNDEF[@]} + ${y:=7} ))
+echo "after_unbound: rc=$? y=$y"
+(( ${y:=7} + ${#UNDEF[@]} ))
+echo "before_unbound: rc=$? y=$y"
+"#,
     );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "after_unbound: rc=1 y=\nbefore_unbound: rc=1 y=7\n"
+    );
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 2, "errs={errs:?}");
+    assert!(errs[0].ends_with("UNDEF: unbound variable"));
+    assert!(errs[1].ends_with("UNDEF: unbound variable"));
 }

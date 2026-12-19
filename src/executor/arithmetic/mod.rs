@@ -784,6 +784,93 @@ impl Executor {
     /// substitutions run during that expansion (comsub21.sub:
     /// `$(( ${ number; } ))` is 123, not 0). The payload escapes the embedded
     /// walker leaves behind are decoded before evaluation.
+
+    /// rubash#4689: byte offset of the first unbound `${#name[@]}` /
+    /// `${#name[*]}` inside an arithmetic expression when `set -u` is active,
+    /// matching `expand_braced_indices.rs`'s non-fatal nounset predicate.
+    fn first_unbound_array_len_offset(&self, expression: &str) -> Option<usize> {
+        if !self.shell_state.env_vars.shell_option_enabled("nounset") {
+            return None;
+        }
+        let bytes = expression.as_bytes();
+        let mut i = 0usize;
+        let mut in_single = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_single {
+                if b == b'\'' {
+                    in_single = false;
+                }
+                i += 1;
+                continue;
+            }
+            if b == b'\\' {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if b == b'\'' {
+                in_single = true;
+                i += 1;
+                continue;
+            }
+            if b == b'$' && bytes.get(i + 1) == Some(&b'{') {
+                let mut depth = 1usize;
+                let mut scan = i + 2;
+                while scan < bytes.len() && depth > 0 {
+                    match bytes[scan] {
+                        b'\\' => scan = (scan + 2).min(bytes.len()),
+                        b'{' => {
+                            depth += 1;
+                            scan += 1;
+                        }
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                            scan += 1;
+                        }
+                        _ => scan += 1,
+                    }
+                }
+                if depth == 0 {
+                    let close = scan;
+                    let inner = &expression[i + 2..close];
+                    if let Some(rest) = inner.strip_prefix('#') {
+                        if let Some(array_name) = rest
+                            .strip_suffix("[@]")
+                            .or_else(|| rest.strip_suffix("[*]"))
+                        {
+                            if crate::executor::support_names::is_shell_name(array_name) {
+                                let resolved = self
+                                    .resolved_variable_name(array_name)
+                                    .unwrap_or_else(|| array_name.to_string());
+                                let storage = self.parameter_array_storage(&resolved);
+                                let is_array = self.parameter_is_array_variable(&resolved);
+                                let unbound_class = storage.is_none()
+                                    || (array_name == "FUNCNAME"
+                                        && self.shell_state.function_depth == 0)
+                                    || super::is_marked_var(
+                                        &self.shell_state.env_vars,
+                                        crate::executor::DECLARED_UNSET_VARS,
+                                        &resolved,
+                                    )
+                                    || !is_array;
+                                if unbound_class {
+                                    return Some(i);
+                                }
+                            }
+                        }
+                    }
+                    i = close + 1;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
     pub(crate) fn expand_arithmetic_expression_mut(&mut self, expression: &str) -> String {
         // rubash#1588: a `${name:=word}` fragment inside arithmetic text
         // binds in GNU (the text is expanded like a double-quoted word
@@ -795,7 +882,17 @@ impl Executor {
         // same text is inert: the apply arms re-test the operator and
         // find the variable already set.
         if expression.contains("${") {
-            self.apply_parameter_assignment_expansions_in_word(expression);
+            // rubash#4689: under `set -u`, stop `${name:=word}` pre-scan binds
+            // at the first unbound `${#arr[@]}` / `${#arr[*]}` so later binds
+            // do not mutate shell state before the non-fatal expansion aborts
+            // (GNU expands left-to-right: `(( ${#UNDEF[@]} + ${y:=7} ))` leaves
+            // `y` untouched, while `(( ${y:=7} + ${#UNDEF[@]} ))` binds `y=7`).
+            let bind_slice = self
+                .first_unbound_array_len_offset(expression)
+                .map_or(expression, |cutoff| &expression[..cutoff]);
+            if bind_slice.contains("${") {
+                self.apply_parameter_assignment_expansions_in_word(bind_slice);
+            }
             // rubash#2701 — same `:?`/bad-substitution fatal class as
             // expand_word's `$((` arm (subst.c:10347/10414/10418 ->
             // FORCE_EOF); the nounset latch carries it to the
@@ -1948,10 +2045,11 @@ impl Executor {
         };
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
-        if self.shell_state.arithmetic_fatal_error.get()
-            || self.shell_state.arithmetic_nonfatal_error.get()
-        {
+        if self.shell_state.arithmetic_fatal_error.get() {
             self.shell_state.arithmetic_expansion_error.set(true);
+            return None;
+        }
+        if self.shell_state.arithmetic_nonfatal_error.get() {
             return None;
         }
         if self.shell_state.env_vars.shell_option_enabled("nounset") {
