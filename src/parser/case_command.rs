@@ -262,13 +262,28 @@ pub(super) fn parse_case_command(
                         // patterns.  The executor uses raw_text when quote
                         // semantics matter, so this does not discard `\]`
                         // or `\"` during matching.
-                        let pattern_text =
-                            if tokens[i].raw.chars().any(|ch| matches!(ch, '\'' | '"')) {
-                                text
-                            } else {
-                                &tokens[i].raw
-                            };
-                        current_pattern.push_str(&strip_case_quote_markers(pattern_text));
+                        //
+                        // The raw spelling is SOURCE text the executor hands
+                        // to the expansion engine as transport without a
+                        // dequote walk, so a literal byte that collides with
+                        // a transport carrier (CTLESC 0x11, DATA_BACKSLASH
+                        // 0x14, PROTECTED_BACKSLASH 0x15, ...) must be
+                        // owner-tagged here exactly as the lexer's walk tags
+                        // it for a cooked value (rubash#3816) — GNU
+                        // read_token_word's got_character (parse.y:5695-5700)
+                        // puts a CTLESC in front of a raw CTLESC/CTLNUL byte
+                        // at read time for the same reason. Left bare, the
+                        // byte was read as the carrier it collides with:
+                        // `[[:al<0x14>pha:]]` expanded to `[[:al\pha:]]`, and
+                        // a class-name dequote honoring the quoting resolved
+                        // a class GNU never resolves.
+                        if tokens[i].raw.chars().any(|ch| matches!(ch, '\'' | '"')) {
+                            current_pattern.push_str(&strip_case_quote_markers(text));
+                        } else {
+                            let tagged =
+                                crate::lexer::ansi::tag_literal_source_span(&tokens[i].raw);
+                            current_pattern.push_str(&strip_case_quote_markers(&tagged));
+                        }
                         current_raw_pattern.push_str(&tokens[i].raw);
                     }
                 }

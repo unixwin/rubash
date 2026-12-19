@@ -75,8 +75,10 @@ pub(crate) enum PathnameExpansion {
 pub(crate) fn compound_element_glob_pattern(token: &str) -> String {
     // Fast path: no quote operators, nothing to re-encode (also keeps
     // tokens whose quote characters are data untouched by construction).
+    // The token is still SOURCE text, so the entry contract of the general
+    // walk below applies: a literal carrier byte is owner-tagged.
     if !token.contains(['\'', '"']) {
-        return token.to_string();
+        return crate::lexer::ansi::tag_literal_source_span(token);
     }
     let mut out = String::with_capacity(token.len());
     let mut chars = token.chars().peekable();
@@ -169,7 +171,15 @@ pub(crate) fn compound_element_glob_pattern(token: &str) -> String {
                     out.push(escaped);
                 }
             }
-            _ => out.push(ch),
+            // Unquoted source text. A literal byte that collides with a
+            // transport carrier is data and must reach the engine
+            // owner-tagged (rubash#3816): GNU read_token_word puts a
+            // CTLESC in front of a raw CTLESC/CTLNUL byte at read time
+            // (parse.y:5695-5700 got_character). Bare, the byte reached the
+            // engine as the carrier it collides with and quoted the
+            // character after it — `[[:al<0x11>pha:]]` matched `x`
+            // (rubash#2666).
+            _ => crate::lexer::ansi::push_tagged_source_char(&mut out, ch),
         }
     }
     out
@@ -354,9 +364,14 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     }
     // The pattern's literal segments are filename text: fold a
     // stored E400 pair to the raw char so matching compares against
-    // the real readdir names (rubash#3076). A NoMatch outcome keeps
-    // the CALLER's word, whose own boundary folds apply downstream.
-    let folded_word = crate::executor::substitution_metadata::fold_literal_char_escapes(word);
+    // the real readdir names (rubash#3076). A raw-byte pair whose byte
+    // is a transport carrier is NOT folded to the bare char — it becomes
+    // the matcher's byte char (fold_glob_pattern_transport), because the
+    // engine reads a bare CTLESC as "quote the next character" and GNU's
+    // engine never meets that byte unprotected (rubash#2666). A NoMatch
+    // outcome keeps the CALLER's word, whose own boundary folds apply
+    // downstream.
+    let folded_word = crate::executor::substitution_metadata::fold_glob_pattern_transport(word);
     let word = folded_word.as_str();
     // Whitelist admission (rubash#117 discipline): `unquoted_glob_pattern_p`
     // below only reports a pattern when the word holds an unquoted glob

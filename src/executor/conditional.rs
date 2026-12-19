@@ -1128,7 +1128,7 @@ impl Executor {
             }
             if chars[index] == '\\' {
                 if unquoted_start < index {
-                    output.push_str(&self.expand_conditional_word(
+                    output.push_str(&self.expand_conditional_rhs_raw_segment(
                         &chars[unquoted_start..index].iter().collect::<String>(),
                     ));
                 }
@@ -1148,7 +1148,7 @@ impl Executor {
                 continue;
             };
             if unquoted_start < index {
-                output.push_str(&self.expand_conditional_word(
+                output.push_str(&self.expand_conditional_rhs_raw_segment(
                     &chars[unquoted_start..index].iter().collect::<String>(),
                 ));
             }
@@ -1195,11 +1195,25 @@ impl Executor {
         }
 
         if unquoted_start < chars.len() {
-            output.push_str(
-                &self.expand_conditional_word(&chars[unquoted_start..].iter().collect::<String>()),
-            );
+            output.push_str(&self.expand_conditional_rhs_raw_segment(
+                &chars[unquoted_start..].iter().collect::<String>(),
+            ));
         }
         output
+    }
+
+    /// Expand one UNQUOTED segment of a raw `[[ ]]` pattern operand for
+    /// [`Self::quote_aware_glob_rhs`]. The segment is SOURCE text that
+    /// never passed the lexer's dequote walk, so the walk's entry contract
+    /// (rubash#3816, `ansi::push_tagged_source_char`) is applied here: a
+    /// literal byte that collides with a transport carrier rides as an
+    /// owner-tagged raw-byte marker pair. GNU read_token_word sends every
+    /// character of the word through got_character (parse.y:5695-5700),
+    /// which puts a CTLESC in front of a raw CTLESC/CTLNUL byte at read
+    /// time, so a bare carrier in the expanded word can only be quoting.
+    /// A quote-free word arrives as the cooked value and is already tagged.
+    fn expand_conditional_rhs_raw_segment(&mut self, segment: &str) -> String {
+        self.expand_conditional_word(&crate::lexer::ansi::tag_literal_source_span(segment))
     }
 
     /// GNU `[[ -v name[sub] ]]` (execute_cmd.c:4008-4031): `varflag` runs
