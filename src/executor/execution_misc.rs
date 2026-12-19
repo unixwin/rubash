@@ -1044,6 +1044,11 @@ fn protect_unmatched_double_quoted_backticks(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut index = 0usize;
     let mut in_single = false;
+    // GNU parse.y:3990-3994 / 5557-5559: backslash escapes the next char inside
+    // ANSI-C `$'...'` single quotes (P_ALLOWESC), never inside ordinary `'...'`
+    // single quotes where every character up to the closing `'` is literal
+    // (rubash#4724).
+    let mut in_ansi_c_single = false;
     let mut in_double = false;
     let mut escaped = false;
     while index < chars.len() {
@@ -1054,21 +1059,42 @@ fn protect_unmatched_double_quoted_backticks(source: &str) -> String {
             escaped = false;
             continue;
         }
+        if in_single {
+            if in_ansi_c_single && ch == '\\' {
+                output.push(ch);
+                escaped = true;
+                continue;
+            }
+            if ch == '\'' {
+                in_single = false;
+                in_ansi_c_single = false;
+            }
+            output.push(ch);
+            continue;
+        }
         if ch == '\\' {
             output.push(ch);
             escaped = true;
             continue;
         }
+        if !in_double && ch == '$' && chars.get(index) == Some(&'\'') {
+            output.push('$');
+            output.push('\'');
+            index += 1;
+            in_single = true;
+            in_ansi_c_single = true;
+            continue;
+        }
         match ch {
             '\'' if !in_double => {
-                in_single = !in_single;
+                in_single = true;
                 output.push(ch);
             }
-            '"' if !in_single => {
+            '"' => {
                 in_double = !in_double;
                 output.push(ch);
             }
-            '`' if in_double && !in_single => {
+            '`' if in_double => {
                 // Scan for the closing unescaped backtick of the backquote
                 // unit; the body is copied verbatim (nested quotes belong
                 // to the inner command).
@@ -1657,5 +1683,27 @@ mod command_substitution_payload_tests {
     fn leaves_malformed_payload_literal() {
         let input = format!("x{COMSUB_PAYLOAD_SENTINEL}no_semicolon");
         assert_eq!(decode_command_substitution_payload(&input), input);
+    }
+
+    #[test]
+    fn single_quote_trailing_backslash_does_not_shift_backtick_protection() {
+        use super::protect_unmatched_double_quoted_backticks;
+        // rubash#4724: backslash inside ordinary `'...'` is literal and must
+        // not escape the closing single quote; otherwise a `"` in a later
+        // single-quoted span opens `in_double` and rewrites `` ` `` to 0x1a.
+        for case in [
+            r#"printf '%s|' '\''"`'"#,
+            r#"printf '%s|' '\' '"`'"#,
+            r#"printf '%s|' '\'"x"'"`'"#,
+            r#"printf '%s|' '\''x"y`'"#,
+            r#"printf '%s|' \$'\' '"`'"#,
+            r#"printf '%s|' $'\\\'' '"`'"#,
+        ] {
+            let out = protect_unmatched_double_quoted_backticks(case);
+            assert_eq!(
+                out, case,
+                "single-quoted backtick must not be rewritten for {case}"
+            );
+        }
     }
 }
