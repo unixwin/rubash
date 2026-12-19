@@ -112,6 +112,10 @@ printf 'digit_s=%s\n' "${v%[[:digit:]]*}"
 # Multi-star fallback path.
 v='a:b:c:d'
 printf 'multi=%s|%s\n' "${v#*:*:}" "${v%%:*:*}"
+
+# Literal suffix longer than value (must not underflow in debug builds).
+v='a'
+printf 'long_lit=%s|%s\n' "${v%QQQ}" "${v%%QQQ}"
 "#;
 
     for locale in ["C", "C.UTF-8"] {
@@ -134,6 +138,7 @@ digit_pp=def
 digit_ss=abc
 digit_s=abc12
 multi=c:d|a
+long_lit=a|a
 ";
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
@@ -141,4 +146,27 @@ multi=c:d|a
             "locale={locale} edge-case mismatch"
         );
     }
+}
+
+#[test]
+fn issue4649_many_unclosed_brackets_no_quadratic_rescan() {
+    let script = r#"
+v='abc'
+pat="z$(printf '%015000d' 0 | tr '0' '[')"
+printf 'res=%s|%s\n' "${v#$pat}" "${v%$pat}"
+"#;
+    let start = Instant::now();
+    let out = run_with_locale("C", script);
+    let elapsed = start.elapsed();
+    assert!(
+        out.status.success(),
+        "failed: stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "res=abc|abc\n");
+    assert!(
+        elapsed.as_secs_f64() < 2.0,
+        "many unclosed `[` took {:.3}s, expected < 2.0s",
+        elapsed.as_secs_f64()
+    );
 }
