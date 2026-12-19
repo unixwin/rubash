@@ -1064,3 +1064,9 @@ impl Executor {
         fd0_stdin_redirect_winner(cmd).is_some()
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of `/dev/null` redirect opens (rubash#3232).
+    pub(crate) static NULL_DEVICE_OPENS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
