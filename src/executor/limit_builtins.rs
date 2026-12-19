@@ -316,46 +316,47 @@ impl Executor {
                             continue;
                         }
                     }
-                    // The walk is GNU's `pgrp == shell_pgrp` arm. A
-                    // job-control job (own pgrp) takes the killpg arm
-                    // above on unix; on other targets it keeps the
-                    // shared path below.
-                    let members: Vec<(u32, bool)> = self
-                        .shell_state
-                        .job_table
-                        .jobs
-                        .get(&job_id)
-                        .filter(|entry| !entry.job_control)
-                        .map(|entry| {
-                            entry
-                                .pids
-                                .iter()
-                                .map(|member| {
-                                    let recorded_completed =
-                                        entry.processes.get(member).is_some_and(|process| {
-                                            process.state == crate::jobs::ProcessState::Completed
-                                        }) || self
-                                            .shell_state
-                                            .job_table
-                                            .completed_statuses
-                                            .contains_key(member);
-                                    // A procsub placeholder's status is
-                                    // recorded at registration while its
-                                    // forked zombie stays unreaped and
-                                    // signallable (rubash#1022) — it is
-                                    // not a dead member.
-                                    let dead = recorded_completed
-                                        && !self
-                                            .shell_state
-                                            .job_table
-                                            .procsub_placeholders
-                                            .contains(member);
-                                    (*member, dead)
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !members.is_empty() {
+                    // The walk handles GNU's `pgrp == shell_pgrp` arm on
+                    // unix and also serves job-control jobspecs on targets
+                    // without POSIX killpg (e.g. Windows, rubash#4680) so
+                    // `kill -s CONT %job` walks every live member and
+                    // passes `group_jobspec = entry.job_control` into
+                    // `note_kill_delivery` (publishing Running immediately
+                    // for stopped job-control jobs, matching jobs.c:4013-4018).
+                    let walk = self.shell_state.job_table.jobs.get(&job_id).map(|entry| {
+                        let is_job_control = entry.job_control;
+                        let stopped = entry.state == crate::jobs::ProcessState::Stopped;
+                        let members: Vec<(u32, bool)> = entry
+                            .pids
+                            .iter()
+                            .map(|member| {
+                                let recorded_completed =
+                                    entry.processes.get(member).is_some_and(|process| {
+                                        process.state == crate::jobs::ProcessState::Completed
+                                    }) || self
+                                        .shell_state
+                                        .job_table
+                                        .completed_statuses
+                                        .contains_key(member);
+                                // A procsub placeholder's status is
+                                // recorded at registration while its
+                                // forked zombie stays unreaped and
+                                // signallable (rubash#1022) — it is
+                                // not a dead member.
+                                let dead = recorded_completed
+                                    && !self
+                                        .shell_state
+                                        .job_table
+                                        .procsub_placeholders
+                                        .contains(member);
+                                (*member, dead)
+                            })
+                            .collect();
+                        (is_job_control, stopped, members)
+                    });
+                    if let Some((is_job_control, stopped, members)) =
+                        walk.filter(|(_, _, members)| !members.is_empty())
+                    {
                         if request.check_only {
                             // The walk's kill(pid, 0) results are
                             // ignored (jobs.c:4001-4004): the retained
@@ -391,7 +392,15 @@ impl Executor {
                                 stderr.extend(signal_stderr);
                                 continue;
                             }
-                            self.note_kill_delivery(member, request.signal, false);
+                            if is_job_control && stopped && matches!(request.signal, 1 | 15) {
+                                let mut cont_stderr = Vec::new();
+                                let _ = crate::builtins::kill::kill_single_operand(
+                                    &member.to_string(),
+                                    crate::signals::SIGCONT_NUMBER,
+                                    &mut cont_stderr,
+                                );
+                            }
+                            self.note_kill_delivery(member, request.signal, is_job_control);
                         }
                         if operand_failed {
                             any_failed = true;
@@ -558,7 +567,11 @@ impl Executor {
         // lets the new state appear). Defer the mark instead of
         // applying it synchronously inside the kill.
         if self.shell_state.env_vars.shell_option_enabled("monitor") {
-            if signal == 18 {
+            #[cfg(unix)]
+            let is_stop_signal = signal == libc::SIGSTOP || signal == libc::SIGTSTP;
+            #[cfg(not(unix))]
+            let is_stop_signal = matches!(signal, 19 | 20);
+            if signal == crate::signals::SIGCONT_NUMBER {
                 // GNU jobs.c:4013-4018 kill_pid (`group` arm, jobspec
                 // with own pgrp): `kill -s CONT %job` on a job the
                 // table already records as stopped emulates `bg` —
@@ -578,7 +591,7 @@ impl Executor {
                         .job_table
                         .defer_state_mark(pid, crate::jobs::table::DeferredJobState::Running);
                 }
-            } else if matches!(signal, 19 | 20) {
+            } else if is_stop_signal {
                 self.shell_state.job_table.defer_state_mark(
                     pid,
                     crate::jobs::table::DeferredJobState::Stopped(Some(signal)),
@@ -753,4 +766,134 @@ fn kill_request(words: &[String]) -> Option<KillRequest> {
         signal,
         check_only,
     })
+}
+
+#[cfg(test)]
+mod issue4680_kill_cont_tests {
+    use super::*;
+
+    fn spawn_idle_child() -> std::process::Child {
+        #[cfg(windows)]
+        {
+            std::process::Command::new("ping")
+                .args(["-n", "30", "127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn ping")
+        }
+        #[cfg(not(windows))]
+        {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("spawn sleep")
+        }
+    }
+
+    #[test]
+    fn issue4680_kill_cont_jobspec_without_killpg_flips_stopped_job_to_running_immediately() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("__RUBASH_SETOPT_monitor".to_string(), "1".to_string());
+
+        // Spawn a real live child so kill_single_operand delivers SIGCONT to a valid PID.
+        let mut child = spawn_idle_child();
+        let pid = child.id();
+
+        // Simulate the non-Unix (Windows) job-control entry shape: job_control=true,
+        // no POSIX pgrp (pgrp=0), so execution bypasses the Unix killpg arm and must
+        // flow through the member walk with group_jobspec=true.
+        let job_id = exec.shell_state.job_table.register_process_with_stages(
+            pid,
+            "sleep 30".to_string(),
+            true,
+            0,
+            vec!["sleep 30".to_string()],
+        );
+        exec.shell_state.job_table.set_job_control(pid, true);
+        exec.shell_state
+            .job_table
+            .mark_stopped(pid, Some(crate::signals::SIGTSTP_NUMBER));
+        assert!(exec.shell_state.job_table.job_recorded_stopped(pid));
+
+        let cmd = CommandNode {
+            words: vec![
+                "kill".to_string(),
+                "-s".to_string(),
+                "CONT".to_string(),
+                format!("%{job_id}"),
+            ],
+            ..CommandNode::default()
+        };
+        let status = exec
+            .execute_tracked_background_kill(&cmd)
+            .expect("kill -s CONT %job succeeds");
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert_eq!(status, Some(0));
+        assert!(
+            !exec.shell_state.job_table.job_recorded_stopped(pid),
+            "kill -s CONT %job on a job-control stopped job must flip state to Running immediately"
+        );
+        let job = exec
+            .shell_state
+            .job_table
+            .jobs
+            .get(&job_id)
+            .expect("job still tracked");
+        assert_eq!(job.state, crate::jobs::ProcessState::Running);
+    }
+
+    #[test]
+    fn issue4680_kill_cont_by_bare_pid_keeps_deferred_running_semantics() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("__RUBASH_SETOPT_monitor".to_string(), "1".to_string());
+
+        let mut child = spawn_idle_child();
+        let pid = child.id();
+
+        exec.shell_state.job_table.register_process_with_stages(
+            pid,
+            "sleep 30".to_string(),
+            true,
+            0,
+            vec!["sleep 30".to_string()],
+        );
+        exec.shell_state.job_table.set_job_control(pid, true);
+        exec.shell_state
+            .job_table
+            .mark_stopped(pid, Some(crate::signals::SIGTSTP_NUMBER));
+
+        let cmd = CommandNode {
+            words: vec![
+                "kill".to_string(),
+                "-s".to_string(),
+                "CONT".to_string(),
+                pid.to_string(),
+            ],
+            ..CommandNode::default()
+        };
+        let status = exec
+            .execute_tracked_background_kill(&cmd)
+            .expect("kill -s CONT pid succeeds");
+
+        let _ = child.kill();
+        let _ = child.wait();
+
+        assert_eq!(status, Some(0));
+        assert!(
+            exec.shell_state.job_table.job_recorded_stopped(pid),
+            "bare PID kill -s CONT must keep deferred Running semantics (rubash#4097)"
+        );
+    }
 }

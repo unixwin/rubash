@@ -28,3 +28,6 @@ mod issue4661_sleep_fastpath_redirects;
 mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4755_midword_backslash_fallback.rs"]
 mod issue4755_midword_backslash_fallback;
+
+#[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
+mod issue4725_sigcont_trap;
