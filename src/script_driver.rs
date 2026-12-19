@@ -7614,10 +7614,12 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
         // semantics that survive a cooked line (accept-line CR/NL, tab,
         // backspace/DEL, C-c line discard, C-d EOF, C-v quoted-insert, and
         // the ESC introducer — dropping ESC alone would leak the "[A" tails
-        // of arrow-key sequences into the buffer); cursor-motion and kill
-        // keys (C-a/C-e/C-b/C-f/C-k/C-u, C-r isearch, history C-p/C-n) are
-        // bridge artifacts here and are dropped instead of mutating the edit
-        // buffer. Raw bytes therefore never enter the command-line buffer.
+        // of arrow-key sequences into the buffer), plus readline history
+        // navigation/replay controls (rubash#4679: C-n/C-o/C-p/C-r for
+        // next/previous-history, reverse-i-search, and operate-and-get-next
+        // on piped interactive stdin); cursor-motion and kill keys
+        // (C-a/C-e/C-b/C-f/C-k/C-u) remain dropped instead of mutating the
+        // edit buffer. Raw bytes therefore never enter the command-line buffer.
         let raw = normalize_bridge_line(&raw);
         match line_result {
             // bashline.c bash_readline: interactive EOF synthesizes the
@@ -9155,11 +9157,14 @@ fn apply_default_edit_char(executor: &mut Executor, st: &mut EditState, c: char)
 /// C0 control bytes that survive normalization of a bridge-delivered
 /// interactive line (see the rubash#434 call site in
 /// [`run_interactive_stdin`]): accept-line (CR/NL), tab, backspace (BS/DEL),
-/// C-c (discard edit line), C-d (EOF), C-v (quoted insert) and ESC (the
-/// introducer of the CSI/SS3 arrow-key sequences the dispatch consumes as a
-/// unit). Everything else in 0x00-0x1F is dropped before it can act on the
-/// command-line buffer.
-const BRIDGE_LINE_KEPT_C0: &[char] = &['\n', '\r', '\t', '\x03', '\x04', '\x08', '\x16', '\x1b'];
+/// C-c (discard edit line), C-d (EOF), C-n/C-p (next/previous history),
+/// C-o (operate-and-get-next), C-r (reverse-i-search) (rubash#4679),
+/// C-v (quoted insert) and ESC (the introducer of the CSI/SS3 arrow-key
+/// sequences the dispatch consumes as a unit). Everything else in 0x00-0x1F
+/// is dropped before it can act on the command-line buffer.
+const BRIDGE_LINE_KEPT_C0: &[char] = &[
+    '\n', '\r', '\t', '\x03', '\x04', '\x08', '\x0e', '\x0f', '\x10', '\x12', '\x16', '\x1b',
+];
 
 /// Drop the C0 control bytes that carry no cooked-line semantics from one
 /// interactive input line (rubash#434). Printable text, DEL (0x7f, already
