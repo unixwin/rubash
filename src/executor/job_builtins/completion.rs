@@ -1,5 +1,15 @@
 use super::*;
 
+/// Outcome of running the dynamic (`-F`/`-C`/`-W`) programmable completion
+/// pipeline for a line, distinguishing static-only / no-spec fallthrough from
+/// status-124 retry exhaustion (so exhausted compspecs do not fall back to
+/// literal wordlist splitting).
+pub(in crate::executor) enum DynamicCompletionOutcome {
+    NotApplicable,
+    Resolved(crate::builtins::complete::CompgenDynamic),
+    RetryExhausted,
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_completion_builtin(
         &mut self,
@@ -717,7 +727,7 @@ impl Executor {
         &mut self,
         line: &str,
         cursor: usize,
-    ) -> Option<crate::builtins::complete::CompgenDynamic> {
+    ) -> DynamicCompletionOutcome {
         // GNU pcomplete.c:1506 PCOMP_RETRY_MAX: when a -F completion function
         // (such as bash-completion's -D loader `_comp_load`) returns exit
         // status 124, retry completion against the updated compspec table.
@@ -731,7 +741,7 @@ impl Executor {
             let (words, cur_idx, cur_word) =
                 (split.words.clone(), split.cur_idx, split.cur_word.clone());
             let wordbreaks = crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars);
-            let (spec, rebuilt) = crate::builtins::complete::resolve_compspec_with_rebuild(
+            let Some((spec, rebuilt)) = crate::builtins::complete::resolve_compspec_with_rebuild(
                 &self.shell_state.completion_specs,
                 &words,
                 cur_idx,
@@ -743,10 +753,12 @@ impl Executor {
                 &split.segment_line,
                 split.segment_point,
                 &wordbreaks,
-            )?;
+            ) else {
+                return DynamicCompletionOutcome::NotApplicable;
+            };
             let spec = spec.clone();
             if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
-                return None;
+                return DynamicCompletionOutcome::NotApplicable;
             }
             // rubash#2610: when an alias hop governed, GNU restarts the
             // lookup on the rebuilt line, so the generators bind the
@@ -879,9 +891,9 @@ impl Executor {
             // pcomplete.c:1530-1531: restore the enclosing completion context.
             *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
             *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
-            return Some(dynamic);
+            return DynamicCompletionOutcome::Resolved(dynamic);
         }
-        None
+        DynamicCompletionOutcome::RetryExhausted
     }
 
     /// pcomplete.c:1046 gen_shell_function_matches for a live completion:
