@@ -704,7 +704,17 @@ impl Executor {
             // (rubash#316: the aliases completion and its
             // _bash-it-component-completion-callback-on-init-aliases were
             // never sourced).
-            let fields = self.field_split_values(&expanded);
+            let fields = if crate::executor::markers::contains_bare_sentinel(
+                &expanded,
+                crate::executor::markers::QUOTED_NULL_MARKER,
+            ) {
+                super::command_prepare::field_split_values_with_quoted_nulls(
+                    &expanded,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                )
+            } else {
+                self.field_split_values(&expanded)
+            };
             if suppress_glob {
                 return Ok(fields.into_iter().map(finalize_for_list_value).collect());
             }
