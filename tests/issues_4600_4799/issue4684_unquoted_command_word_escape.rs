@@ -79,3 +79,59 @@ fn quoted_and_double_backslash_command_words_stay_literal() {
     assert_eq!(code, Some(1));
     assert_eq!(stdout, "");
 }
+
+#[test]
+fn direct_ast_execution_leading_backslash_bypasses_alias() {
+    let parse_line = |src: &str| rubash::parser::parse(&rubash::lexer::tokenize(src));
+    let mut session = rubash::api::Session::builder()
+        .build()
+        .expect("session builds");
+
+    assert_eq!(
+        session.execute_ast(&parse_line("shopt -s expand_aliases")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(
+        session.execute_ast(&parse_line("f() { return 11; }")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(
+        session.execute_ast(&parse_line("g() { return 22; }")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(
+        session.execute_ast(&parse_line("alias f=g")),
+        rubash::api::AstRunOutcome::Completed
+    );
+
+    // Control: unescaped `f` on a subsequent line expands the alias on the
+    // direct AST path (without __RUBASH_ALIAS_STREAMED).
+    assert_eq!(
+        session.execute_ast(&parse_line("\nf")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(session.last_status(), 22);
+
+    // Target: `\f` must bypass the alias and invoke function `f` directly.
+    assert_eq!(
+        session.execute_ast(&parse_line("\n\\f")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(session.last_status(), 11);
+
+    // Parser-level alias value (with `&&`) must also be bypassed by `\f`.
+    assert_eq!(
+        session.execute_ast(&parse_line("alias f='true && g'")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(
+        session.execute_ast(&parse_line("\nf")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(session.last_status(), 22);
+    assert_eq!(
+        session.execute_ast(&parse_line("\n\\f")),
+        rubash::api::AstRunOutcome::Completed
+    );
+    assert_eq!(session.last_status(), 11);
+}
