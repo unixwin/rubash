@@ -216,11 +216,12 @@ src/executor/read_builtin.rs | L2 | \\u\{0*\} | the read -d delimiter byte itsel
 src/executor/splits_gate.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/splits_gate.rs | L1 | \\u\{0*E401\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/splits_gate.rs | L2 | \\u\{0*1C\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/executor/subscript_expansion.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/subscript_expansion.rs | L3 | contains:COMPOUND_EXPANSION_WS_TAG | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/subscript_expansion.rs | L3 | contains:CTLESC | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/subscript_expansion.rs | L3 | contains:IFS_GLUE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
-src/executor/subscript_expansion.rs | L3 | replace:IFS_GLUE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/executor/subscript_expansion/mod.rs | L3 | contains:ANSI_C_IFS_GUARD | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/subscript_expansion/mod.rs | L3 | contains:COMPOUND_EXPANSION_WS_TAG | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/subscript_expansion/mod.rs | L3 | contains:CTLESC | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/subscript_expansion/mod.rs | L3 | contains:IFS_GLUE | presence gate only: a hit routes into the pair-aware decoder/helper; the check itself transforms nothing
+src/executor/subscript_expansion/mod.rs | L3 | replace:IFS_GLUE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/executor/subscript_expansion/helpers.rs | L3 | replace:IFS_GLUE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/substitution_metadata.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/substitution_metadata.rs | L1 | \\u\{0*E0A0\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/substitution_metadata.rs | L1 | \\u\{0*E0B0\} | test data: expected values / probe inputs spelled with marker literals in test code
