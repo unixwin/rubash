@@ -1290,8 +1290,18 @@ fn is_assignment_word(token: &str) -> bool {
 /// separates; a maximal run of non-whitespace break characters is a
 /// word of its own.
 fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usize, String)> {
+    tokenize_completion_region_with_kind(region, wordbreaks)
+        .into_iter()
+        .map(|(ts, te, text, _)| (ts, te, text))
+        .collect()
+}
+
+fn tokenize_completion_region_with_kind(
+    region: &str,
+    wordbreaks: &str,
+) -> Vec<(usize, usize, String, bool)> {
     let is_break = |c: char| wordbreaks.contains(c);
-    let mut tokens: Vec<(usize, usize, String)> = Vec::new();
+    let mut tokens: Vec<(usize, usize, String, bool)> = Vec::new();
     let mut current = String::new();
     let mut current_start = 0usize;
     let mut current_is_break_run = false;
@@ -1316,7 +1326,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
             // single quotes a backslash is literal and never sets
             // escape_next (the in_single arm runs first).
             if in_token && current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1348,7 +1363,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
         }
         if c.is_whitespace() {
             if in_token {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             current_is_break_run = false;
@@ -1376,7 +1396,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
                 continue;
             }
             if in_token && !current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1387,7 +1412,12 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
             current_is_break_run = true;
         } else {
             if in_token && current_is_break_run {
-                tokens.push((current_start, off, std::mem::take(&mut current)));
+                tokens.push((
+                    current_start,
+                    off,
+                    std::mem::take(&mut current),
+                    current_is_break_run,
+                ));
                 in_token = false;
             }
             if !in_token {
@@ -1399,7 +1429,7 @@ fn tokenize_completion_region(region: &str, wordbreaks: &str) -> Vec<(usize, usi
         }
     }
     if in_token {
-        tokens.push((current_start, region.len(), current));
+        tokens.push((current_start, region.len(), current, current_is_break_run));
     }
     tokens
 }
@@ -1549,8 +1579,15 @@ pub(crate) fn completion_word_span(line: &str, cursor: usize, wordbreaks: &str) 
     };
     let region = &line[list_start..seg_end];
     let sentinel = cursor - list_start;
-    for (ts, te, _) in tokenize_completion_region(region, wordbreaks) {
+    for (ts, te, _, is_break_run) in tokenize_completion_region_with_kind(region, wordbreaks) {
         if ts <= sentinel && sentinel <= te {
+            // rubash#4690: a COMP_WORDBREAKS delimiter run (e.g. `=` in
+            // `ssh -vo AddressFamily=` or `tree --sort=`) is a word boundary,
+            // never part of the replacement span (GNU readline complete.c
+            // find_completion_word). Replacing it deletes the delimiter.
+            if is_break_run {
+                return (cursor, cursor);
+            }
             return (list_start + ts, list_start + te);
         }
     }

@@ -156,6 +156,19 @@ pub fn prompt_display_width(line: &str) -> usize {
 /// prompt column, the prompt tail, the buffer, erase-to-end, then reposition
 /// the cursor at the edit point. The caller prints the full prompt once per
 /// read; this only refreshes the shared last line.
+/// Display columns to step backward with `\x08` across `slice`, or `None`
+/// if `slice` contains control characters where backspace motion is unsafe.
+pub(crate) fn printable_backspace_cols(slice: &str) -> Option<usize> {
+    let mut cols = 0usize;
+    for c in slice.chars() {
+        if c < ' ' || c == '\x7f' {
+            return None;
+        }
+        cols += char_width(c);
+    }
+    Some(cols)
+}
+
 pub fn redraw_line(prompt_tail: &str, buffer: &str, cursor: usize) -> String {
     let col = prompt_display_width(prompt_tail)
         + buffer[..cursor.min(buffer.len())]
