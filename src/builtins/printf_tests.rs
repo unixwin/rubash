@@ -598,4 +598,71 @@ mod numeric_validation_704 {
         assert!(stdout.is_empty());
         assert!(stderr.contains("Value too large"));
     }
+
+    #[test]
+    fn merged_stream_line_buffers_stdout_relative_to_stderr() {
+        use std::cell::RefCell;
+        use std::io::Write;
+        use std::rc::Rc;
+
+        struct SharedWriter(Rc<RefCell<Vec<u8>>>);
+        impl Write for SharedWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.borrow_mut().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let run_merged = |args: &[&str]| -> (i32, String) {
+            let shared = Rc::new(RefCell::new(Vec::new()));
+            let mut out = SharedWriter(Rc::clone(&shared));
+            let mut err = SharedWriter(Rc::clone(&shared));
+            let mut env_vars = crate::shell::var_table::VarTable::default();
+            let status = execute_with_io(args.iter().copied(), &mut env_vars, &mut out, &mut err)
+                .expect("printf executes");
+            let text = String::from_utf8(shared.borrow().clone()).expect("utf-8 output");
+            (status, text)
+        };
+
+        // rubash#4726: single-line format buffers stdout until '\n', so both
+        // diagnostics precede `0 0\n` in a merged 2>&1 stream.
+        let (status, merged) = run_merged(&["%d %d\n", "08", "09"]);
+        assert_eq!(status, EXECUTION_FAILURE);
+        let d08 = merged.find("08: invalid octal number").expect("08 diag");
+        let d09 = merged.find("09: invalid octal number").expect("09 diag");
+        let out = merged.find("0 0\n").expect("formatted line");
+        assert!(
+            d08 < d09 && d09 < out,
+            "unexpected merged order: {merged:?}"
+        );
+
+        // Multi-line format flushes at each '\n' (rubash#3324 parity).
+        let (status, merged) = run_merged(&["%d\n", "5", "bad", "7"]);
+        assert_eq!(status, EXECUTION_FAILURE);
+        let p5 = merged.find("5\n").expect("5 line");
+        let dbad = merged.find("bad: invalid number").expect("bad diag");
+        let p0 = merged[dbad..]
+            .find("0\n")
+            .map(|i| dbad + i)
+            .expect("0 line");
+        let p7 = merged[p0..].find("7\n").map(|i| p0 + i).expect("7 line");
+        assert!(
+            p5 < dbad && dbad < p0 && p0 < p7,
+            "unexpected order: {merged:?}"
+        );
+
+        // Multi-pass without '\n' keeps stdout buffered until builtin exit.
+        let (status, merged) = run_merged(&["%d ", "08", "09"]);
+        assert_eq!(status, EXECUTION_FAILURE);
+        let d08 = merged.find("08: invalid octal number").expect("08 diag");
+        let d09 = merged.find("09: invalid octal number").expect("09 diag");
+        let out = merged.find("0 0 ").expect("flushed tail");
+        assert!(
+            d08 < d09 && d09 < out,
+            "unexpected merged order: {merged:?}"
+        );
+    }
 }

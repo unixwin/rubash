@@ -29,3 +29,5 @@ mod issue4729_handout_does_not_drain_parent;
 
 #[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
 mod issue4691_completion_printable_part;
+#[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
+mod issue4725_sigcont_trap;
