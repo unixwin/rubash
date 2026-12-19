@@ -123,3 +123,39 @@ fn declare_p_rejected_operand_prints_error_not_full_listing() {
         .contains("X(BR): not found"));
     assert_eq!(status, super::EXECUTION_FAILURE);
 }
+
+// rubash#3232 declare round 4: the plain `declare name=value` bind must not
+// rebuild owned per-operand scaffolding (effective operand list, attribute
+// target list, pre-existing-name hash set). Counted with the opt-in
+// allocation counter; run with `--features alloc-counter -- --test-threads=1`.
+#[cfg(feature = "alloc-counter")]
+#[test]
+fn plain_declare_bind_allocation_budget() {
+    const LIMIT: u64 = 19;
+    let mut variables = crate::shell::var_table::VarTable::default();
+    let args: Vec<String> = vec!["alpha=1".into(), "beta=2".into()];
+    let run = |variables: &mut crate::shell::var_table::VarTable| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let status = execute_with_io_named(
+            "declare",
+            &args,
+            variables,
+            &mut stdout,
+            &mut stderr,
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(status, 0);
+    };
+    // Warm: first bind creates the cells and typed-attribute rows.
+    run(&mut variables);
+    crate::reset_alloc_stats();
+    const CALLS: u64 = 50;
+    for _ in 0..CALLS {
+        run(&mut variables);
+    }
+    let per_call = crate::alloc_stats().alloc_count / CALLS;
+    eprintln!("ALLOC_PER_CALL={per_call}");
+    assert!(per_call <= LIMIT, "{per_call} allocations per declare");
+}
