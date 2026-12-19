@@ -281,7 +281,8 @@ impl Executor {
         if let Some(super::trap_stack_builtins::BufferedStdoutFastPath::DupFile(file_fd)) =
             fast_path
         {
-            if output.is_empty() || crate::fd::write_all(file_fd.handle, &output).is_ok() {
+            let decoded = super::trap_stack_builtins::decode_raw_byte_marker_bytes(&output);
+            if decoded.is_empty() || crate::fd::write_all(file_fd.handle, &decoded).is_ok() {
                 self.last_builtin_write_failed.set(false);
                 return Ok(());
             }

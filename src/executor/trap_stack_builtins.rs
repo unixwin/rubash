@@ -5,7 +5,9 @@ use super::*;
 /// consumer boundary). Slices that are not valid UTF-8 (already raw bytes)
 /// or that contain no marker sentinel pass through unchanged, so the helper
 /// is safe for every builtin caller.
-fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+pub(in crate::executor) fn decode_raw_byte_marker_bytes(
+    bytes: &[u8],
+) -> std::borrow::Cow<'_, [u8]> {
     // U+E000 raw-byte markers are non-ASCII (0xEE 0x80 0x80), so pure ASCII
     // slices can never contain a marker and avoid UTF-8 scanning + allocation.
     if bytes.is_ascii() {
