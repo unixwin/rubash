@@ -5,17 +5,27 @@ use super::*;
 /// consumer boundary). Slices that are not valid UTF-8 (already raw bytes)
 /// or that contain no marker sentinel pass through unchanged, so the helper
 /// is safe for every builtin caller.
-fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> Vec<u8> {
+fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    // U+E000 raw-byte markers are non-ASCII (0xEE 0x80 0x80), so pure ASCII
+    // slices can never contain a marker and avoid UTF-8 scanning + allocation.
+    if bytes.is_ascii() {
+        return std::borrow::Cow::Borrowed(bytes);
+    }
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return bytes.to_vec();
+        return std::borrow::Cow::Borrowed(bytes);
     };
     if !text
         .chars()
         .any(|ch| ch as u32 == crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
     {
-        return bytes.to_vec();
+        return std::borrow::Cow::Borrowed(bytes);
     }
-    crate::executor::substitution_metadata::shell_text_to_raw_bytes(text)
+    std::borrow::Cow::Owned(crate::executor::substitution_metadata::shell_text_to_raw_bytes(text))
+}
+
+pub(in crate::executor) enum BufferedStdoutFastPath {
+    DevNull,
+    DupFile(std::rc::Rc<crate::executor::fd_table::FileFd>),
 }
 
 /// Ordered per-operand output log (rubash#2699): a builtin that emits
@@ -147,6 +157,119 @@ impl std::io::Write for OrderedChunkWriter {
 }
 
 impl Executor {
+    /// Classify whether a buffered builtin's stdout can take a zero-HashMap
+    /// fast path (`>/dev/null` discard or `>&N` direct write to an open
+    /// non-socket `FileFd`). Returns `None` for any multi-redirect, input/err
+    /// redirect, restricted shell (`set -r`), dynamic fd var, injected group
+    /// redirect, or non-`FileFd` target so the full ordered router handles it.
+    pub(in crate::executor) fn classify_buffered_stdout_fast_path(
+        &self,
+        cmd: &CommandNode,
+    ) -> Option<BufferedStdoutFastPath> {
+        use crate::executor::fd_table::FdWriteEndpoint;
+        use crate::parser::RedirectKind;
+
+        if self.shell_state.env_vars.shell_option_enabled("restricted")
+            || cmd.redirect_in.is_some()
+            || cmd.heredoc.is_some()
+            || cmd.heredoc_body.is_some()
+            || cmd.here_string.is_some()
+            || cmd.here_string_carrier.is_some()
+            || !cmd.heredoc_redirects.is_empty()
+        {
+            return None;
+        }
+        if cmd.redirects.is_empty() {
+            if cmd.redirect_err.is_some() || cmd.redirect_err_append.is_some() {
+                return None;
+            }
+            let is_plain_devnull = |r: &crate::parser::Redirect| {
+                r.fd_var.is_none()
+                    && !crate::executor::support_names::is_injected_group_redirect(r)
+                    && (r.fd.is_none() || r.fd == Some(1))
+                    && r.target == "/dev/null"
+                    && r.target_metadata.raw == "/dev/null"
+            };
+            if (cmd.redirect_out.as_deref().is_some_and(is_plain_devnull) && cmd.append.is_none())
+                || (cmd.append.as_deref().is_some_and(is_plain_devnull)
+                    && cmd.redirect_out.is_none())
+            {
+                return Some(BufferedStdoutFastPath::DevNull);
+            }
+            return None;
+        }
+        if cmd.redirects.len() != 1 {
+            return None;
+        }
+        let redirect = &cmd.redirects[0];
+        if redirect.fd_var.is_some()
+            || crate::executor::support_names::is_injected_group_redirect(redirect)
+            || (redirect.fd.is_some() && redirect.fd != Some(1))
+            || cmd
+                .redirect_out
+                .as_deref()
+                .is_some_and(|r| r.target != redirect.target)
+            || cmd
+                .append
+                .as_deref()
+                .is_some_and(|r| r.target != redirect.target)
+        {
+            return None;
+        }
+        match redirect.kind {
+            RedirectKind::Output | RedirectKind::Append | RedirectKind::ClobberOutput
+                if cmd.redirect_err.is_none()
+                    && cmd.redirect_err_append.is_none()
+                    && redirect.target == "/dev/null"
+                    && redirect.target_metadata.raw == "/dev/null" =>
+            {
+                Some(BufferedStdoutFastPath::DevNull)
+            }
+            RedirectKind::CombinedOutput | RedirectKind::CombinedAppend
+                if redirect.target == "/dev/null"
+                    && redirect.target_metadata.raw == "/dev/null"
+                    && cmd
+                        .redirect_err
+                        .as_deref()
+                        .is_none_or(|r| r.target == redirect.target)
+                    && cmd
+                        .redirect_err_append
+                        .as_deref()
+                        .is_none_or(|r| r.target == redirect.target) =>
+            {
+                Some(BufferedStdoutFastPath::DevNull)
+            }
+            RedirectKind::DuplicateOutput
+                if cmd.redirect_err.is_none() && cmd.redirect_err_append.is_none() =>
+            {
+                let fd_digits = redirect.target.strip_prefix('&')?;
+                if fd_digits.is_empty()
+                    || !fd_digits.bytes().all(|b| b.is_ascii_digit())
+                    || (redirect.target_metadata.raw != redirect.target
+                        && redirect.target_metadata.raw != fd_digits)
+                {
+                    return None;
+                }
+                let target_fd = fd_digits.parse::<u32>().ok()?;
+                if target_fd < 3 {
+                    return None;
+                }
+                let entry = self.fd_table.entries.get(&target_fd)?;
+                if entry.closed {
+                    return None;
+                }
+                let Some(FdWriteEndpoint::File(file_fd)) = &entry.write else {
+                    return None;
+                };
+                if file_fd.closed.get() || file_fd.is_socket {
+                    return None;
+                }
+                Some(BufferedStdoutFastPath::DupFile(std::rc::Rc::clone(file_fd)))
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::executor) fn write_buffered_builtin_output(
         &mut self,
         cmd: &CommandNode,
@@ -191,6 +314,28 @@ impl Executor {
         {
             self.last_builtin_write_failed.set(false);
             return Ok(());
+        }
+        // Fast paths for single-redirect stdout discard (`>/dev/null`) and
+        // direct fd dup (`>&N` to an open non-socket FileFd) when stderr is
+        // empty and no other redirect or restricted-shell guard applies.
+        if stderr.is_empty() {
+            match self.classify_buffered_stdout_fast_path(cmd) {
+                Some(BufferedStdoutFastPath::DevNull) => {
+                    self.last_builtin_write_failed.set(false);
+                    return Ok(());
+                }
+                Some(BufferedStdoutFastPath::DupFile(file_fd)) => {
+                    let decoded = decode_raw_byte_marker_bytes(stdout);
+                    if decoded.is_empty() || crate::fd::write_all(file_fd.handle, &decoded).is_ok()
+                    {
+                        self.last_builtin_write_failed.set(false);
+                        return Ok(());
+                    }
+                    // Write failed: fall through to slow path so sh_chkwrite
+                    // diagnostics and error status stay identical.
+                }
+                None => {}
+            }
         }
         // rubash#1968: GNU runs do_redirections BEFORE the builtin
         // body (execute_cmd.c:5606 execute_builtin_or_function), so a
@@ -268,6 +413,50 @@ impl Executor {
             self.last_builtin_write_failed.set(false);
             return Ok(());
         }
+        let has_stderr = log
+            .chunks()
+            .iter()
+            .any(|(fd, bytes)| *fd != 1 && *fd != u8::MAX && !bytes.is_empty());
+        if !has_stderr {
+            match self.classify_buffered_stdout_fast_path(cmd) {
+                Some(BufferedStdoutFastPath::DevNull) => {
+                    self.last_builtin_write_failed.set(false);
+                    return Ok(());
+                }
+                Some(BufferedStdoutFastPath::DupFile(file_fd)) => {
+                    let chunks = log.chunks();
+                    let mut single_stdout: Option<&[u8]> = None;
+                    let mut multiple_stdout = false;
+                    for (fd, bytes) in chunks.iter() {
+                        if *fd == 1 && !bytes.is_empty() {
+                            if single_stdout.is_some() {
+                                multiple_stdout = true;
+                                break;
+                            }
+                            single_stdout = Some(bytes.as_slice());
+                        }
+                    }
+                    if !multiple_stdout {
+                        let ok = match single_stdout {
+                            None => true,
+                            Some(bytes) => {
+                                let payload = if log.stdout_is_final_bytes() {
+                                    std::borrow::Cow::Borrowed(bytes)
+                                } else {
+                                    decode_raw_byte_marker_bytes(bytes)
+                                };
+                                crate::fd::write_all(file_fd.handle, &payload).is_ok()
+                            }
+                        };
+                        if ok {
+                            self.last_builtin_write_failed.set(false);
+                            return Ok(());
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
         if let Some(error) = self.buffered_builtin_input_redirect_error(cmd) {
             let mut line = Vec::new();
             let _ = writeln!(
@@ -292,7 +481,7 @@ impl Executor {
                 if *fd == 1 && log.stdout_is_final_bytes() {
                     (*fd, bytes.clone())
                 } else {
-                    (*fd, decode_raw_byte_marker_bytes(bytes))
+                    (*fd, decode_raw_byte_marker_bytes(bytes).into_owned())
                 }
             })
             .collect();
@@ -686,5 +875,192 @@ impl Executor {
             self.refresh_cwd_anchor();
         }
         Ok(status)
+    }
+}
+
+#[cfg(test)]
+mod redir_fastpath_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::{parse, CommandNode};
+
+    /// Legacy pre-fastpath implementation retained for differential testing.
+    fn write_buffered_builtin_output_legacy(
+        executor: &mut Executor,
+        cmd: &CommandNode,
+        stdout: &[u8],
+        stderr: &[u8],
+    ) -> Result<(), ExecuteError> {
+        if stdout.is_empty()
+            && stderr.is_empty()
+            && cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.heredoc_redirects.is_empty()
+        {
+            executor.last_builtin_write_failed.set(false);
+            return Ok(());
+        }
+        if let Some(error) = executor.buffered_builtin_input_redirect_error(cmd) {
+            let mut line = Vec::new();
+            let _ = writeln!(
+                &mut line,
+                "{}{}",
+                executor.error_prefix(),
+                crate::posix_errors::message(&error)
+            );
+            let _ = executor.write_redirect_diagnostic_routed(cmd, &line);
+            executor.exit_code = 1;
+            executor.last_builtin_write_failed.set(true);
+            return Ok(());
+        }
+        let stdout = decode_raw_byte_marker_bytes(stdout);
+        let stderr = decode_raw_byte_marker_bytes(stderr);
+        if executor.route_builtin_buffered_output_ordered(cmd, &stdout, &stderr, false)? {
+            return Ok(());
+        }
+        executor.write_buffered_stdout_block(cmd, &stdout)?;
+        executor.write_buffered_stderr_block(cmd, &stderr)
+    }
+
+    fn parse_single_cmd(script: &str) -> CommandNode {
+        let tokens = tokenize(script);
+        let ast = parse(&tokens);
+        ast.commands
+            .into_iter()
+            .next()
+            .expect("expected CommandNode")
+    }
+
+    #[test]
+    fn fastpath_devnull_matches_legacy() {
+        for script in [
+            "echo hi >/dev/null",
+            "echo hi >>/dev/null",
+            "echo hi >|/dev/null",
+            "echo hi 1>/dev/null",
+            "echo hi &>/dev/null",
+            "echo hi &>>/dev/null",
+        ] {
+            let cmd = parse_single_cmd(script);
+            let mut fast = Executor::new();
+            let mut legacy = Executor::new();
+            assert!(
+                matches!(
+                    fast.classify_buffered_stdout_fast_path(&cmd),
+                    Some(BufferedStdoutFastPath::DevNull)
+                ),
+                "expected DevNull fast path for `{script}`"
+            );
+            fast.write_buffered_builtin_output(&cmd, b"hello\n", b"")
+                .unwrap();
+            write_buffered_builtin_output_legacy(&mut legacy, &cmd, b"hello\n", b"").unwrap();
+            assert_eq!(
+                fast.last_builtin_write_failed.get(),
+                legacy.last_builtin_write_failed.get()
+            );
+            assert_eq!(fast.exit_code, legacy.exit_code);
+        }
+    }
+
+    #[test]
+    fn fastpath_dup_fd_file_matches_legacy() {
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let p_fast = dir.join(format!("rubash_fastpath_dup_fast_{pid}.txt"));
+        let p_legacy = dir.join(format!("rubash_fastpath_dup_legacy_{pid}.txt"));
+        let _ = std::fs::remove_file(&p_fast);
+        let _ = std::fs::remove_file(&p_legacy);
+
+        let mut fast = Executor::new();
+        let mut legacy = Executor::new();
+        let f_fast =
+            crate::executor::fd_table::FileFd::open_write(p_fast.clone(), false, false).unwrap();
+        let f_legacy =
+            crate::executor::fd_table::FileFd::open_write(p_legacy.clone(), false, false).unwrap();
+        fast.fd_table.entries.insert(
+            3,
+            crate::executor::fd_table::FdEntry {
+                read: None,
+                write: Some(crate::executor::fd_table::FdWriteEndpoint::File(f_fast)),
+                closed: false,
+                dynamic: false,
+            },
+        );
+        legacy.fd_table.entries.insert(
+            3,
+            crate::executor::fd_table::FdEntry {
+                read: None,
+                write: Some(crate::executor::fd_table::FdWriteEndpoint::File(f_legacy)),
+                closed: false,
+                dynamic: false,
+            },
+        );
+
+        let cmd = parse_single_cmd("echo hi >&3");
+        assert!(matches!(
+            fast.classify_buffered_stdout_fast_path(&cmd),
+            Some(BufferedStdoutFastPath::DupFile(_))
+        ));
+
+        for payload in [&b"alpha\n"[..], &b"beta\n"[..], &b""[..]] {
+            fast.write_buffered_builtin_output(&cmd, payload, b"")
+                .unwrap();
+            write_buffered_builtin_output_legacy(&mut legacy, &cmd, payload, b"").unwrap();
+            assert_eq!(
+                fast.last_builtin_write_failed.get(),
+                legacy.last_builtin_write_failed.get()
+            );
+        }
+
+        // Also test chunks path (`printf` style).
+        let mut log_fast = OrderedOutputLog::new();
+        log_fast.mark_stdout_final_bytes();
+        std::io::Write::write_all(&mut log_fast.stdout_writer(), b"gamma\n").unwrap();
+        fast.write_buffered_builtin_output_chunks(&cmd, &log_fast)
+            .unwrap();
+        write_buffered_builtin_output_legacy(&mut legacy, &cmd, b"gamma\n", b"").unwrap();
+
+        let fast_bytes = std::fs::read(&p_fast).unwrap();
+        let legacy_bytes = std::fs::read(&p_legacy).unwrap();
+        assert_eq!(fast_bytes, b"alpha\nbeta\ngamma\n");
+        assert_eq!(fast_bytes, legacy_bytes);
+
+        let _ = std::fs::remove_file(&p_fast);
+        let _ = std::fs::remove_file(&p_legacy);
+    }
+
+    #[test]
+    fn fastpath_declines_restricted_closed_and_move_close() {
+        let mut restricted = Executor::new();
+        restricted
+            .shell_state
+            .env_vars
+            .insert("__RUBASH_SETOPT_restricted".to_string(), "1".to_string());
+        let devnull_cmd = parse_single_cmd("echo hi >/dev/null");
+        assert!(restricted
+            .classify_buffered_stdout_fast_path(&devnull_cmd)
+            .is_none());
+
+        let normal = Executor::new();
+        for script in [
+            "echo hi >&9",
+            "echo hi >&3-",
+            "echo hi >/dev/null 2>&1",
+            "echo hi >/dev/null </dev/null",
+        ] {
+            let cmd = parse_single_cmd(script);
+            assert!(
+                normal.classify_buffered_stdout_fast_path(&cmd).is_none(),
+                "expected slow path for `{script}`"
+            );
+        }
     }
 }
