@@ -228,3 +228,44 @@ fn issue4535_capture_bound_fd3_background_large_output_completes() {
         format!("len={expected}\n")
     );
 }
+
+/// rubash#4719: interleaved writes through fd 1 and an in-list dup `3>&1`
+/// targeting the same file (`>out.txt 3>&1`) must share one kernel file
+/// description and file offset, preserving exact write order (`one\ntwo\nthree\n`).
+#[test]
+fn issue4719_child_interleaved_fd1_and_fd3_dup_share_file_offset() {
+    let dir = fresh_dir("fd1sharedoffset");
+    let out = run_rubash_in_dir(
+        &dir,
+        "\"__RUBASH__\" -c 'echo one; echo two >&3; echo three' >out.txt 3>&1\n",
+    );
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    let filed = std::fs::read_to_string(dir.join("out.txt")).expect("out.txt contents");
+    assert_eq!(filed, "one\ntwo\nthree\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// rubash#4719: stderr twin — interleaved writes through fd 2 and `3>&2`
+/// (`2>out.txt 3>&2`) must share the same kernel file offset.
+#[test]
+fn issue4719_child_interleaved_fd2_and_fd3_dup_share_file_offset() {
+    let dir = fresh_dir("fd2sharedoffset");
+    let out = run_rubash_in_dir(
+        &dir,
+        "\"__RUBASH__\" -c 'echo one >&2; echo two >&3; echo three >&2' 2>out.txt 3>&2\n",
+    );
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    let filed = std::fs::read_to_string(dir.join("out.txt")).expect("out.txt contents");
+    assert_eq!(filed, "one\ntwo\nthree\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
