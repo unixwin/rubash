@@ -515,6 +515,14 @@ pub(crate) fn collapse_posix_leading_slashes(
     }
 }
 
+/// Fold backslashes to `/` and collapse 3+ leading forward slashes to a single
+/// `/` (POSIX 4.13, rubash#4743), leaving exactly two leading slashes
+/// (`//server/share`, `//test/test.txt`) intact as Windows UNC. Callers must
+/// already have excluded backslash-led arguments (`\\...`).
+pub(super) fn normalize_external_posix_path(arg: &str) -> String {
+    collapse_posix_leading_slashes(&arg.replace('\\', "/"), false)
+}
+
 pub(super) const WINDOWS_LITERAL_STAR: &str = "%RUBASH_STAR%";
 pub(super) const WINDOWS_LITERAL_QUESTION: &str = "%RUBASH_QMARK%";
 
