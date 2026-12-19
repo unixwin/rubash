@@ -217,9 +217,11 @@ fn issue4620_external_stage_stdin_redirect_ignored_sigpipe_write_errors() {
             "PS=1:0",
             "{stage}: expected status 1:0 under trap '' PIPE, got {stdout:?} / {stderr:?}"
         );
+        // GNU coreutils 9.x `cat` prints `cat: -: Broken pipe` on copy_file_range/stdin
+        // EPIPE, while older GNU / BSD / rubash print `{prog}: write error: Broken pipe`.
         assert!(
-            stderr.contains(&format!("{prog}: write error: Broken pipe")),
-            "{stage}: expected {prog} write error diagnostic, got {stderr:?}"
+            stderr.contains(&format!("{prog}:")) && stderr.contains("Broken pipe"),
+            "{stage}: expected {prog} Broken pipe diagnostic, got {stderr:?}"
         );
     }
 
@@ -235,8 +237,8 @@ fn issue4620_external_stage_stdin_redirect_ignored_sigpipe_write_errors() {
     assert_eq!(stderr, "", "stage 2> must capture write-error diagnostic");
     let captured = std::fs::read_to_string(&err_file).unwrap_or_default();
     assert!(
-        captured.contains("cat: write error: Broken pipe"),
-        "expected captured cat write error, got {captured:?}"
+        captured.contains("cat:") && captured.contains("Broken pipe"),
+        "expected captured cat Broken pipe diagnostic, got {captured:?}"
     );
 
     // Merged `2>&1 | true` also closes the dead pipe cleanly without hanging or rewriting to 141.
