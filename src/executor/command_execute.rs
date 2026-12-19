@@ -646,6 +646,14 @@ impl Executor {
                 .collect()
         };
         let pre_alias_words = (!aliases_empty).then(|| expanded.words.clone());
+        // rubash#4755: the command word's RAW text, captured before
+        // expansion materializes its DATA_BACKSLASH carriers — the
+        // rule-(b) fallback below re-derives carrier presence from it
+        // (quoted forms carry no carrier and never trigger).
+        let command_word_raw = cmd
+            .word_metadata
+            .first()
+            .map(|metadata| metadata.raw.clone());
         let alias_expanded =
             self.apply_alias_expansion_after_word_expansion(expanded, &original_raws);
         let alias_expansion_changed_words = match pre_alias_words {
@@ -934,7 +942,37 @@ impl Executor {
         // separate array-style assignment words from command words, so they
         // remain in cmd.words; strip them here, report the diagnostic, and
         // continue with the remaining command.
-        let cmd = self.strip_invalid_env_assignment_prefixes(&cmd);
+        let mut cmd = self.strip_invalid_env_assignment_prefixes(&cmd);
+
+        // rubash#4755 rule (b): a command word carrying an unquoted
+        // DATA_BACKSLASH carrier (`b\uiltin`, `ec\ho`, `l\s`) whose
+        // LITERAL form resolves nowhere (no function, no builtin, no
+        // path/PATH hit — the #2919 literal lookup, which always wins
+        // when it hits) is re-dispatched under its GNU dequoted form,
+        // exactly once, through the normal dispatch order below. The
+        // rewrite happens here, ahead of every dispatch class, so the
+        // dequoted name takes the same function -> builtin -> PATH
+        // order GNU uses; when neither form resolves the dequoted word
+        // stays, so the 127 diagnostic names the GNU spelling. Alias
+        // expansion already ran on the raw word above (a word with a
+        // carrier is not an alias name, matching GNU), and an
+        // alias-rewritten command is a different word entirely, so the
+        // fallback only applies when alias expansion changed nothing.
+        if !alias_expansion_changed_words {
+            if let Some(word) = cmd.words.first().cloned() {
+                if let Some(dequoted) =
+                    super::command_prepare::midword_backslash_fallback_word(
+                        self,
+                        &word,
+                        command_word_raw.as_deref(),
+                    )
+                {
+                    if let Some(first) = cmd.to_mut().words.first_mut() {
+                        *first = dequoted;
+                    }
+                }
+            }
+        }
 
         let dispatch_result = if let Some(result) = self.execute_hot_test_builtin_command(&cmd) {
             result
