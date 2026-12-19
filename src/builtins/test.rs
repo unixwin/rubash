@@ -591,9 +591,7 @@ fn eval_unary(
 }
 
 fn virtual_dev_dir_test(op: &str, operand: &str) -> Option<bool> {
-    if crate::special_paths::synthetic_dev_dir_entries_for_target(operand).is_none() {
-        return None;
-    }
+    crate::special_paths::synthetic_dev_dir_entries_for_target(operand)?;
     Some(match op {
         "-a" | "-e" | "-d" | "-r" | "-x" => true,
         "-w" | "-f" | "-s" | "-b" | "-c" | "-p" | "-S" | "-u" | "-g" | "-k" | "-h" | "-L"
