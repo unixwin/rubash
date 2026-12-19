@@ -1163,3 +1163,51 @@ mod arith_dynamic_context_tests {
         assert!(builds() > before, "nested name must build the snapshot");
     }
 }
+
+mod function_call_procsub_tests {
+    use crate::executor::external_setup::PROCSUB_MATERIALIZATIONS;
+    use crate::executor::Executor;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    fn count() -> usize {
+        PROCSUB_MATERIALIZATIONS.with(|count| count.get())
+    }
+
+    fn run(executor: &mut Executor, src: &str) {
+        executor
+            .execute_ast(&parse(&tokenize(src)))
+            .expect("script runs");
+    }
+
+    /// A plain function call (no redirect, no substitution-shaped word)
+    /// is untouched by the process-substitution materialization pass and
+    /// must not clone the call node through it; a call that carries a
+    /// redirect or a substitution word still goes through the pass.
+    #[test]
+    fn plain_function_calls_skip_procsub_materialization() {
+        let mut executor = Executor::new();
+        run(&mut executor, "f() { :; }; g() { r=$1; }");
+        let before = count();
+        run(
+            &mut executor,
+            "f; f a b; g x; for i in 1 2 3; do f $i; done",
+        );
+        assert_eq!(
+            count(),
+            before,
+            "plain function invocations went through the materialization pass"
+        );
+        run(&mut executor, "f > /dev/null");
+        assert!(count() > before, "a redirected call must materialize");
+        let before = count();
+        run(&mut executor, "f <(true)");
+        assert!(count() > before, "a substitution call must materialize");
+        let before = count();
+        run(&mut executor, "read() { :; }; read 2>/dev/null");
+        assert!(
+            count() > before,
+            "a redirected read function must materialize"
+        );
+    }
+}
