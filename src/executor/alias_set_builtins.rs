@@ -69,24 +69,30 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
+        // rubash#4677: preserve operand-order interleaving between `not found`
+        // diagnostics on stderr and alias definitions on stdout when merged
+        // (`2>&1`), matching GNU builtins/alias.def (cf. rubash#3408).
+        let log = super::trap_stack_builtins::OrderedOutputLog::new();
         let posix = self.posix_mode_enabled();
         // The dispatcher owns the prolog, as in execute_unalias above.
         let prolog = self.diagnostic_prolog();
-        let status = crate::builtins::alias::alias_with_io(
-            &cmd.words[1..],
-            &mut self.shell_state.aliases,
-            &mut stdout,
-            &mut stderr,
-            posix,
-            prolog,
-        )?;
+        let status = {
+            let mut stdout = log.stdout_writer();
+            let mut stderr = log.stderr_writer();
+            crate::builtins::alias::alias_with_io(
+                &cmd.words[1..],
+                &mut self.shell_state.aliases,
+                &mut stdout,
+                &mut stderr,
+                posix,
+                prolog,
+            )?
+        };
         // rubash#2828: see execute_unalias — alias-table mutations bump
         // the generation so cached runtime ASTs can never go stale.
         self.shell_state.bump_alias_generation();
         self.record_alias_definition_lines(&cmd.words[1..], cmd.line);
-        self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+        self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(status)
     }
 
