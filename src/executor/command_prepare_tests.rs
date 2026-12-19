@@ -607,3 +607,61 @@ fn skip_raw_command_substitution_does_not_skip_closer_after_quote_or_backtick() 
         "$(echo `true`)\"\""
     )));
 }
+
+/// `for w in $l` over a plain scalar under the default IFS bypasses the
+/// expansion walker; every doubt shape still goes through it (same fields
+/// either way).
+#[test]
+fn for_list_plain_scalar_skips_walker_and_refusals_use_it() {
+    use super::Executor;
+    use crate::executor::command_words::FOR_WALKER_ENTRIES;
+    let mut executor = Executor::new();
+    for (name, value) in [
+        ("FL_L", "a b  c\td\ne"),
+        ("FL_LEAD", "  x y  "),
+        ("FL_EMPTY", ""),
+        ("FL_GLOB", "* ?x"),
+        ("FL_BS", "a\\ b"),
+        ("FL_UTF", "caf\u{e9} b"),
+    ] {
+        executor
+            .shell_state
+            .env_vars
+            .insert(name.into(), value.into());
+    }
+    let run = |executor: &mut Executor, word: &str| {
+        let before = FOR_WALKER_ENTRIES.with(|count| count.get());
+        let fields = executor
+            .expand_for_word_values_result(word, Some(word), None)
+            .expect("expansion failed");
+        let after = FOR_WALKER_ENTRIES.with(|count| count.get());
+        (fields, after - before)
+    };
+    let strs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // Fast: no walker entry.
+    assert_eq!(
+        run(&mut executor, "$FL_L"),
+        (strs(&["a", "b", "c", "d", "e"]), 0)
+    );
+    assert_eq!(
+        run(&mut executor, "${FL_L}"),
+        (strs(&["a", "b", "c", "d", "e"]), 0)
+    );
+    assert_eq!(run(&mut executor, "$FL_LEAD"), (strs(&["x", "y"]), 0));
+    assert_eq!(run(&mut executor, "$FL_EMPTY"), (strs(&[]), 0));
+    // Refused: still the walker.
+    assert_eq!(run(&mut executor, "$FL_BS").1, 1);
+    assert_eq!(run(&mut executor, "$FL_UTF").1, 1);
+    assert_eq!(run(&mut executor, "$FL_UNSET").1, 1);
+    assert_eq!(run(&mut executor, "${FL_L:-x}").1, 1);
+    assert_eq!(run(&mut executor, "$RANDOM").1, 1);
+    assert_eq!(run(&mut executor, "\"$FL_L\"").1, 1);
+    // A glob metacharacter value is refused (pattern may match).
+    assert_eq!(run(&mut executor, "$FL_GLOB").1, 1);
+    // Non-default IFS is refused.
+    executor
+        .shell_state
+        .env_vars
+        .insert("IFS".into(), ":".into());
+    assert_eq!(run(&mut executor, "$FL_L").1, 1);
+}

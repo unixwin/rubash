@@ -371,6 +371,51 @@ impl Executor {
         self.expand_for_word_values_impl(word, None, None, true)
     }
 
+    /// Whole-word unquoted `$NAME` / `${NAME}` for-list item over a plain,
+    /// set scalar under the default IFS: the walker's result is the value
+    /// split on space/tab/newline runs (no glob metacharacter, no marker or
+    /// carrier byte, so quote removal, pathname expansion and
+    /// finalize_for_list_value are the identity). Every doubt returns None
+    /// and the caller runs the full walker.
+    fn for_list_plain_scalar_fields(&self, word: &str, raw: Option<&str>) -> Option<Vec<String>> {
+        if raw != Some(word) {
+            return None;
+        }
+        let name = match word.strip_prefix("${") {
+            Some(rest) => rest.strip_suffix('}')?,
+            None => word.strip_prefix('$')?,
+        };
+        if !is_shell_name(name) {
+            return None;
+        }
+        match self.shell_state.env_vars.get("IFS").map(String::as_str) {
+            None | Some(" \t\n") => {}
+            Some(_) => return None,
+        }
+        if self.dynamic_parameter_value(name).is_some() {
+            return None;
+        }
+        let value = self.plain_scalar_value_ref(name)??;
+        let plain = value.bytes().all(|byte| {
+            matches!(byte, b'\t' | b'\n')
+                || ((0x20..0x7f).contains(&byte)
+                    && !matches!(
+                        byte,
+                        b'*' | b'?' | b'[' | b'\\' | b'(' | b'\'' | b'"' | b'`'
+                    ))
+        });
+        if !plain {
+            return None;
+        }
+        Some(
+            value
+                .split([' ', '\t', '\n'])
+                .filter(|field| !field.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    }
+
     fn expand_for_word_values_impl(
         &mut self,
         word: &str,
@@ -414,6 +459,14 @@ impl Executor {
                 crate::executor::markers::decode_word_position_carriers(word),
             ]);
         }
+        if !force_no_glob {
+            if let Some(fields) = self.for_list_plain_scalar_fields(word, raw) {
+                return Ok(fields);
+            }
+        }
+
+        #[cfg(test)]
+        FOR_WALKER_ENTRIES.with(|count| count.set(count.get() + 1));
         let suppress_glob = force_no_glob
             || word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
             || word.starts_with(STORAGE_WORD_PREFIX)
@@ -972,4 +1025,10 @@ pub(in crate::executor) fn strip_for_word_guards(value: &str) -> String {
 /// character — whether or not globbing ran. See expand_for_brace_word_values.
 fn finalize_for_list_value(value: String) -> String {
     crate::executor::markers::dequote_ctlesc_pairs(&strip_for_word_guards(&value))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::executor) static FOR_WALKER_ENTRIES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
 }
