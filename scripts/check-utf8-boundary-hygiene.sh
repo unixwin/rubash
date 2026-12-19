@@ -124,7 +124,7 @@ src/executor/read_split.rs::\(\*byte as char\)\.to_string\(\)
 # `raw_byte_unit`), so the widened byte is ASCII by construction — never
 # a UTF-8 continuation byte. The widened char is a unit value, never
 # passed to a predicate.
-src/executor/read_helpers.rs::StdinUnit::Char\(byte as char\)
+src/executor/read_helpers/mod.rs::StdinUnit::Char\(byte as char\)
 src/executor/shift_echo_builtins.rs::\+ 0x40\) as char
 # strmatch.rs (#3839): the five `as char` sites in the strmatch port are
 # the deliberate Latin-1 lift of GNU's single-byte compile (smatch.c:301-304
