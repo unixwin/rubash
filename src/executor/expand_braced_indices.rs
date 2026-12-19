@@ -1003,10 +1003,13 @@ impl Executor {
             // parse_array_integer_subscript / parse_array_numeric_subscript
             // only accept bare digit strings, so evaluate the subscript
             // here for scalar vars and indexed arrays alike.
-            let index = if let Some(expr) = raw_key
-                .strip_prefix("$((")
-                .and_then(|e| e.strip_suffix("))"))
+            let index = if let Some(raw_expr) =
+                crate::executor::parameter_ops::whole_word_arithmetic_substitution_body(raw_key)
             {
+                // rubash#4768: expand nested parameter/command/arithmetic
+                // substitutions and `$#`/`$-` inside `$((...))` before evalexp.
+                let expr = self.expand_arithmetic_special_parameters(raw_expr.trim());
+                let expr = self.expand_embedded_parameters(&expr);
                 // `$((...))` keeps its own writes-capturing evaluation so
                 // `count++` side effects survive the cloned env. Dynamic
                 // variables resolve through the Executor's RNG/dynamic
@@ -1020,7 +1023,7 @@ impl Executor {
                 let (result, writes) = {
                     let _arith_label = crate::executor::arithmetic::arith_eval_label_scope(None);
                     eval_conditional_arith_value_with_writes(
-                        expr.trim(),
+                        &expr,
                         &overlaid,
                         Some(&self.shell_state.random_state),
                         Some(&dynamic_values),

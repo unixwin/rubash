@@ -641,9 +641,8 @@ impl Executor {
         // evaluate the arithmetic in a cloned env (losing side effects like
         // count++). Instead, detect $((...)) and evaluate directly with
         // eval_conditional_arith_value_with_writes which captures side effects.
-        let key = if key
-            .strip_prefix("$((")
-            .is_some_and(|rest| rest.strip_suffix("))").is_some())
+        let key = if let Some(raw_expr) =
+            crate::executor::parameter_ops::whole_word_arithmetic_substitution_body(key)
         {
             // The resolved subscript text dedups across the layered `${}`
             // passes (SUB_RES_XPASS): the `:=` pre-scan, the assignment
@@ -655,18 +654,12 @@ impl Executor {
             {
                 hit
             } else {
-                let expr = key
-                    .strip_prefix("$((")
-                    .and_then(|s| s.strip_suffix("))"))
-                    .unwrap_or(key)
-                    .trim();
-                // Still expand special parameters ($#, $-) inside the expression.
-                let expr = expr
-                    .replace(
-                        "$#",
-                        &self.shell_state.positional_window().len().to_string(),
-                    )
-                    .replace("$-", "0");
+                // rubash#4768: GNU expand_arith_string expands nested
+                // parameter/command/arithmetic substitutions (`${#words[@]}`,
+                // `${i}`, `$(...)`, `$((...))`) as well as `$#`/`$-` inside
+                // `$((...))` before evalexp.
+                let expr = self.expand_arithmetic_special_parameters(raw_expr.trim());
+                let expr = self.expand_embedded_parameters(&expr);
                 let overlaid =
                     crate::executor::expand_braced_indices::env_vars_with_pending_subscript_writes(
                         &self.shell_state.env_vars,
