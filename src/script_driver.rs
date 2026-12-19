@@ -8836,6 +8836,27 @@ fn completion_display_form(text: &str) -> String {
 /// Layout is one match per line when completion-display-width is
 /// 0, else column-major columns within the display width (the
 /// variable's value when positive, else COLUMNS, else 80).
+/// Return the printable portion of a filename completion candidate
+/// (GNU readline `lib/readline/complete.c:printable_part`).
+/// For filename-flavored completions, only the basename after the last
+/// `/` is displayed; if the candidate ends with `/` (and is not `"/"`
+/// itself), return the component after the previous `/` if one exists.
+fn completion_printable_part(pathname: &str) -> &str {
+    let Some(last_slash) = pathname.rfind('/') else {
+        return pathname;
+    };
+    if last_slash + 1 == pathname.len() {
+        if last_slash == 0 {
+            return pathname;
+        }
+        return pathname[..last_slash]
+            .rfind('/')
+            .map(|prev| &pathname[prev + 1..])
+            .unwrap_or(pathname);
+    }
+    &pathname[last_slash + 1..]
+}
+
 fn format_completion_display(
     candidates: &[crate::api::capabilities::Candidate],
     policy: &crate::api::capabilities::CompletionPolicy,
@@ -8843,23 +8864,34 @@ fn format_completion_display(
     mark_directories: bool,
     executor: &Executor,
 ) -> String {
-    let mut items: Vec<String> = candidates
+    let filename_display = policy.filenames_intent || policy.filename_completion_desired;
+    let mut entries: Vec<(String, bool)> = candidates
         .iter()
         .map(|candidate| {
-            let mut text = candidate.text.clone();
-            if mark_directories
-                && candidate_is_directory(candidate, policy, executor.env_vars())
-                && !text.ends_with('/')
-            {
-                text.push('/');
-            }
-            completion_display_form(&text)
+            let is_dir =
+                mark_directories && candidate_is_directory(candidate, policy, executor.env_vars());
+            (candidate.text.clone(), is_dir)
         })
         .collect();
     if policy.sort_matches {
-        items.sort();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
     }
-    items.dedup();
+    entries.dedup_by(|a, b| a.0 == b.0);
+    let items: Vec<String> = entries
+        .into_iter()
+        .map(|(text, is_dir)| {
+            let display = if filename_display {
+                completion_printable_part(&text)
+            } else {
+                text.as_str()
+            };
+            let mut rendered = display.to_string();
+            if is_dir && !rendered.ends_with('/') {
+                rendered.push('/');
+            }
+            completion_display_form(&rendered)
+        })
+        .collect();
     let width = match display_width {
         Some(0) => return items.join("\r\n"),
         Some(w) if w > 0 => w as usize,
