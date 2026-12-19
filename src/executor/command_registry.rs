@@ -1870,7 +1870,10 @@ mod registry_consistency {
         include_str!("command_substitution/layout.rs"),
     );
     const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");
-    const SRC_COMSUB_VALUES: &str = include_str!("command_substitution_values.rs");
+    const SRC_COMSUB_VALUES: &str = concat!(
+        include_str!("command_substitution_values/mod.rs"),
+        include_str!("command_substitution_values/segments.rs"),
+    );
     const SRC_LOOKUP_PATHS: &str = include_str!("lookup_paths.rs");
 
     fn set(items: &[&str]) -> BTreeSet<String> {
