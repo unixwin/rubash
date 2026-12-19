@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io;
 
 use super::marks::{mark_array, mark_assoc, mark_exported, mark_typed, unmark_typed};
@@ -52,21 +53,23 @@ pub(super) fn apply_declare_attrs(
 ) -> io::Result<i32> {
     // GNU declare.def:1031-1034 delete_var: names deleted by a failed
     // created-var assignment must not be resurrected by attribute marking.
-    let names: Vec<&str> = if deleted_names.is_empty() {
-        names.to_vec()
+    let names: Cow<'_, [&str]> = if deleted_names.is_empty() {
+        Cow::Borrowed(names)
     } else {
-        names
-            .iter()
-            .copied()
-            .filter(|name| {
-                let base = name
-                    .split_once('=')
-                    .map(|(base, _)| base)
-                    .unwrap_or(name)
-                    .trim_end_matches('+');
-                !deleted_names.contains(base)
-            })
-            .collect()
+        Cow::Owned(
+            names
+                .iter()
+                .copied()
+                .filter(|name| {
+                    let base = name
+                        .split_once('=')
+                        .map(|(base, _)| base)
+                        .unwrap_or(name)
+                        .trim_end_matches('+');
+                    !deleted_names.contains(base)
+                })
+                .collect(),
+        )
     };
     let names = &names[..];
     let DeclareOptions {
@@ -102,9 +105,9 @@ pub(super) fn apply_declare_attrs(
     // assignment, never to the variable name, so every attribute and the
     // variable creation land on the bare name (array.tests: `declare -a
     // e[10]=test` must not leave a variable literally named "e[10]").
-    let attr_targets: Vec<(String, bool)> =
+    let attr_targets: Vec<(Cow<'_, str>, bool)> =
         names.iter().map(|name| attr_target_name(name)).collect();
-    let attr_names_owned: Vec<String> = if !nameref && !unset_nameref {
+    let attr_names_owned: Vec<Cow<'_, str>> = if !nameref && !unset_nameref {
         attr_targets
             .iter()
             .map(|(name, _)| {
@@ -114,7 +117,7 @@ pub(super) fn apply_declare_attrs(
                 let base = name.strip_suffix('+').unwrap_or(name);
                 if variables.is_marked(NAMEREF_VARS, base) {
                     if let Some((_, target)) = super::declare_nameref_chain(variables, base) {
-                        return target;
+                        return Cow::Owned(target);
                     }
                 }
                 name.clone()
@@ -134,11 +137,11 @@ pub(super) fn apply_declare_attrs(
     // itself. Function scope binds a different table, where the
     // variables.c:3061 global-table clause does not fire.
     let names: Vec<&str> = if nameref || in_function {
-        attr_names_owned.iter().map(String::as_str).collect()
+        attr_names_owned.iter().map(AsRef::as_ref).collect()
     } else {
         attr_names_owned
             .iter()
-            .map(String::as_str)
+            .map(AsRef::as_ref)
             .filter(|name| {
                 let base = name
                     .split_once('=')
@@ -514,7 +517,7 @@ pub(super) fn apply_declare_attrs(
 /// the normalized operand plus whether the name carried a subscript
 /// (making_array_special). Malformed subscripts pass through unchanged (the
 /// caller reports them through valid_declare_name before we get here).
-fn attr_target_name(name: &str) -> (String, bool) {
+fn attr_target_name(name: &str) -> (Cow<'_, str>, bool) {
     let (lhs, rhs) = match name.split_once('=') {
         Some((lhs, rhs)) => (lhs, Some(rhs)),
         None => (name, None),
@@ -522,10 +525,10 @@ fn attr_target_name(name: &str) -> (String, bool) {
     let append = lhs.strip_suffix('+');
     let lhs = append.unwrap_or(lhs);
     let Some((base, subscript)) = lhs.split_once('[') else {
-        return ((*name).to_string(), false);
+        return (Cow::Borrowed(name), false);
     };
     if base.is_empty() || base.contains('[') || !subscript.ends_with(']') {
-        return ((*name).to_string(), false);
+        return (Cow::Borrowed(name), false);
     }
     let mut normalized = String::from(base);
     if append.is_some() {
@@ -535,5 +538,5 @@ fn attr_target_name(name: &str) -> (String, bool) {
         normalized.push('=');
         normalized.push_str(rhs);
     }
-    (normalized, true)
+    (Cow::Owned(normalized), true)
 }
