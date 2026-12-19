@@ -87,6 +87,11 @@ impl Executor {
         // so `( exec 3<&- )` cannot close the parent's fd 3. Rc-shared
         // entries still alias the same open file description — reads in the
         // subshell advance the shared offset, matching fork().
+        // rubash#4696: promote ambient fd >= 3 Text endpoints before saving the
+        // fd table so an inner process substitution or background child cannot
+        // replace the live entry with a FileFd while the saved table retains
+        // the stale TextInput cursor.
+        self.promote_ambient_text_fds();
         let saved_fd_table = self.fd_table.saved_table();
         // rubash#4181: GNU execute_cmd.c:1713-1715 — the forked child
         // closes every coproc endpoint (coproc_closeall) before its
