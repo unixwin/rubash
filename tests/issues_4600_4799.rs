@@ -35,3 +35,6 @@ mod issue4685_completion_list_wire;
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
+
+#[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
+mod issue4691_completion_printable_part;

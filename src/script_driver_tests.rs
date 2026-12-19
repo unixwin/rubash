@@ -1162,4 +1162,56 @@ mod completion_wiring_tests {
         assert_eq!(st.cursor, 3);
         assert_eq!(st.completion_display, None);
     }
+
+    #[test]
+    fn issue4691_printable_part_matches_readline_rules() {
+        assert_eq!(completion_printable_part("plain"), "plain");
+        assert_eq!(completion_printable_part("/"), "/");
+        assert_eq!(completion_printable_part("//"), "/");
+        assert_eq!(completion_printable_part("a/"), "a/");
+        assert_eq!(completion_printable_part("/a/"), "a/");
+        assert_eq!(completion_printable_part("xz/a"), "a");
+        assert_eq!(completion_printable_part("xz/a/"), "a/");
+        assert_eq!(
+            completion_printable_part("-Ishared/default/bar bar.d/"),
+            "bar bar.d/"
+        );
+        assert_eq!(completion_printable_part("-Ishared/default/foo.d"), "foo.d");
+    }
+
+    #[test]
+    fn issue4691_filename_completion_display_strips_dir_prefix() {
+        let mut executor = executor_with(
+            "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'; complete -o filenames -W 'xz/a/ xz/bashcomp.lzma xz/bashcomp.xz' xc",
+        );
+        let mut st = state("xc xz/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "xc xz/");
+        assert_eq!(
+            st.completion_display.as_deref(),
+            Some("a/\nbashcomp.lzma\nbashcomp.xz")
+        );
+    }
+
+    #[test]
+    fn issue4691_non_filename_completion_display_keeps_full_text() {
+        let mut executor = executor_with(
+            "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'; complete -W 'xz/a xz/b' xc",
+        );
+        let mut st = state("xc xz/");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "xc xz/");
+        assert_eq!(st.completion_display.as_deref(), Some("xz/a\nxz/b"));
+    }
+
+    #[test]
+    fn issue4691_filename_completion_keeps_duplicate_basenames_from_distinct_dirs() {
+        let mut executor = executor_with(
+            "bind 'set show-all-if-ambiguous on'; bind 'set completion-display-width 0'; complete -o filenames -W 'dir1/a dir2/a' xc",
+        );
+        let mut st = state("xc d");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "xc dir");
+        assert_eq!(st.completion_display.as_deref(), Some("a\na"));
+    }
 }
