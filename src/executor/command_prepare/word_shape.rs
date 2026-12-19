@@ -1303,7 +1303,32 @@ pub(in crate::executor) fn field_split_values_with_quoted_nulls(
     value: &str,
     ifs: Option<&str>,
 ) -> Vec<String> {
-    field_split_values_with_ifs(value, ifs)
+    // rubash#4682: if IFS literally contains U+E002, glue-protect bare
+    // QUOTED_NULL_MARKER carriers so the splitter treats them as field-internal
+    // anchors rather than delimiters while leaving E400-escaped user U+E002
+    // untouched.
+    let glue_pair = format!(
+        "{}{}",
+        crate::executor::markers::IFS_GLUE,
+        crate::executor::embedded_mutations::QUOTED_NULL_MARKER
+    );
+    let guarded = if ifs.is_some_and(|s| {
+        crate::executor::markers::contains_bare_sentinel(
+            s,
+            crate::executor::embedded_mutations::QUOTED_NULL_MARKER,
+        )
+    }) {
+        std::borrow::Cow::Owned(crate::executor::markers::restore_bare_sentinels(
+            value,
+            &[(
+                crate::executor::embedded_mutations::QUOTED_NULL_MARKER,
+                glue_pair.as_str(),
+            )],
+        ))
+    } else {
+        std::borrow::Cow::Borrowed(value)
+    };
+    field_split_values_with_ifs(&guarded, ifs)
         .into_iter()
         .map(|field| {
             // BARE carriers only: a typed `$'\uE002'` arrives E400-escaped

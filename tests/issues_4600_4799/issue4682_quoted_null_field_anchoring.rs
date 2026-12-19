@@ -84,3 +84,19 @@ printf "24:"; for x in ""$g""; do printf "<%s>" "$x"; done; printf "\n"
         )
     );
 }
+
+#[test]
+fn issue4682_for_list_preserves_ansi_c_ifs_guard_with_quoted_null() {
+    let (stdout, code) =
+        run_rubash(r#"v=' z'; for x in ""$'a b'$v; do printf '<%s>\n' "$x"; done"#);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "<a b>\n<z>\n");
+}
+
+#[test]
+fn issue4682_ifs_containing_quoted_null_codepoint_does_not_split_anchor() {
+    let (stdout, code) =
+        run_rubash(r#"IFS=$'\uE002'; v=b; set -- a""$v; printf '%d:%s\n' "$#" "$1""#);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout, "1:ab\n");
+}

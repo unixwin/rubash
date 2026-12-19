@@ -707,7 +707,7 @@ impl Executor {
                 crate::executor::markers::QUOTED_NULL_MARKER,
             ) {
                 super::command_prepare::field_split_values_with_quoted_nulls(
-                    &expanded,
+                    &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&expanded),
                     self.shell_state.env_vars.get("IFS").map(String::as_str),
                 )
             } else {
