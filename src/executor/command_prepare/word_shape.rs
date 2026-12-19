@@ -79,8 +79,11 @@ pub(super) fn mixed_arm_admission(cmd: &CommandNode) -> bool {
 /// - quoted controls (`'\exit'`, `"\ex"it`, `\\exit`) keep their literal `\`;
 /// - `#2919` Windows paths (`C:\...`, `\\srv\share`, `.\foo`, `..\foo`,
 ///   `.venv\Scripts\activate`, `\Windows\System32\cmd.exe`) stay untouched;
-/// - `word_metadata[0].raw` stays `\exit`, so `raw_word_is_quoted` still
-///   suppresses alias expansion (matching POSIX/GNU).
+/// - `word_metadata[0].raw` stays `\exit`, so the alias-expansion gate
+///   (`raw_word_suppresses_alias_expansion` in `arithmetic_aliases.rs`,
+///   combining `raw_word_is_quoted` with a leading unquoted `\` check)
+///   suppresses alias expansion on both the streamed and direct-AST paths
+///   (matching POSIX/GNU).
 pub(super) fn strip_unquoted_command_word_escape<'a>(word: &'a str, raw: Option<&str>) -> &'a str {
     let Some(raw) = raw else {
         return word;
