@@ -23,6 +23,30 @@ pub(crate) struct TextInput {
     /// magic link). Only the stage-0 materialization sets it; every
     /// other TextInput (heredocs, mirrors, channels) leaves it None.
     pub(super) origin_path: Option<PathBuf>,
+    /// rubash#4729: the live carrier hand-out of this stream, when a
+    /// background / procsub / coproc child was handed the stream
+    /// through `FdTable::materialize_ambient_text_fd` and the
+    /// hand-out's consumption has not been fully written back yet.
+    /// Cursor consultations fold the carrier's real consumption back
+    /// first (`FdTable::sync_text_handout`): GNU's shared offset
+    /// moves only when a process actually reads, so the hand-out
+    /// alone must not move it — the rubash#4720 item-4 hand-out
+    /// drain did, emptying streams whose child never read.
+    pub(super) handout: Option<TextHandout>,
+}
+
+/// rubash#4729: one live hand-out of a text stream to a child
+/// through the materialized carrier file (see
+/// `FdTable::materialize_ambient_text_fd`). The carrier is a real
+/// file whose kernel position the child's duplicate shares — GNU's
+/// shared open file description — so the child's consumption is
+/// observable after the fact as the carrier position's advance.
+/// `base` is the parent cursor at hand-out time; carrier position
+/// 0 corresponds to `base`.
+#[derive(Debug, Clone)]
+pub(crate) struct TextHandout {
+    pub(super) carrier: Rc<FileFd>,
+    pub(super) base: usize,
 }
 
 impl TextInput {
@@ -44,6 +68,7 @@ impl TextInput {
             offset: 0,
             timing: None,
             origin_path: None,
+            handout: None,
         }
     }
 
@@ -971,6 +996,7 @@ impl FdReadEndpoint {
             offset: 0,
             timing: None,
             origin_path: None,
+            handout: None,
         })))
     }
 
@@ -986,6 +1012,7 @@ impl FdReadEndpoint {
             offset: 0,
             timing: None,
             origin_path,
+            handout: None,
         })))
     }
 
@@ -1027,6 +1054,7 @@ impl FdReadEndpoint {
             offset: 0,
             timing: None,
             origin_path: None,
+            handout: None,
         })))
     }
 
@@ -1038,6 +1066,7 @@ impl FdReadEndpoint {
             offset: 0,
             timing: None,
             origin_path: None,
+            handout: None,
         })))
     }
 }

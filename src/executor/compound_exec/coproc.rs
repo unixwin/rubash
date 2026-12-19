@@ -2570,19 +2570,44 @@ impl Executor {
                         // skipped by both the redirect_in pre-pass and this
                         // loop, leaving `coproc cat <&4` reading the coproc
                         // pipe forever.
-                        if is_closed_redirect_target(&target) {
+                        // rubash#4598: only the redirect that WINS
+                        // fd 0 may claim stdin here. When a heredoc
+                        // or here-string later in the list wins,
+                        // coproc_stdin_body has already staged the
+                        // body — an earlier dup or close must not
+                        // stomp it (GNU applies redirects
+                        // left-to-right; the last fd-0 redirect
+                        // decides). With no winner recorded, keep
+                        // the historical claim.
+                        let dup_wins_fd0 =
+                            match crate::executor::shell_options::fd0_stdin_redirect_winner_redirect(
+                                cmd,
+                            ) {
+                                Some(winner) => std::ptr::eq(winner, redirect),
+                                None => true,
+                            };
+                        if !dup_wins_fd0 {
+                            // A later fd-0 redirect decides stdin;
+                            // this dup binds nothing.
+                        } else if is_closed_redirect_target(&target) {
                             stdin_override = Some(Stdio::null());
                             body_stdin = None;
                         } else if let Some((source_fd, move_source)) =
                             redirect_target_fd_and_move(&target)
                         {
                             if source_fd >= 3 {
+                                // rubash#4598: a write-only source
+                                // binds too — GNU's dup succeeds
+                                // whatever the source's direction and
+                                // the coproc starts; the child's reads
+                                // fail in the child. Only a missing or
+                                // closed source declines below.
                                 let dup_stdio = match extra_bindings.get(&source_fd) {
-                                    Some(CoprocFdBinding::File {
-                                        file, read: true, ..
-                                    }) => crate::fd::duplicate_handle_inheritable(file.handle)
-                                        .ok()
-                                        .map(|dup| Stdio::from(crate::fd::handle_to_file(dup))),
+                                    Some(CoprocFdBinding::File { file, .. }) => {
+                                        crate::fd::duplicate_handle_inheritable(file.handle)
+                                            .ok()
+                                            .map(|dup| Stdio::from(crate::fd::handle_to_file(dup)))
+                                    }
                                     _ => None,
                                 };
                                 if let Some(stdio) = dup_stdio {

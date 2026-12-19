@@ -568,23 +568,44 @@ impl Executor {
         ) {
             return None;
         }
-        let (text, offset) = self.fd_table.input_snapshot(fd)?;
-        let body = text.get(offset.min(text.len())..).unwrap_or("");
-        let carrier = self.write_process_substitution_temp(body).ok()?;
+        // rubash#4598: carry the endpoint's RAW remaining bytes.
+        // The old body went through input_snapshot, whose
+        // bytes_to_shell_text round-trip handed the child the
+        // marker encoding of any non-UTF-8 byte instead of the
+        // byte itself; GNU's here_document_to_fd carrier holds
+        // the raw body.
+        let (bytes, offset) = self.fd_table.input_snapshot_bytes(fd)?;
+        let body = bytes.get(offset.min(bytes.len())..).unwrap_or(&[]);
+        let carrier = self.write_process_substitution_temp_bytes(body).ok()?;
         self.shell_state
             .procsub_adhoc_carriers
             .borrow_mut()
             .push(carrier.clone());
         let file = std::fs::File::open(&carrier).ok()?;
         let handle = crate::fd::into_handle(file);
-        Some(Rc::new(crate::executor::fd_table::FileFd {
+        let file_fd = Rc::new(crate::executor::fd_table::FileFd {
             handle,
             closed: std::cell::Cell::new(false),
             adopted: false,
             path: carrier,
             is_socket: false,
             datagram_buf: Default::default(),
-        }))
+        });
+        // rubash#4729: hand-out must NOT consume the parent's
+        // cursor. GNU's forked consumer shares the description's
+        // offset, which moves only when the consumer actually
+        // reads; the rubash#4720 item-4 drain at this spot emptied
+        // the parent's stream even when the child never read
+        // (rubash#4729). Record the hand-out instead: the
+        // carrier's shared kernel position is that offset, and
+        // FdTable::sync_text_handout folds the child's real
+        // consumption back at the parent's next consultation — a
+        // child that reads to EOF still consumes the stream for
+        // the next delivery (rubash#4598 item 4), a child that
+        // reads nothing consumes nothing.
+        self.fd_table
+            .record_text_handout(fd, file_fd.clone(), offset);
+        Some(file_fd)
     }
 
     pub(in crate::executor) fn ambient_procsub_spawn_fd(&self, fd: u32) -> ProcsubSpawnFd {

@@ -3427,9 +3427,10 @@ impl Executor {
                         dq,
                     );
                 if wholly_dquoted {
-                    let text = decode_compound_expansion_carriers(
-                        &text.replace(crate::executor::markers::IFS_GLUE, ""),
-                    );
+                    let text =
+                        decode_compound_expansion_carriers(&dequote_compound_dquote_interior(
+                            &text.replace(crate::executor::markers::IFS_GLUE, ""),
+                        ));
                     return vec![quote_array_value(&text)];
                 }
                 // The splitter re-serializes each field as STORAGE SYNTAX —
@@ -3450,7 +3451,7 @@ impl Executor {
                 && text.ends_with('"')
                 && text.len() > 1
             {
-                text[1..text.len() - 1].to_string()
+                dequote_compound_dquote_interior(&text[1..text.len() - 1])
             } else if text.contains('"') || text.contains('\'') {
                 // A PARTIALLY quoted word (brace products like `"$A"/x.bash`
                 // from brace_expand_compound_body_words): keep the walker's
@@ -4704,6 +4705,56 @@ pub(in crate::executor) fn decode_compound_expansion_carriers(text: &str) -> Str
             (crate::executor::markers::ASSIGN_EXPANSION_SQUOTE, "'"),
         ],
     )
+}
+
+/// GNU quote removal for the interior of a wholly double-quoted compound
+/// element whose expansion already ran (subst.c:4807 dequote_string over
+/// a Q_DOUBLE_QUOTES span). The compound walker preserves source escape
+/// pairs verbatim (embedded_parameters preserve_quotes arm) so the
+/// tokenize-then-dequote order can run at the storage boundary -- but the
+/// two wholly-quoted arms of compound_plain_element_value_fields strip
+/// the delimiters and re-serialize with quote_array_value, whose escaping
+/// froze the still-escaped source text as data (niubash#1312:
+/// `c=("x\"$name\"")` stored `x\"M\"` where GNU stores `x"M"`). Decode
+/// the pairs here, before decode_compound_expansion_carriers: at this
+/// point a bare `\` is always source text -- expansion-result backslashes
+/// still ride as ASSIGN_EXPANSION_BACKSLASH / ASSIGN_SQ_BACKSLASH
+/// carriers -- and the hoisted form of a source `\\` pair
+/// (ASSIGN_HOISTED_BACKSLASH) first folds to that same carrier, mirroring
+/// split_requoted_hoisted_compound_word's E308 arm. Inside double quotes
+/// a backslash keeps its special meaning only before $, `, ", \ and
+/// newline (syntax.h:26 slashify_in_quotes); before any other character
+/// both bytes survive.
+/// The fold is E400-aware (restore_bare_sentinels): a typed literal
+/// U+E308 arrives as the escaped member of an E400 pair and is user
+/// data, never a hoisted carrier -- a blind .replace() read it as
+/// protocol and stored U+E30D instead.
+fn dequote_compound_dquote_interior(text: &str) -> String {
+    let text = crate::executor::markers::restore_bare_sentinels(
+        text,
+        &[(
+            crate::executor::markers::ASSIGN_HOISTED_BACKSLASH,
+            crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH_STR,
+        )],
+    );
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some(next @ ('$' | '`' | '"' | '\\')) => out.push(next),
+            Some('\n') => {}
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// The visible expansion text of a compound element: strip the walker's

@@ -2077,12 +2077,21 @@ impl Executor {
             self.reader_command_line.get(),
             self.foreground_wait_count.get(),
         );
+        // rubash#4594: a retained jobspec link (completed_job_pids)
+        // is pending state too — the line-advanced cleanup round
+        // below is the only pass that expires it, so a link left
+        // behind by a mid-list retirement must block this idle
+        // bail-out even when every queue and the job table proper
+        // are empty. Without it the link outlived pure idle lines
+        // and a later `wait %N` answered the saved status where
+        // GNU answers 127 (see the issue4594 pins).
         if self.background_children.is_empty()
             && self.pending_job_completions.is_empty()
             && self.pending_coproc_retirements.is_empty()
             && self.pipe_read_drained_coprocs.is_empty()
             && self.shell_state.job_table.jobs.is_empty()
             && self.shell_state.job_table.deferred_state_marks.is_empty()
+            && self.shell_state.job_table.completed_job_pids.is_empty()
         {
             self.reap_prev_mark.set(mark);
             self.disposal_prev_mark.set(self.disposal_wait_count.get());
@@ -2915,6 +2924,25 @@ impl Executor {
             if quit_window.is_some_and(|window| window.take_request()) {
                 if let Some(status) = self.windows_quit_fg_job(pid, &mut child)? {
                     break status;
+                }
+            }
+            // rubash#4599: a background capture writer blocked on a
+            // full capture pipe can never exit, so this wait must
+            // drain what has arrived into the capture buffer at
+            // every poll — the same splice the retire path performs
+            // at reap time (see
+            // shell_options::drain_background_capture_available).
+            // The thread-local capture drains itself inside
+            // stdout_capture_write; the executor-field capture
+            // takes the raw drain.
+            if crate::executor::shell_options::stdout_capture_active() {
+                let _ = crate::executor::shell_options::stdout_capture_write(&[]);
+            } else if self.stdout_capture.is_some() {
+                let drained = crate::executor::shell_options::drain_background_capture_available();
+                if !drained.is_empty() {
+                    if let Some(buffer) = self.stdout_capture.as_mut() {
+                        buffer.extend_from_slice(&drained);
+                    }
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(5));

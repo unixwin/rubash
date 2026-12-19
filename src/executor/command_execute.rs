@@ -2440,8 +2440,20 @@ impl Executor {
     /// allocation counts none (`{ g; } 9>f {v}>&9 | cat` binds
     /// v=10 in GNU, not 11; the same group outside a pipeline
     /// binds 11).
+    /// Both consumers (reject_invalid_redirects, apply_dynamic_fd_var_redirects)
+    /// read the verdict only per redirect entry, and computing it expands the
+    /// command word, so a command without entries skips it (rubash#3232).
     pub(in crate::executor) fn fd_var_walk_undoable(&mut self, cmd: &CommandNode) -> bool {
-        self.redirect_walk_is_undoable(cmd) && cmd.pipe.is_none() && cmd.pipeline_command.is_none()
+        let has_entries = !cmd.redirects.is_empty()
+            || cmd.redirect_in.is_some()
+            || cmd.redirect_out.is_some()
+            || cmd.append.is_some()
+            || cmd.redirect_err.is_some()
+            || cmd.redirect_err_append.is_some();
+        has_entries
+            && self.redirect_walk_is_undoable(cmd)
+            && cmd.pipe.is_none()
+            && cmd.pipeline_command.is_none()
     }
 
     /// True when the command carrying a failing heredoc would dispatch to

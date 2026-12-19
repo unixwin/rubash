@@ -3223,7 +3223,9 @@ fn under_winuxcmd_tree(program: &Path) -> bool {
 /// Namespace bridges: programs whose argv is by design interpreted inside
 /// another filesystem namespace — `wsl` hands its words to a Linux guest,
 /// the OpenSSH client family (`ssh`/`scp`/`sftp`) hands its words to a
-/// remote host. A path spelling in such an argv names a file in THAT
+/// remote host, and `mosh` belongs with `ssh`: its trailing command
+/// words are words for the remote host too (rubash#4747). A path
+/// spelling in such an argv names a file in THAT
 /// namespace, so the spawn-boundary translation funnel must not touch any
 /// word of it (pathmatrix section 7 item 1; final ruling 2026-10-27 item
 /// (a)). The pre-exclusion funnel classified bridges as native and rewrote
@@ -3242,7 +3244,7 @@ fn is_namespace_bridge_program(program: &Path) -> bool {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    matches!(stem.as_str(), "wsl" | "ssh" | "scp" | "sftp")
+    matches!(stem.as_str(), "wsl" | "ssh" | "scp" | "sftp" | "mosh")
 }
 
 /// Option B (niubash#124(b), the MSYS per-child dialect model): whether a
@@ -4014,6 +4016,18 @@ fn windows_virtual_system_root_argument<S: BuildHasher>(
     if normalized == "/home" || normalized.starts_with("/home/") {
         return windows_real_home_path(env_vars).is_some()
             || configured_shell_root(env_vars).is_some();
+    }
+
+    // The /etc system-file quartet (rubash#4721) resolves through
+    // shell_path_to_windows to the Windows resolver files in every
+    // configuration - the mapping does not depend on a configured
+    // shell root - so the four names are root-map-shaped for argv
+    // translation unconditionally.
+    if matches!(
+        normalized,
+        "/etc/hosts" | "/etc/networks" | "/etc/services" | "/etc/protocols"
+    ) {
+        return true;
     }
 
     if configured_shell_root(env_vars).is_some()
@@ -5059,6 +5073,23 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
         }
     }
 
+    // The /etc system-file quartet (rubash#4721, from niubash#1314):
+    // /etc/hosts, /etc/networks, /etc/services and /etc/protocols do
+    // not live in the simulated install tree at all - their POSIX
+    // meaning IS the Windows resolver database in
+    // %SystemRoot%\System32\drivers\etc, the files the OS resolver
+    // itself consults (the completion layer already reads the
+    // services database there). The set is closed at exactly these
+    // four names: every other /etc path keeps the root map below
+    // (user layer, then the niubash#1144 machine-layer read
+    // fallback). The mapping is intent-free - a write-intent
+    // resolution lands on the real file too, unlike the read-only
+    // machine-layer fallback - because the file the shell writes
+    // must be the file the OS reads.
+    if let Some(mapped) = windows_system_etc_file(&normalized, env_vars) {
+        return mapped;
+    }
+
     if let Some(root) = shell_root {
         if let Some(mapped) = map_logical_path(&normalized, &root) {
             // Dual-layer /etc fallback (niubash#1144): when a machine
@@ -5093,6 +5124,46 @@ fn shell_path_to_windows_inner<S: BuildHasher>(
     } else {
         PathBuf::from(shell_path_from_shell_name(path))
     }
+}
+
+/// The Windows resolver file behind one of the four POSIX /etc
+/// names whose meaning is the OS database itself (rubash#4721):
+/// /etc/hosts, /etc/networks, /etc/services, /etc/protocols.
+/// Returns None for every other path (and off Windows). The table
+/// is written out in full on purpose: the Windows name for
+/// /etc/protocols is the SINGULAR `protocol`, so the basename may
+/// never be passed through or spliced from the POSIX spelling.
+/// The SystemRoot chain mirrors windows_powershell_processor
+/// (shell env, then the session environment), with the completion
+/// layer's C:\Windows last resort.
+fn windows_system_etc_file<S: BuildHasher>(
+    normalized: &str,
+    env_vars: &HashMap<String, String, S>,
+) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let file_name = match normalized {
+        "/etc/hosts" => "hosts",
+        "/etc/networks" => "networks",
+        "/etc/services" => "services",
+        "/etc/protocols" => "protocol",
+        _ => return None,
+    };
+    let system_root = env_vars
+        .get("SystemRoot")
+        .or_else(|| env_vars.get("WINDIR"))
+        .cloned()
+        .or_else(|| crate::executor::session_env::active_session_env_var("SystemRoot"))
+        .or_else(|| crate::executor::session_env::active_session_env_var("WINDIR"))
+        .unwrap_or_else(|| r"C:\Windows".to_string());
+    Some(
+        PathBuf::from(system_root)
+            .join("System32")
+            .join("drivers")
+            .join("etc")
+            .join(file_name),
+    )
 }
 
 /// POSIX 4.13 / GNU bash (rubash#4635): three or more leading forward slashes

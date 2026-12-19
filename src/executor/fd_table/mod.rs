@@ -2025,6 +2025,7 @@ impl FdTable {
     ) -> Option<Vec<u8>> {
         self.read_error = None;
         let endpoint = self.entries.get(&fd)?.read.clone()?;
+        self.sync_text_handout(fd);
         // rubash#1937: a directory descriptor fails every read with
         // EISDIR (read.def:911) — record the strerror the read
         // builtin's error channel renders, and serve no record.
@@ -2469,6 +2470,7 @@ impl FdTable {
 
     pub(crate) fn read_all_bytes(&mut self, fd: u32) -> Option<Vec<u8>> {
         let endpoint = self.entries.get(&fd)?.read.clone()?;
+        self.sync_text_handout(fd);
         if let FdReadEndpoint::File(file) | FdReadEndpoint::CoprocStdout { fd: file, .. } = endpoint
         {
             // rubash#4482: serve any buffered datagram overage first, and
@@ -2527,6 +2529,57 @@ impl FdTable {
         }
     }
 
+    /// rubash#4729: record a carrier hand-out on a text endpoint
+    /// (see [`Self::sync_text_handout`]). A later hand-out replaces
+    /// the record: the superseded carrier's consumption up to that
+    /// moment has already been folded in by the snapshot sync that
+    /// precedes every materialization.
+    pub(crate) fn record_text_handout(&self, fd: u32, carrier: Rc<FileFd>, base: usize) {
+        let endpoint = self.entries.get(&fd).and_then(|entry| entry.read.clone());
+        if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
+            endpoint
+        {
+            input.borrow_mut().handout = Some(TextHandout { carrier, base });
+        }
+    }
+
+    /// rubash#4729: fold a handed-out carrier's real consumption
+    /// back into the in-memory cursor before the cursor is
+    /// consulted. The carrier a background / procsub / coproc child
+    /// was handed is a real file whose kernel position the child's
+    /// duplicate shares (GNU's shared open file description), so
+    /// the position's advance past the hand-out base is exactly
+    /// what the child actually read — no more (a child that never
+    /// reads moves nothing; the rubash#4720 item-4 hand-out drain
+    /// moved the cursor to EOF regardless, rubash#4729) and no
+    /// less (a child that reads to EOF consumes the stream for the
+    /// next reader, rubash#4598 item 4). The fold is monotonic:
+    /// bytes the parent itself read since hand-out are never
+    /// rewound. A carrier observed at its end retires the record,
+    /// so its handle is not held past its usefulness.
+    pub(crate) fn sync_text_handout(&self, fd: u32) {
+        let endpoint = self.entries.get(&fd).and_then(|entry| entry.read.clone());
+        let input = match endpoint {
+            Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) => input,
+            _ => return,
+        };
+        let mut input = input.borrow_mut();
+        let Some(handout) = input.handout.take() else {
+            return;
+        };
+        let carrier_pos = crate::fd::file_position(handout.carrier.handle).unwrap_or(0);
+        let candidate = handout
+            .base
+            .saturating_add(carrier_pos as usize)
+            .min(input.data.len());
+        if candidate > input.offset {
+            input.offset = candidate;
+        }
+        if candidate < input.data.len() {
+            input.handout = Some(handout);
+        }
+    }
+
     pub(crate) fn consume_all_text(&mut self, fd: u32) -> Option<usize> {
         let endpoint = self.entries.get(&fd)?.read.clone()?;
         endpoint.consume_deferred()
@@ -2544,6 +2597,7 @@ impl FdTable {
     /// `while read; done < <(...)` quadratic in the stream size
     /// (perf-round F6: subst.lad_procsub_read@20000 at 27x GNU).
     pub(crate) fn input_offset(&self, fd: u32) -> Option<usize> {
+        self.sync_text_handout(fd);
         let endpoint = self.entries.get(&fd)?.read.as_ref()?;
         let input = match endpoint {
             FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => input,
@@ -2553,6 +2607,7 @@ impl FdTable {
     }
 
     pub(crate) fn input_snapshot_bytes(&self, fd: u32) -> Option<(Vec<u8>, usize)> {
+        self.sync_text_handout(fd);
         let endpoint = self.entries.get(&fd)?.read.as_ref()?;
         let input = match endpoint {
             FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input) => input,
@@ -2594,6 +2649,7 @@ impl FdTable {
     /// (input.c bash_input). Returns `None` when the fd is not a buffered
     /// text endpoint, `Some(vec![])` at end of the buffer.
     pub(crate) fn take_buffered_input_line(&self, fd: u32) -> Option<Vec<u8>> {
+        self.sync_text_handout(fd);
         if let Some(FdReadEndpoint::File(file) | FdReadEndpoint::CoprocStdout { fd: file, .. }) =
             self.entries
                 .get(&fd)
