@@ -44,7 +44,11 @@ fn run_script(script: &str) -> (String, String, Option<i32>) {
     )
 }
 
-fn run_script_in(dir: &Path, script: &str, extra_env: &[(&str, String)]) -> (String, String, Option<i32>) {
+fn run_script_in(
+    dir: &Path,
+    script: &str,
+    extra_env: &[(&str, String)],
+) -> (String, String, Option<i32>) {
     static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1000);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let path = dir.join(format!("probe4755_{seq}.sh"));
@@ -77,7 +81,10 @@ f\\alse; echo false_rc=$?
 ";
     let (stdout, stderr, code) = run_script(script);
     assert_eq!(code, Some(0), "stderr: {stderr}");
-    assert_eq!(stdout, "B1\nE1\ntrue_rc=0\nfalse_rc=1\n", "stderr: {stderr}");
+    assert_eq!(
+        stdout, "B1\nE1\ntrue_rc=0\nfalse_rc=1\n",
+        "stderr: {stderr}"
+    );
 }
 
 /// Pin 3: an escaped function name resolves after the literal miss.
@@ -171,10 +178,7 @@ builtin ec\\ho W2
 }
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "rubash-4755-{tag}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("rubash-4755-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("scratch dir");
     dir
@@ -191,8 +195,7 @@ fn plant_rubash_copy(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-            .expect("plant mode");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("plant mode");
     }
 }
 
@@ -226,11 +229,8 @@ PATH=$FIXBIN:$PATH
 l\\s -c 'echo FAKELS'; echo rc1=$?
 l\\s -c 'exit 2'; echo rc2=$?
 ";
-    let (stdout, stderr, code) = run_script_in(
-        &dir,
-        script,
-        &[("FIXBIN", shell_form_of(&bin_dir))],
-    );
+    let (stdout, stderr, code) =
+        run_script_in(&dir, script, &[("FIXBIN", shell_form_of(&bin_dir))]);
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert_eq!(stdout, "FAKELS\nrc1=0\nrc2=2\n", "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);

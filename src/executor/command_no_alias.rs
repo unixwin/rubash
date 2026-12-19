@@ -18,7 +18,9 @@ impl Executor {
             match super::command_prepare::midword_backslash_fallback_no_function_word(
                 self,
                 word,
-                cmd.word_metadata.first().map(|metadata| metadata.raw.as_str()),
+                cmd.word_metadata
+                    .first()
+                    .map(|metadata| metadata.raw.as_str()),
             ) {
                 Some(dequoted) => {
                     fallback_cmd = cmd.clone();

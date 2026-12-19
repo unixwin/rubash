@@ -960,13 +960,11 @@ impl Executor {
         // fallback only applies when alias expansion changed nothing.
         if !alias_expansion_changed_words {
             if let Some(word) = cmd.words.first().cloned() {
-                if let Some(dequoted) =
-                    super::command_prepare::midword_backslash_fallback_word(
-                        self,
-                        &word,
-                        command_word_raw.as_deref(),
-                    )
-                {
+                if let Some(dequoted) = super::command_prepare::midword_backslash_fallback_word(
+                    self,
+                    &word,
+                    command_word_raw.as_deref(),
+                ) {
                     if let Some(first) = cmd.to_mut().words.first_mut() {
                         *first = dequoted;
                     }
