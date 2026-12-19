@@ -2391,7 +2391,11 @@ pub fn external_command_for_named_program_with_exec_name<S: BuildHasher>(
                     // is resolved by the coreutils' own shell-tree layer, so
                     // hand it over verbatim.
                     if windows_shell_namespace_argument(arg, env_vars) {
-                        return arg.clone();
+                        return if arg.starts_with("///") {
+                            normalize_external_posix_path(arg)
+                        } else {
+                            arg.clone()
+                        };
                     }
                 }
                 external_argument_path(arg, env_vars)
@@ -3742,10 +3746,15 @@ fn external_argument_path<S: BuildHasher>(
         // this funnel without an in-child POSIX layer for the token)
         // receives `nul`. See native_null_device_argument for the class
         // boundary — /dev/std* and /dev/fd/N still pass through below.
-        if let Some(translated) = native_null_device_argument(arg) {
+        let normalized = normalize_external_posix_path(arg);
+        let null_candidate = if arg.starts_with("///") {
+            normalized.as_str()
+        } else {
+            arg
+        };
+        if let Some(translated) = native_null_device_argument(null_candidate) {
             return translated;
         }
-        let normalized = arg.replace('\\', "/");
         if !normalized.starts_with('/') {
             return arg.to_string();
         }
@@ -3802,7 +3811,11 @@ fn external_argument_path<S: BuildHasher>(
                 .into_owned();
         }
 
-        arg.to_string()
+        if arg.starts_with("///") {
+            normalized
+        } else {
+            arg.to_string()
+        }
     } else {
         arg.to_string()
     }
@@ -4133,7 +4146,7 @@ fn translated_virtual_system_root_argument<S: BuildHasher>(
     if shell_wrapped || argv_dialect_legacy(env_vars) || !arg.starts_with('/') {
         return None;
     }
-    let normalized = arg.replace('\\', "/");
+    let normalized = normalize_external_posix_path(arg);
     (windows_virtual_system_root_argument(&normalized, env_vars)
         || windows_mnt_drive_argument(&normalized))
     .then(|| {
@@ -4167,7 +4180,7 @@ fn windows_shell_namespace_argument<S: BuildHasher>(
     if !arg.starts_with('/') {
         return false;
     }
-    let normalized = arg.replace('\\', "/");
+    let normalized = normalize_external_posix_path(arg);
     if normalized == "/" {
         return true;
     }
@@ -5180,6 +5193,14 @@ pub(crate) fn collapse_posix_leading_slashes(
     } else {
         normalized.to_string()
     }
+}
+
+/// Fold backslashes to `/` and collapse 3+ leading forward slashes to a single
+/// `/` (POSIX 4.13, rubash#4743), leaving exactly two leading slashes
+/// (`//server/share`, `//test/test.txt`) intact as Windows UNC. Callers must
+/// already have excluded backslash-led arguments (`\\...`).
+fn normalize_external_posix_path(arg: &str) -> String {
+    collapse_posix_leading_slashes(&arg.replace('\\', "/"), false)
 }
 
 const WINDOWS_LITERAL_STAR: &str = "%RUBASH_STAR%";
