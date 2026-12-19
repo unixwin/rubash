@@ -69,6 +69,9 @@ mod issue4483_nocase_nonascii_folding;
 mod issue4483_nocasematch_unicode_folding;
 #[path = "issues_4400_4599/issue4489_skip_raw_comsub_quote_fallthrough.rs"]
 mod issue4489_skip_raw_comsub_quote_fallthrough;
+
+#[path = "issues_4400_4599/issue4509_case_bracket_escaped_backslash.rs"]
+mod issue4509_case_bracket_escaped_backslash;
 #[path = "issues_4400_4599/issue4513_patsub_quoted_brace_span.rs"]
 mod issue4513_patsub_quoted_brace_span;
 #[path = "issues_4400_4599/issue4515_input_procsub_virtual_stdin_regressions.rs"]
