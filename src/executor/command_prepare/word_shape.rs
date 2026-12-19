@@ -1240,7 +1240,10 @@ pub(super) fn alternate_contains_braced_at_list_reference(alternate: &str) -> bo
 /// data; after the split the markers are stripped, and a field that
 /// consisted only of quoted-null markers is kept as an empty argument
 /// (subst.c list_string:3181-3186 QUOTED_NULL branch + remove_quoted_nulls).
-pub(super) fn field_split_values_with_quoted_nulls(value: &str, ifs: Option<&str>) -> Vec<String> {
+pub(in crate::executor) fn field_split_values_with_quoted_nulls(
+    value: &str,
+    ifs: Option<&str>,
+) -> Vec<String> {
     field_split_values_with_ifs(value, ifs)
         .into_iter()
         .map(|field| {

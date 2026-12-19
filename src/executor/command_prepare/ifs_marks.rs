@@ -601,7 +601,7 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
 ) -> (String, bool) {
     use crate::executor::markers::{
         ANSI_C_IFS_GUARD, CTLESC, DATA_BACKSLASH, DATA_BACKTICK, DATA_DOLLAR, DATA_DQUOTE,
-        DATA_SQUOTE, IFS_GLUE, PARAM_NAME_END_MARKER, QUOTED_EXPANSION_SITE,
+        DATA_SQUOTE, IFS_GLUE, PARAM_NAME_END_MARKER, QUOTED_EXPANSION_SITE, QUOTED_NULL_MARKER,
     };
 
     const fn is_name_start(c: char) -> bool {
@@ -628,6 +628,12 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
     // NOT recorded: their results are assembled by the positional
     // junction machinery, not spliced as one string.
     let mut quoted_expansion_sites = Vec::new();
+    // rubash#4682: byte positions in `simulated` where an empty quoted span
+    // (`''`, `""`, `$''`, `$""`) occurred, so field splitting preserves the
+    // quoted-null anchor when adjacent to an unquoted expansion.
+    let mut quoted_null_positions = Vec::new();
+    let mut single_open_pos: Option<usize> = None;
+    let mut double_open_pos: Option<usize> = None;
     let mut index = 0usize;
     let mut in_single = false;
     let mut in_double = false;
@@ -873,6 +879,9 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     let decoded = crate::lexer::quotes::escape_decoded_ansi_c_quotes(
                         &crate::lexer::ansi::decode_ansi_c_quoted(&body),
                     );
+                    if decoded.is_empty() {
+                        quoted_null_positions.push(simulated.len());
+                    }
                     let mut guarded = false;
                     for c in decoded.chars() {
                         // A char right behind ANSI_C_IFS_GUARD is already
@@ -894,6 +903,7 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                 Some('"') if !in_double => {
                     index += 2;
                     in_double = true;
+                    double_open_pos = Some(simulated.len());
                     continue;
                 }
                 _ => {}
@@ -1006,7 +1016,15 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                 simulated.push(PARAM_NAME_END_MARKER);
             }
             pending_name = false;
-            in_single = !in_single;
+            if in_single {
+                if single_open_pos.take() == Some(simulated.len()) {
+                    quoted_null_positions.push(simulated.len());
+                }
+                in_single = false;
+            } else {
+                single_open_pos = Some(simulated.len());
+                in_single = true;
+            }
             index += 1; // drop the quote
             continue;
         }
@@ -1017,6 +1035,9 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     simulated.push(PARAM_NAME_END_MARKER);
                 }
                 pending_name = false;
+                if double_open_pos.take() == Some(simulated.len()) {
+                    quoted_null_positions.push(simulated.len());
+                }
                 in_double = false;
             } else {
                 // Opening `"` (walk outer `"` arm).
@@ -1024,6 +1045,7 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     simulated.push(PARAM_NAME_END_MARKER);
                 }
                 pending_name = false;
+                double_open_pos = Some(simulated.len());
                 in_double = true;
             }
             index += 1; // drop the quote
@@ -1092,7 +1114,13 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
     let mut prev_glued = false;
     let quoted_set: std::collections::HashSet<usize> = quoted_ifs_positions.into_iter().collect();
     let site_set: std::collections::HashSet<usize> = quoted_expansion_sites.into_iter().collect();
+    let null_set: std::collections::HashSet<usize> = quoted_null_positions.into_iter().collect();
+    let mut emitted_null_pos: Option<usize> = None;
     for ch in cooked_with_marks.chars() {
+        if !prev_glued && null_set.contains(&cooked_pos) && emitted_null_pos != Some(cooked_pos) {
+            result.push(QUOTED_NULL_MARKER);
+            emitted_null_pos = Some(cooked_pos);
+        }
         if ch == IFS_GLUE {
             result.push(ch);
             // Next char is the protected one; don't advance cooked_pos yet.
@@ -1112,6 +1140,9 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
         prev_glued = false;
         cooked_pos += ch.len_utf8();
     }
+    if null_set.contains(&cooked_pos) && emitted_null_pos != Some(cooked_pos) {
+        result.push(QUOTED_NULL_MARKER);
+    }
     (result, true)
 }
 
@@ -1126,17 +1157,30 @@ pub(super) fn strip_ifs_protection_markers(value: &str) -> std::borrow::Cow<'_, 
     // borrowed, sparing the hot tail (every expanded operand) two
     // allocations + two scans. A marked word keeps the exact old
     // pipeline (glue removal, then guard strip).
+    let has_quoted_null = crate::executor::markers::contains_bare_sentinel(
+        value,
+        crate::executor::markers::QUOTED_NULL_MARKER,
+    );
     if !value.contains(crate::executor::markers::IFS_GLUE)
         && !value.contains(crate::executor::markers::ANSI_C_IFS_GUARD)
         && !crate::executor::markers::contains_split_on_spaces_sentinel(value)
+        && !has_quoted_null
     {
         return std::borrow::Cow::Borrowed(value);
     }
-    std::borrow::Cow::Owned(crate::executor::markers::strip_ansi_c_ifs_guard(
+    let stripped = crate::executor::markers::strip_ansi_c_ifs_guard(
         &crate::executor::markers::strip_split_on_spaces_sentinel(
             &value.replace(crate::executor::markers::IFS_GLUE, ""),
         ),
-    ))
+    );
+    if has_quoted_null {
+        std::borrow::Cow::Owned(crate::executor::markers::restore_bare_sentinels(
+            &stripped,
+            &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
+        ))
+    } else {
+        std::borrow::Cow::Owned(stripped)
+    }
 }
 
 pub(super) fn field_split_escaped_ifs(value: &str, ifs: Option<&str>) -> Vec<String> {

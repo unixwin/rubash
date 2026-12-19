@@ -759,13 +759,19 @@ pub(crate) enum SplitByteOrigin {
     Data,
     Glue,
     BareCarrier,
+    QuotedNull,
 }
 
 /// Decode transport text for byte-domain field splitting with per-byte protocol
 /// provenance ([`SplitByteOrigin`]), handling both raw-byte-marker / `E400`
 /// strings and plain transport strings.
 pub(crate) fn decode_split_value_with_protocol(value: &str) -> (Vec<u8>, Vec<SplitByteOrigin>) {
-    if crate::executor::markers::contains_decodable_transport(value) {
+    if crate::executor::markers::contains_decodable_transport(value)
+        || crate::executor::markers::contains_bare_sentinel(
+            value,
+            crate::executor::markers::QUOTED_NULL_MARKER,
+        )
+    {
         return decode_raw_byte_markers_with_protocol(value.as_bytes());
     }
     let bytes = value.as_bytes();
@@ -800,8 +806,18 @@ pub(crate) fn encode_split_field_with_protocol(
             index += 1;
             continue;
         }
+        if origins[index] == SplitByteOrigin::QuotedNull {
+            output.push(crate::executor::markers::QUOTED_NULL_MARKER);
+            index += 1;
+            continue;
+        }
         let start = index;
-        while index < bytes.len() && origins[index] != SplitByteOrigin::BareCarrier {
+        while index < bytes.len()
+            && !matches!(
+                origins[index],
+                SplitByteOrigin::BareCarrier | SplitByteOrigin::QuotedNull
+            )
+        {
             index += 1;
         }
         output.push_str(&bytes_to_shell_text(&bytes[start..index]));
@@ -835,6 +851,12 @@ fn decode_raw_byte_markers_with_protocol(bytes: &[u8]) -> (Vec<u8>, Vec<SplitByt
                     index += char_len;
                 }
             }
+            continue;
+        }
+        if ch == crate::executor::markers::QUOTED_NULL_MARKER {
+            output.push(0);
+            origins.push(SplitByteOrigin::QuotedNull);
+            index += char_len;
             continue;
         }
         if ch as u32 != RAW_BYTE_MARKER_ESCAPE {
