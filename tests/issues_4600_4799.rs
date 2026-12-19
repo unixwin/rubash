@@ -33,5 +33,7 @@ mod issue4768_subscript_nested_arith_expansion;
 mod issue4685_completion_list_wire;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
+#[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
+mod issue4742_nested_shell_root_inheritance;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;

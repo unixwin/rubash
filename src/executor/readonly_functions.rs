@@ -534,6 +534,20 @@ impl Executor {
                 inherited_ignores,
             );
         }
+        // Propagate configured virtual shell roots across spawned child
+        // processes (rubash#4742). Executor::set_shell_root and
+        // set_machine_shell_root store these internal markers in
+        // shell_state.env_vars without marking them exported (so they stay
+        // out of `export -p` / `declare -x`); forwarding them here ensures
+        // nested rubash / niu processes inherit the parent's virtual-root
+        // resolution and argv translation.
+        for name in ["__RUBASH_SHELL_ROOT", "__RUBASH_MACHINE_SHELL_ROOT"] {
+            if let Some(value) = self.shell_state.env_vars.get(name) {
+                if !value.trim().is_empty() && is_valid_process_env(name, value) {
+                    pairs.supercede(name.to_string(), value.clone());
+                }
+            }
+        }
         for (name, value) in crate::executor::path::required_windows_child_environment_pairs(
             &self.shell_state.env_vars,
         ) {
