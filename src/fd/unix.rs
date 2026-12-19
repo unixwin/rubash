@@ -124,6 +124,23 @@ pub fn is_disk_file(h: HANDLE) -> bool {
     }
 }
 
+/// One fstat(2) answering both `is_pipe_handle` and `is_disk_file`
+/// (rubash#3232): the `read` builtin classifies the same descriptor for
+/// the blocking-read window and for the chunked-file arm in one call
+/// chain, and each classification used to be its own syscall.
+#[allow(clippy::useless_conversion)]
+pub fn handle_pipe_disk(h: HANDLE) -> (bool, bool) {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(h, &mut st) } != 0 {
+        return (false, false);
+    }
+    let kind = u32::from(st.st_mode) & u32::from(libc::S_IFMT);
+    (
+        kind == u32::from(libc::S_IFIFO),
+        kind == u32::from(libc::S_IFREG),
+    )
+}
+
 /// rubash#3432: the (device, inode, mtime seconds, mtime
 /// nanoseconds) of the open file description behind `h`, from
 /// fstat(2) — the identity/mtime the `__RUBASH_FD_STAT_<fd>` mark
@@ -974,8 +991,31 @@ pub fn seek_absolute(h: HANDLE, pos: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Relative rewind by `back` bytes (lseek SEEK_CUR with a negative
+/// offset): GNU read.def zsyncfd's `lseek (fd, -(nr - ind), SEEK_CUR)`.
+pub fn seek_back(h: HANDLE, back: u64) -> std::io::Result<()> {
+    let back = libc::off_t::try_from(back)
+        .map_err(|_| std::io::Error::from_raw_os_error(libc::EOVERFLOW))?;
+    if unsafe { libc::lseek(h, -back, libc::SEEK_CUR) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    #[cfg(test)]
+    SEEK_BACK_CALLS.with(|c| c.set(c.get() + 1));
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of relative rewinds on this thread.
+    pub(crate) static SEEK_BACK_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test-only count of origin queries (file_position) on this thread.
+    pub(crate) static FILE_POSITION_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Current file position.
 pub fn file_position(h: HANDLE) -> std::io::Result<u64> {
+    #[cfg(test)]
+    FILE_POSITION_CALLS.with(|c| c.set(c.get() + 1));
     let pos = unsafe { libc::lseek(h, 0, libc::SEEK_CUR) };
     if pos < 0 {
         return Err(std::io::Error::last_os_error());
@@ -1671,6 +1711,28 @@ mod tests {
         close_handle(fd);
         close_handle(d);
         let _ = std::fs::remove_file(std::env::temp_dir().join("rubash-fd-dup"));
+    }
+
+    #[test]
+    fn handle_pipe_disk_agrees_with_the_single_probes() {
+        use std::os::fd::IntoRawFd;
+        let (r, w) = std::io::pipe().unwrap();
+        let r = r.into_raw_fd();
+        assert_eq!(handle_pipe_disk(r), (true, false));
+        assert_eq!(handle_pipe_disk(r), (is_pipe_handle(r), is_disk_file(r)));
+        close_handle(r);
+        drop(w);
+        let path = std::env::temp_dir().join("rubash-fd-kind");
+        std::fs::write(&path, b"x").unwrap();
+        let file = open_file_read(&path).unwrap();
+        assert_eq!(handle_pipe_disk(file), (false, true));
+        assert_eq!(
+            handle_pipe_disk(file),
+            (is_pipe_handle(file), is_disk_file(file))
+        );
+        close_handle(file);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(handle_pipe_disk(-1), (false, false));
     }
 
     #[test]

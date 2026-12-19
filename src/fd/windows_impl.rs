@@ -997,6 +997,16 @@ pub fn is_disk_file(h: HANDLE) -> bool {
     (unsafe { sys_get_file_type(h) }) == FILE_TYPE_DISK
 }
 
+/// `(is_pipe_handle, is_disk_file)` for one handle (the unix twin does
+/// both with a single fstat; rubash#3232).
+pub fn handle_pipe_disk(h: HANDLE) -> (bool, bool) {
+    match unsafe { sys_get_file_type(h) } {
+        FILE_TYPE_PIPE => (true, false),
+        FILE_TYPE_DISK => (false, true),
+        _ => (false, false),
+    }
+}
+
 /// The handle refers to a pipe (FILE_TYPE_PIPE) — GNU test.c's `-p`
 /// file test on an fd path (rubash#1467).
 pub fn is_pipe_handle(h: HANDLE) -> bool {
@@ -1515,6 +1525,19 @@ pub fn seek_end(h: HANDLE) -> std::io::Result<()> {
 pub fn seek_absolute(h: HANDLE, pos: u64) -> std::io::Result<()> {
     let mut high = (pos >> 32) as i32;
     let r = unsafe { sys_set_file_pointer(h, pos as u32 as i32, &mut high, FILE_BEGIN) };
+    if r == 0xFFFF_FFFF {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Relative rewind by `back` bytes (FILE_CURRENT with a negative 64-bit
+/// distance): GNU read.def zsyncfd's relative lseek.
+pub fn seek_back(h: HANDLE, back: u64) -> std::io::Result<()> {
+    const FILE_CURRENT: DWORD = 1;
+    let distance = -(i64::try_from(back).map_err(|_| std::io::Error::from_raw_os_error(87))?);
+    let mut high = (distance >> 32) as i32;
+    let r = unsafe { sys_set_file_pointer(h, distance as u32 as i32, &mut high, FILE_CURRENT) };
     if r == 0xFFFF_FFFF {
         return Err(std::io::Error::last_os_error());
     }
