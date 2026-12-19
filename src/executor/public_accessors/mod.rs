@@ -663,7 +663,6 @@ impl Executor {
         Vec<crate::api::capabilities::Candidate>,
         crate::api::capabilities::CompletionPolicy,
     ) {
-        let function_names: Vec<String> = self.shell_state.functions.keys().cloned().collect();
         // Job completion names are the command's first word only
         // (rubash#1052; same rule as the compgen path in job_builtins).
         // The process state rides along so the running/stopped action
@@ -705,10 +704,23 @@ impl Executor {
         // command/file completion.
         let dynamic =
             if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "progcomp") {
-                self.completion_dynamic_for_line(line, cursor)
+                match self.completion_dynamic_for_line(line, cursor) {
+                    crate::executor::job_builtins::DynamicCompletionOutcome::NotApplicable => None,
+                    crate::executor::job_builtins::DynamicCompletionOutcome::Resolved(d) => Some(d),
+                    crate::executor::job_builtins::DynamicCompletionOutcome::RetryExhausted => {
+                        return (
+                            Vec::new(),
+                            crate::api::capabilities::CompletionPolicy::default(),
+                        );
+                    }
+                }
             } else {
                 None
             };
+        // Capture function names after dynamic resolution so functions defined
+        // by a `-F` hook (including status-124 loaders installing `-A function`)
+        // are visible to the static generator on the same TAB.
+        let function_names: Vec<String> = self.shell_state.functions.keys().cloned().collect();
         // rubash#2575: snapshot the bind registry's readline variables
         // for the candidate filter (the registry is the only store
         // `bind 'set ...'` writes; the pipeline could not see it

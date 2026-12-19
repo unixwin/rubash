@@ -962,4 +962,54 @@ mod completion_wiring_tests {
             (0, 0)
         );
     }
+
+    #[test]
+    fn issue4690_word_span_preserves_trailing_wordbreak_delimiter() {
+        let breaks = crate::builtins::complete::DEFAULT_COMP_WORDBREAKS;
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("ssh -vo AddressFamily=", 22, breaks),
+            (22, 22)
+        );
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("tree --sort=", 12, breaks),
+            (12, 12)
+        );
+        assert_eq!(
+            crate::builtins::complete::completion_word_span("foo a=b", 5, breaks),
+            (4, 5)
+        );
+    }
+
+    #[test]
+    fn issue4690_perform_completion_preserves_equals_delimiter() {
+        let mut executor = executor_with(
+            "bind 'set show-all-if-ambiguous on'; _opt() { COMPREPLY=(any inet inet6); }; complete -F _opt demo",
+        );
+        let mut st = state("demo opt=");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "demo opt=");
+        assert_eq!(st.cursor, 9);
+        assert_eq!(
+            st.completion_display.as_deref(),
+            Some("any    inet   inet6")
+        );
+    }
+
+    #[test]
+    fn issue4690_dynamic_loader_exit_124_retries_on_first_tab() {
+        let mut executor = executor_with(
+            "bind 'set show-all-if-ambiguous on'; _loader() { complete -W 'alpha beta' \"$1\"; return 124; }; complete -D -F _loader",
+        );
+        let mut st = state("dyn ");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "dyn ");
+        assert_eq!(st.completion_display.as_deref(), Some("alpha  beta"));
+    }
+
+    #[test]
+    fn issue4690_dynamic_loader_exit_124_retry_is_bounded() {
+        let mut executor = executor_with("_loop() { return 124; }; complete -D -F _loop");
+        let (candidates, _) = executor.complete_line_detailed("never ", 6);
+        assert!(candidates.is_empty());
+    }
 }

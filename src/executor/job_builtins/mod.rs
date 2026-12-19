@@ -1,4 +1,5 @@
 mod completion;
+pub(in crate::executor) use completion::DynamicCompletionOutcome;
 mod history_fc;
 
 use super::*;
