@@ -383,7 +383,9 @@ pub(crate) fn dequote_heredoc_delimiter(raw: &str) -> String {
                 // (rubash#2686). Copy through the balanced closer,
                 // quote- and escape-aware; an unterminated span
                 // copies to end of word.
-                let open = chars.next().unwrap();
+                let Some(open) = chars.next() else {
+                    break;
+                };
                 out.push('$');
                 out.push(open);
                 let (nest_open, nest_close) = if open == '(' { ('(', ')') } else { ('{', '}') };
