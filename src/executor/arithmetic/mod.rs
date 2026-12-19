@@ -779,12 +779,6 @@ impl Executor {
         nounset_hit
     }
 
-    /// GNU eval.c expands the `$(( ))` expression text like a double-quoted
-    /// word before expr.c evaluates it, so current-shell `${ ...; }`
-    /// substitutions run during that expansion (comsub21.sub:
-    /// `$(( ${ number; } ))` is 123, not 0). The payload escapes the embedded
-    /// walker leaves behind are decoded before evaluation.
-
     /// rubash#4689: byte offset of the first unbound `${#name[@]}` /
     /// `${#name[*]}` inside an arithmetic expression when `set -u` is active,
     /// matching `expand_braced_indices.rs`'s non-fatal nounset predicate.
@@ -871,6 +865,11 @@ impl Executor {
         None
     }
 
+    /// GNU eval.c expands the `$(( ))` expression text like a double-quoted
+    /// word before expr.c evaluates it, so current-shell `${ ...; }`
+    /// substitutions run during that expansion (comsub21.sub:
+    /// `$(( ${ number; } ))` is 123, not 0). The payload escapes the embedded
+    /// walker leaves behind are decoded before evaluation.
     pub(crate) fn expand_arithmetic_expression_mut(&mut self, expression: &str) -> String {
         // rubash#1588: a `${name:=word}` fragment inside arithmetic text
         // binds in GNU (the text is expanded like a double-quoted word
