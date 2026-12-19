@@ -1572,6 +1572,15 @@ impl Executor {
                             }
                             continue;
                         }
+                        // rubash#4768: GNU expand_arith_string expands nested
+                        // parameter/command/arithmetic substitutions inside
+                        // `$((...))` before evalexp (matching parameter_core.rs).
+                        // `expand_arithmetic_special_parameters` above already
+                        // protected arithmetic-level quotes/escapes for this pass.
+                        let expression = self.expand_embedded_parameters(&expression);
+                        if self.shell_state.parameter_bad_substitution.get() {
+                            continue;
+                        }
                         // GNU evalexp applies the writes of an arithmetic
                         // expansion against the live environment; this
                         // `&self` walk captures them into the deferred
@@ -1878,7 +1887,11 @@ impl Executor {
                         // before evalexp — only on the route the gate
                         // above selected (rubash#2374/#2375).
                         let expression = if route_has_expansion_char {
-                            std::borrow::Cow::Borrowed(expression.as_str())
+                            let expanded = self.expand_embedded_parameters(&expression);
+                            if self.shell_state.parameter_bad_substitution.get() {
+                                continue;
+                            }
+                            std::borrow::Cow::Owned(expanded)
                         } else {
                             crate::executor::arithmetic::arith_string_quote_removal(&expression)
                         };
