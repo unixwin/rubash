@@ -523,7 +523,7 @@ impl Executor {
                 } else {
                     None
                 };
-                if let Some(file) = in_list_file.or(capture_file) {
+                if let Some(file) = capture_file {
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
                         process.env(
@@ -1967,7 +1967,7 @@ impl Executor {
                 } else {
                     None
                 };
-                if let Some(file) = capture_file {
+                if let Some(file) = in_list_file.or(capture_file) {
                     if let Ok(dup) = crate::fd::duplicate_handle_inheritable(file.handle) {
                         process.env(format!("__RUBASH_FD_WHANDLE_{fd}"), format!("{dup:#x}"));
                         process.env(
