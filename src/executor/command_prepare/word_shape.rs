@@ -1541,7 +1541,7 @@ pub(in crate::executor) fn midword_backslash_fallback_no_function_word(
 /// Rule (b) behind `builtin`: only a builtin-table resolution counts
 /// as a literal hit there.
 pub(in crate::executor) fn midword_backslash_fallback_builtin_word(
-    executor: &Executor,
+    _executor: &Executor,
     word: &str,
     raw: Option<&str>,
 ) -> Option<String> {
