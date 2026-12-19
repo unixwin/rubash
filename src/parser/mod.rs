@@ -18,6 +18,7 @@ mod function_command;
 mod if_command;
 mod loop_command;
 mod nodes;
+pub(crate) mod parse_error_view;
 mod parse_loop;
 pub(crate) mod pathname_pattern;
 mod process_substitution;
