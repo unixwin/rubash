@@ -1492,7 +1492,23 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
-        self.sync_dynamic_assoc_vars();
+        let needs_dynamic_assoc_sync = !declare_invocation_has_operands(&cmd.words[1..])
+            || cmd.words[1..].iter().any(|word| {
+                if word.starts_with('-') || word.starts_with('+') {
+                    return false;
+                }
+                let name = word
+                    .split(['=', '['])
+                    .next()
+                    .unwrap_or(word)
+                    .trim_end_matches('+');
+                name == "BASH_ALIASES"
+                    || name == "BASH_CMDS"
+                    || is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
+            });
+        if needs_dynamic_assoc_sync {
+            self.sync_dynamic_assoc_vars();
+        }
         // GNU materializes the DIRSTACK cell only when the command names
         // DIRSTACK itself; a bare list-all `declare -a` must keep the cell
         // empty (variables.c get_dirstack runs on named access only). The
@@ -1520,8 +1536,10 @@ impl Executor {
         // failing operand and its successors, and jump_to_top_level(DISCARD)
         // aborts the rest of the command list. Print mode never assigns, so
         // `declare -ip x=8+2x` is a plain not-found lookup instead.
+        let print_requested = declare_args_request_print(&args);
+        let force_global = declare_args_force_global(&args);
         let mut arith_eval_failure = None;
-        if declare_args_request_integer(&args) && !declare_args_request_print(&args) {
+        if !print_requested && declare_args_request_integer(&args) {
             let (evaluated, failure) = self.evaluate_declare_integer_assignment_args(&args);
             args = evaluated;
             arith_eval_failure = failure;
@@ -1542,8 +1560,9 @@ impl Executor {
         let mut dirstack_routed = false;
         let mut dirstack_failed = false;
         let mut dirstack_diagnostics: Vec<String> = Vec::new();
-        if !declare_args_request_print(&args)
-            && (self.shell_state.function_depth == 0 || declare_args_force_global(&args))
+        if !print_requested
+            && (self.shell_state.function_depth == 0 || force_global)
+            && declare_words_name_dirstack(&args)
         {
             let (kept, routed, failed, diagnostics) =
                 self.route_declare_dirstack_operands(&args, &written_args, command_name, true);
@@ -1557,14 +1576,12 @@ impl Executor {
         // readonly global variables ... Readonly copies of calling function
         // local variables are OK". declare.def:669-673 then drops the whole
         // operand (any_failed++ + NEXT_VARIABLE): no local and no assignment.
-        let local_blocked: Vec<String> = if self.shell_state.function_depth > 0
-            && !declare_args_force_global(&args)
-            && !declare_args_request_print(&args)
-        {
-            self.global_readonly_local_blocks(&args)
-        } else {
-            Vec::new()
-        };
+        let local_blocked: Vec<String> =
+            if self.shell_state.function_depth > 0 && !force_global && !print_requested {
+                self.global_readonly_local_blocks(&args)
+            } else {
+                Vec::new()
+            };
         if !local_blocked.is_empty() {
             args.retain(|arg| {
                 local_assignment_name(arg)
@@ -1576,14 +1593,12 @@ impl Executor {
         // drop + any_failed handling as the readonly block above, with
         // the "variable may not be assigned value" diagnostic
         // (rubash#2369).
-        let noassign_blocked: Vec<(String, String)> = if self.shell_state.function_depth > 0
-            && !declare_args_force_global(&args)
-            && !declare_args_request_print(&args)
-        {
-            self.global_noassign_local_blocks(&args)
-        } else {
-            Vec::new()
-        };
+        let noassign_blocked: Vec<(String, String)> =
+            if self.shell_state.function_depth > 0 && !force_global && !print_requested {
+                self.global_noassign_local_blocks(&args)
+            } else {
+                Vec::new()
+            };
         if !noassign_blocked.is_empty() {
             args.retain(|arg| {
                 local_assignment_name(arg)
@@ -1594,10 +1609,7 @@ impl Executor {
         // save_local_names ran -- the `var->context == variable_context` test
         // in declare.def:655/850. Empty at global scope.
         let mut frame_locals: Vec<String> = Vec::new();
-        if self.shell_state.function_depth > 0
-            && !declare_args_force_global(&args)
-            && !declare_args_request_print(&args)
-        {
+        if self.shell_state.function_depth > 0 && !force_global && !print_requested {
             let prefix_assignment_names = cmd
                 .assignment_keys()
                 .map(|name| assignment_name_and_append(name).0.to_string())
@@ -1627,7 +1639,11 @@ impl Executor {
                 );
             }
         }
-        let global_local_values = self.begin_global_declare_for_local_names(&args);
+        let global_local_values = if self.shell_state.function_depth > 0 && force_global {
+            self.begin_global_declare_for_local_names(&args)
+        } else {
+            Vec::new()
+        };
         let posix_function_export_unsets = self.posix_function_declare_unset_export_names(&args);
         let command_name = cmd.words.first().map(String::as_str).unwrap_or("declare");
         // GNU builtins/declare.def:704-806: a declare/typeset assignment whose
@@ -1801,13 +1817,16 @@ impl Executor {
                 // non-print declare must not draw (RANDOM's getter advances
                 // the generator on every read — GNU declare -p draws once,
                 // a plain declare draws never).
-                let print_requested = declare_args_request_print(&args);
-                // rubash#1569: listing forms render the bindings
-                // underneath this command's own tempenv frame.
-                let underlay = self.tempenv_listing_underlay();
                 let listing = args
                     .iter()
                     .all(|arg| arg.starts_with('-') || arg.starts_with('+'));
+                // rubash#1569: listing forms render the bindings
+                // underneath this command's own tempenv frame.
+                let underlay = if listing {
+                    self.tempenv_listing_underlay()
+                } else {
+                    crate::shell::var_table::TempenvListingUnderlay::new()
+                };
                 let dynamic_views: Vec<crate::builtins::declare::DynamicDeclarationView> = {
                     let mut views: Vec<crate::builtins::declare::DynamicDeclarationView> =
                         Vec::new();
@@ -1948,7 +1967,11 @@ impl Executor {
                 if !print_requested {
                     self.fire_dynamic_operand_lookups(&args);
                 }
-                let dynamic_set_views = self.dynamic_set_views();
+                let dynamic_set_views = if listing {
+                    self.dynamic_set_views()
+                } else {
+                    Vec::new()
+                };
                 // The Diag's sink is this command's own stderr buffer,
                 // so a readonly diagnostic lands in the command's
                 // redirection, not the shell's (A3-R1, rubash#2707).
@@ -2362,5 +2385,57 @@ mod tests {
         assert!(scan_flag_only_spec("o;v", &args).is_none());
         assert!(scan_flag_only_spec("n#", &args).is_none());
         assert!(scan_flag_only_spec(":e:lnrs", &args).is_none());
+    }
+}
+
+#[cfg(test)]
+mod declare_local_fastpath_tests {
+    use super::*;
+
+    fn run(script: &str) -> (i32, String) {
+        let mut exec = Executor::new();
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        exec.execute_ast(&ast).expect("execute_ast");
+        (
+            exec.last_exit_code(),
+            exec.shell_state
+                .env_vars
+                .get("OUT")
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn declare_and_local_fastpath_preserves_dynamic_assoc_nameref_and_locals() {
+        // 1. Plain declare -i and local assignments
+        let (rc, out) = run(r#"
+            declare -i n=10+32
+            f() { local x=inner; declare -i y=n+1; OUT="${x}:${y}"; }
+            f
+            OUT="${OUT}:${n}"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "inner:43:42");
+
+        // 2. Named BASH_ALIASES lookup & nameref to BASH_ALIASES still sync
+        let (rc, out) = run(r#"
+            alias mya='echo hi'
+            declare -n r=BASH_ALIASES
+            OUT="${BASH_ALIASES[mya]}:${r[mya]}"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "echo hi:echo hi");
+
+        // 3. local -g writes global variable while preserving outer local
+        let (rc, out) = run(r#"
+            g=init
+            f() { local -g g=updated; }
+            f
+            OUT="$g"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "updated");
     }
 }

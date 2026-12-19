@@ -16,12 +16,16 @@ impl Executor {
         // (`nodefs++` runs unconditionally, before att_function is
         // split into flags_on/flags_off), so the letter alone
         // decides here.
-        let nodefs_listing = builtin_table_row("declare").is_some_and(|row| {
-            declare_option_scan(row, &cmd.words[1..])
-                .0
-                .iter()
-                .any(|(letter, _)| *letter == 'F')
-        }) && !declare_invocation_has_operands(&cmd.words[1..]);
+        let nodefs_listing = cmd.words[1..]
+            .iter()
+            .any(|w| (w.starts_with('-') || w.starts_with('+')) && w.contains('F'))
+            && !declare_invocation_has_operands(&cmd.words[1..])
+            && builtin_table_row("declare").is_some_and(|row| {
+                declare_option_scan(row, &cmd.words[1..])
+                    .0
+                    .iter()
+                    .any(|(letter, _)| *letter == 'F')
+            });
         // GNU declare.def local_builtin catches a STRAIGHT `local
         // --help' (first word) before checking function context, while
         // `--help` after other options (`local -a --help`) reaches the
@@ -331,7 +335,11 @@ impl Executor {
             // rubash#1471: under -g, unshadow same-named outer locals for
             // the duration of the builtin call (the declare path's
             // begin/finish pair); a no-op vec when -g is absent.
-            let global_local_values = self.begin_global_declare_for_local_names(&args);
+            let global_local_values = if force_global {
+                self.begin_global_declare_for_local_names(&args)
+            } else {
+                Vec::new()
+            };
             let (status, builtin_status) = if local_names(&args).is_empty()
                 && (had_dash_operand
                     || dash_printed
@@ -373,9 +381,20 @@ impl Executor {
                         Vec::new()
                     };
                 let mut oob_word = None;
-                // rubash#1569: same listing underlay as declare.
-                let underlay = self.tempenv_listing_underlay();
-                let dynamic_set_views = self.dynamic_set_views();
+                let listing = args
+                    .iter()
+                    .all(|arg| arg.starts_with('-') || arg.starts_with('+'));
+                // rubash#1569: same listing underlay as declare (listings only).
+                let underlay = if listing {
+                    self.tempenv_listing_underlay()
+                } else {
+                    crate::shell::var_table::TempenvListingUnderlay::new()
+                };
+                let dynamic_set_views = if listing {
+                    self.dynamic_set_views()
+                } else {
+                    Vec::new()
+                };
                 // Same A3-R1 sink binding as the declare route above.
                 let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
                     return Ok(2);
