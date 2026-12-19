@@ -26,3 +26,5 @@ mod issue4660_redirect_target_expanded_once;
 mod issue4661_sleep_fastpath_redirects;
 #[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
 mod issue4729_handout_does_not_drain_parent;
+#[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
+mod issue4742_nested_shell_root_inheritance;

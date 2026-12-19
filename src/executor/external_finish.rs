@@ -1818,7 +1818,17 @@ impl Executor {
             "PWD".to_string(),
             shell_display_path(&self.shell_state.cwd.to_string_lossy().replace('\\', "/")),
         );
-        for name in ["OLDPWD", "SHELL"] {
+        // Propagate configured virtual shell roots alongside shell-local
+        // OLDPWD/SHELL so in-process child scripts keep virtual-root
+        // resolution and argv translation (rubash#4742). Because
+        // is_initial_export_candidate excludes __RUBASH_* keys, they stay
+        // out of user-visible `export -p` / `declare -x`.
+        for name in [
+            "OLDPWD",
+            "SHELL",
+            "__RUBASH_SHELL_ROOT",
+            "__RUBASH_MACHINE_SHELL_ROOT",
+        ] {
             if let Some(value) = self.shell_state.env_vars.get(name) {
                 child
                     .entry(name.to_string())
