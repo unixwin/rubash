@@ -11742,6 +11742,6 @@ OUT="$log"
         let mut ex = Executor::new();
         ex.execute_ast(&ast).expect("execute");
         assert_eq!(ex.exit_code, 0);
-        assert_eq!(ex.get_env("OUT").as_deref(), Some("AB"));
+        assert_eq!(ex.get_env("OUT"), Some("AB"));
     }
 }
