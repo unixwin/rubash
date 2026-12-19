@@ -1570,15 +1570,33 @@ impl Executor {
             index += 1;
         }
         let mut saw_command = false;
-        while cmd.words.get(index).map(String::as_str) == Some("command") {
+        while cmd.words.get(index).map(|w| {
+            if index == 0 {
+                strip_unquoted_command_word_escape(
+                    w.as_str(),
+                    cmd.word_metadata.get(index).map(|m| m.raw.as_str()),
+                )
+            } else {
+                w.as_str()
+            }
+        }) == Some("command")
+        {
             saw_command = true;
             index += 1;
         }
-        let Some(name) = cmd.words.get(index) else {
+        let Some(name_word) = cmd.words.get(index) else {
             return marks;
         };
+        let name = if index == 0 {
+            strip_unquoted_command_word_escape(
+                name_word.as_str(),
+                cmd.word_metadata.get(index).map(|m| m.raw.as_str()),
+            )
+        } else {
+            name_word.as_str()
+        };
         if !crate::builtins::arrayref::is_arrayref_builtin(name)
-            || (!saw_command && self.shell_state.functions.contains_key(name.as_str()))
+            || (!saw_command && self.shell_state.functions.contains_key(name))
         {
             return marks;
         }
@@ -2286,6 +2304,11 @@ impl Executor {
                 // — no later word of the command is expanded, so a second
                 // bad substitution can never raise its diagnostic
                 // (`${(aO)foo} ${(s/x/)foo}` reports only the first).
+                let word = if index == 0 {
+                    strip_unquoted_command_word_escape(word, raw)
+                } else {
+                    word
+                };
                 let source_glob_pattern = raw.and_then(source_literal_glob_pattern);
                 if self.shell_state.parameter_bad_substitution.get()
                     || self.no_closing_brace_failure.get()
