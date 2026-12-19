@@ -111,7 +111,10 @@ src/executor/external_file_builtins/options_diag.rs::\*letter as char
 src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
-src/executor/path.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/command_spawn.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/windows_argv.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/shell_root_map.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/pipeline_exec.rs::\|byte\| byte as char
 # read_split.rs: `byte_domain_text` (#2819) widens `*byte` only after the
 # `if *byte < 0x80` guard directly above (the else branch routes >= 0x80
