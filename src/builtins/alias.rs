@@ -174,6 +174,10 @@ where
             }
             aliases.insert(name.to_string(), Alias::new(strip_quote_marker(value)));
         } else if let Some(alias) = aliases.get(arg) {
+            // rubash#4677: flush pending diagnostics before writing the next
+            // alias definition to stdout so merged-stream consumers (`2>&1`)
+            // observe GNU's operand-order interleaving (cf. rubash#3408).
+            diag.flush_with(|| prolog.clone());
             print_alias(arg, alias, stdout, include_prefix)?;
         } else {
             diag.free(format_args!("{arg}: not found"));

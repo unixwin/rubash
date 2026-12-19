@@ -27,7 +27,7 @@ pub(crate) fn print_shopt_listing<W: Write, S: BuildHasher>(
     print_all_shopts(env_vars, reusable, stdout)
 }
 
-use crate::executor::builtin_diag::{Diag, Prolog};
+use crate::executor::builtin_diag::{Diag, Prolog, PrologParts};
 use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
@@ -115,7 +115,16 @@ where
         ));
     };
     let mut diag = Diag::new(row, stderr);
-    let status = execute_with_io_tracked(row, args, env_vars, &mut diag, stdout, None, None);
+    let status = execute_with_io_tracked(
+        row,
+        args,
+        env_vars,
+        &mut diag,
+        stdout,
+        &PrologParts::Lib,
+        None,
+        None,
+    );
     diag.flush_with(|| prolog_for_env(env_vars));
     status
 }
@@ -141,12 +150,14 @@ where
 /// still counts: `shopt -s login_shell` inside a `( )` region writes
 /// "on" here but must end off, so a before/after diff cannot detect
 /// it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_with_io_and_o_writes<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],
     env_vars: &mut crate::shell::var_table::VarTable,
     diag: &mut Diag<'a>,
     stdout: &mut W,
+    prolog: &PrologParts,
     o_writes: &mut Vec<(String, bool)>,
     login_shell_write: &mut bool,
 ) -> io::Result<i32>
@@ -159,17 +170,20 @@ where
         env_vars,
         diag,
         stdout,
+        prolog,
         Some(o_writes),
         Some(login_shell_write),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_with_io_tracked<'a, W>(
     row: &'a BuiltinRow,
     args: &'a [String],
     env_vars: &mut crate::shell::var_table::VarTable,
     diag: &mut Diag<'a>,
     stdout: &mut W,
+    prolog: &PrologParts,
     o_writes: Option<&mut Vec<(String, bool)>>,
     mut login_shell_write: Option<&mut bool>,
 ) -> io::Result<i32>
@@ -245,7 +259,7 @@ where
 
     if use_set_options {
         return execute_set_option_mode(
-            mode, print, quiet, &names, env_vars, diag, stdout, o_writes,
+            mode, print, quiet, &names, env_vars, diag, stdout, prolog, o_writes,
         );
     }
 
@@ -318,12 +332,14 @@ where
                 if !option_enabled(env_vars, name) {
                     status = EXECUTION_FAILURE;
                 }
+                diag.flush_with(|| prolog.build(env_vars));
                 print_shopt(env_vars, name, true, stdout)?;
             }
             ShoptMode::List => {
                 if !option_enabled(env_vars, name) {
                     status = EXECUTION_FAILURE;
                 }
+                diag.flush_with(|| prolog.build(env_vars));
                 print_shopt(env_vars, name, false, stdout)?;
             }
         }
@@ -341,6 +357,7 @@ fn execute_set_option_mode<'a, W>(
     env_vars: &mut crate::shell::var_table::VarTable,
     diag: &mut Diag<'a>,
     stdout: &mut W,
+    prolog: &PrologParts,
     mut o_writes: Option<&mut Vec<(String, bool)>>,
 ) -> io::Result<i32>
 where
@@ -448,6 +465,7 @@ where
                 }
                 // GNU shopt.def list_shopt_o_options with QFLAG: no output.
                 if !quiet {
+                    diag.flush_with(|| prolog.build(env_vars));
                     crate::builtins::set::print_shell_option(
                         env_vars,
                         name,
