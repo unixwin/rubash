@@ -9,6 +9,27 @@ impl Executor {
         // TODO(builtins/command.def/execute_cmd.c): Bash `command` skips shell
         // functions and aliases while still resolving builtins and PATH. This
         // narrow path is enough for alias.tests cases like `command true`.
+        // rubash#4755 rule (b): the word behind a `command` prefix gets
+        // the same literal-first dequote fallback as a plain command
+        // word (functions are suppressed on this path, so the literal
+        // lookup that gates the fallback is builtin -> PATH only).
+        let mut fallback_cmd;
+        let cmd = if let Some(word) = cmd.words.first() {
+            match super::command_prepare::midword_backslash_fallback_no_function_word(
+                self,
+                word,
+                cmd.word_metadata.first().map(|metadata| metadata.raw.as_str()),
+            ) {
+                Some(dequoted) => {
+                    fallback_cmd = cmd.clone();
+                    fallback_cmd.words[0] = dequoted;
+                    &fallback_cmd
+                }
+                None => cmd,
+            }
+        } else {
+            cmd
+        };
         let Some(word) = cmd.words.first() else {
             self.exit_code = 0;
             return Ok(());

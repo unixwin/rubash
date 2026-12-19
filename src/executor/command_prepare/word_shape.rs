@@ -1368,3 +1368,184 @@ pub(super) fn raw_word_is_partially_quoted(raw: Option<&str>) -> bool {
     }
     false
 }
+
+/// rubash#4755 rule (b): the mid-word backslash fallback for command
+/// words. The #2919 lexer rule turns an unquoted `\` before a
+/// path-segment byte (ASCII letter, digit, `.`, `_`) into a literal
+/// DATA_BACKSLASH carrier, so the materialized command word keeps the
+/// backslash (`b\uiltin`, `ec\ho`, `l\s`) and the literal lookup —
+/// function, then builtin, then path/PATH — misses even though GNU
+/// bash 5.3.20 dequotes the word before lookup and hits.
+///
+/// The fallback boundary is existence, not spelling (verdict
+/// probe-4755-midword-verdict-2026-12-18): the literal form is looked
+/// up first, in full, and only when it resolves NOWHERE does the GNU
+/// dequoted form get its one lookup (by re-dispatching with the
+/// dequoted word, which then takes the normal function -> builtin ->
+/// PATH order). Every shape that runs today therefore keeps running:
+/// a real `foo\bar` path, a `C:\...` program, a UNC share — and the
+/// irreducible collision pair (`ec\ho` the path vs `ec\ho` the escaped
+/// `echo`) is settled for the literal form whenever the path exists.
+/// That literal-wins rule for the both-forms-resolve case is hereby
+/// registered as a #2919 contract clause: it is an intentional,
+/// owner-ruled deviation from GNU, not an accident. When NEITHER form
+/// resolves, dispatch still runs with the dequoted word, so the 127
+/// diagnostic names the dequoted (GNU) spelling. Quoted forms carry no
+/// DATA_BACKSLASH carrier — the trigger below re-derives carrier
+/// presence from the word's raw text with full quote tracking, so
+/// `'b\uiltin'` and `"ec\ho"` never trigger. Argument words are never
+/// rewritten: only the command word (and the word behind a
+/// `command`/`builtin` prefix) passes through here.
+fn is_data_backslash_segment_byte(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '.' || ch == '_'
+}
+
+/// Whether `raw` (a command word's raw text) carries at least one
+/// unquoted DATA_BACKSLASH carrier: a `\` outside every quote span,
+/// followed by a path-segment byte. Backslashes before shell-meaningful
+/// bytes are GNU escapes, not carriers, and are skipped as pairs;
+/// backslashes inside single or double quotes are literal data.
+pub(in crate::executor) fn raw_has_unquoted_data_backslash(raw: &str) -> bool {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            let next = chars.get(index + 1).copied();
+            if in_double {
+                // Inside double quotes only `$`/`` ` ``/`"`/`\` followers
+                // make the backslash an escape; any other follower is
+                // literal data — never a carrier.
+                index += if matches!(next, Some('$' | '`' | '"' | '\\')) {
+                    2
+                } else {
+                    1
+                };
+                continue;
+            }
+            match next {
+                Some(next) if is_data_backslash_segment_byte(next) => return true,
+                Some(_) => {
+                    index += 2;
+                    continue;
+                }
+                None => {
+                    index += 1;
+                    continue;
+                }
+            }
+        }
+        match ch {
+            '\'' if !in_double => in_single = true,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// The GNU dequoted form of a materialized command word: every `\`
+/// that stood before a path-segment byte (a DATA_BACKSLASH carrier,
+/// materialized back to `\` by expand_command_words) is dropped, the
+/// byte it quoted stays. Other backslashes are untouched.
+pub(in crate::executor) fn dequote_data_backslashes(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    let mut chars = word.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && chars
+                .peek()
+                .is_some_and(|&next| is_data_backslash_segment_byte(next))
+        {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn midword_backslash_fallback_with(
+    word: &str,
+    raw: Option<&str>,
+    literal_resolves: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if !word.contains('\\') {
+        return None;
+    }
+    // The trigger is the DATA_BACKSLASH carrier. The expanded word has
+    // already materialized carriers back to `\`, so carrier presence
+    // is re-derived from the raw word text — except when the recorded
+    // raw names a DIFFERENT word (nodes rebuilt by the `command` /
+    // `builtin` prefixes keep the outer node's metadata) or carries no
+    // backslash at all (a word produced by expansion): then the word
+    // itself is the only text that can carry the trigger.
+    let source = match raw {
+        Some(raw) if raw == word || raw.contains('\\') => raw,
+        _ => word,
+    };
+    if !raw_has_unquoted_data_backslash(source) {
+        return None;
+    }
+    let dequoted = dequote_data_backslashes(word);
+    if dequoted == word {
+        return None;
+    }
+    // Literal first, in full (#2919 contract, see the header comment):
+    // any literal resolution — including a real path — wins outright
+    // and the word is dispatched unchanged.
+    if literal_resolves(word) {
+        return None;
+    }
+    Some(dequoted)
+}
+
+/// Rule (b) for a plain command word: the literal lookup is the full
+/// function -> builtin -> path/PATH chain.
+pub(in crate::executor) fn midword_backslash_fallback_word(
+    executor: &Executor,
+    word: &str,
+    raw: Option<&str>,
+) -> Option<String> {
+    midword_backslash_fallback_with(word, raw, |name| {
+        executor.function_name_for_command_word(name).is_some()
+            || crate::executor::builtin_names::is_shell_builtin_name(name)
+            || crate::executor::path::find_user_command(name, &executor.shell_state.env_vars)
+                .is_some()
+    })
+}
+
+/// Rule (b) behind `command`: functions are suppressed there, so the
+/// literal lookup is builtin -> path/PATH only.
+pub(in crate::executor) fn midword_backslash_fallback_no_function_word(
+    executor: &Executor,
+    word: &str,
+    raw: Option<&str>,
+) -> Option<String> {
+    midword_backslash_fallback_with(word, raw, |name| {
+        crate::executor::builtin_names::is_shell_builtin_name(name)
+            || crate::executor::path::find_user_command(name, &executor.shell_state.env_vars)
+                .is_some()
+    })
+}
+
+/// Rule (b) behind `builtin`: only a builtin-table resolution counts
+/// as a literal hit there.
+pub(in crate::executor) fn midword_backslash_fallback_builtin_word(
+    executor: &Executor,
+    word: &str,
+    raw: Option<&str>,
+) -> Option<String> {
+    midword_backslash_fallback_with(word, raw, |name| {
+        crate::executor::builtin_names::is_shell_builtin_name(name)
+    })
+}
