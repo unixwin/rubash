@@ -2451,6 +2451,37 @@ impl Executor {
                     .is_some_and(|error| super::shell_options::is_broken_pipe_error(&error))
             })
         });
+        // rubash#4620: when this external stage writes to the stage pipe
+        // (`fd1_target == Stdout`, unstreamed) and the downstream stage never
+        // reads stdin (`pipeline_stage_dead_pipe`), draining the capture pipe
+        // to EOF hides the broken pipe from the child — so under `trap '' PIPE`
+        // the child exits 0 and the post-stage boundary check blindly rewrites
+        // PIPESTATUS to silent 141 instead of letting the child observe EPIPE
+        // and emit its own write-error diagnostic. Close the parent's read end
+        // before waiting so the child gets a real kernel EPIPE / SIGPIPE
+        // respecting its inherited SIGPIPE disposition (on non-Unix, which has
+        // no kernel SIGPIPE, only close early when SIGPIPE is ignored so
+        // default/caught dispositions keep silent 141 via the boundary check).
+        let dead_pipe_stage_stdout = self.pipeline_stage_dead_pipe
+            && matches!(fd1_target, OutputTarget::Stdout)
+            && merged_shared_file.is_none()
+            && self.pipeline_stdout_stream.is_none()
+            && {
+                #[cfg(unix)]
+                {
+                    true
+                }
+                #[cfg(not(unix))]
+                {
+                    matches!(
+                        crate::builtins::trap::get_trap_action(
+                            &self.shell_state.env_vars,
+                            "SIGPIPE"
+                        ),
+                        Some(action) if action.is_empty()
+                    )
+                }
+            };
         if let Some(reader) = merged_stage_reader {
             // One pipe carries the merged stream in true write order; drain
             // it while the child runs, then reap. rubash#2020: on Windows
@@ -2460,8 +2491,15 @@ impl Executor {
             // end); unix keeps the plain blocking read-to-EOF-then-wait
             // (the kernel already records group deliveries).
             self.note_foreground_wait();
-            let (status, mut merged) =
-                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?;
+            let (status, mut merged) = if dead_pipe_stage_stdout {
+                drop(reader);
+                (
+                    super::pipeline_exec::wait_pipeline_member_interruptibly(self, &mut child)?,
+                    Vec::new(),
+                )
+            } else {
+                super::pipeline_exec::wait_pipeline_stage_merged_output(self, &mut child, reader)?
+            };
             // The child is gone; its stdin pipe is broken, so the payload
             // writer thread (spawned above) has finished or is about to.
             if stdin_writer
@@ -2533,6 +2571,9 @@ impl Executor {
             )));
         }
         self.note_foreground_wait();
+        if dead_pipe_stage_stdout {
+            drop(child.stdout.take());
+        }
         // rubash#2020: the drain+wait face of a sequential stage member. On
         // Windows the captured stdout/stderr drain on reader threads while
         // the child wait polls the engine signal mailbox between slices (a
