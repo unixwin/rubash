@@ -228,7 +228,7 @@ src/executor/substitution_metadata.rs | L1 | \\u\{0*E314\} | test data: expected
 src/executor/substitution_metadata.rs | L2 | \\u\{0*11\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/support_names.rs | L3 | trim_start_matches:QUOTED_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
 src/executor/support_names.rs | L3 | trim_start_matches:STORAGE_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
-src/executor/temporary_assignments.rs | L3 | trim_matches:STORAGE_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
+src/executor/temporary_assignments/entry.rs | L3 | trim_matches:STORAGE_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
 src/executor/tests.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/tests.rs | L1 | \\u\{0*E01C\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/expand/braces.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
