@@ -2705,6 +2705,8 @@ impl Executor {
             return self.open_net_redirect(target);
         }
         if is_null_device(target) {
+            #[cfg(test)]
+            NULL_DEVICE_OPENS.with(|c| c.set(c.get() + 1));
             return OpenOptions::new()
                 .write(true)
                 .open(shell_path_to_windows(
@@ -5114,4 +5116,10 @@ pub(in crate::executor) fn fd0_mirror_binding_keeps_pipe_fact(cmd: &CommandNode)
             _ => redirect.target.starts_with("<("),
         },
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of `/dev/null` redirect opens (rubash#3232).
+    pub(crate) static NULL_DEVICE_OPENS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
