@@ -311,3 +311,6 @@ mod brace_expansion {
 
 #[path = "lexer_tests/edge_cases.rs"]
 mod edge_cases;
+
+#[path = "parameter_transform_tests/mod.rs"]
+mod parameter_transform_tests;
