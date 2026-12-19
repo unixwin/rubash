@@ -4141,3 +4141,48 @@ fn collapse_posix_leading_slashes_preserves_double_slash_and_unc() {
         "rel/path"
     );
 }
+
+#[test]
+fn issue4743_root_multi_slash_normalization_and_unc_preservation() {
+    let root = Path::new("/virtual-niu-root");
+    // /test/test.txt -> <root>/test/test.txt
+    assert_eq!(
+        map_logical_path(&normalize_external_posix_path("/test/test.txt"), root),
+        Some(root.join("test").join("test.txt"))
+    );
+    // //test/test.txt -> preserved as UNC (never mapped under shell root)
+    assert_eq!(
+        normalize_external_posix_path("//test/test.txt"),
+        "//test/test.txt"
+    );
+    assert_eq!(
+        map_logical_path(&normalize_external_posix_path("//test/test.txt"), root),
+        None
+    );
+    // /////test/test.txt -> collapsed to /test/test.txt -> <root>/test/test.txt
+    assert_eq!(
+        normalize_external_posix_path("/////test/test.txt"),
+        "/test/test.txt"
+    );
+    assert_eq!(
+        map_logical_path(&normalize_external_posix_path("/////test/test.txt"), root),
+        Some(root.join("test").join("test.txt"))
+    );
+    // Virtual roots and /mnt/X with 3+ leading slashes classify identically to single slash.
+    let env: HashMap<String, String> = HashMap::new();
+    for (multi, single) in [
+        ("/////tmp/a", "/tmp/a"),
+        ("///etc/hosts", "/etc/hosts"),
+        ("////mnt/c/foo", "/mnt/c/foo"),
+    ] {
+        let norm = normalize_external_posix_path(multi);
+        assert_eq!(norm, single);
+        assert!(windows_external_absolute_argument_needs_translation(
+            &norm, &env
+        ));
+    }
+    assert!(!windows_external_absolute_argument_needs_translation(
+        &normalize_external_posix_path("//test/test.txt"),
+        &env
+    ));
+}
