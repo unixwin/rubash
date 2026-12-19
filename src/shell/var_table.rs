@@ -330,6 +330,15 @@ impl VarTable {
         // funnels through this method (the choke-point methods below
         // and the internal list helpers), so the generations are a
         // complete write log for the two families.
+        // rubash#3232 R1: the process-global ARMED_EPOCH moves for every
+        // `__RUBASH_*` key except the per-command bookkeeping allowlist.
+        // A compiled loop plan (executor::loop_plan) re-validates its
+        // admission whenever the epoch differs from the one it was
+        // admitted under, so an unlisted key costs a recompile, never a
+        // wrong result.
+        if crate::executor::loop_plan::key_moves_armed_epoch(name) {
+            crate::executor::loop_plan::bump_armed_epoch();
+        }
         if name.starts_with("__RUBASH_TRAP_") || name == "__RUBASH_INTERACTIVE" {
             self.trap_generation = self.trap_generation.wrapping_add(1);
         } else if name.starts_with("__RUBASH_SETOPT_") {
@@ -398,6 +407,8 @@ impl VarTable {
         // reconcile / bitmap rebuild per retain.
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
+        // `retain` can drop or rewrite any key: fail safe for the plan epoch.
+        crate::executor::loop_plan::bump_armed_epoch();
         self.histtimeformat_known.set(None);
         if self.tracked.is_empty() {
             self.values.retain(f);
@@ -630,7 +641,9 @@ impl VarTable {
     /// dropped through its string path; TRACE goes with the rest (the
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
-        self.attrs.remove(name);
+        if self.attrs.remove(name).is_some() {
+            crate::executor::loop_plan::bump_armed_epoch();
+        }
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
     }
 
@@ -656,6 +669,7 @@ impl VarTable {
         if new == old {
             return;
         }
+        crate::executor::loop_plan::bump_armed_epoch();
         if new.is_empty() {
             self.attrs.remove(name);
         } else {
@@ -784,6 +798,7 @@ impl VarTable {
     }
 
     fn write_flag(&mut self, key: &str, name: &str, value: bool) {
+        crate::executor::loop_plan::bump_armed_epoch();
         let mut attrs = self.attr_of(name);
         if let Some(flag) = attrs.flag_mut(key) {
             *flag = value;

@@ -1279,6 +1279,7 @@ impl Executor {
         }
 
         let mut ran_body = false;
+        let mut body_plan = crate::executor::loop_plan::LoopBodyPlan::new();
         // Canonical-counter fast loop (see run_arith_counter_fast_loop): the
         // slow init above already ran with full semantics (DEBUG fire,
         // xtrace, failure handling), so a failed init never reaches here.
@@ -1398,8 +1399,9 @@ impl Executor {
             // stored body by POINTER per iteration; execute_ast_inner walks
             // the borrowed slice the same way (while/until and for-in bodies
             // already skip the reader-level wrapper through it).
-            let result =
-                self.with_ambient_line(for_line, |executor| executor.execute_ast_inner(body));
+            let result = self.with_ambient_line(for_line, |executor| {
+                executor.execute_loop_body_planned(body, &mut body_plan)
+            });
             drop(_t);
             match result {
                 Ok(()) => {}
@@ -2150,6 +2152,7 @@ impl Executor {
 
     fn execute_loop_command(&mut self, loop_command: &LoopCommand) -> Result<(), ExecuteError> {
         let mut ran_body = false;
+        let mut body_plan = crate::executor::loop_plan::LoopBodyPlan::new();
         let mut last_body_status = 0;
         // rubash#395: a break consumed by THIS loop ends it with the break
         // builtin's own status (GNU break.def: EXECUTION_FAILURE for an
@@ -2242,7 +2245,7 @@ impl Executor {
 
             ran_body = true;
             self.shell_state.loop_depth += 1;
-            let result = self.execute_ast_inner(body);
+            let result = self.execute_loop_body_planned(body, &mut body_plan);
             self.shell_state.loop_depth -= 1;
             // GNU execute_cmd.c:3838 REAP() (execute_while_or_until):
             // dead jobs — and, via cleanup_dead_jobs -> coproc_reap,
