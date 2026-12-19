@@ -7455,12 +7455,34 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                                     let mut frame = String::from(eol);
                                     frame.push_str(&display);
                                     frame.push_str(eol);
-                                    let redraw = crate::console_readline::redraw_line(
-                                        &prompt_tail,
-                                        &st.buffer,
-                                        st.cursor,
-                                    );
-                                    frame.push_str(&redraw[1..]);
+                                    let cursor = st.cursor.min(st.buffer.len());
+                                    if st.buffer.is_char_boundary(cursor) {
+                                        if let Some(tail_cols) =
+                                            crate::console_readline::printable_backspace_cols(
+                                                &st.buffer[cursor..],
+                                            )
+                                        {
+                                            frame.push_str(&prompt_tail);
+                                            frame.push_str(&st.buffer);
+                                            for _ in 0..tail_cols {
+                                                frame.push('\x08');
+                                            }
+                                        } else {
+                                            let redraw = crate::console_readline::redraw_line(
+                                                &prompt_tail,
+                                                &st.buffer,
+                                                st.cursor,
+                                            );
+                                            frame.push_str(&redraw[1..]);
+                                        }
+                                    } else {
+                                        let redraw = crate::console_readline::redraw_line(
+                                            &prompt_tail,
+                                            &st.buffer,
+                                            st.cursor,
+                                        );
+                                        frame.push_str(&redraw[1..]);
+                                    }
                                     guard.write_bytes(&frame);
                                     prev_frame = Some((st.buffer.clone(), st.cursor));
                                 } else {
@@ -9692,8 +9714,21 @@ fn tty_redraw(
                 && st.buffer.is_char_boundary(st.cursor)
                 && st.buffer[..pc] == prev_buffer[..pc]
                 && st.buffer[st.cursor..] == prev_buffer[pc..];
+            let backspace_motion = *prev_buffer == st.buffer
+                && st.cursor < pc
+                && pc <= st.buffer.len()
+                && st.buffer.is_char_boundary(st.cursor)
+                && st.buffer.is_char_boundary(pc);
             if append_at_point {
                 st.buffer[pc..st.cursor].to_string()
+            } else if backspace_motion {
+                if let Some(cols) =
+                    crate::console_readline::printable_backspace_cols(&st.buffer[st.cursor..pc])
+                {
+                    "\x08".repeat(cols)
+                } else {
+                    crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
+                }
             } else {
                 crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
             }

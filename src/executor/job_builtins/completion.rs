@@ -718,154 +718,170 @@ impl Executor {
         line: &str,
         cursor: usize,
     ) -> Option<crate::builtins::complete::CompgenDynamic> {
-        let split = crate::builtins::complete::split_for_completion(
-            line,
-            cursor,
-            &crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars),
-        );
-        let (words, cur_idx, cur_word) =
-            (split.words.clone(), split.cur_idx, split.cur_word.clone());
-        let wordbreaks = crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars);
-        let (spec, rebuilt) = crate::builtins::complete::resolve_compspec_with_rebuild(
-            &self.shell_state.completion_specs,
-            &words,
-            cur_idx,
-            &self.shell_state.aliases,
-            crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "progcomp_alias"),
-            &split.segment_line,
-            split.segment_point,
-            &wordbreaks,
-        )?;
-        let spec = spec.clone();
-        if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
-            return None;
-        }
-        // rubash#2610: when an alias hop governed, GNU restarts the
-        // lookup on the rebuilt line, so the generators bind the
-        // REBUILT word list (build_arg_list's $1/$3 come from it) and
-        // the rebuilt line text/point (bind_compfunc_variables).
-        let (cmd_name, prev_word, bind_words, cword, bind_line, bind_point): (
-            String,
-            String,
-            Vec<String>,
-            i64,
-            String,
-            usize,
-        ) = if words.is_empty() {
-            (
-                "_EmptycmD_".to_string(),
-                String::new(),
-                Vec::new(),
-                -1,
-                split.segment_line.clone(),
-                split.segment_point,
-            )
-        } else if let Some(rebuilt) = rebuilt {
-            let new_cword = cur_idx + (rebuilt.words.len() - words.len());
-            let prev = if new_cword >= 1 {
-                rebuilt
-                    .words
-                    .get(new_cword - 1)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                String::new()
-            };
-            (
-                rebuilt.words.first().cloned().unwrap_or_default(),
-                prev,
-                rebuilt.words,
-                new_cword as i64,
-                rebuilt.line,
-                rebuilt.point,
-            )
-        } else {
-            let prev = if cur_idx >= 1 {
-                words.get(cur_idx - 1).cloned().unwrap_or_default()
-            } else {
-                String::new()
-            };
-            (
-                words.first().cloned().unwrap_or_default(),
-                prev,
-                words.clone(),
-                cur_idx as i64,
-                split.segment_line.clone(),
-                split.segment_point,
-            )
-        };
-        let mut dynamic = crate::builtins::complete::CompgenDynamic::default();
-        // pcomplete.c:1520-1531 gen_progcomp_completions: the governing
-        // compspec's COPY becomes `pcomp_curcs` (with `pcomp_curcmd` =
-        // the original command name) for the duration of
-        // gen_compspec_completions — the window in which the -F function,
-        // -C command, and -W expansion run — and the previous values are
-        // restored afterwards (nesting-safe). A `compopt` executed by the
-        // completion function reads and mutates this copy
-        // (complete.def:866-886).
-        let saved_curcs = self.shell_state.pcomp_curcs.borrow_mut().take();
-        let saved_curcmd = self.shell_state.pcomp_curcmd.borrow_mut().take();
-        *self.shell_state.pcomp_curcs.borrow_mut() = Some(spec.clone());
-        *self.shell_state.pcomp_curcmd.borrow_mut() = Some(cmd_name.clone());
-        // rubash#1799: same PIPESTATUS cell rule as the compgen arm.
-        dynamic.pipestatus = self.pipestatus_listing();
-        // niubash#1147: same fd feed as the compgen arm.
-        dynamic.open_fds = self.open_fds();
-        if let Some(funcname) = spec.funcname.as_deref() {
-            dynamic.function_candidates = self.run_completion_function_live(
-                funcname,
-                &bind_line,
-                bind_point,
-                &bind_words,
-                cword,
-                &cmd_name,
-                &cur_word,
-                &prev_word,
+        // GNU pcomplete.c:1506 PCOMP_RETRY_MAX: when a -F completion function
+        // (such as bash-completion's -D loader `_comp_load`) returns exit
+        // status 124, retry completion against the updated compspec table.
+        const PCOMP_RETRY_MAX: usize = 16;
+        for _retry in 0..PCOMP_RETRY_MAX {
+            let split = crate::builtins::complete::split_for_completion(
+                line,
+                cursor,
+                &crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars),
             );
-        }
-        if let Some(command) = spec.command.as_deref() {
-            dynamic.command_candidates = self.run_completion_command_live(
-                command,
-                &bind_line,
-                bind_point,
-                &bind_words,
-                cword,
-                &cmd_name,
-                &cur_word,
-                &prev_word,
-            );
-        }
-        if let Some(wordlist) = spec.words.as_deref() {
-            match self.expand_compgen_wordlist(wordlist) {
-                Ok(expanded) => dynamic.expanded_wordlist = Some(expanded),
-                Err(_) => {
-                    // rubash#2587: GNU aborts this spec's whole
-                    // generation when the wordlist expansion fails
-                    // (gen_wordlist_matches jumps out) — the -F/-C
-                    // results gathered above are discarded with it.
-                    // The host channel carries no diagnostic; the
-                    // failure surfaces as no candidates from this
-                    // spec. Some(vec![]) (not None): None would fall
-                    // back to literal splitting and leak the unexpanded
-                    // wordlist text as candidates.
-                    dynamic.expanded_wordlist = Some(Vec::new());
-                    dynamic.function_candidates = Vec::new();
-                    dynamic.command_candidates = Vec::new();
+            let (words, cur_idx, cur_word) =
+                (split.words.clone(), split.cur_idx, split.cur_word.clone());
+            let wordbreaks = crate::builtins::complete::comp_wordbreaks(&self.shell_state.env_vars);
+            let (spec, rebuilt) = crate::builtins::complete::resolve_compspec_with_rebuild(
+                &self.shell_state.completion_specs,
+                &words,
+                cur_idx,
+                &self.shell_state.aliases,
+                crate::builtins::shopt::option_enabled(
+                    &self.shell_state.env_vars,
+                    "progcomp_alias",
+                ),
+                &split.segment_line,
+                split.segment_point,
+                &wordbreaks,
+            )?;
+            let spec = spec.clone();
+            if spec.funcname.is_none() && spec.command.is_none() && spec.words.is_none() {
+                return None;
+            }
+            // rubash#2610: when an alias hop governed, GNU restarts the
+            // lookup on the rebuilt line, so the generators bind the
+            // REBUILT word list (build_arg_list's $1/$3 come from it) and
+            // the rebuilt line text/point (bind_compfunc_variables).
+            let (cmd_name, prev_word, bind_words, cword, bind_line, bind_point): (
+                String,
+                String,
+                Vec<String>,
+                i64,
+                String,
+                usize,
+            ) = if words.is_empty() {
+                (
+                    "_EmptycmD_".to_string(),
+                    String::new(),
+                    Vec::new(),
+                    -1,
+                    split.segment_line.clone(),
+                    split.segment_point,
+                )
+            } else if let Some(rebuilt) = rebuilt {
+                let new_cword = cur_idx + (rebuilt.words.len() - words.len());
+                let prev = if new_cword >= 1 {
+                    rebuilt
+                        .words
+                        .get(new_cword - 1)
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                (
+                    rebuilt.words.first().cloned().unwrap_or_default(),
+                    prev,
+                    rebuilt.words,
+                    new_cword as i64,
+                    rebuilt.line,
+                    rebuilt.point,
+                )
+            } else {
+                let prev = if cur_idx >= 1 {
+                    words.get(cur_idx - 1).cloned().unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                (
+                    words.first().cloned().unwrap_or_default(),
+                    prev,
+                    words.clone(),
+                    cur_idx as i64,
+                    split.segment_line.clone(),
+                    split.segment_point,
+                )
+            };
+            let mut dynamic = crate::builtins::complete::CompgenDynamic::default();
+            // pcomplete.c:1520-1531 gen_progcomp_completions: the governing
+            // compspec's COPY becomes `pcomp_curcs` (with `pcomp_curcmd` =
+            // the original command name) for the duration of
+            // gen_compspec_completions — the window in which the -F function,
+            // -C command, and -W expansion run — and the previous values are
+            // restored afterwards (nesting-safe). A `compopt` executed by the
+            // completion function reads and mutates this copy
+            // (complete.def:866-886).
+            let saved_curcs = self.shell_state.pcomp_curcs.borrow_mut().take();
+            let saved_curcmd = self.shell_state.pcomp_curcmd.borrow_mut().take();
+            *self.shell_state.pcomp_curcs.borrow_mut() = Some(spec.clone());
+            *self.shell_state.pcomp_curcmd.borrow_mut() = Some(cmd_name.clone());
+            // rubash#1799: same PIPESTATUS cell rule as the compgen arm.
+            dynamic.pipestatus = self.pipestatus_listing();
+            // niubash#1147: same fd feed as the compgen arm.
+            dynamic.open_fds = self.open_fds();
+            if let Some(funcname) = spec.funcname.as_deref() {
+                let (candidates, status) = self.run_completion_function_live(
+                    funcname,
+                    &bind_line,
+                    bind_point,
+                    &bind_words,
+                    cword,
+                    &cmd_name,
+                    &cur_word,
+                    &prev_word,
+                );
+                if status == 124 {
+                    *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
+                    *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
+                    continue;
+                }
+                dynamic.function_candidates = candidates;
+            }
+            if let Some(command) = spec.command.as_deref() {
+                dynamic.command_candidates = self.run_completion_command_live(
+                    command,
+                    &bind_line,
+                    bind_point,
+                    &bind_words,
+                    cword,
+                    &cmd_name,
+                    &cur_word,
+                    &prev_word,
+                );
+            }
+            if let Some(wordlist) = spec.words.as_deref() {
+                match self.expand_compgen_wordlist(wordlist) {
+                    Ok(expanded) => dynamic.expanded_wordlist = Some(expanded),
+                    Err(_) => {
+                        // rubash#2587: GNU aborts this spec's whole
+                        // generation when the wordlist expansion fails
+                        // (gen_wordlist_matches jumps out) — the -F/-C
+                        // results gathered above are discarded with it.
+                        // The host channel carries no diagnostic; the
+                        // failure surfaces as no candidates from this
+                        // spec. Some(vec![]) (not None): None would fall
+                        // back to literal splitting and leak the unexpanded
+                        // wordlist text as candidates.
+                        dynamic.expanded_wordlist = Some(Vec::new());
+                        dynamic.function_candidates = Vec::new();
+                        dynamic.command_candidates = Vec::new();
+                    }
                 }
             }
+            // rubash#2572: read the (possibly compopt-mutated) governing
+            // copy's options back into the dynamic result BEFORE the
+            // restore discards it — GNU's `*foundp |= cs->options` fold.
+            // The registry spec itself is never mutated by a live
+            // completion (the mutation lives on the per-attempt copy).
+            if let Some(current) = self.shell_state.pcomp_curcs.borrow().as_ref() {
+                dynamic.options_override = Some(current.options);
+            }
+            // pcomplete.c:1530-1531: restore the enclosing completion context.
+            *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
+            *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
+            return Some(dynamic);
         }
-        // rubash#2572: read the (possibly compopt-mutated) governing
-        // copy's options back into the dynamic result BEFORE the
-        // restore discards it — GNU's `*foundp |= cs->options` fold.
-        // The registry spec itself is never mutated by a live
-        // completion (the mutation lives on the per-attempt copy).
-        if let Some(current) = self.shell_state.pcomp_curcs.borrow().as_ref() {
-            dynamic.options_override = Some(current.options);
-        }
-        // pcomplete.c:1530-1531: restore the enclosing completion context.
-        *self.shell_state.pcomp_curcs.borrow_mut() = saved_curcs;
-        *self.shell_state.pcomp_curcmd.borrow_mut() = saved_curcmd;
-        Some(dynamic)
+        None
     }
 
     /// pcomplete.c:1046 gen_shell_function_matches for a live completion:
@@ -884,11 +900,11 @@ impl Executor {
         cmd_name: &str,
         cur_word: &str,
         prev_word: &str,
-    ) -> Vec<String> {
+    ) -> (Vec<String>, i32) {
         if !self.has_function(funcname) {
             // GNU writes internal_error to the completion's stderr; the
             // host completion channel carries no stderr — no candidates.
-            return Vec::new();
+            return (Vec::new(), 1);
         }
         self.bind_compfunc_variables_live(line, point, words, cword);
         let args = [
@@ -896,12 +912,16 @@ impl Executor {
             cur_word.to_string(),
             prev_word.to_string(),
         ];
-        let _ = self.call_function(funcname, args);
+        let status = match self.call_function(funcname, args) {
+            Ok(code) => code,
+            Err(ExecuteError::Return(code)) => code,
+            Err(_) => 1,
+        };
         let reply = self
             .array_at_word_values("${COMPREPLY[@]}")
             .unwrap_or_default();
         self.unbind_compfunc_variables();
-        reply
+        (reply, status)
     }
 
     /// pcomplete.c:1140 gen_command_matches for a live completion: the -C
