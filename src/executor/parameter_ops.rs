@@ -675,6 +675,24 @@ pub(in crate::executor) fn parameter_substring(
     offset: isize,
     length: Option<isize>,
 ) -> String {
+    // Pure ASCII contains no raw-byte or literal-char markers, and every byte
+    // is a single character in both single-byte and multibyte locales.
+    if value.is_ascii() {
+        let len = value.len();
+        let Some(start) = parameter_substring_start(len, offset) else {
+            return String::new();
+        };
+        let take = match length {
+            Some(length) if length < 0 => {
+                let remaining = len.saturating_sub(start);
+                remaining.saturating_sub(length.unsigned_abs())
+            }
+            Some(length) => usize::try_from(length).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        };
+        let end = start.saturating_add(take).min(len);
+        return value[start..end].to_string();
+    }
     if !crate::locale::is_multi_byte() {
         return parameter_substring_bytes(value, offset, length);
     }
@@ -710,7 +728,8 @@ pub(in crate::executor) fn parameter_substring(
 /// the offset and length are raw byte counts, so `${V:0:2}` takes two bytes
 /// and can cut a multibyte sequence in half (intl4.sub under LC_CTYPE=C).
 fn parameter_substring_bytes(value: &str, offset: isize, length: Option<isize>) -> String {
-    let byte_count = locale_byte_span(value).len();
+    let raw = locale_byte_span(value);
+    let byte_count = raw.len();
     let Some(start) = parameter_substring_start(byte_count, offset) else {
         return String::new();
     };
@@ -722,7 +741,6 @@ fn parameter_substring_bytes(value: &str, offset: isize, length: Option<isize>) 
         Some(length) => usize::try_from(length).unwrap_or(usize::MAX),
         None => usize::MAX,
     };
-    let raw = locale_byte_span(value);
     let end = byte_count.min(start.saturating_add(take));
     crate::executor::substitution_metadata::bytes_to_shell_text(&raw[start..end])
 }
@@ -1286,5 +1304,31 @@ mod tests {
             crate::executor::substitution_metadata::shell_text_to_raw_bytes(&past_end),
             value.as_bytes()[1..].to_vec(),
         );
+    }
+
+    #[test]
+    fn parameter_substring_ascii_fastpath_matches_byte_mode() {
+        let samples = ["", "a", "abcdefghij"];
+        let offsets = [-12, -5, -1, 0, 1, 3, 10, 15];
+        let lengths = [
+            None,
+            Some(-5),
+            Some(-2),
+            Some(0),
+            Some(1),
+            Some(4),
+            Some(20),
+        ];
+        for sample in samples {
+            for &off in &offsets {
+                for &len in &lengths {
+                    assert_eq!(
+                        parameter_substring(sample, off, len),
+                        parameter_substring_bytes(sample, off, len),
+                        "mismatch for sample={sample:?} off={off} len={len:?}"
+                    );
+                }
+            }
+        }
     }
 }

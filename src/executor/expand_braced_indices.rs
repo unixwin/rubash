@@ -1298,6 +1298,13 @@ impl Executor {
 /// before counting (intl.tests: a=$'\303\251' is 1, not the 4 chars of two
 /// marker pairs).
 pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
+    // Pure ASCII contains neither U+E000 raw-byte markers nor U+E400 literal
+    // escapes, and every byte is a single character in both single-byte and
+    // multibyte locales.
+    if value.is_ascii() {
+        return value.len();
+    }
+
     // decode_raw_byte_markers also restores the E400 literal-char escape
     // (E400 + c -> c), so a value carrying user PUA data like
     // `$'\uE301'` (stored as E400 E301) must take the decode path too —
@@ -1307,10 +1314,12 @@ pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
     let has_sentinel =
         char::from_u32(crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE)
             .is_some_and(|sentinel| value.contains(sentinel));
-    let bytes = if has_sentinel || value.contains(literal_escape) {
-        crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes())
+    let decoded;
+    let bytes: &[u8] = if has_sentinel || value.contains(literal_escape) {
+        decoded = crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes());
+        &decoded
     } else {
-        value.as_bytes().to_vec()
+        value.as_bytes()
     };
 
     if !crate::locale::is_multi_byte() {
@@ -1321,7 +1330,7 @@ pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
     // mbrlen sequence — including glibc's extended 5/6-byte UTF-8 forms
     // — and one per byte of an invalid sequence (utf8_mblen,
     // locale.rs).
-    crate::locale::multibyte_char_count(&bytes)
+    crate::locale::multibyte_char_count(bytes)
 }
 
 #[cfg(test)]
@@ -1352,5 +1361,27 @@ mod fragment_path_tests {
         assert!(!sub_site_active());
         let _sibling = SubSiteGuard::new(4);
         assert_eq!(frozen_fragment_for("same"), None);
+    }
+
+    #[test]
+    fn parameter_char_length_ascii_fastpath_matches_decode_path() {
+        for sample in ["", "a", "hello world 1234567890", "\t\n !~"] {
+            assert_eq!(parameter_char_length(sample), sample.len());
+        }
+        // Non-ASCII UTF-8 and literal-char-escaped PUA still take the decode path.
+        let pua_escaped = format!(
+            "{}{}",
+            crate::executor::markers::LITERAL_CHAR_ESCAPE,
+            char::from_u32(0xE301).unwrap()
+        );
+        assert_eq!(parameter_char_length(&pua_escaped), 1);
+        let raw_utf8 = crate::executor::substitution_metadata::bytes_to_shell_text(&[0xC3, 0xA9]);
+        if crate::locale::is_multi_byte() {
+            assert_eq!(parameter_char_length(&raw_utf8), 1);
+            assert_eq!(parameter_char_length("café"), 4);
+        } else {
+            assert_eq!(parameter_char_length(&raw_utf8), 2);
+            assert_eq!(parameter_char_length("café"), 5);
+        }
     }
 }
