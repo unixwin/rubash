@@ -381,6 +381,17 @@ impl Executor {
             }
             return Some(apply_parameter_case_mod(value, operation, pattern));
         }
+        let values = self.indirect_target_values(target_name);
+        if !values.is_empty() {
+            let values = values
+                .into_iter()
+                .map(|value| apply_parameter_case_mod(&value, operation, pattern))
+                .collect::<Vec<_>>();
+            if target_name == "*" {
+                return Some(values.join(&self.ifs_first_char_separator()));
+            }
+            return Some(self.join_expanded_array_values(values, target_name));
+        }
 
         Some(String::new())
     }
