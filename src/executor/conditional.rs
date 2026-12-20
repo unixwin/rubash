@@ -2444,8 +2444,10 @@ mod ascii_clean_pattern_tests {
     fn non_ascii_or_marked_pairs_defer_to_the_gated_matchers() {
         assert_eq!(ascii_clean_pattern_matches("a*", "\u{e9}", false), None);
         assert_eq!(ascii_clean_pattern_matches("\u{e9}*", "a", false), None);
-        assert_eq!(ascii_clean_pattern_matches("a*", "a\u{1}b", false), None);
-        assert_eq!(ascii_clean_pattern_matches("a*", "a\u{e319}b", false), None);
+        let marked_ctrl = format!("a{}b", crate::executor::markers::PROMPT_IGNORE_START);
+        let marked_pua = format!("a{}b", crate::executor::markers::COMSUB_PAYLOAD_SENTINEL);
+        assert_eq!(ascii_clean_pattern_matches("a*", &marked_ctrl, false), None);
+        assert_eq!(ascii_clean_pattern_matches("a*", &marked_pua, false), None);
         assert!(ascii_clean_pattern_matches("a*", "a\tb\n", false).is_some());
     }
 }
