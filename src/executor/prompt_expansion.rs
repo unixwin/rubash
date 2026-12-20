@@ -313,6 +313,12 @@ impl Executor {
         if matches!(target_expr, "@" | "*") {
             return self.shell_state.positional_window().to_vec();
         }
+        if matches!(target_expr, "#" | "?" | "-" | "$" | "!") {
+            return self
+                .parameter_error_value(target_expr)
+                .into_iter()
+                .collect();
+        }
         if let Ok(index) = target_expr.parse::<usize>() {
             return self.numeric_parameter_value(index).into_iter().collect();
         }
