@@ -37,3 +37,6 @@ mod issue4725_sigcont_trap;
 mod issue4742_nested_shell_root_inheritance;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
+
+#[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
+mod issue4691_completion_printable_part;
