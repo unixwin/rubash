@@ -95,3 +95,56 @@ printf 'named_q=<%s>\n' "${!ref//0/Z}"
         "q=<Z>\nn=<THREE>\nf=<HBc>\nc=<HBC>\npid=ok\nnamed_q=<Z>\n"
     );
 }
+
+#[test]
+fn indirect_transform_unquoted_splits_quoted_casemod_pattern_and_star_ifs_join() {
+    // Thread 0: unquoted indirect @U transform undergoes IFS field splitting.
+    let out = run_script(
+        r#"
+arr=("a 1" "a 2")
+set -- 'arr[@]'
+printf '<%s>|' ${!1@U}; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "<A>|<1>|<A>|<2>|\n");
+
+    // Thread 1: quoted pattern in indirect case-mod stays literal while bare [ab] matches.
+    let out = run_script(
+        r#"
+arr=(a)
+ref='arr[@]'
+printf 'quoted=<%s> bare=<%s>\n' "${!ref^^"[ab]"}" "${!ref^^[ab]}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "quoted=<a> bare=<A>\n"
+    );
+
+    // Thread 2: indirect positional `*` in scalar assignment joins with IFS[0].
+    let out = run_script(
+        r#"
+ref='*'
+IFS=:
+set -- a b
+x="${!ref^^}"
+printf '<%s>\n' "$x"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "<A:B>\n");
+}
