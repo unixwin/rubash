@@ -157,7 +157,7 @@ src/expand/braces.rs::\(byte as char\)\.to_string\(\)
 src/lexer/word.rs::as_bytes\(\)\[name_start - 1\] as char
 src/parser/ast_print.rs::bytes\[index\] as char
 src/parser/token_actions.rs::Some\(c as char\)
-src/executor/parameter_replace.rs::&value\[cursor
+src/executor/parameter_replace/mod.rs::&value\[cursor
 # script_driver.rs (#1961 alias arm + speculative feeder): `cursor`/`nl`
 # are BYTE offsets, not char counters — `nl` comes from `find('\n')`, so it
 # indexes a 0x0A byte, and `cursor` is only ever 0 or `nl + 1`. 0x0A is
