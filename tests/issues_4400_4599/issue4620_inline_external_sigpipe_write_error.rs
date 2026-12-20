@@ -183,3 +183,115 @@ fn issue4620_windows_ignored_sigpipe_folds_inline_cat_and_sed() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn issue4620_external_stage_stdin_redirect_ignored_sigpipe_write_errors() {
+    let dir = std::env::temp_dir().join(format!(
+        "rubash-issue4620-ext-ignored-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let big = dir.join("big.txt");
+    let line = format!("{}\n", "abcdefghij".repeat(10));
+    std::fs::write(&big, line.repeat(2000)).expect("write big fixture");
+    let big_path = shell_path(&big);
+    let err_file = dir.join("cat_err.txt");
+    let err_path = shell_path(&err_file);
+
+    for (prog, stage) in [
+        ("cat", format!("cat < '{big_path}'")),
+        ("tr", format!("tr a A < '{big_path}'")),
+        ("tr", format!("tr -d z < '{big_path}'")),
+    ] {
+        let script = format!(
+            "trap '' PIPE\n\
+             {stage} | true\n\
+             echo \"PS=${{PIPESTATUS[0]}}:${{PIPESTATUS[1]}}\"\n"
+        );
+        let (code, stdout, stderr) = run_stdin(&script);
+        assert_eq!(code, Some(0), "{stage}: {stdout:?} {stderr:?}");
+        assert_eq!(
+            stdout.trim(),
+            "PS=1:0",
+            "{stage}: expected status 1:0 under trap '' PIPE, got {stdout:?} / {stderr:?}"
+        );
+        // GNU coreutils 9.x `cat` prints `cat: -: Broken pipe` on copy_file_range/stdin
+        // EPIPE, while older GNU / BSD / rubash print `{prog}: write error: Broken pipe`.
+        assert!(
+            stderr.contains(&format!("{prog}:")) && stderr.contains("Broken pipe"),
+            "{stage}: expected {prog} Broken pipe diagnostic, got {stderr:?}"
+        );
+    }
+
+    // Verify diagnostic routes through the stage's own fd-2 binding (`2>err`).
+    let redir_script = format!(
+        "trap '' PIPE\n\
+         cat < '{big_path}' 2>'{err_path}' | true\n\
+         echo \"PS=${{PIPESTATUS[0]}}:${{PIPESTATUS[1]}}\"\n"
+    );
+    let (code, stdout, stderr) = run_stdin(&redir_script);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout.trim(), "PS=1:0");
+    assert_eq!(stderr, "", "stage 2> must capture write-error diagnostic");
+    let captured = std::fs::read_to_string(&err_file).unwrap_or_default();
+    assert!(
+        captured.contains("cat:") && captured.contains("Broken pipe"),
+        "expected captured cat Broken pipe diagnostic, got {captured:?}"
+    );
+
+    // Merged `2>&1 | true` also closes the dead pipe cleanly without hanging or rewriting to 141.
+    let merged_script = format!(
+        "trap '' PIPE\n\
+         cat < '{big_path}' 2>&1 | true\n\
+         echo \"PS=${{PIPESTATUS[0]}}:${{PIPESTATUS[1]}}\"\n"
+    );
+    let (code, stdout, stderr) = run_stdin(&merged_script);
+    assert_eq!(code, Some(0));
+    assert_eq!(stdout.trim(), "PS=1:0");
+    assert_eq!(stderr, "");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn issue4620_external_stage_stdin_redirect_default_and_caught_sigpipe_141() {
+    let dir = std::env::temp_dir().join(format!(
+        "rubash-issue4620-ext-default-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create scratch dir");
+    let big = dir.join("big.txt");
+    let line = format!("{}\n", "abcdefghij".repeat(10));
+    std::fs::write(&big, line.repeat(2000)).expect("write big fixture");
+    let big_path = shell_path(&big);
+
+    for (label, trap_line) in [("default", ""), ("caught", "trap 'echo CAUGHT >&2' PIPE")] {
+        for stage in [
+            format!("cat < '{big_path}'"),
+            format!("tr a A < '{big_path}'"),
+        ] {
+            let script = format!(
+                "{trap_line}\n\
+                 {stage} | true\n\
+                 echo \"PS=${{PIPESTATUS[0]}}:${{PIPESTATUS[1]}}\"\n"
+            );
+            let (code, stdout, stderr) = run_stdin(&script);
+            assert_eq!(code, Some(0), "{label}/{stage}: {stdout:?} {stderr:?}");
+            assert_eq!(
+                stdout.trim(),
+                "PS=141:0",
+                "{label}/{stage}: expected silent 141:0, got {stdout:?} / {stderr:?}"
+            );
+            assert_eq!(
+                stderr, "",
+                "{label}/{stage}: must stay silent without firing trap or write error"
+            );
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
