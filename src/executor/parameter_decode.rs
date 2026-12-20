@@ -189,6 +189,12 @@ fn classify_staged_pattern_atoms(pat: &[char]) -> Option<Vec<PatternAtom>> {
                 i += 1;
             }
             '[' => {
+                // Fast paths only use a SingleAtom in `*<SingleAtom>` or
+                // `<SingleAtom>*`; if any non-Star atom preceded `[`, no atom
+                // fast path can apply, so skip bracket parsing entirely.
+                if atoms.iter().any(|a| !matches!(a, PatternAtom::Star)) {
+                    return None;
+                }
                 let (_, next) = super::conditional::pattern::case_pattern_atom_matches(
                     pat, i, 'a', false, false,
                 );

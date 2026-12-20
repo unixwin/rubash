@@ -80,6 +80,32 @@ x=${v%Q}; printf 'nonascii_lit=%d\n' "${#x}"
             "locale={locale} took {elapsed:?}, expected linear-time completion (<10s even in debug)"
         );
     }
+
+    // Measure each representative pattern family individually so a quadratic
+    // regression in any single case cannot hide under a combined budget.
+    let per_case_probes = [
+        ("ascii_lit", "v=$s:tail; x=${v%%:*}; y=${v#*:}"),
+        ("bracket", "v=$s:tail; x=${v%%[:;]*}; y=${v#*[:;]}"),
+        ("newline", "N=$'\n'; v=$s$N'tail'; x=${v%%$N*}; y=${v#*$N}"),
+        ("ctrl", "S=$'\x01'; v=$s$S'tail'; x=${v%%$S*}; y=${v#*$S}"),
+        ("nonascii", "v=é$s:tail; x=${v%%:*}; y=${v#*:}"),
+    ];
+    for (name, body) in per_case_probes {
+        let probe_script = format!(r#"n=40000; printf -v s '%*s' "$n" ''; s=${{s// /a}}; {body}"#);
+        let start = Instant::now();
+        let out = run_with_locale("C.UTF-8", &probe_script);
+        let elapsed = start.elapsed();
+        assert!(
+            out.status.success(),
+            "per-case probe {name} failed: stderr={:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            elapsed.as_secs_f64() < 2.0,
+            "per-case probe {name} took {:.3}s, expected < 2.0s",
+            elapsed.as_secs_f64()
+        );
+    }
 }
 
 #[test]
@@ -167,6 +193,41 @@ printf 'res=%s|%s\n' "${v#$pat}" "${v%$pat}"
     assert!(
         elapsed.as_secs_f64() < 2.0,
         "many unclosed `[` took {:.3}s, expected < 2.0s",
+        elapsed.as_secs_f64()
+    );
+}
+
+#[test]
+fn issue4649_malformed_posix_bracket_members_no_quadratic_scan() {
+    let script = r#"
+v='abc'
+colon=$(printf '%08000d' 0 | sed 's/0/[:/g')
+dot=$(printf '%08000d' 0 | sed 's/0/[./g')
+eq=$(printf '%08000d' 0 | sed 's/0/[=/g')
+
+p1="z[${colon}x]"
+p2="*[${colon}x]"
+p3="[${dot}x]*"
+p4="[${eq}x]*"
+printf 'res=%s|%s|%s|%s
+' "${v#$p1}" "${v#$p2}" "${v%$p3}" "${v%$p4}"
+"#;
+    let start = Instant::now();
+    let out = run_with_locale("C", script);
+    let elapsed = start.elapsed();
+    assert!(
+        out.status.success(),
+        "failed: stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "res=abc|abc|abc|abc
+"
+    );
+    assert!(
+        elapsed.as_secs_f64() < 2.0,
+        "malformed POSIX bracket scan took {:.3}s, expected < 2.0s",
         elapsed.as_secs_f64()
     );
 }
