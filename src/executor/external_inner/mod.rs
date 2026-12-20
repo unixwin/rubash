@@ -2273,7 +2273,7 @@ impl Executor {
             .exec_replace_shlvl_snapshot
             .get()
             .unwrap_or_else(|| self.current_shlvl_value());
-        (current - 1).max(0).to_string()
+        current.saturating_sub(1).max(0).to_string()
     }
 
     /// Raw-fork direct async spawn (rubash#2925, unix only).
