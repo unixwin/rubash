@@ -126,6 +126,7 @@ mod job_builtins;
 mod job_control_wait;
 mod limit_builtins;
 mod lookup_paths;
+pub(crate) mod loop_plan;
 mod loop_select;
 mod mapfile_builtin;
 mod mapfile_helpers;
