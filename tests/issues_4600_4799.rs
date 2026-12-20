@@ -33,6 +33,8 @@ mod issue4768_subscript_nested_arith_expansion;
 
 #[path = "issues_4600_4799/issue4679_piped_interactive_history_replay.rs"]
 mod issue4679_piped_interactive_history_replay;
+#[path = "issues_4600_4799/issue4681_assoc_declare_p_bucket_order.rs"]
+mod issue4681_assoc_declare_p_bucket_order;
 #[path = "issues_4600_4799/issue4682_quoted_null_field_anchoring.rs"]
 mod issue4682_quoted_null_field_anchoring;
 #[path = "issues_4600_4799/issue4684_unquoted_command_word_escape.rs"]

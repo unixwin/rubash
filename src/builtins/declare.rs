@@ -616,6 +616,7 @@ where
     let mut nameref = false;
     let mut trace = false;
     let mut unset_trace = false;
+    let mut force_global = false;
     let mut readonly = false;
     let mut unset_export = false;
     let mut unset_array = false;
@@ -700,6 +701,9 @@ where
                         // clears it.
                         b't' if set_attr => trace = true,
                         b't' => unset_trace = true,
+                        b'g' if set_attr => {
+                            force_global = true;
+                        }
                         b'g' | b'G' | b'I' => {
                             // TODO(variables.c/builtins/declare.def): `-g` forces
                             // global scope inside functions. Rubash has one
@@ -1361,7 +1365,28 @@ where
             let base = base.split('[').next().unwrap_or(base);
             base.to_string()
         })
-        .filter(|base| variables.contains_key(base) || frame_locals.iter().any(|n| n == base))
+        .filter(|base| {
+            variables.contains_key(base)
+                || variables.is_marked(DECLARED_UNSET_VARS, base)
+                || frame_locals.iter().any(|n| n == base)
+        })
+        .collect();
+    // Also snapshot which operands were ALREADY associative arrays before
+    // `assign_declare_names` runs: compound and element assignments pre-mark
+    // `ASSOC_VARS` during the bind pass, which would otherwise hide the
+    // scalar->assoc conversion from `apply_declare_attrs` (rubash#4681).
+    let preexisting_assocs: std::collections::HashSet<String> = attr_names
+        .iter()
+        .map(|name| {
+            let base = name
+                .split_once('=')
+                .map(|(base, _)| base)
+                .unwrap_or(name)
+                .trim_end_matches('+');
+            let base = base.split('[').next().unwrap_or(base);
+            base.to_string()
+        })
+        .filter(|base| variables.is_marked(ASSOC_VARS, base))
         .collect();
     // GNU declare.def:389-406: with -p the builtin is display-only —
     // the pflag branch runs before all making-variables machinery, so a
@@ -1375,7 +1400,7 @@ where
             variables,
             frame_locals,
             nameref_marks,
-            in_function,
+            in_function && !force_global,
             array,
             assoc,
             integer,
@@ -1442,7 +1467,9 @@ where
             attr_status,
             &deleted_names,
             &preexisting_vars,
+            &preexisting_assocs,
             in_function,
+            force_global,
             diag,
             prolog,
         )?;
