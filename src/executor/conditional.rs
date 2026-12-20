@@ -28,6 +28,7 @@ use args::{
     reassemble_extglob_args, restore_numeric_decimal_regex_escapes,
 };
 
+pub(in crate::executor) use args::ascii_clean_pattern_matches;
 pub(super) use args::simple_grep_pattern_matches;
 pub(crate) use extglob::extglob_case_pattern_matches;
 #[allow(unused_imports)]
@@ -2405,5 +2406,48 @@ mod conditional_regex_cache_tests {
                 "cache hit for {pattern:?} should fail cleanly"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod ascii_clean_pattern_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_clean_pairs_match_the_gated_matchers() {
+        let cases = [
+            ("a*", "abc"),
+            ("a*", "xbc"),
+            ("abc", "abc"),
+            ("*", ""),
+            ("[ab]", "a"),
+            ("[ab]", "c"),
+            ("a?c", "abc"),
+            ("*b*", "abc"),
+            ("A*", "abc"),
+        ];
+        for (pattern, word) in cases {
+            assert_eq!(
+                ascii_clean_pattern_matches(pattern, word, false),
+                Some(case_pattern_matches(pattern, word)),
+                "{pattern} vs {word}"
+            );
+            assert_eq!(
+                ascii_clean_pattern_matches(pattern, word, true),
+                Some(case_pattern_matches_nocase(pattern, word)),
+                "nocase {pattern} vs {word}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_ascii_or_marked_pairs_defer_to_the_gated_matchers() {
+        assert_eq!(ascii_clean_pattern_matches("a*", "\u{e9}", false), None);
+        assert_eq!(ascii_clean_pattern_matches("\u{e9}*", "a", false), None);
+        let marked_ctrl = format!("a{}b", crate::executor::markers::PROMPT_IGNORE_START);
+        let marked_pua = format!("a{}b", crate::executor::markers::COMSUB_PAYLOAD_SENTINEL);
+        assert_eq!(ascii_clean_pattern_matches("a*", &marked_ctrl, false), None);
+        assert_eq!(ascii_clean_pattern_matches("a*", &marked_pua, false), None);
+        assert!(ascii_clean_pattern_matches("a*", "a\tb\n", false).is_some());
     }
 }
