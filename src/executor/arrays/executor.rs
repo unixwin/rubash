@@ -1575,6 +1575,12 @@ impl Executor {
                 // single word (dollar_star) while `@` stays per-word.
                 return Some(vec![values.join(&self.ifs_first_char_separator())]);
             }
+            if raw_var_name.starts_with('!') && !quoted_array_word {
+                return Some(field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                ));
+            }
             return Some(values);
         }
         if !array_value_transform_splits_words(transform) {
@@ -1631,6 +1637,12 @@ impl Executor {
             // with dollar_star (IFS[0]); an unquoted `*` stays a per-element
             // word list that the caller field-splits (W_SPLITSPACE).
             return Some(vec![values.join(&self.ifs_first_char_separator())]);
+        }
+        if raw_var_name.starts_with('!') && !quoted_array_word {
+            return Some(field_split_array_values_with_ifs(
+                values,
+                self.shell_state.env_vars.get("IFS").map(String::as_str),
+            ));
         }
         Some(values)
     }
@@ -1698,7 +1710,7 @@ impl Executor {
             if self.pattern_word_is_silent(var_name, false, false) {
                 return Some(vec![]);
             }
-            let pattern = self.expand_embedded_parameters(pattern);
+            let pattern = self.expand_parameter_pattern_word(pattern);
             return self
                 .array_modified_word_values(&target, quoted_array_word, |value| {
                     apply_parameter_case_mod(value, operation, &pattern)
