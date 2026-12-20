@@ -449,7 +449,7 @@ impl GroupScanFeeder {
         // issue #241 admission: the leading_ws capture feeds five consumers
         // (arithmetic_command.rs `(( ))` raw text, arithmetic_for.rs
         // `for ((;;))` parts, case_command.rs's offending-line echo,
-        // conditional_command.rs's `[[ ]]` body/regexp fragments, and the
+        // conditional_command/args_expr.rs's `[[ ]]` body/regexp fragments, and the
         // lexer's own `=~` RHS end decision in record_token, which reads
         // the token stream of the SAME pass), and all five read tokens
         // INSIDE a construct whose opener either contributes literal bytes
