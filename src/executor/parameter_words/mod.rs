@@ -778,7 +778,18 @@ impl Executor {
                 return self
                     .parameter_operator_value(var_name)
                     .map(|value| shell_safe_value(&value))
-                    .unwrap_or_else(|| self.expand_embedded_parameters(word));
+                    .unwrap_or_else(|| {
+                        if let Some(key) =
+                            crate::executor::expand_braced_indices::sub_site_key(name)
+                        {
+                            if let Some(resolved) =
+                                crate::executor::expand_braced_indices::assign_applied_lookup(&key)
+                            {
+                                return resolved;
+                            }
+                        }
+                        self.expand_embedded_parameters(word)
+                    });
             }
         }
 
@@ -1671,6 +1682,21 @@ impl Executor {
                     .parameter_operator_value(var_name)
                     .map(|value| shell_safe_value(&value))
                     .unwrap_or_else(|| {
+                        // Mirror the `:=` arm above (GNU subst.c:9777 ->
+                        // subst.c:10346 `case '='` -> parameter_brace_expand_rhs):
+                        // reuse the pre-scan's memoized alternate value when
+                        // AEPV_MEMO still holds the pre-assignment `None` for
+                        // an array-element target (`"${a[0]= "$@" }"`,
+                        // `"${a[0]=$(cmd)}"`).
+                        if let Some(key) =
+                            crate::executor::expand_braced_indices::sub_site_key(name)
+                        {
+                            if let Some(resolved) =
+                                crate::executor::expand_braced_indices::assign_applied_lookup(&key)
+                            {
+                                return resolved;
+                            }
+                        }
                         let word = self.tilde_expand_operator_word(word, context);
                         // GNU parameter_brace_expand_word sets
                         // expand_no_split_dollar_star for op == '='
@@ -2297,7 +2323,21 @@ impl Executor {
             if self.parameter_operator_value(name).is_some() {
                 return;
             }
+            // Mirror the `:=` arm above (GNU subst.c:9777 -> subst.c:10346
+            // `case '='` -> parameter_brace_expand_rhs): memoize the resolved
+            // alternate under the cross-pass site key so later passes reuse it
+            // instead of re-expanding when AEPV_MEMO still holds pre-bind None
+            // for an array-element target.
+            let assign_site = crate::executor::expand_braced_indices::sub_site_key(inner);
+            if let Some(key) = &assign_site {
+                if crate::executor::expand_braced_indices::assign_applied_lookup(key).is_some() {
+                    return;
+                }
+            }
             let value = self.expand_assignment_alternate_mut(value, double_quoted);
+            if let Some(key) = assign_site {
+                crate::executor::expand_braced_indices::assign_applied_store(key, value.clone());
+            }
             // Same bind-side dequote as the `:=` arm above (GNU subst.c:8096
             // dequote_string -> subst.c:8151 bind_variable): the double-quoted
             // context's IFS_GLUE whitespace protection is word-local and must
