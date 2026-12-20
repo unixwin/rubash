@@ -5,10 +5,11 @@ use std::collections::HashSet;
 use std::fs;
 
 mod args_and_devices;
+mod devices_and_tree;
 mod pathmatrix_and_pwd;
 
 #[cfg(windows)]
-use args_and_devices::{child_argv, i164_fixture_root, i164_rooted_env};
+use devices_and_tree::{child_argv, i164_fixture_root, i164_rooted_env};
 #[cfg(windows)]
 use pathmatrix_and_pwd::windows_shell_path;
 
