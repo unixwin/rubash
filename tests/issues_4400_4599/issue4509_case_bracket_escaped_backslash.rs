@@ -85,3 +85,24 @@ fn bracket_mixing_quoted_quote_and_backslash_rejects_other_words() {
         "no\n",
     );
 }
+
+/// Escaped backslash before `~` does not make the following run word-initial:
+/// `\\~/x` must match literal `\~/x`, not `\$HOME/x`.
+#[test]
+fn escaped_backslash_before_tilde_does_not_tilde_expand() {
+    expect(
+        r#"HOME=/tmp/h; case '\/tmp/h/x' in \\~/x) echo yes;; *) echo no;; esac"#,
+        "no
+",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '\~/x' in \\~/x) echo yes;; *) echo no;; esac"#,
+        "yes
+",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '/tmp/h/x' in ~/x) echo yes;; *) echo no;; esac"#,
+        "yes
+",
+    );
+}

@@ -1112,7 +1112,7 @@ impl Executor {
                 if chars[index] == '\\' {
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
                     }
                     // Emit the pair verbatim; a trailing lone `\` emits
                     // alone (the matcher reads it as a literal backslash).
@@ -1144,7 +1144,7 @@ impl Executor {
                     // passing through expansion here.
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
                     }
                     output.push('\\');
                     output.push(if chars[index] == crate::executor::markers::DATA_DQUOTE {
@@ -1177,7 +1177,7 @@ impl Executor {
                     // (rubash#1092).
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
                     }
                     output.push('\\');
                     output.push('\\');
@@ -1189,7 +1189,7 @@ impl Executor {
             }
             if run_start < chars.len() {
                 let run: String = chars[run_start..].iter().collect();
-                output.push_str(&self.expand_case_pattern_run(&run));
+                output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
             }
             let restored = output.replace(PROTECTED_CASE_PATTERN_BACKSLASH, "\\");
             // No surrounding-quote strip: quotes at the edges of the
@@ -1212,8 +1212,22 @@ impl Executor {
     /// applied to the protected text (rubash#2421). The decode runs in
     /// expansion-result mode: quote characters the expansion produced
     /// are data, not pattern quoting (rubash#2428).
-    fn expand_case_pattern_run(&mut self, run: &str) -> String {
-        let expanded = self.expand_word_mut(run);
+    fn expand_case_pattern_run(&mut self, run: &str, at_word_start: bool) -> String {
+        let expanded = if at_word_start {
+            self.expand_word_mut(run)
+        } else {
+            // Continuation runs after an escape pair are not word-initial:
+            // keep embedded parameter/command/arithmetic expansion (including
+            // `:=` assignment side effects) without re-running word-initial
+            // tilde expansion on a following literal `~` (e.g. `\\~/x`).
+            let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
+            let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
+            self.apply_parameter_assignment_expansions_in_word(run);
+            self.expand_embedded_parameters_mut_with_context(
+                run,
+                SubstitutionQuoteContext::Unquoted,
+            )
+        };
         decode_case_pattern_expansion(&expanded)
     }
 
