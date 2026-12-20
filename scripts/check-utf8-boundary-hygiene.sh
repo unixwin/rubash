@@ -49,7 +49,7 @@ src/builtins/bind/mod.rs::\(upper as u8 & 0x1f\) as char
 # cd.rs: `windows_bare_drive_operand` folds a bare `D:` operand to the `/d/`
 # slash-drive form (niubash#481); `bytes[0].is_ascii_alphabetic()` on the same
 # condition pins the widened byte to ASCII, never a UTF-8 continuation byte.
-src/builtins/cd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/builtins/cd/resolve.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/builtins/cd/paths.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 # printf/longdouble.rs: `decimal_digit_char` widens a decimal digit value
 # (0-9 by construction, debug_asserted) — never a UTF-8 continuation byte.
