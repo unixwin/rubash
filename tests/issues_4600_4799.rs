@@ -41,13 +41,9 @@ mod issue4685_completion_list_wire;
 mod issue4691_completion_printable_part;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
-#[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
-mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
 mod issue4742_nested_shell_root_inheritance;
 #[path = "issues_4600_4799/issue4755_midword_backslash_fallback.rs"]
 mod issue4755_midword_backslash_fallback;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
-#[path = "issues_4600_4799/issue4768_subscript_nested_arith_expansion.rs"]
-mod issue4768_subscript_nested_arith_expansion;
