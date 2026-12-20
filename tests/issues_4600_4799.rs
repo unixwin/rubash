@@ -26,6 +26,8 @@ mod issue4660_redirect_target_expanded_once;
 mod issue4661_sleep_fastpath_redirects;
 #[path = "issues_4600_4799/issue4677_builtin_merged_stream_order.rs"]
 mod issue4677_builtin_merged_stream_order;
+#[path = "issues_4600_4799/issue4678_array_default_assign_memo.rs"]
+mod issue4678_array_default_assign_memo;
 #[path = "issues_4600_4799/issue4729_handout_does_not_drain_parent.rs"]
 mod issue4729_handout_does_not_drain_parent;
 #[path = "issues_4600_4799/issue4768_subscript_nested_arith_expansion.rs"]

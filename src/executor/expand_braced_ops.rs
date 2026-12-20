@@ -120,15 +120,30 @@ impl Executor {
             }
         }
         if let Some((var_name, word)) = split_once_outside_subscript(name, '=') {
+            if let Some(value) = self.parameter_operator_value(var_name) {
+                return Some(super::parameter_words::dequote_stored_parameter_value(
+                    shell_safe_value(&value),
+                ));
+            }
+            // Mirror the `:=` arm above (GNU subst.c:9777 -> subst.c:10346
+            // `case '='` -> parameter_brace_expand_rhs): reuse the pre-scan's
+            // memoized alternate when AEPV_MEMO still holds pre-bind `None`
+            // for an array-element target.
+            if let Some(key) = crate::executor::expand_braced_indices::sub_site_key(name) {
+                if let Some(resolved) =
+                    crate::executor::expand_braced_indices::assign_applied_lookup(&key)
+                {
+                    return Some(super::parameter_words::dequote_stored_parameter_value(
+                        resolved,
+                    ));
+                }
+            }
             // GNU parameter_brace_expand_word sets expand_no_split_dollar_star
             // for op == '=' (subst.c:4487). This makes unquoted $* with null
             // IFS join with IFS[0] inside the value (exp11.sub ${c=${*/}}).
             let old = super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.get());
             super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.set(true));
-            let result = self
-                .parameter_operator_value(var_name)
-                .map(|value| shell_safe_value(&value))
-                .unwrap_or_else(|| self.expand_parameter_word(word));
+            let result = self.expand_parameter_word(word);
             super::expand_braced_replacement::ASSIGNMENT_RHS.with(|f| f.set(old));
             // GNU parameter_brace_expand_rhs (subst.c:8172): the `=` result
             // is quote_escapes'd — its CTLNUL is field-internal data, never
