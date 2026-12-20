@@ -662,7 +662,7 @@ impl Executor {
 
         for (index, word) in words.iter().enumerate() {
             let raw = raws.get(index).copied().flatten();
-            if expand_next && !crate::executor::command_prepare::raw_word_is_quoted(raw) {
+            if expand_next && !raw_word_suppresses_alias_expansion(raw) {
                 let mut seen = Vec::new();
                 let (mut alias_words, alias_expand_next) = self.expand_alias_word(word, &mut seen);
                 // The word came from an alias VALUE only when the table has
@@ -828,13 +828,12 @@ impl Executor {
             return Ok(false);
         }
 
-        // Bash never expands a quoted word as an alias (`'hi'` / `"hi"`).
+        // Bash never expands a quoted or backslash-escaped word as an alias
+        // (`'hi'`, `"hi"`, `\hi`).
         let word_is_quoted = cmd
             .word_metadata
             .first()
-            .map(|metadata| {
-                crate::executor::command_prepare::raw_word_is_quoted(Some(&metadata.raw))
-            })
+            .map(|metadata| raw_word_suppresses_alias_expansion(Some(&metadata.raw)))
             .unwrap_or(false);
         if word_is_quoted {
             return Ok(false);
@@ -1086,4 +1085,14 @@ fn alias_value_starts_reserved_word(value: &str) -> bool {
                 | "coproc",
         )
     )
+}
+
+/// Bash suppresses alias expansion for both quoted command words (`'hi'`,
+/// `"hi"`) and unquoted leading-backslash escapes (`\hi`, rubash#4684).
+/// `raw_word_is_quoted` only checks quote delimiters, so direct-AST execution
+/// (which does not set `__RUBASH_ALIAS_STREAMED`) must also check for a
+/// leading unquoted backslash on the raw command word.
+fn raw_word_suppresses_alias_expansion(raw: Option<&str>) -> bool {
+    crate::executor::command_prepare::raw_word_is_quoted(raw)
+        || raw.is_some_and(|raw| raw.starts_with('\\'))
 }
