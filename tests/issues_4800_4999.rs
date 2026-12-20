@@ -10,3 +10,5 @@ mod issue4846_indirect_dollar_patsub_and_hash_prefix;
 mod issue4862_exec_shlvl_i64_min;
 #[path = "issues_4800_4999/issue4870_quoted_decl_compound_syntax_error.rs"]
 mod issue4870_quoted_decl_compound_syntax_error;
+#[path = "issues_4800_4999/issue4880_indirect_transform_assignment_rhs.rs"]
+mod issue4880_indirect_transform_assignment_rhs;

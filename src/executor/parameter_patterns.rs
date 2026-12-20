@@ -212,12 +212,49 @@ impl Executor {
             if transform == ParameterTransform::KeyValueSplit {
                 return Some(self.parameter_key_value_transform(target_name, false));
             }
+            if matches!(target_name.as_str(), "@" | "*") {
+                // rubash#4880: GNU parameter_brace_transform serializes indirect
+                // positional `@`/`*` transforms with a literal space separator
+                // regardless of IFS (including in assignment-RHS context).
+                return Some(
+                    self.shell_state
+                        .positional_window()
+                        .iter()
+                        .map(|value| self.apply_parameter_transform_value(value, transform))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
             if matches!(target_name.as_str(), "#" | "?" | "-" | "$" | "!")
                 || target_name.parse::<usize>().is_ok()
             {
                 return Some(
                     self.parameter_error_value(target_name)
                         .map(|value| self.apply_parameter_transform_value(&value, transform))
+                        .unwrap_or_default(),
+                );
+            }
+            if let Some(array_name) = target_name
+                .strip_suffix("[@]")
+                .or_else(|| target_name.strip_suffix("[*]"))
+            {
+                // rubash#4880: indirect `arr[@]`/`arr[*]` transforms in scalar/RHS
+                // expansion mirror direct braced array transforms.
+                return Some(
+                    self.parameter_array_storage(array_name)
+                        .map(|value| {
+                            let values = array_values(&value)
+                                .into_iter()
+                                .map(|value| {
+                                    self.apply_parameter_transform_value(&value, transform)
+                                })
+                                .collect::<Vec<_>>();
+                            if self.inside_assignment_rhs.get() {
+                                values.join(&self.ifs_first_char_separator())
+                            } else {
+                                self.join_expanded_array_values(values, target_name)
+                            }
+                        })
                         .unwrap_or_default(),
                 );
             }
