@@ -212,6 +212,15 @@ impl Executor {
             if transform == ParameterTransform::KeyValueSplit {
                 return Some(self.parameter_key_value_transform(target_name, false));
             }
+            if matches!(target_name.as_str(), "#" | "?" | "-" | "$" | "!")
+                || target_name.parse::<usize>().is_ok()
+            {
+                return Some(
+                    self.parameter_error_value(target_name)
+                        .map(|value| self.apply_parameter_transform_value(&value, transform))
+                        .unwrap_or_default(),
+                );
+            }
             let value = self.array_element_parameter_value(target_name).or_else(|| {
                 self.shell_state
                     .env_vars

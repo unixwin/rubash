@@ -202,6 +202,13 @@ impl Executor {
                     .unwrap_or_default(),
             );
         }
+        if matches!(var_name, "#" | "?" | "-" | "$" | "!") {
+            return Some(
+                self.parameter_error_value(var_name)
+                    .map(|value| self.apply_parameter_transform_value(&value, transform))
+                    .unwrap_or_default(),
+            );
+        }
         if let Some(value) = self.array_element_parameter_value(var_name) {
             return Some(self.apply_parameter_transform_value(&value, transform));
         }
@@ -430,7 +437,7 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
             index += 1;
             continue;
         }
-        if nested == 0 && matches!(b, b'#' | b'%') {
+        if nested == 0 && index > 0 && matches!(b, b'#' | b'%') {
             let repeated = bytes.get(index + 1) == Some(&b);
             let operator = match (b, repeated) {
                 (b'#', true) => PatternRemoval::LongestPrefix,
@@ -493,7 +500,7 @@ mod pattern_split_equiv_tests {
                 index += 1;
                 continue;
             }
-            if nested == 0 && matches!(ch, '#' | '%') {
+            if nested == 0 && byte_index > 0 && matches!(ch, '#' | '%') {
                 let repeated = chars.get(index + 1).is_some_and(|(_, next)| *next == ch);
                 let operator = match (ch, repeated) {
                     ('#', true) => PatternRemoval::LongestPrefix,
