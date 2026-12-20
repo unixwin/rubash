@@ -185,3 +185,48 @@ printf '<%s>
 "
     );
 }
+
+#[test]
+fn indirect_positional_at_and_star_preserve_boundaries_in_transforms() {
+    let out = run_script(
+        r#"
+set -- '@' 'a b' c
+printf '<%s>
+' "${!1@Q}"
+echo '---'
+printf '<%s>
+' "${!1@U}"
+echo '---'
+printf '<%s>
+' ${!1@U}
+echo '---'
+set -- '*' 'a b' c
+IFS=:
+printf '<%s>
+' "${!1@U}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<'@'>
+<'a b'>
+<'c'>
+---
+<@>
+<A B>
+<C>
+---
+<@>
+<A>
+<B>
+<C>
+---
+<*:A B:C>
+"
+    );
+}
