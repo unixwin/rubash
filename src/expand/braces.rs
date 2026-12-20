@@ -20,7 +20,7 @@ pub(crate) fn has_brace_expansion(text: &str) -> bool {
         if etype == BRACE_COMMA {
             return true;
         }
-        if etype == BRACE_SEQ && expand_range_tagged(amble).is_some_and(|seq| seq.len() > 1) {
+        if etype == BRACE_SEQ && range_would_expand_multiple(amble) {
             return true;
         }
         rest = &rest[close + 1..];
@@ -79,6 +79,9 @@ fn brace_expand_tagged(text: &str) -> Vec<BraceProduct> {
     let tack: Vec<BraceProduct> = if etype == BRACE_SEQ {
         // valid_seqterm already passed, try expand_seqterm
         if let Some(seq) = expand_range_tagged(amble) {
+            if preamble.is_empty() && postamble.is_empty() {
+                return seq;
+            }
             seq
         } else {
             // GNU: if sequence expansion fails (overflow etc) and postamble non-empty,
@@ -966,6 +969,55 @@ fn expand_range(s: &str) -> Option<Vec<String>> {
         .map(|products| products.into_iter().map(|product| product.text).collect())
 }
 
+/// Zero-allocation O(1) counterpart of `expand_range_tagged(s).is_some_and(|v| v.len() > 1)`
+/// for `has_brace_expansion`: validates syntax and checked element count without
+/// allocating any `BraceProduct` strings.
+fn range_would_expand_multiple(s: &str) -> bool {
+    let mut parts = s.split("..");
+    let Some(left) = parts.next() else {
+        return false;
+    };
+    let Some(right) = parts.next() else {
+        return false;
+    };
+    let step_str = parts.next();
+    if parts.next().is_some() || left.is_empty() || right.is_empty() {
+        return false;
+    }
+    let step = match step_str {
+        None => 1i64,
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(v) => v.abs().max(1),
+            Err(_) => return false,
+        },
+    };
+    if let (Ok(start), Ok(end)) = (left.parse::<i64>(), right.parse::<i64>()) {
+        let Some(prevn) = (if start < end {
+            end.checked_sub(start)
+        } else {
+            start.checked_sub(end)
+        }) else {
+            return false;
+        };
+        let Ok(q) = usize::try_from(prevn / step) else {
+            return false;
+        };
+        return q.checked_add(1).is_some_and(|count| count > 1);
+    }
+    let start = left.as_bytes()[0];
+    let end = right.as_bytes()[0];
+    if left.len() == 1
+        && right.len() == 1
+        && start.is_ascii_alphabetic()
+        && end.is_ascii_alphabetic()
+    {
+        let diff = (start as i32 - end as i32).unsigned_abs() as usize;
+        let step_u = usize::try_from(step).unwrap_or(usize::MAX);
+        return diff / step_u + 1 > 1;
+    }
+    false
+}
+
 fn expand_range_tagged(s: &str) -> Option<Vec<BraceProduct>> {
     let parts = s.split("..").collect::<Vec<_>>();
     let ([left, right] | [left, right, _]) = parts.as_slice() else {
@@ -1466,5 +1518,53 @@ mod tests {
         // literal (`{a..A}`echo Q``'s `` ` `` element product).
         assert_eq!(unclosed_backquote_index("``echo Q`"), None);
         assert_eq!(unclosed_backquote_index("`x`y`"), None);
+    }
+}
+
+#[cfg(test)]
+mod brace_seq_fastpath_tests {
+    use super::*;
+
+    #[test]
+    fn range_would_expand_multiple_matches_expand_range_tagged() {
+        let samples = [
+            "1..1",
+            "1..50",
+            "01..05",
+            "5..1..2",
+            "1..5..0",
+            "1..5..-2",
+            "1..99999999999999999999999",
+            "-9223372036854775808..9223372036854775807",
+            "a..a",
+            "a..z",
+            "a..A",
+            "a..z..3",
+            "a..1",
+            "..5",
+            "1..",
+            "1..2..3..4",
+        ];
+        for s in samples {
+            let expected = expand_range_tagged(s).is_some_and(|v| v.len() > 1);
+            assert_eq!(
+                range_would_expand_multiple(s),
+                expected,
+                "mismatch on range {s:?}"
+            );
+        }
+        assert_eq!(expand_braces("{1..1}"), vec!["1"]);
+        assert_eq!(
+            expand_braces("{01..05}"),
+            vec!["01", "02", "03", "04", "05"]
+        );
+        assert_eq!(expand_braces("{5..1..2}"), vec!["5", "3", "1"]);
+        assert_eq!(
+            expand_braces("{1..99999999999999999999999}"),
+            vec!["{1..99999999999999999999999}"]
+        );
+        let alpha = expand_braces_tagged("{a..A}");
+        assert_eq!(alpha.len(), 33);
+        assert!(alpha.iter().any(|p| p.text.is_empty() && p.sequence_null));
     }
 }
