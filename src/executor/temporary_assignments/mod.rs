@@ -1,5 +1,6 @@
 mod entry;
 mod shell_assignment;
+mod shell_assignment_helpers;
 
 use super::*;
 use crate::executor::builtin_diag::Diag;
