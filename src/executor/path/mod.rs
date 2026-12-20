@@ -2102,7 +2102,7 @@ pub fn program_execs_directly(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../path_tests.rs"]
+#[path = "../path_tests/mod.rs"]
 mod tests;
 
 /// Windows extended-length ("verbatim") prefixes are an artifact of
