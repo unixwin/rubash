@@ -10,7 +10,7 @@
 //! operator included, target word excluded). For a COMPLETE
 //! conditional followed by a glued redirect, the near walk covers the
 //! whole glued item (`b]]2>f`, target included). rubash's follow-on
-//! walk (src/parser/conditional_command.rs `cond_follower_text`)
+//! walk (src/parser/conditional_command/mod.rs `cond_follower_text`)
 //! contributes only the redirect operator's first byte.
 //!
 //! NOTE: the issue text says GNU names `]]2>f`; the 5.3.20 oracle

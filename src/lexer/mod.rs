@@ -147,7 +147,7 @@ pub(crate) fn heredoc_overflow_pending() -> bool {
 /// is the `[[ ... ]]` pattern/regexp right-hand side
 /// (parse.y:5203-5210 parse_cond_command forces extended_glob under
 /// PST_EXTPAT), which rubash's conditional parser already handles by
-/// merging the RHS fragments (conditional_command.rs
+/// merging the RHS fragments (conditional_command/args_expr.rs
 /// merge_pattern_rhs_fragments).
 ///
 /// Rubash tokenizes a whole script before anything executes, so this static
