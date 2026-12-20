@@ -1,5 +1,6 @@
 mod ifs_marks;
 mod word_shape;
+pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
 use ifs_marks::*;
 pub(in crate::executor) use ifs_marks::{
@@ -2009,12 +2010,7 @@ impl Executor {
         // assoc_noexpand — neither can be recovered from the expanded
         // text (a quoted `"a[$x]=v"` looks identical to an assignment
         // word after expansion).
-        || cmd.words.first().is_some_and(|word| {
-            matches!(
-                word.as_str(),
-                "declare" | "typeset" | "local" | "export" | "readonly"
-            )
-        })
+        || is_unquoted_declaration_builtin(cmd)
         // GNU execute_cmd.c:4366-4401 fix_arrayref_words marks every
         // syntactic array-reference word W_ARRAYREF before execution;
         // unset.def consumes it via builtin_arrayref_flags
@@ -3608,13 +3604,11 @@ impl Executor {
         // must therefore see inside_assignment_rhs set during expansion:
         // `typeset t="x$@y"` binds `xa,x b yy` under IFS=,, never
         // `xa,x,b yy` (dollar-at-star8 a1/a2 family).
-        let decl_assignment_operand = matches!(
-            cmd.words.first().map(String::as_str),
-            Some("export" | "readonly" | "declare" | "typeset" | "local")
-        ) && cmd
-            .word_metadata
-            .get(index)
-            .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw));
+        let decl_assignment_operand = is_unquoted_declaration_builtin(cmd)
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw));
         let saved_assignment_rhs = self.inside_assignment_rhs.get();
         if decl_assignment_operand {
             self.inside_assignment_rhs.set(true);
