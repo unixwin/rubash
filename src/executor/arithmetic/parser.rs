@@ -8,7 +8,7 @@ mod expression;
 mod factor;
 #[path = "lvalue.rs"]
 mod lvalue;
-#[path = "value.rs"]
+#[path = "value/mod.rs"]
 mod value;
 
 use crate::executor::execution_misc::RandomGen;
