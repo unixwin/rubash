@@ -3174,7 +3174,7 @@ impl Executor {
                 }
             }
             if let Some(values) =
-                self.array_at_word_values_with_raw_quote(word, raw_word_is_quoted(raw))
+                self.array_at_word_values_with_raw_quote(word, raw_braced_expansion_is_quoted(raw))
             {
                 // Same cooked-vs-raw quoting gap as the positional arms
                 // below: `''"${a[@]}"` cooks down to `${a[@]}`, which
@@ -5803,3 +5803,31 @@ impl Executor {
 #[cfg(test)]
 #[path = "../command_prepare_tests.rs"]
 mod command_word_materialization_tests;
+
+/// True when the first unescaped `${` expansion in `raw` sits inside double
+/// quotes (distinguishing `''"${!ref@U}"` from `''${!ref@U}`).
+fn raw_braced_expansion_is_quoted(raw: Option<&str>) -> bool {
+    let Some(raw) = raw else {
+        return false;
+    };
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if !in_single => {
+                i += 2;
+                continue;
+            }
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'$' if !in_single && bytes.get(i + 1) == Some(&b'{') => {
+                return in_double;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
