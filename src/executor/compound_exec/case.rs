@@ -1112,7 +1112,14 @@ impl Executor {
                 if chars[index] == '\\' {
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     // Emit the pair verbatim; a trailing lone `\` emits
                     // alone (the matcher reads it as a literal backslash).
@@ -1144,7 +1151,14 @@ impl Executor {
                     // passing through expansion here.
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     output.push('\\');
                     output.push(if chars[index] == crate::executor::markers::DATA_DQUOTE {
@@ -1177,7 +1191,14 @@ impl Executor {
                     // (rubash#1092).
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     output.push('\\');
                     output.push('\\');

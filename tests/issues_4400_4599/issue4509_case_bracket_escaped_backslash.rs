@@ -106,3 +106,30 @@ fn escaped_backslash_before_tilde_does_not_tilde_expand() {
 ",
     );
 }
+
+/// A tilde prefix followed directly by an escape pair (`~\\/x`, `~\"/x`) has a
+/// quoted tilde-prefix and must remain literal; once `/` closes the prefix
+/// (`~/\\x`), tilde expansion still applies.
+#[test]
+fn tilde_prefix_before_escape_pair_stays_literal() {
+    expect(
+        r#"HOME=/tmp/h; case '/tmp/h\/x' in ~\\/x) echo yes;; *) echo no;; esac"#,
+        "no\n",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '~\/x' in ~\\/x) echo yes;; *) echo no;; esac"#,
+        "yes\n",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '/tmp/h/\x' in ~/\\x) echo yes;; *) echo no;; esac"#,
+        "yes\n",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '/tmp/h"/x' in ~\"/x) echo yes;; *) echo no;; esac"#,
+        "no\n",
+    );
+    expect(
+        r#"HOME=/tmp/h; case '~"/x' in ~\"/x) echo yes;; *) echo no;; esac"#,
+        "yes\n",
+    );
+}
