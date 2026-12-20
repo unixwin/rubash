@@ -468,7 +468,9 @@ pub(in crate::executor) fn find_parameter_pattern_match(
     } else {
         pattern_match_length_bound(pattern)
     };
-    let tail_ends = if extglob_pattern {
+    // The literal-tail prune uses case-sensitive substring matching, so skip
+    // it when `nocasematch` is enabled (rubash#4857).
+    let tail_ends = if extglob_pattern || nocase {
         None
     } else {
         pattern_literal_tail_ends(pattern, value)
@@ -599,10 +601,15 @@ fn pattern_literal_tail_ends(
     }
     let mut ends = std::collections::HashSet::new();
     let mut search = 0usize;
-    while let Some(found) = value[search..].find(&tail) {
-        let end = search + found + tail.len();
+    while let Some(found) = value.get(search..).and_then(|s| s.find(&tail)) {
+        let match_start = search + found;
+        let end = match_start + tail.len();
         ends.insert(end);
-        search += found + 1;
+        let step = value
+            .get(match_start..)
+            .and_then(|s| s.chars().next())
+            .map_or(1, char::len_utf8);
+        search = match_start + step;
     }
     Some(ends)
 }
