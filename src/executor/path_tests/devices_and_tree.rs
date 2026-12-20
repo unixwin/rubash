@@ -472,7 +472,9 @@ fn windows_mnt_drive_paths_do_not_false_positive() {
 /// (/usr -> <root>\usr etc.) is active, mirroring the niu host.
 #[cfg(windows)]
 pub(super) fn i164_fixture_root() -> PathBuf {
-    let root = std::env::temp_dir().join("rubash-i164-root");
+    static NEXT_ROOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_ROOT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("rubash-i164-root-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let usr_bin = root.join("usr").join("bin");
     fs::create_dir_all(&usr_bin).unwrap();
@@ -618,4 +620,19 @@ fn shell_tree_arguments_are_verbatim_for_coreutils_and_translate_for_others() {
     );
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(windows)]
+#[test]
+fn i164_fixture_root_uses_unique_directory_per_call() {
+    let first = i164_fixture_root();
+    let second = i164_fixture_root();
+    assert_ne!(
+        first, second,
+        "parallel callers must not share a fixture root"
+    );
+    assert!(first.join("usr").join("bin").join("ls.exe").exists());
+    assert!(second.join("usr").join("bin").join("ls.exe").exists());
+    let _ = fs::remove_dir_all(&first);
+    let _ = fs::remove_dir_all(&second);
 }
