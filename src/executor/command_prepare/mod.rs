@@ -3173,7 +3173,9 @@ impl Executor {
                     return values;
                 }
             }
-            if let Some(values) = self.array_at_word_values(word) {
+            if let Some(values) =
+                self.array_at_word_values_with_raw_quote(word, raw_word_is_quoted(raw))
+            {
                 // Same cooked-vs-raw quoting gap as the positional arms
                 // below: `''"${a[@]}"` cooks down to `${a[@]}`, which
                 // looks unquoted, but GNU never field-splits the quoted

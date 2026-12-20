@@ -148,3 +148,40 @@ printf '<%s>\n' "$x"
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "<A:B>\n");
 }
+
+#[test]
+fn issue4833_mixed_quote_indirect_transform_preserves_quoting() {
+    let out = run_script(
+        r#"
+IFS=:
+arr=("a b" "c d")
+ref='arr[@]'
+printf '<%s>
+' ''"${!ref@U}"
+printf '<%s>
+' ''"${!ref@k}"
+ref='arr[*]'
+printf '<%s>
+' ''"${!ref@U}"
+printf '<%s>
+' ''"${!ref@k}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<A B>
+<C D>
+<0>
+<a b>
+<1>
+<c d>
+<A B:C D>
+<0:a b:1:c d>
+"
+    );
+}
