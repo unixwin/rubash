@@ -1556,10 +1556,33 @@ impl Executor {
                     }
                 })
                 .collect::<Vec<_>>();
-            if quoted_array_word && starred {
-                return Some(vec![values.join(&self.ifs_first_char_separator())]);
+            if quoted_array_word {
+                if starred {
+                    // GNU parameter_brace_transform serializes indirect `*`
+                    // positional transforms with a literal space separator
+                    // regardless of IFS.
+                    return Some(vec![values.join(" ")]);
+                }
+                // GNU parameter_brace_transform serializes indirect `@`
+                // positional transforms with space and re-splits on IFS;
+                // when IFS does not contain `' '`, the space-joined result
+                // remains a single word.
+                let ifs_contains_space = self
+                    .shell_state
+                    .env_vars
+                    .get("IFS")
+                    .map(|ifs| ifs.contains(' '))
+                    .unwrap_or(true);
+                if !ifs_contains_space {
+                    return if values.is_empty() {
+                        Some(Vec::new())
+                    } else {
+                        Some(vec![values.join(" ")])
+                    };
+                }
+                return Some(values);
             }
-            if raw_var_name.starts_with('!') && !quoted_array_word {
+            if raw_var_name.starts_with('!') {
                 return Some(field_split_array_values_with_ifs(
                     values,
                     self.shell_state.env_vars.get("IFS").map(String::as_str),

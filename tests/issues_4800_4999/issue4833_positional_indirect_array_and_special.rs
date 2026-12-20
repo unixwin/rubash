@@ -191,19 +191,19 @@ fn indirect_positional_at_and_star_preserve_boundaries_in_transforms() {
     let out = run_script(
         r#"
 set -- '@' 'a b' c
-printf '<%s>
-' "${!1@Q}"
+printf '<%s>\n' "${!1@Q}"
 echo '---'
-printf '<%s>
-' "${!1@U}"
+printf '<%s>\n' "${!1@U}"
 echo '---'
-printf '<%s>
-' ${!1@U}
+printf '<%s>\n' ${!1@U}
+echo '---'
+IFS=:
+printf '<%s>\n' "${!1@U}"
+printf '<%s>\n' "${!1@Q}"
 echo '---'
 set -- '*' 'a b' c
-IFS=:
-printf '<%s>
-' "${!1@U}"
+printf '<%s>\n' "${!1@U}"
+printf '<%s>\n' "${!1@Q}"
 "#,
     );
     assert!(
@@ -213,20 +213,28 @@ printf '<%s>
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "<'@'>
-<'a b'>
-<'c'>
----
-<@>
-<A B>
-<C>
----
-<@>
-<A>
-<B>
-<C>
----
-<*:A B:C>
-"
+        "<'@'>\n<'a b'>\n<'c'>\n---\n<@>\n<A B>\n<C>\n---\n<@>\n<A>\n<B>\n<C>\n---\n<@ A B C>\n<'@' 'a b' 'c'>\n---\n<* A B C>\n<'*' 'a b' 'c'>\n"
+    );
+}
+
+#[test]
+fn issue4833_adjacent_empty_quotes_do_not_suppress_unquoted_indirect_split() {
+    let out = run_script(
+        r#"
+arr=('a b' 'c d')
+ref='arr[@]'
+printf '<%s>\n' ''${!ref@U}
+echo '---'
+printf '<%s>\n' ''"${!ref@U}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<A>\n<B>\n<C>\n<D>\n---\n<A B>\n<C D>\n"
     );
 }
