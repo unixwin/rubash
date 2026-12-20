@@ -393,8 +393,14 @@ fn split_top_level_pattern_operator(name: &str) -> Option<(&str, &str, PatternRe
     }
     // In `${##word}` and `${#%word}`, the first `#` names `$#`; the
     // following operator must retain that special-parameter name.
-    if let Some(pattern) = name.strip_prefix("##") {
+    if let Some(pattern) = name.strip_prefix("###") {
         return Some(("#", pattern, PatternRemoval::LongestPrefix));
+    }
+    if let Some(pattern) = name.strip_prefix("##") {
+        return Some(("#", pattern, PatternRemoval::ShortestPrefix));
+    }
+    if let Some(pattern) = name.strip_prefix("#%%") {
+        return Some(("#", pattern, PatternRemoval::LongestSuffix));
     }
     if let Some(pattern) = name.strip_prefix("#%") {
         return Some(("#", pattern, PatternRemoval::ShortestSuffix));
@@ -462,8 +468,14 @@ mod pattern_split_equiv_tests {
         if name.starts_with('!') {
             return None;
         }
-        if let Some(pattern) = name.strip_prefix("##") {
+        if let Some(pattern) = name.strip_prefix("###") {
             return Some(("#", pattern, PatternRemoval::LongestPrefix));
+        }
+        if let Some(pattern) = name.strip_prefix("##") {
+            return Some(("#", pattern, PatternRemoval::ShortestPrefix));
+        }
+        if let Some(pattern) = name.strip_prefix("#%%") {
+            return Some(("#", pattern, PatternRemoval::LongestSuffix));
         }
         if let Some(pattern) = name.strip_prefix("#%") {
             return Some(("#", pattern, PatternRemoval::ShortestSuffix));
