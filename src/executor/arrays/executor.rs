@@ -1248,8 +1248,17 @@ impl Executor {
     }
 
     pub(in crate::executor) fn array_at_word_values(&self, word: &str) -> Option<Vec<String>> {
-        let quoted_array_word =
-            (word.starts_with('"') && word.ends_with('"')) || word.starts_with(STORAGE_WORD_PREFIX);
+        self.array_at_word_values_with_raw_quote(word, false)
+    }
+
+    pub(in crate::executor) fn array_at_word_values_with_raw_quote(
+        &self,
+        word: &str,
+        raw_quoted: bool,
+    ) -> Option<Vec<String>> {
+        let quoted_array_word = raw_quoted
+            || (word.starts_with('"') && word.ends_with('"'))
+            || word.starts_with(STORAGE_WORD_PREFIX);
         let word = word
             .strip_prefix('"')
             .and_then(|word| word.strip_suffix('"'))
