@@ -114,6 +114,7 @@ impl Executor {
             false,
             true,
             true,
+            false,
         )
     }
 
@@ -132,7 +133,18 @@ impl Executor {
         // heredoc expansion (redir.c:374), so it walks in order; every
         // other context keeps the pre-scan walk.
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, true, heredoc, false, false, true,
+            word, context, heredoc, false, false, true, true, heredoc, false, false, true, false,
+        )
+    }
+
+    pub(in crate::executor) fn expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(
+        &mut self,
+        word: &str,
+        context: SubstitutionQuoteContext,
+    ) -> String {
+        let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
+        self.expand_embedded_parameters_mut_inner(
+            word, context, heredoc, false, false, true, true, heredoc, false, false, true, true,
         )
     }
 
@@ -151,7 +163,7 @@ impl Executor {
     ) -> String {
         let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, true, heredoc, false, false, false,
+            word, context, heredoc, false, false, true, true, heredoc, false, false, false, false,
         )
     }
 
@@ -175,7 +187,7 @@ impl Executor {
     ) -> String {
         let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, false, heredoc, false, true, false,
+            word, context, heredoc, false, false, true, false, heredoc, false, true, false, false,
         )
     }
 
@@ -199,6 +211,7 @@ impl Executor {
             false,
             false,
             true,
+            false,
             false,
             false,
             false,
@@ -258,6 +271,7 @@ impl Executor {
             false,
             false,
             true,
+            false,
             false,
             false,
         )
@@ -361,6 +375,7 @@ impl Executor {
                 false,
                 false,
                 false,
+                false,
             ));
         })
     }
@@ -408,6 +423,7 @@ impl Executor {
         protect_expansion_results: bool,
         defer_data_backslash_restore: bool,
         cooked_word: bool,
+        preserve_quoted_nulls: bool,
     ) -> String {
         // rubash#2676: heredoc bodies (and here-string words) expand in
         // GNU's single left-to-right pass (redir.c:374 heredoc_expand ->
@@ -528,7 +544,7 @@ impl Executor {
         // (unquoted_outer_braced_alternate_values); every other consumer
         // (assignment rhs, quoted alternates) drops them like GNU's
         // dequote_list.
-        if alternate {
+        if alternate || preserve_quoted_nulls {
             restored.into_owned()
         } else {
             // E400-aware (rubash#2882): drop only the BARE quoted-null

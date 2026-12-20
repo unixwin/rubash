@@ -1313,10 +1313,8 @@ pub(in crate::executor) fn field_split_values_with_quoted_nulls(
         crate::executor::embedded_mutations::QUOTED_NULL_MARKER
     );
     let guarded = if ifs.is_some_and(|s| {
-        crate::executor::markers::contains_bare_sentinel(
-            s,
-            crate::executor::embedded_mutations::QUOTED_NULL_MARKER,
-        )
+        s.chars()
+            .any(|ch| ch == crate::executor::embedded_mutations::QUOTED_NULL_MARKER)
     }) {
         std::borrow::Cow::Owned(crate::executor::markers::restore_bare_sentinels(
             value,

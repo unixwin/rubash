@@ -100,3 +100,42 @@ fn issue4682_ifs_containing_quoted_null_codepoint_does_not_split_anchor() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "1:ab\n");
 }
+
+#[test]
+fn mutable_word_expansion_and_ue002_ifs_preserve_quoted_null_anchors() {
+    let (out, code) = run_rubash(
+        r#"
+e=
+f=' a'
+set -- "$e"$f$((0))
+printf 'arith:%d:' "$#"
+printf '<%s>' "$@"
+printf '\n'
+
+set -- ""$(printf ' a')
+printf 'comsub:%d:' "$#"
+printf '<%s>' "$@"
+printf '\n'
+
+IFS=$'\uE002'
+v=b
+set -- a""$v
+printf 'ifs_e002:%d:<%s>\n' "$#" "$1"
+
+IFS=:
+v=b
+set -- a""$v
+printf 'ifs_colon:%d:<%s>\n' "$#" "$1"
+v=:b
+set -- a""$v
+printf 'ifs_colon_split:%d:' "$#"
+printf '<%s>' "$@"
+printf '\n'
+"#,
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        out,
+        "arith:2:<><a0>\ncomsub:2:<><a>\nifs_e002:1:<ab>\nifs_colon:1:<ab>\nifs_colon_split:2:<a><b>\n"
+    );
+}
