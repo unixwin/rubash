@@ -537,7 +537,7 @@ fn exec_decremented_shlvl(env_vars: &crate::shell::var_table::VarTable) -> Strin
         .get("SHLVL")
         .and_then(|value| value.trim().parse::<i64>().ok())
         .unwrap_or(0);
-    (current - 1).max(0).to_string()
+    current.saturating_sub(1).max(0).to_string()
 }
 
 fn apply_exported_environment(process: &mut Command, env_vars: &crate::shell::var_table::VarTable) {
