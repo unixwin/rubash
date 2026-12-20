@@ -799,6 +799,16 @@ impl FdTable {
         if entry.closed {
             return entry;
         }
+        // rubash#4696: if this saved text stream was promoted to a kernel
+        // FileFd while parked on a redirect save stack, restore the promoted
+        // FileFd so the restored slot still shares the kernel offset.
+        let promoted = match entry.read.as_ref() {
+            Some(FdReadEndpoint::Text(text_rc)) => text_rc.borrow().promoted.clone(),
+            _ => None,
+        };
+        if let Some(promoted) = promoted {
+            entry.read = Some(FdReadEndpoint::File(promoted));
+        }
         // Read arm first, then the write arm. A shared two-arm entry
         // (both arms name ONE duplicate - a saved `<>` pair is one Rc
         // across the arms) lands ONCE: the read pass dup2's it onto
@@ -898,7 +908,16 @@ impl FdTable {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn land_restored_entry(&mut self, _fd: u32, entry: FdEntry) -> FdEntry {
+    pub(crate) fn land_restored_entry(&mut self, _fd: u32, mut entry: FdEntry) -> FdEntry {
+        if !entry.closed {
+            let promoted = match entry.read.as_ref() {
+                Some(FdReadEndpoint::Text(text_rc)) => text_rc.borrow().promoted.clone(),
+                _ => None,
+            };
+            if let Some(promoted) = promoted {
+                entry.read = Some(FdReadEndpoint::File(promoted));
+            }
+        }
         entry
     }
 

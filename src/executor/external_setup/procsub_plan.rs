@@ -592,6 +592,15 @@ impl Executor {
             let Some(FdReadEndpoint::Text(text_rc)) = self.fd_table.read_endpoint(fd) else {
                 continue;
             };
+            if let Some(existing) = text_rc.borrow().promoted.clone() {
+                for entry in self.fd_table.entries.values_mut() {
+                    if matches!(&entry.read, Some(FdReadEndpoint::Text(other)) if Rc::ptr_eq(&text_rc, other))
+                    {
+                        entry.read = Some(FdReadEndpoint::File(existing.clone()));
+                    }
+                }
+                continue;
+            }
             let Some((bytes, offset)) = self.fd_table.input_snapshot_bytes(fd) else {
                 continue;
             };
@@ -645,6 +654,7 @@ impl Executor {
                 is_socket: false,
                 datagram_buf: Default::default(),
             });
+            text_rc.borrow_mut().promoted = Some(file_fd.clone());
             for entry in self.fd_table.entries.values_mut() {
                 if matches!(&entry.read, Some(FdReadEndpoint::Text(other)) if Rc::ptr_eq(&text_rc, other))
                 {

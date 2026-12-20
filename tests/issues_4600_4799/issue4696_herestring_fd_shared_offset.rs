@@ -176,3 +176,23 @@ printf 'parent:%s\n' "$y"
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "sub:A\nparent:B\n");
 }
+
+#[test]
+fn herestring_fd_redirect_save_preserves_promoted_alias() {
+    let out = run_script(
+        r#"
+exec 4<<< $'a\nb'
+exec 5<&4
+{ { :; } & wait; } 4</dev/null
+IFS= read -r -u5 x
+IFS= read -r -u4 y
+printf 'x=%s y=%s\n' "$x" "$y"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "x=a y=b\n");
+}

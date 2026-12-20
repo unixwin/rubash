@@ -33,6 +33,11 @@ pub(crate) struct TextInput {
     /// alone must not move it — the rubash#4720 item-4 hand-out
     /// drain did, emptying streams whose child never read.
     pub(super) handout: Option<TextHandout>,
+    /// rubash#4696: when `promote_ambient_numbered_text_inputs` promotes
+    /// this stream to a kernel `FileFd`, record it here so any alias
+    /// parked on a redirect save stack adopts the same `FileFd` when
+    /// restored.
+    pub(in crate::executor) promoted: Option<Rc<FileFd>>,
 }
 
 /// rubash#4729: one live hand-out of a text stream to a child
@@ -69,6 +74,7 @@ impl TextInput {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         }
     }
 
@@ -999,6 +1005,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1015,6 +1022,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1057,6 +1065,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 
@@ -1069,6 +1078,7 @@ impl FdReadEndpoint {
             timing: None,
             origin_path: None,
             handout: None,
+            promoted: None,
         })))
     }
 }
