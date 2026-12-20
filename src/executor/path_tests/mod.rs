@@ -8,6 +8,11 @@ mod args_and_devices;
 mod pathmatrix_and_pwd;
 
 #[cfg(windows)]
+use args_and_devices::{child_argv, i164_fixture_root, i164_rooted_env};
+#[cfg(windows)]
+use pathmatrix_and_pwd::windows_shell_path;
+
+#[cfg(windows)]
 #[test]
 fn dev_console_devices_map_to_device_namespace() {
     // rubash#4151: the /dev/std* and /dev/tty funnel products

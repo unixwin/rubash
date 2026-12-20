@@ -1332,7 +1332,7 @@ fn hash_consult_returns_spawnable_fs_path_for_display_spelling() {
 }
 
 #[allow(dead_code)]
-fn windows_shell_path(path: &Path) -> String {
+pub(super) fn windows_shell_path(path: &Path) -> String {
     let value = path.to_string_lossy().replace('\\', "/");
     let bytes = value.as_bytes();
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {

@@ -1152,7 +1152,7 @@ fn windows_mnt_drive_paths_do_not_false_positive() {
 /// root map
 /// (/usr -> <root>\usr etc.) is active, mirroring the niu host.
 #[cfg(windows)]
-fn i164_fixture_root() -> PathBuf {
+pub(super) fn i164_fixture_root() -> PathBuf {
     let root = std::env::temp_dir().join("rubash-i164-root");
     let _ = fs::remove_dir_all(&root);
     let usr_bin = root.join("usr").join("bin");
@@ -1165,7 +1165,7 @@ fn i164_fixture_root() -> PathBuf {
 }
 
 #[cfg(windows)]
-fn i164_rooted_env(root: &Path) -> HashMap<String, String> {
+pub(super) fn i164_rooted_env(root: &Path) -> HashMap<String, String> {
     let mut env_vars = HashMap::new();
     env_vars.insert(
         "__RUBASH_SHELL_ROOT".to_string(),
@@ -1175,7 +1175,11 @@ fn i164_rooted_env(root: &Path) -> HashMap<String, String> {
 }
 
 #[cfg(windows)]
-fn child_argv(program: &Path, args: &[&str], env_vars: &HashMap<String, String>) -> Vec<String> {
+pub(super) fn child_argv(
+    program: &Path,
+    args: &[&str],
+    env_vars: &HashMap<String, String>,
+) -> Vec<String> {
     let (command, _) = external_command_for_program(
         program,
         &args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>(),
