@@ -1187,10 +1187,9 @@ mod completion_wiring_tests {
         let mut st = state("xc xz/");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "xc xz/");
-        assert_eq!(
-            st.completion_display.as_deref(),
-            Some("a/\nbashcomp.lzma\nbashcomp.xz")
-        );
+        let eol = gnu_match_list_eol();
+        let want = format!("a/{eol}bashcomp.lzma{eol}bashcomp.xz");
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
     }
 
     #[test]
@@ -1201,7 +1200,8 @@ mod completion_wiring_tests {
         let mut st = state("xc xz/");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "xc xz/");
-        assert_eq!(st.completion_display.as_deref(), Some("xz/a\nxz/b"));
+        let want = format!("xz/a{}xz/b", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
     }
 
     #[test]
@@ -1212,6 +1212,7 @@ mod completion_wiring_tests {
         let mut st = state("xc d");
         apply_edit_char(&mut executor, &mut st, '\t');
         assert_eq!(st.buffer, "xc dir");
-        assert_eq!(st.completion_display.as_deref(), Some("a\na"));
+        let want = format!("a{}a", gnu_match_list_eol());
+        assert_eq!(st.completion_display.as_deref(), Some(want.as_str()));
     }
 }
