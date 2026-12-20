@@ -4483,6 +4483,9 @@ impl Executor {
     /// name), both before the walk moves on to the next word. Returns
     /// the trapped name (if any) plus the comsub bodies met on the way.
     fn nounset_arith_expansion_verdict(&self, body: &str) -> (Option<String>, Vec<String>) {
+        let body = self
+            .first_unbound_array_len_offset(body)
+            .map_or(body, |cutoff| &body[..cutoff]);
         let reads = crate::executor::arithmetic::arith_body_expansion_reads(body);
         let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(&reads);
         if unbound.is_some() {

@@ -345,6 +345,7 @@ impl Executor {
             self.shell_state.arithmetic_expansion_error.set(false);
             self.shell_state.arithmetic_fatal_error.set(false);
             self.shell_state.arithmetic_nonfatal_error.set(false);
+            self.shell_state.arithmetic_nonfatal_errexit.set(false);
             self.exit_code = 1;
             self.command_expansion_failed.set(true);
             return Ok(1);
@@ -403,6 +404,7 @@ impl Executor {
                     self.shell_state.arithmetic_fatal_error.set(false);
                     self.shell_state.arithmetic_expansion_error.set(false);
                     self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
                     self.exit_code = 1;
                     // rubash#439: an expansion error, not a failed
                     // command — no ERR trap.
@@ -417,6 +419,7 @@ impl Executor {
                     // abandons the `(( ))` command and the rest of its line with
                     // status 1 without leaking the flag to the next command.
                     self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
                     self.shell_state.arithmetic_expansion_error.set(false);
                     self.exit_code = 1;
                     self.command_expansion_failed.set(true);

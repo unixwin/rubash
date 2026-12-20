@@ -2336,13 +2336,18 @@ impl Executor {
         // expand_command_word path sets arithmetic_nonfatal_error; check it
         // here and skip the command with ExpansionFailure(1).
         if self.shell_state.arithmetic_nonfatal_error.take() {
+            let allow_errexit = self.shell_state.arithmetic_nonfatal_errexit.replace(false);
             // rubash#439: expansion error, not a failed command — no ERR trap.
             self.command_expansion_failed.set(true);
             // rubash#1518: this funnel's population is arithmetic
             // evalerror (a subscript evaluated by evalexp, e.g.
             // `${#a[1/0]}`) — GNU discards and continues even under
             // `set -e`, so the reader's promotion skips the class.
-            self.evalerror_arith_pending.set(true);
+            // rubash#4689: non-fatal parameter-expansion errors such as
+            // `${#UNDEF[@]}` under `set -u` remain eligible for `set -e`.
+            if !allow_errexit {
+                self.evalerror_arith_pending.set(true);
+            }
             return Err(ExecuteError::ExpansionFailure(1));
         }
         // The pre-glob materialization below feeds ONLY the [[ branch:

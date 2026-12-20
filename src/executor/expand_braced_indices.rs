@@ -806,6 +806,7 @@ impl Executor {
                     format!("{}{array_name}: unbound variable\n", self.error_prefix()).as_bytes(),
                 );
                 self.shell_state.arithmetic_nonfatal_error.set(true);
+                self.shell_state.arithmetic_nonfatal_errexit.set(true);
                 return Some(String::new());
             }
             return Some(

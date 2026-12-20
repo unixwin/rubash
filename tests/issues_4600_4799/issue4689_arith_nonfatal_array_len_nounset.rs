@@ -194,3 +194,59 @@ echo "before_unbound: rc=$? y=$y"
     assert!(errs[0].ends_with("UNDEF: unbound variable"));
     assert!(errs[1].ends_with("UNDEF: unbound variable"));
 }
+
+#[test]
+fn arith_cutoff_follows_arith_quotes_cmdsub_nested_defaults_and_recomputes_binds() {
+    // Thread 0: single quotes in arithmetic text do not suppress parameter expansion.
+    let out = run_script("set -u\ny=\n(( '${#U[@]}' + ${y:=7} ))\necho \"rc=$? y=<$y>\"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "rc=1 y=<>\n");
+
+    // Thread 1: $(...) child subshell failure does not cut off parent ${y:=7}.
+    let out =
+        run_script("set -u\ny=\n(( $(printf 1; : ${#U[@]}) + ${y:=7} ))\necho \"rc=$? y=<$y>\"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "rc=0 y=<7>\n");
+
+    // Thread 2: active nested default containing unbound ${#U[@]} stops later binds.
+    let out = run_script("set -u\ny=\n(( ${v:-${#U[@]}} + ${y:=7} ))\necho \"rc=$? y=<$y>\"");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "rc=1 y=<>\n");
+
+    // Thread 3: earlier bind defines `a` so `${#a[@]}` succeeds and `${y:=7}` binds.
+    let out = run_script(
+        "set -u\ny=\n(( ${a[0]:=1} + ${#a[@]} + ${y:=7} ))\necho \"rc=$? y=<$y> a=<${a[0]}>\"",
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "rc=0 y=<7> a=<1>\n");
+}
+
+#[test]
+fn arith_fatal_nounset_and_errexit_precedence_with_array_len() {
+    // Thread 4a: earlier fatal `$MISSING` takes precedence over later `${#U[@]}` (rc=127).
+    let out = run_script("set -u\necho $(( $MISSING + ${#U[@]} ))\necho never");
+    assert_eq!(out.status.code(), Some(127));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 1, "errs={errs:?}");
+    assert!(
+        errs[0].ends_with("MISSING: unbound variable"),
+        "errs={errs:?}"
+    );
+
+    // Thread 4b: earlier `${#U[@]}` stops before `$MISSING` (non-fatal rc=1).
+    let out = run_script("set -u\necho $(( ${#U[@]} + $MISSING ))\necho after=$?");
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "after=1\n");
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 1, "errs={errs:?}");
+    assert!(errs[0].ends_with("U: unbound variable"), "errs={errs:?}");
+
+    // Thread 5: `set -eu` triggers errexit on `$(( ${#U[@]} ))` in command words.
+    let out = run_script("set -eu\necho $(( ${#U[@]} ))\necho never");
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    let errs = stderr_lines(&out);
+    assert_eq!(errs.len(), 1, "errs={errs:?}");
+    assert!(errs[0].ends_with("U: unbound variable"), "errs={errs:?}");
+}

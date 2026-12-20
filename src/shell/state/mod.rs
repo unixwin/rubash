@@ -792,6 +792,10 @@ pub struct ShellState {
     /// TODO: Move to ShellState::clone() for automatic isolation (requires &mut self API change)
     pub(crate) arithmetic_expansion_error: Cell<bool>,
     pub(crate) arithmetic_nonfatal_error: Cell<bool>,
+    /// rubash#4689: distinguishes non-fatal parameter-expansion errors
+    /// (e.g. `${#UNDEF[@]}` under `set -u`) from arithmetic evalerrors so
+    /// `set -e` still triggers for the former.
+    pub(crate) arithmetic_nonfatal_errexit: Cell<bool>,
     pub(crate) arithmetic_fatal_error: Cell<bool>,
     pub(crate) arithmetic_nounset_error: Cell<bool>,
     /// rubash#1238: the readonly diagnostic for a failed arithmetic bind
