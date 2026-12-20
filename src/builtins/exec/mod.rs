@@ -720,8 +720,9 @@ pub(crate) fn command_operand_index(args: &[String]) -> Option<usize> {
 }
 
 mod spawn_and_options;
+#[cfg(unix)]
+use spawn_and_options::{external_exec_process, report_exec_spawn_failure};
 use spawn_and_options::{
-    external_exec_process, full_pathname, in_subshell_paren, parse_options,
-    report_exec_spawn_failure, run_external_exec, run_external_exec_with_stdio,
-    run_printenv_fallback,
+    full_pathname, in_subshell_paren, parse_options, run_external_exec,
+    run_external_exec_with_stdio, run_printenv_fallback,
 };
