@@ -69,7 +69,7 @@ src/executor/arithmetic/lvalue.rs::(is_shell_name_char\(ch as char\)|peek\(\)\? 
 # continuation byte. The widened char is compared for equality only
 # (`'`, `$`, `"` dispatch), never passed to a predicate.
 src/executor/arithmetic/mod.rs::(pair\[[0-9]+\] as char|as_bytes\(\)\[\*index\] as char|\(c as char\)|let ch = b as char)
-src/executor/arithmetic/value.rs::is_shell_name_char\(bytes\[end\] as char\)
+src/executor/arithmetic/value/mod.rs::is_shell_name_char\(bytes\[end\] as char\)
 src/executor/arrays/storage.rs::(out\.push\(byte as char\)|b'0' \+ .*as char)
 # builtin_matrix.rs: the widened bytes are option letters from
 # `spec_letters()` over the BUILTIN_TABLE Getopt spec literals, all
