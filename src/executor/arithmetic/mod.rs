@@ -1022,19 +1022,19 @@ impl Executor {
             // (GNU expands left-to-right: `(( ${#UNDEF[@]} + ${y:=7} ))` leaves
             // `y` untouched, while `(( ${y:=7} + ${#UNDEF[@]} ))` binds `y=7`).
             let mut cursor = 0usize;
-            while cursor < expression.len() {
-                let rest = &expression[cursor..];
+            while let Some(rest) = expression.get(cursor..) {
                 if !rest.contains("${") {
                     break;
                 }
                 match self.first_unbound_array_len_offset(rest) {
                     Some(rel_cutoff) => {
                         let abs_cutoff = cursor + rel_cutoff;
-                        let seg = &expression[cursor..abs_cutoff];
+                        let seg = rest.get(..rel_cutoff).unwrap_or("");
                         if seg.contains("${") {
                             self.apply_parameter_assignment_expansions_in_word(seg);
                         }
-                        if self.first_unbound_array_len_offset(&expression[abs_cutoff..]) == Some(0)
+                        if self.first_unbound_array_len_offset(rest.get(rel_cutoff..).unwrap_or(""))
+                            == Some(0)
                         {
                             break;
                         }
