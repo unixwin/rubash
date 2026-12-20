@@ -105,6 +105,26 @@ pub(super) fn strip_unquoted_command_word_escape<'a>(word: &'a str, raw: Option<
     word
 }
 
+/// True when the command head is a literal, unquoted declaration builtin
+/// (`export`, `readonly`, `declare`, `typeset`, `local`).
+///
+/// Matches GNU bash's parse-time `W_ASSIGNMENT` rule: quoting or escaping any
+/// character of the command word (`\declare`, `\typeset`, `\local`, `"export"`,
+/// `'declare'`) prevents declaration-builtin operand-assignment recognition,
+/// so its operands undergo normal word splitting and `"$@"` expansion rather
+/// than `W_ASSIGNMENT` / `PF_ASSIGNRHS` semantics (rubash#4831).
+pub(in crate::executor) fn is_unquoted_declaration_builtin(cmd: &CommandNode) -> bool {
+    let head = cmd
+        .word_metadata
+        .first()
+        .map(|m| m.raw.as_str())
+        .or_else(|| cmd.words.first().map(String::as_str));
+    matches!(
+        head,
+        Some("export" | "readonly" | "declare" | "typeset" | "local")
+    )
+}
+
 pub(super) fn assignment_builtin_receives_assignment_word(
     cmd: &CommandNode,
     index: usize,
@@ -113,16 +133,7 @@ pub(super) fn assignment_builtin_receives_assignment_word(
     if index == 0 || split_assignment_word(word).is_none() {
         return false;
     }
-    let first = cmd.words.first().map(|w| {
-        strip_unquoted_command_word_escape(
-            w.as_str(),
-            cmd.word_metadata.first().map(|m| m.raw.as_str()),
-        )
-    });
-    matches!(
-        first,
-        Some("export" | "readonly" | "declare" | "typeset" | "local")
-    )
+    is_unquoted_declaration_builtin(cmd)
 }
 
 /// Operand names this command is about to declare as associative arrays
@@ -257,10 +268,7 @@ pub(super) fn compound_assignment_operand_word(
     if index == 0 || !word.contains(COMPOUND_ASSIGNMENT_MARKER) {
         return false;
     }
-    matches!(
-        cmd.words.first().map(String::as_str),
-        Some("export" | "readonly" | "declare" | "typeset" | "local")
-    )
+    is_unquoted_declaration_builtin(cmd)
 }
 
 pub(super) fn raw_word_contains_process_substitution(raw: Option<&str>) -> bool {

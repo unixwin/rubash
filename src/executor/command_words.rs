@@ -188,13 +188,11 @@ impl Executor {
         // whitespace (`declare A[$k]=v` stays one word). The check must use
         // the raw token — the expanded text has already lost the quoting
         // that would prove it is not an assignment word.
-        if matches!(
-            cmd.words.first().map(String::as_str),
-            Some("export" | "readonly" | "declare" | "typeset" | "local")
-        ) && cmd
-            .word_metadata
-            .get(index)
-            .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw))
+        if crate::executor::command_prepare::is_unquoted_declaration_builtin(cmd)
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| Self::raw_word_is_assignment(&metadata.raw))
         {
             return false;
         }
