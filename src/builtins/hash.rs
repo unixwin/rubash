@@ -3,7 +3,7 @@
 //! GNU Bash source ownership:
 // - builtins/hash.def
 
-use crate::executor::builtin_diag::{Diag, DiagKind};
+use crate::executor::builtin_diag::{Diag, DiagKind, PrologParts};
 use crate::executor::builtin_opt::{BuiltinOpt, OptEvent};
 use crate::executor::builtin_table::BuiltinRow;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
@@ -49,6 +49,7 @@ pub(crate) fn execute_with_io_and_functions<'a, W>(
     unhashable_names: &std::collections::HashSet<String>,
     diag: &mut Diag<'a>,
     stdout: &mut W,
+    prolog: &PrologParts,
 ) -> io::Result<i32>
 where
     W: Write,
@@ -174,6 +175,10 @@ where
                 // unexecutably (rubash#1361).
                 match phash_search_serve(name, &path, chkdot, env_vars) {
                     Some(target) => {
+                        // rubash#4677: flush pending diagnostics before writing
+                        // the next translated path so merged streams (`2>&1`)
+                        // preserve operand order (cf. rubash#3408).
+                        diag.flush_with(|| prolog.build(env_vars));
                         // niubash#993 S7: Git Bash/MSYS never shows the
                         // .exe probe suffix — same display rule as the
                         // describe faces.
