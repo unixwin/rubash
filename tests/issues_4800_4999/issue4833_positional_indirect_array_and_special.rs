@@ -1,0 +1,97 @@
+//! rubash#4833: positional and named indirect operator expansions (`${!1//pat/repl}`,
+//! `${!1#pat}`, `${!1%pat}`, `${!1^^}`, `${!1@Q}`) must:
+//! 1. preserve per-element word boundaries when the target is `arr[@]` or `@`
+//!    (and IFS[0] joining for quoted `arr[*]` / `*`), and
+//! 2. resolve special parameter targets (`$`, `-`, `?`, `#`) instead of expanding empty.
+
+use std::process::{Command, Output};
+
+fn run_script(script: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script])
+        .output()
+        .expect("rubash binary runs")
+}
+
+#[test]
+fn indirect_array_at_preserves_element_boundaries_across_operators() {
+    let out = run_script(
+        r#"
+arr=("a 1" "a 2")
+set -- "arr[@]"
+printf '<%s>\n' "${!1//a/X}"
+echo '---'
+printf '<%s>\n' "${!1#a }"
+echo '---'
+printf '<%s>\n' "${!1%2}"
+echo '---'
+printf '<%s>\n' "${!1^^}"
+echo '---'
+printf '<%s>\n' "${!1@Q}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<X 1>\n<X 2>\n---\n<1>\n<2>\n---\n<a 1>\n<a >\n---\n<A 1>\n<A 2>\n---\n<'a 1'>\n<'a 2'>\n"
+    );
+}
+
+#[test]
+fn indirect_named_and_positional_at_star_preserve_word_splitting() {
+    let out = run_script(
+        r#"
+arr=("a 1" "a 2")
+ref="arr[@]"
+printf '<%s>|' "${!ref//a/X}"; echo
+printf '<%s>|' ${!ref//a/X}; echo
+set -- "@" "a 1" "a 2"
+printf '<%s>|' "${!1//a/X}"; echo
+set -- "*" "a 1" "a 2"
+IFS=:
+printf '<%s>|' "${!1//a/X}"; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "<X 1>|<X 2>|\n<X>|<1>|<X>|<2>|\n<@>|<X 1>|<X 2>|\n<*:X 1:X 2>|\n"
+    );
+}
+
+#[test]
+fn indirect_special_parameter_targets_expand_for_patsub_and_casemod() {
+    let out = run_script(
+        r#"
+set -- '?' x y
+printf 'q=<%s>\n' "${!1//0/Z}"
+set -- '#' x y
+printf 'n=<%s>\n' "${!1//3/THREE}"
+set -- '-' x y
+printf 'f=<%s>\n' "${!1//h/H}"
+printf 'c=<%s>\n' "${!1^^}"
+set -- '$' x y
+pid="${!1//9/9}"
+test -n "$pid" && test "$pid" = "$$" && echo "pid=ok"
+ref='?'
+printf 'named_q=<%s>\n' "${!ref//0/Z}"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "q=<Z>\nn=<THREE>\nf=<HBc>\nc=<HBC>\npid=ok\nnamed_q=<Z>\n"
+    );
+}

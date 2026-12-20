@@ -1521,9 +1521,11 @@ impl Executor {
         word: &str,
         quoted_array_word: bool,
     ) -> Option<Vec<String>> {
-        let (var_name, transform) =
+        let (raw_var_name, transform) =
             crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
                 .and_then(parse_parameter_transform)?;
+        let resolved_owned = self.resolve_array_pattern_target(raw_var_name)?;
+        let var_name = resolved_owned.as_str();
         let (array_name, starred) = var_name
             .strip_suffix("[@]")
             .map(|name| (name, false))
@@ -1640,17 +1642,19 @@ impl Executor {
     ) -> Option<Vec<String>> {
         let inner = crate::executor::parameter_ops::whole_word_braced_parameter_body(word)?;
 
-        // array_modified_word_values only handles `name[@]`/`name[*]`
-        // targets; validate that before expanding the pattern/replacement
-        // text. Expanding first runs expansion side effects
-        // (`${a[$((i++))],,}` evaluated the subscript) on a probe that then
-        // returns None — GNU expands the `${}` body exactly once.
-        let array_target = |var_name: &str| var_name.ends_with("[@]") || var_name.ends_with("[*]");
+        let finish_indirect = |values: Vec<String>, var_name: &str| -> Vec<String> {
+            if var_name.starts_with('!') && !quoted_array_word {
+                field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                )
+            } else {
+                values
+            }
+        };
 
         if let Some((var_name, pattern, operation)) = parse_indirect_pattern_removal(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:10320-10327 (`case '#': case '%':`): removal
             // skips the pattern expansion entirely when the parameter
             // word is absent or empty (rubash#3501). The gate reads the
@@ -1663,15 +1667,15 @@ impl Executor {
                 return Some(vec![]);
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
-            });
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         if let Some((var_name, pattern, replacement, global)) = parse_parameter_replacement(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:9362-9367 parameter_brace_patsub returns NULL
             // before getpattern when the value is absent (rubash#3501):
             // an empty list is absent, but a one-"" list is present.
@@ -1680,27 +1684,55 @@ impl Executor {
             }
             let pattern = self.expand_parameter_pattern_word(pattern);
             let replacement = self.expand_patsub_replacement_text(replacement);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                self.replace_patsub_pattern(value, &pattern, &replacement, global)
-            });
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    self.replace_patsub_pattern(value, &pattern, &replacement, global)
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         if let Some((var_name, operation, pattern)) = parse_parameter_case_mod(inner) {
-            if !array_target(var_name) {
-                return None;
-            }
+            let target = self.resolve_array_pattern_target(var_name)?;
             // GNU subst.c:9604-9608 parameter_brace_casemod: same
             // absent-value gate as patsub (rubash#3501).
             if self.pattern_word_is_silent(var_name, false, false) {
                 return Some(vec![]);
             }
             let pattern = self.expand_embedded_parameters(pattern);
-            return self.array_modified_word_values(var_name, quoted_array_word, |value| {
-                apply_parameter_case_mod(value, operation, &pattern)
-            });
+            return self
+                .array_modified_word_values(&target, quoted_array_word, |value| {
+                    apply_parameter_case_mod(value, operation, &pattern)
+                })
+                .map(|values| finish_indirect(values, var_name));
         }
 
         None
+    }
+
+    /// rubash#4833: resolve a direct `name[@]`/`name[*]` subject or an
+    /// indirect `!holder` (positional or named) whose target is `name[@]`,
+    /// `name[*]`, `@`, or `*` so per-element operators preserve word
+    /// boundaries instead of collapsing into the scalar path.
+    fn resolve_array_pattern_target(&self, var_name: &str) -> Option<String> {
+        if var_name.ends_with("[@]") || var_name.ends_with("[*]") {
+            return Some(var_name.to_string());
+        }
+        let indirect_name = var_name.strip_prefix('!')?;
+        if is_shell_name(indirect_name) && self.nameref_target_name(indirect_name).is_some() {
+            return None;
+        }
+        let target = self.indirect_holder_target_name(indirect_name)?;
+        if !Self::is_valid_indirect_target(&target) {
+            return None;
+        }
+        if matches!(target.as_str(), "@" | "*")
+            || target.ends_with("[@]")
+            || target.ends_with("[*]")
+        {
+            Some(target)
+        } else {
+            None
+        }
     }
 
     fn array_modified_word_values<F>(
@@ -1712,6 +1744,18 @@ impl Executor {
     where
         F: Fn(&str) -> String,
     {
+        if matches!(var_name, "@" | "*") {
+            let values = self
+                .shell_state
+                .positional_window()
+                .iter()
+                .map(|value| modify(value))
+                .collect::<Vec<_>>();
+            if quoted_array_word && var_name == "*" {
+                return Some(vec![values.join(&self.ifs_first_char_separator())]);
+            }
+            return Some(values);
+        }
         let (array_name, starred) = var_name
             .strip_suffix("[@]")
             .map(|name| (name, false))

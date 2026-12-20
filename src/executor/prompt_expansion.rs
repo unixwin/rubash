@@ -313,6 +313,17 @@ impl Executor {
         if matches!(target_expr, "@" | "*") {
             return self.shell_state.positional_window().to_vec();
         }
+        // rubash#4833: single-char special parameters (`$`, `-`, `?`, `#`, `!`)
+        // are valid indirect targets (GNU subst.c:7590/7839); resolve them
+        // directly instead of falling through to an absent env_vars lookup.
+        match target_expr {
+            "#" => return vec![self.shell_state.positional_window().len().to_string()],
+            "?" => return vec![self.dollar_question_status().to_string()],
+            "-" => return vec![self.shell_option_flags()],
+            "$" => return vec![self.shell_pid_value().to_string()],
+            "!" => return self.parameter_operator_value("!").into_iter().collect(),
+            _ => {}
+        }
         if let Ok(index) = target_expr.parse::<usize>() {
             return self.numeric_parameter_value(index).into_iter().collect();
         }

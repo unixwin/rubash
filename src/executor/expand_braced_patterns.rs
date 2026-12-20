@@ -381,6 +381,14 @@ impl Executor {
             }
             return Some(apply_parameter_case_mod(value, operation, pattern));
         }
+        let values = self.indirect_target_values(target_name);
+        if !values.is_empty() {
+            let values = values
+                .into_iter()
+                .map(|value| apply_parameter_case_mod(&value, operation, pattern))
+                .collect::<Vec<_>>();
+            return Some(self.join_expanded_array_values(values, target_name));
+        }
 
         Some(String::new())
     }
