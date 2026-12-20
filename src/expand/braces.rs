@@ -984,10 +984,10 @@ fn range_would_expand_multiple(s: &str) -> bool {
     if parts.next().is_some() || left.is_empty() || right.is_empty() {
         return false;
     }
-    let step = match step_str {
-        None => 1i64,
+    let step: u64 = match step_str {
+        None => 1,
         Some(raw) => match raw.parse::<i64>() {
-            Ok(v) => v.abs().max(1),
+            Ok(v) => v.unsigned_abs().max(1),
             Err(_) => return false,
         },
     };
@@ -999,7 +999,7 @@ fn range_would_expand_multiple(s: &str) -> bool {
         }) else {
             return false;
         };
-        let Ok(q) = usize::try_from(prevn / step) else {
+        let Ok(q) = usize::try_from((prevn as u64) / step) else {
             return false;
         };
         return q.checked_add(1).is_some_and(|count| count > 1);
@@ -1026,9 +1026,9 @@ fn expand_range_tagged(s: &str) -> Option<Vec<BraceProduct>> {
     if left.is_empty() || right.is_empty() {
         return None;
     }
-    let step = match parts.as_slice() {
+    let step: u64 = match parts.as_slice() {
         [_, _] => 1,
-        [_, _, step] => step.parse::<i64>().ok()?.abs().max(1),
+        [_, _, step] => step.parse::<i64>().ok()?.unsigned_abs().max(1),
         _ => return None,
     };
 
@@ -1041,17 +1041,17 @@ fn expand_range_tagged(s: &str) -> Option<Vec<BraceProduct>> {
         // exactly `count` values. The increment only happens BETWEEN
         // elements, never after the last one — incrementing past `end`
         // would overflow i64 for end == i64::MAX ({MAX-2..MAX}).
-        let abs_incr = step;
-        let incr: i64 = if start <= end { abs_incr } else { -abs_incr };
         let prevn: i64 = if start < end {
             end.checked_sub(start)?
         } else {
             start.checked_sub(end)?
         };
-        let count: usize = match usize::try_from(prevn / abs_incr) {
+        let count: usize = match usize::try_from((prevn as u64) / step) {
             Ok(q) => q.checked_add(1)?,
             Err(_) => return None,
         };
+        let abs_incr = i64::try_from(step).unwrap_or(0);
+        let incr: i64 = if start <= end { abs_incr } else { -abs_incr };
         let mut result = Vec::with_capacity(count);
         let mut n = start;
         for i in 0..count {
@@ -1360,6 +1360,8 @@ mod tests {
         assert_eq!(expand_braces("{1..5..2}"), vec!["1", "3", "5"]);
         assert_eq!(expand_braces("{1..6..4}"), vec!["1", "5"]);
         assert_eq!(expand_braces("{5..1..2}"), vec!["5", "3", "1"]);
+        assert_eq!(expand_braces("{1..5..-9223372036854775808}"), vec!["1"]);
+        assert_eq!(expand_braces("{a..z..-9223372036854775808}"), vec!["a"]);
         assert_eq!(expand_braces("{01..03}"), vec!["01", "02", "03"]);
         assert_eq!(expand_braces("{-03..01..2}"), vec!["-03", "-01", "001"]);
         assert_eq!(
@@ -1534,6 +1536,8 @@ mod brace_seq_fastpath_tests {
             "5..1..2",
             "1..5..0",
             "1..5..-2",
+            "1..5..-9223372036854775808",
+            "a..z..-9223372036854775808",
             "1..99999999999999999999999",
             "-9223372036854775808..9223372036854775807",
             "a..a",
