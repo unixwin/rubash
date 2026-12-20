@@ -1535,6 +1535,38 @@ impl Executor {
                 .and_then(parse_parameter_transform)?;
         let resolved_owned = self.resolve_array_pattern_target(raw_var_name)?;
         let var_name = resolved_owned.as_str();
+        if matches!(var_name, "@" | "*") {
+            let effective_transform = match transform {
+                ParameterTransform::KeyValueQuoted | ParameterTransform::KeyValueSplit => {
+                    ParameterTransform::Quote
+                }
+                other if array_value_transform_splits_words(other) => other,
+                _ => return None,
+            };
+            let starred = var_name == "*";
+            let values = self
+                .shell_state
+                .positional_window()
+                .iter()
+                .map(|value| {
+                    if effective_transform == ParameterTransform::Attributes {
+                        String::new()
+                    } else {
+                        self.apply_parameter_transform_value(value, effective_transform)
+                    }
+                })
+                .collect::<Vec<_>>();
+            if quoted_array_word && starred {
+                return Some(vec![values.join(&self.ifs_first_char_separator())]);
+            }
+            if raw_var_name.starts_with('!') && !quoted_array_word {
+                return Some(field_split_array_values_with_ifs(
+                    values,
+                    self.shell_state.env_vars.get("IFS").map(String::as_str),
+                ));
+            }
+            return Some(values);
+        }
         let (array_name, starred) = var_name
             .strip_suffix("[@]")
             .map(|name| (name, false))
