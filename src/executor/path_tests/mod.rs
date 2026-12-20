@@ -6,12 +6,13 @@ use std::fs;
 
 mod args_and_devices;
 mod devices_and_tree;
+mod operands_and_pwd;
 mod pathmatrix_and_pwd;
 
 #[cfg(windows)]
 use devices_and_tree::{child_argv, i164_fixture_root, i164_rooted_env};
 #[cfg(windows)]
-use pathmatrix_and_pwd::windows_shell_path;
+use operands_and_pwd::windows_shell_path;
 
 #[cfg(windows)]
 #[test]
