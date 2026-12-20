@@ -1374,7 +1374,8 @@ mod fragment_path_tests {
             crate::executor::markers::LITERAL_CHAR_ESCAPE,
             char::from_u32(0xE301).unwrap()
         );
-        assert_eq!(parameter_char_length(&pua_escaped), 1);
+        let expected_pua_len = if crate::locale::is_multi_byte() { 1 } else { 3 };
+        assert_eq!(parameter_char_length(&pua_escaped), expected_pua_len);
         let raw_utf8 = crate::executor::substitution_metadata::bytes_to_shell_text(&[0xC3, 0xA9]);
         if crate::locale::is_multi_byte() {
             assert_eq!(parameter_char_length(&raw_utf8), 1);
