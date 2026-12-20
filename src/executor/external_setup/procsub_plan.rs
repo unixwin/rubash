@@ -744,7 +744,7 @@ impl Executor {
                 }
             }
             Some(ProcsubSpawnFd::CarrierWrite(path)) => {
-                match std::fs::OpenOptions::new().append(true).open(path) {
+                match crate::executor::execution_misc::open_redirect_append_existing(path) {
                     Ok(file) => Stdio::from(file),
                     Err(_) => Stdio::inherit(),
                 }
@@ -914,7 +914,9 @@ impl Executor {
                 }
             }
             ProcsubSpawnFd::CarrierWrite(path) => {
-                if let Ok(file) = std::fs::OpenOptions::new().append(true).open(path) {
+                if let Ok(file) =
+                    crate::executor::execution_misc::open_redirect_append_existing(path)
+                {
                     let bound = crate::executor::fd_table::FileFd::from_file(file, path.clone());
                     self.fd_table
                         .open_output(fd, FdWriteEndpoint::File(bound), false);

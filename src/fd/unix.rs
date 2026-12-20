@@ -1107,6 +1107,10 @@ pub fn open_file_append(path: &std::path::Path) -> std::io::Result<HANDLE> {
     open_wr(path, flags, mode)
 }
 
+pub fn open_file_append_existing(path: &std::path::Path) -> std::io::Result<HANDLE> {
+    open_wr(path, libc::O_WRONLY | libc::O_APPEND, 0o644)
+}
+
 pub fn open_file_readwrite(path: &std::path::Path) -> std::io::Result<HANDLE> {
     let n = unsafe {
         libc::open(
