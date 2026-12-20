@@ -1700,14 +1700,26 @@ pub(super) fn collect_process_substitution_suffix(
 /// a plain-word `time` head (quoted, or reclassified by the lexer) is
 /// a command name and fails the rule like any other command word.
 fn compound_assignment_position_ok(command: &CommandNode) -> bool {
-    let words = &command.words[time_prefix_word_count(command)..];
-    for word in words {
-        let is_assignment_word = word
+    let prefix = time_prefix_word_count(command);
+    let aligned_metadata = (command.word_metadata.len() == command.words.len())
+        .then_some(command.word_metadata.as_slice());
+    for (offset, word) in command.words[prefix..].iter().enumerate() {
+        // GNU parse.y:5791-5810 (PST_ASSIGNOK): only a literal, unquoted
+        // assignment builtin (`alias`/`declare`/`export`/`local`/`readonly`/
+        // `typeset`/`eval`/`let`) or unquoted preceding assignment LHS enables
+        // compound-assignment syntax; quoting any part of the head (`"declare"`,
+        // `'declare'`, `dec"l"are`, `declare""`, `$'declare'`) disables
+        // PST_ASSIGNOK so `(` is a syntax error (rubash#4870).
+        let raw_or_word = aligned_metadata
+            .and_then(|meta| meta.get(prefix + offset))
+            .map(|entry| entry.raw.as_str())
+            .unwrap_or(word.as_str());
+        let is_assignment_word = raw_or_word
             .split_once('=')
             .is_some_and(|(lhs, _)| valid_compound_assignment_lhs(lhs));
         if !is_assignment_word {
             return matches!(
-                word.as_str(),
+                raw_or_word,
                 "alias" | "declare" | "export" | "local" | "readonly" | "typeset" | "eval" | "let"
             );
         }
