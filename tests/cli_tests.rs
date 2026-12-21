@@ -2349,11 +2349,88 @@ fn windows_userprofile_supplies_home_when_home_is_absent() {
     // `initialize_fresh_shell_env_vars`, commit 1716f955): backslashes are
     // escape syntax once $HOME lands in pattern/glob position (exp.tests
     // `${x#$HOME}` corrupted to a never-matching prefix), and MSYS2's own
-    // USERPROFILE-derived HOME is likewise presented in slash form, never
-    // the verbatim `C:\...` drive spelling. Expect the forward-slash form.
+    // USERPROFILE-derived HOME is likewise presented in POSIX form, never
+    // the verbatim `C:\...` drive spelling. Expect the POSIX form (niubash#1363).
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "C:/rubash-home-test\n"
+        "/c/rubash-home-test\n"
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn windows_home_posix_form_when_seeded_from_userprofile() {
+    // niubash#1363: the USERPROFILE-seeded HOME must carry the POSIX
+    // display form $PWD is born with, not the drive spelling.
+    let output = rubash_command()
+        .env_remove("HOME")
+        .env("USERPROFILE", r"C:\rubash-home-test")
+        .arg("-c")
+        .arg("printf '%s\n' \"$HOME\"")
+        .output()
+        .expect("run rubash");
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "/c/rubash-home-test\n"
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn windows_home_posix_form_when_inherited_in_drive_spelling() {
+    // niubash#1363: an inherited native-spelling HOME is converted the
+    // same way (the MSYS runtime converts an inherited `C:\...` HOME
+    // to `/c/...` as well; Git Bash probe, both birth cases).
+    let output = rubash_command()
+        .env("HOME", r"C:\rubash-home-test")
+        .arg("-c")
+        .arg("printf '%s\n' \"$HOME\"")
+        .output()
+        .expect("run rubash");
+
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "/c/rubash-home-test\n"
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn windows_home_and_pwd_share_one_form_at_home() {
+    // niubash#1363: at the home directory $HOME and $PWD must be the
+    // identical string, and `cd ~` from elsewhere must keep them in
+    // the same form (starship's directory module folds $PWD against
+    // the $HOME prefix; a form split silently disables the fold).
+    let home = std::env::temp_dir().join(format!("rubash-home-form-{}", std::process::id()));
+    fs::create_dir_all(&home).expect("create home dir");
+    let native = home.to_string_lossy().replace('/', "\\");
+    let output = rubash_command()
+        .env_remove("HOME")
+        .env("USERPROFILE", &native)
+        .current_dir(std::env::temp_dir())
+        .arg("-c")
+        .arg("cd ~; printf '%s|%s\n' \"$HOME\" \"$PWD\"")
+        .output()
+        .expect("run rubash");
+    let _ = fs::remove_dir_all(&home);
+
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (home_var, pwd_var) = stdout
+        .trim_end()
+        .split_once('|')
+        .expect("HOME|PWD output line");
+    assert_eq!(home_var, pwd_var, "HOME and PWD must share one form");
+    assert!(
+        home_var.starts_with('/') && !home_var.contains(':'),
+        "POSIX form expected, got {home_var}"
     );
 }
 
