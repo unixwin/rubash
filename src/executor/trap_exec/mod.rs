@@ -6105,7 +6105,9 @@ impl Executor {
                     }
                 }
                 super::external_setup::ProcsubSpawnFd::CarrierWrite(path) => {
-                    if let Ok(file) = std::fs::OpenOptions::new().append(true).open(&path) {
+                    if let Ok(file) =
+                        crate::executor::execution_misc::open_redirect_append_existing(&path)
+                    {
                         let handle = crate::fd::into_handle(file);
                         if let Ok(dup) = crate::fd::duplicate_handle_inheritable(handle) {
                             env_entries

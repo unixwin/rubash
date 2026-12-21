@@ -51,3 +51,5 @@ mod issue4742_nested_shell_root_inheritance;
 mod issue4755_midword_backslash_fallback;
 #[path = "issues_4600_4799/issue4763_completion_backslash_paths.rs"]
 mod issue4763_completion_backslash_paths;
+#[path = "issues_4600_4799/issue4793_msys_append_redirect.rs"]
+mod issue4793_msys_append_redirect;

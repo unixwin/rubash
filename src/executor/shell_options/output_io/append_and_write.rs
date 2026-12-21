@@ -68,17 +68,14 @@ impl Executor {
         };
         if is_null_device(&path.to_string_lossy()) {
             return OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
                     &self.shell_state.env_vars,
                 ))
                 .map(crate::fd::RedirectFile::from);
         }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+        crate::executor::execution_misc::open_redirect_append(&path)
             .map(crate::fd::RedirectFile::from)
     }
 
@@ -121,7 +118,7 @@ impl Executor {
         match crate::special_paths::classify_special_path(target) {
             SpecialPathClass::NetRedirect => self.open_net_redirect_raw(target),
             SpecialPathClass::NullDevice => OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
                     &self.shell_state.env_vars,
@@ -133,7 +130,7 @@ impl Executor {
             // succeeds, GNU fails only the write; the direct
             // builtin faces own that shape via OutputTarget).
             SpecialPathClass::ZeroDevice => OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
                     &self.shell_state.env_vars,
@@ -142,7 +139,7 @@ impl Executor {
             // niubash#758: entropy-device appends discard like the
             // null device — the write side of every random face.
             SpecialPathClass::RandomDevice => OpenOptions::new()
-                .append(true)
+                .write(true)
                 .open(shell_path_to_windows(
                     "/dev/null",
                     &self.shell_state.env_vars,
@@ -483,11 +480,14 @@ impl Executor {
         append: bool,
         clobber: bool,
     ) -> io::Result<crate::fd::RedirectFile> {
+        if append {
+            return crate::executor::execution_misc::open_redirect_append_existing(path)
+                .map(crate::fd::RedirectFile::from)
+                .map_err(|e| crate::posix_errors::path_error(target, e));
+        }
         let mut options = OpenOptions::new();
         options.write(true);
-        if append {
-            options.append(true);
-        } else if !clobber
+        if !clobber
             && self.shell_state.env_vars.shell_option_enabled("noclobber")
             && !Self::noclobber_target_is_device_like(path)
         {

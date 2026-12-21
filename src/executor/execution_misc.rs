@@ -241,26 +241,45 @@ pub(in crate::executor) fn open_redirect_append(
     path: &std::path::Path,
 ) -> std::io::Result<std::fs::File> {
     #[cfg(windows)]
-    if crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path) {
-        // rubash#1903: an append open of a fifo marker is the write
-        // side of the rendezvous (O_APPEND is meaningless on a pipe,
-        // exactly the device rule below). This is also the flush-side
-        // single pairing open the #1868 walk relies on: the ordered
-        // walk probe-validates the target, and this open is the one
-        // real open GNU performs. The interrupt predicate is the
-        // reduced SIGINT peek — this helper holds no Executor.
-        return crate::winuxcmd_fifo::open_winuxcmd_fifo_write(
-            path,
-            &crate::winuxcmd_fifo::fifo_sigint_pending,
-        );
+    {
+        if crate::winuxcmd_fifo::path_is_winuxcmd_fifo(path) {
+            // rubash#1903: an append open of a fifo marker is the write
+            // side of the rendezvous (O_APPEND is meaningless on a pipe,
+            // exactly the device rule below). This is also the flush-side
+            // single pairing open the #1868 walk relies on: the ordered
+            // walk probe-validates the target, and this open is the one
+            // real open GNU performs. The interrupt predicate is the
+            // reduced SIGINT peek — this helper holds no Executor.
+            return crate::winuxcmd_fifo::open_winuxcmd_fifo_write(
+                path,
+                &crate::winuxcmd_fifo::fifo_sigint_pending,
+            );
+        }
+        // rubash#4793: delegate to fd::open_file_append (GENERIC_WRITE +
+        // EOF seek, with DOS-device fallback) instead of std::fs::OpenOptions::append
+        // (FILE_APPEND_DATA without FILE_WRITE_DATA), so MSYS2/Git Bash children
+        // can write to inherited `>>` handles without EBADF.
+        crate::fd::open_file_append(path).map(crate::fd::handle_to_file)
     }
-    if is_dos_device_path(path) {
-        return std::fs::OpenOptions::new().write(true).open(path);
+    #[cfg(not(windows))]
+    {
+        if is_dos_device_path(path) {
+            return std::fs::OpenOptions::new().write(true).open(path);
+        }
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
+}
+
+/// Existing-file twin of [`open_redirect_append`] (`O_WRONLY|O_APPEND`
+/// without `O_CREAT`). On Windows delegates to [`crate::fd::open_file_append_existing`]
+/// so MSYS2/Git Bash children see `FILE_WRITE_DATA` (rubash#4793).
+pub(in crate::executor) fn open_redirect_append_existing(
+    path: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    crate::fd::open_file_append_existing(path).map(crate::fd::handle_to_file)
 }
 
 pub(in crate::executor) fn is_closed_redirect_target(path: &str) -> bool {
