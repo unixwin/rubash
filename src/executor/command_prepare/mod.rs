@@ -7,6 +7,7 @@ pub(in crate::executor) use ifs_marks::{
     alternate_raw_has_dollar_at, embedded_braced_alternate_parts, mark_literal_ifs_chars,
     mark_quoted_ifs_from_raw, mark_quoted_ifs_from_raw_checked,
 };
+pub(in crate::executor) use word_shape::field_split_values_with_quoted_nulls;
 use word_shape::*;
 pub(in crate::executor) use word_shape::{
     expand_braces_with_optional_raw, expand_braces_with_optional_raw_tagged,
@@ -3786,7 +3787,13 @@ impl Executor {
             && expanded_word_has_process_substitution(expanded)
         {
             vec![strip_ifs_protection_markers(expanded).into_owned()]
-        } else if let Some(values) = self.field_split_word_with_quoted_empty_suffix(raw, expanded) {
+        } else if let Some(values) = (!crate::executor::markers::contains_bare_sentinel(
+            expanded,
+            crate::executor::markers::QUOTED_NULL_MARKER,
+        ))
+        .then(|| self.field_split_word_with_quoted_empty_suffix(raw, expanded))
+        .flatten()
+        {
             values
         } else if self.splits_unquoted_expanded_word(
             cmd,
@@ -3814,10 +3821,15 @@ impl Executor {
             // E400-aware: user U+E401 (E400 E401) is data, not a guard
             // (rubash#735).
             let decoded = crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&decoded);
-            field_split_values_with_ifs(
+            let ifs = self.shell_state.env_vars.get("IFS").map(String::as_str);
+            if crate::executor::markers::contains_bare_sentinel(
                 &decoded,
-                self.shell_state.env_vars.get("IFS").map(String::as_str),
-            )
+                crate::executor::markers::QUOTED_NULL_MARKER,
+            ) {
+                field_split_values_with_quoted_nulls(&decoded, ifs)
+            } else {
+                field_split_values_with_ifs(&decoded, ifs)
+            }
         } else {
             vec![strip_ifs_protection_markers(expanded).into_owned()]
         }

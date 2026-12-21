@@ -443,7 +443,8 @@ impl Executor {
         // path, whose alternate expansion executes it.
         if word_contains_current_shell_command_substitution(word) && funsub_span_is_top_level(word)
         {
-            return self.expand_embedded_parameters_mut_with_context(word, context);
+            return self
+                .expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(word, context);
         }
 
         // A whole-word `${...}` must go to the braced parameter expander.
@@ -470,7 +471,8 @@ impl Executor {
         }
 
         if word.contains("$((") || word.contains("$[") {
-            return self.expand_embedded_parameters_mut_with_context(word, context);
+            return self
+                .expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(word, context);
         }
 
         if let Some(source) = word
@@ -496,7 +498,8 @@ impl Executor {
         // Embedded $() substitutions may contain full command lists or
         // compound commands, so use the mutable path that can execute an AST.
         if word.contains("$(") {
-            return self.expand_embedded_parameters_mut_with_context(word, context);
+            return self
+                .expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(word, context);
         }
 
         if word.contains('`') {
@@ -513,7 +516,8 @@ impl Executor {
             // the production path for every $( )-bearing word (arm above);
             // embedded backticks get the same routing and the same promotion
             // sites.
-            return self.expand_embedded_parameters_mut_with_context(word, context);
+            return self
+                .expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(word, context);
         }
 
         // GNU subst.c:7663 parameter_brace_expand_word hands the
@@ -527,7 +531,8 @@ impl Executor {
         // walker's materializer keeps GNU's quote rules (a `"<("` or
         // value-borne `<(` stays data).
         if word.contains("${") && (word.contains("<(") || word.contains(">(")) {
-            return self.expand_embedded_parameters_mut_with_context(word, context);
+            return self
+                .expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(word, context);
         }
 
         self.expand_word(word)
