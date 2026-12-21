@@ -1479,7 +1479,9 @@ impl Executor {
                     Some(line) => self.parser_error_prefix_for_line(line),
                     None => self.parser_error_prefix(),
                 };
-                eprintln!("{prefix}syntax error near {message}");
+                self.write_diagnostic_fd2(
+                    format!("{prefix}syntax error near {message}\n").as_bytes(),
+                );
                 self.record_run_diagnostic(format!("syntax error near {message}"), cmd.line);
                 // GNU error.c:324-327: parser_error under live errexit prints
                 // only the first line and exit_shell(2)s (rubash#306).
@@ -1489,7 +1491,10 @@ impl Executor {
                 }
                 if self.offending_line_echo_enabled() {
                     if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                        eprintln!("{prefix}`{}'", parse_error_source_display(source));
+                        self.write_diagnostic_fd2(
+                            format!("{prefix}`{}'\n", parse_error_source_display(source))
+                                .as_bytes(),
+                        );
                     }
                 }
                 self.exit_code = 1;
@@ -1507,7 +1512,9 @@ impl Executor {
                 // at the parser_error (probe: `set -e; bad=(' exits 2 while
                 // plain `bad=(' exits 1).
                 self.mark_parse_error();
-                eprintln!("{}{}", self.parser_error_prefix(), message);
+                self.write_diagnostic_fd2(
+                    format!("{}{}\n", self.parser_error_prefix(), message).as_bytes(),
+                );
                 self.record_run_diagnostic(message.clone(), cmd.line);
                 if self.errexit_active_at_diagnostic() {
                     self.exit_code = 2;
@@ -1557,14 +1564,20 @@ impl Executor {
                         .next()
                         .and_then(|value| value.parse::<usize>().ok())
                         .unwrap_or(1);
-                    eprintln!(
-                    "{}warning: here-document at line {at_line} delimited by end-of-file (wanted `{delimiter}')",
-                    self.error_prefix_for_line(warn_line)
+                    self.write_diagnostic_fd2(
+                    format!(
+                        "{}warning: here-document at line {at_line} delimited by end-of-file (wanted `{delimiter}')\n",
+                        self.error_prefix_for_line(warn_line)
+                    )
+                    .as_bytes(),
                 );
                 }
-                eprintln!(
-                "{}syntax error: unexpected end of file from `{compound_name}' command on line {open_line}",
-                self.parser_error_prefix_for_line(eof_line)
+                self.write_diagnostic_fd2(
+                format!(
+                    "{}syntax error: unexpected end of file from `{compound_name}' command on line {open_line}\n",
+                    self.parser_error_prefix_for_line(eof_line)
+                )
+                .as_bytes(),
             );
                 self.record_run_diagnostic(
                 format!(
@@ -1597,7 +1610,10 @@ impl Executor {
                         .split_once('\u{1}')
                         .map(|(line, msg)| (line.parse::<usize>().unwrap_or(1), msg))
                         .unwrap_or((1, field));
-                    eprintln!("{}{}", self.parser_error_prefix_for_line(line), message);
+                    self.write_diagnostic_fd2(
+                        format!("{}{}\n", self.parser_error_prefix_for_line(line), message)
+                            .as_bytes(),
+                    );
                     self.record_run_diagnostic(message.to_string(), Some(line));
                     // GNU error.c:324-327: every one of these lines is a
                     // parser_error; with live errexit the first one already
@@ -1608,9 +1624,12 @@ impl Executor {
                     }
                 }
                 if shape == "eof" {
-                    eprintln!(
-                        "{}syntax error: unexpected end of file from `[[' command on line {aux_a}",
-                        self.parser_error_prefix_for_line(aux_b)
+                    self.write_diagnostic_fd2(
+                        format!(
+                            "{}syntax error: unexpected end of file from `[[' command on line {aux_a}\n",
+                            self.parser_error_prefix_for_line(aux_b)
+                        )
+                        .as_bytes(),
                     );
                     self.record_run_diagnostic(
                         format!(
@@ -1624,9 +1643,12 @@ impl Executor {
                     // above are the whole diagnostic — yyerror's tail is
                     // suppressed and nothing echoes.
                 } else {
-                    eprintln!(
-                        "{}syntax error near `{aux_a}'",
-                        self.parser_error_prefix_for_line(aux_b)
+                    self.write_diagnostic_fd2(
+                        format!(
+                            "{}syntax error near `{aux_a}'\n",
+                            self.parser_error_prefix_for_line(aux_b)
+                        )
+                        .as_bytes(),
                     );
                     self.record_run_diagnostic(format!("syntax error near `{aux_a}'"), Some(aux_b));
                     if self.errexit_active_at_diagnostic() {
@@ -1637,10 +1659,13 @@ impl Executor {
                     // shell.
                     if self.offending_line_echo_enabled() {
                         if let Some(source) = cmd.get_assignment("__RUBASH_PARSE_SOURCE__") {
-                            eprintln!(
-                                "{}`{}'",
-                                self.parser_error_prefix_for_line(aux_b),
-                                parse_error_source_display(source)
+                            self.write_diagnostic_fd2(
+                                format!(
+                                    "{}`{}'\n",
+                                    self.parser_error_prefix_for_line(aux_b),
+                                    parse_error_source_display(source)
+                                )
+                                .as_bytes(),
                             );
                         }
                     }
