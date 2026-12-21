@@ -83,7 +83,7 @@ src/executor/builtin_matrix.rs::let l = \*?letter as char;
 # as word[0] — ASCII by construction. (The `c` half of the same
 # diagnostic is NOT allowlisted: it comes from user argv and is
 # rendered via `diagnostic_byte`, see builtin_opt.rs.)
-src/executor/builtin_opt.rs::sign as char
+src/executor/builtin_opt/mod.rs::sign as char
 src/executor/command_substitution_pipelines.rs::as_bytes\(\)\[[0-9]+\] as char
 src/executor/conditional.rs::is_shell_name_char\(bytes\[name_start - 1\] as char\)
 src/executor/conditional.rs::is_shell_name_start\(bytes\[name_start\] as char\)
