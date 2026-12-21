@@ -25,6 +25,39 @@ pub(in crate::executor) use inline_filters::{
     speculative_expansion_active, SpeculativeExpansionGuard,
 };
 
+/// rubash#4924: identifies the parent buffered stdin channel handed to
+/// pipeline stage 0 so its measured consumption folds back to the right cursor.
+#[derive(Clone, Copy, Debug)]
+enum Stage0StdinBase {
+    FunctionMirror(usize),
+    FdText(usize),
+}
+
+/// rubash#4924: RAII shared-offset carrier file for pipeline stage 0 stdin
+/// measurement (same shared-open-file-description contract as PendingStdinFold
+/// #2238). Dropping removes the temp carrier file.
+pub(in crate::executor) struct Stage0StdinCarrier {
+    file: std::fs::File,
+    path: std::path::PathBuf,
+}
+
+impl Stage0StdinCarrier {
+    pub(in crate::executor) fn measured_bytes(&mut self) -> usize {
+        use std::io::Seek;
+        self.file
+            .stream_position()
+            .ok()
+            .map(|pos| pos as usize)
+            .unwrap_or(0)
+    }
+}
+
+impl Drop for Stage0StdinCarrier {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 impl Executor {
     pub(in crate::executor) fn execute_and_or_list_command(
         &mut self,
@@ -1425,6 +1458,8 @@ impl Executor {
             // dispatch; every stage sets it afresh, so an aborted
             // pipeline cannot leak it into a later stage).
             self.pipeline_final_stage.set(last_stage);
+            self.pipeline_stage0_measure_stdin
+                .set(stage_index == 0 && stage0_stdin_base.is_some());
             // rubash#1141: this stage consumes the stream timed by
             // `input_timing`; its own production is recorded so the next
             // stage's reads can be judged against real arrival times.
@@ -1544,6 +1579,7 @@ impl Executor {
                 return Ok(None);
             };
             self.pipeline_final_stage.set(false);
+            self.pipeline_stage0_measure_stdin.set(false);
             super::shell_options::end_capture_timing();
             // GNU: each element's own redirections run inside the element's
             // subshell after the pipe is bound to fd 1 (execute_cmd.c
@@ -1629,10 +1665,7 @@ impl Executor {
                 // cursor — a non-reader (echo) leaves it untouched while a
                 // drainer (cat) pushes it to EOF (GNU redir.c shared fd).
                 let consumed = self.pipeline_stdin_consumed.take().unwrap_or(0);
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (base + consumed).to_string(),
-                );
+                self.apply_stage0_stdin_transport_consumed(base, &input, consumed);
             }
             if let Some((alias_fd, alias_base, alias_pipe_like)) = stage0_alias_fold {
                 // rubash#2029: same fold for a stage-0 fd-alias source
@@ -3116,6 +3149,9 @@ impl Executor {
         // pipeline in the collected producer_err below.
         let saved_stderr_live = self.pipeline_stage_stderr_live;
         self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(commands[0]);
+        let saved_measure_stdin = self
+            .pipeline_stage0_measure_stdin
+            .replace(stage0_stdin_base.is_some());
         let producer_result = self.execute_pipeline_stage(
             commands[0],
             &stage0_input,
@@ -3123,6 +3159,7 @@ impl Executor {
             stage0_stdin_live,
             false,
         );
+        self.pipeline_stage0_measure_stdin.set(saved_measure_stdin);
         self.pipeline_stdout_stream = saved_pipeline_stream;
         self.pipeline_stage_stderr_live = saved_stderr_live;
 
@@ -3271,10 +3308,7 @@ impl Executor {
         }
         if let Some(base) = stage0_stdin_base {
             let consumed = self.pipeline_stdin_consumed.take().unwrap_or(0);
-            self.shell_state.env_vars.insert(
-                FUNCTION_STDIN_OFFSET.to_string(),
-                (base + consumed).to_string(),
-            );
+            self.apply_stage0_stdin_transport_consumed(base, &stage0_input, consumed);
         }
 
         if producer_error.is_none() {
@@ -3782,6 +3816,7 @@ impl Executor {
         // writes its (empty output, fd-2 diagnostic, status) slot at
         // spawn time.
         let mut processes: Vec<Option<std::process::Child>> = Vec::with_capacity(commands.len());
+        let mut stage0_stdin_fold: Option<(Stage0StdinCarrier, Stage0StdinBase)> = None;
         let mut results: Vec<(String, String, i32)> = vec![Default::default(); commands.len()];
         let mut stage_dev_ops = Vec::with_capacity(commands.len());
         let mut stage_proc_ops = Vec::with_capacity(commands.len());
@@ -3936,6 +3971,16 @@ impl Executor {
             if index == 0 {
                 if stage0_inherits {
                     process.stdin(Stdio::inherit());
+                } else if let Some(base) = stage0_stdin_base {
+                    let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &stage0_input,
+                    );
+                    if let Some((carrier, dup)) = self.open_stage0_stdin_carrier(&raw) {
+                        process.stdin(Stdio::from(dup));
+                        stage0_stdin_fold = Some((carrier, base));
+                    } else {
+                        process.stdin(Stdio::piped());
+                    }
                 } else {
                     process.stdin(Stdio::piped());
                 }
@@ -4074,17 +4119,8 @@ impl Executor {
         // the first stdin pipe while the downstream stages are still absent.
         if let Some(mut stdin) = processes[0].as_mut().and_then(|child| child.stdin.take()) {
             if let Some(base) = stage0_stdin_base {
-                // The spawned child was handed the whole unread tail; GNU's
-                // shared fd 0 models that as consumed. `stage0_input` is
-                // transport text sliced from FUNCTION_STDIN at `base`, and
-                // FUNCTION_STDIN_OFFSET indexes that transport buffer, so the
-                // delta is its TRANSPORT length — `shell_text_to_raw_bytes`'s
-                // raw length would stop short by the carrier overhead and
-                // leave consumed bytes readable (niubash#383 follow-up).
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (base + stage0_input.len()).to_string(),
-                );
+                // Fallback when carrier materialization failed: advance by full length.
+                self.apply_stage0_stdin_transport_consumed(base, &stage0_input, stage0_input.len());
             }
             if !stage0_input.is_empty() {
                 // Same feed contract as the host path: a member that
@@ -4153,6 +4189,10 @@ impl Executor {
             );
             self.finish_dev_fd_operands(std::mem::take(&mut stage_dev_ops[index]));
             drop(std::mem::take(&mut stage_proc_ops[index]));
+        }
+        if let Some((mut carrier, base)) = stage0_stdin_fold.take() {
+            let consumed = carrier.measured_bytes();
+            self.apply_stage0_stdin_raw_consumed(base, &stage0_input, consumed);
         }
         let mut last = processes.pop().ok_or_else(|| {
             ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
@@ -6074,6 +6114,7 @@ impl Executor {
         // PIPESTATUS records it — rubash#3091). `results` carries the
         // pseudo-member entries written at spawn time.
         let mut processes: Vec<Option<std::process::Child>> = Vec::with_capacity(commands.len());
+        let mut stage0_stdin_fold: Option<(Stage0StdinCarrier, Stage0StdinBase)> = None;
         let mut results: Vec<(String, String, i32)> = vec![Default::default(); commands.len()];
         let capture_intermediate_stderr =
             self.fd_table.write_endpoint(2) == Some(FdWriteEndpoint::Stdout);
@@ -6167,6 +6208,16 @@ impl Executor {
             } else if index == 0 {
                 if stage0_inherits {
                     process.stdin(Stdio::inherit());
+                } else if let Some(base) = stage0_stdin_base {
+                    let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &stage0_input,
+                    );
+                    if let Some((carrier, dup)) = self.open_stage0_stdin_carrier(&raw) {
+                        process.stdin(Stdio::from(dup));
+                        stage0_stdin_fold = Some((carrier, base));
+                    } else {
+                        process.stdin(Stdio::piped());
+                    }
                 } else {
                     process.stdin(Stdio::piped());
                 }
@@ -6379,14 +6430,8 @@ impl Executor {
 
         if let Some(mut stdin) = first_stdin {
             if let Some(base) = stage0_stdin_base {
-                // Same unit contract as the concurrent path above:
-                // FUNCTION_STDIN_OFFSET indexes the transport buffer that
-                // `stage0_input` was sliced from, so advance by its transport
-                // length, not its raw length (niubash#383 follow-up).
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (base + stage0_input.len()).to_string(),
-                );
+                // Fallback when carrier materialization failed: advance by full length.
+                self.apply_stage0_stdin_transport_consumed(base, &stage0_input, stage0_input.len());
             }
             // Same feed contract as the host path: a member that
             // already exited must not fail the pipeline (rubash#1822).
@@ -6478,6 +6523,10 @@ impl Executor {
                         results[index].2 = *status;
                     }
                 }
+                if let Some((mut carrier, base)) = stage0_stdin_fold.take() {
+                    let consumed = carrier.measured_bytes();
+                    self.apply_stage0_stdin_raw_consumed(base, &stage0_input, consumed);
+                }
                 if stopped {
                     // GNU leaves PIPESTATUS untouched when a pipeline
                     // stops, and the pipeline's status is the stop
@@ -6563,6 +6612,10 @@ impl Executor {
                 String::new(),
                 crate::executor::wait_status::process_exit_status(&status),
             );
+        }
+        if let Some((mut carrier, base)) = stage0_stdin_fold.take() {
+            let consumed = carrier.measured_bytes();
+            self.apply_stage0_stdin_raw_consumed(base, &stage0_input, consumed);
         }
         self.finish_concurrent_pipeline_results(
             commands,

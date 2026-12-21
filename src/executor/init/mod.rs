@@ -1960,6 +1960,7 @@ impl Executor {
             stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),
             pipeline_stage_ordered_chunks: std::cell::RefCell::new(None),
             pipeline_final_stage: std::cell::Cell::new(false),
+            pipeline_stage0_measure_stdin: std::cell::Cell::new(false),
             pipeline_stage_pre_traced: std::cell::Cell::new(false),
             pipeline_stage_restricted_refused: std::cell::Cell::new(false),
             pipeline_stage_bad_substitution_discarded: std::cell::Cell::new(false),

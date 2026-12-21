@@ -2793,11 +2793,77 @@ impl Executor {
     /// it ran, so the stage contributes status N and no stream (the
     /// sequential stage loop owns the verdict; the concurrent drivers
     /// decline on it).
+    pub(in crate::executor) fn open_stage0_stdin_carrier(
+        &self,
+        raw: &[u8],
+    ) -> Option<(Stage0StdinCarrier, std::fs::File)> {
+        let path = self.process_substitution_temp_path().ok()?;
+        std::fs::write(&path, raw).ok()?;
+        let file = std::fs::File::open(&path).ok()?;
+        let dup = file.try_clone().ok()?;
+        Some((Stage0StdinCarrier { file, path }, dup))
+    }
+
+    pub(super) fn apply_stage0_stdin_raw_consumed(
+        &mut self,
+        base: Stage0StdinBase,
+        stage0_input: &str,
+        raw_consumed: usize,
+    ) {
+        match base {
+            Stage0StdinBase::FunctionMirror(base_offset) => {
+                let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                    stage0_input,
+                    raw_consumed,
+                );
+                self.shell_state.env_vars.insert(
+                    FUNCTION_STDIN_OFFSET.to_string(),
+                    (base_offset + delta).to_string(),
+                );
+            }
+            Stage0StdinBase::FdText(base_offset) => {
+                let offset = base_offset + raw_consumed;
+                self.fd_table.set_input_offset(0, offset);
+                self.shell_state
+                    .env_vars
+                    .insert(crate::executor::fd_stdin_offset_key(0), offset.to_string());
+            }
+        }
+    }
+
+    pub(super) fn apply_stage0_stdin_transport_consumed(
+        &mut self,
+        base: Stage0StdinBase,
+        stage0_input: &str,
+        transport_consumed: usize,
+    ) {
+        match base {
+            Stage0StdinBase::FunctionMirror(base_offset) => {
+                self.shell_state.env_vars.insert(
+                    FUNCTION_STDIN_OFFSET.to_string(),
+                    (base_offset + transport_consumed).to_string(),
+                );
+            }
+            Stage0StdinBase::FdText(base_offset) => {
+                let prefix = stage0_input
+                    .get(..transport_consumed.min(stage0_input.len()))
+                    .unwrap_or(stage0_input);
+                let raw_consumed =
+                    crate::executor::substitution_metadata::shell_text_to_raw_bytes(prefix).len();
+                let offset = base_offset + raw_consumed;
+                self.fd_table.set_input_offset(0, offset);
+                self.shell_state
+                    .env_vars
+                    .insert(crate::executor::fd_stdin_offset_key(0), offset.to_string());
+            }
+        }
+    }
+
     pub(super) fn initial_pipeline_input(
         &mut self,
         command: &CommandNode,
         stage0_heredoc_death: &mut Option<i32>,
-    ) -> (String, Option<usize>, Option<(u32, usize, bool)>) {
+    ) -> (String, Option<Stage0StdinBase>, Option<(u32, usize, bool)>) {
         self.apply_comsub_stdin_writeback();
         let base = self
             .shell_state
@@ -2868,6 +2934,15 @@ impl Executor {
                         .any(|redirect| redirect.fd.unwrap_or(0) == 0)
             }
         };
+        let fd0_text_base = if !from_function_stdin
+            && alias_source.is_none()
+            && !bodies_expand_in_element
+            && fd0_winner.is_none()
+        {
+            self.fd_table.input_offset(0)
+        } else {
+            None
+        };
         let resolved = if bodies_expand_in_element {
             let saved_latch = self.current_shell_substitution_exit.take();
             let resolved = self.with_forked_heredoc_expansion(|executor| {
@@ -2919,7 +2994,20 @@ impl Executor {
             self.shell_state
                 .env_vars
                 .insert(FUNCTION_STDIN_OFFSET.to_string(), base.to_string());
-            (input, Some(base), alias_fold)
+            (
+                input,
+                Some(Stage0StdinBase::FunctionMirror(base)),
+                alias_fold,
+            )
+        } else if let Some(fd0_base) = fd0_text_base {
+            // rubash#4924: restore the buffered fd-0 cursor drained by
+            // stdin_string_for_command_mut; stage 0's measured consumption
+            // will advance it after the stage exits.
+            self.fd_table.set_input_offset(0, fd0_base);
+            self.shell_state
+                .env_vars
+                .insert(crate::executor::fd_stdin_offset_key(0), fd0_base.to_string());
+            (input, Some(Stage0StdinBase::FdText(fd0_base)), alias_fold)
         } else {
             (input, None, alias_fold)
         }

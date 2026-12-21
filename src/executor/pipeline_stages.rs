@@ -1955,6 +1955,7 @@ impl Executor {
         if let Some(status) = self.take_prefix_arith_failure_absolute(&prefix_arith_before) {
             return Ok(self.dead_member_stage_result(String::new(), String::new(), status));
         }
+        let mut stage0_stdin_carrier: Option<super::pipeline_exec::Stage0StdinCarrier> = None;
         if fd0_redirect_wins {
             self.apply_external_stdin_redirect(command, &mut process)?;
         } else if stdin_inherit {
@@ -1970,6 +1971,18 @@ impl Executor {
             let duplicated =
                 crate::fd::duplicate_handle_inheritable(handle).map_err(ExecuteError::IoError)?;
             process.stdin(stdio_from_fd_handle(duplicated));
+        } else if self.pipeline_stage0_measure_stdin.get() {
+            // rubash#4924: stage 0 inherits a buffered parent stdin channel
+            // (FUNCTION_STDIN or fd-table Text). Hand the child a duplicate of
+            // a shared-offset carrier file so we measure what it actually read
+            // instead of marking `input.len()` consumed up front.
+            let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(input);
+            if let Some((carrier, dup)) = self.open_stage0_stdin_carrier(&raw) {
+                process.stdin(Stdio::from(dup));
+                stage0_stdin_carrier = Some(carrier);
+            } else {
+                process.stdin(Stdio::piped());
+            }
         } else {
             process.stdin(Stdio::piped());
         }
@@ -2508,6 +2521,13 @@ impl Executor {
             {
                 self.pipeline_stage_feed_sigpipe.set(true);
             }
+            if let Some(mut carrier) = stage0_stdin_carrier.take() {
+                let consumed = carrier.measured_bytes();
+                let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                    input, consumed,
+                );
+                self.pipeline_stdin_consumed.set(Some(delta));
+            }
             merged.extend(self.finish_dev_fd_operands(dev_ops));
             if let Some(target) = merged_shared_file {
                 // The merged pipe stood for BOTH fds on one shared file
@@ -2590,6 +2610,13 @@ impl Executor {
             .unwrap_or_default()
         {
             self.pipeline_stage_feed_sigpipe.set(true);
+        }
+        if let Some(mut carrier) = stage0_stdin_carrier.take() {
+            let consumed = carrier.measured_bytes();
+            let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                input, consumed,
+            );
+            self.pipeline_stdin_consumed.set(Some(delta));
         }
 
         // rubash#2293: stash the dup carriers' payloads for the

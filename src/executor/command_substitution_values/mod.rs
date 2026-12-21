@@ -1066,10 +1066,35 @@ impl Executor {
             process.env("SHLVL", self.nofork_spawn_adjusted_shlvl());
         }
         // GNU subst.c:7143 command_substitute forks sharing the parent's
-        // fd 0: feed the child the unread tail of FUNCTION_STDIN and, after
-        // it runs, drain the caller's cursor to EOF.
+        // fd 0: materialize buffered stdin channels into a shared open file
+        // description (`File::try_clone` -> shared kernel offset on Unix &
+        // Windows, same contract as PendingStdinFold #2238) so a child that
+        // reads nothing (e.g. `$(date +%s)`) or only part of stdin leaves the
+        // unread remainder for the enclosing loop/group (rubash#4924).
+        enum ComsubStdinFoldKind {
+            FunctionMirror {
+                base_offset: usize,
+                remainder: String,
+                fingerprint: u64,
+            },
+            FdText {
+                fd: u32,
+                base_offset: usize,
+            },
+        }
+        struct ComsubStdinFold {
+            file: std::fs::File,
+            path: std::path::PathBuf,
+            kind: ComsubStdinFoldKind,
+        }
+        impl Drop for ComsubStdinFold {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
         let mut piped_stdin: Option<Vec<u8>> = None;
         let mut fd_table_text_stdin = false;
+        let mut stdin_fold: Option<ComsubStdinFold> = None;
         if let Some(stdin_path) = stdio.stdin_path {
             let file = File::open(stdin_path).ok()?;
             process.stdin(Stdio::from(file));
@@ -1095,18 +1120,52 @@ impl Executor {
             // FUNCTION_STDIN buffer below for the same reason.
             let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
             process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
-        } else if let Some(input) = self.function_stdin_remaining() {
-            process.stdin(Stdio::piped());
-            piped_stdin =
-                Some(crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input));
+        } else if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
+            let base_offset = self.effective_function_stdin_offset(text);
+            let remainder = text[base_offset..].to_string();
+            let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(&remainder);
+            let fingerprint = Self::function_stdin_fingerprint(text);
+            let carrier = self.process_substitution_temp_path().ok().and_then(|path| {
+                std::fs::write(&path, &raw).ok()?;
+                let file = File::open(&path).ok()?;
+                let dup = file.try_clone().ok()?;
+                Some((file, dup, path))
+            });
+            if let Some((file, dup, path)) = carrier {
+                process.stdin(Stdio::from(dup));
+                stdin_fold = Some(ComsubStdinFold {
+                    file,
+                    path,
+                    kind: ComsubStdinFoldKind::FunctionMirror {
+                        base_offset,
+                        remainder,
+                        fingerprint,
+                    },
+                });
+            } else {
+                process.stdin(Stdio::piped());
+                piped_stdin = Some(raw);
+            }
         } else if let Some(bytes) = self.virtual_fd_stdin_remaining_bytes(0) {
-            // Buffered fd-0 endpoint (heredoc/herestring text or a
-            // process-substitution stream staged by `exec`): the forked
-            // child drains the stream, so feed the unread remainder and
-            // consume the parent's cursor once it has run.
-            process.stdin(Stdio::piped());
-            piped_stdin = Some(bytes);
-            fd_table_text_stdin = true;
+            let base_offset = self.fd_table.input_offset(0).unwrap_or(0);
+            let carrier = self.process_substitution_temp_path().ok().and_then(|path| {
+                std::fs::write(&path, &bytes).ok()?;
+                let file = File::open(&path).ok()?;
+                let dup = file.try_clone().ok()?;
+                Some((file, dup, path))
+            });
+            if let Some((file, dup, path)) = carrier {
+                process.stdin(Stdio::from(dup));
+                stdin_fold = Some(ComsubStdinFold {
+                    file,
+                    path,
+                    kind: ComsubStdinFoldKind::FdText { fd: 0, base_offset },
+                });
+            } else {
+                process.stdin(Stdio::piped());
+                piped_stdin = Some(bytes);
+                fd_table_text_stdin = true;
+            }
         }
         if let Some(redirect) = &stdio.stdout_redirect {
             let file = open_command_substitution_redirect(redirect).ok()?;
@@ -1267,16 +1326,43 @@ impl Executor {
         #[cfg(not(unix))]
         let mut output = spawned.wait_with_output().ok()?;
         output.stdout.extend(self.collect_dev_fd_capture(&dev_ops));
-        if piped_stdin.is_some() && !fd_table_text_stdin {
-            if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
-                self.comsub_stdin_writeback
-                    .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
+        if let Some(mut fold) = stdin_fold {
+            use std::io::Seek;
+            let consumed = fold
+                .file
+                .stream_position()
+                .ok()
+                .map(|pos| pos as usize)
+                .unwrap_or(0);
+            match &fold.kind {
+                ComsubStdinFoldKind::FunctionMirror {
+                    base_offset,
+                    remainder,
+                    fingerprint,
+                } => {
+                    let delta =
+                        crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                            remainder, consumed,
+                        );
+                    self.comsub_stdin_writeback
+                        .set(Some((base_offset + delta, *fingerprint)));
+                }
+                ComsubStdinFoldKind::FdText { fd, base_offset } => {
+                    self.fd_table.set_input_offset(*fd, base_offset + consumed);
+                }
             }
-        }
-        if fd_table_text_stdin {
-            // The child drained the buffered fd-0 stream (shared-offset
-            // semantics, redir.c): the parent's cursor moves to EOF.
-            self.fd_table.drain_input_to_eof(0);
+            drop(fold);
+        } else {
+            if piped_stdin.is_some() && !fd_table_text_stdin {
+                if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
+                    self.comsub_stdin_writeback
+                        .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
+                }
+            }
+            if fd_table_text_stdin {
+                // Fallback when carrier materialization failed: drain to EOF.
+                self.fd_table.drain_input_to_eof(0);
+            }
         }
         let status = crate::executor::wait_status::process_exit_status(&output.status);
         if stdio.expanded_words.first().map(String::as_str) == Some("mktemp")

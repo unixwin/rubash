@@ -1604,6 +1604,13 @@ impl Executor {
             subshell.nofork_spawn_body_candidate_pending.set(
                 super::Executor::nofork_spawn_body_tail_ok(&ast.commands, false),
             );
+            // rubash#4924: carry forward any deferred stdin consumption from an
+            // earlier `$(...)` in the same `&self` word expansion so sequential
+            // substitutions (`echo $(cat) $(cat; :)`) do not replay consumed bytes.
+            if let Some(pending) = self.comsub_stdin_writeback.get() {
+                subshell.comsub_stdin_writeback.set(Some(pending));
+                subshell.apply_comsub_stdin_writeback();
+            }
             let result = if posix_mode || inherit_errexit {
                 subshell.execute_ast(&ast)
             } else {
@@ -2043,6 +2050,7 @@ impl Executor {
             stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),
             pipeline_stage_ordered_chunks: std::cell::RefCell::new(None),
             pipeline_final_stage: std::cell::Cell::new(false),
+            pipeline_stage0_measure_stdin: std::cell::Cell::new(false),
             pipeline_stage_pre_traced: std::cell::Cell::new(false),
             pipeline_stage_restricted_refused: std::cell::Cell::new(false),
             pipeline_stage_bad_substitution_discarded: std::cell::Cell::new(false),

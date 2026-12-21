@@ -2054,6 +2054,10 @@ pub struct Executor {
     /// stages never observe this flag: their fd 1 is the inter-member
     /// pipe whose payload the driver routes onward.
     pipeline_final_stage: Cell<bool>,
+    /// rubash#4924: when true, an external stage-0 spawn materializes its
+    /// `input` into a shared-offset carrier file so `pipeline_stdin_consumed`
+    /// reports what the child actually read instead of claiming `input.len()`.
+    pipeline_stage0_measure_stdin: Cell<bool>,
     /// rubash#1342: set on the throwaway subshell clone in
     /// execute_builtin_pipeline_stage, whose stage command the pipeline
     /// driver already traced (execute_pipeline_stage_inner prints every
