@@ -9098,7 +9098,7 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
         } else {
             word_start
         };
-        extended = inserts && insertion != &line[replace_start..point];
+        extended = inserts && insertion.as_str() != &line[replace_start..point];
         if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
             buffer.push_str(&line[..replace_start]);
