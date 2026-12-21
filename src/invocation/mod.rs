@@ -216,9 +216,12 @@ impl ShellInvocation {
                     return Ok(out);
                 }
                 "-s" => {
+                    // GNU shell.c:897-966 parse_shell_options: `-s` sets
+                    // read_from_stdin and continues parsing subsequent options
+                    // (including `-e`, `-o ...`, and the `--`/`-` end-of-options
+                    // marker) instead of swallowing them as $1.. (niubash#1356).
                     out.read_stdin = true;
-                    out.positional_params = expanded[i + 1..].to_vec();
-                    return Ok(out);
+                    i += 1;
                 }
                 "-i" => {
                     out.interactive = true;
@@ -330,19 +333,21 @@ impl ShellInvocation {
                 }
                 "-" | "--" => {
                     // GNU shell.c:905-911: a lone `-' or `--' ends option
-                    // parsing (next_arg returned). A following word is the
-                    // script file; with none the shell reads standard input
-                    // (shell.c:780-786 read_from_stdin) — the previous
-                    // `--: option requires a script` rejection diverged from
-                    // `bash --` on stdin. Positional parameters start after
-                    // the script name.
+                    // parsing (next_arg returned). With `-s` already set, every
+                    // remaining word is a positional parameter (niubash#1356);
+                    // otherwise a following word is the script file and with
+                    // none the shell reads standard input (shell.c:780-786).
                     i += 1;
-                    match expanded.get(i) {
-                        Some(script) => {
-                            out.script = Some(script.clone());
-                            out.positional_params = expanded[i + 1..].to_vec();
+                    if out.read_stdin {
+                        out.positional_params = expanded[i..].to_vec();
+                    } else {
+                        match expanded.get(i) {
+                            Some(script) => {
+                                out.script = Some(script.clone());
+                                out.positional_params = expanded[i + 1..].to_vec();
+                            }
+                            None => out.read_stdin = true,
                         }
-                        None => out.read_stdin = true,
                     }
                     return Ok(out);
                 }
@@ -381,8 +386,12 @@ impl ShellInvocation {
                     i += 1;
                 }
                 script => {
-                    out.script = Some(script.to_string());
-                    out.positional_params = expanded[i + 1..].to_vec();
+                    if out.read_stdin {
+                        out.positional_params = expanded[i..].to_vec();
+                    } else {
+                        out.script = Some(script.to_string());
+                        out.positional_params = expanded[i + 1..].to_vec();
+                    }
                     return Ok(out);
                 }
             }
@@ -633,6 +642,10 @@ fn parse_post_c_option(
     match arg {
         "--login" | "-l" => {
             out.login = true;
+            Ok(Some(index + 1))
+        }
+        "-s" => {
+            out.read_stdin = true;
             Ok(Some(index + 1))
         }
         "--posix" => {

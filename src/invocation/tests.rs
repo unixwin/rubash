@@ -428,3 +428,75 @@ fn nonlogin_interactive_personal_slot_is_fallback_only() {
     );
     assert_eq!(files, vec!["custom.rc"]);
 }
+
+#[test]
+fn dash_s_continues_option_parsing_and_drops_end_of_options_marker() {
+    // niubash#1356 / GNU shell.c:897-966: `-s` sets read_stdin without ending
+    // option parsing, so `--` / `-` is consumed as end-of-options rather than
+    // kept as $1, and options after `-s` (or clustered like `-se`) still apply.
+    for marker in ["--", "-"] {
+        let parsed =
+            ShellInvocation::parse(&["-s".into(), marker.into(), "x".into(), "y".into()]).unwrap();
+        assert!(parsed.read_stdin, "marker={marker}");
+        assert_eq!(parsed.script, None, "marker={marker}");
+        assert_eq!(parsed.positional_params, vec!["x", "y"], "marker={marker}");
+    }
+
+    let empty = ShellInvocation::parse(&["-s".into(), "--".into()]).unwrap();
+    assert!(empty.read_stdin);
+    assert_eq!(empty.script, None);
+    assert!(empty.positional_params.is_empty());
+
+    let after_marker =
+        ShellInvocation::parse(&["-s".into(), "--".into(), "-e".into(), "x".into()]).unwrap();
+    assert!(after_marker.read_stdin);
+    assert!(after_marker.shell_flags.is_empty());
+    assert_eq!(after_marker.positional_params, vec!["-e", "x"]);
+
+    for args in [
+        vec![
+            "-s".into(),
+            "-e".into(),
+            "--".into(),
+            "x".into(),
+            "y".into(),
+        ],
+        vec!["-s".into(), "-e".into(), "x".into(), "y".into()],
+        vec!["-se".into(), "x".into(), "y".into()],
+    ] {
+        let parsed = ShellInvocation::parse(&args).unwrap();
+        assert!(parsed.read_stdin, "args={args:?}");
+        assert_eq!(parsed.script, None, "args={args:?}");
+        assert!(
+            parsed.shell_flags.contains(&("errexit".into(), true)),
+            "args={args:?}"
+        );
+        assert_eq!(parsed.positional_params, vec!["x", "y"], "args={args:?}");
+    }
+
+    for args in [
+        vec![
+            "-s".into(),
+            "-c".into(),
+            "echo hi".into(),
+            "name0".into(),
+            "arg1".into(),
+        ],
+        vec![
+            "-c".into(),
+            "-s".into(),
+            "echo hi".into(),
+            "name0".into(),
+            "arg1".into(),
+        ],
+    ] {
+        let parsed = ShellInvocation::parse(&args).unwrap();
+        assert_eq!(parsed.command.as_deref(), Some("echo hi"), "args={args:?}");
+        assert_eq!(
+            parsed.command_name.as_deref(),
+            Some("name0"),
+            "args={args:?}"
+        );
+        assert_eq!(parsed.positional_params, vec!["arg1"], "args={args:?}");
+    }
+}
