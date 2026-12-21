@@ -14,3 +14,5 @@ mod issue4862_exec_shlvl_i64_min;
 mod issue4870_quoted_decl_compound_syntax_error;
 #[path = "issues_4800_4999/issue4880_indirect_transform_assignment_rhs.rs"]
 mod issue4880_indirect_transform_assignment_rhs;
+#[path = "issues_4800_4999/issue4895_eval_syntax_error_stderr_redirect.rs"]
+mod issue4895_eval_syntax_error_stderr_redirect;
