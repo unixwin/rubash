@@ -771,5 +771,6 @@ fn procsub_fifo_marker_operand(file: &FileFd, m: &mut DevOperandMaterialization)
 }
 
 mod executor_ops;
+mod read_ops;
 #[cfg(test)]
 mod tests;
