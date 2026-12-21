@@ -114,6 +114,40 @@ pub(in crate::executor) enum PendingStdinChannel {
 /// in the raw-byte units `FdTable::input_offset` reports; the settle
 /// (`Executor::settle_own_binding_folds`) replaces the bind-time
 /// drain with base + measured.
+/// rubash#4924: shared-description temp file for measuring how many raw bytes
+/// a spawned child actually reads from a buffered stdin channel (`FUNCTION_STDIN`
+/// or a virtual fd-table text endpoint), matching GNU bash's shared open file
+/// description (`subst.c` / `execute_cmd.c` / `redir.c`).
+#[derive(Debug)]
+pub(in crate::executor) struct MeasuredStdinFile {
+    file: Option<std::fs::File>,
+    temp_path: PathBuf,
+}
+
+impl MeasuredStdinFile {
+    /// Read the child's final shared-description offset (raw bytes consumed),
+    /// close the parent handle, and remove the temp file.
+    pub(in crate::executor) fn finish(mut self) -> Option<usize> {
+        use std::io::Seek;
+        let consumed = self
+            .file
+            .as_mut()
+            .and_then(|file| file.stream_position().ok())
+            .map(|pos| pos as usize);
+        // Close the handle before removing the file (Windows requires no open handles).
+        self.file.take();
+        let _ = fs::remove_file(&self.temp_path);
+        consumed
+    }
+}
+
+impl Drop for MeasuredStdinFile {
+    fn drop(&mut self) {
+        self.file.take();
+        let _ = fs::remove_file(&self.temp_path);
+    }
+}
+
 #[derive(Debug)]
 pub(in crate::executor) struct OwnBindingFold {
     pub(in crate::executor) source_fd: u32,
@@ -2785,6 +2819,43 @@ impl Executor {
     /// Callers gate on the mirror being this command's effective
     /// stdin source (`function_stdin_is_command_source`, or the
     /// fd-0-alias predicate at the `< /dev/stdin` arm).
+    /// rubash#4924: materialize `raw_bytes` into a temp file and return
+    /// `(child_dup, tracker)` sharing one kernel open file description
+    /// (`File::try_clone` -> `dup`/`DuplicateHandle`). After the child exits,
+    /// `tracker.finish()` reports the exact raw byte count read.
+    pub(in crate::executor) fn create_measured_stdin_file(
+        &self,
+        raw_bytes: &[u8],
+    ) -> Option<(std::fs::File, MeasuredStdinFile)> {
+        let path = self.process_substitution_temp_path().ok()?;
+        if fs::write(&path, raw_bytes).is_err() {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                return None;
+            }
+        };
+        let dup = match file.try_clone() {
+            Ok(dup) => dup,
+            Err(_) => {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return None;
+            }
+        };
+        Some((
+            dup,
+            MeasuredStdinFile {
+                file: Some(file),
+                temp_path: path,
+            },
+        ))
+    }
+
     fn inherited_mirror_stdin_dup(&mut self) -> Option<std::fs::File> {
         if let Some(fold) = self.pending_stdin_fold.as_mut() {
             if matches!(fold.channel, PendingStdinChannel::FunctionMirror { .. }) {

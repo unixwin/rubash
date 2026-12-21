@@ -2013,6 +2013,11 @@ pub struct Executor {
     /// through this cell and folded into FUNCTION_STDIN_OFFSET by the
     /// pipeline driver (initial_pipeline_input must not eagerly drain).
     pipeline_stdin_consumed: Cell<Option<usize>>,
+    /// rubash#4924: set around stage-0 execution when the stage's stdin comes
+    /// from an enclosing buffered channel (`FUNCTION_STDIN` or an fd-0 alias)
+    /// so `execute_external_pipeline_stage_inner` hands the child a shared-offset
+    /// measured file instead of a pipe that unconditionally claims full consumption.
+    pipeline_stage_measure_stdin: Cell<bool>,
     /// Set by a sequential pipeline stage that wired the child's fd 1/fd 2
     /// DIRECTLY onto their ordered targets (both fds sharing one open file
     /// description — `>f 2>&1`, `>f |&`): the driver then skips

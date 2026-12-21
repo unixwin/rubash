@@ -1068,8 +1068,20 @@ impl Executor {
         // GNU subst.c:7143 command_substitute forks sharing the parent's
         // fd 0: feed the child the unread tail of FUNCTION_STDIN and, after
         // it runs, drain the caller's cursor to EOF.
+        enum ComsubMeasuredStdin {
+            FunctionMirror {
+                base_offset: usize,
+                remainder: String,
+                tracker: crate::executor::external_setup::MeasuredStdinFile,
+            },
+            FdText {
+                base_offset: usize,
+                tracker: crate::executor::external_setup::MeasuredStdinFile,
+            },
+        }
         let mut piped_stdin: Option<Vec<u8>> = None;
         let mut fd_table_text_stdin = false;
+        let mut measured_stdin: Option<ComsubMeasuredStdin> = None;
         if let Some(stdin_path) = stdio.stdin_path {
             let file = File::open(stdin_path).ok()?;
             process.stdin(Stdio::from(file));
@@ -1096,17 +1108,38 @@ impl Executor {
             let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
             process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
         } else if let Some(input) = self.function_stdin_remaining() {
-            process.stdin(Stdio::piped());
-            piped_stdin =
-                Some(crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input));
+            let base_offset = self.effective_function_stdin_offset().unwrap_or(0);
+            let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input);
+            if let Some((dup, tracker)) = self.create_measured_stdin_file(&raw) {
+                // rubash#4924: share one open file description with the child so
+                // a non-reader (`$(date +%s)`) or partial reader (`$(head -n 1)`)
+                // advances FUNCTION_STDIN_OFFSET only by the bytes it actually read.
+                process.stdin(Stdio::from(dup));
+                measured_stdin = Some(ComsubMeasuredStdin::FunctionMirror {
+                    base_offset,
+                    remainder: input,
+                    tracker,
+                });
+            } else {
+                process.stdin(Stdio::piped());
+                piped_stdin = Some(raw);
+            }
         } else if let Some(bytes) = self.virtual_fd_stdin_remaining_bytes(0) {
             // Buffered fd-0 endpoint (heredoc/herestring text or a
-            // process-substitution stream staged by `exec`): the forked
-            // child drains the stream, so feed the unread remainder and
-            // consume the parent's cursor once it has run.
-            process.stdin(Stdio::piped());
-            piped_stdin = Some(bytes);
-            fd_table_text_stdin = true;
+            // process-substitution stream staged by `exec`): share one open
+            // file description so only actually-read bytes advance the cursor.
+            let base_offset = self.fd_table.input_offset(0).unwrap_or(0);
+            if let Some((dup, tracker)) = self.create_measured_stdin_file(&bytes) {
+                process.stdin(Stdio::from(dup));
+                measured_stdin = Some(ComsubMeasuredStdin::FdText {
+                    base_offset,
+                    tracker,
+                });
+            } else {
+                process.stdin(Stdio::piped());
+                piped_stdin = Some(bytes);
+                fd_table_text_stdin = true;
+            }
         }
         if let Some(redirect) = &stdio.stdout_redirect {
             let file = open_command_substitution_redirect(redirect).ok()?;
@@ -1267,16 +1300,44 @@ impl Executor {
         #[cfg(not(unix))]
         let mut output = spawned.wait_with_output().ok()?;
         output.stdout.extend(self.collect_dev_fd_capture(&dev_ops));
-        if piped_stdin.is_some() && !fd_table_text_stdin {
-            if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
-                self.comsub_stdin_writeback
-                    .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
+        match measured_stdin {
+            Some(ComsubMeasuredStdin::FunctionMirror {
+                base_offset,
+                remainder,
+                tracker,
+            }) => {
+                let consumed_raw = tracker.finish().unwrap_or(0);
+                let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                    &remainder,
+                    consumed_raw,
+                );
+                if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
+                    let new_offset = (base_offset + delta).min(text.len());
+                    self.comsub_stdin_writeback
+                        .set(Some((new_offset, Self::function_stdin_fingerprint(text))));
+                }
             }
-        }
-        if fd_table_text_stdin {
-            // The child drained the buffered fd-0 stream (shared-offset
-            // semantics, redir.c): the parent's cursor moves to EOF.
-            self.fd_table.drain_input_to_eof(0);
+            Some(ComsubMeasuredStdin::FdText {
+                base_offset,
+                tracker,
+            }) => {
+                let consumed_raw = tracker.finish().unwrap_or(0);
+                self.fd_table
+                    .set_input_offset(0, base_offset + consumed_raw);
+            }
+            None => {
+                if piped_stdin.is_some() && !fd_table_text_stdin {
+                    if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
+                        self.comsub_stdin_writeback
+                            .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
+                    }
+                }
+                if fd_table_text_stdin {
+                    // The child drained the buffered fd-0 stream (shared-offset
+                    // semantics, redir.c): the parent's cursor moves to EOF.
+                    self.fd_table.drain_input_to_eof(0);
+                }
+            }
         }
         let status = crate::executor::wait_status::process_exit_status(&output.status);
         if stdio.expanded_words.first().map(String::as_str) == Some("mktemp")

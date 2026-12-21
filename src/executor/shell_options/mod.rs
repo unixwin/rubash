@@ -312,15 +312,29 @@ impl Executor {
     /// consumer that had already patched around the emptiness judge
     /// (read_inherited_process_stdin_to_string, rubash#436) states this
     /// invariant verbatim.
-    pub(in crate::executor) fn function_stdin_remaining(&self) -> Option<String> {
+    /// rubash#4924: current `FUNCTION_STDIN` transport offset including any
+    /// pending `comsub_stdin_writeback` from an earlier `$(...)` within the
+    /// same word expansion (e.g. `echo $(cat) $(cat)`).
+    pub(in crate::executor) fn effective_function_stdin_offset(&self) -> Option<usize> {
         let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-        let offset = self
+        let mut offset = self
             .shell_state
             .env_vars
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0)
             .min(input.len());
+        if let Some((wb_offset, wb_fp)) = self.comsub_stdin_writeback.get() {
+            if wb_fp == Self::function_stdin_fingerprint(input) {
+                offset = offset.max(wb_offset.min(input.len()));
+            }
+        }
+        Some(offset)
+    }
+
+    pub(in crate::executor) fn function_stdin_remaining(&self) -> Option<String> {
+        let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
+        let offset = self.effective_function_stdin_offset()?;
         Some(input[offset..].to_string())
     }
 

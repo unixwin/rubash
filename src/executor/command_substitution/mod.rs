@@ -2039,6 +2039,7 @@ impl Executor {
             word_expansion_comsub_exit: Cell::new(None),
             comsub_stdin_writeback: Cell::new(None),
             pipeline_stdin_consumed: Cell::new(None),
+            pipeline_stage_measure_stdin: Cell::new(false),
             pipeline_stage_fds_pre_wired: std::cell::Cell::new(false),
             stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),
             pipeline_stage_ordered_chunks: std::cell::RefCell::new(None),

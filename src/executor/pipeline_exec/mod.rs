@@ -1457,6 +1457,9 @@ impl Executor {
             // its stdin writes into a reader-less pipe — mark it so
             // the stage funnel arms the dead-pipe capture budget.
             let saved_dead_pipe = self.pipeline_stage_dead_pipe;
+            let saved_measure_stdin = self
+                .pipeline_stage_measure_stdin
+                .replace(stage0_stdin_base.is_some() || stage0_alias_fold.is_some());
             self.pipeline_stage_dead_pipe = !last_stage
                 && commands
                     .get(stage_index + 1)
@@ -1527,6 +1530,7 @@ impl Executor {
                 })();
             self.pipeline_stage_stderr_live = saved_stderr_live;
             self.pipeline_stage_dead_pipe = saved_dead_pipe;
+            self.pipeline_stage_measure_stdin.set(saved_measure_stdin);
             let Some((mut next_input, mut next_stderr, mut next_status)) = dispatch_result? else {
                 super::shell_options::end_capture_timing();
                 self.timed_stdin = entry_timed_stdin.clone();
@@ -3106,6 +3110,9 @@ impl Executor {
         // pipeline in the collected producer_err below.
         let saved_stderr_live = self.pipeline_stage_stderr_live;
         self.pipeline_stage_stderr_live = self.pipeline_stage_stderr_may_stream(commands[0]);
+        let saved_measure_stdin = self
+            .pipeline_stage_measure_stdin
+            .replace(stage0_stdin_base.is_some());
         let producer_result = self.execute_pipeline_stage(
             commands[0],
             &stage0_input,
@@ -3113,6 +3120,7 @@ impl Executor {
             stage0_stdin_live,
             false,
         );
+        self.pipeline_stage_measure_stdin.set(saved_measure_stdin);
         self.pipeline_stdout_stream = saved_pipeline_stream;
         self.pipeline_stage_stderr_live = saved_stderr_live;
 
@@ -3775,6 +3783,8 @@ impl Executor {
         let mut results: Vec<(String, String, i32)> = vec![Default::default(); commands.len()];
         let mut stage_dev_ops = Vec::with_capacity(commands.len());
         let mut stage_proc_ops = Vec::with_capacity(commands.len());
+        let mut stage0_measured_stdin: Option<crate::executor::external_setup::MeasuredStdinFile> =
+            None;
         // rubash#3402 (Windows face of #3308): every non-last stage's
         // fd 2 comes from the fd table (GNU execute_cmd.c:2620
         // execute_pipeline + redir.c:237 do_redirections) — leaving it
@@ -3926,6 +3936,19 @@ impl Executor {
             if index == 0 {
                 if stage0_inherits {
                     process.stdin(Stdio::inherit());
+                } else if stage0_stdin_base.is_some() {
+                    let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &stage0_input,
+                    );
+                    if let Some((dup, tracker)) = self.create_measured_stdin_file(&raw) {
+                        // rubash#4924: share one open file description with stage 0
+                        // so a non-reader or partial reader advances FUNCTION_STDIN_OFFSET
+                        // only by the bytes it actually read.
+                        process.stdin(Stdio::from(dup));
+                        stage0_measured_stdin = Some(tracker);
+                    } else {
+                        process.stdin(Stdio::piped());
+                    }
                 } else {
                     process.stdin(Stdio::piped());
                 }
@@ -4143,6 +4166,33 @@ impl Executor {
             );
             self.finish_dev_fd_operands(std::mem::take(&mut stage_dev_ops[index]));
             drop(std::mem::take(&mut stage_proc_ops[index]));
+            if index == 0 {
+                if let (Some(base), Some(tracker)) =
+                    (stage0_stdin_base, stage0_measured_stdin.take())
+                {
+                    let consumed_raw = tracker.finish().unwrap_or(0);
+                    let delta =
+                        crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                            &stage0_input,
+                            consumed_raw,
+                        );
+                    self.shell_state.env_vars.insert(
+                        FUNCTION_STDIN_OFFSET.to_string(),
+                        (base + delta).to_string(),
+                    );
+                }
+            }
+        }
+        if let (Some(base), Some(tracker)) = (stage0_stdin_base, stage0_measured_stdin.take()) {
+            let consumed_raw = tracker.finish().unwrap_or(0);
+            let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                &stage0_input,
+                consumed_raw,
+            );
+            self.shell_state.env_vars.insert(
+                FUNCTION_STDIN_OFFSET.to_string(),
+                (base + delta).to_string(),
+            );
         }
         let mut last = processes.pop().ok_or_else(|| {
             ExecuteError::IoError(std::io::Error::other("pipeline has at least two stages"))
@@ -6085,6 +6135,8 @@ impl Executor {
         let mut intermediate_stderr = Vec::new();
         let mut previous_stdout: Option<std::process::ChildStdout> = None;
         let mut first_stdin: Option<std::process::ChildStdin> = None;
+        let mut stage0_measured_stdin: Option<crate::executor::external_setup::MeasuredStdinFile> =
+            None;
         // rubash#2589: per-stage dev-fd operand records; they settle
         // once every member has been waited, when this Vec drops at
         // scope end (RAII finish, rubash#2602).
@@ -6157,6 +6209,19 @@ impl Executor {
             } else if index == 0 {
                 if stage0_inherits {
                     process.stdin(Stdio::inherit());
+                } else if stage0_stdin_base.is_some() {
+                    let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &stage0_input,
+                    );
+                    if let Some((dup, tracker)) = self.create_measured_stdin_file(&raw) {
+                        // rubash#4924: share one open file description with stage 0
+                        // so a non-reader or partial reader advances FUNCTION_STDIN_OFFSET
+                        // only by the bytes it actually read.
+                        process.stdin(Stdio::from(dup));
+                        stage0_measured_stdin = Some(tracker);
+                    } else {
+                        process.stdin(Stdio::piped());
+                    }
                 } else {
                     process.stdin(Stdio::piped());
                 }
@@ -6468,6 +6533,20 @@ impl Executor {
                         results[index].2 = *status;
                     }
                 }
+                if let (Some(base), Some(tracker)) =
+                    (stage0_stdin_base, stage0_measured_stdin.take())
+                {
+                    let consumed_raw = tracker.finish().unwrap_or(0);
+                    let delta =
+                        crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                            &stage0_input,
+                            consumed_raw,
+                        );
+                    self.shell_state.env_vars.insert(
+                        FUNCTION_STDIN_OFFSET.to_string(),
+                        (base + delta).to_string(),
+                    );
+                }
                 if stopped {
                     // GNU leaves PIPESTATUS untouched when a pipeline
                     // stops, and the pipeline's status is the stop
@@ -6552,6 +6631,17 @@ impl Executor {
                 String::new(),
                 String::new(),
                 crate::executor::wait_status::process_exit_status(&status),
+            );
+        }
+        if let (Some(base), Some(tracker)) = (stage0_stdin_base, stage0_measured_stdin.take()) {
+            let consumed_raw = tracker.finish().unwrap_or(0);
+            let delta = crate::executor::substitution_metadata::shell_text_prefix_for_raw_len(
+                &stage0_input,
+                consumed_raw,
+            );
+            self.shell_state.env_vars.insert(
+                FUNCTION_STDIN_OFFSET.to_string(),
+                (base + delta).to_string(),
             );
         }
         self.finish_concurrent_pipeline_results(
