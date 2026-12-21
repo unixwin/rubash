@@ -16,7 +16,9 @@
 //! literal second count. The tick test compares against /proc/uptime
 //! on Linux as a sanity bound, not equality.
 
-use std::process::Command;
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
+use std::time::Instant;
 
 fn rubash(script: &str) -> (String, String, Option<i32>) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
@@ -55,10 +57,43 @@ fn monoseconds_expands_and_declares() {
 
 #[test]
 fn monoseconds_ticks_with_monotonic_clock() {
-    let (stdout, _stderr, code) =
-        rubash("a=$BASH_MONOSECONDS; sleep 2; b=$BASH_MONOSECONDS; echo $((b - a))");
-    assert_eq!(code, Some(0));
-    assert_eq!(stdout.trim(), "2");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg("a=$BASH_MONOSECONDS; echo READY; sleep 2; b=$BASH_MONOSECONDS; echo $((b - a))")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn rubash");
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut reader = BufReader::new(stdout);
+
+    // Wait until after `a=$BASH_MONOSECONDS` so process spawn and shell
+    // startup are excluded from the monotonic interval bound (rubash#4897).
+    let mut ready_line = String::new();
+    reader.read_line(&mut ready_line).expect("read READY line");
+    assert_eq!(ready_line.trim(), "READY");
+    let started = Instant::now();
+
+    let mut delta_line = String::new();
+    reader.read_line(&mut delta_line).expect("read delta line");
+    let elapsed_secs = started.elapsed().as_secs() as i64;
+
+    let status = child.wait().expect("wait rubash");
+    assert_eq!(status.code(), Some(0));
+
+    let delta: i64 = delta_line
+        .trim()
+        .parse()
+        .expect("BASH_MONOSECONDS delta must be an integer");
+    // Both samples truncate CLOCK_MONOTONIC to whole seconds, so a `sleep 2`
+    // crossing a second boundary or delayed under CI load can legitimately
+    // yield 3 (or up to elapsed_secs + 1), while a stalled or backwards clock
+    // still fails the >= 2 lower bound (rubash#4897).
+    let max_delta = elapsed_secs.max(2) + 1;
+    assert!(
+        (2..=max_delta).contains(&delta),
+        "expected BASH_MONOSECONDS delta in 2..={max_delta}, got {delta} (interval_elapsed={elapsed_secs}s)"
+    );
 }
 
 #[test]
