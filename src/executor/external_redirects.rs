@@ -224,16 +224,10 @@ impl Executor {
         };
         match plan_result {
             Some(plan) => {
-                if let (Some(clone), Some(original)) = (&plan_clone, preopened.as_deref_mut()) {
-                    let consumed: Vec<usize> = original
-                        .keys()
-                        .filter(|position| !clone.contains_key(position))
-                        .copied()
-                        .collect();
-                    for position in consumed {
-                        original.remove(&position);
-                    }
-                }
+                // rubash#4719: keep stdio-slot entries in `preopened` rather
+                // than stripping them on planner acceptance so `deliver_numbered_dup`
+                // (`>out.txt 3>&1` on Windows) can duplicate the SAME opened
+                // FileFd description and share its kernel file offset with fd 1/2.
                 let ExternalStdioPlan {
                     stdout,
                     stderr,
@@ -346,7 +340,9 @@ impl Executor {
         >,
         position: usize,
     ) -> Option<crate::fd::RedirectFile> {
-        let file_fd = preopened.as_deref_mut()?.remove(&position)?;
+        // rubash#4719: borrow rather than remove so a later in-list numbered
+        // dup (`>out.txt 3>&1`) can share this exact opened description.
+        let file_fd = preopened.as_deref()?.get(&position)?;
         file_fd.duplicate_redirect_file().ok()
     }
 
@@ -1228,7 +1224,9 @@ impl Executor {
         target: &str,
         redirect: &Redirect,
     ) -> Result<Option<crate::fd::RedirectFile>, ExecuteError> {
-        if let Some(file_fd) = preopened.and_then(|opened| opened.remove(&position)) {
+        // rubash#4719: borrow rather than remove so a later in-list numbered
+        // dup (`>out.txt 3>&1` / `&>out.txt 3>&1`) shares this exact description.
+        if let Some(file_fd) = preopened.and_then(|opened| opened.get(&position)) {
             return Ok(Some(file_fd.duplicate_redirect_file()?));
         }
         self.open_external_combined_target(target, redirect)

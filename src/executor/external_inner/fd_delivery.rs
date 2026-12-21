@@ -761,6 +761,7 @@ impl Executor {
                         &mut walk_opened,
                         &mut numbered_dup_bindings,
                         stage_stdio,
+                        preopened.as_deref(),
                     );
                     continue;
                 }
@@ -1575,6 +1576,9 @@ impl Executor {
         cmd: &CommandNode,
         position: usize,
         source_fd: u32,
+        preopened: Option<
+            &std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
+        >,
     ) -> Option<std::rc::Rc<crate::executor::fd_table::FileFd>> {
         use crate::executor::external_setup::InListBinding;
         let path = match self.in_list_binding(cmd, position, source_fd) {
@@ -1584,7 +1588,7 @@ impl Executor {
         // The winning entry (the last one binding the slot before
         // the dup) decides the open mode; confirm it is the plain
         // entry in_list_binding resolved to `path`.
-        for entry in cmd.redirects[..position].iter().rev() {
+        for (entry_pos, entry) in cmd.redirects[..position].iter().enumerate().rev() {
             if entry.fd_var.is_some() {
                 continue;
             }
@@ -1622,6 +1626,12 @@ impl Executor {
             let resolved = self.session_path(self.redirect_target_filesystem_path(&target));
             if resolved != path {
                 return None;
+            }
+            // rubash#4719: share the preflight/planner's already-opened FileFd
+            // for this redirect position so fd 1/2 and the stamped dup (`3>&1`)
+            // refer to the same kernel file description and file offset.
+            if let Some(file_fd) = preopened.and_then(|opened| opened.get(&entry_pos)) {
+                return Some(std::rc::Rc::clone(file_fd));
             }
             let append = matches!(
                 entry.kind,
@@ -1661,7 +1671,12 @@ impl Executor {
         >,
         numbered_dup_bindings: &mut std::collections::HashMap<u32, NumberedDupBinding>,
         stage_stdio: Option<&StageStdioContext>,
+        preopened: Option<
+            &std::collections::HashMap<usize, std::rc::Rc<crate::executor::fd_table::FileFd>>,
+        >,
     ) {
+        #[cfg(unix)]
+        let _ = preopened;
         let write = matches!(redirect.kind, crate::parser::RedirectKind::DuplicateOutput);
         // (1) A binding this walk already delivered for the source.
         if let Some(file) = walk_opened.get(&source_fd).cloned() {
@@ -1932,7 +1947,7 @@ impl Executor {
                 // The stdio faces own the slot's own wiring; this
                 // stamp only names the dup's target.
                 let in_list_file = if write {
-                    self.in_list_stdio_file(cmd, position, source_fd)
+                    self.in_list_stdio_file(cmd, position, source_fd, preopened)
                 } else {
                     None
                 };
