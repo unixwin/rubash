@@ -2869,7 +2869,7 @@ impl Executor {
             })?;
         let mut at = 0.0f64;
         let mut read_name = String::from("REPLY");
-        let mut read_value = String::new();
+        let mut read_value: Option<String> = None;
         let mut read_status = 0;
         let mut saw_read = false;
         let mut output = String::new();
@@ -2890,7 +2890,9 @@ impl Executor {
                     let (timeout, char_limit, name) = self.timed_read_options(command)?;
                     read_name = name;
                     let (value, status) = timed_read_value(input, at, timeout, char_limit);
-                    read_value = value;
+                    // rubash#4894: GNU read.def:395-398 returns immediately on
+                    // `-t 0` without assigning any variable or touching REPLY.
+                    read_value = (timeout != 0.0).then_some(value);
                     read_status = status;
                     saw_read = true;
                     last_status = status;
@@ -2914,7 +2916,7 @@ impl Executor {
                     output.push_str(&self.timed_read_followup_output(
                         command,
                         &read_name,
-                        &read_value,
+                        read_value.as_deref(),
                         read_status,
                     )?);
                     last_status = 0;
@@ -2978,28 +2980,33 @@ impl Executor {
         &mut self,
         command: &CommandNode,
         name: &str,
-        value: &str,
+        value: Option<&str>,
         status: i32,
     ) -> Option<String> {
         let saved_status = self.exit_code;
         // The group's `read` assignment is scoped to the pipeline element's
         // subshell: install it in the real variable store (readonly checks,
         // nameref resolution) so followup commands see it, then restore the
-        // caller's binding when the group ends.
-        let saved_value = self.shell_state.variables.get(name).cloned();
-        let _ = self.apply_shell_assignment_command("read", name, value.to_string(), None);
+        // caller's binding when the group ends. For `-t 0` (`value == None`),
+        // GNU assigns nothing and leaves `name` completely untouched.
+        let saved_value = value.map(|_| self.shell_state.variables.get(name).cloned());
+        if let Some(value) = value {
+            let _ = self.apply_shell_assignment_command("read", name, value.to_string(), None);
+        }
         self.exit_code = status;
         let result = self
             .execute_pipeline_stage(command, "", false, false, false)
             .ok()
             .flatten();
         self.exit_code = saved_status;
-        self.shell_state.variables.remove(name);
         if let Some(saved_value) = saved_value {
-            let _ = self
-                .shell_state
-                .variables
-                .set(name.to_string(), saved_value);
+            self.shell_state.variables.remove(name);
+            if let Some(saved_value) = saved_value {
+                let _ = self
+                    .shell_state
+                    .variables
+                    .set(name.to_string(), saved_value);
+            }
         }
         let (stdout, stderr, _) = result?;
         stderr
