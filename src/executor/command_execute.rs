@@ -636,7 +636,7 @@ impl Executor {
         // apply_alias_expansion_after_word_expansion is an identity move
         // (its own aliases.is_empty() fast path), so the comparison is
         // constant-false and the clone is dead weight.
-        let aliases_empty = self.shell_state.aliases.is_empty();
+        let aliases_empty = self.aliases_inactive();
         let original_raws: Vec<Option<&str>> = if aliases_empty {
             Vec::new()
         } else {

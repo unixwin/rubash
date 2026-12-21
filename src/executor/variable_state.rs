@@ -63,6 +63,15 @@ impl Executor {
             })
     }
 
+    /// True when alias expansion cannot fire for the current shell state:
+    /// either the alias table is empty, or `expand_aliases` is disabled
+    /// (the non-interactive default, even when CLI startup pre-populates
+    /// default aliases like `ls`/`grep`/`diff`).
+    #[inline]
+    pub(crate) fn aliases_inactive(&self) -> bool {
+        self.shell_state.aliases.is_empty() || !self.alias_expansion_enabled()
+    }
+
     /// True while executing a command batch whose source text was already
     /// alias-expanded by the grouped script driver (lexer::alias_stream,
     /// GNU parse.y alias_expand_token + push_string). Executor-level word
@@ -1422,5 +1431,51 @@ impl Executor {
         }
         #[cfg(not(debug_assertions))]
         let _ = name;
+    }
+}
+
+#[cfg(test)]
+mod aliases_inactive_tests {
+    use super::*;
+
+    fn run_script(exec: &mut Executor, script: &str) -> i32 {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        exec.execute_ast(&ast).expect("execute_ast");
+        exec.last_exit_code()
+    }
+
+    #[test]
+    fn aliases_inactive_with_populated_default_aliases_and_shopt_toggle() {
+        let mut exec = Executor::new();
+        // Simulate CLI startup default aliases (e.g., ls, grep, diff) with
+        // expand_aliases disabled (non-interactive default).
+        assert_eq!(
+            run_script(
+                &mut exec,
+                "alias ls='ls --color=auto' grep='grep --color=auto' :='false' mycmd='false'"
+            ),
+            0
+        );
+        assert!(!exec.shell_state.aliases.is_empty());
+        assert!(!exec.alias_expansion_enabled());
+        assert!(exec.aliases_inactive());
+
+        // Bare `:` stays on the fast path and does not expand while inactive.
+        assert_eq!(run_script(&mut exec, "\n:"), 0);
+
+        // Enabling expand_aliases immediately deactivates the fast-path bypass.
+        assert_eq!(run_script(&mut exec, "\nshopt -s expand_aliases"), 0);
+        assert!(exec.alias_expansion_enabled());
+        assert!(!exec.aliases_inactive());
+        assert_eq!(run_script(&mut exec, "\nmycmd"), 1);
+        assert_eq!(run_script(&mut exec, "\n:"), 1);
+
+        // Disabling expand_aliases re-enables the inactive fast path and clears
+        // alias_introduced_words cleanly.
+        assert_eq!(run_script(&mut exec, "\nshopt -u expand_aliases"), 0);
+        assert!(exec.aliases_inactive());
+        assert_eq!(run_script(&mut exec, "\n:"), 0);
+        assert_eq!(exec.alias_introduced_words.get(), 0);
     }
 }

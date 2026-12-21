@@ -1659,7 +1659,7 @@ impl Executor {
         if name.starts_with('%')
             || crate::executor::builtin_names::is_shell_builtin_name(name)
             || self.shell_state.functions.contains_key(name)
-            || (!self.shell_state.aliases.is_empty() && self.shell_state.aliases.contains_key(name))
+            || (!self.aliases_inactive() && self.shell_state.aliases.contains_key(name))
         {
             return None;
         }
