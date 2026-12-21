@@ -712,21 +712,24 @@ pub(super) fn assign_declare_names(
                 || array
                 || variables.is_marked(ARRAY_VARS, var_name)
                 || current.starts_with(STORAGE_WORD_PREFIX)
-                || current.starts_with('(') && current.ends_with(')')
             {
-                // GNU arrayfunc.c:710-743 assign_compound_array_list seeds
-                // the append from the live ARRAY object; a declared-but-unset
-                // array is empty, while an existing scalar (even "") is an
-                // implicit array that keeps element 0. The branch condition
-                // above still sees the raw mirror, so the empty-object
-                // baseline is applied only to the element list handed to
-                // append_array_value. An ABSENT variable is the empty object
-                // too, so pass None rather than "". See append_baseline_mirror.
                 let present = variables.contains_key(var_name);
-                let baseline = append_baseline_mirror(
-                    present.then_some(current.as_str()),
-                    variables.is_marked(DECLARED_UNSET_VARS, var_name),
-                );
+                let is_existing_indexed = variables.is_marked(ARRAY_VARS, var_name)
+                    || current.starts_with(STORAGE_WORD_PREFIX);
+                let baseline = if !is_existing_indexed
+                    && present
+                    && !variables.is_marked(DECLARED_UNSET_VARS, var_name)
+                {
+                    format_indexed_array_storage(std::collections::BTreeMap::from([(
+                        0,
+                        current.clone(),
+                    )]))
+                } else {
+                    append_baseline_mirror(
+                        present.then_some(current.as_str()),
+                        variables.is_marked(DECLARED_UNSET_VARS, var_name),
+                    )
+                };
                 match append_array_value(&baseline, value, integer, variables, oob_word) {
                     Ok(storage) => storage,
                     Err(pattern) => {
@@ -805,10 +808,9 @@ pub(super) fn assign_declare_names(
             && (compound_marked
                 || array
                 || variables.is_marked(ARRAY_VARS, var_name)
-                || variables.get(var_name).is_some_and(|current| {
-                    current.starts_with(STORAGE_WORD_PREFIX)
-                        || (current.starts_with('(') && current.ends_with(')'))
-                }))
+                || variables
+                    .get(var_name)
+                    .is_some_and(|current| current.starts_with(STORAGE_WORD_PREFIX)))
         {
             // GNU arrayfunc.c:557 expand_compound_array_assignment:
             // re-parse and expand the compound value (array.tests:115
@@ -840,8 +842,7 @@ pub(super) fn assign_declare_names(
                     append_assoc_value(&current, &element, integer, variables)
                 } else {
                     let is_indexed = variables.is_marked(ARRAY_VARS, var_name)
-                        || current.starts_with(STORAGE_WORD_PREFIX)
-                        || (current.starts_with('(') && current.ends_with(')'));
+                        || current.starts_with(STORAGE_WORD_PREFIX);
                     if is_indexed {
                         let mut entries = indexed_array_entries(&current);
                         entries.insert(0, value.to_string());
@@ -1051,9 +1052,7 @@ fn scalar_assign_to_array(
             None => entries.insert(0, ("0".to_string(), scalar.to_string())),
         }
         Some(format_assoc_storage(entries))
-    } else if variables.is_marked(ARRAY_VARS, var_name)
-        || current.starts_with('')
-        || (current.starts_with('(') && current.ends_with(')'))
+    } else if variables.is_marked(ARRAY_VARS, var_name) || current.starts_with(STORAGE_WORD_PREFIX)
     {
         let mut entries = indexed_array_entries(current);
         entries.insert(0, scalar.to_string());

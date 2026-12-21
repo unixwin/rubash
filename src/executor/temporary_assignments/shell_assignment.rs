@@ -560,8 +560,11 @@ impl Executor {
                 .get(base_name)
                 .map(String::as_str)
                 .unwrap_or_default();
+            let is_indexed_array_target =
+                is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, base_name)
+                    || current.starts_with(STORAGE_WORD_PREFIX);
             if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name) {
-                if value.starts_with('(') && value.ends_with(')') {
+                if compound_assignment && value.starts_with('(') && value.ends_with(')') {
                     element_values_converted = true;
                     append_assoc_value(
                         current,
@@ -580,9 +583,32 @@ impl Executor {
                         base_name,
                     )
                 }
-            } else if is_array_storage(current)
-                || is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, base_name)
-                || (value.starts_with('(') && value.ends_with(')'))
+            } else if is_indexed_array_target && !compound_assignment {
+                // GNU variables.c:3128-3142 bind_variable_internal: a scalar
+                // `arr+=val` append onto an existing indexed array updates
+                // element 0 verbatim (even if `val` looks like `(...)`).
+                let mut entries = indexed_array_entries(current);
+                let prior = entries.get(&0).cloned().unwrap_or_default();
+                let updated = if is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name)
+                {
+                    let Some(lhs) = self.eval_integer_assignment_checked(&prior) else {
+                        return false;
+                    };
+                    let Some(rhs) = self.eval_integer_assignment_checked(&value) else {
+                        return false;
+                    };
+                    crate::executor::arithmetic::intmax_append_sum(lhs, rhs).to_string()
+                } else {
+                    self.apply_case_assignment_attributes(
+                        base_name,
+                        append_scalar_value(&prior, &value),
+                    )
+                };
+                entries.insert(0, updated);
+                element_values_converted = true;
+                format_indexed_array_storage(entries)
+            } else if is_indexed_array_target
+                || (compound_assignment && value.starts_with('(') && value.ends_with(')'))
             {
                 // GNU subst.c:3611-3620 do_assignment_internal: a compound
                 // `name+=(list)` word has assign_list set, so it ALWAYS goes
@@ -592,21 +618,36 @@ impl Executor {
                 // one: unset binds a fresh array (make_new_array_variable,
                 // arrayfunc.c:478), an existing scalar converts with its
                 // value as element 0 (convert_var_to_array, arrayfunc.c:498
-                // — `s=abc; s+=("x y")` yields ([0]="abc" [1]="x y")), and
-                // an integer scalar converts too, keeping the attribute and
-                // evaluating each element (`declare -i i; i+=(1+2)` yields
-                // declare -ai i=([0]="3"); assign_compound_array_list starts
-                // at last_ind = array_max_index+1 = 0 for the fresh array,
-                // arrayfunc.c:743). array_values("") is empty, so an unset
-                // current seeds no phantom element 0. The store tail below
-                // marks ARRAY_VARS from the STORAGE_WORD_PREFIX render
-                // append_array_value returns, exactly like the non-append
-                // compound branch (rubash#214: v+=("word") on an unset
-                // variable used to fall through to append_scalar_value and
-                // store the serialized `("word")` literal as a scalar).
+                // — `s=abc; s+=("x y")` yields ([0]="abc" [1]="x y"), and
+                // `e=''; e+=(1)` yields ([0]="" [1]="1"), and a scalar whose
+                // text is `(...)` stays literal element 0).
+                let converted_scalar_base = if !is_indexed_array_target {
+                    let present = self.shell_state.env_vars.contains_key(base_name)
+                        && !is_marked_var(
+                            &self.shell_state.env_vars,
+                            DECLARED_UNSET_VARS,
+                            base_name,
+                        );
+                    if present {
+                        Some(format_indexed_array_storage(BTreeMap::from([(
+                            0,
+                            current.to_string(),
+                        )])))
+                    } else {
+                        Some("()".to_string())
+                    }
+                } else {
+                    None
+                };
+                let append_current = converted_scalar_base.as_deref().unwrap_or(current);
+                let append_cell = if converted_scalar_base.is_some() {
+                    None
+                } else {
+                    self.shell_state.variables.indexed_array_cell(base_name)
+                };
                 match append_array_value(
-                    current,
-                    self.shell_state.variables.indexed_array_cell(base_name),
+                    append_current,
+                    append_cell,
                     &value,
                     base_name,
                     is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
@@ -616,43 +657,16 @@ impl Executor {
                 ) {
                     Ok(outcome) => {
                         element_values_converted = true;
-                        // rubash#631: the scan stopped on an out-of-range
-                        // negative subscript; the renders below still carry
-                        // every element written before it.
                         bad_subscript = outcome.bad_subscript.clone();
-                        // rubash#616 (plan Phase 1c): an append-only compound
-                        // write onto a canonical mirror with a structured cell
-                        // is applied in place — the decode is seeded from the
-                        // cell, so no O(n) element map is built, no render is
-                        // produced and the mirror is never re-parsed. Every
-                        // other shape (a subscript that overwrites, an integer
-                        // array, no cell, a non-canonical mirror) renders
-                        // exactly as before.
-                        if outcome.appended_only
+                        if converted_scalar_base.is_none()
+                            && outcome.appended_only
                             && self.apply_compound_append_in_place(base_name, &outcome)
                         {
-                            // No ARRAY_VARS mark here: the render path this
-                            // replaces does not set one either, and array-ness
-                            // is recognised by `is_array_storage` on the mirror
-                            // (see the arm condition above). The in-place write
-                            // must leave the same observable state as the
-                            // render + tail it short-circuits.
                             mirror_written_in_place = true;
                             String::new()
+                        } else if let Some(base_storage) = converted_scalar_base {
+                            render_indexed_outcome(&base_storage, outcome)
                         } else {
-                            // Render fallback: re-fetch the mirror text
-                            // (the pre-append borrow ended before the
-                            // in-place attempt). When the attempt was
-                            // refused nothing was written, so this is the
-                            // pre-append text exactly as before; when
-                            // the mirror was extended but the cell
-                            // refused, this is the extended text, whose
-                            // parse folds to the same entries as the
-                            // pre-append text plus the outcome (the
-                            // segment writer appends exactly the
-                            // outcome's segments), so the render — and
-                            // the cell re-sync in the tail — lands on
-                            // the same state either way.
                             let current = self
                                 .shell_state
                                 .env_vars
