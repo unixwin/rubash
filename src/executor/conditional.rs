@@ -99,6 +99,20 @@ impl Executor {
                 return self.conditional_numeric_binary_status(left, op, right);
             }
         }
+        let has_procsubs = command
+            .arg_metadata
+            .iter()
+            .any(|metadata| !metadata.process_substitutions.is_empty());
+        if !has_procsubs
+            && !self.xtrace_enabled()
+            && self.conditional_procsub_span_targets.is_empty()
+            && self.conditional_expansion_error_status.get().is_none()
+            && !self.conditional_expansion_fatal.get()
+        {
+            if let Some(status) = self.try_fast_plain_conditional_command(command) {
+                return status;
+            }
+        }
         // rubash#1915: publish the procsub spans the parser recorded
         // for this conditional's operands so the nounset scan points
         // below mask exactly those spans before judging a word (see
@@ -106,25 +120,29 @@ impl Executor {
         // a conditional evaluated inside an operand's command
         // substitution on this same executor (eval/source frames)
         // nests inside the outer conditional's table.
-        let span_targets: Vec<(String, Vec<String>)> = command
-            .args
-            .iter()
-            .zip(&command.arg_metadata)
-            .filter_map(|(arg, metadata)| {
-                if metadata.process_substitutions.is_empty() {
-                    None
-                } else {
-                    Some((
-                        arg.clone(),
-                        metadata
-                            .process_substitutions
-                            .iter()
-                            .map(|substitution| substitution.target.clone())
-                            .collect(),
-                    ))
-                }
-            })
-            .collect();
+        let span_targets: Vec<(String, Vec<String>)> = if has_procsubs {
+            command
+                .args
+                .iter()
+                .zip(&command.arg_metadata)
+                .filter_map(|(arg, metadata)| {
+                    if metadata.process_substitutions.is_empty() {
+                        None
+                    } else {
+                        Some((
+                            arg.clone(),
+                            metadata
+                                .process_substitutions
+                                .iter()
+                                .map(|substitution| substitution.target.clone())
+                                .collect(),
+                        ))
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let raw_entries: Vec<(String, String)> = command
             .args
             .iter()
@@ -144,6 +162,138 @@ impl Executor {
         };
         self.conditional_procsub_span_targets = saved_span_targets;
         status
+    }
+
+    /// Zero-allocation resolver for a plain ASCII literal or a plain set
+    /// scalar `$NAME` (or `"$NAME"` carrying a single trailing
+    /// `PARAM_NAME_END_MARKER`) inside `[[ ... ]]`. Returns `None` for any
+    /// dynamic, array, associative, nameref, declared-unset, unset,
+    /// control-bearing, or complex word so the full conditional evaluator
+    /// handles it unchanged.
+    fn cond_fast_plain_word<'a>(&'a self, word: &'a str) -> Option<&'a str> {
+        if word.is_empty() {
+            return Some("");
+        }
+        if let Some(rest) = word.strip_prefix('$') {
+            let name = rest
+                .strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+                .unwrap_or(rest);
+            let bytes = name.as_bytes();
+            if bytes.is_empty()
+                || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+                || !bytes[1..]
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                return None;
+            }
+            if matches!(
+                name,
+                "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "BASH_MONOSECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "BASH_ARGV0"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "SHELLOPTS"
+                    | "BASHOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+                    | "BASH_LINENO"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_REMATCH"
+                    | "DIRSTACK"
+                    | "UID"
+                    | "EUID"
+                    | "PPID"
+                    | "SHLVL"
+                    | "PWD"
+                    | "OLDPWD"
+                    | "IFS"
+                    | "OPTIND"
+                    | "OPTARG"
+            ) {
+                return None;
+            }
+            let env = &self.shell_state.env_vars;
+            let attrs = env.attr_of(name);
+            if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+                return None;
+            }
+            let value = env.get(name)?;
+            if value.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+                return Some(value);
+            }
+            return None;
+        }
+        if word.bytes().all(|b| {
+            (0x20..0x7f).contains(&b) && !matches!(b, b'$' | b'`' | b'\\' | b'~' | b'\'' | b'"')
+        }) {
+            return Some(word);
+        }
+        None
+    }
+
+    /// Zero-allocation fast path for simple leaf `[[ -n w ]]`, `[[ -z w ]]`,
+    /// and unquoted `[[ lhs ==/=/!= rhs ]]` when operands are plain ASCII
+    /// literals or plain set scalar `$NAME` variables, skipping `raw_entries`
+    /// cloning, `CONDITIONAL_ARG_RAWS` push/pop, and multi-pass scans.
+    fn try_fast_plain_conditional_command(
+        &self,
+        command: &crate::parser::ConditionalCommand,
+    ) -> Option<i32> {
+        let args = command.args.as_slice();
+        let trimmed = match args.last().map(String::as_str) {
+            Some("]]") => &args[..args.len() - 1],
+            _ => args,
+        };
+        match trimmed {
+            [op, operand] if op == "-n" || op == "-z" => {
+                let value = self.cond_fast_plain_word(operand)?;
+                let is_empty = value.is_empty();
+                Some(if op == "-n" {
+                    i32::from(is_empty)
+                } else {
+                    i32::from(!is_empty)
+                })
+            }
+            [left, op, right] if matches!(op.as_str(), "=" | "==" | "!=") && left != "!" => {
+                let rhs_unquoted = command.arg_metadata.get(2).is_none_or(|m| {
+                    !m.raw.contains('\'') && !m.raw.contains('"') && !m.raw.contains('\\')
+                });
+                if !rhs_unquoted {
+                    return None;
+                }
+                let lval = self.cond_fast_plain_word(left)?;
+                let rval = self.cond_fast_plain_word(right)?;
+                let extglob =
+                    crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
+                        || contains_extglob_pattern(rval);
+                if extglob {
+                    return None;
+                }
+                let nocasematch = crate::builtins::shopt::option_enabled(
+                    &self.shell_state.env_vars,
+                    "nocasematch",
+                );
+                let matched = conditional_pattern_or_string_matches(lval, rval, nocasematch);
+                Some(if op == "!=" {
+                    i32::from(matched)
+                } else {
+                    i32::from(!matched)
+                })
+            }
+            _ => None,
+        }
     }
 
     /// rubash#3382: consume a fatal arithmetic evalerror latched while
@@ -927,6 +1077,9 @@ impl Executor {
     /// consult quoting at use), so the check re-derives the spans from the
     /// raw spelling on demand — the same pure function of the same input.
     fn conditional_rhs_word_is_quoted(raw: &str) -> bool {
+        if !raw.contains('\'') && !raw.contains('"') {
+            return false;
+        }
         !crate::parser::word_quotes_in_raw_public(raw).is_empty()
     }
 
@@ -1041,22 +1194,19 @@ impl Executor {
             self.expand_conditional_word(right)
         };
         self.xtrace_conditional_term(op, &left, Some(&right));
-        let right_pattern = right.clone();
         let extglob = crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob")
             || contains_extglob_pattern(&right);
         let nocasematch =
             crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "nocasematch");
         match op {
             "=" | "==" if extglob && nocasematch => {
-                extglob_case_pattern_matches_nocase(&right_pattern, &left)
+                extglob_case_pattern_matches_nocase(&right, &left)
             }
-            "=" | "==" if extglob => extglob_case_pattern_matches(&right_pattern, &left),
-            "=" | "==" => conditional_pattern_or_string_matches(&left, &right_pattern, nocasematch),
-            "!=" if extglob && nocasematch => {
-                !extglob_case_pattern_matches_nocase(&right_pattern, &left)
-            }
-            "!=" if extglob => !extglob_case_pattern_matches(&right_pattern, &left),
-            "!=" => !conditional_pattern_or_string_matches(&left, &right_pattern, nocasematch),
+            "=" | "==" if extglob => extglob_case_pattern_matches(&right, &left),
+            "=" | "==" => conditional_pattern_or_string_matches(&left, &right, nocasematch),
+            "!=" if extglob && nocasematch => !extglob_case_pattern_matches_nocase(&right, &left),
+            "!=" if extglob => !extglob_case_pattern_matches(&right, &left),
+            "!=" => !conditional_pattern_or_string_matches(&left, &right, nocasematch),
             "=~" => self.conditional_regex_match(&left, &right),
             // GNU test.c:404-425 binary_test, reached from
             // execute_cmd.c:4110 which always passes TEST_LOCALE for
@@ -2405,5 +2555,132 @@ mod conditional_regex_cache_tests {
                 "cache hit for {pattern:?} should fail cleanly"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod cond_zero_alloc_equiv_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    /// Legacy `execute_conditional_command` path (without the plain unary/binary
+    /// fast path) retained in tests to verify exact behavioral equivalence.
+    fn execute_conditional_command_legacy(
+        executor: &mut Executor,
+        command: &crate::parser::ConditionalCommand,
+    ) -> i32 {
+        let span_targets: Vec<(String, Vec<String>)> = command
+            .args
+            .iter()
+            .zip(&command.arg_metadata)
+            .filter_map(|(arg, metadata)| {
+                if metadata.process_substitutions.is_empty() {
+                    None
+                } else {
+                    Some((
+                        arg.clone(),
+                        metadata
+                            .process_substitutions
+                            .iter()
+                            .map(|substitution| substitution.target.clone())
+                            .collect(),
+                    ))
+                }
+            })
+            .collect();
+        let raw_entries: Vec<(String, String)> = command
+            .args
+            .iter()
+            .zip(&command.arg_metadata)
+            .filter(|&(_arg, metadata)| !metadata.raw.is_empty())
+            .map(|(arg, metadata)| (arg.clone(), metadata.raw.clone()))
+            .collect();
+        let _raw_guard = ConditionalArgRawsGuard::push(raw_entries);
+        let saved_span_targets =
+            std::mem::replace(&mut executor.conditional_procsub_span_targets, span_targets);
+        let status = if let Some(status) =
+            executor.conditional_status_with_metadata(&command.args, &command.arg_metadata)
+        {
+            status
+        } else {
+            executor.execute_conditional(&command.args)
+        };
+        executor.conditional_procsub_span_targets = saved_span_targets;
+        status
+    }
+
+    fn assert_cond_matches_legacy(setup: &str, cond_script: &str, expect_fast: bool) {
+        let mut ex_new = Executor::new();
+        let mut ex_old = Executor::new();
+        if !setup.is_empty() {
+            let setup_ast = parse(&tokenize(setup));
+            ex_new.execute_ast(&setup_ast).expect("setup new");
+            ex_old.execute_ast(&setup_ast).expect("setup old");
+        }
+        let cond_ast = parse(&tokenize(cond_script));
+        let cond_cmd = cond_ast
+            .commands
+            .iter()
+            .find_map(|c| c.conditional_command.as_ref())
+            .expect("expected ConditionalCommand");
+        if expect_fast {
+            assert!(
+                ex_new
+                    .try_fast_plain_conditional_command(cond_cmd)
+                    .is_some(),
+                "expected fast path for {cond_script}"
+            );
+        }
+        let new_status = ex_new.execute_conditional_command(cond_cmd);
+        let old_status = execute_conditional_command_legacy(&mut ex_old, cond_cmd);
+        assert_eq!(
+            new_status, old_status,
+            "mismatch for setup={setup:?} cond={cond_script:?}"
+        );
+    }
+
+    #[test]
+    fn cond_zero_alloc_fast_path_matches_legacy_on_unary_and_binary() {
+        let setup = r#"s="foobar123"; empty=""; pat="foo*""#;
+        for (cond, expect_fast) in [
+            ("[[ -n $s ]]", true),
+            ("[[ -z $s ]]", true),
+            ("[[ -n $empty ]]", true),
+            ("[[ -z $empty ]]", true),
+            ("[[ -n literal ]]", true),
+            ("[[ $s == foo* ]]", true),
+            ("[[ $s == bar* ]]", true),
+            ("[[ $s != bar ]]", true),
+            ("[[ $s != foo* ]]", true),
+            ("[[ $s == $pat ]]", true),
+            ("[[ $s = foobar123 ]]", true),
+            (r#"[[ $s == "foo*" ]]"#, false),
+            (r#"[[ $s == 'foo*' ]]"#, false),
+            ("[[ $unset_var == '' ]]", false),
+            ("[[ -n $unset_var ]]", false),
+        ] {
+            assert_cond_matches_legacy(setup, cond, expect_fast);
+        }
+    }
+
+    #[test]
+    fn cond_zero_alloc_respects_nocasematch_extglob_and_special_vars() {
+        assert_cond_matches_legacy(
+            r#"shopt -s nocasematch; s="foobar123""#,
+            "[[ $s == FOO* ]]",
+            true,
+        );
+        assert_cond_matches_legacy(
+            r#"shopt -s extglob; s="foobar123""#,
+            "[[ $s == @(foo|bar)* ]]",
+            false,
+        );
+        assert_cond_matches_legacy(
+            r#"arr=(one two); declare -n ref=arr"#,
+            "[[ $ref == one ]]",
+            false,
+        );
+        assert_cond_matches_legacy(r#"declare x"#, "[[ -z $x ]]", false);
     }
 }
