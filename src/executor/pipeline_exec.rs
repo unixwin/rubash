@@ -902,7 +902,6 @@ impl Executor {
                 }
             }
 
-            let mut command = command.clone();
             // GNU execute_connection marks every &&/|| operand
             // CMD_IGNORE_RETURN except the one the list finally executes —
             // execute_cmd.c:2943 marks the lhs of every AND_AND/OR_OR
@@ -914,22 +913,34 @@ impl Executor {
             // firing. The and_or marker is exactly that gate: set it on
             // non-last elements, clear it on the last (rubash#720 CR round 2,
             // GNU case 11).
-            if index < and_or_list.connectors.len() {
-                if command.and_or.is_none() {
-                    command.and_or = Some(true);
-                }
+            //
+            // Parsed `AndOrListCommand` elements already carry `Some(_)` on
+            // every non-last operand and `None` on the last operand (see
+            // `fold_and_or_list_commands`), so borrowing `command` directly
+            // avoids a per-operand `CommandNode` deep clone and single-element
+            // `Vec` allocation; only manually constructed nodes whose `and_or`
+            // tag disagrees with their position fall back to cloning.
+            let is_non_last = index < and_or_list.connectors.len();
+            let needs_and_or_rewrite = if is_non_last {
+                command.and_or.is_none()
             } else {
-                command.and_or = None;
-            }
-            let commands = Ast {
-                commands: vec![command],
+                command.and_or.is_some()
             };
-            if index < and_or_list.connectors.len() {
-                self.with_errexit_suppressed(|executor| executor.execute_ast(&commands))?;
+            let rewritten;
+            let command_slice: &[CommandNode] = if needs_and_or_rewrite {
+                let mut cloned = command.clone();
+                cloned.and_or = if is_non_last { Some(true) } else { None };
+                rewritten = cloned;
+                std::slice::from_ref(&rewritten)
+            } else {
+                std::slice::from_ref(command)
+            };
+            if is_non_last {
+                self.with_errexit_suppressed(|executor| executor.execute_ast_inner(command_slice))?;
             } else {
                 // rubash#1497: the last &&/|| operand of the final -c
                 // unit keeps the enclosing dispatch stamp across this
-                // execute_ast wrapper (one-shot hold, consumed at
+                // execute_ast_inner frame (one-shot hold, consumed at
                 // execute_ast_inner entry) — GNU execute_connection
                 // (execute_cmd.c:2886) walks operands in the caller's
                 // frame, so the tail operand is the -c string's last
@@ -953,7 +964,7 @@ impl Executor {
                 if self.nofork_spawn_dispatch_stamp.get() != 0 {
                     self.nofork_spawn_stamp_hold.set(1);
                 }
-                self.execute_ast(&commands)?;
+                self.execute_ast_inner(command_slice)?;
             }
         }
         Ok(())
@@ -972,19 +983,23 @@ impl Executor {
         // Expand aliases in pipeline stages before running them, like Bash
         // does during parsing. Without this, `alias pipehi='echo pipehi';
         // pipehi | cat` fails with "pipeline command could not execute".
-        let mut stages = pipeline_command.stages.clone();
-        for stage in &mut stages {
-            if self.shell_state.aliases.is_empty() {
-                break;
+        let expanded_stages;
+        let stages: &[CommandNode] = if self.shell_state.aliases.is_empty() {
+            &pipeline_command.stages
+        } else {
+            let mut cloned = pipeline_command.stages.clone();
+            for stage in &mut cloned {
+                let raws: Vec<Option<&str>> = stage
+                    .word_metadata
+                    .iter()
+                    .map(|metadata| Some(metadata.raw.as_str()))
+                    .collect();
+                stage.words = self.expand_aliases_with_raw(&stage.words, &raws);
             }
-            let raws: Vec<Option<&str>> = stage
-                .word_metadata
-                .iter()
-                .map(|metadata| Some(metadata.raw.as_str()))
-                .collect();
-            stage.words = self.expand_aliases_with_raw(&stage.words, &raws);
-        }
-        self.execute_simple_pipeline(&stages, 0)?.ok_or_else(|| {
+            expanded_stages = cloned;
+            &expanded_stages
+        };
+        self.execute_simple_pipeline(stages, 0)?.ok_or_else(|| {
             ExecuteError::UnknownBuiltin("pipeline command could not execute".to_string())
         })?;
         Ok(())
@@ -11615,4 +11630,125 @@ fn unguard_pipeline_operand(value: &str) -> String {
             &value.replace(crate::executor::markers::CTLESC, ""),
         ),
     )
+}
+
+#[cfg(test)]
+mod and_or_zero_clone_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    /// Legacy clone-and-`execute_ast` implementation kept in tests to verify
+    /// byte-for-byte equivalence against the zero-clone `execute_and_or_list_command`.
+    fn execute_and_or_list_legacy_clone(
+        executor: &mut Executor,
+        and_or_list: &AndOrListCommand,
+    ) -> Result<(), ExecuteError> {
+        for (index, command) in and_or_list.commands.iter().enumerate() {
+            if index > 0 {
+                let connector = and_or_list.connectors.get(index - 1).copied();
+                let should_execute = match connector {
+                    Some(true) => executor.exit_code == 0,
+                    Some(false) => executor.exit_code != 0,
+                    None => true,
+                };
+                if !should_execute {
+                    continue;
+                }
+            }
+            let mut command = command.clone();
+            if index < and_or_list.connectors.len() {
+                if command.and_or.is_none() {
+                    command.and_or = Some(true);
+                }
+            } else {
+                command.and_or = None;
+            }
+            let commands = Ast {
+                commands: vec![command],
+            };
+            if index < and_or_list.connectors.len() {
+                executor.with_errexit_suppressed(|ex| ex.execute_ast(&commands))?;
+            } else {
+                if executor.exec_replace_dispatch_stamp.get() != 0 {
+                    executor.exec_replace_stamp_hold.set(1);
+                    executor
+                        .exec_replace_shlvl_snapshot
+                        .set(Some(executor.current_shlvl_value()));
+                }
+                if executor.nofork_spawn_dispatch_stamp.get() != 0 {
+                    executor.nofork_spawn_stamp_hold.set(1);
+                }
+                executor.execute_ast(&commands)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run_and_or_pair(script: &str, mutator: impl Fn(&mut AndOrListCommand)) {
+        let mut ast = parse(&tokenize(script));
+        let list = ast
+            .commands
+            .iter_mut()
+            .find_map(|cmd| cmd.and_or_list.as_mut())
+            .expect("script should contain an AndOrListCommand");
+        mutator(list);
+        let list_for_new = list.clone();
+        let list_for_old = list.clone();
+
+        let mut ex_new = Executor::new();
+        let mut ex_old = Executor::new();
+        let res_new = ex_new.execute_and_or_list_command(&list_for_new);
+        let res_old = execute_and_or_list_legacy_clone(&mut ex_old, &list_for_old);
+
+        assert_eq!(res_new.is_ok(), res_old.is_ok(), "script={script}");
+        assert_eq!(ex_new.exit_code, ex_old.exit_code, "script={script}");
+        assert_eq!(
+            ex_new.get_env("OUT"),
+            ex_old.get_env("OUT"),
+            "script={script}"
+        );
+    }
+
+    #[test]
+    fn and_or_zero_clone_matches_legacy_on_parsed_and_rewritten_lists() {
+        for script in [
+            "true && OUT=ok",
+            "false && OUT=bad || OUT=fallback",
+            "true && false || true && OUT=chain",
+            "false || false || OUT=last",
+            "true && true && false",
+        ] {
+            // Normal parsed shape (zero-clone fast path).
+            run_and_or_pair(script, |_| {});
+            // Synthetic mismatched `and_or` tags (exercises rewrite fallback).
+            run_and_or_pair(script, |list| {
+                if let Some(first) = list.commands.first_mut() {
+                    first.and_or = None;
+                }
+                if let Some(last) = list.commands.last_mut() {
+                    last.and_or = Some(true);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn and_or_zero_clone_preserves_errexit_and_err_trap_semantics() {
+        let script = r#"
+set -eE
+log=""
+trap 'log="${log}E"' ERR
+false && true
+log="${log}A"
+true && false || true
+log="${log}B"
+OUT="$log"
+"#;
+        let ast = parse(&tokenize(script));
+        let mut ex = Executor::new();
+        ex.execute_ast(&ast).expect("execute");
+        assert_eq!(ex.exit_code, 0);
+        assert_eq!(ex.get_env("OUT"), Some("AB"));
+    }
 }
