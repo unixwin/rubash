@@ -1,5 +1,6 @@
 mod fd_guards;
 mod heredoc;
+mod numbered_fd_bindings;
 
 pub(in crate::executor) use fd_guards::{
     CommandFd0InputGuard, MoveSourceSave, SavedDynamicClose, SavedNumberedFd, SavedOutputFd,
