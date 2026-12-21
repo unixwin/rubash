@@ -198,6 +198,70 @@ fn is_ifs_whitespace(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n')
 }
 
+/// Logical character unit in shell transport text: an `E400`-escaped
+/// registry-zone PUA character (`LITERAL_CHAR_ESCAPE` + payload) rides as a
+/// single 2-char unit so IFS splitting neither splits on the introducer nor
+/// treats an escaped PUA delimiter as two consecutive delimiters (rubash#4913).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfsUnit {
+    Plain(char),
+    Escaped(char),
+}
+
+fn next_ifs_unit(chars: &[char], index: usize) -> (IfsUnit, usize) {
+    if chars[index] == crate::executor::markers::LITERAL_CHAR_ESCAPE && index + 1 < chars.len() {
+        (IfsUnit::Escaped(chars[index + 1]), 2)
+    } else {
+        (IfsUnit::Plain(chars[index]), 1)
+    }
+}
+
+fn push_ifs_unit(out: &mut String, unit: IfsUnit) {
+    match unit {
+        IfsUnit::Plain(ch) => out.push(ch),
+        IfsUnit::Escaped(ch) => {
+            out.push(crate::executor::markers::LITERAL_CHAR_ESCAPE);
+            out.push(ch);
+        }
+    }
+}
+
+fn parse_ifs_units(ifs: &str) -> Vec<IfsUnit> {
+    let chars: Vec<char> = ifs.chars().collect();
+    let mut units = Vec::with_capacity(chars.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let (unit, step) = next_ifs_unit(&chars, index);
+        units.push(unit);
+        index += step;
+    }
+    units
+}
+
+fn is_unit_ifs_whitespace(unit: IfsUnit) -> bool {
+    matches!(unit, IfsUnit::Plain(ch) if is_ifs_whitespace(ch))
+}
+
+fn first_ifs_separator(ifs: Option<&str>) -> String {
+    let Some(ifs) = ifs else {
+        return " ".to_string();
+    };
+    let mut chars = ifs.chars();
+    match chars.next() {
+        Some(ch) if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE => match chars.next() {
+            Some(escaped) => {
+                let mut sep = String::with_capacity(ch.len_utf8() + escaped.len_utf8());
+                sep.push(ch);
+                sep.push(escaped);
+                sep
+            }
+            None => ch.to_string(),
+        },
+        Some(ch) => ch.to_string(),
+        None => " ".to_string(),
+    }
+}
+
 // \x1c marks whitespace that was quoted/escaped inside a `${var-word}`
 // style alternate: GNU removes the quotes but keeps such whitespace out of
 // field splitting (posixexp2 37). The marker is consumed here and the
@@ -229,36 +293,42 @@ fn split_ifs_whitespace(value: &str, ifs: &str) -> Vec<String> {
 
 fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
     let chars = value.chars().collect::<Vec<_>>();
+    let ifs_units = parse_ifs_units(ifs);
     let mut fields = Vec::new();
     let mut current = String::new();
     let mut index = 0;
 
     while index < chars.len() {
-        let ch = chars[index];
-        if ch == crate::executor::markers::IFS_GLUE {
+        if chars[index] == crate::executor::markers::IFS_GLUE {
             index += 1;
             if index < chars.len() {
-                current.push(chars[index]);
-                index += 1;
+                let (unit, step) = next_ifs_unit(&chars, index);
+                push_ifs_unit(&mut current, unit);
+                index += step;
             }
             continue;
         }
-        if !ifs.contains(ch) {
-            current.push(ch);
-            index += 1;
+        let (unit, step) = next_ifs_unit(&chars, index);
+        if !ifs_units.contains(&unit) {
+            push_ifs_unit(&mut current, unit);
+            index += step;
             continue;
         }
 
-        if is_ifs_whitespace(ch) {
-            while index < chars.len()
-                && ifs.contains(chars[index])
-                && is_ifs_whitespace(chars[index])
-            {
-                index += 1;
+        if is_unit_ifs_whitespace(unit) {
+            while index < chars.len() {
+                let (ws_unit, ws_step) = next_ifs_unit(&chars, index);
+                if ifs_units.contains(&ws_unit) && is_unit_ifs_whitespace(ws_unit) {
+                    index += ws_step;
+                } else {
+                    break;
+                }
             }
-            if index < chars.len() && !is_ifs_whitespace(chars[index]) && ifs.contains(chars[index])
-            {
-                continue;
+            if index < chars.len() {
+                let (next_unit, _) = next_ifs_unit(&chars, index);
+                if !is_unit_ifs_whitespace(next_unit) && ifs_units.contains(&next_unit) {
+                    continue;
+                }
             }
             if !current.is_empty() {
                 fields.push(std::mem::take(&mut current));
@@ -267,9 +337,14 @@ fn split_mixed_ifs(value: &str, ifs: &str) -> Vec<String> {
         }
 
         fields.push(std::mem::take(&mut current));
-        index += 1;
-        while index < chars.len() && ifs.contains(chars[index]) && is_ifs_whitespace(chars[index]) {
-            index += 1;
+        index += step;
+        while index < chars.len() {
+            let (ws_unit, ws_step) = next_ifs_unit(&chars, index);
+            if ifs_units.contains(&ws_unit) && is_unit_ifs_whitespace(ws_unit) {
+                index += ws_step;
+            } else {
+                break;
+            }
         }
     }
 
@@ -708,27 +783,29 @@ pub(super) fn field_split_values_with_ifs(value: &str, ifs: Option<&str>) -> Vec
     // literal word characters are marked during expansion, only expansion
     // results are eligible for IFS splitting).
     let chars: Vec<char> = value.chars().collect();
+    let ifs_units = parse_ifs_units(ifs);
     let mut fields: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut index = 0;
     while index < chars.len() {
-        let ch = chars[index];
-        if ch == crate::executor::markers::IFS_GLUE {
-            // Protected literal character — add next char to current field
+        if chars[index] == crate::executor::markers::IFS_GLUE {
+            // Protected literal character — add next logical unit to current field
             index += 1;
             if index < chars.len() {
-                current.push(chars[index]);
-                index += 1;
+                let (unit, step) = next_ifs_unit(&chars, index);
+                push_ifs_unit(&mut current, unit);
+                index += step;
             }
             continue;
         }
-        if ifs.contains(ch) {
+        let (unit, step) = next_ifs_unit(&chars, index);
+        if ifs_units.contains(&unit) {
             fields.push(std::mem::take(&mut current));
-            index += 1;
+            index += step;
             continue;
         }
-        current.push(ch);
-        index += 1;
+        push_ifs_unit(&mut current, unit);
+        index += step;
     }
     fields.push(current);
     if fields.last().is_some_and(|field| field.is_empty()) && fields.len() > 1 {
@@ -761,8 +838,8 @@ pub(super) fn field_split_array_values_with_ifs(
             .filter(|value| !value.is_empty())
             .collect();
     }
-    let separator = ifs.and_then(|ifs| ifs.chars().next()).unwrap_or(' ');
-    let joined = values.join(&separator.to_string());
+    let separator = first_ifs_separator(ifs);
+    let joined = values.join(&separator);
     field_split_values_with_ifs(&joined, ifs)
 }
 
@@ -791,8 +868,8 @@ pub(super) fn field_split_positional_values_with_ifs(
             .filter(|value| !value.is_empty())
             .collect();
     }
-    let separator = ifs.and_then(|ifs| ifs.chars().next()).unwrap_or(' ');
-    let joined = values.join(&separator.to_string());
+    let separator = first_ifs_separator(ifs);
+    let joined = values.join(&separator);
     field_split_values_with_ifs(&joined, ifs)
 }
 
