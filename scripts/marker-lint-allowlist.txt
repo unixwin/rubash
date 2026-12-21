@@ -236,7 +236,8 @@ src/lexer/classification.rs | L3 | replace:ANSI_C_QUOTE_MARKER_STR | carrier-to-
 src/lexer/continuation.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/quotes.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/skip/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
-src/lexer/skip/brace_scan.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
+src/lexer/skip/brace_scan/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
+src/lexer/skip/brace_scan/unit_scans.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/tests.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/lexer/tests.rs | L1 | \\u\{0*E010\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/lexer/tests.rs | L2 | \\u\{0*1A\} | test data: expected values / probe inputs spelled with marker literals in test code
