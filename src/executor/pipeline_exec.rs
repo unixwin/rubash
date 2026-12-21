@@ -5487,6 +5487,11 @@ impl Executor {
         self.pipeline_stdin_stream = Some(tail_handle);
         self.set_current_command(tail);
         let tail_result = self.execute_pipeline_stage(tail, "", false, false, true);
+        let stage_fds_pre_wired = self.pipeline_stage_fds_pre_wired.replace(false);
+        let stage_restricted_refused = self.pipeline_stage_restricted_refused.replace(false);
+        let stage_bad_sub_discarded = self
+            .pipeline_stage_bad_substitution_discarded
+            .replace(false);
         self.pipeline_stdin_stream = saved_stdin_stream;
         // Restoring fd 0 drops the File endpoint's read handle (FileFd::drop
         // -> close_handle): the producers' next write is a broken pipe.
@@ -5541,10 +5546,32 @@ impl Executor {
         }
 
         let mut tail_result = tail_result?.unwrap_or_default();
-        // The in-shell tail's own fd-2 redirects (`2>/dev/null`, `2>file`,
-        // `2>&1`) are routed here; the prefix producers already died on the
-        // tail's dropped fd 0, so a discarded diagnostic cannot deadlock.
-        self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        if command_is_compound_pipeline_stage(tail)
+            || stage_fds_pre_wired
+            || stage_restricted_refused
+            || stage_bad_sub_discarded
+        {
+            // Compound stages (and stages whose fds were already wired/refused)
+            // already applied their own output redirections inside
+            // execute_pipeline_stage; running route_concurrent_stage_output a
+            // second time would reopen `> file` / `2> err` and truncate what
+            // the tail already wrote (rubash#4925).
+            let stdout = std::mem::take(&mut tail_result.0);
+            let stderr = std::mem::take(&mut tail_result.1);
+            if let Some(failed) = self.write_pipeline_output(tail, &stdout, true)? {
+                self.exit_code = failed;
+                tail_result.2 = failed;
+            }
+            if !stderr.is_empty() {
+                let _ = self.write_default_stderr(
+                    &crate::executor::substitution_metadata::shell_text_to_raw_bytes(&stderr),
+                );
+            }
+        } else {
+            // Simple builtin tails route their own fd-1/fd-2 redirects here;
+            // the prefix producers already exited on the tail's dropped fd 0.
+            self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        }
         statuses[tail_index] = tail_result.2;
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);
@@ -11071,22 +11098,24 @@ fn pipeline_streaming_plain_stage(command: &CommandNode) -> bool {
         && !command_has_pipeline_process_substitution(command)
 }
 
-/// A streaming tail may carry its own fd-2 destination: the tail runs
-/// in-shell, and its captured stderr is routed after the body
-/// (write_concurrent_pipeline_output). Anything that changes fd 0/1 or the
-/// body's shape still forces the sequential executor.
+/// A streaming tail may carry its own fd-1/fd-2 output redirections (`> f`,
+/// `>> f`, `&> f`, `> f 2>&1`, `2> f`, etc.): compound tails apply their own
+/// redirections inside `execute_pipeline_stage` without double-routing, and
+/// simple builtin tails route their captured streams once via
+/// `write_concurrent_pipeline_output` (rubash#4925). Input-side redirections
+/// (which alter fd 0), fd>2/`{var}` redirections, tempenv, heredocs, and
+/// procsubs still force the sequential executor.
 fn pipeline_streaming_tail_stage(command: &CommandNode) -> bool {
     command.time_command.is_none()
-        && command.redirect_out.is_none()
-        && command.append.is_none()
         && command.redirect_in.is_none()
         && command.heredoc.is_none()
         && command.heredoc_redirects.is_empty()
         && command.here_string.is_none()
-        && command
-            .redirects
-            .iter()
-            .all(|redirect| redirect.is_output_side() && redirect.fd == Some(2))
+        && command.redirects.iter().all(|redirect| {
+            redirect.is_output_side()
+                && redirect.fd_var.is_none()
+                && redirect.fd.is_none_or(|fd| fd == 1 || fd == 2)
+        })
         && command.assignments.is_empty()
         && command.process_substitutions.is_empty()
         && !command.inverted
