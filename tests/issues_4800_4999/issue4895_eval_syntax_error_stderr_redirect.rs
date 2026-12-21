@@ -1,6 +1,7 @@
 //! rubash#4895: `eval` syntax-error diagnostics must honor stderr redirections
-//! (`2>/dev/null`, `2>file`, `2>&1`, subshell/group outer `2>`) instead of
-//! bypassing the fd-2 redirection table via raw `eprintln!`.
+//! (`2>/dev/null`, `2>file`, `2>&1` — including the pipeline neighbor shape,
+//! and subshell/group outer `2>`) instead of bypassing the fd-2 redirection
+//! table via raw `eprintln!`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -130,5 +131,17 @@ fn issue4895_eval_unredirected_syntax_error_still_prints_to_stderr() {
     assert!(
         stderr.contains("syntax error: unexpected end of file from `if'"),
         "expected syntax error on stderr when unredirected, got: {stderr}"
+    );
+}
+
+#[test]
+fn issue4895_eval_syntax_error_2_to_1_enters_pipeline() {
+    let dir = TestTempDir::new("rubash_4895_pipe");
+    let (stdout, stderr, code) = run_rubash(dir.path(), "eval 'if true; then' 2>&1 | cat");
+    assert_eq!(code, Some(0));
+    assert_eq!(stderr, "", "syntax error diagnostic bypassed the pipeline");
+    assert!(
+        stdout.contains("syntax error: unexpected end of file from `if'"),
+        "expected syntax error in pipeline stdout, got: {stdout}"
     );
 }
