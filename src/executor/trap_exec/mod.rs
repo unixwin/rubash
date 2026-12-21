@@ -51,59 +51,22 @@ pub(crate) fn shift_trap_action_lines(commands: &mut [CommandNode], delta: i64) 
             *value = (*value as i64 + delta).max(1) as usize;
         }
     }
-    /// Shift one SEP-separated line field of a parse-error value by
-    /// `delta` (clamped at 1, like shift_slot). Silently leaves the
-    /// value alone when the field is absent or not a number — a
-    /// diagnostic value is never corrupted by a rebase.
-    fn shift_error_field(value: &mut String, index: usize, delta: i64) {
-        let sep = crate::executor::markers::PARSE_ERROR_FIELD_SEP;
-        let parts: Vec<&str> = value.split(sep).collect();
-        let Some(field) = parts.get(index) else {
-            return;
-        };
-        let Ok(line) = field.parse::<usize>() else {
-            return;
-        };
-        let shifted = (line as i64 + delta).max(1) as usize;
-        if shifted == line {
-            return;
-        }
-        let mut out = String::with_capacity(value.len());
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 {
-                out.push(sep);
-            }
-            if i == index {
-                out.push_str(&shifted.to_string());
-            } else {
-                out.push_str(part);
-            }
-        }
-        *value = out;
-    }
     /// Rebase the parse-error line fields carried as assignment VALUES
-    /// on one node (see the fn-level note). Formats, all SEP-joined:
-    /// EOF_COMPOUND `{name}{SEP}{name_line}{SEP}{eof_line}`;
-    /// EOF_SUBSHELL `{paren_line}{SEP}{eof_line}`; NEAR
-    /// `{name}{SEP}{line}`; HD_WARN_n
-    /// `{delim}{SEP}{at_line}{SEP}{warn_line}`. The message-only
-    /// shapes (EOF_PAREN, COMPOUND_SYNTAX_ERROR, plain PARSE_ERROR)
-    /// carry no line numbers and need nothing.
+    /// on one node (see the fn-level note). The typed view decodes the
+    /// legacy encoding, shifts its line fields, and writes back only the
+    /// fields that moved:
+    /// `src/parser/parse_error_view.rs::shift_parse_error_assignments`.
+    /// Formats, all SEP-joined: EOF_COMPOUND
+    /// `{name}{SEP}{name_line}{SEP}{eof_line}`; EOF_SUBSHELL
+    /// `{paren_line}{SEP}{eof_line}`; NEAR `{name}{SEP}{line}`; HD_WARN_n
+    /// `{delim}{SEP}{at_line}{SEP}{warn_line}`. The message-only shapes
+    /// (EOF_PAREN, COMPOUND_SYNTAX_ERROR, plain PARSE_ERROR) carry no
+    /// line numbers and need nothing.
     fn shift_parse_error_lines(node: &mut CommandNode, delta: i64) {
-        for (name, value) in node.assignments.iter_mut() {
-            if name == "__RUBASH_PARSE_ERROR_EOF_COMPOUND__" {
-                shift_error_field(value, 1, delta);
-                shift_error_field(value, 2, delta);
-            } else if name == "__RUBASH_PARSE_ERROR_EOF_SUBSHELL__" {
-                shift_error_field(value, 0, delta);
-                shift_error_field(value, 1, delta);
-            } else if name == "__RUBASH_PARSE_ERROR_NEAR__" {
-                shift_error_field(value, 1, delta);
-            } else if name.starts_with("__RUBASH_PARSE_ERROR_HD_WARN_") && name.ends_with("__") {
-                shift_error_field(value, 1, delta);
-                shift_error_field(value, 2, delta);
-            }
-        }
+        crate::parser::parse_error_view::shift_parse_error_assignments(
+            &mut node.assignments,
+            delta,
+        );
     }
     fn shift_node(node: &mut CommandNode, delta: i64) {
         shift_slot(&mut node.line, delta);
