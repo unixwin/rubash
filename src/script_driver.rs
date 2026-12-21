@@ -9068,12 +9068,42 @@ fn perform_completion(executor: &mut Executor, st: &mut EditState, insert: bool)
                 !insertion.is_empty() || typed.is_empty()
             };
         let insertion = quote_completion_insertion(&insertion, &policy, &line, word_start);
-        extended = inserts && insertion != typed;
+        // When the cursor sits immediately after a word-break run (e.g. `demo =`),
+        // `completion_word_span` returns an empty span `(point, point)` so
+        // dynamic suffix-only replies append cleanly after the delimiter. If a
+        // static completion candidate (e.g. `complete -W '=value' demo`) already
+        // starts with the trailing word-break characters at `point`, back up
+        // `replace_start` over that overlapping suffix so the delimiter is not
+        // duplicated (`demo ==value `).
+        let replace_start = if word_start == point && !insertion.is_empty() {
+            let prefix = &line[..point];
+            let mut break_start = point;
+            for (idx, ch) in prefix.char_indices().rev() {
+                if !ch.is_whitespace() && wordbreaks.contains(ch) {
+                    break_start = idx;
+                } else {
+                    break;
+                }
+            }
+            let break_tail = &prefix[break_start..point];
+            let mut overlap = 0usize;
+            for (rel_idx, _) in break_tail.char_indices() {
+                let suffix = &break_tail[rel_idx..];
+                if insertion.starts_with(suffix) {
+                    overlap = suffix.len();
+                    break;
+                }
+            }
+            point - overlap
+        } else {
+            word_start
+        };
+        extended = inserts && insertion != &line[replace_start..point];
         if extended || single {
             let mut buffer = String::with_capacity(line.len() + insertion.len() + 1);
-            buffer.push_str(&line[..word_start]);
+            buffer.push_str(&line[..replace_start]);
             buffer.push_str(&insertion);
-            let mut cursor = word_start + insertion.len();
+            let mut cursor = replace_start + insertion.len();
             if single && !policy.suppress_append {
                 if candidate_is_directory(&candidates[0], &policy, executor.env_vars()) {
                     if !insertion.ends_with('/') {

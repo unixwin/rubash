@@ -1265,4 +1265,20 @@ mod completion_wiring_tests {
         let (candidates, _) = executor.complete_line_detailed("never ", 6);
         assert!(candidates.is_empty());
     }
+
+    #[test]
+    fn issue4690_static_wordbreak_candidate_does_not_duplicate_prefix() {
+        let mut executor = executor_with("complete -W '=value' demo");
+        let mut st = state("demo =");
+        apply_edit_char(&mut executor, &mut st, '\t');
+        assert_eq!(st.buffer, "demo =value ");
+        assert_eq!(st.cursor, "demo =value ".len());
+
+        // Dynamic suffix-only completions after a break delimiter still append cleanly.
+        let mut dyn_executor = executor_with("_eq() { COMPREPLY=(value); }; complete -F _eq demo");
+        let mut dyn_st = state("demo =");
+        apply_edit_char(&mut dyn_executor, &mut dyn_st, '\t');
+        assert_eq!(dyn_st.buffer, "demo =value ");
+        assert_eq!(dyn_st.cursor, "demo =value ".len());
+    }
 }
