@@ -1128,6 +1128,28 @@ fn fast_file_unary(
 /// preserving exact GNU `TestParser` precedence; `None` falls back to
 /// `TestParser` so all diagnostics, `-t`/`-v`/`-o`/`-R`, virtual paths, and
 /// complex expressions remain untouched.
+fn is_fast_binary_cmp(op: &str) -> bool {
+    matches!(
+        op,
+        "=" | "==" | "!=" | "<" | ">" | "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge"
+    )
+}
+
+fn is_fast_plain_operand(word: &str) -> bool {
+    !matches!(word, "!" | "(" | ")" | "-a" | "-o")
+}
+
+fn eval_fast_binary_cmp(left: &str, op: &str, right: &str) -> Option<bool> {
+    match op {
+        "=" | "==" => Some(left == right),
+        "!=" => Some(left != right),
+        "<" => Some(left < right),
+        ">" => Some(left > right),
+        "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge" => fast_arith_three(left, op, right),
+        _ => None,
+    }
+}
+
 pub(crate) fn fast_test_eval(
     args: &[&str],
     env_vars: &crate::shell::var_table::VarTable,
@@ -1158,6 +1180,56 @@ pub(crate) fn fast_test_eval(
             _ if *left == "(" && *right == ")" => Some(!mid.is_empty()),
             _ => None,
         },
+        [a, b, c, d] => {
+            if *a == "!" {
+                fast_test_eval(&[*b, *c, *d], env_vars).map(|v| !v)
+            } else if *a == "(" && *d == ")" {
+                fast_test_eval(&[*b, *c], env_vars)
+            } else {
+                None
+            }
+        }
+        [a, b, c, d, e] => {
+            if *a == "(" && *e == ")" {
+                fast_test_eval(&[*b, *c, *d], env_vars)
+            } else if matches!(*c, "-a" | "-o")
+                && matches!(*a, "-n" | "-z")
+                && matches!(*d, "-n" | "-z")
+                && is_fast_plain_operand(b)
+                && is_fast_plain_operand(e)
+            {
+                let lhs = if *a == "-n" {
+                    !b.is_empty()
+                } else {
+                    b.is_empty()
+                };
+                let rhs = if *d == "-n" {
+                    !e.is_empty()
+                } else {
+                    e.is_empty()
+                };
+                Some(if *c == "-a" { lhs && rhs } else { lhs || rhs })
+            } else {
+                None
+            }
+        }
+        [l1, op1, r1, conn, l2, op2, r2]
+            if matches!(*conn, "-a" | "-o")
+                && is_fast_binary_cmp(op1)
+                && is_fast_binary_cmp(op2)
+                && is_fast_plain_operand(l1)
+                && is_fast_plain_operand(r1)
+                && is_fast_plain_operand(l2)
+                && is_fast_plain_operand(r2) =>
+        {
+            let lhs = eval_fast_binary_cmp(l1, op1, r1)?;
+            let rhs = eval_fast_binary_cmp(l2, op2, r2)?;
+            Some(if *conn == "-a" {
+                lhs && rhs
+            } else {
+                lhs || rhs
+            })
+        }
         _ => None,
     }
 }
@@ -1171,19 +1243,12 @@ pub(crate) fn valid_number(s: &str) -> Option<i64> {
     if trimmed.is_empty() {
         return None;
     }
-    // strtoimax base 10: optional sign, then digits only.
-    let mut chars = trimmed.chars().peekable();
-    match chars.peek() {
-        Some('+') => {
-            chars.next();
-        }
-        Some('-') => {
-            chars.next();
-        }
-        _ => {}
-    }
-    let digits: String = chars.collect();
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+    // strtoimax base 10: optional sign, then ASCII digits only (zero-alloc).
+    let digits = trimmed
+        .strip_prefix('+')
+        .or_else(|| trimmed.strip_prefix('-'))
+        .unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     // Rust's i64::from_str_radix matches strtoimax base 10 for valid digit

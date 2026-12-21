@@ -1113,12 +1113,12 @@ impl Executor {
         };
         let nwords = cmd.words.len();
         let inner_end = if bracket {
-            if !(3..=5).contains(&nwords) || cmd.words[nwords - 1] != "]" {
+            if !(3..=9).contains(&nwords) || cmd.words[nwords - 1] != "]" {
                 return None;
             }
             nwords - 1
         } else {
-            if !(2..=4).contains(&nwords) {
+            if !(2..=8).contains(&nwords) {
                 return None;
             }
             nwords
@@ -1133,7 +1133,7 @@ impl Executor {
                         .is_empty()))
             || !hot_test_command_is_fast(cmd)
             || Self::command_has_expandable_structure(cmd)
-            || !self.shell_state.aliases.is_empty()
+            || (self.alias_expansion_enabled() && self.shell_state.aliases.contains_key(word0))
             || self.shell_state.env_vars.shell_option_enabled("xtrace")
             || self.shell_state.env_vars.shell_option_enabled("keyword")
             || crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word0)
@@ -1142,7 +1142,7 @@ impl Executor {
             return None;
         }
         let nounset = self.shell_state.env_vars.shell_option_enabled("nounset");
-        let mut resolved = [""; 3];
+        let mut resolved = [""; 7];
         let nargs = inner_end - 1;
         for (slot, index) in (1..inner_end).enumerate() {
             resolved[slot] = self.resolve_bare_test_operand(
@@ -1195,29 +1195,65 @@ impl Executor {
             return None;
         }
         if meta.raw == word
-            && (matches!(word, "!" | "!=")
+            && (matches!(word, "!" | "!=" | "==" | "<" | ">" | "(" | ")")
                 || crate::executor::assignment_helpers::is_expand_fast_literal_word(word))
         {
             return Some(word);
         }
-        // Quoted empty `""` / `''`:
-        if word.is_empty() && matches!(meta.raw.as_str(), "\"\"" | "\'\'") {
-            return Some("");
+        let raw_bytes = meta.raw.as_bytes();
+        // Single-quoted literal `'...'` (including empty `''`):
+        if raw_bytes.len() >= 2
+            && raw_bytes[0] == b'\''
+            && raw_bytes[raw_bytes.len() - 1] == b'\''
+            && raw_bytes.len() == word.len() + 2
+            && &meta.raw[1..meta.raw.len() - 1] == word
+            && !crate::executor::markers::contains_word_marker_bytes(word)
+        {
+            return Some(word);
         }
-        // Quoted `"$name"`:
-        if let Some(inner) = word.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER) {
-            let name = inner.strip_prefix('$')?;
-            if name.is_empty() || !is_shell_name(name) {
-                return None;
-            }
-            let raw_bytes = meta.raw.as_bytes();
-            if raw_bytes.first() != Some(&b'"')
-                || raw_bytes.last() != Some(&b'"')
-                || raw_bytes.len() != inner.len() + 2
-                || &meta.raw[1..meta.raw.len() - 1] != inner
-            {
-                return None;
-            }
+        // Double-quoted literal `"..."` (including empty `""`) with no `$`, `` ` ``,
+        // `\`, or internal marker bytes:
+        if raw_bytes.len() >= 2
+            && raw_bytes[0] == b'"'
+            && raw_bytes[raw_bytes.len() - 1] == b'"'
+            && raw_bytes.len() == word.len() + 2
+            && &meta.raw[1..meta.raw.len() - 1] == word
+            && !word.bytes().any(|b| matches!(b, b'$' | b'`' | b'\\'))
+            && !crate::executor::markers::contains_word_marker_bytes(word)
+        {
+            return Some(word);
+        }
+        // Quoted `"$name"` or `"${name}"`:
+        let quoted_var_name = if let Some(inner) =
+            word.strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+        {
+            inner.strip_prefix('$').filter(|name| {
+                !name.is_empty()
+                    && is_shell_name(name)
+                    && raw_bytes.first() == Some(&b'"')
+                    && raw_bytes.last() == Some(&b'"')
+                    && raw_bytes.len() == inner.len() + 2
+                    && &meta.raw[1..meta.raw.len() - 1] == inner
+            })
+        } else if let Some(inner) = word
+            .strip_prefix(crate::executor::markers::STORAGE_WORD_PREFIX)
+            .or_else(|| word.strip_prefix(crate::executor::markers::QUOTED_WORD_PREFIX))
+        {
+            inner
+                .strip_prefix("${")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .filter(|name| {
+                    !name.is_empty()
+                        && is_shell_name(name)
+                        && raw_bytes.first() == Some(&b'"')
+                        && raw_bytes.last() == Some(&b'"')
+                        && raw_bytes.len() == inner.len() + 2
+                        && &meta.raw[1..meta.raw.len() - 1] == inner
+                })
+        } else {
+            None
+        };
+        if let Some(name) = quoted_var_name {
             let resolved = self.plain_scalar_value_ref(name)?;
             return match resolved {
                 Some(s) => {
@@ -1235,11 +1271,14 @@ impl Executor {
                 }
             };
         }
-        // Unquoted `$name`: only safe when set, non-empty, and free of IFS,
-        // glob metacharacters, and marker bytes (otherwise field splitting /
-        // globbing / vanishing could change the argument count or text).
+        // Unquoted `$name` or `${name}`: only safe when set, non-empty, and free
+        // of IFS, glob metacharacters, and marker bytes (otherwise field
+        // splitting / globbing / vanishing could change argument count or text).
         if meta.raw == word {
-            let name = word.strip_prefix('$')?;
+            let name = word
+                .strip_prefix("${")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .or_else(|| word.strip_prefix('$'))?;
             if name.is_empty() || !is_shell_name(name) {
                 return None;
             }
@@ -3091,5 +3130,111 @@ mod per_command_cache_equiv_tests {
             .get_or_init(|| super::public_accessors::render_current_command_uncached(&cloned));
         assert_eq!(cloned_cached, cloned_uncached);
         assert_ne!(cloned_cached, cached_first);
+    }
+}
+
+#[cfg(test)]
+mod bare_test_fastpath_tests {
+    use super::*;
+    use crate::lexer::tokenize;
+    use crate::parser::parse;
+
+    #[test]
+    fn extended_bare_test_shapes_hit_fastpath_and_match_slow_path() {
+        let cases = [
+            r#"[ "$s" = "abc" ]"#,
+            r#"[ "$s" = 'abc' ]"#,
+            r#"[ "${s}" = "abc" ]"#,
+            r#"[ ${s} = 'abc' ]"#,
+            r#"[ "$s" != "def" ]"#,
+            r#"[ ! "$s" = "def" ]"#,
+            r#"[ ! "$s" = "abc" ]"#,
+            r#"[ "$i" -lt "500" ]"#,
+            r#"[ "${i}" -eq 42 ]"#,
+            r#"[ "$a" = "x" -a "$b" = "y" ]"#,
+            r#"[ "$a" = "x" -a "$b" = "z" ]"#,
+            r#"[ "$a" = "z" -o "$b" = "y" ]"#,
+            r#"[ -n "$s" -a -z "$empty" ]"#,
+            r#"[ "(" "$s" = "abc" ")" ]"#,
+            r#"test "$s" = "abc""#,
+            r#"test ! "$s" = "def""#,
+            r#"test "$a" = "x" -a "$b" = "y""#,
+        ];
+
+        for sc in cases {
+            let tokens = tokenize(sc);
+            let ast = parse(&tokens);
+            let cmd = &ast.commands[0];
+
+            let mut fast = Executor::new();
+            let mut slow = Executor::new();
+            for ex in [&mut fast, &mut slow] {
+                ex.shell_state
+                    .env_vars
+                    .insert("s".to_string(), "abc".to_string());
+                ex.shell_state
+                    .env_vars
+                    .insert("i".to_string(), "42".to_string());
+                ex.shell_state
+                    .env_vars
+                    .insert("a".to_string(), "x".to_string());
+                ex.shell_state
+                    .env_vars
+                    .insert("b".to_string(), "y".to_string());
+                ex.shell_state
+                    .env_vars
+                    .insert("empty".to_string(), String::new());
+            }
+
+            // Force slow path via `set -k` so execute_bare_hot_test_command declines.
+            slow.shell_state
+                .env_vars
+                .insert("__RUBASH_SETOPT_keyword".to_string(), "1".to_string());
+
+            assert!(
+                fast.execute_bare_hot_test_command(cmd).is_some(),
+                "expected fast path hit for `{sc}`"
+            );
+            assert!(
+                slow.execute_bare_hot_test_command(cmd).is_none(),
+                "expected slow path for `{sc}`"
+            );
+            slow.execute_command(cmd).unwrap();
+
+            assert_eq!(
+                fast.last_exit_code(),
+                slow.last_exit_code(),
+                "exit code mismatch for `{sc}`"
+            );
+            assert_eq!(
+                fast.shell_state.env_vars.get("_"),
+                slow.shell_state.env_vars.get("_"),
+                "$_ mismatch for `{sc}`"
+            );
+        }
+    }
+
+    #[test]
+    fn bare_test_declines_ambiguous_or_error_shapes() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("s".to_string(), "a b".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("badint".to_string(), "xyz".to_string());
+        for sc in [
+            r#"[ $s = "a b" ]"#,
+            r#"[ "$badint" -eq 0 ]"#,
+            r#"[ "$a" = "x" -a ! -z "$b" ]"#,
+        ] {
+            let tokens = tokenize(sc);
+            let ast = parse(&tokens);
+            let cmd = &ast.commands[0];
+            assert!(
+                exec.execute_bare_hot_test_command(cmd).is_none(),
+                "expected slow path fallback for `{sc}`"
+            );
+        }
     }
 }
