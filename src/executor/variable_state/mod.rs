@@ -3,6 +3,16 @@ mod tempenv_and_verify;
 use super::*;
 use crate::executor::markers::DATA_DOLLAR;
 
+/// Borrowed twin of [`NamerefResolution`] that walks nameref chains directly
+/// over `env_vars` without heap-allocating intermediate or final target names.
+pub(in crate::executor) enum NamerefResolutionRef<'a> {
+    NotNameref,
+    Target(&'a str),
+    Unresolved,
+    Circular,
+    MaxDepth,
+}
+
 /// GNU sh_modcase CASE_CAPITALIZE (lib/sh/casemod.c, driven from
 /// make_variable_value at variables.c:2975): the first character is
 /// uppercased and the REST of the string is lowercased — the att_capcase
@@ -183,7 +193,10 @@ impl Executor {
         }
     }
 
-    pub(in crate::executor) fn nameref_resolution(&self, name: &str) -> NamerefResolution {
+    pub(in crate::executor) fn nameref_resolution_ref<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> NamerefResolutionRef<'a> {
         // GNU variables.c:2011-2047 find_variable_nameref: level counts the
         // hops; level > NAMEREF_MAX (8, variables.h:181) reports
         // "maximum nameref depth exceeded" (MaxDepth here). A chain is only
@@ -191,20 +204,20 @@ impl Executor {
         // starting one (v == orig) or the one we just came from
         // (v == oldv); cycles that do not pass through orig keep looping
         // until the depth limit fires.
-        if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
-            return NamerefResolution::NotNameref;
+        if !self.shell_state.env_vars.attr_of(name).nameref {
+            return NamerefResolutionRef::NotNameref;
         }
-        let mut current = name.to_owned();
+        let mut current: &'a str = name;
         for level in 1..=9 {
-            if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, &current) {
-                return NamerefResolution::Target(current);
+            if !self.shell_state.env_vars.attr_of(current).nameref {
+                return NamerefResolutionRef::Target(current);
             }
             if level > 8 {
-                return NamerefResolution::MaxDepth;
+                return NamerefResolutionRef::MaxDepth;
             }
-            let Some(target) = self.shell_state.env_vars.get(&current) else {
+            let Some(target) = self.shell_state.env_vars.get(current) else {
                 // Marked nameref with no cell entry at all.
-                return NamerefResolution::Unresolved;
+                return NamerefResolutionRef::Unresolved;
             };
             if target.is_empty()
                 || (!is_shell_name(target) && parse_array_subscript(target).is_none())
@@ -213,14 +226,24 @@ impl Executor {
                 // or unresolvable cell returns NULL, so the nameref reads
                 // as unset (e.g. `typeset -n ref` -> ${ref-unset} yields
                 // "unset"), never as its own cell text.
-                return NamerefResolution::Unresolved;
+                return NamerefResolutionRef::Unresolved;
             }
-            if target == name || target == &current {
-                return NamerefResolution::Circular;
+            if target == name || target == current {
+                return NamerefResolutionRef::Circular;
             }
-            current = target.clone();
+            current = target.as_str();
         }
-        NamerefResolution::MaxDepth
+        NamerefResolutionRef::MaxDepth
+    }
+
+    pub(in crate::executor) fn nameref_resolution(&self, name: &str) -> NamerefResolution {
+        match self.nameref_resolution_ref(name) {
+            NamerefResolutionRef::NotNameref => NamerefResolution::NotNameref,
+            NamerefResolutionRef::Target(target) => NamerefResolution::Target(target.to_owned()),
+            NamerefResolutionRef::Unresolved => NamerefResolution::Unresolved,
+            NamerefResolutionRef::Circular => NamerefResolution::Circular,
+            NamerefResolutionRef::MaxDepth => NamerefResolution::MaxDepth,
+        }
     }
 
     /// GNU variables.c:2182 find_variable_nameref_for_create: returns the
@@ -515,8 +538,8 @@ impl Executor {
     /// dynamic / array / assoc / nameref / declared_unset / subscripted /
     /// present in session_env so the caller falls back to `shell_variable_value`).
     #[inline]
-    pub(in crate::executor) fn plain_scalar_value_ref(&self, name: &str) -> Option<Option<&str>> {
-        if name.contains('[')
+    fn is_non_plain_scalar_name(name: &str) -> bool {
+        name.contains('[')
             || matches!(
                 name,
                 "SECONDS"
@@ -545,10 +568,30 @@ impl Executor {
                     | "BASH_ALIASES"
                     | "BASH_CMDS"
             )
-        {
+    }
+
+    #[inline]
+    pub(in crate::executor) fn plain_scalar_value_ref<'a>(
+        &'a self,
+        name: &'a str,
+    ) -> Option<Option<&'a str>> {
+        if Self::is_non_plain_scalar_name(name) {
             return None;
         }
-        let attrs = self.shell_state.env_vars.attr_of(name);
+        let pre_attrs = self.shell_state.env_vars.attr_of(name);
+        let (name, attrs) = if pre_attrs.nameref {
+            match self.nameref_resolution_ref(name) {
+                NamerefResolutionRef::Target(target) => {
+                    if Self::is_non_plain_scalar_name(target) {
+                        return None;
+                    }
+                    (target, self.shell_state.env_vars.attr_of(target))
+                }
+                _ => return None,
+            }
+        } else {
+            (name, pre_attrs)
+        };
         if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
             return None;
         }
@@ -579,17 +622,15 @@ impl Executor {
         // resolution only reads, so the pre-fetch stays valid whenever the
         // name is unchanged).
         let pre_attrs = self.shell_state.env_vars.attr_of(name);
-        let owned: String;
         let mut resolved_via_nameref = false;
         let (name, attrs): (&str, crate::shell::var_table::VarAttrs) = if pre_attrs.nameref {
-            match self.nameref_resolution(name) {
-                NamerefResolution::Target(target) => {
-                    owned = target;
+            match self.nameref_resolution_ref(name) {
+                NamerefResolutionRef::Target(target) => {
                     resolved_via_nameref = true;
-                    let attrs = self.shell_state.env_vars.attr_of(&owned);
-                    (&owned, attrs)
+                    let attrs = self.shell_state.env_vars.attr_of(target);
+                    (target, attrs)
                 }
-                NamerefResolution::Circular => {
+                NamerefResolutionRef::Circular => {
                     eprintln!(
                         "{}warning: {}: circular name reference",
                         self.diagnostic_prefix(),
@@ -599,7 +640,7 @@ impl Executor {
                     // resolve at the global scope without namerefs.
                     return self.circular_fallback_value(name);
                 }
-                NamerefResolution::MaxDepth => {
+                NamerefResolutionRef::MaxDepth => {
                     // GNU find_variable_nameref (variables.c:2022-2023): a chain
                     // past NAMEREF_MAX resolves to nothing — the variable
                     // expands unset after the depth warning.
@@ -612,8 +653,8 @@ impl Executor {
                 }
                 // GNU: find_variable on an unresolvable nameref returns NULL —
                 // the parameter is unset, not set-but-null (C3).
-                NamerefResolution::Unresolved => return None,
-                NamerefResolution::NotNameref => (name, pre_attrs),
+                NamerefResolutionRef::Unresolved => return None,
+                NamerefResolutionRef::NotNameref => (name, pre_attrs),
             }
         } else {
             (name, pre_attrs)
@@ -819,5 +860,91 @@ mod aliases_inactive_tests {
         assert!(exec.aliases_inactive());
         assert_eq!(run_script(&mut exec, "\n:"), 0);
         assert_eq!(exec.alias_introduced_words.get(), 0);
+    }
+}
+
+#[cfg(test)]
+mod nameref_scalar_read_fastpath_tests {
+    use super::NamerefResolutionRef;
+    use crate::executor::Executor;
+
+    fn exec_script(script: &str) -> Executor {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        let mut exec = Executor::new();
+        exec.execute_ast(&ast).ok();
+        exec
+    }
+
+    #[test]
+    fn borrowed_nameref_resolution_handles_chains_and_edge_cases() {
+        let exec = exec_script(
+            r#"
+t=hello
+declare -n r1=t
+declare -n r2=r1
+declare -n r3=r2
+declare -n empty_nr
+"#,
+        );
+        assert!(matches!(
+            exec.nameref_resolution_ref("t"),
+            NamerefResolutionRef::NotNameref
+        ));
+        assert!(matches!(
+            exec.nameref_resolution_ref("r1"),
+            NamerefResolutionRef::Target("t")
+        ));
+        assert!(matches!(
+            exec.nameref_resolution_ref("r3"),
+            NamerefResolutionRef::Target("t")
+        ));
+        assert!(matches!(
+            exec.nameref_resolution_ref("empty_nr"),
+            NamerefResolutionRef::Unresolved
+        ));
+        assert_eq!(exec.plain_scalar_value_ref("r1"), Some(Some("hello")));
+        assert_eq!(exec.plain_scalar_value_ref("r3"), Some(Some("hello")));
+        assert_eq!(exec.plain_scalar_value_ref("empty_nr"), None);
+    }
+
+    #[test]
+    fn plain_scalar_value_ref_declines_array_dynamic_and_circular_namerefs() {
+        let exec = exec_script(
+            r#"
+a=(zero one two)
+declare -n ra=a
+declare -n ra2='a[2]'
+declare -n rd=LINENO
+declare -n c1=c2
+declare -n c2=c1
+"#,
+        );
+        assert_eq!(exec.plain_scalar_value_ref("ra"), None);
+        assert_eq!(exec.plain_scalar_value_ref("ra2"), None);
+        assert_eq!(exec.plain_scalar_value_ref("rd"), None);
+        assert_eq!(exec.plain_scalar_value_ref("c1"), None);
+    }
+
+    #[test]
+    fn nameref_scalar_reads_match_gnu_semantics() {
+        let exec = exec_script(
+            r#"
+target=hello_world
+declare -n r1=target
+declare -n r2=r1
+x=$r1
+y="$r2"
+z=${r2}
+unset u
+declare -n ru=u
+w=$ru
+"#,
+        );
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(exec.get_env("x"), Some("hello_world"));
+        assert_eq!(exec.get_env("y"), Some("hello_world"));
+        assert_eq!(exec.get_env("z"), Some("hello_world"));
+        assert_eq!(exec.get_env("w"), Some(""));
     }
 }
