@@ -327,7 +327,12 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
             index += 1;
             if index < value_bytes.len() {
                 current_bytes.push(value_bytes[index]);
-                current_origins.push(SplitByteOrigin::Data);
+                let next_origin = if value_origins[index] == SplitByteOrigin::QuotedNull {
+                    SplitByteOrigin::QuotedNull
+                } else {
+                    SplitByteOrigin::Data
+                };
+                current_origins.push(next_origin);
                 index += 1;
             }
             continue;
@@ -454,7 +459,12 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
                 index += 1;
                 if index < value_bytes.len() {
                     current.push(value_bytes[index]);
-                    current_origins.push(SplitByteOrigin::Data);
+                    let next_origin = if value_origins[index] == SplitByteOrigin::QuotedNull {
+                        SplitByteOrigin::QuotedNull
+                    } else {
+                        SplitByteOrigin::Data
+                    };
+                    current_origins.push(next_origin);
                     index += 1;
                 }
                 true
