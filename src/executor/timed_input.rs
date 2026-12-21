@@ -195,7 +195,11 @@ impl TimedInput {
             .saturating_duration_since(self.started)
             .saturating_sub(self.duration)
             + self.skipped_wait;
-        self.available_end(g) > offset
+        // rubash#4894: GNU input_avail(fd) (select(0)) reports EOF/HUP as
+        // readable (rc=0) once the producer has finished and closed the pipe
+        // (`g >= self.duration`), even when 0 bytes remain past `offset`
+        // (empty closed pipe or already-consumed pipe at EOF).
+        self.available_end(g) > offset || g >= self.duration
     }
 
     /// Judge one record read. `record_end` is the absolute end offset of
