@@ -1132,7 +1132,14 @@ impl Executor {
                 if chars[index] == '\\' {
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     // Emit the pair verbatim; a trailing lone `\` emits
                     // alone (the matcher reads it as a literal backslash).
@@ -1164,7 +1171,14 @@ impl Executor {
                     // passing through expansion here.
                     if run_start < index {
                         let run: String = chars[run_start..index].iter().collect();
-                        output.push_str(&self.expand_case_pattern_run(&run));
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
                     }
                     output.push('\\');
                     output.push(if chars[index] == crate::executor::markers::DATA_DQUOTE {
@@ -1176,11 +1190,47 @@ impl Executor {
                     run_start = index;
                     continue;
                 }
+                if chars[index] == crate::executor::markers::DATA_BACKSLASH {
+                    // rubash#4509: the lexer spells an unquoted `\\` pair
+                    // in word text as DATA_BACKSLASH — the backslash the
+                    // read consumed left its survivor as DATA, exactly
+                    // the CTLESC-marked backslash parse.y:5366-5398
+                    // produces. GNU re-emits that quoting for strmatch as
+                    // `\\` (execute_cmd.c:3733-3736 keeps the pattern's
+                    // backslashes for the matcher; quote_string_for_globbing
+                    // re-escapes every glob_char_p char, pathexp.c:212,
+                    // and glob_char_p includes `\`, pathexp.c:164-188), so
+                    // sm_loop.c:527 reads one literal backslash and a
+                    // bracket expression keeps its closing `]`. Letting
+                    // the carrier ride into the run expander restored a
+                    // SINGLE `\`, and the decode then read `\]` as a
+                    // quoted member: `*[\"\$\`\\]*` never matched a
+                    // backslash (shellquote's both-algos arm). Emit the
+                    // matcher spelling directly — the same doubling
+                    // conditional.rs applies to the `[[ == ]]` RHS
+                    // (rubash#1092).
+                    if run_start < index {
+                        let run: String = chars[run_start..index].iter().collect();
+                        let tilde_prefix_quoted =
+                            run_start == 0 && run.starts_with('~') && !run.contains('/');
+                        output.push_str(
+                            &self.expand_case_pattern_run(
+                                &run,
+                                run_start == 0 && !tilde_prefix_quoted,
+                            ),
+                        );
+                    }
+                    output.push('\\');
+                    output.push('\\');
+                    index += 1;
+                    run_start = index;
+                    continue;
+                }
                 index += 1;
             }
             if run_start < chars.len() {
                 let run: String = chars[run_start..].iter().collect();
-                output.push_str(&self.expand_case_pattern_run(&run));
+                output.push_str(&self.expand_case_pattern_run(&run, run_start == 0));
             }
             let restored = output.replace(PROTECTED_CASE_PATTERN_BACKSLASH, "\\");
             // No surrounding-quote strip: quotes at the edges of the
@@ -1203,8 +1253,22 @@ impl Executor {
     /// applied to the protected text (rubash#2421). The decode runs in
     /// expansion-result mode: quote characters the expansion produced
     /// are data, not pattern quoting (rubash#2428).
-    fn expand_case_pattern_run(&mut self, run: &str) -> String {
-        let expanded = self.expand_word_mut(run);
+    fn expand_case_pattern_run(&mut self, run: &str, at_word_start: bool) -> String {
+        let expanded = if at_word_start {
+            self.expand_word_mut(run)
+        } else {
+            // Continuation runs after an escape pair are not word-initial:
+            // keep embedded parameter/command/arithmetic expansion (including
+            // `:=` assignment side effects) without re-running word-initial
+            // tilde expansion on a following literal `~` (e.g. `\\~/x`).
+            let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
+            let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
+            self.apply_parameter_assignment_expansions_in_word(run);
+            self.expand_embedded_parameters_mut_with_context(
+                run,
+                SubstitutionQuoteContext::Unquoted,
+            )
+        };
         decode_case_pattern_expansion(&expanded)
     }
 
