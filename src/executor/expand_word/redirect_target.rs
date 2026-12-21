@@ -341,7 +341,13 @@ impl Executor {
         // simulation bails. Every other shape keeps the textual gate's
         // behavior.
         let raw = redirect.target_metadata.raw.as_str();
-        let needs_ifs_marking = !redirect.target.starts_with(STORAGE_WORD_PREFIX)
+        // rubash#4891: GNU redir.c:902-912 suppresses field splitting on
+        // redirect operands in non-interactive POSIX mode (W_NOSPLIT), so
+        // bypass the IFS-marking/splitting path when `posix_nosplit` holds
+        // (matching `redirect_operand_ambiguous` and `posix_noglob`).
+        let posix_nosplit = self.posix_mode_enabled() && !self.invocation_interactive();
+        let needs_ifs_marking = !posix_nosplit
+            && !redirect.target.starts_with(STORAGE_WORD_PREFIX)
             && !redirect
                 .target
                 .starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
@@ -381,7 +387,7 @@ impl Executor {
                 .env_vars
                 .get("IFS")
                 .map(String::as_str)
-                .unwrap_or("");
+                .unwrap_or(" \t\n");
             let marked = super::command_prepare::mark_literal_ifs_chars(&redirect.target, ifs);
             let (marked, quoted_simulation_ok) =
                 super::command_prepare::mark_quoted_ifs_from_raw_checked(
@@ -395,10 +401,17 @@ impl Executor {
             } else {
                 self.expand_word(&marked)
             };
-            let fields = crate::executor::arrays::field_split_values_with_ifs(
-                &crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&marked_expanded),
-                self.shell_state.env_vars.get("IFS").map(String::as_str),
-            );
+            let split_input =
+                crate::executor::markers::ansi_c_ifs_guard_to_ifs_glue(&marked_expanded);
+            let ifs_opt = self.shell_state.env_vars.get("IFS").map(String::as_str);
+            let fields = if crate::executor::markers::contains_bare_sentinel(
+                &split_input,
+                crate::executor::markers::QUOTED_NULL_MARKER,
+            ) {
+                super::command_prepare::field_split_values_with_quoted_nulls(&split_input, ifs_opt)
+            } else {
+                crate::executor::arrays::field_split_values_with_ifs(&split_input, ifs_opt)
+            };
             let mut single_field: Option<String> = None;
             if quoted_simulation_ok || !raw_word_has_simulation_dependent_ifs(raw, ifs) {
                 field_count = Some(fields.len());
@@ -421,10 +434,13 @@ impl Executor {
                 // stripped, exactly as before (multi-field operands are
                 // never opened; untrusted and zero-field shapes keep
                 // the callers' existing rules).
-                None => crate::executor::markers::strip_split_on_spaces_sentinel(
-                    &crate::executor::markers::strip_ansi_c_ifs_guard(
-                        &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                None => crate::executor::markers::restore_bare_sentinels(
+                    &crate::executor::markers::strip_split_on_spaces_sentinel(
+                        &crate::executor::markers::strip_ansi_c_ifs_guard(
+                            &marked_expanded.replace(crate::executor::markers::IFS_GLUE, ""),
+                        ),
                     ),
+                    &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
                 ),
             }
         } else if !redirect.target_metadata.raw.is_empty() {
@@ -740,12 +756,15 @@ impl Executor {
         // rubash#4004). SPLIT_ON_SPACES_SENTINEL (U+E31C) is likewise a
         // word-level split directive and must never reach filenames
         // (rubash#4276).
-        let expanded = crate::executor::markers::strip_split_on_spaces_sentinel(
-            &crate::executor::markers::strip_ansi_c_ifs_guard(
-                &crate::executor::command_substitution_values::decode_protected_ifs_chars(
-                    &expanded,
+        let expanded = crate::executor::markers::restore_bare_sentinels(
+            &crate::executor::markers::strip_split_on_spaces_sentinel(
+                &crate::executor::markers::strip_ansi_c_ifs_guard(
+                    &crate::executor::command_substitution_values::decode_protected_ifs_chars(
+                        &expanded,
+                    ),
                 ),
             ),
+            &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
         );
         if suppress_glob {
             // GNU subst.c:12683-12688 (expand_words_no_vars else-branch): a

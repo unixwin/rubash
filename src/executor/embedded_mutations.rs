@@ -114,6 +114,7 @@ impl Executor {
             false,
             true,
             true,
+            false,
         )
     }
 
@@ -132,7 +133,18 @@ impl Executor {
         // heredoc expansion (redir.c:374), so it walks in order; every
         // other context keeps the pre-scan walk.
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, true, heredoc, false, false, true,
+            word, context, heredoc, false, false, true, true, heredoc, false, false, true, false,
+        )
+    }
+
+    pub(in crate::executor) fn expand_embedded_parameters_mut_with_context_preserve_quoted_nulls(
+        &mut self,
+        word: &str,
+        context: SubstitutionQuoteContext,
+    ) -> String {
+        let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
+        self.expand_embedded_parameters_mut_inner(
+            word, context, heredoc, false, false, true, true, heredoc, false, false, true, true,
         )
     }
 
@@ -151,7 +163,7 @@ impl Executor {
     ) -> String {
         let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, true, heredoc, false, false, false,
+            word, context, heredoc, false, false, true, true, heredoc, false, false, false, false,
         )
     }
 
@@ -175,7 +187,7 @@ impl Executor {
     ) -> String {
         let heredoc = matches!(context, SubstitutionQuoteContext::HereDocument);
         self.expand_embedded_parameters_mut_inner(
-            word, context, heredoc, false, false, true, false, heredoc, false, true, false,
+            word, context, heredoc, false, false, true, false, heredoc, false, true, false, false,
         )
     }
 
@@ -199,6 +211,7 @@ impl Executor {
             false,
             false,
             true,
+            false,
             false,
             false,
             false,
@@ -258,6 +271,7 @@ impl Executor {
             false,
             false,
             true,
+            false,
             false,
             false,
         )
@@ -361,6 +375,7 @@ impl Executor {
                 false,
                 false,
                 false,
+                false,
             ));
         })
     }
@@ -408,6 +423,7 @@ impl Executor {
         protect_expansion_results: bool,
         defer_data_backslash_restore: bool,
         cooked_word: bool,
+        preserve_quoted_nulls: bool,
     ) -> String {
         // rubash#2676: heredoc bodies (and here-string words) expand in
         // GNU's single left-to-right pass (redir.c:374 heredoc_expand ->
@@ -528,7 +544,7 @@ impl Executor {
         // (unquoted_outer_braced_alternate_values); every other consumer
         // (assignment rhs, quoted alternates) drops them like GNU's
         // dequote_list.
-        if alternate {
+        if alternate || preserve_quoted_nulls {
             restored.into_owned()
         } else {
             // E400-aware (rubash#2882): drop only the BARE quoted-null
@@ -618,25 +634,35 @@ impl Executor {
 
         while let Some(ch) = chars.next() {
             if let Some(span_start) = quoted_span_start.take() {
-                let ifs = self.current_ifs();
-                // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
-                // (the sentinel an unquoted $*/${*} piece emitted under a
-                // set-null IFS) splits on " ": a quoted-site span's ' ' is
-                // CTLESC-protected data in GNU, so it joins the protected
-                // set exactly like a literal IFS char.
-                let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
-                    &output[..span_start.min(output.len())],
-                );
-                let ifs = if splitspace {
-                    format!("{ifs} ")
+                if output.len() == span_start {
+                    // rubash#4682: an empty quoted expansion anchors its own
+                    // empty field when adjacent to an unquoted expansion.
+                    output.push(crate::executor::markers::QUOTED_NULL_MARKER);
                 } else {
-                    ifs.to_string()
-                };
-                crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
-                // rubash#4444 follow-up: the span is quoted data, so
-                // its glob metacharacters take CTLESC protection
-                // too — the pathname half of add_quoted_string.
-                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                    let ifs = self.current_ifs();
+                    // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
+                    // (the sentinel an unquoted $*/${*} piece emitted under a
+                    // set-null IFS) splits on " ": a quoted-site span's ' ' is
+                    // CTLESC-protected data in GNU, so it joins the protected
+                    // set exactly like a literal IFS char.
+                    let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
+                        &output[..span_start.min(output.len())],
+                    );
+                    let ifs = if splitspace {
+                        format!("{ifs} ")
+                    } else {
+                        ifs.to_string()
+                    };
+                    crate::executor::markers::protect_ifs_chars_in_span(
+                        &mut output,
+                        span_start,
+                        &ifs,
+                    );
+                    // rubash#4444 follow-up: the span is quoted data, so
+                    // its glob metacharacters take CTLESC protection
+                    // too — the pathname half of add_quoted_string.
+                    crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                }
             }
             let was_literal_escape = prev_literal_escape;
             prev_literal_escape = ch == crate::executor::markers::LITERAL_CHAR_ESCAPE;
@@ -2334,24 +2360,28 @@ impl Executor {
         // end of the word (the loop-top close only fires when another
         // character follows the expansion).
         if let Some(span_start) = quoted_span_start.take() {
-            let ifs = self.current_ifs();
-            // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
-            // (the sentinel an unquoted $*/${*} piece emitted under a
-            // set-null IFS) splits on " ": a quoted-site span's ' ' is
-            // CTLESC-protected data in GNU, so it joins the protected
-            // set exactly like a literal IFS char.
-            let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
-                &output[..span_start.min(output.len())],
-            );
-            let ifs = if splitspace {
-                format!("{ifs} ")
+            if output.len() == span_start {
+                output.push(crate::executor::markers::QUOTED_NULL_MARKER);
             } else {
-                ifs.to_string()
-            };
-            crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
-            // rubash#4444 follow-up: glob half, as at the loop-top
-            // close above.
-            crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+                let ifs = self.current_ifs();
+                // subst.c:11535/12103-12107 — a word carrying W_SPLITSPACE
+                // (the sentinel an unquoted $*/${*} piece emitted under a
+                // set-null IFS) splits on " ": a quoted-site span's ' ' is
+                // CTLESC-protected data in GNU, so it joins the protected
+                // set exactly like a literal IFS char.
+                let splitspace = crate::executor::markers::contains_split_on_spaces_sentinel(
+                    &output[..span_start.min(output.len())],
+                );
+                let ifs = if splitspace {
+                    format!("{ifs} ")
+                } else {
+                    ifs.to_string()
+                };
+                crate::executor::markers::protect_ifs_chars_in_span(&mut output, span_start, &ifs);
+                // rubash#4444 follow-up: glob half, as at the loop-top
+                // close above.
+                crate::executor::markers::protect_glob_chars_in_span(&mut output, span_start);
+            }
         }
 
         output

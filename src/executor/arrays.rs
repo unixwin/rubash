@@ -335,9 +335,12 @@ fn field_split_with_raw_byte_markers(value: &str, ifs: &str) -> Vec<String> {
         // Live protocol carrier (e.g. bare CTLESC \x11 from quoted glob
         // protection): never an IFS separator, and keeps BareCarrier origin
         // so re-encoding emits it bare for downstream glob/dequote (rubash#4276).
-        if value_origins[index] == SplitByteOrigin::BareCarrier {
+        if matches!(
+            value_origins[index],
+            SplitByteOrigin::BareCarrier | SplitByteOrigin::QuotedNull
+        ) {
             current_bytes.push(value_bytes[index]);
-            current_origins.push(SplitByteOrigin::BareCarrier);
+            current_origins.push(value_origins[index]);
             index += 1;
             continue;
         }
@@ -455,9 +458,12 @@ fn field_split_values_with_ifs_bytes(value: &str, ifs: &str) -> Vec<String> {
                     index += 1;
                 }
                 true
-            } else if value_origins[index] == SplitByteOrigin::BareCarrier {
+            } else if matches!(
+                value_origins[index],
+                SplitByteOrigin::BareCarrier | SplitByteOrigin::QuotedNull
+            ) {
                 current.push(value_bytes[index]);
-                current_origins.push(SplitByteOrigin::BareCarrier);
+                current_origins.push(value_origins[index]);
                 index += 1;
                 true
             } else {
