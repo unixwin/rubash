@@ -133,6 +133,9 @@ fn fast_compiled_name_safe(name: &str) -> bool {
                 | "BASH_XTRACEFD"
                 | "BASH_ARGV0"
                 | "GLOBIGNORE"
+                | "HISTCMD"
+                | "IGNOREEOF"
+                | "ignoreeof"
         )
 }
 
@@ -894,6 +897,16 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_with_executor(
     let result = eval_compiled_fast_node(&compiled, compiled.root, &mut vals, &mut dirty)?;
     if dirty != 0 {
         let mut buf = [0u8; 24];
+        if dirty.count_ones() > 1 {
+            for (i, name) in compiled.names.iter().enumerate() {
+                if (dirty & (1u16 << i)) != 0 {
+                    let text = fmt_i64_stack(vals[i] as i64, &mut buf);
+                    if !executor.can_bind_marks_free_scalar(name, text) {
+                        return None;
+                    }
+                }
+            }
+        }
         for (i, name) in compiled.names.iter().enumerate() {
             if (dirty & (1u16 << i)) != 0 {
                 let text = fmt_i64_stack(vals[i] as i64, &mut buf);
@@ -961,7 +974,7 @@ mod compiled_fastpath_tests {
             eval_compiled_fast_with_executor(&mut exec, "s += i * 3 + 1"),
             Some(32)
         );
-        assert_eq!(exec.get_env("s").as_deref(), Some("32"));
+        assert_eq!(exec.get_env("s"), Some("32"));
         assert_eq!(
             eval_compiled_fast_with_executor(&mut exec, "s ^= (i << 3) | (i >> 1)"),
             Some(32 ^ ((7 << 3) | (7 >> 1)))
@@ -970,7 +983,7 @@ mod compiled_fastpath_tests {
             eval_compiled_fast_with_executor(&mut exec, "s = 2 ** 10"),
             Some(1024)
         );
-        assert_eq!(exec.get_env("s").as_deref(), Some("1024"));
+        assert_eq!(exec.get_env("s"), Some("1024"));
     }
 
     #[test]
@@ -990,7 +1003,36 @@ mod compiled_fastpath_tests {
             None
         );
         // Unchanged after declined evaluations.
-        assert_eq!(exec.get_env("r").as_deref(), Some("5"));
-        assert_eq!(exec.get_env("s").as_deref(), Some("1"));
+        assert_eq!(exec.get_env("r"), Some("5"));
+        assert_eq!(exec.get_env("s"), Some("1"));
+    }
+
+    #[test]
+    fn fast_compiled_declines_histcmd_and_avoids_partial_multi_var_commits() {
+        let mut exec = exec_script("x=1; IGNOREEOF=1");
+        assert_eq!(
+            eval_compiled_fast_readonly("HISTCMD + 0", &exec.shell_state.env_vars),
+            None
+        );
+        assert_eq!(
+            eval_compiled_fast_with_executor(&mut exec, "x = HISTCMD + 0"),
+            None
+        );
+        assert_eq!(exec.get_env("x"), Some("1"));
+
+        // Refusal on a second dirty variable must not leave the first committed.
+        let exec = exec_script("x=1; IGNOREEOF=1; ((x++, IGNOREEOF++))");
+        assert_eq!(exec.get_env("x"), Some("2"));
+        assert_eq!(exec.get_env("IGNOREEOF"), Some("2"));
+
+        // Integer i64::MIN wraparound refusal on `b` must not double-increment `a`.
+        let exec = exec_script("a=1; declare -i b=9223372036854775807; ((a++, b++))");
+        assert_eq!(exec.get_env("a"), Some("2"));
+        assert_eq!(exec.get_env("b"), Some("-9223372036854775808"));
+
+        // Capcase variable refusal on `cap` must not double-increment `a`.
+        let exec = exec_script("a=1; declare -c cap=1; ((a++, cap++))");
+        assert_eq!(exec.get_env("a"), Some("2"));
+        assert_eq!(exec.get_env("cap"), Some("2"));
     }
 }
