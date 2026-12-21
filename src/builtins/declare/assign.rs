@@ -63,6 +63,7 @@ pub(super) fn assign_declare_names(
     frame_locals: &[String],
     nameref: bool,
     in_function: bool,
+    force_global: bool,
     array: bool,
     assoc: bool,
     integer: bool,
@@ -301,10 +302,22 @@ pub(super) fn assign_declare_names(
                     diag.error(DiagKind::Readonly(base.to_string()));
                     status = EXECUTION_FAILURE;
                 } else {
-                    let current = variables
-                        .get(base)
-                        .cloned()
-                        .unwrap_or_else(|| "()".to_string());
+                    let current = match variables.get(base) {
+                        Some(raw)
+                            if (!in_function || force_global)
+                                && !variables.is_marked(ASSOC_VARS, base)
+                                && !variables.is_marked(ARRAY_VARS, base)
+                                && !variables.is_marked(DECLARED_UNSET_VARS, base)
+                                && !raw.starts_with(STORAGE_WORD_PREFIX) =>
+                        {
+                            // GNU arrayfunc.c:111 convert_var_to_assoc: at global
+                            // scope an existing scalar moves into key "0" before
+                            // the subscript element assignment runs (rubash#4681).
+                            format_assoc_storage(vec![("0".to_string(), raw.clone())])
+                        }
+                        Some(raw) => raw.clone(),
+                        None => "()".to_string(),
+                    };
                     // The executor pre-resolved the operand under
                     // ExpandedOnce rules and marker-encoded the key so a
                     // `]`/`=`/whitespace inside it cannot corrupt this
