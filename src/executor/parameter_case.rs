@@ -158,11 +158,181 @@ impl<'a> CaseModVerdicts<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AsciiCasePattern {
+    /// Matches every single character (`""`, `"?"`, `"*"`).
+    Any,
+    /// Precompiled 128-bit ASCII membership mask (bit `b` set iff ASCII byte `b`
+    /// matches). `matches_non_ascii` is true for negated ASCII brackets
+    /// (`[^...]` / `[!...]`), which match any non-ASCII scalar char in UTF-8.
+    Bitset { bits: u128, matches_non_ascii: bool },
+}
+
+impl AsciiCasePattern {
+    #[inline]
+    fn matches_ascii_byte(self, b: u8) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Bitset { bits, .. } => (bits & (1u128 << b)) != 0,
+        }
+    }
+
+    #[inline]
+    fn matches_char(self, ch: char) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Bitset {
+                bits,
+                matches_non_ascii,
+            } => {
+                if ch.is_ascii() {
+                    (bits & (1u128 << (ch as u32))) != 0
+                } else {
+                    matches_non_ascii
+                }
+            }
+        }
+    }
+}
+
+/// Compile common ASCII single-character case-mod patterns (`""`, `?`, `*`,
+/// single ASCII literal, or ASCII bracket expression `[aeiou]`, `[a-z]`,
+/// `[^aeiou]`, `[!a-z]`) once per expansion into an O(1) 128-bit mask.
+/// Returns `None` for escapes, POSIX classes (`[:...:]`), collating symbols,
+/// extglob groups, non-ASCII, or control/marker bytes so callers fall back to
+/// `case_mod_pattern_matches`.
+fn compile_ascii_case_pattern(pattern: &str) -> Option<AsciiCasePattern> {
+    if pattern.is_empty() {
+        return Some(AsciiCasePattern::Any);
+    }
+    let bytes = pattern.as_bytes();
+    if bytes
+        .iter()
+        .any(|&b| b >= 0x7f || (b < 0x20 && b != b'\t' && b != b'\n'))
+    {
+        return None;
+    }
+    if bytes.len() == 1 {
+        let b = bytes[0];
+        return match b {
+            b'?' | b'*' => Some(AsciiCasePattern::Any),
+            b'[' | b'\\' => None,
+            _ => Some(AsciiCasePattern::Bitset {
+                bits: 1u128 << b,
+                matches_non_ascii: false,
+            }),
+        };
+    }
+    if bytes.len() >= 3 && bytes[0] == b'[' && bytes[bytes.len() - 1] == b']' {
+        let end_idx = bytes.len() - 1;
+        let mut i = 1usize;
+        let negated = matches!(bytes[i], b'!' | b'^');
+        if negated {
+            i += 1;
+        }
+        if i >= end_idx {
+            return None;
+        }
+        let mut bits = 0u128;
+        let mut saw_member = false;
+        while i < end_idx {
+            let b = bytes[i];
+            if b == b'\\' || b == b']' {
+                return None;
+            }
+            if b == b'[' && i + 1 < end_idx && matches!(bytes[i + 1], b':' | b'.' | b'=') {
+                return None;
+            }
+            if i + 2 < end_idx && bytes[i + 1] == b'-' {
+                let range_end = bytes[i + 2];
+                if matches!(range_end, b'\\' | b'[' | b']') {
+                    return None;
+                }
+                if b <= range_end {
+                    for c in b..=range_end {
+                        bits |= 1u128 << c;
+                    }
+                }
+                saw_member = true;
+                i += 3;
+            } else {
+                bits |= 1u128 << b;
+                saw_member = true;
+                i += 1;
+            }
+        }
+        if !saw_member {
+            return None;
+        }
+        if negated {
+            bits = !bits;
+        }
+        return Some(AsciiCasePattern::Bitset {
+            bits,
+            matches_non_ascii: negated,
+        });
+    }
+    None
+}
+
+#[inline]
+fn ascii_value_has_no_match_markers(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|b| b < 0x80 && (b >= 0x20 || b == b'\t' || b == b'\n'))
+}
+
+#[inline]
+fn transform_ascii_byte(b: u8, operation: CaseMod) -> u8 {
+    match operation {
+        CaseMod::UpperAll | CaseMod::UpperFirst => b.to_ascii_uppercase(),
+        CaseMod::LowerAll | CaseMod::LowerFirst => b.to_ascii_lowercase(),
+        CaseMod::ToggleAll | CaseMod::ToggleFirst if b.is_ascii_lowercase() => {
+            b.to_ascii_uppercase()
+        }
+        CaseMod::ToggleAll | CaseMod::ToggleFirst if b.is_ascii_uppercase() => {
+            b.to_ascii_lowercase()
+        }
+        CaseMod::ToggleAll | CaseMod::ToggleFirst => b,
+    }
+}
+
 pub(in crate::executor) fn apply_parameter_case_mod(
     value: &str,
     operation: CaseMod,
     pattern: &str,
 ) -> String {
+    let compiled = compile_ascii_case_pattern(pattern);
+    match compiled {
+        Some(compiled) if ascii_value_has_no_match_markers(value) => {
+            if matches!(
+                operation,
+                CaseMod::UpperAll | CaseMod::LowerAll | CaseMod::ToggleAll
+            ) {
+                let mut out = String::with_capacity(value.len());
+                for b in value.bytes() {
+                    let mapped = if compiled.matches_ascii_byte(b) {
+                        transform_ascii_byte(b, operation)
+                    } else {
+                        b
+                    };
+                    out.push(char::from(mapped));
+                }
+                return out;
+            }
+            let Some(&first) = value.as_bytes().first() else {
+                return String::new();
+            };
+            if !compiled.matches_ascii_byte(first) {
+                return value.to_string();
+            }
+            let mut out = String::with_capacity(value.len());
+            out.push(char::from(transform_ascii_byte(first, operation)));
+            out.push_str(&value[1..]);
+            return out;
+        }
+        _ => {}
+    }
     if pattern.is_empty() {
         // lib/sh/casemod.c:99 sh_modcase skips the per-character strmatch
         // when pat is NULL and transforms directly. ASCII case pairs map
@@ -177,15 +347,7 @@ pub(in crate::executor) fn apply_parameter_case_mod(
         {
             let mut out = String::with_capacity(value.len());
             for b in value.bytes() {
-                // `as char` is exact: ASCII verified above, mapping stays
-                // in range, so no UTF-8 validity question arises.
-                out.push(match operation {
-                    CaseMod::UpperAll => b.to_ascii_uppercase(),
-                    CaseMod::LowerAll => b.to_ascii_lowercase(),
-                    _ if b.is_ascii_lowercase() => b.to_ascii_uppercase(),
-                    _ if b.is_ascii_uppercase() => b.to_ascii_lowercase(),
-                    _ => b,
-                } as char);
+                out.push(char::from(transform_ascii_byte(b, operation)));
             }
             return out;
         }
@@ -265,11 +427,22 @@ pub(in crate::executor) fn apply_parameter_case_mod(
         return out;
     }
     // First operators returned above; only All operators reach here.
+    let compiled_utf8 = compiled.filter(|_| {
+        crate::locale::is_utf8()
+            && !value
+                .bytes()
+                .any(|b| b == 0xEE || (b < 0x20 && b != b'\t' && b != b'\n'))
+    });
     let pattern = if pattern.is_empty() { "?" } else { pattern };
     let mut out = String::with_capacity(value.len());
     let mut verdicts = CaseModVerdicts::new(pattern);
     for ch in value.chars() {
-        if !verdicts.matches(ch) {
+        let matched = if let Some(compiled) = compiled_utf8 {
+            compiled.matches_char(ch)
+        } else {
+            verdicts.matches(ch)
+        };
+        if !matched {
             out.push(ch);
             continue;
         }
@@ -290,4 +463,85 @@ pub(in crate::executor) fn apply_parameter_case_mod(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod param_case_pat_bitset_tests {
+    use super::{apply_parameter_case_mod, compile_ascii_case_pattern, AsciiCasePattern, CaseMod};
+
+    #[test]
+    fn compiles_common_ascii_patterns_and_declines_complex_ones() {
+        assert_eq!(compile_ascii_case_pattern(""), Some(AsciiCasePattern::Any));
+        assert_eq!(compile_ascii_case_pattern("?"), Some(AsciiCasePattern::Any));
+        assert_eq!(compile_ascii_case_pattern("*"), Some(AsciiCasePattern::Any));
+
+        let vowels = compile_ascii_case_pattern("[aeiou]").expect("vowel class");
+        assert!(vowels.matches_ascii_byte(b'a'));
+        assert!(vowels.matches_ascii_byte(b'u'));
+        assert!(!vowels.matches_ascii_byte(b'b'));
+        assert!(!vowels.matches_char('é'));
+
+        let neg = compile_ascii_case_pattern("[^aeiou]").expect("negated class");
+        assert!(!neg.matches_ascii_byte(b'a'));
+        assert!(neg.matches_ascii_byte(b'b'));
+        assert!(neg.matches_char('é'));
+
+        let range = compile_ascii_case_pattern("[a-c0-2]").expect("range class");
+        assert!(range.matches_ascii_byte(b'b'));
+        assert!(range.matches_ascii_byte(b'1'));
+        assert!(!range.matches_ascii_byte(b'd'));
+
+        assert_eq!(compile_ascii_case_pattern("[[:lower:]]"), None);
+        assert_eq!(compile_ascii_case_pattern("[a][b]"), None);
+        assert_eq!(compile_ascii_case_pattern("@(a|e)"), None);
+        assert_eq!(compile_ascii_case_pattern("\\a"), None);
+    }
+
+    #[test]
+    fn ascii_bitset_matches_all_and_first_case_operations() {
+        assert_eq!(
+            apply_parameter_case_mod("hello world", CaseMod::UpperAll, "[aeiou]"),
+            "hEllO wOrld"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("HELLO WORLD", CaseMod::LowerAll, "[HW]"),
+            "hELLO wORLD"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("abcxyz", CaseMod::UpperAll, "[a-c]"),
+            "ABCxyz"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("hello", CaseMod::UpperAll, "[^aeiou]"),
+            "HeLLo"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("Hello", CaseMod::ToggleAll, "[a-zA-Z]"),
+            "hELLO"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("hello", CaseMod::UpperFirst, "[aeiouh]"),
+            "Hello"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("hello", CaseMod::UpperFirst, "[aeiou]"),
+            "hello"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("hello", CaseMod::UpperAll, "l"),
+            "heLLo"
+        );
+    }
+
+    #[test]
+    fn utf8_values_preserve_non_ascii_semantics() {
+        assert_eq!(
+            apply_parameter_case_mod("héllo", CaseMod::UpperAll, "[aeiou]"),
+            "héllO"
+        );
+        assert_eq!(
+            apply_parameter_case_mod("héllo", CaseMod::UpperAll, "[^aeiou]"),
+            "HÉLLo"
+        );
+    }
 }
