@@ -78,3 +78,43 @@ unset foo; f() { local foo=help; local -A foo=([zero]=zero [one]=one); declare -
          declare -A foo=([one]=\"one\" [zero]=\"zero\" )\n"
     );
 }
+
+#[test]
+fn issue4681_cr_followup_parenthesized_scalar_localvar_inherit_and_gn_diag() {
+    // 1. Parenthesized scalar value converts into key "0" rather than being parsed as array storage.
+    let paren = run_rubash("foo='(x)'; declare -A foo[k]=v; declare -p foo");
+    assert_eq!(paren, "declare -A foo=([0]=\"(x)\" [k]=\"v\" )\n");
+
+    // 2. With localvar_inherit enabled, converting an inherited global scalar keeps 128 buckets
+    //    ([zero] before [one]).
+    let inherit = run_rubash(
+        r#"
+shopt -s localvar_inherit
+foo=help
+f() {
+    declare -A foo
+    foo[zero]=zero
+    foo[one]=one
+    declare -p foo
+}
+f
+"#,
+    );
+    assert_eq!(
+        inherit,
+        "declare -A foo=([0]=\"help\" [zero]=\"zero\" [one]=\"one\" )\n"
+    );
+
+    // 3. `declare -gn` circular nameref append preserves function-context diagnostic wording.
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg("f() { declare -gn ref=re; declare -gn ref+=f; }; f")
+        .env("LC_ALL", "C")
+        .output()
+        .expect("run rubash");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("warning: ref: circular name reference"),
+        "expected function-context circular nameref warning, got stderr={stderr:?}"
+    );
+}

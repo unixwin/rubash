@@ -1388,6 +1388,32 @@ where
         })
         .filter(|base| variables.is_marked(ASSOC_VARS, base))
         .collect();
+    let localvar_inherit = in_function
+        && !force_global
+        && crate::builtins::shopt::option_enabled(variables, "localvar_inherit");
+    let inherited_scalars: std::collections::HashSet<String> = if localvar_inherit {
+        attr_names
+            .iter()
+            .map(|name| {
+                let base = name
+                    .split_once('=')
+                    .map(|(base, _)| base)
+                    .unwrap_or(name)
+                    .trim_end_matches('+');
+                let base = base.split('[').next().unwrap_or(base);
+                base.to_string()
+            })
+            .filter(|base| {
+                variables.contains_key(base)
+                    && !variables.is_marked(DECLARED_UNSET_VARS, base)
+                    && !variables.is_marked(ASSOC_VARS, base)
+                    && !variables.is_marked(ARRAY_VARS, base)
+                    && !frame_locals.iter().any(|n| n == base)
+            })
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
     // GNU declare.def:389-406: with -p the builtin is display-only —
     // the pflag branch runs before all making-variables machinery, so a
     // valued print operand is never bound (`declare -p dv=6` reports
@@ -1400,7 +1426,8 @@ where
             variables,
             frame_locals,
             nameref_marks,
-            in_function && !force_global,
+            in_function,
+            force_global,
             array,
             assoc,
             integer,
@@ -1468,6 +1495,7 @@ where
             &deleted_names,
             &preexisting_vars,
             &preexisting_assocs,
+            &inherited_scalars,
             in_function,
             force_global,
             diag,

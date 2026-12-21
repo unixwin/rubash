@@ -44,6 +44,7 @@ pub(super) fn apply_declare_attrs(
     deleted_names: &std::collections::HashSet<String>,
     preexisting_vars: &std::collections::HashSet<String>,
     preexisting_assocs: &std::collections::HashSet<String>,
+    inherited_scalars: &std::collections::HashSet<String>,
     in_function: bool,
     force_global: bool,
     diag: &mut crate::executor::builtin_diag::Diag<'_>,
@@ -263,7 +264,9 @@ pub(super) fn apply_declare_attrs(
             // matching GNU `make_local_assoc_variable` (1024 buckets) vs global
             // `convert_var_to_assoc` (128 buckets) (rubash#4681).
             if !preexisting_assocs.contains(name) {
-                if (!in_function || force_global) && preexisting_vars.contains(name) {
+                if ((!in_function || force_global) && preexisting_vars.contains(name))
+                    || inherited_scalars.contains(name)
+                {
                     mark_typed(variables, ASSOC_128_VARS, name);
                 } else {
                     unmark_typed(variables, ASSOC_128_VARS, name);

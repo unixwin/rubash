@@ -63,6 +63,7 @@ pub(super) fn assign_declare_names(
     frame_locals: &[String],
     nameref: bool,
     in_function: bool,
+    force_global: bool,
     array: bool,
     assoc: bool,
     integer: bool,
@@ -303,10 +304,11 @@ pub(super) fn assign_declare_names(
                 } else {
                     let current = match variables.get(base) {
                         Some(raw)
-                            if !in_function
+                            if (!in_function || force_global)
                                 && !variables.is_marked(ASSOC_VARS, base)
+                                && !variables.is_marked(ARRAY_VARS, base)
                                 && !variables.is_marked(DECLARED_UNSET_VARS, base)
-                                && !(raw.starts_with('(') && raw.ends_with(')')) =>
+                                && !raw.starts_with(STORAGE_WORD_PREFIX) =>
                         {
                             // GNU arrayfunc.c:111 convert_var_to_assoc: at global
                             // scope an existing scalar moves into key "0" before
