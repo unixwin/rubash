@@ -1,4 +1,5 @@
 mod append_and_write;
+mod stdio_and_endpoint;
 
 use super::*;
 
