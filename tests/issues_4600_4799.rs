@@ -41,6 +41,8 @@ mod issue4682_quoted_null_field_anchoring;
 mod issue4684_unquoted_command_word_escape;
 #[path = "issues_4600_4799/issue4685_completion_list_wire.rs"]
 mod issue4685_completion_list_wire;
+#[path = "issues_4600_4799/issue4689_scalar_parens_nounset_and_keys.rs"]
+mod issue4689_scalar_parens_nounset_and_keys;
 #[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
 mod issue4691_completion_printable_part;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]

@@ -5380,7 +5380,7 @@ impl Executor {
         }
         match self.shell_state.env_vars.get(name) {
             Some(value) => {
-                if is_array_storage(value) {
+                if value.starts_with(STORAGE_WORD_PREFIX) {
                     let resolved = self
                         .resolved_variable_name(name)
                         .unwrap_or_else(|| name.to_string());
@@ -5483,7 +5483,7 @@ impl Executor {
         }
         match self.shell_state.env_vars.get(name) {
             Some(value) => {
-                if is_array_storage(value) {
+                if value.starts_with(STORAGE_WORD_PREFIX) {
                     let resolved = self
                         .resolved_variable_name(name)
                         .unwrap_or_else(|| name.to_string());
@@ -5605,13 +5605,13 @@ impl Executor {
         }
         // Scalar (or unset) base: only element 0 exists, and only when the
         // variable itself is set. Array storage consults the element table.
+        // rubash#4689: check the declared array type (`parameter_is_array_variable`),
+        // never a bare leading `'('` on a scalar value such as `COMP_WORDS="()"`
+        // from prefix assignment `COMP_WORDS=() _get_cword`.
         match self.shell_state.env_vars.get(base) {
-            Some(storage)
-                if storage.starts_with(STORAGE_WORD_PREFIX) || storage.starts_with('(') =>
-            {
-                self.nounset_indexed_element_absent(base, sub)
-                    .then(|| reported.to_string())
-            }
+            Some(_) if self.parameter_is_array_variable(base) => self
+                .nounset_indexed_element_absent(base, sub)
+                .then(|| reported.to_string()),
             Some(_) => (self.eval_integer_assignment_value(sub) != 0).then(|| reported.to_string()),
             None => (!self.dynamic_parameter_is_set(base) && self.session_env_var(base).is_none()
                 || self.eval_integer_assignment_value(sub) != 0)
