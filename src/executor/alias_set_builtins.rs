@@ -367,6 +367,8 @@ impl Executor {
         // through the same redirect application the slow path uses;
         // with no redirects it is a proven no-op skip.
         if cmd.words.get(1).map(String::as_str) == Some("--") {
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+            self.shell_state.dollar_vars_changed_by_set = true;
             let new_params = &cmd.words[2..];
             let params = &mut self.shell_state.positional_params;
             let shared = params.len().min(new_params.len());
@@ -379,7 +381,6 @@ impl Executor {
                 params.extend(new_params[shared..].iter().cloned());
             }
             self.shell_state.positional_offset = 0;
-            self.write_buffered_builtin_output(cmd, &[], &[])?;
             self.exit_code = 0;
             return Ok(());
         }
