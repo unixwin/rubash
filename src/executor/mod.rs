@@ -47,6 +47,7 @@ mod command_input_scope;
 mod command_no_alias;
 mod command_no_alias_late;
 mod command_prepare;
+mod command_static;
 mod command_substitution;
 mod command_substitution_pipelines;
 mod command_substitution_values;

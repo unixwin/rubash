@@ -699,6 +699,17 @@ impl Executor {
         if builtin_pregate_failed && self.posix_special_redirect_failure_exits(cmd) {
             return Err(ExecuteError::ExitCode(1));
         }
+        self.simple_command_outcome(cmd, result, previous_command_name)
+    }
+
+    /// The errexit, ERR-trap and posix special-builtin verdicts on a
+    /// dispatched simple command.
+    pub(in crate::executor) fn simple_command_outcome(
+        &mut self,
+        cmd: &CommandNode,
+        result: Result<(), ExecuteError>,
+        previous_command_name: Option<String>,
+    ) -> Result<(), ExecuteError> {
         let outcome = if result.is_ok()
             && self.special_builtin_failed.get()
             && self.command_builtin_depth == 0

@@ -2259,17 +2259,24 @@ impl Executor {
             // snapshot (rubash#2352; kernel-lane entries carry None); the
             // fourth marks rubash#4442's layer-addressed lane, which never
             // carries entries on this branch.
+            // The emptiness tests keep the idle boundary poll free of the
+            // queue-building machinery.
             #[cfg(unix)]
-            queue.extend(
-                crate::signals::take_ancestor_signals()
-                    .into_iter()
-                    .map(|(signal, sender_status)| (signal, false, Some(sender_status), false)),
-            );
-            queue.extend(
-                signals
-                    .into_iter()
-                    .map(|signal| (signal, true, None, false)),
-            );
+            {
+                let ancestors = crate::signals::take_ancestor_signals();
+                if !ancestors.is_empty() {
+                    queue.extend(ancestors.into_iter().map(|(signal, sender_status)| {
+                        (signal, false, Some(sender_status), false)
+                    }));
+                }
+            }
+            if !signals.is_empty() {
+                queue.extend(
+                    signals
+                        .into_iter()
+                        .map(|signal| (signal, true, None, false)),
+                );
+            }
         }
         for (signal, stale_check, sender_status, layer_addressed) in queue {
             // Stale registry flag from a disposition flip (trap cleared while
@@ -9808,6 +9815,20 @@ impl Executor {
             }
         }
         Ok(redirect_failed)
+    }
+
+    /// What apply_dynamic_fd_var_redirects leaves behind for a command
+    /// without redirections.
+    pub(in crate::executor) fn record_empty_fd_var_walk(&mut self) {
+        self.fd_var_close_generation += 1;
+        self.fd_var_pending_close_generation = self.fd_var_close_generation;
+        self.fd_var_external_undo.clear();
+        self.fd_var_pending_closes.clear();
+        self.fd_var_close_restore.clear();
+        self.fd_var_apply_snapshot = Some(FdVarApplySnapshot {
+            fingerprint: Vec::new(),
+            binds: Vec::new(),
+        });
     }
 
     /// rubash#2629: rebind the recorded result of the most recent

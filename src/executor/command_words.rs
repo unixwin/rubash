@@ -71,18 +71,13 @@ impl Executor {
         // same outcome (readonly keeps the old value, everything else
         // swaps the value in place, no other field moves) is a guarded
         // get_mut with zero clones.
-        let old_readonly = self
-            .shell_state
-            .variables
-            .get("_")
-            .is_some_and(|old| old.readonly);
-        if !old_readonly {
+        let rebind = self.shell_state.variables.get("_").is_some_and(|old| {
+            !old.readonly
+                && !matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value)
+        });
+        if rebind {
             if let Some(old) = self.shell_state.variables.get_mut("_") {
-                let unchanged =
-                    matches!(&old.value, crate::shell::ShellValue::Scalar(s) if s == value);
-                if !unchanged {
-                    old.value = crate::shell::ShellValue::Scalar(value.to_string());
-                }
+                old.value = crate::shell::ShellValue::Scalar(value.to_string());
             }
         }
     }

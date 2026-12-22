@@ -526,6 +526,11 @@ impl VarTable {
         let Some(bit) = crate::builtins::set::shell_option_bit(name) else {
             return crate::builtins::set::shell_option_enabled(&self.values, name);
         };
+        self.any_shell_option(1u64 << bit)
+    }
+
+    /// Whether any option in `mask` (`builtins::set::shell_option_mask`) is on.
+    pub(crate) fn any_shell_option(&self, mask: u64) -> bool {
         let generation = self.setopt_generation;
         let bitmap = match self.setopt_cache.get() {
             Some((cached_generation, bitmap)) if cached_generation == generation => bitmap,
@@ -535,7 +540,7 @@ impl VarTable {
                 bitmap
             }
         };
-        bitmap & (1u64 << bit) != 0
+        bitmap & mask != 0
     }
 
     /// Cached DEBUG trap active predicate keyed on `trap_generation`.
