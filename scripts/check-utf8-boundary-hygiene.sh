@@ -163,9 +163,9 @@ src/executor/parameter_replace/mod.rs::&value\[cursor
 # indexes a 0x0A byte, and `cursor` is only ever 0 or `nl + 1`. 0x0A is
 # never a UTF-8 continuation byte (0x80..=0xBF), so both slice bounds are
 # always char boundaries; the final-piece slice ends at `len()`.
-src/script_driver.rs::push_line\(&expanded_tail\[cursor\.\.nl\]
-src/script_driver.rs::push_line\(&spec_text\[cursor\.\.nl\]
-src/script_driver.rs::push_line\(&spec_text\[cursor\.\.\]
+src/script_driver/mod.rs::push_line\(&expanded_tail\[cursor\.\.nl\]
+src/script_driver/mod.rs::push_line\(&spec_text\[cursor\.\.nl\]
+src/script_driver/mod.rs::push_line\(&spec_text\[cursor\.\.\]
 EOF
 )
 
