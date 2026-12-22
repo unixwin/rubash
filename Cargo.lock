@@ -195,6 +195,7 @@ dependencies = [
  "pretty_assertions",
  "regex",
  "rubash-build-info",
+ "rubash-token-str",
  "rustc-hash",
  "sha2",
  "signal-hook",
@@ -208,6 +209,10 @@ version = "1.5.7"
 dependencies = [
  "sha2",
 ]
+
+[[package]]
+name = "rubash-token-str"
+version = "1.5.7"
 
 [[package]]
 name = "rustc-hash"
