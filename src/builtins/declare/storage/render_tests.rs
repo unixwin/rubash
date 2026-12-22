@@ -1,6 +1,10 @@
 use super::super::{fold_indexed_storage_dupes, push_assoc_value_parsed};
 use super::*;
-use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
+use crate::executor::markers::{
+    COMPOUND_EXPANSION_WS_TAG, CTLESC, DEFERRED_COMPOUND_BODY_STR, LITERAL_CHAR_ESCAPE,
+    PARAM_WORD_BACKSLASH_GUARD, PROMPT_IGNORE_START_STR, RAW_BYTE_MARKER_ESCAPE,
+    RAW_BYTE_MARKER_FIRST, STORAGE_WORD_PREFIX_STR, SUBSCRIPT_CARRIER,
+};
 
 fn fast_assoc(value: &str, nbuckets: usize) -> Option<String> {
     let mut out = String::from("<");
@@ -60,13 +64,21 @@ fn unusual_assoc_storage_is_declined() {
         r#"([a]="$x")"#,
         r#"([a]="b"c)"#,
         "([a]='b')",
-        "([a]=\u{11}b)",
-        "([\u{1e}61]=b)",
-        "([a]=\"\u{e309} b\")",
-        "([a]=\"\u{e000}\u{e001}\")",
         r"([a]=$'it\'s')",
     ] {
         assert_eq!(fast_assoc(value, 1024), None, "{value:?}");
+    }
+    let raw_byte: String = [RAW_BYTE_MARKER_ESCAPE, RAW_BYTE_MARKER_FIRST]
+        .into_iter()
+        .filter_map(char::from_u32)
+        .collect();
+    for value in [
+        format!("([a]={CTLESC}b)"),
+        format!("([{SUBSCRIPT_CARRIER}61]=b)"),
+        format!("([a]=\"{COMPOUND_EXPANSION_WS_TAG} b\")"),
+        format!("([a]=\"{raw_byte}\")"),
+    ] {
+        assert_eq!(fast_assoc(&value, 1024), None, "{value:?}");
     }
 }
 
@@ -112,8 +124,34 @@ fn control_bytes_quote_like_the_general_quoter() {
 #[test]
 fn assoc_render_matches_the_parsing_path() {
     const PIECES: [&str; 28] = [
-        "a", "b1", "Z_", " ", "=", "]", "[", "(", ")", "~", "#", "*", "@", "'", "\\\"", "\\\\",
-        "\\$", "\\`", "é", "日", "\t", "\n", "\u{1}", "\u{85}", "\u{3}", "\u{7f}", "\u{b}", "\r",
+        "a",
+        "b1",
+        "Z_",
+        " ",
+        "=",
+        "]",
+        "[",
+        "(",
+        ")",
+        "~",
+        "#",
+        "*",
+        "@",
+        "'",
+        "\\\"",
+        "\\\\",
+        "\\$",
+        "\\`",
+        "é",
+        "日",
+        "\t",
+        "\n",
+        PROMPT_IGNORE_START_STR,
+        "\u{85}",
+        DEFERRED_COMPOUND_BODY_STR,
+        "\u{7f}",
+        "\u{b}",
+        "\r",
     ];
     let mut pick = Picker(42);
     let mut taken = 0;
@@ -223,5 +261,6 @@ fn indexed_storage_verdict_matches_the_folding_path() {
     assert!(taken > 300, "only {taken} values took the fast path");
     assert!(!indexed_storage_is_display("()"));
     assert!(!indexed_storage_is_display(r#"([1]="a" [0]="b")"#));
-    assert!(!indexed_storage_is_display("([0]=\"\u{e400}\u{e314}\")"));
+    let guarded = format!("([0]=\"{LITERAL_CHAR_ESCAPE}{PARAM_WORD_BACKSLASH_GUARD}\")");
+    assert!(!indexed_storage_is_display(&guarded));
 }

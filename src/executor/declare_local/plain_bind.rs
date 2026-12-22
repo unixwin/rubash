@@ -947,7 +947,6 @@ mod tests {
             "(\\a)",
             "([k]=v)",
             "(\"a)",
-            "(\u{10}\"p\")",
             "(\u{e9})",
             "([0]x)",
             "([]=x)",
@@ -956,6 +955,8 @@ mod tests {
         ] {
             assert_eq!(indexed_elements(list), None, "{list:?}");
         }
+        let carrier = crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER;
+        assert_eq!(indexed_elements(&format!("({carrier}\"p\")")), None);
         for list in [
             "(a b)",
             "([a]=1 [a]=2)",
