@@ -22,6 +22,7 @@ impl Executor {
             if name.ends_with('+')
                 || !crate::builtins::setattr::value::valid_identifier(name)
                 || value.starts_with('(')
+                || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
                 || name == "DIRSTACK"
                 || name == "PIPESTATUS"
                 || name == "PATH"
@@ -32,7 +33,18 @@ impl Executor {
                 return Ok(None);
             }
             let attrs = self.shell_state.env_vars.attr_of(name);
-            if attrs.integer || attrs.array || attrs.assoc || attrs.nameref || attrs.readonly {
+            if attrs.integer
+                || attrs.array
+                || attrs.assoc
+                || attrs.nameref
+                || attrs.readonly
+                || attrs.uppercase
+                || attrs.lowercase
+                || attrs.declared_unset
+                || self.shell_state.env_vars.get(name).is_some_and(|cur| {
+                    cur.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX)
+                })
+            {
                 return Ok(None);
             }
         }
