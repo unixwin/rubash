@@ -3159,6 +3159,7 @@ mod bare_test_fastpath_tests {
             r#"test "$s" = "abc""#,
             r#"test ! "$s" = "def""#,
             r#"test "$a" = "x" -a "$b" = "y""#,
+            r#"[ "$a" = "x" -a ! -z "$b" ]"#,
         ];
 
         for sc in cases {
@@ -3226,7 +3227,7 @@ mod bare_test_fastpath_tests {
         for sc in [
             r#"[ $s = "a b" ]"#,
             r#"[ "$badint" -eq 0 ]"#,
-            r#"[ "$a" = "x" -a ! -z "$b" ]"#,
+            r#"[ "$a" = "x" -a "$b" = "y" -o "$c" = "z" ]"#,
         ] {
             let tokens = tokenize(sc);
             let ast = parse(&tokens);

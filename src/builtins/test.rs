@@ -1150,6 +1150,26 @@ fn eval_fast_binary_cmp(left: &str, op: &str, right: &str) -> Option<bool> {
     }
 }
 
+fn eval_fast_unary(
+    op: &str,
+    operand: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<bool> {
+    match op {
+        "-z" => Some(operand.is_empty()),
+        "-n" => Some(!operand.is_empty()),
+        _ => fast_file_unary(op, operand, env_vars),
+    }
+}
+
+fn combine_andor(conn: &str, lhs: bool, rhs: bool) -> bool {
+    if conn == "-a" {
+        lhs && rhs
+    } else {
+        lhs || rhs
+    }
+}
+
 pub(crate) fn fast_test_eval(
     args: &[&str],
     env_vars: &crate::shell::var_table::VarTable,
@@ -1185,6 +1205,20 @@ pub(crate) fn fast_test_eval(
                 fast_test_eval(&[*b, *c, *d], env_vars).map(|v| !v)
             } else if *a == "(" && *d == ")" {
                 fast_test_eval(&[*b, *c], env_vars)
+            } else if matches!(*c, "-a" | "-o")
+                && is_fast_plain_operand(b)
+                && !is_binary_operator(b)
+                && is_fast_plain_operand(d)
+            {
+                let lhs = eval_fast_unary(a, b, env_vars)?;
+                Some(combine_andor(c, lhs, !d.is_empty()))
+            } else if matches!(*b, "-a" | "-o")
+                && is_fast_plain_operand(a)
+                && !is_unary_operator(a)
+                && is_fast_plain_operand(d)
+            {
+                let rhs = eval_fast_unary(c, d, env_vars)?;
+                Some(combine_andor(b, !a.is_empty(), rhs))
             } else {
                 None
             }
@@ -1193,42 +1227,122 @@ pub(crate) fn fast_test_eval(
             if *a == "(" && *e == ")" {
                 fast_test_eval(&[*b, *c, *d], env_vars)
             } else if matches!(*c, "-a" | "-o")
-                && matches!(*a, "-n" | "-z")
-                && matches!(*d, "-n" | "-z")
                 && is_fast_plain_operand(b)
+                && !is_binary_operator(b)
                 && is_fast_plain_operand(e)
             {
-                let lhs = if *a == "-n" {
-                    !b.is_empty()
-                } else {
-                    b.is_empty()
-                };
-                let rhs = if *d == "-n" {
-                    !e.is_empty()
-                } else {
-                    e.is_empty()
-                };
-                Some(if *c == "-a" { lhs && rhs } else { lhs || rhs })
+                let lhs = eval_fast_unary(a, b, env_vars)?;
+                let rhs = eval_fast_unary(d, e, env_vars)?;
+                Some(combine_andor(c, lhs, rhs))
+            } else if matches!(*d, "-a" | "-o")
+                && is_fast_binary_cmp(b)
+                && is_fast_plain_operand(a)
+                && is_fast_plain_operand(c)
+                && is_fast_plain_operand(e)
+            {
+                let lhs = eval_fast_binary_cmp(a, b, c)?;
+                Some(combine_andor(d, lhs, !e.is_empty()))
+            } else if matches!(*b, "-a" | "-o")
+                && is_fast_plain_operand(a)
+                && !is_unary_operator(a)
+                && is_fast_binary_cmp(d)
+                && is_fast_plain_operand(c)
+                && is_fast_plain_operand(e)
+            {
+                let rhs = eval_fast_binary_cmp(c, d, e)?;
+                Some(combine_andor(b, !a.is_empty(), rhs))
             } else {
                 None
             }
         }
-        [l1, op1, r1, conn, l2, op2, r2]
-            if matches!(*conn, "-a" | "-o")
-                && is_fast_binary_cmp(op1)
-                && is_fast_binary_cmp(op2)
-                && is_fast_plain_operand(l1)
-                && is_fast_plain_operand(r1)
-                && is_fast_plain_operand(l2)
-                && is_fast_plain_operand(r2) =>
-        {
-            let lhs = eval_fast_binary_cmp(l1, op1, r1)?;
-            let rhs = eval_fast_binary_cmp(l2, op2, r2)?;
-            Some(if *conn == "-a" {
-                lhs && rhs
+        [a, b, c, d, e, f] => {
+            if matches!(*c, "-a" | "-o")
+                && is_fast_plain_operand(b)
+                && !is_binary_operator(b)
+                && is_fast_binary_cmp(e)
+                && is_fast_plain_operand(d)
+                && is_fast_plain_operand(f)
+            {
+                let lhs = eval_fast_unary(a, b, env_vars)?;
+                let rhs = eval_fast_binary_cmp(d, e, f)?;
+                Some(combine_andor(c, lhs, rhs))
+            } else if matches!(*d, "-a" | "-o")
+                && is_fast_binary_cmp(b)
+                && is_fast_plain_operand(a)
+                && is_fast_plain_operand(c)
+                && is_fast_plain_operand(f)
+            {
+                let lhs = eval_fast_binary_cmp(a, b, c)?;
+                let rhs = eval_fast_unary(e, f, env_vars)?;
+                Some(combine_andor(d, lhs, rhs))
+            } else if *a == "!"
+                && matches!(*d, "-a" | "-o")
+                && is_fast_plain_operand(c)
+                && !is_binary_operator(c)
+                && is_fast_plain_operand(f)
+            {
+                let lhs = !eval_fast_unary(b, c, env_vars)?;
+                let rhs = eval_fast_unary(e, f, env_vars)?;
+                Some(combine_andor(d, lhs, rhs))
+            } else if *d == "!"
+                && matches!(*c, "-a" | "-o")
+                && is_fast_plain_operand(b)
+                && !is_binary_operator(b)
+                && is_fast_plain_operand(f)
+            {
+                let lhs = eval_fast_unary(a, b, env_vars)?;
+                let rhs = !eval_fast_unary(e, f, env_vars)?;
+                Some(combine_andor(c, lhs, rhs))
             } else {
-                lhs || rhs
-            })
+                None
+            }
+        }
+        [a, b, c, d, e, f, g] => {
+            if matches!(*d, "-a" | "-o")
+                && is_fast_binary_cmp(b)
+                && is_fast_binary_cmp(f)
+                && is_fast_plain_operand(a)
+                && is_fast_plain_operand(c)
+                && is_fast_plain_operand(e)
+                && is_fast_plain_operand(g)
+            {
+                let lhs = eval_fast_binary_cmp(a, b, c)?;
+                let rhs = eval_fast_binary_cmp(e, f, g)?;
+                Some(combine_andor(d, lhs, rhs))
+            } else if *a == "!"
+                && matches!(*d, "-a" | "-o")
+                && is_fast_plain_operand(c)
+                && !is_binary_operator(c)
+                && is_fast_binary_cmp(f)
+                && is_fast_plain_operand(e)
+                && is_fast_plain_operand(g)
+            {
+                let lhs = !eval_fast_unary(b, c, env_vars)?;
+                let rhs = eval_fast_binary_cmp(e, f, g)?;
+                Some(combine_andor(d, lhs, rhs))
+            } else if *e == "!"
+                && matches!(*d, "-a" | "-o")
+                && is_fast_binary_cmp(b)
+                && is_fast_plain_operand(a)
+                && is_fast_plain_operand(c)
+                && is_fast_plain_operand(g)
+            {
+                let lhs = eval_fast_binary_cmp(a, b, c)?;
+                let rhs = !eval_fast_unary(f, g, env_vars)?;
+                Some(combine_andor(d, lhs, rhs))
+            } else if *a == "!"
+                && matches!(*e, "-a" | "-o")
+                && is_fast_binary_cmp(c)
+                && is_fast_plain_operand(b)
+                && is_fast_plain_operand(d)
+                && is_fast_plain_operand(g)
+            {
+                let lhs = !eval_fast_binary_cmp(b, c, d)?;
+                let rhs = eval_fast_unary(f, g, env_vars)?;
+                Some(combine_andor(e, lhs, rhs))
+            } else {
+                None
+            }
         }
         _ => None,
     }
