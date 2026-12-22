@@ -2237,7 +2237,12 @@ impl Executor {
             .flat_map(|(index, word)| {
                 let metadata = cmd.word_metadata.get(index);
                 let raw = metadata.map(|metadata| metadata.raw.as_str());
-                let suppress_glob = assignment_builtin_receives_assignment_word(cmd, index, word)
+                // Same whitelist as expand_command_word_inner's literal arm;
+                // its bytes hold no glob, so the shape scans below are moot.
+                let literal = raw == Some(word.as_str())
+                    && crate::executor::assignment_helpers::is_expand_fast_literal_word(word);
+                let suppress_glob = literal
+                    || assignment_builtin_receives_assignment_word(cmd, index, word)
                     || word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
                     || word.starts_with(STORAGE_WORD_PREFIX)
                     || raw_word_suppresses_pathname_expansion(raw, metadata)
@@ -2272,8 +2277,9 @@ impl Executor {
                 let word_owned;
                 let word = match metadata {
                     Some(metadata)
-                        if metadata.lex_locale.is_some()
-                            || crate::lexer::raw_has_dolbrace_ansi_c(&metadata.raw) =>
+                        if !literal
+                            && (metadata.lex_locale.is_some()
+                                || crate::lexer::raw_has_dolbrace_ansi_c(&metadata.raw)) =>
                     {
                         let line_locale =
                             self.ansi_word_line_locale(metadata.lex_locale.as_deref(), cmd.line);
@@ -2308,7 +2314,9 @@ impl Executor {
                 } else {
                     word
                 };
-                let source_glob_pattern = raw.and_then(source_literal_glob_pattern);
+                let source_glob_pattern = raw
+                    .filter(|_| !literal)
+                    .and_then(source_literal_glob_pattern);
                 if self.shell_state.parameter_bad_substitution.get()
                     || self.no_closing_brace_failure.get()
                 {
@@ -2711,16 +2719,18 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
-        let memo_key = (
-            index,
-            word.to_string(),
-            raw.map(std::string::ToString::to_string),
-        );
+        let memo_key = || {
+            (
+                index,
+                word.to_string(),
+                raw.map(std::string::ToString::to_string),
+            )
+        };
         if let Some(cached) = self
             .pipeline_stage_word_memo
             .borrow()
             .as_ref()
-            .and_then(|map| map.get(&memo_key).cloned())
+            .and_then(|map| map.get(&memo_key()).cloned())
         {
             return cached;
         }
@@ -2735,7 +2745,7 @@ impl Executor {
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
         if let Some(mut map) = saved_memo {
-            map.insert(memo_key, expanded.clone());
+            map.insert(memo_key(), expanded.clone());
             self.pipeline_stage_word_memo.replace(Some(map));
         }
         expanded
@@ -5389,11 +5399,23 @@ impl Executor {
             // even though the definition stays accepted. Default mode keeps
             // the function-first lookup.
             .filter(|name| !(self.posix_mode_enabled() && name.contains('/')))?;
-        let (materialized_cmd, process_substitution_files) =
+        let nothing_to_materialize = !Self::command_has_expandable_structure(cmd)
+            && !external_setup::command_needs_process_substitution_materialization(cmd)
+            && !cmd
+                .words
+                .iter()
+                .any(|word| word.starts_with("<(") || word.starts_with(">("));
+        let (materialized_cmd, process_substitution_files) = if nothing_to_materialize {
+            (
+                std::borrow::Cow::Borrowed(cmd),
+                ProcessSubstitutionFiles::default(),
+            )
+        } else {
             match self.command_with_process_substitution_files(cmd) {
-                Ok(materialized) => materialized,
+                Ok((materialized, files)) => (std::borrow::Cow::Owned(materialized), files),
                 Err(error) => return Some(Err(error)),
-            };
+            }
+        };
         // GNU applies one do_redirections list for every simple command
         // (redir.c:246) — builtin, external or function alike — so the
         // dup/file validation gate must run on the function fast path too.
