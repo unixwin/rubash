@@ -180,6 +180,8 @@ impl Executor {
             return self.open_net_redirect(target);
         }
         if is_null_device(target) {
+            #[cfg(test)]
+            NULL_DEVICE_OPENS.with(|c| c.set(c.get() + 1));
             return OpenOptions::new()
                 .write(true)
                 .open(shell_path_to_windows(

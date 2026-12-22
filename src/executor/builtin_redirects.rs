@@ -218,7 +218,7 @@ impl Executor {
     /// rubash#4325: the verdict an earlier walk of this command
     /// recorded for `position`, when it names the same target and
     /// belongs to the current preopened generation.
-    fn redirect_probe_verdict(
+    pub(in crate::executor) fn redirect_probe_verdict(
         &self,
         position: usize,
         target: &str,
