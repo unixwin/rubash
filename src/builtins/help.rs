@@ -164,10 +164,11 @@ where
             for topic in HELP_TOPICS_TABLE.iter() {
                 let matched = if pass == 1 {
                     topic.name == pattern
-                        || (!literal
-                            && crate::executor::conditional::shell_pattern_matches(
-                                pattern, topic.name,
-                            ))
+                        || (!literal && {
+                            #[cfg(test)]
+                            MATCHER_CALLS.with(|c| c.set(c.get() + 1));
+                            crate::executor::conditional::shell_pattern_matches(pattern, topic.name)
+                        })
                 } else {
                     topic.name.starts_with(pattern)
                 };
@@ -329,14 +330,18 @@ where
 }
 
 /// True when `pattern` carries nothing a shell pattern matcher could
-/// interpret: no `*`, `?` or `[`, no backslash, and no extglob
+/// interpret: no `*` or `?`, no `[` that a `]` could close, no backslash, and no extglob
 /// introducer (`+(`, `@(`, `!(`). Such a pattern matches only the
 /// identical string, so an equality test is the whole match.
 fn pattern_is_literal(pattern: &str) -> bool {
     let chars: Vec<char> = pattern.chars().collect();
+    // A `[` with no `]` anywhere in the word cannot open a complete
+    // bracket expression, so the matcher reads it as a literal `[`.
+    let has_close = chars.contains(&']');
     for (index, ch) in chars.iter().enumerate() {
         match ch {
-            '*' | '?' | '[' | '\\' => return false,
+            '*' | '?' | '\\' => return false,
+            '[' if has_close => return false,
             '+' | '@' | '!' if chars.get(index + 1) == Some(&'(') => {
                 return false;
             }
@@ -666,4 +671,52 @@ fn diagnostic_prefix() -> String {
     // rubash#2791): the old fallback's "rubash: " literal named
     // every renamed shell "rubash" whenever one arm was missing.
     crate::builtins::prefix::diagnostic_prefix(&crate::builtins::prefix::session_carrier)
+}
+
+#[cfg(test)]
+thread_local! {
+    static MATCHER_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(args: &[&str]) -> (i32, String) {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let layout = HelpListingLayout {
+            columns_var: None,
+            multibyte: false,
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = execute_with_io_and_layout(&args, &mut out, &mut err, &layout).unwrap();
+        (status, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn lone_open_bracket_topic_skips_the_pattern_matcher() {
+        MATCHER_CALLS.with(|c| c.set(0));
+        let (status, out) = run(&["["]);
+        assert_eq!(status, 0);
+        assert!(out.starts_with("[: [ arg... ]\n"));
+        assert_eq!(MATCHER_CALLS.with(|c| c.get()), 0);
+    }
+
+    #[test]
+    fn complete_bracket_expression_still_uses_the_matcher() {
+        MATCHER_CALLS.with(|c| c.set(0));
+        let (status, out) = run(&["[ec]cho"]);
+        assert_eq!(status, 0);
+        assert!(out.contains("echo: echo [-neE] [arg ...]"));
+        assert!(MATCHER_CALLS.with(|c| c.get()) > 0);
+    }
+
+    #[test]
+    fn unclosed_bracket_pattern_is_literal() {
+        assert!(pattern_is_literal("["));
+        assert!(pattern_is_literal("[["));
+        assert!(!pattern_is_literal("[a]"));
+        assert!(!pattern_is_literal("[]"));
+        assert!(!pattern_is_literal("a*"));
+    }
 }
