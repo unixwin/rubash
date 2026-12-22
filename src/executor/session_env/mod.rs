@@ -157,6 +157,25 @@ impl SessionEnvOverlay {
         None
     }
 
+    /// Zero-allocation existence check with `std::env::var` semantics.
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        if let Some((_, write)) = self.write_for(name) {
+            return write.is_some();
+        }
+        match &self.inherited {
+            Some(block) => {
+                if block.contains_key(name) {
+                    return true;
+                }
+                if cfg!(windows) {
+                    return block.keys().any(|key| key.eq_ignore_ascii_case(name));
+                }
+                false
+            }
+            None => std::env::var_os(name).is_some(),
+        }
+    }
+
     /// `std::env::var` semantics over this view: the name matches under
     /// the platform's identity rules (case-insensitively on Windows).
     pub(crate) fn var(&self, name: &str) -> Option<String> {
@@ -387,33 +406,30 @@ impl Drop for SessionEnvGuard {
     }
 }
 
-/// The handle of the lineage the thread is running on behalf of: the
-/// innermost pushed one, else the ambient one.
-fn active_session_env() -> Option<SessionEnv> {
-    ACTIVE_SESSION_ENVS
+fn with_active_session_env<T>(read: impl FnOnce(&SessionEnvOverlay) -> T) -> Option<T> {
+    let mut read = Some(read);
+    let fast = ACTIVE_SESSION_ENVS
         .try_with(|stack| {
-            stack
-                .try_borrow()
-                .ok()
-                .and_then(|stack| stack.last().cloned())
+            let stack = stack.try_borrow().ok()?;
+            let top = stack.last()?;
+            let overlay = top.try_borrow().ok()?;
+            Some((read.take()?)(&overlay))
         })
         .ok()
-        .flatten()
-        .or_else(|| {
-            AMBIENT_SESSION_ENV
-                .try_with(|ambient| {
-                    ambient
-                        .try_borrow()
-                        .ok()
-                        .and_then(|ambient| ambient.upgrade())
-                })
+        .flatten();
+    if fast.is_some() {
+        return fast;
+    }
+    let read = read?;
+    let env = AMBIENT_SESSION_ENV
+        .try_with(|ambient| {
+            ambient
+                .try_borrow()
                 .ok()
-                .flatten()
+                .and_then(|ambient| ambient.upgrade())
         })
-}
-
-fn with_active_session_env<T>(read: impl FnOnce(&SessionEnvOverlay) -> T) -> Option<T> {
-    let env = active_session_env()?;
+        .ok()
+        .flatten()?;
     let overlay = env.try_borrow().ok()?;
     Some(read(&overlay))
 }
@@ -422,11 +438,43 @@ fn with_active_session_env<T>(read: impl FnOnce(&SessionEnvOverlay) -> T) -> Opt
 /// call before any session ran on this thread) there is no session view
 /// to update — and the process block is never the fallback target.
 pub(crate) fn record_active_session_env_write(name: &str, value: Option<&str>) {
-    if let Some(env) = active_session_env() {
+    let handled = ACTIVE_SESSION_ENVS
+        .try_with(|stack| {
+            let Ok(stack) = stack.try_borrow() else {
+                return false;
+            };
+            let Some(top) = stack.last() else {
+                return false;
+            };
+            if let Ok(mut overlay) = top.try_borrow_mut() {
+                overlay.record(name, value);
+            }
+            true
+        })
+        .unwrap_or(false);
+    if handled {
+        return;
+    }
+    if let Some(env) = AMBIENT_SESSION_ENV
+        .try_with(|ambient| {
+            ambient
+                .try_borrow()
+                .ok()
+                .and_then(|ambient| ambient.upgrade())
+        })
+        .ok()
+        .flatten()
+    {
         if let Ok(mut overlay) = env.try_borrow_mut() {
             overlay.record(name, value);
         }
     }
+}
+
+/// Zero-allocation existence check for `unset_session_env`.
+pub(crate) fn active_session_env_contains(name: &str) -> bool {
+    with_active_session_env(|overlay| overlay.contains(name))
+        .unwrap_or_else(|| std::env::var_os(name).is_some())
 }
 
 /// `std::env::var` for code without an executor in hand (builtins, the
