@@ -1173,8 +1173,9 @@ struct NodeRunCache {
 pub(crate) struct SimpleCommandPlan {
     /// The command word names a builtin the short dispatch may run.
     pub(crate) builtin: bool,
-    /// The expansion, when it is the same in every shell state.
-    pub(crate) expanded: Option<CommandNode>,
+    /// The expansion, when it is the same in every shell state. Boxed so a
+    /// plan without one stays two words.
+    pub(crate) expanded: Option<Box<CommandNode>>,
 }
 
 impl CachedCommandText {

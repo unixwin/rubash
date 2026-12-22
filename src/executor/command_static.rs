@@ -91,6 +91,9 @@ impl Executor {
             || matches!(word.as_str(), "[" | "]" | "=" | "test")
             || word.starts_with('%')
             || !command_execute::hot_test_command_is_fast(cmd)
+            // Bare `:` and `D:` have entries of their own further down.
+            || command_prepare::bare_colon_command_is_fast(cmd)
+            || windows_drive::bare_windows_drive_command_root(cmd).is_some()
             || Self::command_has_expandable_structure(cmd)
             || command_is_shell_control_structure(cmd)
             || cmd.arithmetic_command.is_some()
@@ -117,7 +120,7 @@ impl Executor {
             builtin: short_path_builtin(word),
             expanded: (same_in_every_state
                 && Self::expansion_needs_no_general_step(expanded, short_path_builtin(word)))
-            .then(|| expanded.clone()),
+            .then(|| Box::new(expanded.clone())),
         })
     }
 
@@ -147,7 +150,12 @@ impl Executor {
         cmd: &'a CommandNode,
     ) -> Option<(&'a CommandNode, ShortDispatch)> {
         let plan = cmd.cached_command_text.plan()?;
-        let expanded = plan.expanded.as_ref()?;
+        let expanded = plan.expanded.as_deref()?;
+        // A stored trap action has its lines rebased in place at each
+        // firing, and a redirect can be spliced into a node the same way.
+        if expanded.line != cmd.line || !command_execute::hot_test_command_is_fast(cmd) {
+            return None;
+        }
         Some((expanded, self.short_dispatch(expanded, plan.builtin)?))
     }
 
@@ -240,8 +248,7 @@ impl Executor {
         cmd: &CommandNode,
         word: &str,
     ) -> Result<(), ExecuteError> {
-        let previous_command_name =
-            std::mem::replace(&mut self.assignment_command_name, Some(word.to_string()));
+        let previous_command_name = self.assignment_command_name.replace(word.to_string());
         // apply_temporary_assignments for an empty list: builtins look at
         // the innermost frame, so this command still opens its own.
         self.tempenv_marks.push(self.tempenv_names.len());
@@ -354,7 +361,7 @@ mod tests {
                     .env_vars
                     .insert("IFS".to_string(), ifs.to_string());
                 let fresh = executor.expand_command_words(cmd).unwrap();
-                let prepared = plan.expanded.as_ref().unwrap();
+                let prepared = plan.expanded.as_deref().unwrap();
                 assert_eq!(prepared.words, fresh.words, "{source} IFS={ifs:?}");
                 assert_eq!(prepared.word_metadata, fresh.word_metadata, "{source}");
             }
@@ -391,5 +398,28 @@ mod tests {
         ));
         // A clone starts over: it may be mutated before it runs.
         assert!(executor.static_simple_command(&cmd.clone()).is_none());
+    }
+
+    #[test]
+    fn a_node_rebased_in_place_leaves_the_prepared_expansion() {
+        let mut ast = parsed("declare x=1");
+        let mut executor = Executor::new();
+        for _ in 0..3 {
+            executor.execute_command(&ast.commands[0]).unwrap();
+        }
+        assert!(executor.static_simple_command(&ast.commands[0]).is_some());
+        ast.commands[0].line = ast.commands[0].line.map(|line| line + 7);
+        assert!(executor.static_simple_command(&ast.commands[0]).is_none());
+    }
+
+    #[test]
+    fn bare_colon_keeps_its_own_entry() {
+        let ast = parsed(":");
+        let cmd = &ast.commands[0];
+        let mut executor = Executor::new();
+        for _ in 0..3 {
+            executor.execute_command(cmd).unwrap();
+        }
+        assert!(cmd.cached_command_text.plan().is_none());
     }
 }

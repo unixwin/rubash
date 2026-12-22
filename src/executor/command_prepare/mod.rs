@@ -2799,6 +2799,18 @@ impl Executor {
         {
             return vec![word.to_string()];
         }
+        // An unquoted `NAME=literal$name` operand of a declaration builtin:
+        // the assignment funnel at the end of this pipeline answers it with
+        // this same splice, and no step in between can act on its bytes.
+        if index > 0 && raw == Some(word) && is_unquoted_declaration_builtin(cmd) {
+            if let Some((name, value)) =
+                word.split_once('=').filter(|(name, _)| is_shell_name(name))
+            {
+                if let Some(spliced) = self.fast_assignment_plain_splice(value) {
+                    return vec![format!("{name}={spliced}")];
+                }
+            }
+        }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)
             .then(crate::executor::expand_braced_indices::AepvMemoFrame::new);
