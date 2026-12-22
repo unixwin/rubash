@@ -430,11 +430,14 @@ pub(super) fn collect_compound_or_keyword_word_value(
 }
 
 mod boundaries;
+mod brace_and_errors;
 
 pub(super) use boundaries::{
     command_boundary_keyword_allowed, follows_case_in_keyword, is_case_end_keyword, is_keyword,
-    is_unquoted_operator, matching_brace_group_end, near_blame_text, propagate_subtree_parse_error,
-    token_completes_brace_group_command, update_compound_boundary_stack,
+    is_unquoted_operator, near_blame_text, update_compound_boundary_stack,
+};
+pub(super) use brace_and_errors::{
+    matching_brace_group_end, propagate_subtree_parse_error, token_completes_brace_group_command,
 };
 
 /// GNU parse.y:1054 `function_def: WORD '(' ')' newline_list function_body'.
