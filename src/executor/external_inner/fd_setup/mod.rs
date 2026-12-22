@@ -376,8 +376,8 @@ pub(super) fn apply_pending_close_at(
 }
 
 mod pin_and_anchor;
-pub(in crate::executor) use pin_and_anchor::{cd_target_via_cwd_anchor, CpRoot};
+pub(in crate::executor) use pin_and_anchor::CpRoot;
 #[cfg(unix)]
 pub(in crate::executor) use pin_and_anchor::{
-    pin_ambient_fds_and_close_carriers, pin_ambient_fds_in_child,
+    cd_target_via_cwd_anchor, pin_ambient_fds_and_close_carriers, pin_ambient_fds_in_child,
 };
