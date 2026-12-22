@@ -1,5 +1,6 @@
 mod local_builtin;
 mod plain_bind;
+mod print_fast;
 
 use super::*;
 use crate::executor::builtin_diag::{Diag, DiagKind};
@@ -2260,6 +2261,11 @@ impl Executor {
                 &mut stderr,
             )?;
             self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+            return Ok(());
+        }
+        // `-p NAME...` over plain table variables skips the general path.
+        if let Some(status) = self.try_declare_print_fast(cmd)? {
+            self.exit_code = status;
             return Ok(());
         }
         self.exit_code = self.execute_declare(cmd)?;

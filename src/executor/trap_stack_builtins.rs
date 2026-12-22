@@ -6,6 +6,10 @@ use super::*;
 /// or that contain no marker sentinel pass through unchanged, so the helper
 /// is safe for every builtin caller.
 fn decode_raw_byte_marker_bytes(bytes: &[u8]) -> Vec<u8> {
+    // 0xee leads the sentinel's UTF-8 form; without it there is no marker.
+    if !bytes.contains(&0xee) {
+        return bytes.to_vec();
+    }
     let Ok(text) = std::str::from_utf8(bytes) else {
         return bytes.to_vec();
     };
