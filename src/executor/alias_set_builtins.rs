@@ -137,16 +137,26 @@ impl Executor {
     ) -> Result<i32, ExecuteError> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
+        let bare_listing = cmd.words.len() == 1;
         // rubash#1569: the bare listing renders the bindings
-        // underneath this command's own tempenv frame.
-        let underlay = self.tempenv_listing_underlay();
+        // underneath this command's own tempenv frame. Only bare `set`
+        // (zero operands) consumes `underlay` and `dynamic_set_views`.
+        let underlay = if bare_listing {
+            self.tempenv_listing_underlay()
+        } else {
+            crate::shell::var_table::TempenvListingUnderlay::new()
+        };
         // builtins/set.def:210 routes `-o history` through bash_set_history;
         // when THIS command flipped the option ON (the fast `-o` arm in
         // shell_options.rs already fired its own hook and would have made
         // the prior state read on), the FLAG_ON re-arm load runs.
         let history_prior = self.shell_state.env_vars.shell_option_enabled("history");
         let mut o_writes: Vec<(String, bool)> = Vec::new();
-        let dynamic_set_views = self.dynamic_set_views();
+        let dynamic_set_views = if bare_listing {
+            self.dynamic_set_views()
+        } else {
+            Vec::new()
+        };
         let status = {
             let Some(row) = super::builtin_table::builtin_table_row("set") else {
                 return Err(io::Error::new(
@@ -356,6 +366,23 @@ impl Executor {
         // so `set -- -a -b > f` would lose $@. Route every fast path
         // through the same redirect application the slow path uses;
         // with no redirects it is a proven no-op skip.
+        if cmd.words.get(1).map(String::as_str) == Some("--") {
+            let new_params = &cmd.words[2..];
+            let params = &mut self.shell_state.positional_params;
+            let shared = params.len().min(new_params.len());
+            for (dst, src_word) in params[..shared].iter_mut().zip(&new_params[..shared]) {
+                dst.clone_from(src_word);
+            }
+            if new_params.len() < params.len() {
+                params.truncate(new_params.len());
+            } else if new_params.len() > params.len() {
+                params.extend(new_params[shared..].iter().cloned());
+            }
+            self.shell_state.positional_offset = 0;
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+            self.exit_code = 0;
+            return Ok(());
+        }
         if self.shell_state.env_vars.shell_option_enabled("restricted")
             && cmd.words[1..]
                 .iter()
@@ -372,16 +399,6 @@ impl Executor {
         }
         if self.apply_set_positional_operands(&cmd.words[1..]) {
             self.sync_job_control_after_fast_set(&cmd.words[1..]);
-            self.write_buffered_builtin_output(cmd, &[], &[])?;
-            self.exit_code = 0;
-            return Ok(());
-        }
-        if cmd.words.get(1).map(String::as_str) == Some("--") {
-            // TODO(builtins/set.def/variables.c): `set --` replaces shell
-            // positional parameters. Full set option parsing lives in
-            // builtins::set; this branch covers upstream source tests that
-            // inspect `$@`.
-            self.set_positional_params(cmd.words[2..].to_vec());
             self.write_buffered_builtin_output(cmd, &[], &[])?;
             self.exit_code = 0;
             return Ok(());
