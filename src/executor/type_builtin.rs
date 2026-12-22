@@ -268,7 +268,7 @@ impl Executor {
         };
         let mut diag = super::builtin_diag::Diag::new(row, stderr);
         let (all, force_path, mode, skip_functions, help, operand_start) = {
-            let mut opt = super::builtin_opt::BuiltinOpt::new(row, &rewritten, &mut diag, false);
+            let mut opt = super::builtin_opt::BuiltinOpt::new(row, rewritten, &mut diag, false);
             let mut all = false;
             let mut force_path = false;
             // GNU builtins/type.def:153-154 — `-f` sets CDESC_NOFUNCS,
