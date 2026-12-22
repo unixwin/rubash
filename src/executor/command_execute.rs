@@ -229,7 +229,14 @@ impl Executor {
             self.set_current_command(cmd);
         }
         if let Some((expanded, route)) = self.static_simple_command(cmd) {
-            return self.execute_short_dispatch(expanded, route);
+            match cmd.cached_command_text.plan().and_then(|plan| plan.files) {
+                None => return self.execute_short_dispatch(expanded, route),
+                Some(files) => {
+                    if let Some(result) = self.execute_short_files(cmd, expanded, route, files) {
+                        return result;
+                    }
+                }
+            }
         }
         // GNU execute_cmd.c:826-828 (execute_command_internal): a shell
         // control structure carrying redirections records in the global
@@ -507,7 +514,7 @@ impl Executor {
         // TWICE — the first draws discarded, the second evaluated
         // (arith3.sub `(( dice[$RANDOM...]++ ))` lost its dice[6]/dice[7]
         // hits to doubled draws).
-        let expanded = if cmd.arithmetic_command.is_some() {
+        let mut expanded = if cmd.arithmetic_command.is_some() {
             cmd.clone()
         } else {
             // rubash#3605: GNU raises comsub_ignore_return around
@@ -555,8 +562,8 @@ impl Executor {
             }
         };
         Self::note_simple_command_plan(cmd, &expanded);
-        if let Some(route) = self.expanded_simple_command(cmd, &expanded) {
-            return self.execute_short_dispatch(&expanded, route);
+        if let Some(result) = self.execute_expanded_short(cmd, &mut expanded) {
+            return result;
         }
         // Same FORCE_EOF mapping when word expansion completed without an
         // error result but latched the nounset flag. The `(( ))` command

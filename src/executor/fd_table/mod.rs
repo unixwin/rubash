@@ -96,6 +96,13 @@ pub(crate) struct FdTable {
     pub(crate) placement_undo: Vec<PlacementUndo>,
 }
 
+/// What `FdTable::lend_output` displaced.
+pub(crate) struct LentOutput {
+    fd: u32,
+    prior: Option<(Option<FdWriteEndpoint>, bool)>,
+    alias: Option<Option<usize>>,
+}
+
 impl FdTable {
     pub(crate) fn new() -> Self {
         let mut table = Self {
@@ -2802,6 +2809,40 @@ impl FdTable {
                 (*fd, MaterializedFd { read, write })
             })
             .collect()
+    }
+
+    /// Point `fd`'s write arm at `endpoint` for one builtin, leaving the
+    /// displaced description open. `return_output` must follow.
+    pub(crate) fn lend_output(&mut self, fd: u32, endpoint: FdWriteEndpoint) -> LentOutput {
+        let alias = self.stdout_alias_generation.remove(&fd);
+        let prior = match self.entries.get_mut(&fd) {
+            Some(entry) => {
+                let closed = std::mem::replace(&mut entry.closed, false);
+                Some((entry.write.replace(endpoint), closed))
+            }
+            None => {
+                self.entry_mut(fd, false).write = Some(endpoint);
+                None
+            }
+        };
+        LentOutput { fd, prior, alias }
+    }
+
+    pub(crate) fn return_output(&mut self, lent: LentOutput) {
+        let LentOutput { fd, prior, alias } = lent;
+        match prior {
+            Some((write, closed)) => {
+                let entry = self.entry_mut(fd, false);
+                entry.write = write;
+                entry.closed = closed;
+            }
+            None => {
+                self.entries.remove(&fd);
+            }
+        }
+        if let Some(generation) = alias {
+            self.stdout_alias_generation.insert(fd, generation);
+        }
     }
 
     fn entry_mut(&mut self, fd: u32, dynamic: bool) -> &mut FdEntry {

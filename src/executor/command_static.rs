@@ -1,6 +1,7 @@
 use super::command_execute::ThisCommandNameGuard;
+use super::fd_table::{FdWriteEndpoint, FileFd, LentOutput};
 use super::*;
-use crate::parser::SimpleCommandPlan;
+use crate::parser::{PlannedFiles, Redirect, RedirectKind, SimpleCommandPlan};
 
 /// Options whose per-command work exists only in the general path.
 const GENERAL_PATH_OPTIONS: u64 =
@@ -66,6 +67,99 @@ fn short_path_builtin(word: &str) -> bool {
     )
 }
 
+/// Builtins that only write to fd 1 and 2: nothing they do can observe or
+/// replace the descriptor a redirect borrowed for them.
+fn output_only_builtin(word: &str) -> bool {
+    matches!(
+        word,
+        "echo"
+            | "printf"
+            | "declare"
+            | "typeset"
+            | "local"
+            | "export"
+            | "readonly"
+            | "unset"
+            | "shift"
+            | "let"
+            | "true"
+            | "false"
+            | ":"
+            | "pwd"
+            | "type"
+            | "shopt"
+            | "alias"
+            | "unalias"
+            | "hash"
+    )
+}
+
+/// The shape of `cmd`'s redirect list, when it is one the short path
+/// realizes. Target words are judged separately.
+fn planned_files(cmd: &CommandNode) -> Option<PlannedFiles> {
+    let (file, rest) = cmd.redirects.split_first()?;
+    let plain = |redirect: &Redirect| {
+        redirect.fd_var.is_none() && !support_names::is_injected_group_redirect(redirect)
+    };
+    let fd = file.fd.unwrap_or(1);
+    if !plain(file)
+        || !matches!(
+            file.kind,
+            RedirectKind::Output | RedirectKind::ClobberOutput | RedirectKind::Append
+        )
+        || !matches!(fd, 1 | 2)
+        || cmd.redirect_in.is_some()
+        || cmd.heredoc.is_some()
+        || cmd.heredoc_body.is_some()
+        || !cmd.heredoc_redirects.is_empty()
+        || cmd.here_string.is_some()
+        || cmd.here_string_carrier.is_some()
+    {
+        return None;
+    }
+    let dup_stderr = match rest {
+        [] => false,
+        [dup]
+            if fd == 1
+                && plain(dup)
+                && dup.kind == RedirectKind::DuplicateOutput
+                && dup.fd == Some(2)
+                && dup.target == "&1" =>
+        {
+            true
+        }
+        _ => return None,
+    };
+    Some(PlannedFiles { fd, dup_stderr })
+}
+
+/// The redirect fields of a node, set aside while its builtin runs.
+struct NodeRedirects {
+    list: Vec<Redirect>,
+    mirrors: [Option<Box<Redirect>>; 4],
+}
+
+fn take_redirects(cmd: &mut CommandNode) -> NodeRedirects {
+    NodeRedirects {
+        list: std::mem::take(&mut cmd.redirects),
+        mirrors: [
+            cmd.redirect_out.take(),
+            cmd.append.take(),
+            cmd.redirect_err.take(),
+            cmd.redirect_err_append.take(),
+        ],
+    }
+}
+
+fn put_redirects(cmd: &mut CommandNode, taken: NodeRedirects) {
+    cmd.redirects = taken.list;
+    let [out, append, err, err_append] = taken.mirrors;
+    cmd.redirect_out = out;
+    cmd.append = append;
+    cmd.redirect_err = err;
+    cmd.redirect_err_append = err_append;
+}
+
 /// What an admitted command word resolves to.
 #[derive(Clone, Copy)]
 pub(in crate::executor) enum ShortDispatch {
@@ -86,16 +180,35 @@ impl Executor {
     /// no redirect, prefix assignment, substitution record or connector.
     fn simple_command_plan(cmd: &CommandNode, expanded: &CommandNode) -> Option<SimpleCommandPlan> {
         let word = cmd.words.first()?;
+        let files = if cmd.redirects.is_empty() {
+            None
+        } else {
+            let files = planned_files(cmd)?;
+            let target = &cmd.redirects[0];
+            if !output_only_builtin(word)
+                || static_word_text(&target.target_metadata.raw).as_ref() != Some(&target.target)
+            {
+                return None;
+            }
+            Some(files)
+        };
+        // Everything below judges the command without its redirects.
+        let stripped = files.map(|_| {
+            let mut stripped = cmd.clone();
+            take_redirects(&mut stripped);
+            stripped
+        });
+        let shape = stripped.as_ref().unwrap_or(cmd);
         if !assignment_helpers::is_expand_fast_literal_word(word)
             || cmd.word_metadata.first()?.raw != *word
             || matches!(word.as_str(), "[" | "]" | "=" | "test")
             || word.starts_with('%')
-            || !command_execute::hot_test_command_is_fast(cmd)
+            || !command_execute::hot_test_command_is_fast(shape)
             // Bare `:` and `D:` have entries of their own further down.
-            || command_prepare::bare_colon_command_is_fast(cmd)
+            || command_prepare::bare_colon_command_is_fast(shape)
             || windows_drive::bare_windows_drive_command_root(cmd).is_some()
-            || Self::command_has_expandable_structure(cmd)
-            || command_is_shell_control_structure(cmd)
+            || Self::command_has_expandable_structure(shape)
+            || command_is_shell_control_structure(shape)
             || cmd.arithmetic_command.is_some()
             || cmd.conditional_command.is_some()
             || cmd.function_command.is_some()
@@ -116,11 +229,17 @@ impl Executor {
                 .iter()
                 .zip(&expanded.words)
                 .all(|(metadata, word)| static_word_text(&metadata.raw).as_ref() == Some(word));
+        let prepared = same_in_every_state.then(|| {
+            let mut prepared = expanded.clone();
+            take_redirects(&mut prepared);
+            Box::new(prepared)
+        });
         Some(SimpleCommandPlan {
             builtin: short_path_builtin(word),
-            expanded: (same_in_every_state
-                && Self::expansion_needs_no_general_step(expanded, short_path_builtin(word)))
-            .then(|| Box::new(expanded.clone())),
+            expanded: prepared.filter(|prepared| {
+                Self::expansion_needs_no_general_step(prepared, short_path_builtin(word))
+            }),
+            files,
         })
     }
 
@@ -153,10 +272,15 @@ impl Executor {
         let expanded = plan.expanded.as_deref()?;
         // A stored trap action has its lines rebased in place at each
         // firing, and a redirect can be spliced into a node the same way.
-        if expanded.line != cmd.line || !command_execute::hot_test_command_is_fast(cmd) {
+        let unchanged = match plan.files {
+            None => command_execute::hot_test_command_is_fast(cmd),
+            Some(files) => planned_files(cmd) == Some(files),
+        };
+        if expanded.line != cmd.line || !unchanged {
             return None;
         }
-        Some((expanded, self.short_dispatch(expanded, plan.builtin)?))
+        let route = self.short_dispatch(expanded, plan.builtin)?;
+        Some((expanded, route))
     }
 
     /// How a command whose words were just expanded may skip the rest of
@@ -211,12 +335,98 @@ impl Executor {
         admitted.then_some(route)
     }
 
+    /// `expanded_simple_command`'s run step. `None` leaves `expanded` as it
+    /// was, for the general path.
+    pub(in crate::executor) fn execute_expanded_short(
+        &mut self,
+        cmd: &CommandNode,
+        expanded: &mut CommandNode,
+    ) -> Option<Result<(), ExecuteError>> {
+        let Some(files) = cmd.cached_command_text.plan()?.files else {
+            let route = self.expanded_simple_command(cmd, expanded)?;
+            return Some(self.execute_short_dispatch(expanded, route));
+        };
+        if planned_files(expanded) != Some(files) {
+            return None;
+        }
+        // The verdicts below are about the command without its redirects.
+        let taken = take_redirects(expanded);
+        let result = self
+            .expanded_simple_command(cmd, expanded)
+            .and_then(|route| self.execute_short_files(cmd, expanded, route, files));
+        if result.is_none() {
+            put_redirects(expanded, taken);
+        }
+        result
+    }
+
+    /// One open, lent to fd 1/2 around the builtin. `None`, with nothing
+    /// created or written, sends the command down the general path: that
+    /// path owns every diagnostic and every special target.
+    pub(in crate::executor) fn execute_short_files(
+        &mut self,
+        cmd: &CommandNode,
+        expanded: &CommandNode,
+        route: ShortDispatch,
+        files: PlannedFiles,
+    ) -> Option<Result<(), ExecuteError>> {
+        if !matches!(route, ShortDispatch::Builtin) {
+            return None;
+        }
+        let endpoint = FdWriteEndpoint::File(self.open_planned_file(cmd.redirects.first()?)?);
+        let dup = files
+            .dup_stderr
+            .then(|| self.fd_table.lend_output(2, endpoint.clone()));
+        let lent = [Some(self.fd_table.lend_output(files.fd, endpoint)), dup];
+        Some(self.run_short_dispatch(cmd, expanded, route, lent))
+    }
+
+    fn open_planned_file(&self, redirect: &Redirect) -> Option<std::rc::Rc<FileFd>> {
+        let target = redirect.target.as_str();
+        if redirect.kind == RedirectKind::Output
+            && self.shell_state.env_vars.shell_option_enabled("noclobber")
+        {
+            return None;
+        }
+        let path = self.session_path(self.redirect_target_filesystem_path_for(redirect, target));
+        if target != "/dev/null" {
+            // Devices, FIFOs, sockets, links and /proc each have rules of
+            // their own; only a regular or absent file is taken here.
+            if target.starts_with("/dev/") || target.starts_with("/proc/") {
+                return None;
+            }
+            match std::fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return None,
+            }
+        }
+        let file = if redirect.kind == RedirectKind::Append {
+            self.open_append_target_for(Some(redirect), target)
+        } else {
+            self.create_redirect_output_for(Some(redirect), target, redirect.clobber)
+        };
+        Some(FileFd::from_redirect_file(file.ok()?, path))
+    }
+
     /// Run an admitted command: the general path without the steps that
     /// only a redirect, a prefix assignment or an expansion can need.
     pub(in crate::executor) fn execute_short_dispatch(
         &mut self,
         cmd: &CommandNode,
         route: ShortDispatch,
+    ) -> Result<(), ExecuteError> {
+        self.run_short_dispatch(cmd, cmd, route, [None, None])
+    }
+
+    /// `node` is the command as written (verdicts and diagnostics read it);
+    /// `cmd` is what runs.
+    fn run_short_dispatch(
+        &mut self,
+        node: &CommandNode,
+        cmd: &CommandNode,
+        route: ShortDispatch,
+        lent: [Option<LentOutput>; 2],
     ) -> Result<(), ExecuteError> {
         let Some(word) = cmd.words.first() else {
             return Ok(());
@@ -238,15 +448,17 @@ impl Executor {
         };
         let dispatch_result = match function_result {
             Some(result) => result,
-            None => self.dispatch_admitted_builtin(cmd, word),
+            None => self.dispatch_admitted_builtin(node, cmd, word, lent),
         };
-        self.finish_simple_dispatch(cmd, dispatch_result)
+        self.finish_simple_dispatch(node, dispatch_result)
     }
 
     fn dispatch_admitted_builtin(
         &mut self,
+        node: &CommandNode,
         cmd: &CommandNode,
         word: &str,
+        lent: [Option<LentOutput>; 2],
     ) -> Result<(), ExecuteError> {
         let previous_command_name = self.assignment_command_name.replace(word.to_string());
         // apply_temporary_assignments for an empty list: builtins look at
@@ -270,6 +482,12 @@ impl Executor {
             self.exit_code = 1;
         }
         super::shell_options::flush_process_stdout();
+        // Before any trap or verdict: the redirect ends with the builtin.
+        // Reverse order of lending.
+        let [file, dup] = lent;
+        for borrowed in [file, dup].into_iter().flatten() {
+            self.fd_table.return_output(borrowed);
+        }
         self.external_dispatch_ran.set(saved_external_marker);
         if !self.shell_state.procsub_adhoc_carriers.borrow().is_empty() {
             self.finish_process_substitutions(ProcessSubstitutionFiles::default())?;
@@ -277,7 +495,7 @@ impl Executor {
         self.finish_assignment_output_process_substitutions_for_command(cmd)?;
         self.restore_temporary_assignments(Vec::new());
         self.update_underscore_parameter(cmd);
-        self.simple_command_outcome(cmd, result, previous_command_name)
+        self.simple_command_outcome(node, result, previous_command_name)
     }
 }
 
@@ -410,6 +628,38 @@ mod tests {
         assert!(executor.static_simple_command(&ast.commands[0]).is_some());
         ast.commands[0].line = ast.commands[0].line.map(|line| line + 7);
         assert!(executor.static_simple_command(&ast.commands[0]).is_none());
+    }
+
+    #[test]
+    fn literal_file_redirects_are_planned() {
+        for (source, admitted) in [
+            ("echo a >/dev/null", true),
+            ("echo a >>/dev/null", true),
+            ("declare x=1 2>/dev/null", true),
+            ("true >/dev/null 2>&1", true),
+            ("echo a 2>&1 >/dev/null", false),
+            ("echo a >$f", false),
+            ("echo a >/dev/n*", false),
+            ("echo a 3>/dev/null", false),
+            ("echo a {v}>/dev/null", false),
+            ("echo a >/dev/null >/dev/null", false),
+            ("eval : >/dev/null", false),
+        ] {
+            let ast = parsed(source);
+            let cmd = &ast.commands[0];
+            let mut executor = Executor::new();
+            for _ in 0..3 {
+                let _ = executor.execute_command(cmd);
+            }
+            let planned = executor
+                .static_simple_command(cmd)
+                .is_some_and(|(expanded, _)| expanded.redirects.is_empty())
+                && cmd
+                    .cached_command_text
+                    .plan()
+                    .is_some_and(|plan| plan.files.is_some());
+            assert_eq!(planned, admitted, "{source}");
+        }
     }
 
     #[test]
