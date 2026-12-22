@@ -87,6 +87,34 @@ impl Executor {
         name: &str,
     ) -> Option<String> {
         let (var_name, pattern, replacement, global) = parse_parameter_replacement(name)?;
+        // Fast path for plain set scalar variables with plain ASCII pattern and
+        // replacement (no quotes, expansions, escapes, tilde, `&`, or internal
+        // storage markers): skips pattern/replacement/value cloning and the 6x
+        // `dequote_storage_marks` allocation passes.
+        if is_shell_name(var_name)
+            && pattern.bytes().all(|b| {
+                (b.is_ascii_graphic() || b == b' ')
+                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~')
+            })
+            && replacement.bytes().all(|b| {
+                (b.is_ascii_graphic() || b == b' ')
+                    && !matches!(
+                        b,
+                        b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~' | b'&'
+                    )
+            })
+        {
+            match self.plain_scalar_value_ref(var_name) {
+                Some(Some(value))
+                    if !value
+                        .bytes()
+                        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE)) =>
+                {
+                    return Some(self.replace_patsub_pattern(value, pattern, replacement, global));
+                }
+                _ => {}
+            }
+        }
         // GNU subst.c:9362-9367 parameter_brace_patsub: an unset parameter
         // word returns NULL before getpattern, so neither the pattern nor
         // the replacement is expanded (rubash#3501).

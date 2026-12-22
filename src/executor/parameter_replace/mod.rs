@@ -125,8 +125,60 @@ fn replace_parameter_pattern_inner(
         // `\x14` is the internal marker for a literal backslash decoded by
         // decode_parameter_pattern_quotes; plain string replacement must
         // match the real `\` character in the value.
-        let literal = normalize_parameter_pattern_backslashes(pattern);
-        return replace_with_amp(value, &literal, replacement, global, nocase, expand_amp);
+        let owned_literal;
+        let literal = if !pattern.contains(crate::executor::markers::DATA_BACKSLASH)
+            && !pattern.contains(crate::executor::markers::PATTERN_LITERAL_BACKSLASH)
+        {
+            pattern
+        } else {
+            owned_literal = normalize_parameter_pattern_backslashes(pattern);
+            owned_literal.as_str()
+        };
+        if !nocase && !value.contains(literal) {
+            return value.to_string();
+        }
+        return replace_with_amp(value, literal, replacement, global, nocase, expand_amp);
+    }
+
+    // Single-`*` glob fast path (`pre*suf`, `pre*`, `*suf`) when case-sensitive,
+    // gate-clean, and free of `?`/`[`/`\`/extglob: greedy leftmost-start /
+    // rightmost-end match runs in O(n) with zero `Vec`/`HashSet` allocations.
+    if !nocase
+        && pattern_pair_gates_clean(pattern, value)
+        && !(extglob && pattern_uses_extglob_syntax(pattern))
+        && !pattern.bytes().any(|b| matches!(b, b'?' | b'[' | b'\\'))
+    {
+        match pattern.split_once('*') {
+            Some((pre, suf)) if !suf.contains('*') && !(pre.is_empty() && suf.is_empty()) => {
+                let matched_span = if pre.is_empty() {
+                    value.rfind(suf).map(|pos| (0usize, pos + suf.len()))
+                } else if let Some(start) = value.find(pre) {
+                    if suf.is_empty() {
+                        Some((start, value.len()))
+                    } else {
+                        let tail_start = start + pre.len();
+                        value[tail_start..]
+                            .rfind(suf)
+                            .map(|rel| (start, tail_start + rel + suf.len()))
+                    }
+                } else {
+                    None
+                };
+                return match matched_span {
+                    None => value.to_string(),
+                    Some((start, end)) => {
+                        let rep = amp(&value[start..end]);
+                        let mut out =
+                            String::with_capacity(value.len() - (end - start) + rep.len());
+                        out.push_str(&value[..start]);
+                        out.push_str(&rep);
+                        out.push_str(&value[end..]);
+                        out
+                    }
+                };
+            }
+            _ => {}
+        }
     }
 
     // A quoted backslash in a replacement pattern is a literal character,
@@ -336,6 +388,16 @@ pub(in crate::executor) fn find_parameter_prefix_match(
     }
 
     let prechecked = pattern_pair_gates_clean(pattern, value);
+    if prechecked && !pattern_contains_glob(pattern) {
+        if !nocase {
+            return value.starts_with(pattern).then_some(pattern.len());
+        }
+        if value.is_ascii() && pattern.is_ascii() {
+            return (value.len() >= pattern.len()
+                && value.as_bytes()[..pattern.len()].eq_ignore_ascii_case(pattern.as_bytes()))
+            .then_some(pattern.len());
+        }
+    }
     let candidate_matches = |word: &str| {
         if prechecked {
             parameter_pattern_match_prechecked(pattern, word, nocase, extglob)
@@ -384,6 +446,19 @@ pub(in crate::executor) fn find_parameter_suffix_match(
     }
 
     let prechecked = pattern_pair_gates_clean(pattern, value);
+    if prechecked && !pattern_contains_glob(pattern) {
+        if !nocase {
+            return value
+                .ends_with(pattern)
+                .then_some(value.len() - pattern.len());
+        }
+        if value.is_ascii() && pattern.is_ascii() {
+            return (value.len() >= pattern.len()
+                && value.as_bytes()[value.len() - pattern.len()..]
+                    .eq_ignore_ascii_case(pattern.as_bytes()))
+            .then_some(value.len() - pattern.len());
+        }
+    }
     let candidate_matches = |word: &str| {
         if prechecked {
             parameter_pattern_match_prechecked(pattern, word, nocase, extglob)
@@ -664,3 +739,76 @@ pub(in crate::executor) use transform_and_quote::{
     ParameterTransform,
 };
 use transform_and_quote::{expand_replacement_amp, replace_with_amp, shouldexp_replacement};
+
+#[cfg(test)]
+mod param_subst_miss_fastpath_tests {
+    use super::replace_parameter_pattern;
+
+    #[test]
+    fn literal_and_anchored_misses_and_hits_match_gnu() {
+        assert_eq!(
+            replace_parameter_pattern("hello world", "zzz", "yyy", false, false, true, false),
+            "hello world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "zzz", "yyy", true, false, true, false),
+            "hello world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "#zzz", "yyy", false, false, true, false),
+            "hello world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "%zzz", "yyy", false, false, true, false),
+            "hello world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "#hello", "HI", false, false, true, false),
+            "HI world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "%world", "EARTH", false, false, true, false),
+            "hello EARTH"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "#HELLO", "HI", false, true, true, false),
+            "HI world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello world", "%WORLD", "EARTH", false, true, true, false),
+            "hello EARTH"
+        );
+    }
+
+    #[test]
+    fn single_star_glob_handles_misses_and_greedy_hits() {
+        assert_eq!(
+            replace_parameter_pattern("hello world", "z*z", "X", false, false, true, false),
+            "hello world"
+        );
+        assert_eq!(
+            replace_parameter_pattern("a1b2a3b4", "a*b", "X", false, false, true, false),
+            "X4"
+        );
+        assert_eq!(
+            replace_parameter_pattern("a1b2a3b4", "a*b", "X", true, false, true, false),
+            "X4"
+        );
+        assert_eq!(
+            replace_parameter_pattern("1b2b3", "*b", "X", false, false, true, false),
+            "X3"
+        );
+        assert_eq!(
+            replace_parameter_pattern("hello", "l*", "X", false, false, true, false),
+            "heX"
+        );
+        assert_eq!(
+            replace_parameter_pattern("a", "a*a", "X", false, false, true, false),
+            "a"
+        );
+        assert_eq!(
+            replace_parameter_pattern("a1b2b", "a*b", "[&]", false, false, true, false),
+            "[a1b2b]"
+        );
+    }
+}
