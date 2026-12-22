@@ -17,7 +17,7 @@ fn eval_command_has_no_redirects(cmd: &CommandNode) -> bool {
 fn eval_source_needs_reparse_cleanup(source: &str) -> bool {
     source
         .bytes()
-        .any(|b| !((b >= 0x20 && b < 0x7f && b != b'`') || b == b'\n' || b == b'\t'))
+        .any(|b| !(((0x20..0x7f).contains(&b) && b != b'`') || b == b'\n' || b == b'\t'))
 }
 
 fn eval_source_has_delimiter_bytes(source: &str) -> bool {
