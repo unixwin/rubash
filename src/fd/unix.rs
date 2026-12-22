@@ -474,6 +474,32 @@ pub fn dup_adopted_fd(fd: u32) -> Option<HANDLE> {
 /// coproc parent pipe subst.c:6392, saved stdout subst.c:7037).
 pub(crate) const HIGH_FD_MAX: i32 = 256;
 
+/// Grow the kernel descriptor table to cover [`HIGH_FD_MAX`] while the
+/// process is still single-threaded.
+///
+/// `move_to_high_fd` lands internal descriptors just below 256, past the
+/// 64 slots a process is born with. Linux grows the table on that first
+/// dup2, and when the table is shared between threads `expand_files`
+/// must wait out a full RCU grace period (`synchronize_rcu`) first:
+/// 13-50 ms of idle wall time. The shell always runs on a second thread,
+/// so every launch with a terminal on stdin, or with any inherited
+/// descriptor above 2, paid it at startup. GNU bash is single-threaded
+/// and never does. A table never shrinks, so growing it before the first
+/// spawn removes the wait for the life of the process.
+///
+/// Best effort: with fds 0-2 all closed, or a low `ulimit -n`, nothing is
+/// opened and the later dup2 simply pays the wait as before.
+pub fn pregrow_fd_table() {
+    let slot = high_fd_ceiling() - 1;
+    for fd in 0..3 {
+        let probe = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, slot) };
+        if probe >= 0 {
+            unsafe { libc::close(probe) };
+            return;
+        }
+    }
+}
+
 /// The scan ceiling of `move_to_high_fd` with maxfd=-1: the live
 /// descriptor-table size (`sysconf(_SC_OPEN_MAX)`, the
 /// getdtablesize(2) equivalent bash's compat layer resolves to),

@@ -52,6 +52,11 @@ pub use debugger::{
 #[cfg(feature = "alloc-counter")]
 pub use alloc_counter::{alloc_stats, reset_alloc_stats, AllocStats};
 
+/// Binary-only startup hook; see `fd::unix::pregrow_fd_table`.
+#[cfg(unix)]
+#[doc(hidden)]
+pub use fd::pregrow_fd_table;
+
 // Re-export commonly used types
 #[cfg(windows)]
 pub use executor::{ElevationOutput, ElevationRequest, SudoMode};

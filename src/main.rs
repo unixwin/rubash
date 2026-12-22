@@ -119,6 +119,10 @@ fn mask_parked_initial_thread_signals() -> Option<libc::sigset_t> {
 fn main() {
     drop_undecodable_environment_entries();
 
+    // Must precede the spawn below: see `pregrow_fd_table`.
+    #[cfg(unix)]
+    rubash::pregrow_fd_table();
+
     #[cfg(unix)]
     let saved_sigmask = mask_parked_initial_thread_signals();
 
