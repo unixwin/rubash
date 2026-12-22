@@ -1122,6 +1122,32 @@ fn comparable_char(ch: char, nocase: bool) -> char {
     }
 }
 
+/// GNU lib/glob/sm_loop.c:470 (`udequote_pathname` on the `[:class:]` name):
+/// strip single escape/quote-marker introducers inside a POSIX character class
+/// name so `[[:"alpha":]]`, `[[:'alpha':]]`, `[[:al"ph"a:]]`, and `[[:\alpha:]]`
+/// resolve to `"alpha"` while `[[:\\alpha:]]` keeps a literal `\` and fails
+/// lookup (rubash#4683).
+fn dequote_posix_class_name(raw: &[char]) -> String {
+    let mut class = String::with_capacity(raw.len());
+    let mut i = 0usize;
+    while i < raw.len() {
+        if matches!(
+            raw[i],
+            '\\' | crate::executor::markers::PATTERN_LITERAL_BACKSLASH
+                | crate::executor::markers::CTLESC
+                | crate::executor::markers::DATA_BACKSLASH
+        ) {
+            i += 1;
+        }
+        if i >= raw.len() {
+            break;
+        }
+        class.push(raw[i]);
+        i += 1;
+    }
+    class
+}
+
 fn bracket_posix_class_matches(
     pattern: &[char],
     start: usize,
@@ -1133,8 +1159,11 @@ fn bracket_posix_class_matches(
 
     let mut end = start + 2;
     while end + 1 < pattern.len() {
+        if pattern[end] == ']' {
+            return None;
+        }
         if pattern[end] == ':' && pattern[end + 1] == ']' {
-            let class: String = pattern[start + 2..end].iter().collect();
+            let class = dequote_posix_class_name(&pattern[start + 2..end]);
             return Some((posix_class_matches(&class, candidate), end + 2));
         }
         end += 1;
