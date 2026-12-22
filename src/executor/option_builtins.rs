@@ -28,15 +28,16 @@ impl Executor {
         {
             // GNU builtins/hash.def:141-144 (rubash#1054): POSIX mode is silent
             // when listing an empty hash table.
-            let out: &[u8] = if crate::builtins::set::shell_option_enabled(
-                &self.shell_state.env_vars,
-                "posix",
-            ) {
-                b""
+            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix") {
+                self.write_buffered_builtin_output(cmd, &[], &[])?;
             } else {
-                b"hash: hash table empty\n"
-            };
-            self.write_buffered_builtin_output(cmd, out, &[])?;
+                // Route non-empty listing through the ordered chunk path so
+                // stdout write failures (e.g. /dev/full) emit the builtin
+                // diagnostic and fold exit status to 1.
+                let log = super::trap_stack_builtins::OrderedOutputLog::new();
+                let _ = log.stdout_writer().write_all(b"hash: hash table empty\n");
+                self.write_buffered_builtin_output_chunks(cmd, &log)?;
+            }
             return Ok(0);
         }
         // TODO(redir.c/builtins/hash.def): Redirections are command-level in
