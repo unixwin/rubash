@@ -1,12 +1,73 @@
 use super::number::{invalid_number_error, parse_i64};
 use super::{next_arg, FormatSpec, ParsedFormat, ParsedNumber};
 
+/// Stack-backed raw directive accumulator: avoids heap-allocating `spec.raw`
+/// on every valid non-time `%s`/`%d`/`%x` directive while preserving exact raw
+/// text for truncated or invalid `%(...)` directives.
+struct StackRaw {
+    buf: [u8; 32],
+    len: usize,
+    spill: Option<String>,
+}
+
+impl StackRaw {
+    #[inline]
+    fn new() -> Self {
+        let mut buf = [0u8; 32];
+        buf[0] = b'%';
+        Self {
+            buf,
+            len: 1,
+            spill: None,
+        }
+    }
+
+    #[inline]
+    fn push_char(&mut self, ch: char) {
+        if let Some(ref mut s) = self.spill {
+            s.push(ch);
+            return;
+        }
+        let mut enc = [0u8; 4];
+        let bytes = ch.encode_utf8(&mut enc).as_bytes();
+        if self.len + bytes.len() <= self.buf.len() {
+            self.buf[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        } else {
+            let mut s = String::with_capacity(self.len + bytes.len() + 16);
+            s.push_str(std::str::from_utf8(&self.buf[..self.len]).unwrap_or("%"));
+            s.push(ch);
+            self.spill = Some(s);
+        }
+    }
+
+    fn into_string(self) -> String {
+        if let Some(s) = self.spill {
+            s
+        } else {
+            std::str::from_utf8(&self.buf[..self.len])
+                .unwrap_or("%")
+                .to_string()
+        }
+    }
+
+    fn into_rescan_after_percent(self) -> String {
+        if let Some(s) = self.spill {
+            s[1..].to_string()
+        } else {
+            std::str::from_utf8(&self.buf[1..self.len])
+                .unwrap_or("")
+                .to_string()
+        }
+    }
+}
+
 pub(super) fn parse_format_spec<I>(chars: &mut std::iter::Peekable<I>) -> ParsedFormat
 where
     I: Iterator<Item = char>,
 {
     let mut spec = FormatSpec::default();
-    let mut raw = String::from("%");
+    let mut raw = StackRaw::new();
 
     while let Some(flag) = chars.peek().copied() {
         match flag {
@@ -18,69 +79,65 @@ where
             '\'' => {}
             _ => break,
         }
-        raw.push(flag);
+        raw.push_char(flag);
         chars.next();
     }
 
     if chars.peek() == Some(&'*') {
         chars.next();
-        raw.push('*');
+        raw.push_char('*');
         spec.width_from_arg = true;
     } else {
-        let (width, digits) = read_usize_with_digits(chars);
-        raw.push_str(&digits);
+        let (width, overflow_digits) = read_i32_or_overflow(chars, &mut raw);
         // GNU printf.def:897-901 decodeint(): inline field width is an
         // int; values outside i32 range return 0 (overflow_retval). Clamp
         // to avoid huge padding allocation (issue #90).
-        match width.and_then(|w| i32::try_from(w).ok()) {
-            Some(w) => spec.width = Some(w as usize),
-            None if width.is_some() => {
-                spec.width = Some(0);
-                spec.inline_width_overflow = true;
-                spec.width_digits = Some(digits);
-            }
-            None => {}
+        if let Some(digits) = overflow_digits {
+            spec.width = Some(0);
+            spec.inline_width_overflow = true;
+            spec.width_digits = Some(digits);
+        } else if let Some(w) = width {
+            spec.width = Some(w as usize);
         }
     }
     if chars.peek() == Some(&'.') {
         chars.next();
-        raw.push('.');
+        raw.push_char('.');
         if chars.peek() == Some(&'*') {
             chars.next();
-            raw.push('*');
+            raw.push_char('*');
             spec.precision_from_arg = true;
         } else {
-            let (precision, digits) = read_usize_with_digits(chars);
-            raw.push_str(&digits);
+            let (precision, overflow_digits) = read_i32_or_overflow(chars, &mut raw);
             // GNU printf.def:912-918 decodeint(): inline precision is an
             // int; values outside i32 range return -1 (overflow_retval,
             // meaning "no precision"). A missing digit string is treated
             // as precision 0.
-            match precision.and_then(|p| i32::try_from(p).ok()) {
-                Some(p) => spec.precision = Some(p as usize),
-                None if precision.is_some() => {
-                    // Overflow: GNU's printstr adjusts pr back to
-                    // `precision` (0 from printf_builtin), yielding
-                    // precision 0, not -1. The %Q adjustment in
-                    // printf_builtin instead decodes to -1 (no truncation)
-                    // and re-derives the precision from the quoted length,
-                    // so the overflow flag -- not this clamp -- drives it.
-                    spec.precision = Some(0);
-                    spec.inline_precision_overflow = true;
-                    spec.precision_digits = Some(digits);
-                }
-                None => spec.precision = Some(0),
+            if let Some(digits) = overflow_digits {
+                // Overflow: GNU's printstr adjusts pr back to
+                // `precision` (0 from printf_builtin), yielding
+                // precision 0, not -1. The %Q adjustment in
+                // printf_builtin instead decodes to -1 (no truncation)
+                // and re-derives the precision from the quoted length,
+                // so the overflow flag -- not this clamp -- drives it.
+                spec.precision = Some(0);
+                spec.inline_precision_overflow = true;
+                spec.precision_digits = Some(digits);
+            } else if let Some(p) = precision {
+                spec.precision = Some(p as usize);
+            } else {
+                spec.precision = Some(0);
             }
         }
     }
 
     if chars.peek() == Some(&'(') {
         chars.next();
-        raw.push('(');
+        raw.push_char('(');
         let mut time_format = String::new();
         let mut depth = 1;
         for ch in chars.by_ref() {
-            raw.push(ch);
+            raw.push_char(ch);
             match ch {
                 '(' => {
                     depth += 1;
@@ -102,7 +159,7 @@ where
             // names '\0' and the directive is rescanned as literal text
             // (rubash#1490).
             return ParsedFormat::InvalidTime {
-                rescan: raw[1..].to_string(),
+                rescan: raw.into_rescan_after_percent(),
             };
         }
         spec.time_format = Some(time_format);
@@ -115,7 +172,7 @@ where
         if length == 'l' {
             spec.wide = true;
         }
-        raw.push(length);
+        raw.push_char(length);
         chars.next();
     }
 
@@ -127,14 +184,19 @@ where
         // directive is the printf.def:483 missing-format-character error.
         if spec.time_format.is_some() {
             return ParsedFormat::InvalidTime {
-                rescan: raw[1..].to_string(),
+                rescan: raw.into_rescan_after_percent(),
             };
         }
-        return ParsedFormat::Missing(raw);
+        return ParsedFormat::Missing(raw.into_string());
     };
-    raw.push(specifier);
     spec.specifier = specifier;
-    spec.raw = raw;
+    // `spec.raw` is only consulted when a `%(...)` directive is followed by a
+    // specifier other than `T` (to rescan `&spec.raw[1..]`). Skip allocating it
+    // on every ordinary conversion.
+    if spec.time_format.is_some() && specifier != 'T' {
+        raw.push_char(specifier);
+        spec.raw = raw.into_string();
+    }
     ParsedFormat::Spec(spec)
 }
 
@@ -208,20 +270,72 @@ pub(super) fn resolve_dynamic_format_args(
     errors
 }
 
-fn read_usize_with_digits<I>(chars: &mut std::iter::Peekable<I>) -> (Option<usize>, String)
+/// Read an inline ASCII decimal width/precision without heap allocation when
+/// it fits in `i32`. Mirrors `digits.parse::<usize>().ok()` + `i32::try_from`:
+/// returns `(Some(val), None)` for an in-range `i32`, `(None, Some(digits))`
+/// when digits fit in `usize` but exceed `i32::MAX`, and `(None, None)` when
+/// no digits were present or they overflowed `usize`.
+fn read_i32_or_overflow<I>(
+    chars: &mut std::iter::Peekable<I>,
+    raw: &mut StackRaw,
+) -> (Option<i32>, Option<String>)
 where
     I: Iterator<Item = char>,
 {
-    let mut digits = String::new();
+    let mut saw_digit = false;
+    let mut val: usize = 0;
+    let mut usize_overflowed = false;
+    let mut digit_buf = [0u8; 32];
+    let mut digit_len = 0usize;
+    let mut overflow_str: Option<String> = None;
+
     while let Some(ch) = chars.peek().copied() {
         if !ch.is_ascii_digit() {
             break;
         }
-        digits.push(ch);
+        saw_digit = true;
+        raw.push_char(ch);
         chars.next();
+        if usize_overflowed {
+            continue;
+        }
+        let d = (ch as u8 - b'0') as usize;
+        match val.checked_mul(10).and_then(|v| v.checked_add(d)) {
+            Some(next) => {
+                val = next;
+                if let Some(ref mut s) = overflow_str {
+                    s.push(ch);
+                } else if digit_len < digit_buf.len() {
+                    digit_buf[digit_len] = ch as u8;
+                    digit_len += 1;
+                } else {
+                    let mut s = String::with_capacity(digit_len + 8);
+                    s.push_str(std::str::from_utf8(&digit_buf[..digit_len]).unwrap_or(""));
+                    s.push(ch);
+                    overflow_str = Some(s);
+                }
+            }
+            None => {
+                usize_overflowed = true;
+                overflow_str = None;
+            }
+        }
     }
 
-    (digits.parse().ok(), digits)
+    if !saw_digit || usize_overflowed {
+        return (None, None);
+    }
+    match i32::try_from(val) {
+        Ok(w) => (Some(w), None),
+        Err(_) => {
+            let digits = overflow_str.unwrap_or_else(|| {
+                std::str::from_utf8(&digit_buf[..digit_len])
+                    .unwrap_or("")
+                    .to_string()
+            });
+            (None, Some(digits))
+        }
+    }
 }
 
 pub(super) fn valid_format_specifier(specifier: char) -> bool {
@@ -250,4 +364,42 @@ pub(super) fn valid_format_specifier(specifier: char) -> bool {
             | 'n'
             | 'T'
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_format_spec_inline_overflow_matches_usize_then_i32() {
+        // Fits in usize but exceeds i32::MAX -> inline overflow flagged.
+        let mut chars = "3000000000.3000000001s".chars().peekable();
+        match parse_format_spec(&mut chars) {
+            ParsedFormat::Spec(spec) => {
+                assert!(spec.inline_width_overflow);
+                assert_eq!(spec.width, Some(0));
+                assert_eq!(spec.width_digits.as_deref(), Some("3000000000"));
+                assert!(spec.inline_precision_overflow);
+                assert_eq!(spec.precision, Some(0));
+                assert_eq!(spec.precision_digits.as_deref(), Some("3000000001"));
+            }
+            _ => panic!("expected ParsedFormat::Spec"),
+        }
+
+        // Overflows usize -> matches digits.parse::<usize>().ok() == None.
+        let mut chars = "99999999999999999999.99999999999999999999s"
+            .chars()
+            .peekable();
+        match parse_format_spec(&mut chars) {
+            ParsedFormat::Spec(spec) => {
+                assert!(!spec.inline_width_overflow);
+                assert_eq!(spec.width, None);
+                assert_eq!(spec.width_digits, None);
+                assert!(!spec.inline_precision_overflow);
+                assert_eq!(spec.precision, Some(0));
+                assert_eq!(spec.precision_digits, None);
+            }
+            _ => panic!("expected ParsedFormat::Spec"),
+        }
+    }
 }
