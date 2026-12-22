@@ -41,6 +41,8 @@ mod issue4682_quoted_null_field_anchoring;
 mod issue4684_unquoted_command_word_escape;
 #[path = "issues_4600_4799/issue4685_completion_list_wire.rs"]
 mod issue4685_completion_list_wire;
+#[path = "issues_4600_4799/issue4688_indirect_patsub_single_expand.rs"]
+mod issue4688_indirect_patsub_single_expand;
 #[path = "issues_4600_4799/issue4689_arith_nonfatal_array_len_nounset.rs"]
 mod issue4689_arith_nonfatal_array_len_nounset;
 #[path = "issues_4600_4799/issue4689_scalar_parens_nounset_and_keys.rs"]

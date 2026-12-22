@@ -136,6 +136,16 @@ impl Executor {
         {
             return Some(value);
         }
+        self.apply_braced_replacement_to_target(var_name, &pattern, &replacement, global)
+    }
+
+    fn apply_braced_replacement_to_target(
+        &self,
+        var_name: &str,
+        pattern: &str,
+        replacement: &str,
+        global: bool,
+    ) -> Option<String> {
         if matches!(var_name, "@" | "*") {
             // GNU pos_params_pat_subst (subst.c:9322) ->
             // string_list_pos_params (subst.c:3030-3074): `*` joins through
@@ -177,7 +187,7 @@ impl Executor {
                 self.shell_state
                     .positional_window()
                     .iter()
-                    .map(|value| self.replace_patsub_pattern(value, &pattern, &replacement, global))
+                    .map(|value| self.replace_patsub_pattern(value, pattern, replacement, global))
                     .collect::<Vec<_>>()
                     .join(&separator),
             );
@@ -190,8 +200,8 @@ impl Executor {
             if index == 0 {
                 return Some(self.replace_patsub_pattern(
                     &self.script_name_value(),
-                    &pattern,
-                    &replacement,
+                    pattern,
+                    replacement,
                     global,
                 ));
             }
@@ -202,8 +212,8 @@ impl Executor {
                     .map(|value| {
                         self.replace_patsub_pattern(
                             &value.replace(crate::executor::markers::QUOTED_WORD_PREFIX, ""),
-                            &pattern,
-                            &replacement,
+                            pattern,
+                            replacement,
                             global,
                         )
                     })
@@ -214,10 +224,10 @@ impl Executor {
             // subst.c:9837-9852: the single-char specials (`#`, `?`, `-`,
             // `@`, `*`, `$`, `0`, `!`) are valid pattern-substitution
             // names — `${#/x/y}` substitutes on $#.
-            return Some(self.replace_patsub_pattern(&value, &pattern, &replacement, global));
+            return Some(self.replace_patsub_pattern(&value, pattern, replacement, global));
         }
         if let Some(value) = self.array_element_parameter_value(var_name) {
-            return Some(self.replace_patsub_pattern(&value, &pattern, &replacement, global));
+            return Some(self.replace_patsub_pattern(&value, pattern, replacement, global));
         }
         if let Some(array_name) = var_name
             .strip_suffix("[@]")
@@ -231,7 +241,7 @@ impl Executor {
                         let values = array_values(value)
                             .into_iter()
                             .map(|value| {
-                                self.replace_patsub_pattern(&value, &pattern, &replacement, global)
+                                self.replace_patsub_pattern(&value, pattern, replacement, global)
                             })
                             .collect::<Vec<_>>();
                         self.join_expanded_array_values(values, var_name)
@@ -247,9 +257,7 @@ impl Executor {
             // the nameref chain resolution the old inline code performed.
             return Some(
                 self.parameter_pattern_scalar_value(var_name)
-                    .map(|value| {
-                        self.replace_patsub_pattern(&value, &pattern, &replacement, global)
-                    })
+                    .map(|value| self.replace_patsub_pattern(&value, pattern, replacement, global))
                     .unwrap_or_default(),
             );
         }
@@ -572,9 +580,13 @@ impl Executor {
             if !Self::is_valid_indirect_target(&t) {
                 return Some(String::new());
             }
-            let rep = if global { "//" } else { "/" };
-            let inner = format!("{t}{rep}{pattern}/{replacement}");
-            return self.expand_braced_replacement_parameter(&inner);
+            // rubash#4688: `pattern` and `replacement` are already expanded once
+            // by `expand_braced_replacement_parameter`. Dispatch directly to the
+            // target evaluator instead of re-formatting `{t}{rep}{pattern}/{replacement}`
+            // and re-entering `expand_braced_replacement_parameter`, which
+            // double-expanded both words and misread literal quote/slash chars
+            // (e.g. `${!1//\'/\047}` -> `pattern="'"` -> spurious unclosed `'`).
+            return self.apply_braced_replacement_to_target(&t, pattern, replacement, global);
         }
 
         let target_expr = self.shell_state.env_vars.get(indirect_name)?;
