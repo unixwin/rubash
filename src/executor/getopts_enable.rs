@@ -57,20 +57,19 @@ impl Executor {
             word_index = 2;
         }
 
-        let optstring = cmd.words[word_index].clone();
+        let optstring = cmd.words[word_index].as_str();
         // getopts.def dogetopts: the option scan (sh_getopt) runs and binds
         // OPTIND before any variable binding, so OPTIND still advances when
         // the name fails to bind afterwards (getopts7.sub:
         // `getopts :ab: opt-var "$@"` consumes -a, reports the identifier
         // error, and the loop stops with the option consumed).
-        let variable = cmd.words[word_index + 1].clone();
+        let variable = cmd.words[word_index + 1].as_str();
         // Borrow the argument window instead of cloning it: every read
-        // below completes before the binding calls (the current word is
-        // consumed into `option_chars`, the separate-argument value is
-        // cloned at its read point, and `args.len()` is a by-value
-        // read), so no call observes a window the binds could move.
-        // Cloning made every getopts call O($#) — a scan over thousands
-        // of positionals paid a full Vec<String> clone per option.
+        // below completes before the binding calls (the current word's
+        // option char and optional inline tail are extracted before mutating
+        // shell state, the separate-argument value is cloned at its read
+        // point, and `args.len()` is a by-value read), so no call observes a
+        // window the binds could move.
         let args: &[String] = if cmd.words.len() > word_index + 2 {
             &cmd.words[word_index + 2..]
         } else {
@@ -78,44 +77,60 @@ impl Executor {
         };
 
         let silent = optstring.starts_with(':');
-        let optspec: &str = if silent { &optstring[1..] } else { &optstring };
+        let optspec: &str = if silent { &optstring[1..] } else { optstring };
         let mut optind = self.getopts_start_optind();
-        let mut offset = self
+        let prev_offset = self
             .shell_state
             .env_vars
             .get("__RUBASH_GETOPTS_OFFSET")
             .and_then(|value| value.parse::<usize>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(1);
+        let mut offset = prev_offset;
 
         let Some(current) = args.get(optind.saturating_sub(1)) else {
-            self.getopts_finish_eof(variable.as_str(), args.len() + 1, stderr);
+            self.getopts_finish_eof(variable, args.len() + 1, stderr);
             return 1;
         };
         if offset == 1 {
             if current == "--" {
-                self.getopts_finish_eof(variable.as_str(), optind + 1, stderr);
+                self.getopts_finish_eof(variable, optind + 1, stderr);
                 return 1;
             }
             if current == "-" || !current.starts_with('-') {
-                self.getopts_finish_eof(variable.as_str(), optind, stderr);
+                self.getopts_finish_eof(variable, optind, stderr);
                 return 1;
             }
         }
 
-        let option_chars: Vec<char> = current.chars().collect();
-        let Some(option) = option_chars.get(offset).copied() else {
-            self.getopts_finish_eof(variable.as_str(), optind + 1, stderr);
-            return 1;
+        // Extract the option character and the byte offset immediately after
+        // it without allocating a `Vec<char>`.
+        let (option, after_opt_byte) = if current.is_ascii() {
+            let bytes = current.as_bytes();
+            let Some(&b) = bytes.get(offset) else {
+                self.getopts_finish_eof(variable, optind + 1, stderr);
+                return 1;
+            };
+            (char::from(b), offset + 1)
+        } else {
+            let mut chars = current.char_indices();
+            let Some((byte_idx, ch)) = chars.nth(offset) else {
+                self.getopts_finish_eof(variable, optind + 1, stderr);
+                return 1;
+            };
+            (ch, byte_idx + ch.len_utf8())
         };
 
-        let consumed_arg = offset + 1 >= option_chars.len();
+        let consumed_arg = after_opt_byte >= current.len();
         if consumed_arg {
             optind += 1;
             offset = 1;
         } else {
             offset += 1;
         }
+
+        let mut opt_buf = [0u8; 4];
+        let option_str = option.encode_utf8(&mut opt_buf);
 
         // GNU lib/sh/getopt.c sh_getopt: ':' is never a valid option letter
         // even when it appears in optspec (e.g. `::a`, `a:`, `:a:`).
@@ -132,9 +147,7 @@ impl Executor {
             // A name bind that died in the OPTIND arithmetic evaluation
             // (name == "OPTIND", value "?") abandons the call before the
             // OPTARG step runs (rubash#1270).
-            self.shell_state
-                .env_vars
-                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), offset.to_string());
+            self.write_getopts_offset(offset, prev_offset);
             // The scan-time diagnostic comes out of sh_getopt itself,
             // BEFORE dogetopts binds OPTIND (line 243) — with a readonly
             // OPTIND the `illegal option` line precedes the readonly
@@ -143,16 +156,15 @@ impl Executor {
                 let _ = writeln!(stderr, "{}", self.getopts_invalid_option_diagnostic(option));
             }
             self.set_optind(optind, stderr);
-            return self.getopts_finish_question_binds(&variable, silent.then_some(option), stderr);
+            return self.getopts_finish_question_binds(variable, silent.then_some(option), stderr);
         };
 
         let requires_arg = optspec[spec_index + option.len_utf8()..].starts_with(':');
         if requires_arg {
             let argument = if !consumed_arg {
-                // Inline argument: offset already points past the option character,
-                // so option_chars[offset..] contains the inline argument value.
-                // For -w2 with offset=2 after consuming 'w', this collects "2".
-                let value = option_chars[offset..].iter().collect::<String>();
+                // Inline argument: `after_opt_byte` already points right past
+                // the option character in `current`.
+                let value = current[after_opt_byte..].to_string();
                 optind += 1;
                 offset = 1;
                 Some(value)
@@ -171,9 +183,7 @@ impl Executor {
                 // unbound. The OPTIND bind (line 243) precedes all of it,
                 // and an OPTIND arithmetic death at the name bind skips
                 // the OPTARG step (rubash#1270).
-                self.shell_state
-                    .env_vars
-                    .insert("__RUBASH_GETOPTS_OFFSET".to_string(), offset.to_string());
+                self.write_getopts_offset(offset, prev_offset);
                 if !silent && self.getopts_opterr_enabled() {
                     let _ = writeln!(
                         stderr,
@@ -183,13 +193,13 @@ impl Executor {
                 }
                 self.set_optind(optind, stderr);
                 if silent {
-                    let status = self.getopts_bind_name(&variable, ":", stderr);
+                    let status = self.getopts_bind_name(variable, ":", stderr);
                     if !self.take_getopts_optind_arith_fatal() {
-                        self.getopts_bind_optarg_checked(&option.to_string(), stderr);
+                        self.getopts_bind_optarg_checked(option_str, stderr);
                     }
                     return status;
                 }
-                let status = self.getopts_bind_name(&variable, "?", stderr);
+                let status = self.getopts_bind_name(variable, "?", stderr);
                 if !self.take_getopts_optind_arith_fatal() {
                     self.getopts_unbind_optarg();
                 }
@@ -203,30 +213,22 @@ impl Executor {
             // overwritten by the arith-evaluated option character
             // (rubash#1270).
             self.set_optind(optind, stderr);
-            self.shell_state
-                .env_vars
-                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), offset.to_string());
+            self.write_getopts_offset(offset, prev_offset);
             if option == '?' {
                 // GNU builtins/getopts.def dogetopts: sh_getopt returns '?'
                 // for a declared '?' option too, so dogetopts enters the
                 // ret == '?' branch (silent sets OPTARG="?", noisy unbinds
                 // OPTARG) without emitting an illegal-option diagnostic.
-                return self.getopts_finish_question_binds(
-                    &variable,
-                    silent.then_some('?'),
-                    stderr,
-                );
+                return self.getopts_finish_question_binds(variable, silent.then_some('?'), stderr);
             }
             self.getopts_bind_optarg_checked(&argument, stderr);
-            return self.getopts_bind_name(&variable, &option.to_string(), stderr);
+            return self.getopts_bind_name(variable, option_str, stderr);
         }
 
         self.set_optind(optind, stderr);
-        self.shell_state
-            .env_vars
-            .insert("__RUBASH_GETOPTS_OFFSET".to_string(), offset.to_string());
+        self.write_getopts_offset(offset, prev_offset);
         if option == '?' {
-            return self.getopts_finish_question_binds(&variable, silent.then_some('?'), stderr);
+            return self.getopts_finish_question_binds(variable, silent.then_some('?'), stderr);
         }
         // getopts.def:301: the valid-option path binds OPTARG
         // unconditionally — with sh_optarg == NULL for a no-argument
@@ -234,7 +236,7 @@ impl Executor {
         // The unbind belongs only to the G_EOF / non-silent
         // G_INVALID_OPT / G_ARG_MISSING paths above.
         self.getopts_bind_optarg_null(stderr);
-        self.getopts_bind_name(&variable, &option.to_string(), stderr)
+        self.getopts_bind_name(variable, option_str, stderr)
     }
 
     fn getopts_finish_question_binds<W>(
@@ -249,7 +251,8 @@ impl Executor {
         let status = self.getopts_bind_name(variable, "?", stderr);
         if !self.take_getopts_optind_arith_fatal() {
             if let Some(ch) = optarg_char {
-                self.getopts_bind_optarg_checked(&ch.to_string(), stderr);
+                let mut ch_buf = [0u8; 4];
+                self.getopts_bind_optarg_checked(ch.encode_utf8(&mut ch_buf), stderr);
             } else {
                 self.getopts_unbind_optarg();
             }
@@ -468,9 +471,41 @@ impl Executor {
         self.getopts_unbind_optarg();
         let _ = self.getopts_bind_name(variable, "?", stderr);
         let _ = self.take_getopts_optind_arith_fatal();
-        self.shell_state
+        if self
+            .shell_state
             .env_vars
-            .insert("__RUBASH_GETOPTS_OFFSET".to_string(), "1".to_string());
+            .get("__RUBASH_GETOPTS_OFFSET")
+            .map(String::as_str)
+            != Some("1")
+        {
+            self.shell_state
+                .env_vars
+                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), "1".to_string());
+        }
+    }
+
+    #[inline]
+    fn write_getopts_offset(&mut self, offset: usize, prev_offset: usize) {
+        if offset == prev_offset
+            && self
+                .shell_state
+                .env_vars
+                .contains_key("__RUBASH_GETOPTS_OFFSET")
+        {
+            return;
+        }
+        let value = if offset == 1 {
+            "1".to_string()
+        } else {
+            offset.to_string()
+        };
+        if let Some(slot) = self.shell_state.env_vars.get_mut("__RUBASH_GETOPTS_OFFSET") {
+            *slot = value;
+        } else {
+            self.shell_state
+                .env_vars
+                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), value);
+        }
     }
 
     fn take_getopts_optind_arith_fatal(&mut self) -> bool {
@@ -519,19 +554,38 @@ impl Executor {
                 .insert("__RUBASH_GETOPTS_OPTIND".to_string(), optind.to_string());
             return;
         }
-        self.shell_state.env_vars.remove("__RUBASH_GETOPTS_OPTIND");
+        if self
+            .shell_state
+            .env_vars
+            .contains_key("__RUBASH_GETOPTS_OPTIND")
+        {
+            self.shell_state.env_vars.remove("__RUBASH_GETOPTS_OPTIND");
+        }
         self.write_optind_value(optind.to_string());
     }
 
     fn write_optind_value(&mut self, value: String) {
-        self.shell_state
-            .env_vars
-            .insert("OPTIND".to_string(), value.clone());
         set_session_env("OPTIND", &value);
+        if let Some(slot) = self.shell_state.env_vars.get_mut("OPTIND") {
+            if *slot != value {
+                *slot = value.clone();
+            }
+        } else {
+            self.shell_state
+                .env_vars
+                .insert("OPTIND".to_string(), value.clone());
+        }
 
         // Also sync to shell_state.variables so parameter expansion sees the update
         if let Some(variable) = self.shell_state.variables.get_mut("OPTIND") {
-            variable.value = crate::shell::ShellValue::Scalar(value.clone());
+            match &mut variable.value {
+                crate::shell::ShellValue::Scalar(existing) => {
+                    if *existing != value {
+                        *existing = value;
+                    }
+                }
+                other => *other = crate::shell::ShellValue::Scalar(value),
+            }
         } else {
             let _ = self.shell_state.variables.set_scalar("OPTIND", value);
         }
