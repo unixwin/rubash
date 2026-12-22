@@ -174,13 +174,13 @@ where
 /// `sh_physpath` failure of builtins/cd.def pwd_builtin): the caller
 /// (the session executor) must then poison the logical cache, per
 /// resetpwd (cd.def:183-191) — see rubash#3349.
-fn current_directory<E, S: BuildHasher>(
+fn current_directory<'a, E, S: BuildHasher>(
     mode: Mode,
     env_vars: &HashMap<String, String, S>,
     cwd: &Path,
-    logical_cwd: Option<&str>,
+    logical_cwd: Option<&'a str>,
     stderr: &mut E,
-) -> io::Result<(Option<String>, bool)>
+) -> io::Result<(Option<std::borrow::Cow<'a, str>>, bool)>
 where
     E: Write,
 {
@@ -194,7 +194,7 @@ where
             } else {
                 physical.clone()
             };
-            return Ok((Some(display), false));
+            return Ok((Some(std::borrow::Cow::Owned(display)), false));
         }
         // GNU builtins/cd.def pwd_builtin: physical mode runs
         // sh_physpath on the_current_working_directory; when that
@@ -222,14 +222,13 @@ where
     }
     // G-02: the physical truth is the session cwd field, not the
     // process cwd.
-    let physical = cwd.to_path_buf();
     // rubash#3268 (e): the empty field is the unknown birth state —
     // there is no directory to display (GNU fails in
     // get_working_directory; see the caller's diagnostic). Returning
     // the empty string here would print a blank line with status 0,
     // the same shape of lie as the "/" fabrication this state
     // replaced.
-    if physical.as_os_str().is_empty() {
+    if cwd.as_os_str().is_empty() {
         return Ok((None, false));
     }
 
@@ -277,8 +276,13 @@ where
                     return Ok((None, true));
                 }
                 posix_rederived = true;
-            } else if logical_value_names_cwd(tcwd, &physical, env_vars) {
-                return Ok((Some(tcwd.replace('\\', "/")), false));
+            } else if logical_value_names_cwd(tcwd, cwd, env_vars) {
+                let display = if tcwd.contains('\\') {
+                    std::borrow::Cow::Owned(tcwd.replace('\\', "/"))
+                } else {
+                    std::borrow::Cow::Borrowed(tcwd)
+                };
+                return Ok((Some(display), false));
             }
         }
         // Windows bridge state: cd's logical bridge branch (and
@@ -298,7 +302,7 @@ where
         if cfg!(windows) && env_vars.contains_key("__RUBASH_PHYSICAL_PWD") {
             if let Some(pwd) = env_vars.get("PWD") {
                 if pwd.starts_with('/') {
-                    return Ok((Some(pwd.replace('\\', "/")), false));
+                    return Ok((Some(std::borrow::Cow::Owned(pwd.replace('\\', "/"))), false));
                 }
             }
         }
@@ -311,8 +315,13 @@ where
         // rubash#3575: after a POSIX re-derivation the printed spelling
         // is the getcwd result, never a $PWD-derived one (see above).
         if !posix_rederived {
-            if let Some(logical) = logical_pwd_if_current(&physical, env_vars) {
-                return Ok((Some(canonical_logical_spelling(&logical)), false));
+            if let Some(logical) = logical_pwd_if_current(cwd, env_vars) {
+                return Ok((
+                    Some(std::borrow::Cow::Owned(canonical_logical_spelling(
+                        &logical,
+                    ))),
+                    false,
+                ));
             }
         }
         // rubash#3349: the poisoned state — logical_cwd is None
@@ -347,8 +356,7 @@ where
     // niubash#993 §6: `-W` renders that same physical resolution in its
     // win32 spelling (Git Bash's `pwd -W` resolves through junctions
     // like `-P`, then prints `C:/...` — the MSYS conv-to-win32 form).
-    let posix_display =
-        crate::executor::path::shell_pwd_display_path(&shell_display_path(&physical));
+    let posix_display = crate::executor::path::shell_pwd_display_path(&shell_display_path(cwd));
     let display = if mode == Mode::Win32 {
         win32_display_path(&posix_display, env_vars)
     } else {
@@ -360,19 +368,16 @@ where
     // collapses it (rubash#1415). Restore it when $PWD names this very
     // directory.
     if matches!(mode, Mode::Physical | Mode::Win32)
-        && logical_pwd_if_current(&physical, env_vars).is_some()
+        && display.starts_with('/')
+        && !display.starts_with("//")
+        && env_vars
+            .get("PWD")
+            .is_some_and(|pwd| pwd.starts_with("//") && !pwd.starts_with("///"))
+        && logical_pwd_if_current(cwd, env_vars).is_some()
     {
-        if let Some(pwd) = env_vars.get("PWD") {
-            if pwd.starts_with("//")
-                && !pwd.starts_with("///")
-                && display.starts_with('/')
-                && !display.starts_with("//")
-            {
-                return Ok((Some(format!("/{display}")), false));
-            }
-        }
+        return Ok((Some(std::borrow::Cow::Owned(format!("/{display}"))), false));
     }
-    Ok((Some(display), false))
+    Ok((Some(std::borrow::Cow::Owned(display)), false))
 }
 
 /// niubash#993 §6: the `pwd -W` display form — the MSYS conv-to-win32
@@ -474,7 +479,19 @@ pub(crate) fn logical_value_names_cwd<S: BuildHasher>(
     cwd: &Path,
     env_vars: &HashMap<String, String, S>,
 ) -> bool {
+    if !cfg!(windows)
+        && !value.contains('\\')
+        && !value.starts_with("//")
+        && !env_vars.contains_key("__RUBASH_SHELL_ROOT")
+        && !env_vars.contains_key("RUBASH_ROOT")
+        && cwd.to_str() == Some(value)
+    {
+        return true;
+    }
     let value_fs = crate::executor::path::shell_path_to_windows(value, env_vars);
+    if value_fs == cwd {
+        return true;
+    }
     if let (Ok(value_physical), Ok(current_physical)) =
         (value_fs.canonicalize(), cwd.canonicalize())
     {
