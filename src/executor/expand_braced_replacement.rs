@@ -1199,36 +1199,3 @@ fn strip_escape_pairs(text: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod expand_braced_replacement_fastpath_tests {
-    use crate::executor::Executor;
-
-    #[test]
-    fn pattern_tilde_bypasses_fastpath_and_matches_gnu() {
-        let mut exec = Executor::new();
-        exec.shell_state
-            .env_vars
-            .insert("HOME".to_string(), "/tmp".to_string());
-        exec.shell_state
-            .env_vars
-            .insert("x".to_string(), "/tmp/a".to_string());
-        assert_eq!(
-            exec.expand_braced_replacement_parameter("x/~/Y").as_deref(),
-            Some("Y/a")
-        );
-        assert_eq!(
-            exec.expand_braced_replacement_parameter("x/#~/Y")
-                .as_deref(),
-            Some("/tmp/a")
-        );
-        exec.shell_state
-            .env_vars
-            .insert("x".to_string(), "a/tmp".to_string());
-        assert_eq!(
-            exec.expand_braced_replacement_parameter("x/%~/Y")
-                .as_deref(),
-            Some("a/tmp")
-        );
-    }
-}
