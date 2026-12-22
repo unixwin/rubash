@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use crate::executor::substitution_metadata::encode_raw_byte_marker;
 
 /// Expand one backslash escape from the FORMAT string. Returns the expanded
@@ -68,8 +70,8 @@ where
                 ),
             }
         }
-        Some('u') => format_unicode_escape(read_escape_digits_raw(chars, 16, 4), "\\u", 'u'),
-        Some('U') => format_unicode_escape(read_escape_digits_raw(chars, 16, 8), "\\U", 'U'),
+        Some('u') => format_unicode_escape(read_escape_digits(chars, 16, 4), "\\u", 'u'),
+        Some('U') => format_unicode_escape(read_escape_digits(chars, 16, 8), "\\U", 'U'),
         // GNU printf.def tescape() octal: `temp = 2 + (!evalue && !!sawc)`.
         // In the FORMAT string sawc is NULL, so a leading-\0 escape takes at
         // most two more digits (three total); the fourth digit stays literal
@@ -88,13 +90,9 @@ where
     }
 }
 
-fn format_unicode_escape(
-    value: Option<(u32, String)>,
-    prefix: &str,
-    kind: char,
-) -> (String, Option<String>) {
+fn format_unicode_escape(value: Option<u32>, prefix: &str, kind: char) -> (String, Option<String>) {
     match value {
-        Some((codepoint, _raw)) => (unicode_escape_text(codepoint), None),
+        Some(codepoint) => (unicode_escape_text(codepoint), None),
         None => (
             prefix.to_string(),
             Some(format!("printf: missing unicode digit for \\{kind}")),
@@ -108,16 +106,23 @@ fn format_escape_byte(value: Option<u32>, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-fn encode_raw_byte(byte: u8) -> String {
+#[inline]
+fn push_raw_byte(output: &mut String, byte: u8) {
     // ASCII bytes that collide with text-layer carriers must travel as
     // raw-byte marker pairs (same rule as push_ansi_c_byte in
     // lexer/ansi.rs): printf '\x15' emits byte 0x15, and a bare char 0x15
     // would be claimed by the PROTECTED_BACKSLASH restore.
     if byte.is_ascii() && !crate::lexer::ansi::is_assignment_carrier_byte(byte as u32) {
-        char::from(byte).to_string()
+        output.push(char::from(byte));
     } else {
-        encode_raw_byte_marker(byte)
+        output.push_str(&encode_raw_byte_marker(byte));
     }
+}
+
+fn encode_raw_byte(byte: u8) -> String {
+    let mut out = String::with_capacity(4);
+    push_raw_byte(&mut out, byte);
+    out
 }
 
 pub(super) fn raw_bytes(value: &str) -> Vec<u8> {
@@ -129,58 +134,68 @@ pub(super) fn raw_bytes(value: &str) -> Vec<u8> {
 /// missing-digit diagnostics (GNU tescape: builtin_error only, exit status
 /// unaffected).
 pub(super) fn expand_percent_b(value: &str) -> (String, bool, Option<String>) {
-    let mut output = String::new();
-    let mut chars = value.chars().peekable();
+    // Fast path: plain %b argument without any backslash escape.
+    if !value.as_bytes().contains(&b'\\') {
+        return (value.to_string(), false, None);
+    }
+
+    let mut output = String::with_capacity(value.len());
+    let mut rest = value;
     let mut stop_output = false;
     let mut diagnostic = None;
 
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            output.push(ch);
-            continue;
+    while let Some(bs) = rest.as_bytes().iter().position(|&b| b == b'\\') {
+        if bs > 0 {
+            output.push_str(&rest[..bs]);
         }
-
-        match chars.next() {
-            Some('c') => {
+        let after_bs = &rest[bs + 1..];
+        let mut chars = after_bs.chars();
+        let Some(esc) = chars.next() else {
+            output.push('\\');
+            rest = "";
+            break;
+        };
+        let mut tail = chars.as_str();
+        match esc {
+            'c' => {
                 stop_output = true;
+                rest = "";
                 break;
             }
-            Some('a') => output.push('\x07'),
-            Some('b') => output.push('\x08'),
-            Some('e') | Some('E') => output.push_str(&encode_raw_byte(0x1b)),
-            Some('f') => output.push_str(&encode_raw_byte(0x0c)),
-            Some('n') => output.push('\n'),
-            Some('r') => output.push('\r'),
-            Some('t') => output.push('\t'),
-            Some('v') => output.push('\x0b'),
-            Some('\\') => output.push('\\'),
-            Some('x') => {
+            'a' => output.push('\x07'),
+            'b' => output.push('\x08'),
+            'e' | 'E' => push_raw_byte(&mut output, 0x1b),
+            'f' => push_raw_byte(&mut output, 0x0c),
+            'n' => output.push('\n'),
+            'r' => output.push('\r'),
+            't' => output.push('\t'),
+            'v' => output.push('\x0b'),
+            '\\' => output.push('\\'),
+            'x' => {
                 // GNU printf.def:1108-1124 tescape: `\xNN` is a BYTE escape
                 // (`*cp = evalue & 0xFF`), shared by the %b operand path —
                 // raw bytes, never a UTF-8 codepoint encoding (rubash#540).
-                let (expanded, missing) = match read_escape_digits(&mut chars, 16, 2) {
-                    Some(value) => (format_escape_byte(Some(value), ""), None),
-                    None => (
-                        "\\x".to_string(),
-                        Some("printf: missing hex digit for \\x".to_string()),
-                    ),
-                };
+                match read_escape_digits_str(&mut tail, 16, 2) {
+                    Some(byte) => push_raw_byte(&mut output, byte as u8),
+                    None => {
+                        if diagnostic.is_none() {
+                            diagnostic = Some("printf: missing hex digit for \\x".to_string());
+                        }
+                        output.push_str("\\x");
+                    }
+                }
+            }
+            'u' => {
+                let (expanded, missing) =
+                    format_unicode_escape(read_escape_digits_str(&mut tail, 16, 4), "\\u", 'u');
                 if missing.is_some() && diagnostic.is_none() {
                     diagnostic = missing;
                 }
                 output.push_str(&expanded);
             }
-            Some('u') => {
+            'U' => {
                 let (expanded, missing) =
-                    format_unicode_escape(read_escape_digits_raw(&mut chars, 16, 4), "\\u", 'u');
-                if missing.is_some() && diagnostic.is_none() {
-                    diagnostic = missing;
-                }
-                output.push_str(&expanded);
-            }
-            Some('U') => {
-                let (expanded, missing) =
-                    format_unicode_escape(read_escape_digits_raw(&mut chars, 16, 8), "\\U", 'U');
+                    format_unicode_escape(read_escape_digits_str(&mut tail, 16, 8), "\\U", 'U');
                 if missing.is_some() && diagnostic.is_none() {
                     diagnostic = missing;
                 }
@@ -189,27 +204,70 @@ pub(super) fn expand_percent_b(value: &str) -> (String, bool, Option<String>) {
             // GNU printf.def tescape with sawc != NULL: a leading-0 octal
             // escape consumes up to three MORE digits (four total), so
             // %b '\0007' is a single BEL.
-            Some('0') => {
-                let value = read_escape_digits(&mut chars, 8, 3).or(Some(0));
-                push_escape_byte(&mut output, value, "");
+            '0' => {
+                let byte = read_escape_digits_str(&mut tail, 8, 3).unwrap_or(0);
+                push_raw_byte(&mut output, byte as u8);
             }
-            Some(octal @ '1'..='7') => {
-                let value = read_prefixed_escape_digits(&mut chars, octal, 8, 3);
-                push_escape_byte(&mut output, value, "");
+            octal @ '1'..='7' => {
+                let mut acc = (octal as u32) - ('0' as u32);
+                if let Some((extra, digits)) = read_escape_digits_str_with_count(&mut tail, 8, 2) {
+                    acc = (acc << (3 * digits)) | extra;
+                }
+                push_raw_byte(&mut output, acc as u8);
             }
             // GNU printf.def:1148-1158 + default: \', \", \? and all
             // unrecognized escapes in %b keep the backslash (sawc!=0).
-            Some(other) => {
+            other => {
                 output.push('\\');
                 output.push(other);
             }
-            None => output.push('\\'),
         }
+        rest = tail;
+    }
+
+    if !stop_output && !rest.is_empty() {
+        output.push_str(rest);
     }
 
     (output, stop_output, diagnostic)
 }
 
+#[inline]
+fn read_escape_digits_str_with_count(
+    tail: &mut &str,
+    radix: u32,
+    max: usize,
+) -> Option<(u32, usize)> {
+    let bytes = tail.as_bytes();
+    let mut acc: u32 = 0;
+    let mut count = 0usize;
+    while count < max && count < bytes.len() {
+        let d = match bytes[count] {
+            b'0'..=b'9' => u32::from(bytes[count] - b'0'),
+            b'a'..=b'f' => u32::from(bytes[count] - b'a' + 10),
+            b'A'..=b'F' => u32::from(bytes[count] - b'A' + 10),
+            _ => break,
+        };
+        if d >= radix {
+            break;
+        }
+        acc = acc.checked_mul(radix)?.checked_add(d)?;
+        count += 1;
+    }
+    if count == 0 {
+        None
+    } else {
+        *tail = &tail[count..];
+        Some((acc, count))
+    }
+}
+
+#[inline]
+fn read_escape_digits_str(tail: &mut &str, radix: u32, max: usize) -> Option<u32> {
+    read_escape_digits_str_with_count(tail, radix, max).map(|(v, _)| v)
+}
+
+#[inline]
 fn read_prefixed_escape_digits<I>(
     chars: &mut std::iter::Peekable<I>,
     first: char,
@@ -219,69 +277,41 @@ fn read_prefixed_escape_digits<I>(
 where
     I: Iterator<Item = char>,
 {
-    let mut value = first.to_string();
-    while value.len() < max {
+    let mut acc = first.to_digit(radix)?;
+    let mut count = 1usize;
+    while count < max {
         let Some(ch) = chars.peek().copied() else {
             break;
         };
-        if ch.to_digit(radix).is_none() {
+        let Some(digit) = ch.to_digit(radix) else {
             break;
-        }
-        value.push(ch);
+        };
         chars.next();
+        acc = acc.checked_mul(radix)?.checked_add(digit)?;
+        count += 1;
     }
-    u32::from_str_radix(&value, radix).ok()
+    Some(acc)
 }
 
+#[inline]
 fn read_escape_digits<I>(chars: &mut std::iter::Peekable<I>, radix: u32, max: usize) -> Option<u32>
 where
     I: Iterator<Item = char>,
 {
-    let mut value = String::new();
-    while value.len() < max {
+    let mut acc: u32 = 0;
+    let mut count = 0usize;
+    while count < max {
         let Some(ch) = chars.peek().copied() else {
             break;
         };
-        if ch.to_digit(radix).is_none() {
-            break;
-        }
-        value.push(ch);
-        chars.next();
-    }
-    if value.is_empty() {
-        None
-    } else {
-        u32::from_str_radix(&value, radix).ok()
-    }
-}
-
-/// Read up to `max` hex digits, returning both the parsed value and the
-/// raw digit string. The value is what printf encodes, so a partial digit
-/// run (`\uff`) still yields a code point and is canonicalized on output.
-fn read_escape_digits_raw<I>(
-    chars: &mut std::iter::Peekable<I>,
-    radix: u32,
-    max: usize,
-) -> Option<(u32, String)>
-where
-    I: Iterator<Item = char>,
-{
-    let mut raw = String::new();
-    while raw.len() < max {
-        let Some(ch) = chars.peek().copied() else {
+        let Some(digit) = ch.to_digit(radix) else {
             break;
         };
-        if ch.to_digit(radix).is_none() {
-            break;
-        }
-        raw.push(ch);
         chars.next();
+        acc = acc.checked_mul(radix)?.checked_add(digit)?;
+        count += 1;
     }
-    if raw.is_empty() {
-        None
-    } else {
-        u32::from_str_radix(&raw, radix).ok().map(|v| (v, raw))
-    }
+    (count > 0).then_some(acc)
 }
 
 /// Format a `\u`/`\U` escape (format string).
@@ -326,23 +356,14 @@ fn unicode_escape_text(codepoint: u32) -> String {
     // Emit the escape literally: backslash + u/U + canonical hex. The
     // backslash is built from its code point so the format strings below stay
     // free of backslash escapes.
-    let mut out = String::new();
+    let mut out = String::with_capacity(10);
     out.push(char::from(0x5c));
     if codepoint <= 0xFFFF {
-        out.push('u');
-        out.push_str(&format!("{:04X}", codepoint));
+        let _ = write!(out, "u{codepoint:04X}");
     } else {
-        out.push('U');
-        out.push_str(&format!("{:08X}", codepoint));
+        let _ = write!(out, "U{codepoint:08X}");
     }
     out
-}
-
-fn push_escape_byte(output: &mut String, value: Option<u32>, fallback: &str) {
-    match value {
-        Some(byte) => output.push_str(&encode_raw_byte(byte as u8)),
-        None => output.push_str(fallback),
-    }
 }
 
 /// GNU shquote.c:95 sh_single_quote(): wrap in `'...'`, embedding a
@@ -352,7 +373,14 @@ pub(super) fn single_shell_quote(value: &str) -> String {
     if value == "'" {
         return "\\'".to_string();
     }
-    let mut quoted = String::with_capacity(value.len() + 3);
+    if !value.as_bytes().contains(&b'\'') {
+        let mut quoted = String::with_capacity(value.len() + 2);
+        quoted.push('\'');
+        quoted.push_str(value);
+        quoted.push('\'');
+        return quoted;
+    }
+    let mut quoted = String::with_capacity(value.len() + 6);
     quoted.push('\'');
     for ch in value.chars() {
         quoted.push(ch);
@@ -403,6 +431,18 @@ pub(super) fn shell_quote_form(value: &str, altform: bool) -> String {
     // rubash#1060: only a genuine E000+payload pair marks stored raw bytes;
     // a literal user U+E000 falls through to the char paths and renders
     // verbatim like any printable PUA char (GNU sh_backslash_quote).
+    if value.is_ascii() {
+        // Pure ASCII cannot contain U+E000 raw-byte marker pairs or multibyte
+        // characters; only ASCII control bytes (< 0x20 or 0x7F) trigger $'...'.
+        if value.as_bytes().iter().any(u8::is_ascii_control) {
+            return ansi_c_shell_quote(value);
+        }
+        if altform {
+            return single_shell_quote(value);
+        }
+        return backslash_quote(value);
+    }
+
     if crate::executor::substitution_metadata::has_raw_byte_marker_pair(value) {
         let bytes =
             crate::executor::substitution_metadata::decode_raw_byte_markers(value.as_bytes());
@@ -447,18 +487,20 @@ pub(super) fn shell_quote_form(value: &str, altform: bool) -> String {
 /// the start of the word or after `:` / `=`, and `#` at the start is always
 /// quoted as a comment character.
 fn backslash_quote(value: &str) -> String {
-    let mut quoted = String::with_capacity(value.len() * 2);
-    let chars: Vec<char> = value.chars().collect();
-    for (position, &ch) in chars.iter().enumerate() {
-        if needs_backslash(ch, position, &chars) {
+    let mut quoted = String::with_capacity(value.len());
+    let mut prev: Option<char> = None;
+    for ch in value.chars() {
+        if needs_backslash(ch, prev) {
             quoted.push('\\');
         }
         quoted.push(ch);
+        prev = Some(ch);
     }
     quoted
 }
 
-fn needs_backslash(ch: char, position: usize, chars: &[char]) -> bool {
+#[inline]
+fn needs_backslash(ch: char, prev: Option<char>) -> bool {
     if !ch.is_ascii() {
         // GNU sh_backslash_quote: multibyte characters are copied verbatim
         // (shquote.c COPY_CHAR_P in the HANDLE_MULTIBYTE branch).
@@ -469,11 +511,11 @@ fn needs_backslash(ch: char, position: usize, chars: &[char]) -> bool {
     }
     // shquote.c: `#` at the start of the string is a comment char.
     if ch == '#' {
-        return position == 0;
+        return prev.is_none();
     }
     // shquote.c flags & 1: `~` at the start or after `:` / `=` is special.
     if ch == '~' {
-        return position == 0 || matches!(chars.get(position - 1), Some(':' | '='));
+        return matches!(prev, None | Some(':' | '='));
     }
     false
 }
@@ -515,21 +557,37 @@ fn bstab_needs_quote(ch: char) -> bool {
 /// the C0 specials, verbatim printable runs (valid multibyte sequences
 /// included), and one 3-digit octal escape per non-printable or invalid
 /// byte, walking one byte at a time exactly like utf8_mbstrlen.
+#[inline]
+fn push_octal_escape(quoted: &mut String, byte: u8) {
+    let buf = [
+        b'\\',
+        b'0' + (byte >> 6),
+        b'0' + ((byte >> 3) & 7),
+        b'0' + (byte & 7),
+    ];
+    // SAFETY: `buf` is strictly ASCII (`\` and `'0'..='7'`).
+    if let Ok(s) = std::str::from_utf8(&buf) {
+        quoted.push_str(s);
+    }
+}
+
 fn ansi_c_shell_quote_bytes(bytes: &[u8]) -> String {
-    let mut quoted = String::from("$'");
+    let mut quoted = String::with_capacity(bytes.len() + 8);
+    quoted.push_str("$'");
+    let utf8 = crate::locale::is_multi_byte_active();
     let mut rest: &[u8] = bytes;
     while !rest.is_empty() {
         match std::str::from_utf8(rest) {
             Ok(text) => {
-                push_ansic_escaped_chars(&mut quoted, text.chars());
+                push_ansic_escaped_chars(&mut quoted, text.chars(), utf8);
                 break;
             }
             Err(error) => {
                 let valid = error.valid_up_to();
                 if let Ok(text) = std::str::from_utf8(&rest[..valid]) {
-                    push_ansic_escaped_chars(&mut quoted, text.chars());
+                    push_ansic_escaped_chars(&mut quoted, text.chars(), utf8);
                 }
-                quoted.push_str(&format!("\\{:03o}", rest[valid]));
+                push_octal_escape(&mut quoted, rest[valid]);
                 rest = &rest[valid + 1..];
             }
         }
@@ -538,10 +596,7 @@ fn ansi_c_shell_quote_bytes(bytes: &[u8]) -> String {
     quoted
 }
 
-fn push_ansic_escaped_chars(quoted: &mut String, chars: impl Iterator<Item = char>) {
-    // R8: the locale cannot change inside one quoting walk (it changes
-    // only at command boundaries), so read it once instead of per char.
-    let utf8 = crate::locale::is_multi_byte_active();
+fn push_ansic_escaped_chars(quoted: &mut String, chars: impl Iterator<Item = char>, utf8: bool) {
     for ch in chars {
         match ch {
             '\\' => quoted.push_str("\\\\"),
@@ -554,15 +609,15 @@ fn push_ansic_escaped_chars(quoted: &mut String, chars: impl Iterator<Item = cha
             '\r' => quoted.push_str("\\r"),
             '\t' => quoted.push_str("\\t"),
             '\x0b' => quoted.push_str("\\v"),
-            ch if ch.is_ascii_control() => quoted.push_str(&format!("\\{:03o}", ch as u32)),
+            ch if ch.is_ascii_control() => push_octal_escape(quoted, ch as u8),
             // strtrans.c ansic_quote copies a whole character verbatim
             // only on the UTF-8-locale multibyte branch (266-282); under
             // a non-UTF-8 locale its bytes are escaped one at a time
             // (rubash#1464).
             ch if !ch.is_ascii() && !utf8 => {
                 let mut buffer = [0u8; 4];
-                for byte in ch.encode_utf8(&mut buffer).as_bytes() {
-                    quoted.push_str(&format!("\\{byte:03o}"));
+                for &byte in ch.encode_utf8(&mut buffer).as_bytes() {
+                    push_octal_escape(quoted, byte);
                 }
             }
             // rubash#3942: a VALID multibyte character is copied verbatim
@@ -572,8 +627,8 @@ fn push_ansic_escaped_chars(quoted: &mut String, chars: impl Iterator<Item = cha
             // its bytes, exactly like the invalid-byte path.
             ch if !ch.is_ascii() && !ansic_char_printable(ch, utf8) => {
                 let mut buffer = [0u8; 4];
-                for byte in ch.encode_utf8(&mut buffer).as_bytes() {
-                    quoted.push_str(&format!("\\{byte:03o}"));
+                for &byte in ch.encode_utf8(&mut buffer).as_bytes() {
+                    push_octal_escape(quoted, byte);
                 }
             }
             ch => quoted.push(ch),
@@ -582,42 +637,47 @@ fn push_ansic_escaped_chars(quoted: &mut String, chars: impl Iterator<Item = cha
 }
 
 fn ansi_c_shell_quote(value: &str) -> String {
-    let mut quoted = String::from("$'");
-    // R8: one locale read per walk, not per character (see
-    // push_ansic_escaped_chars).
+    let mut quoted = String::with_capacity(value.len() + 6);
+    quoted.push_str("$'");
+    // R8: one locale read per walk, not per character.
     let utf8 = crate::locale::is_multi_byte_active();
-    for ch in value.chars() {
-        match ch {
-            '\\' => quoted.push_str("\\\\"),
-            '\'' => quoted.push_str("\\'"),
-            '\x07' => quoted.push_str("\\a"),
-            '\x08' => quoted.push_str("\\b"),
-            crate::executor::markers::QUOTED_WORD_PREFIX => quoted.push_str("\\E"),
-            '\x0c' => quoted.push_str("\\f"),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            '\x0b' => quoted.push_str("\\v"),
-            ch if ch.is_ascii_control() => quoted.push_str(&format!("\\{:03o}", ch as u32)),
-            // Same non-UTF-8-locale per-byte rule as
-            // push_ansic_escaped_chars (rubash#1464).
-            ch if !ch.is_ascii() && !utf8 => {
-                let mut buffer = [0u8; 4];
-                for byte in ch.encode_utf8(&mut buffer).as_bytes() {
-                    quoted.push_str(&format!("\\{byte:03o}"));
-                }
-            }
-            // rubash#3942: same iswprint rule as push_ansic_escaped_chars
-            // — a non-printing multibyte character escapes per byte.
-            ch if !ch.is_ascii() && !ansic_char_printable(ch, utf8) => {
-                let mut buffer = [0u8; 4];
-                for byte in ch.encode_utf8(&mut buffer).as_bytes() {
-                    quoted.push_str(&format!("\\{byte:03o}"));
-                }
-            }
-            ch => quoted.push(ch),
-        }
-    }
+    push_ansic_escaped_chars(&mut quoted, value.chars(), utf8);
     quoted.push('\'');
     quoted
+}
+
+#[cfg(test)]
+mod zero_alloc_tests {
+    use super::*;
+
+    #[test]
+    fn percent_b_and_shell_quote_fast_paths_match_gnu() {
+        assert_eq!(
+            expand_percent_b("plain_text"),
+            ("plain_text".to_string(), false, None)
+        );
+        assert_eq!(
+            expand_percent_b("a\\tb\\x41\\0101\\cignored"),
+            ("a\tbAA".to_string(), true, None)
+        );
+        assert_eq!(
+            expand_percent_b("bad\\x"),
+            (
+                "bad\\x".to_string(),
+                false,
+                Some("printf: missing hex digit for \\x".to_string())
+            )
+        );
+        assert_eq!(shell_quote_form("plain_word", false), "plain_word");
+        assert_eq!(shell_quote_form("#comment", false), "\\#comment");
+        assert_eq!(shell_quote_form("a#b", false), "a#b");
+        assert_eq!(shell_quote_form("~user", false), "\\~user");
+        assert_eq!(
+            shell_quote_form("PATH=~a:b~c=~d", false),
+            "PATH=\\~a:b~c=\\~d"
+        );
+        assert_eq!(shell_quote_form("a b", true), "'a b'");
+        assert_eq!(shell_quote_form("a'b", true), "'a'\\''b'");
+        assert_eq!(shell_quote_form("a\nb\x01", false), "$'a\\nb\\001'");
+    }
 }

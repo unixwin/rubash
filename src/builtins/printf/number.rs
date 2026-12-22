@@ -1,16 +1,52 @@
 use super::longdouble::{parse_long_double_subject, FloatVal};
 use super::ParsedNumber;
 
+/// Fast path for plain non-octal decimal integers up to 18 digits (guaranteed
+/// in-range for both `i64` and `u64`, with no leading whitespace, quote char
+/// constant, radix prefix, or trailing suffix).
+#[inline]
+fn fast_plain_decimal(value: &str) -> Option<(u64, bool)> {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() {
+        return Some((0, false));
+    }
+    let (neg, digits) = match bytes[0] {
+        b'-' => (true, &bytes[1..]),
+        b'+' => (false, &bytes[1..]),
+        _ => (false, bytes),
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return None;
+    }
+    // Leading '0' followed by more bytes selects octal/hex/binary in base 0.
+    if digits[0] == b'0' {
+        return if digits.len() == 1 {
+            Some((0, false))
+        } else {
+            None
+        };
+    }
+    let mut acc: u64 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + u64::from(b - b'0');
+    }
+    Some((acc, neg))
+}
+
 pub(super) fn parse_i64(value: &str) -> ParsedNumber<i64> {
-    if let Some(ch) = printf_char_constant(value) {
+    if let Some((mag, neg)) = fast_plain_decimal(value) {
+        let signed = if neg { -(mag as i64) } else { mag as i64 };
         return ParsedNumber {
-            value: i64::from(ch),
+            value: signed,
             invalid: None,
         };
     }
-    if value.is_empty() {
+    if let Some(ch) = printf_char_constant(value) {
         return ParsedNumber {
-            value: 0,
+            value: i64::from(ch),
             invalid: None,
         };
     }
@@ -41,15 +77,16 @@ pub(super) fn parse_i64(value: &str) -> ParsedNumber<i64> {
 }
 
 pub(super) fn parse_u64(value: &str) -> ParsedNumber<u64> {
-    if let Some(ch) = printf_char_constant(value) {
+    if let Some((mag, neg)) = fast_plain_decimal(value) {
+        let unsigned = if neg { mag.wrapping_neg() } else { mag };
         return ParsedNumber {
-            value: u64::from(ch),
+            value: unsigned,
             invalid: None,
         };
     }
-    if value.is_empty() {
+    if let Some(ch) = printf_char_constant(value) {
         return ParsedNumber {
-            value: 0,
+            value: u64::from(ch),
             invalid: None,
         };
     }
@@ -93,7 +130,8 @@ pub(super) fn parse_long_double(value: &str) -> ParsedNumber<FloatVal> {
             invalid: None,
         };
     }
-    match scan_float_subject(value) {
+    let dp = crate::locale::decimal_point();
+    match scan_float_subject(value, dp) {
         Some(subject) => {
             let end = subject.end;
             // rubash#1531: strtod's radix character is the LC_NUMERIC
@@ -101,7 +139,6 @@ pub(super) fn parse_long_double(value: &str) -> ParsedNumber<FloatVal> {
             // form, so normalize it back to '.' for the (locale-free)
             // subject parser. The byte-range bookkeeping (suffix
             // detection) stays in original-input coordinates.
-            let dp = crate::locale::decimal_point();
             let raw_subject = &value[subject.start..end];
             let normalized;
             let subject_text = if dp != '.' && raw_subject.contains(dp) {
@@ -176,27 +213,45 @@ pub(super) fn invalid_number_error(value: &str) -> String {
 /// through its raw byte span (marker pairs decoded), never through the
 /// text layer: a marker-carried high byte is the byte it carries, not
 /// the marker character's code point (rubash#2965).
-fn printf_char_constant(value: &str) -> Option<u32> {
-    let raw = super::value::locale_byte_span(value);
-    match raw.first() {
-        Some(b'\'') | Some(b'"') => {}
-        _ => return None,
-    }
-    let rest = &raw[1..];
+fn decode_char_constant_rest(rest: &[u8]) -> u32 {
     if rest.is_empty() {
-        return Some(0);
+        return 0;
+    }
+    if rest[0].is_ascii() {
+        return u32::from(rest[0]);
     }
     if char_constant_multibyte() {
         if let Some((ch, consumed)) = crate::locale::decode_utf8_char(rest) {
-            // mbrtowc also rejects overlong encodings, which
-            // decode_utf8_char accepts; requiring the canonical
-            // encoding length keeps the two in agreement.
+            // mbrtowc also rejects overlong encodings, which decode_utf8_char
+            // accepts; requiring the canonical encoding length keeps the two in
+            // agreement.
             if ch.len_utf8() == consumed {
-                return Some(ch as u32);
+                return ch as u32;
             }
         }
     }
-    Some(u32::from(rest[0]))
+    u32::from(rest[0])
+}
+
+fn printf_char_constant(value: &str) -> Option<u32> {
+    let bytes = value.as_bytes();
+    match bytes.first() {
+        // Fast reject: unless the operand begins with an ASCII quote or a
+        // 0xEE lead byte (which could open a U+E000 raw-byte marker pair),
+        // it cannot be a character constant; skip locale_byte_span allocation.
+        Some(b'\'') | Some(b'"') => {
+            if !bytes[1..].contains(&0xEE) {
+                return Some(decode_char_constant_rest(&bytes[1..]));
+            }
+        }
+        Some(&0xEE) => {}
+        _ => return None,
+    }
+    let raw = super::value::locale_byte_span(value);
+    match raw.first() {
+        Some(b'\'') | Some(b'"') => Some(decode_char_constant_rest(&raw[1..])),
+        _ => None,
+    }
 }
 
 /// Whether the locale in effect for this builtin is multibyte: the
@@ -212,12 +267,23 @@ fn char_constant_multibyte() -> bool {
 
 /// One strtoimax/strtoumax subject scan (printf.def:1437 getintmax and
 /// :1459 getuintmax call strtoimax/strtoumax with base 0).
-struct IntScan {
+struct IntScan<'a> {
     radix: u32,
     negative: bool,
-    digits: String,
+    digits: &'a [u8],
     /// chk_converror's `*ep != '\0'`: bytes remain after the digit run.
     suffixed: bool,
+}
+
+#[inline]
+fn ascii_digit_value(byte: u8, radix: u32) -> Option<u32> {
+    let d = match byte {
+        b'0'..=b'9' => u32::from(byte - b'0'),
+        b'a'..=b'f' => u32::from(byte - b'a' + 10),
+        b'A'..=b'F' => u32::from(byte - b'A' + 10),
+        _ => return None,
+    };
+    (d < radix).then_some(d)
 }
 
 /// C locale isspace: the exact character set strtoimax/strtod skip as
@@ -228,7 +294,7 @@ fn skip_leading_space(value: &str) -> &str {
     value.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r'])
 }
 
-fn scan_integer(value: &str) -> Option<IntScan> {
+fn scan_integer(value: &str) -> Option<IntScan<'_>> {
     let body = skip_leading_space(value);
     let offset = if matches!(body.as_bytes().first(), Some(b'-') | Some(b'+')) {
         1
@@ -257,16 +323,18 @@ fn scan_integer(value: &str) -> Option<IntScan> {
     } else {
         (10, 0)
     };
-    let digits = rest[digits_offset..]
-        .chars()
-        .take_while(|ch| ch.is_digit(radix))
-        .collect::<String>();
-    if digits.is_empty() {
+    let tail = &rest_bytes[digits_offset..];
+    let digit_len = tail
+        .iter()
+        .take_while(|&&b| ascii_digit_value(b, radix).is_some())
+        .count();
+    if digit_len == 0 {
         // No conversion: strtoimax leaves ep == nptr and chk_converror
         // reports the WHOLE original operand (`+ 5: invalid number`).
         return None;
     }
-    let consumed = value.len() - body.len() + offset + digits_offset + digits.len();
+    let digits = &tail[..digit_len];
+    let consumed = value.len() - body.len() + offset + digits_offset + digit_len;
     Some(IntScan {
         radix,
         negative,
@@ -275,18 +343,16 @@ fn scan_integer(value: &str) -> Option<IntScan> {
     })
 }
 
-fn accumulate_digits(scan: &IntScan, limit: u128) -> (u128, bool) {
+fn accumulate_digits(scan: &IntScan<'_>, limit: u128) -> (u128, bool) {
     let mut parsed: u128 = 0;
     let mut overflow = false;
-    for ch in scan.digits.chars() {
-        let Some(digit) = ch.to_digit(scan.radix) else {
+    let radix = scan.radix as u128;
+    for &b in scan.digits {
+        let Some(digit) = ascii_digit_value(b, scan.radix) else {
             continue;
         };
         let digit = digit as u128;
-        parsed = match parsed
-            .checked_mul(scan.radix as u128)
-            .and_then(|n| n.checked_add(digit))
-        {
+        parsed = match parsed.checked_mul(radix).and_then(|n| n.checked_add(digit)) {
             Some(value) if value <= limit => value,
             _ => {
                 overflow = true;
@@ -346,18 +412,21 @@ struct FloatSubject {
 /// subject of `1.5` is just `1` (the '.' becomes a rejected suffix,
 /// exactly as glibc strtod leaves it). Returns None when no radix
 /// character stands at `index`.
-fn decimal_point_len_at(bytes: &[u8], index: usize) -> Option<usize> {
-    let dp = crate::locale::decimal_point();
+#[inline]
+fn decimal_point_len_at(bytes: &[u8], index: usize, dp: char) -> Option<usize> {
+    if dp == '.' {
+        return (bytes.get(index) == Some(&b'.')).then_some(1);
+    }
     let mut encoded = [0u8; 4];
-    let dp = dp.encode_utf8(&mut encoded).as_bytes();
-    if bytes.len() >= index + dp.len() && &bytes[index..index + dp.len()] == dp {
-        Some(dp.len())
+    let dp_bytes = dp.encode_utf8(&mut encoded).as_bytes();
+    if bytes.len() >= index + dp_bytes.len() && &bytes[index..index + dp_bytes.len()] == dp_bytes {
+        Some(dp_bytes.len())
     } else {
         None
     }
 }
 
-fn scan_float_subject(value: &str) -> Option<FloatSubject> {
+fn scan_float_subject(value: &str, dp: char) -> Option<FloatSubject> {
     let leading = value.len() - skip_leading_space(value).len();
     let body = &value[leading..];
     let bytes = body.as_bytes();
@@ -431,7 +500,7 @@ fn scan_float_subject(value: &str) -> Option<FloatSubject> {
             } else if !seen_dot {
                 // The hex significand's radix char is the locale
                 // decimal point too (strtod grammar, #1531).
-                match decimal_point_len_at(rest_bytes, index) {
+                match decimal_point_len_at(rest_bytes, index, dp) {
                     Some(len) => {
                         seen_dot = true;
                         index += len;
@@ -475,7 +544,7 @@ fn scan_float_subject(value: &str) -> Option<FloatSubject> {
         any_digits = true;
         index += 1;
     }
-    if let Some(len) = decimal_point_len_at(rest_bytes, index) {
+    if let Some(len) = decimal_point_len_at(rest_bytes, index, dp) {
         index += len;
         while rest_bytes.get(index).is_some_and(u8::is_ascii_digit) {
             any_digits = true;
@@ -501,4 +570,39 @@ fn scan_float_subject(value: &str) -> Option<FloatSubject> {
         start: 0,
         end: leading + offset + index,
     })
+}
+
+#[cfg(test)]
+mod zero_alloc_tests {
+    use super::*;
+
+    #[test]
+    fn fast_decimal_and_base0_integer_parsing_match_gnu() {
+        let p = parse_i64("0");
+        assert_eq!((p.value, p.invalid), (0, None));
+        let p = parse_i64("-0");
+        assert_eq!((p.value, p.invalid), (0, None));
+        let p = parse_i64("+42");
+        assert_eq!((p.value, p.invalid), (42, None));
+        let p = parse_i64("-123456789012345678");
+        assert_eq!((p.value, p.invalid), (-123456789012345678, None));
+        let p = parse_i64("010");
+        assert_eq!((p.value, p.invalid), (8, None));
+        let p = parse_i64("0x1f");
+        assert_eq!((p.value, p.invalid), (31, None));
+        let p = parse_i64("0b101");
+        assert_eq!((p.value, p.invalid), (5, None));
+        let p = parse_i64("08");
+        assert_eq!(p.value, 0);
+        assert_eq!(p.invalid.as_deref(), Some("08"));
+        let p = parse_i64("'A");
+        assert_eq!((p.value, p.invalid), (65, None));
+        let p = parse_i64("\"");
+        assert_eq!((p.value, p.invalid), (0, None));
+
+        let u = parse_u64("-1");
+        assert_eq!((u.value, u.invalid), (u64::MAX, None));
+        let u = parse_u64("18446744073709551615");
+        assert_eq!((u.value, u.invalid), (u64::MAX, None));
+    }
 }
