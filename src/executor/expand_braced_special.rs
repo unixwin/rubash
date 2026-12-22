@@ -139,6 +139,78 @@ impl Executor {
                 });
             }
         }
+        // Fast path for plain `${!name}` and pure `${!base[sub]}` (excluding
+        // `${!base[@]}` / `${!base[*]}` keys forms): neither shape carries any
+        // operator tail, so skip the six operator parsers and avoid cloning
+        // intermediate source/target strings on the common non-nameref path.
+        if is_shell_name(indirect_name) {
+            let src_attrs = self.shell_state.env_vars.attr_of(indirect_name);
+            if src_attrs.nameref {
+                if let Some(target_name) = self.nameref_target_name(indirect_name) {
+                    return Some(target_name);
+                }
+            } else if !src_attrs.array && !src_attrs.assoc {
+                if let Some(raw) = self.shell_state.env_vars.get(indirect_name) {
+                    if !is_array_storage(raw) {
+                        return Some(self.expand_indirect_target_value(raw));
+                    }
+                } else if indirect_name != "PIPESTATUS" {
+                    return Some(String::new());
+                }
+            }
+            let target_name = self
+                .indirect_source_scalar_value(indirect_name)
+                .unwrap_or_default();
+            return Some(self.expand_indirect_target_value(&target_name));
+        }
+
+        if Self::is_valid_indirect_array_reference(indirect_name)
+            && !indirect_name.ends_with("[@]")
+            && !indirect_name.ends_with("[*]")
+        {
+            if let Some((base, sub)) = indirect_name
+                .split_once('[')
+                .and_then(|(base, rest)| rest.strip_suffix(']').map(|sub| (base, sub)))
+            {
+                let base_attrs = self.shell_state.env_vars.attr_of(base);
+                let element = if base_attrs.nameref {
+                    match self.resolved_variable_name(base) {
+                        Some(resolved) => {
+                            let base_is_array =
+                                is_marked_var(&self.shell_state.env_vars, ARRAY_VARS, &resolved)
+                                    || is_marked_var(
+                                        &self.shell_state.env_vars,
+                                        ASSOC_VARS,
+                                        &resolved,
+                                    )
+                                    || self.parameter_array_storage(&resolved).is_some();
+                            if base_is_array {
+                                self.array_element_parameter_value(&format!("{resolved}[{sub}]"))
+                            } else if sub == "0" {
+                                self.shell_variable_value(&resolved)
+                            } else {
+                                None
+                            }
+                        }
+                        None => None,
+                    }
+                } else {
+                    let base_is_array = base_attrs.array
+                        || base_attrs.assoc
+                        || self.parameter_array_storage(base).is_some();
+                    if base_is_array {
+                        self.array_element_parameter_value(indirect_name)
+                    } else if sub == "0" {
+                        self.shell_variable_value(base)
+                    } else {
+                        None
+                    }
+                };
+                let target_name = element.unwrap_or_default();
+                return Some(self.expand_indirect_target_value(&target_name));
+            }
+        }
+
         if has_indirect_parameter_word_operator(name) {
             return None;
         }
@@ -319,6 +391,13 @@ impl Executor {
             self.indirect_source_scalar_value(indirect_name)
                 .unwrap_or_default()
         };
+        Some(self.expand_indirect_target_value(&target_name))
+    }
+
+    fn expand_indirect_target_value(&self, target_name: &str) -> String {
+        if target_name.is_empty() {
+            return String::new();
+        }
         // GNU subst.c:7955 parameter_brace_expand_indir re-expands the
         // indirect target through parameter_brace_expand_word, whose
         // find_variable follows namerefs: an indirect name landing on a
@@ -326,9 +405,34 @@ impl Executor {
         // `declare -n ref=arr` -> `${!indir}` reads arr[0]), not the
         // cell's stored text. The ksh93 name-of shortcut above applies
         // only when `name` itself is the nameref.
-        let target_name = self
-            .resolved_variable_name(&target_name)
-            .unwrap_or(target_name);
+        let target_cow: std::borrow::Cow<'_, str> = if is_shell_name(target_name)
+            && self.shell_state.env_vars.attr_of(target_name).nameref
+        {
+            match self.resolved_variable_name(target_name) {
+                Some(resolved) => std::borrow::Cow::Owned(resolved),
+                None => std::borrow::Cow::Borrowed(target_name),
+            }
+        } else {
+            std::borrow::Cow::Borrowed(target_name)
+        };
+        let target_name = target_cow.as_ref();
+
+        // Plain scalar target fast path: skip array/positional/Vec<String>
+        // machinery when the resolved target is a non-array shell variable.
+        if is_shell_name(target_name) {
+            let tgt_attrs = self.shell_state.env_vars.attr_of(target_name);
+            if !tgt_attrs.array && !tgt_attrs.assoc {
+                if let Some(value) = self.shell_state.env_vars.get(target_name) {
+                    if !is_array_storage(value) {
+                        return value.clone();
+                    }
+                    return array_value_at(value, 0).unwrap_or_default();
+                }
+                return self
+                    .parameter_pattern_scalar_value(target_name)
+                    .unwrap_or_default();
+            }
+        }
 
         // GNU subst.c:7883-7935 parameter_brace_expand_indir: the indirect
         // target is itself expanded as a variable reference, so a
@@ -349,48 +453,45 @@ impl Executor {
                     } else {
                         " ".to_string()
                     };
-                    return Some(
-                        self.parameter_array_storage(&resolved)
-                            .map(|value| {
-                                if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved)
-                                {
-                                    // GNU assoc_reference order follows the
-                                    // hash table's bucket order, not
-                                    // insertion order (hashlib.c).
-                                    let nbuckets =
-                                        assoc_nbuckets(&self.shell_state.env_vars, &resolved);
-                                    bash_assoc_order(&assoc_entries(&value), nbuckets)
-                                        .into_iter()
-                                        .map(|(_, (_, entry_value))| entry_value)
-                                        .collect::<Vec<_>>()
-                                        .join(&separator)
-                                } else {
-                                    indexed_array_entries(&value)
-                                        .into_values()
-                                        .collect::<Vec<_>>()
-                                        .join(&separator)
-                                }
-                            })
-                            .unwrap_or_default(),
-                    );
+                    return self
+                        .parameter_array_storage(&resolved)
+                        .map(|value| {
+                            if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, &resolved) {
+                                // GNU assoc_reference order follows the
+                                // hash table's bucket order, not
+                                // insertion order (hashlib.c).
+                                let nbuckets =
+                                    assoc_nbuckets(&self.shell_state.env_vars, &resolved);
+                                bash_assoc_order(&assoc_entries(&value), nbuckets)
+                                    .into_iter()
+                                    .map(|(_, (_, entry_value))| entry_value)
+                                    .collect::<Vec<_>>()
+                                    .join(&separator)
+                            } else {
+                                indexed_array_entries(&value)
+                                    .into_values()
+                                    .collect::<Vec<_>>()
+                                    .join(&separator)
+                            }
+                        })
+                        .unwrap_or_default();
                 }
             }
         }
-        if let Some(value) = self.array_element_parameter_value(&target_name) {
-            return Some(value);
+        if let Some(value) = self.array_element_parameter_value(target_name) {
+            return value;
         }
 
         // GNU chk_atstar (subst.c:7922): a target value of `@` or `*`
         // re-expands as $@/$*; scalar context joins with a space for @ and
         // IFS[0] for * (string_list_dollar_at / string_list_dollar_star).
-        match target_name.as_str() {
-            "@" => return Some(self.shell_state.positional_window().join(" ")),
+        match target_name {
+            "@" => return self.shell_state.positional_window().join(" "),
             "*" => {
-                return Some(
-                    self.shell_state
-                        .positional_window()
-                        .join(&self.ifs_first_char_separator()),
-                )
+                return self
+                    .shell_state
+                    .positional_window()
+                    .join(&self.ifs_first_char_separator());
             }
             _ => {}
         }
@@ -406,7 +507,7 @@ impl Executor {
             // get_dollar_var_value (subst.c:3707): "0", "00" and "000" all
             // name $0, and leading zeros are otherwise insignificant
             // (`x=010; ${!x}` is $10 — GNU 5.3.20 probe, rubash#3784).
-            return Some(self.numeric_parameter_value(index).unwrap_or_default());
+            return self.numeric_parameter_value(index).unwrap_or_default();
         }
 
         // GNU parameter_brace_expand_word (subst.c:7955) re-expands the
@@ -415,28 +516,123 @@ impl Executor {
         // arrayfunc.c:1513-1564), a bare array name reads element [0], and
         // a scalar reads its value cell (parameter_pattern_scalar_value).
         if (target_name.ends_with("[@]") || target_name.ends_with("[*]"))
-            && Self::is_valid_indirect_array_reference(&target_name)
+            && Self::is_valid_indirect_array_reference(target_name)
         {
-            let values = self.indirect_target_values(&target_name);
-            return Some(values.join(&self.ifs_first_char_separator()));
+            let values = self.indirect_target_values(target_name);
+            return values.join(&self.ifs_first_char_separator());
         }
         if target_name.is_empty() {
-            return Some(String::new());
+            return String::new();
         }
         // indirect_target_values decodes a bare array name to element [0]
         // even when the ARRAY_VARS marker is missing (implicit
         // `name=(...)` assignments store array text unmarked); special
         // parameters still fall through to the parameter resolution.
-        let mut target_values = self.indirect_target_values(&target_name);
+        let mut target_values = self.indirect_target_values(target_name);
         if target_values.len() == 1 {
-            return Some(target_values.remove(0));
+            return target_values.remove(0);
         }
         if target_values.len() > 1 {
-            return Some(target_values.join(&self.ifs_first_char_separator()));
+            return target_values.join(&self.ifs_first_char_separator());
         }
-        Some(
-            self.parameter_pattern_scalar_value(&target_name)
-                .unwrap_or_default(),
-        )
+        self.parameter_pattern_scalar_value(target_name)
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod indirect_fastpath_tests {
+    use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
+    use crate::executor::markers;
+    use crate::executor::Executor;
+
+    fn exec_script(script: &str) -> Executor {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        let mut exec = Executor::new();
+        exec.execute_ast(&ast).ok();
+        exec
+    }
+
+    #[test]
+    fn classify_fast_plain_indirect_forms() {
+        assert!(matches!(
+            classify_fast_plain_scalar_rhs("${!ref}", Some("${!ref}")),
+            Some(FastPlainRhs::Indirect("ref"))
+        ));
+        let quoted_val = format!("{}${{!ref}}", markers::QUOTED_WORD_VALUE_PREFIX_STR);
+        assert!(matches!(
+            classify_fast_plain_scalar_rhs(&quoted_val, Some("\"${!ref}\"")),
+            Some(FastPlainRhs::Indirect("ref"))
+        ));
+        assert!(matches!(
+            classify_fast_plain_scalar_rhs("${!refs[0]}", Some("${!refs[0]}")),
+            Some(FastPlainRhs::IndirectIndexed("refs", 0))
+        ));
+        let quoted_idx = format!("{}${{!refs[12]}}", markers::QUOTED_WORD_VALUE_PREFIX_STR);
+        assert!(matches!(
+            classify_fast_plain_scalar_rhs(&quoted_idx, Some("\"${!refs[12]}\"")),
+            Some(FastPlainRhs::IndirectIndexed("refs", 12))
+        ));
+        // Reject octal subscripts, dynamic vars, keys forms, and operator tails.
+        assert!(classify_fast_plain_scalar_rhs("${!refs[01]}", Some("${!refs[01]}")).is_none());
+        assert!(classify_fast_plain_scalar_rhs("${!refs[@]}", Some("${!refs[@]}")).is_none());
+        assert!(classify_fast_plain_scalar_rhs("${!refs[*]}", Some("${!refs[*]}")).is_none());
+        assert!(classify_fast_plain_scalar_rhs("${!ref:-x}", Some("${!ref:-x}")).is_none());
+        assert!(classify_fast_plain_scalar_rhs("${!PIPESTATUS}", Some("${!PIPESTATUS}")).is_none());
+        assert!(classify_fast_plain_scalar_rhs("${!RANDOM}", Some("${!RANDOM}")).is_none());
+    }
+
+    #[test]
+    fn indirect_fastpath_matches_gnu_semantics() {
+        let exec = exec_script(
+            r#"
+a=(zero one two three)
+ref="a[2]"
+x=${!ref}
+y="${!ref}"
+declare -A m=([k1]=v1 [k2]="v 2")
+mref="m[k2]"
+z=${!mref}
+t=hello
+sref=t
+w=${!sref}
+refs=(t "a[3]")
+r0=${!refs[0]}
+r1="${!refs[1]}"
+declare -n nr=t
+nval=${!nr}
+"#,
+        );
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(exec.get_env("x"), Some("two"));
+        assert_eq!(exec.get_env("y"), Some("two"));
+        assert_eq!(exec.get_env("z"), Some("v 2"));
+        assert_eq!(exec.get_env("w"), Some("hello"));
+        assert_eq!(exec.get_env("r0"), Some("hello"));
+        assert_eq!(exec.get_env("r1"), Some("three"));
+        assert_eq!(exec.get_env("nval"), Some("t"));
+    }
+
+    #[test]
+    fn indirect_fastpath_falls_back_on_errors_and_attributes() {
+        let exec = exec_script(
+            r#"
+unset nope
+x=${!nope} 2>/dev/null
+rc1=$?
+bad="1bad"
+x=${!bad} 2>/dev/null
+rc2=$?
+t="2+3"
+r=t
+declare -i iv
+iv=${!r}
+"#,
+        );
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(exec.get_env("rc1"), Some("1"));
+        assert_eq!(exec.get_env("rc2"), Some("1"));
+        assert_eq!(exec.get_env("iv"), Some("5"));
     }
 }
