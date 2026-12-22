@@ -866,6 +866,12 @@ impl Executor {
                     if pattern_error.is_some() {
                         return true;
                     }
+                    if is_catchall_star_case_pattern(pattern) {
+                        return true;
+                    }
+                    if !nocasematch && is_static_ascii_case_literal(pattern) {
+                        return word == pattern.text;
+                    }
                     if pattern.text.contains('$') || pattern.text.contains('`') {
                         let raw = (!pattern.raw_text.is_empty()).then_some(pattern.raw_text.as_str());
                         // rubash#4416: for an unquoted escaped pattern the
@@ -1631,5 +1637,82 @@ mod case_arm_static_tests {
             executor.execute_ast(&ast).ok();
             assert_eq!(executor.last_exit_code(), code, "{script:?}");
         }
+    }
+}
+
+fn is_catchall_star_case_pattern(pattern: &crate::parser::CasePattern) -> bool {
+    pattern.text == "*"
+        && (pattern.raw_text.is_empty() || pattern.raw_text == "*")
+        && pattern.operator_metadata.is_empty()
+}
+
+fn is_static_ascii_case_literal(pattern: &crate::parser::CasePattern) -> bool {
+    !pattern.has_glob
+        && !pattern.has_extglob
+        && pattern.operator_metadata.is_empty()
+        && (pattern.raw_text.is_empty() || pattern.raw_text == pattern.text)
+        && !pattern.text.is_empty()
+        && pattern.text.bytes().all(|b| {
+            b.is_ascii()
+                && b >= 0x20
+                && !matches!(
+                    b,
+                    b'*' | b'?'
+                        | b'['
+                        | b']'
+                        | b'\\'
+                        | b'$'
+                        | b'`'
+                        | b'\''
+                        | b'"'
+                        | b'~'
+                        | b'('
+                        | b')'
+                        | b'@'
+                        | b'!'
+                        | b'+'
+                )
+        })
+}
+
+#[cfg(test)]
+mod case_static_literal_fastpath_tests {
+    use super::*;
+    use crate::parser::CasePattern;
+
+    fn mk_pat(text: &str, raw_text: &str, has_glob: bool) -> CasePattern {
+        CasePattern {
+            text: text.to_string(),
+            raw_text: raw_text.to_string(),
+            operators: Vec::new(),
+            operator_metadata: Vec::new(),
+            extglob_patterns: Vec::new(),
+            clause_index: 0,
+            pattern_index: 0,
+            has_glob,
+            has_extglob: false,
+            negated_extglob: false,
+        }
+    }
+
+    #[test]
+    fn static_literal_and_catchall_star_gates() {
+        assert!(is_static_ascii_case_literal(&mk_pat("foo", "foo", false)));
+        assert!(is_static_ascii_case_literal(&mk_pat("bar_123", "", false)));
+        assert!(!is_static_ascii_case_literal(&mk_pat("foo*", "foo*", true)));
+        assert!(!is_static_ascii_case_literal(&mk_pat("$x", "$x", false)));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "foo", "'foo'", false
+        )));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "~root", "~root", false
+        )));
+        assert!(!is_static_ascii_case_literal(&mk_pat(
+            "café", "café", false
+        )));
+
+        assert!(is_catchall_star_case_pattern(&mk_pat("*", "*", true)));
+        assert!(!is_catchall_star_case_pattern(&mk_pat("*", "'*'", false)));
+        assert!(!is_catchall_star_case_pattern(&mk_pat("*a", "*a", true)));
     }
 }

@@ -151,6 +151,16 @@ impl Executor {
         command: &CommandNode,
     ) -> Result<bool, ExecuteError> {
         if let Some(brace_group) = &command.brace_group {
+            // Fast path for redirect-free `{ list; }` (same principle as
+            // `execute_if_command_with_redirects` / `execute_case_command_with_redirects`,
+            // rubash#619): when the group carries no redirects, heredocs, or
+            // process substitutions, bypass restricted/nounset/procsub scans
+            // and the fd-heredoc / input-redirect scope wrappers.
+            if !compound_command_has_redirects(command) && command.heredoc_delimiter.is_none() {
+                self.shell_state.element_pipe_stdin.set(false);
+                self.execute_ast_inner(&brace_group.body)?;
+                return Ok(true);
+            }
             // RESTRICTED_SHELL (#804): the group's do_redirections precede
             // the body (GNU applies a compound's redirects before executing
             // it, execute_cmd.c:5606 for the builtin/function class and
