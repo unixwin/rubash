@@ -51,12 +51,12 @@ src/builtins/bind/mod.rs::\(upper as u8 & 0x1f\) as char
 # condition pins the widened byte to ASCII, never a UTF-8 continuation byte.
 src/builtins/cd/resolve.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/builtins/cd/paths.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-# printf/longdouble.rs: `decimal_digit_char` widens a decimal digit value
+# printf/longdouble/parse_and_format.rs: `decimal_digit_char` widens a decimal digit value
 # (0-9 by construction, debug_asserted) — never a UTF-8 continuation byte.
-src/builtins/printf/longdouble.rs::\(b'0' \+ digit\) as char
-# printf/longdouble.rs: `hex_digit_char` widens a hex nibble (0-15 by
+src/builtins/printf/longdouble/parse_and_format.rs::\(b'0' \+ digit\) as char
+# printf/longdouble/parse_and_format.rs: `hex_digit_char` widens a hex nibble (0-15 by
 # construction, debug_asserted) plus an ASCII base — never >= 0x80.
-src/builtins/printf/longdouble.rs::\(base \+ nibble\) as char
+src/builtins/printf/longdouble/parse_and_format.rs::\(base \+ nibble\) as char
 src/builtins/pwd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/alias_helpers.rs::for ch in &text\[cursor\.\.start\]
 src/executor/alias_helpers.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
