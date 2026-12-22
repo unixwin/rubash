@@ -4771,10 +4771,30 @@ impl Executor {
         if let Some((name, rhs, false, require_non_empty)) =
             embedded_braced_list_default_parts(inner)
         {
-            if let Some((values, true)) = self.braced_operator_list_values(name) {
-                let null = values.join(" ").is_empty();
-                if !values.is_empty() && !(require_non_empty && null) {
-                    return Some(values);
+            let is_at_target = match self.braced_operator_list_values(name) {
+                Some((values, true)) => {
+                    let null = values.join(" ").is_empty();
+                    if !values.is_empty() && !(require_non_empty && null) {
+                        return Some(values);
+                    }
+                    true
+                }
+                Some((_, false)) => false,
+                None => {
+                    name.strip_suffix("[@]").is_some_and(is_shell_name)
+                        || name.strip_prefix('!').is_some_and(|holder| {
+                            !(is_shell_name(holder) && self.nameref_target_name(holder).is_some())
+                                && self
+                                    .indirect_holder_target_name(holder)
+                                    .is_some_and(|target| {
+                                        target.strip_suffix("[@]").is_some_and(is_shell_name)
+                                    })
+                        })
+                }
+            };
+            if is_at_target {
+                if !alternate_raw_has_dollar_at(rhs, true) {
+                    return Some(vec![self.expand_parameter_word(rhs)]);
                 }
                 let fields = self.expand_alternate_word_fragment(rhs, true);
                 return Some(if fields.is_empty() {

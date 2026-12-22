@@ -369,3 +369,78 @@ printf '<%s>|' "P${!1:-Z}S"; echo
         )
     );
 }
+
+#[test]
+fn issue4833_coderabbit_embedded_list_default_indirect_split_and_key_list() {
+    let out = run_script(
+        r#"
+# 1. Earliest operator wins in embedded list default (`-` before `:-` in RHS)
+arr=(x y)
+printf '<%s>' "${arr[@]-a:-b}"; echo
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+printf '<%s>' "P${arr[@]:-a-b}S"; echo
+unset arr
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+arr=()
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+printf '<%s>' "P${arr[@]:-a-b}S"; echo
+
+# 2. Embedded list-default fallback with shell metacharacters in scalar RHS
+arr=()
+v=VALUE
+printf '<%s>' "P${arr[@]:-a;b$v}S"; echo
+printf '<%s>' "P${arr[@]:-"a;b$v"}S"; echo
+printf '<%s>' "P${arr[@]:-a b $v}S"; echo
+
+# 3. Unquoted embedded indirect transform/pattern/patsub/casemod defers IFS splitting until after affix attachment
+(
+    IFS=:
+    arr=('a:')
+    ref='arr[@]'
+    printf '<%s>' P${!ref@U}S; echo
+    arr=('a:b' 'c:d')
+    printf '<%s>' P${!ref@U}S; echo
+    arr=('a:b')
+    printf '<%s>' P${!ref#a}S; echo
+    printf '<%s>' P${!ref/a/X}S; echo
+    printf '<%s>' P${!ref^^}S; echo
+)
+
+# 4. Plain indirect key-list forms `${!name[@]}` / `${!name[*]}` stay key lists
+arr=(ab cd)
+ref='arr[@]'
+printf '<%s>' "P${!ref[@]}S"; echo
+printf '<%s>' "P${!ref[*]}S"; echo
+printf '<%s>' P${!ref[@]}S; echo
+printf '<%s>' P${!ref[*]}S; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        concat!(
+            "<x><y>\n",
+            "<Px><yS>\n",
+            "<Px><yS>\n",
+            "<Pa:-bS>\n",
+            "<Pa:-bS>\n",
+            "<Pa-bS>\n",
+            "<Pa;bVALUES>\n",
+            "<Pa;bVALUES>\n",
+            "<Pa b VALUES>\n",
+            "<PA><S>\n",
+            "<PA><B><C><DS>\n",
+            "<P><bS>\n",
+            "<PX><bS>\n",
+            "<PA><BS>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+        )
+    );
+}

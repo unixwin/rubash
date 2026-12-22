@@ -703,7 +703,7 @@ impl Executor {
         // targets are not admitted), so it routes to the positional
         // helper exactly like `@` (rubash#3581).
         let braced = format!("${{{inner}}}");
-        if let Some(values) = self.array_transform_word_values(&braced, quoted) {
+        if let Some(values) = self.array_transform_word_values(&braced, quoted, false) {
             return values;
         }
         if inner.starts_with('@') || inner.starts_with('*') {
@@ -711,7 +711,7 @@ impl Executor {
                 .positional_modified_word_values(inner, quoted)
                 .unwrap_or_default();
         }
-        self.array_pattern_word_values(&braced, quoted)
+        self.array_pattern_word_values(&braced, quoted, false)
             .unwrap_or_default()
     }
 

@@ -1721,14 +1721,13 @@ pub(in crate::executor) fn embedded_braced_list_default_parts(
     if inner.contains("$(") || inner.contains('`') {
         return None;
     }
-    for op in [":-", "-"] {
-        if let Some((name, rhs)) =
+    [":-", "-"]
+        .into_iter()
+        .filter_map(|op| {
             crate::executor::expand_braced_ops::split_once_outside_subscript_str(inner, op)
-        {
-            return Some((name, rhs, false, op.starts_with(':')));
-        }
-    }
-    None
+                .map(|(name, rhs)| (name, rhs, false, op.starts_with(':')))
+        })
+        .min_by_key(|(name, _, _, _)| name.len())
 }
 
 pub(in crate::executor) fn embedded_braced_alternate_parts(

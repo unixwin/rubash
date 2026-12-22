@@ -1264,10 +1264,10 @@ impl Executor {
             .and_then(|word| word.strip_suffix('"'))
             .unwrap_or(word);
         let word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
-        if let Some(values) = self.array_transform_word_values(word, quoted_array_word) {
+        if let Some(values) = self.array_transform_word_values(word, quoted_array_word, true) {
             return Some(values);
         }
-        if let Some(values) = self.array_pattern_word_values(word, quoted_array_word) {
+        if let Some(values) = self.array_pattern_word_values(word, quoted_array_word, true) {
             return Some(values);
         }
         if let Some(body) = crate::executor::parameter_ops::whole_word_braced_parameter_body(word) {
@@ -1529,6 +1529,7 @@ impl Executor {
         &self,
         word: &str,
         quoted_array_word: bool,
+        split_indirect: bool,
     ) -> Option<Vec<String>> {
         let (raw_var_name, transform) =
             crate::executor::parameter_ops::whole_word_braced_parameter_body(word)
@@ -1702,7 +1703,7 @@ impl Executor {
             // word list that the caller field-splits (W_SPLITSPACE).
             return Some(vec![values.join(&self.ifs_first_char_separator())]);
         }
-        if raw_var_name.starts_with('!') && !quoted_array_word {
+        if split_indirect && raw_var_name.starts_with('!') && !quoted_array_word {
             return Some(field_split_array_values_with_ifs(
                 values,
                 self.shell_state.env_vars.get("IFS").map(String::as_str),
@@ -1715,11 +1716,12 @@ impl Executor {
         &self,
         word: &str,
         quoted_array_word: bool,
+        split_indirect: bool,
     ) -> Option<Vec<String>> {
         let inner = crate::executor::parameter_ops::whole_word_braced_parameter_body(word)?;
 
         let finish_indirect = |values: Vec<String>, var_name: &str| -> Vec<String> {
-            if var_name.starts_with('!') && !quoted_array_word {
+            if split_indirect && var_name.starts_with('!') && !quoted_array_word {
                 field_split_array_values_with_ifs(
                     values,
                     self.shell_state.env_vars.get("IFS").map(String::as_str),

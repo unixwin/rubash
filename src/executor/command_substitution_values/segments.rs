@@ -605,8 +605,17 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                             // `${!holder}` (named or positional) where the
                             // target is `arr[@]`/`arr[*]`/`@` is a word-list
                             // source (subst.c param_expand indirect expansion).
+                            // Plain `${!name[@]}` / `${!name[*]}` are array
+                            // key-list expansions, not indirect holder lookups.
                             let ind_name: String = inner[1..].iter().collect();
-                            if let Some(target) = indirect_list_target(indirect_target, &ind_name) {
+                            let is_plain_key_list = ind_name
+                                .strip_suffix("[@]")
+                                .or_else(|| ind_name.strip_suffix("[*]"))
+                                .is_some_and(is_shell_name);
+                            if let Some(target) = (!is_plain_key_list)
+                                .then(|| indirect_list_target(indirect_target, &ind_name))
+                                .flatten()
+                            {
                                 let segment = match target {
                                     IndirectListTarget::ArrayAt(base) => {
                                         Some(QuotedPositionalAtSegment::ArrayAt(base, false))
@@ -837,7 +846,14 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                     let token = &body[index + 2..index + 2 + close];
                     if token.first() == Some(&'!') {
                         let ind_name: String = token[1..].iter().collect();
-                        if let Some(target) = indirect_list_target(indirect_target, &ind_name) {
+                        let is_plain_key_list = ind_name
+                            .strip_suffix("[@]")
+                            .or_else(|| ind_name.strip_suffix("[*]"))
+                            .is_some_and(is_shell_name);
+                        if let Some(target) = (!is_plain_key_list)
+                            .then(|| indirect_list_target(indirect_target, &ind_name))
+                            .flatten()
+                        {
                             let segment = match target {
                                 IndirectListTarget::ArrayAt(base) => {
                                     Some(QuotedPositionalAtSegment::ArrayAt(base, true))
