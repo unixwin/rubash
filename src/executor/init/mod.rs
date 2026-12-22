@@ -1759,6 +1759,7 @@ impl Executor {
                 interactive_hist_engine: crate::history_expand::HistEngineState::default(),
                 arithmetic_expansion_error: Cell::new(false),
                 arithmetic_nonfatal_error: Cell::new(false),
+                arithmetic_nonfatal_errexit: Cell::new(false),
                 arithmetic_fatal_error: Cell::new(false),
                 arithmetic_nounset_error: Cell::new(false),
                 arithmetic_readonly_error: Cell::new(false),

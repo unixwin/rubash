@@ -202,7 +202,9 @@ impl Executor {
         // printed its own diagnostic during expand_arith_string and the
         // evaluation was abandoned before parsing (evalerror); do not
         // synthesize a second message from the raw text.
-        if self.shell_state.arithmetic_fatal_error.get() {
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
             return;
         }
         let display = raw_display.trim_start_matches([' ', '\t']);
@@ -343,6 +345,7 @@ impl Executor {
             self.shell_state.arithmetic_expansion_error.set(false);
             self.shell_state.arithmetic_fatal_error.set(false);
             self.shell_state.arithmetic_nonfatal_error.set(false);
+            self.shell_state.arithmetic_nonfatal_errexit.set(false);
             self.exit_code = 1;
             self.command_expansion_failed.set(true);
             return Ok(1);
@@ -401,6 +404,7 @@ impl Executor {
                     self.shell_state.arithmetic_fatal_error.set(false);
                     self.shell_state.arithmetic_expansion_error.set(false);
                     self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
                     self.exit_code = 1;
                     // rubash#439: an expansion error, not a failed
                     // command — no ERR trap.
@@ -408,6 +412,17 @@ impl Executor {
                     // rubash#1518: the arithmetic evalerror class — the
                     // reader's errexit promotion skips it.
                     self.evalerror_arith_pending.set(true);
+                    Err(ExecuteError::ExpansionFailure(1))
+                } else if self.shell_state.arithmetic_nonfatal_error.get() {
+                    // rubash#4689: non-fatal expansion error (e.g. `${#arr[@]}`
+                    // under `set -u`, GNU subst.c:7510-7516 `&expand_wdesc_error`)
+                    // abandons the `(( ))` command and the rest of its line with
+                    // status 1 without leaking the flag to the next command.
+                    self.shell_state.arithmetic_nonfatal_error.set(false);
+                    self.shell_state.arithmetic_nonfatal_errexit.set(false);
+                    self.shell_state.arithmetic_expansion_error.set(false);
+                    self.exit_code = 1;
+                    self.command_expansion_failed.set(true);
                     Err(ExecuteError::ExpansionFailure(1))
                 } else {
                     Ok(1)

@@ -343,6 +343,16 @@ impl Executor {
             if let Some(value) = self.eval_arithmetic_expansion_value(expression) {
                 return value.to_string();
             }
+            // rubash#4689: check non-fatal expansion errors (e.g. `${#UNDEF[@]}`
+            // under `set -u`) BEFORE `arithmetic_expansion_is_fatal(expression)`
+            // so an already-diagnosed non-fatal error is not promoted to fatal
+            // with a bogus syntax error (mirroring `embedded_mutations.rs`).
+            if self.shell_state.arithmetic_nonfatal_error.get()
+                && !self.shell_state.arithmetic_fatal_error.get()
+                && !self.shell_state.arithmetic_nounset_error.get()
+            {
+                return String::new();
+            }
             // rubash#2715: a `;` in the extracted expression is NOT a
             // recognition failure — the classification verdict already
             // ran in whole_word_arithmetic_substitution_body (via

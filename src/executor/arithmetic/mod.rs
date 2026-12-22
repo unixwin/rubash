@@ -779,6 +779,227 @@ impl Executor {
         nounset_hit
     }
 
+    /// Skip a balanced `${...}` span starting at `start` (where `bytes[start..start+2] == b"${"`),
+    /// returning the byte index immediately after the closing `}`.
+    fn skip_braced_span(expression: &str, start: usize) -> Option<usize> {
+        let bytes = expression.as_bytes();
+        if bytes.get(start) != Some(&b'$') || bytes.get(start + 1) != Some(&b'{') {
+            return None;
+        }
+        let mut depth = 1usize;
+        let mut scan = start + 2;
+        while scan < bytes.len() && depth > 0 {
+            match bytes[scan] {
+                b'\\' => scan = (scan + 2).min(bytes.len()),
+                b'{' => {
+                    depth += 1;
+                    scan += 1;
+                }
+                b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(scan + 1);
+                    }
+                    scan += 1;
+                }
+                _ => scan += 1,
+            }
+        }
+        None
+    }
+
+    /// Skip a `$(...)` command-substitution span starting at `start` (where
+    /// `bytes[start..start+2] == b"$("` and NOT `"$(("`), returning the byte
+    /// index immediately after the matching `)`.
+    fn skip_cmdsub_paren_span(bytes: &[u8], start: usize) -> usize {
+        let mut depth = 1usize;
+        let mut scan = start + 2;
+        let mut in_single = false;
+        let mut in_double = false;
+        while scan < bytes.len() && depth > 0 {
+            let b = bytes[scan];
+            if in_single {
+                if b == b'\'' {
+                    in_single = false;
+                }
+                scan += 1;
+                continue;
+            }
+            if b == b'\\' {
+                scan = (scan + 2).min(bytes.len());
+                continue;
+            }
+            if in_double {
+                if b == b'"' {
+                    in_double = false;
+                }
+                scan += 1;
+                continue;
+            }
+            match b {
+                b'\'' => in_single = true,
+                b'"' => in_double = true,
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return scan + 1;
+                    }
+                }
+                _ => {}
+            }
+            scan += 1;
+        }
+        bytes.len()
+    }
+
+    /// rubash#4689: byte offset of the first unbound `${#name[@]}` /
+    /// `${#name[*]}` inside an arithmetic expression when `set -u` is active,
+    /// matching `expand_braced_indices.rs`'s non-fatal nounset predicate.
+    /// Follows arithmetic quote rules (single quotes are data, not literal
+    /// quoting), skips child `$(...)` and backtick command substitutions, and
+    /// recurses into active nested `${var:-...}` / `${var:+...}` operator words.
+    pub(in crate::executor) fn first_unbound_array_len_offset(
+        &self,
+        expression: &str,
+    ) -> Option<usize> {
+        if !self.shell_state.env_vars.shell_option_enabled("nounset") {
+            return None;
+        }
+        let bytes = expression.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if b == b'\\' {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            if b == b'`' {
+                let mut scan = i + 1;
+                while scan < bytes.len() {
+                    if bytes[scan] == b'\\' {
+                        scan = (scan + 2).min(bytes.len());
+                        continue;
+                    }
+                    if bytes[scan] == b'`' {
+                        scan += 1;
+                        break;
+                    }
+                    scan += 1;
+                }
+                i = scan;
+                continue;
+            }
+            if b == b'$' && bytes.get(i + 1) == Some(&b'(') {
+                if bytes.get(i + 2) == Some(&b'(') {
+                    // Nested arithmetic expansion belongs to the current shell.
+                    i += 3;
+                } else {
+                    // Command substitution runs in a child subshell.
+                    i = Self::skip_cmdsub_paren_span(bytes, i);
+                }
+                continue;
+            }
+            if b == b'$' && bytes.get(i + 1) == Some(&b'{') {
+                if let Some(after_close) = Self::skip_braced_span(expression, i) {
+                    let close = after_close - 1;
+                    let inner = &expression[i + 2..close];
+                    if let Some(rest) = inner.strip_prefix('#') {
+                        if let Some(array_name) = rest
+                            .strip_suffix("[@]")
+                            .or_else(|| rest.strip_suffix("[*]"))
+                        {
+                            if crate::executor::support_names::is_shell_name(array_name) {
+                                let resolved = self
+                                    .resolved_variable_name(array_name)
+                                    .unwrap_or_else(|| array_name.to_string());
+                                let storage = self.parameter_array_storage(&resolved);
+                                let is_array = self.parameter_is_array_variable(&resolved);
+                                let unbound_class = storage.is_none()
+                                    || (array_name == "FUNCNAME"
+                                        && self.shell_state.function_depth == 0)
+                                    || super::is_marked_var(
+                                        &self.shell_state.env_vars,
+                                        crate::executor::DECLARED_UNSET_VARS,
+                                        &resolved,
+                                    )
+                                    || !is_array;
+                                if unbound_class {
+                                    return Some(i);
+                                }
+                            }
+                        }
+                    } else if let Some(word_rel) = self.active_braced_operator_word_offset(inner) {
+                        let word = &inner[word_rel..];
+                        if self.first_unbound_array_len_offset(word).is_some() {
+                            return Some(i);
+                        }
+                    }
+                    i = after_close;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// If `inner` (the body inside `${...}`) is a parameter default/alternate
+    /// expansion (`:-`, `-`, `:=`, `=`, `:+`, `+`, `:?`, `?`) whose operator
+    /// word will be evaluated given current variable state, returns the byte
+    /// offset of that operator word within `inner`.
+    fn active_braced_operator_word_offset(&self, inner: &str) -> Option<usize> {
+        let bytes = inner.as_bytes();
+        let name_end = bytes
+            .iter()
+            .position(|b| !(*b == b'_' || b.is_ascii_alphanumeric()))
+            .unwrap_or(bytes.len());
+        if name_end == 0 || name_end >= bytes.len() {
+            return None;
+        }
+        let name = &inner[..name_end];
+        if !crate::executor::support_names::is_shell_name(name) {
+            return None;
+        }
+        let rest = &inner[name_end..];
+        let (check_null, op_char, word_rel) = if let Some(after_colon) = rest.strip_prefix(':') {
+            let op = after_colon.as_bytes().first().copied()?;
+            (true, op, name_end + 2)
+        } else {
+            let op = rest.as_bytes().first().copied()?;
+            (false, op, name_end + 1)
+        };
+        if !matches!(op_char, b'-' | b'=' | b'+' | b'?') {
+            return None;
+        }
+        let resolved = self
+            .resolved_variable_name(name)
+            .unwrap_or_else(|| name.to_string());
+        let declared_unset = super::is_marked_var(
+            &self.shell_state.env_vars,
+            crate::executor::DECLARED_UNSET_VARS,
+            &resolved,
+        );
+        let value = if declared_unset {
+            None
+        } else {
+            self.shell_state.env_vars.get(&resolved)
+        };
+        let is_set = value.is_some();
+        let is_non_empty = value.is_some_and(|v| !v.is_empty());
+        let active = match (op_char, check_null) {
+            (b'+', true) => is_non_empty,
+            (b'+', false) => is_set,
+            (_, true) => !is_non_empty,
+            (_, false) => !is_set,
+        };
+        if active {
+            Some(word_rel)
+        } else {
+            None
+        }
+    }
+
     /// GNU eval.c expands the `$(( ))` expression text like a double-quoted
     /// word before expr.c evaluates it, so current-shell `${ ...; }`
     /// substitutions run during that expansion (comsub21.sub:
@@ -795,13 +1016,46 @@ impl Executor {
         // same text is inert: the apply arms re-test the operator and
         // find the variable already set.
         if expression.contains("${") {
-            self.apply_parameter_assignment_expansions_in_word(expression);
+            // rubash#4689: under `set -u`, stop `${name:=word}` pre-scan binds
+            // at the first unbound `${#arr[@]}` / `${#arr[*]}` so later binds
+            // do not mutate shell state before the non-fatal expansion aborts
+            // (GNU expands left-to-right: `(( ${#UNDEF[@]} + ${y:=7} ))` leaves
+            // `y` untouched, while `(( ${y:=7} + ${#UNDEF[@]} ))` binds `y=7`).
+            let mut cursor = 0usize;
+            while let Some(rest) = expression.get(cursor..) {
+                if !rest.contains("${") {
+                    break;
+                }
+                match self.first_unbound_array_len_offset(rest) {
+                    Some(rel_cutoff) => {
+                        let abs_cutoff = cursor + rel_cutoff;
+                        let seg = rest.get(..rel_cutoff).unwrap_or("");
+                        if seg.contains("${") {
+                            self.apply_parameter_assignment_expansions_in_word(seg);
+                        }
+                        if self.first_unbound_array_len_offset(rest.get(rel_cutoff..).unwrap_or(""))
+                            == Some(0)
+                        {
+                            break;
+                        }
+                        cursor = Self::skip_braced_span(expression, abs_cutoff)
+                            .unwrap_or(expression.len());
+                    }
+                    None => {
+                        self.apply_parameter_assignment_expansions_in_word(rest);
+                        break;
+                    }
+                }
+            }
             // rubash#2701 — same `:?`/bad-substitution fatal class as
             // expand_word's `$((` arm (subst.c:10347/10414/10418 ->
             // FORCE_EOF); the nounset latch carries it to the
             // command-level abort.
+            let err_scan_slice = self
+                .first_unbound_array_len_offset(expression)
+                .map_or(expression, |cutoff| &expression[..cutoff]);
             if let Some((name, message, _)) =
-                self.parameter_expansion_error_in_word_isolated(expression)
+                self.parameter_expansion_error_in_word_isolated(err_scan_slice)
             {
                 if !self.shell_state.arithmetic_expansion_error.replace(true) {
                     self.write_diagnostic_fd2(
@@ -1058,11 +1312,22 @@ impl Executor {
         // `let` operands arrive already expanded, so a `$name` there
         // is evalexp data ("operand expected", not nounset).
         if expand && self.shell_state.env_vars.shell_option_enabled("nounset") {
+            let array_len_cutoff = self.first_unbound_array_len_offset(expression);
+            let scan_slice = array_len_cutoff.map_or(expression, |c| &expression[..c]);
             if let Some(name) = first_unbound_dollar_read_arith(
-                expression,
+                scan_slice,
                 &self.shell_state.env_vars,
                 self.shell_state.positional_window().len(),
             ) {
+                if array_len_cutoff.is_some() {
+                    self.shell_state.arithmetic_nounset_error.set(true);
+                    if !self.shell_state.arithmetic_expansion_error.replace(true) {
+                        eprintln!("{}{}: unbound variable", self.error_prefix(), name);
+                        use std::io::Write;
+                        let _ = std::io::stderr().flush();
+                    }
+                    return None;
+                }
                 record_arith_subscript_unbound(name);
             }
         }
@@ -1186,7 +1451,9 @@ impl Executor {
         // The nested expansion already printed its diagnostic; parsing
         // on would synthesize a second, bogus one (`((: i<: arithmetic
         // syntax error: operand expected`) from the hollowed text.
-        if self.shell_state.arithmetic_fatal_error.get() {
+        if self.shell_state.arithmetic_fatal_error.get()
+            || self.shell_state.arithmetic_nonfatal_error.get()
+        {
             return None;
         }
         // GNU expr.c's expr_string/lasttp only matter once evalerror
@@ -1903,11 +2170,22 @@ impl Executor {
         // silent). Placed after the bad-substitution check so an
         // unterminated `${` still owns that verdict.
         if self.shell_state.env_vars.shell_option_enabled("nounset") {
+            let array_len_cutoff = self.first_unbound_array_len_offset(expression);
+            let scan_slice = array_len_cutoff.map_or(expression, |c| &expression[..c]);
             if let Some(name) = first_unbound_dollar_read_arith(
-                expression,
+                scan_slice,
                 &self.shell_state.env_vars,
                 self.shell_state.positional_window().len(),
             ) {
+                if array_len_cutoff.is_some() {
+                    self.shell_state.arithmetic_nounset_error.set(true);
+                    if !self.shell_state.arithmetic_expansion_error.replace(true) {
+                        eprintln!("{}{}: unbound variable", self.error_prefix(), name);
+                        use std::io::Write;
+                        let _ = std::io::stderr().flush();
+                    }
+                    return None;
+                }
                 record_arith_subscript_unbound(name);
             }
         }
@@ -1946,6 +2224,13 @@ impl Executor {
         };
         let expression = normalize_arithmetic_quotes(&expanded);
         *self.arithmetic_last_eval_input.borrow_mut() = expression.to_string();
+        if self.shell_state.arithmetic_fatal_error.get() {
+            self.shell_state.arithmetic_expansion_error.set(true);
+            return None;
+        }
+        if self.shell_state.arithmetic_nonfatal_error.get() {
+            return None;
+        }
         if self.shell_state.env_vars.shell_option_enabled("nounset") {
             // rubash#3199: same S2 consultation as the command entry;
             // evalexp-time reads trap in the evaluator (rubash#3496).
@@ -2066,11 +2351,14 @@ impl Executor {
     ) -> Result<(), crate::executor::ExecuteError> {
         if !self.shell_state.arithmetic_fatal_error.get()
             && !self.shell_state.arithmetic_nounset_error.get()
+            && !self.shell_state.arithmetic_nonfatal_error.get()
         {
             return Ok(());
         }
         let nounset = self.shell_state.arithmetic_nounset_error.replace(false);
-        self.shell_state.arithmetic_fatal_error.set(false);
+        let fatal = self.shell_state.arithmetic_fatal_error.replace(false);
+        let nonfatal = self.shell_state.arithmetic_nonfatal_error.replace(false);
+        self.shell_state.arithmetic_nonfatal_errexit.set(false);
         self.shell_state.arithmetic_expansion_error.set(false);
         if nounset {
             // `set -u` unbound in a compound-expansion context (case words,
@@ -2081,10 +2369,18 @@ impl Executor {
             return Err(crate::executor::ExecuteError::ExitCode(127));
         }
         self.exit_code = 1;
-        // rubash#1518: compound-header arithmetic evalerror (case words,
-        // loop headers) is the same pure-DISCARD class — the reader's
-        // errexit promotion skips it.
-        self.evalerror_arith_pending.set(true);
+        if fatal {
+            // rubash#1518: compound-header arithmetic evalerror (case words,
+            // loop headers) is the same pure-DISCARD class — the reader's
+            // errexit promotion skips it.
+            self.evalerror_arith_pending.set(true);
+        } else if nonfatal {
+            // rubash#4689: non-fatal expansion error (e.g. `${#arr[@]}` under
+            // `set -u`, GNU subst.c:7510-7516 `&expand_wdesc_error`) abandons
+            // the command with status 1 and discards the rest of the line,
+            // while still honoring `set -e` (not marked evalerror_arith_pending).
+            self.command_expansion_failed.set(true);
+        }
         Err(crate::executor::ExecuteError::ExpansionFailure(1))
     }
 
@@ -3618,12 +3914,15 @@ fn unbound_in_parameter_expansion(
     let mut rest = inner;
     // `${#name}` (length) reads the name; `${#}` and `${#@}` / `${#*}`
     // are the positional count / set — always bound, nothing follows.
-    if let Some(stripped) = rest.strip_prefix('#') {
+    let is_length = if let Some(stripped) = rest.strip_prefix('#') {
         if stripped.is_empty() || stripped.starts_with(['@', '*']) {
             return None;
         }
         rest = stripped;
-    }
+        true
+    } else {
+        false
+    };
     // `${!name}` indirection reads the name it dereferences.
     if let Some(stripped) = rest.strip_prefix('!') {
         rest = stripped;
@@ -3660,16 +3959,24 @@ fn unbound_in_parameter_expansion(
     // A subscripted name expands its subscript (expand_subscript_string)
     // before the array is fetched, so a trapping read inside the
     // brackets precedes the name's own read.
+    let mut is_all_elements_subscript = false;
     if remainder.starts_with('[') {
         let end = assoc_subscript_end(remainder.as_bytes(), 0);
         if end > 1 && remainder.as_bytes()[end - 1] == b']' {
-            if let Some(found) =
-                first_unbound_dollar_read(&remainder[1..end - 1], env_vars, positional_count)
-            {
+            let subscript = &remainder[1..end - 1];
+            is_all_elements_subscript = matches!(subscript, "@" | "*");
+            if let Some(found) = first_unbound_dollar_read(subscript, env_vars, positional_count) {
                 return Some(found);
             }
             remainder = &remainder[end..];
         }
+    }
+    // rubash#4689: GNU subst.c:7510-7516 (`array_length_reference`): `${#arr[@]}`
+    // and `${#arr[*]}` under `set -u` are non-fatal `&expand_wdesc_error`
+    // handled by `expand_braced_indices.rs` (status 1, discard line, continue
+    // script), not a fatal `err_unboundvar` abort.
+    if is_length && is_all_elements_subscript && remainder.is_empty() {
+        return None;
     }
     match remainder.chars().next() {
         None => name_unbound.then(|| name.to_string()),

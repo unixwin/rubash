@@ -1765,6 +1765,7 @@ impl Executor {
         // real fork, where no such rubash-internal latch exists).
         shell_state.arithmetic_expansion_error.set(false);
         shell_state.arithmetic_nonfatal_error.set(false);
+        shell_state.arithmetic_nonfatal_errexit.set(false);
         shell_state.arithmetic_fatal_error.set(false);
         shell_state.arithmetic_nounset_error.set(false);
         shell_state.arithmetic_last_error_category.set(None);
