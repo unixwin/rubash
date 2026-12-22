@@ -140,10 +140,7 @@ where
     // print above-all is skipped whenever expunge was requested
     // (rubash#1489; ordering cross-checked for rubash#1382).
     if reset {
-        env_vars.remove(HASH_TABLE);
-        // The internal lookup cache holds the same remembered locations,
-        // so it must be dropped too or misses/hits stay stale.
-        crate::executor::path::clear_command_lookup_cache(env_vars);
+        reset_command_hash_table(env_vars);
         if names.is_empty() {
             return Ok(EXECUTION_SUCCESS);
         }
@@ -682,6 +679,15 @@ fn store_hash_table(env_vars: &mut VarTable, table: &HashMap<String, (String, u3
 /// declare/typeset/local operand path, export/readonly value binds,
 /// `unset`, and the temp-assignment / function-local restore paths
 /// (a restore is a re-bind of the saved value in GNU's model).
+/// Drop the remembered command hash table and clear the lookup cache.
+/// Mirrors `hash -r` with no operands once `hashall` has been verified.
+pub(crate) fn reset_command_hash_table(env_vars: &mut VarTable) {
+    env_vars.remove(HASH_TABLE);
+    // The internal lookup cache holds the same remembered locations,
+    // so it must be dropped too or misses/hits stay stale.
+    crate::executor::path::clear_command_lookup_cache(env_vars);
+}
+
 pub(crate) fn flush_command_hash_table(env_vars: &mut VarTable) {
     env_vars.remove(HASH_TABLE);
     // The process-global lookup cache mirrors this table in its
