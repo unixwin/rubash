@@ -3215,6 +3215,11 @@ pub(crate) fn eval_conditional_arith_value(
         let _ = take_arith_unbound_name();
         return Some(literal);
     }
+    if let Some(number) = crate::executor::declare_local::live_arithmetic(value, env_vars) {
+        let _ = take_arith_eval_error();
+        let _ = take_arith_unbound_name();
+        return Some(i128::from(number));
+    }
     let mut env_vars = seed_arith_scratch_env(value, env_vars);
     eval_mutable_arith_value(value, &mut env_vars)
 }
@@ -3292,6 +3297,11 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes(
         let _ = take_arith_eval_error();
         let _ = take_arith_unbound_name();
         return (Some(result), Vec::new(), None);
+    }
+    if let Some(number) = crate::executor::declare_local::live_arithmetic(value, env_vars) {
+        let _ = take_arith_eval_error();
+        let _ = take_arith_unbound_name();
+        return (Some(i128::from(number)), Vec::new(), None);
     }
     let mut cloned = seed_arith_scratch_env(value, env_vars);
     let (result, category) =

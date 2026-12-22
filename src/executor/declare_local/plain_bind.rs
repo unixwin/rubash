@@ -10,6 +10,7 @@
 use super::*;
 use crate::executor::local_helpers::unset_session_env;
 use crate::executor::types::{ASSOC_128_VARS, CAPCASE_VARS};
+use crate::shell::var_table::VarTable;
 use crate::shell::{ShellValue, Variable};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -95,7 +96,7 @@ impl BindFlags {
 /// variable is spelled in capitals except `_`, `auto_resume` and
 /// `histchars`, so one lowercase letter settles the common case. A name
 /// denied without need only costs the general path.
-fn is_ordinary_name(name: &str) -> bool {
+pub(in crate::executor) fn is_ordinary_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let Some(&first) = bytes.first() else {
         return false;
@@ -213,26 +214,53 @@ fn decimal_literal(bytes: &[u8], index: &mut usize) -> Option<i64> {
     )
 }
 
-/// The value of plain decimal literals joined by `+`, `-` and `*`. No
-/// names means no recursion and no side effect; checked arithmetic means
-/// no wrap to reproduce.
-fn literal_arithmetic(text: &str) -> Option<i64> {
+/// Decimal literals and names joined by `+ - * / %`. `lookup` answers only
+/// for a name whose value is itself a number, so there is no recursion, side
+/// effect or error to reproduce. A zero divisor or an overflowing division
+/// declines; `+ - *` wrap as the evaluator does unless `checked`.
+fn pure_arithmetic(text: &str, checked: bool, lookup: impl Fn(&str) -> Option<i64>) -> Option<i64> {
     let bytes = text.as_bytes();
-    let mut negative = bytes.first() == Some(&b'-');
-    let mut index = usize::from(negative);
-    let mut total = 0i64;
-    loop {
-        let mut term = decimal_literal(bytes, &mut index)?;
-        while bytes.get(index) == Some(&b'*') {
-            index += 1;
-            term = term.checked_mul(decimal_literal(bytes, &mut index)?)?;
+    let factor = |index: &mut usize| {
+        let start = *index;
+        if !bytes
+            .get(start)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            return decimal_literal(bytes, index);
         }
-        total = if negative {
-            total.checked_sub(term)?
+        while bytes
+            .get(*index)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            *index += 1;
+        }
+        lookup(&text[start..*index])
+    };
+    let mut negate = bytes.first() == Some(&b'-');
+    let mut index = usize::from(negate);
+    let mut subtract = false;
+    let mut total = 0i64;
+    let fits = |(value, wrapped): (i64, bool)| (!(checked && wrapped)).then_some(value);
+    loop {
+        let mut term = factor(&mut index)?;
+        if std::mem::take(&mut negate) {
+            term = fits(term.overflowing_neg())?;
+        }
+        while let Some(&operator @ (b'*' | b'/' | b'%')) = bytes.get(index) {
+            index += 1;
+            let right = factor(&mut index)?;
+            term = match operator {
+                b'*' => fits(term.overflowing_mul(right))?,
+                b'/' => term.checked_div(right)?,
+                _ => term.checked_rem(right)?,
+            };
+        }
+        total = fits(if subtract {
+            total.overflowing_sub(term)
         } else {
-            total.checked_add(term)?
-        };
-        negative = match bytes.get(index) {
+            total.overflowing_add(term)
+        })?;
+        subtract = match bytes.get(index) {
             None => return Some(total),
             Some(b'+') => false,
             Some(b'-') => true,
@@ -240,6 +268,36 @@ fn literal_arithmetic(text: &str) -> Option<i64> {
         };
         index += 1;
     }
+}
+
+/// The value of plain decimal literals alone.
+#[cfg(test)]
+fn literal_arithmetic(text: &str) -> Option<i64> {
+    pure_arithmetic(text, true, |_| None)
+}
+
+/// The number a variable holds, when reading it is all an evaluator would do:
+/// an ordinary scalar, not a reference, spelled as a canonical decimal.
+fn live_number(vars: &VarTable, name: &str) -> Option<i64> {
+    if !is_ordinary_name(name) {
+        return None;
+    }
+    let attrs = vars.attr_of(name);
+    if attrs.nameref || attrs.array || attrs.assoc {
+        return None;
+    }
+    let value = vars.get(name)?;
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    // A leading zero is octal and a `+` or space is for the evaluator.
+    let canonical = digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits.len() == 1 || !digits.starts_with('0'));
+    canonical.then(|| value.parse().ok())?
+}
+
+/// `pure_arithmetic` read straight from the live table, for evaluators that
+/// would otherwise copy the reachable variables into a scratch table.
+pub(crate) fn live_arithmetic(text: &str, vars: &VarTable) -> Option<i64> {
+    pure_arithmetic(text, false, |name| live_number(vars, name))
 }
 
 /// The text of a compound element that is only itself: a run of characters
@@ -381,6 +439,8 @@ struct BindContext {
     in_function: bool,
     /// The bind creates or reuses a local of the current frame.
     frame: bool,
+    /// No other operand can change what this one reads.
+    single: bool,
 }
 
 impl Executor {
@@ -398,6 +458,7 @@ impl Executor {
             is_local,
             in_function,
             frame: in_function && !flags.global,
+            single: operands.len() == 1,
         };
         if (flags.nameref && operands.len() != 1)
             || (is_local && !context.frame)
@@ -595,14 +656,18 @@ impl Executor {
             Cow::Borrowed(text)
         } else if attrs.nameref {
             return None;
-        } else if flags.integer {
-            Cow::Owned(literal_arithmetic(text)?.to_string())
-        } else if attrs.integer
+        } else if (attrs.lowercase && flags.upper) || (attrs.uppercase && flags.lower) {
             // The general path folds through the old case attribute first.
-            || (attrs.lowercase && flags.upper)
-            || (attrs.uppercase && flags.lower)
-        {
             return None;
+        } else if flags.integer || attrs.integer {
+            let value = pure_arithmetic(text, false, |read| {
+                // A fresh local hides its own name before the value is read.
+                if !context.single || (fresh_local && read == name) {
+                    return None;
+                }
+                live_number(&state.env_vars, read)
+            });
+            Cow::Owned(value?.to_string())
         } else if flags.upper || attrs.uppercase {
             Cow::Owned(crate::locale::simple_uppercase(text))
         } else if flags.lower || attrs.lowercase {

@@ -1,5 +1,7 @@
 mod local_builtin;
 mod plain_bind;
+pub(in crate::executor) use plain_bind::is_ordinary_name;
+pub(in crate::executor) use plain_bind::live_arithmetic;
 mod print_fast;
 
 use super::*;

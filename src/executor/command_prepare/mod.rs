@@ -1,4 +1,5 @@
 mod ifs_marks;
+mod plain_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -2241,7 +2242,14 @@ impl Executor {
                 // its bytes hold no glob, so the shape scans below are moot.
                 let literal = raw == Some(word.as_str())
                     && crate::executor::assignment_helpers::is_expand_fast_literal_word(word);
+                let arrayref_marked = arrayref_marks.get(index).copied().unwrap_or(false);
+                let spliced = if literal || arrayref_marked {
+                    None
+                } else {
+                    self.plain_parameter_word(cmd, index, word, raw)
+                };
                 let suppress_glob = literal
+                    || spliced.is_some()
                     || assignment_builtin_receives_assignment_word(cmd, index, word)
                     || word.starts_with(crate::executor::markers::QUOTED_WORD_PREFIX)
                     || word.starts_with(STORAGE_WORD_PREFIX)
@@ -2266,7 +2274,6 @@ impl Executor {
                         .array_element_assignments
                         .iter()
                         .any(|assignment| assignment.word_index == Some(index));
-                let arrayref_marked = arrayref_marks.get(index).copied().unwrap_or(false);
                 // rubash#353: a word decoded at upfront-lex time under a
                 // locale that differs from its source line's read-time
                 // locale is re-derived under the read-time locale (GNU
@@ -2315,12 +2322,14 @@ impl Executor {
                     word
                 };
                 let source_glob_pattern = raw
-                    .filter(|_| !literal)
+                    .filter(|_| !literal && spliced.is_none())
                     .and_then(source_literal_glob_pattern);
                 if self.shell_state.parameter_bad_substitution.get()
                     || self.no_closing_brace_failure.get()
                 {
                     Vec::new()
+                } else if let Some(spliced) = spliced {
+                    vec![spliced]
                 } else {
                     self.expand_command_word(cmd, index, word, raw)
                 }
