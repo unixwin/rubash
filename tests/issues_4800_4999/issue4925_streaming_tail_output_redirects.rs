@@ -146,3 +146,29 @@ cat '{dir_str}/o'
         "expected 'a' to be processed before producer finished sleeping; got stdout={stdout:?}"
     );
 }
+
+#[test]
+fn issue4925_rejected_simple_tail_preserves_redirect_target() {
+    let dir = std::env::temp_dir().join(format!("rubash_4925_bad_sub_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create tempdir");
+    let out_path = dir.join("out");
+    std::fs::write(&out_path, "keep\n").expect("seed out");
+    let script = format!(
+        "unset missing\n/bin/echo seed | echo \"${{missing?fail}}\" > '{}'\n",
+        out_path.display()
+    );
+    let (stdout, stderr, code) = run_rubash_with_timeout(&script, Duration::from_secs(5));
+    let content = std::fs::read_to_string(&out_path).expect("read out");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(code, Some(0), "expected non-zero exit on ?fail");
+    assert_eq!(stdout, "");
+    assert!(
+        stderr.contains("fail"),
+        "expected expansion error on stderr, got: {stderr:?}"
+    );
+    assert_eq!(
+        content, "keep\n",
+        "rejected simple tail must not truncate existing redirect target"
+    );
+}

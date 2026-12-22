@@ -4794,7 +4794,21 @@ impl Executor {
         // a second time would re-open and truncate `> o` / `2> err` or
         // double-append `>> o`. Only a simple builtin tail needs its raw
         // captured streams routed here.
-        if command_is_compound_pipeline_stage(tail) {
+        // Honor the same stage routing-suppression flags as the sequential
+        // pipeline driver (mod.rs:1567-1586): when a simple tail was rejected
+        // by word expansion (`${missing?fail}`), restricted mode, or pre-wired
+        // its own fds, forward its captured streams without running a redirect
+        // walk that would create or truncate `> out`.
+        let stage_fds_pre_wired = self.pipeline_stage_fds_pre_wired.replace(false);
+        let stage_restricted_refused = self.pipeline_stage_restricted_refused.replace(false);
+        let stage_bad_sub_discarded = self
+            .pipeline_stage_bad_substitution_discarded
+            .replace(false);
+        if command_is_compound_pipeline_stage(tail)
+            || stage_fds_pre_wired
+            || stage_restricted_refused
+            || stage_bad_sub_discarded
+        {
             if self.ambient_stderr_merges_into_pipeline_output() {
                 tail_result.0.push_str(&tail_result.1);
             } else if !tail_result.1.is_empty() {
