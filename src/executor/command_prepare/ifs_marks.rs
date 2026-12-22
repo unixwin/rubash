@@ -1715,6 +1715,22 @@ pub(in crate::executor) fn alternate_raw_has_dollar_at(raw: &str, squotes_litera
 /// parameter_brace_expand_rhs, subst.c:7960-8070 -> expand_string_for_rhs
 /// subst.c:4462-4501): only that shape splices rhs fields into the
 /// enclosing word. Returns (name, rhs, use_when_set, require_non_empty).
+pub(in crate::executor) fn embedded_braced_list_default_parts(
+    inner: &str,
+) -> Option<(&str, &str, bool, bool)> {
+    if inner.contains("$(") || inner.contains('`') {
+        return None;
+    }
+    for op in [":-", "-"] {
+        if let Some((name, rhs)) =
+            crate::executor::expand_braced_ops::split_once_outside_subscript_str(inner, op)
+        {
+            return Some((name, rhs, false, op.starts_with(':')));
+        }
+    }
+    None
+}
+
 pub(in crate::executor) fn embedded_braced_alternate_parts(
     inner: &str,
 ) -> Option<(&str, &str, bool, bool)> {

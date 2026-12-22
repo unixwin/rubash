@@ -617,6 +617,38 @@ impl Executor {
         else {
             return Vec::new();
         };
+        if let Some(indirect_name) = self
+            .indirect_parameter_body(var_name)
+            .filter(|body| !body.is_empty())
+        {
+            let is_bare_nameref =
+                is_shell_name(indirect_name) && self.nameref_target_name(indirect_name).is_some();
+            if !is_bare_nameref {
+                if let Some(target_expr) = self
+                    .indirect_holder_target_name(indirect_name)
+                    .filter(|target| Self::is_valid_indirect_target(target))
+                {
+                    if target_expr == "@" {
+                        self.queue_pending_subscript_writes(writes);
+                        return positional_parameter_substring_with_zero(
+                            self.shell_state.positional_window(),
+                            &self.script_name_value(),
+                            offset,
+                            length,
+                        );
+                    }
+                    if let Some(base) = target_expr.strip_suffix("[@]") {
+                        if is_shell_name(base) {
+                            self.queue_pending_subscript_writes(writes);
+                            return self
+                                .array_subscript_range_values(base, offset, length)
+                                .unwrap_or_default();
+                        }
+                    }
+                }
+            }
+            return Vec::new();
+        }
         if var_name == "@" {
             // rubash#3649: this parse's result is the segment values, so
             // commit its offset/length arithmetic writes.
@@ -670,12 +702,16 @@ impl Executor {
         // star target (array names never start with `*`, indirect `!`
         // targets are not admitted), so it routes to the positional
         // helper exactly like `@` (rubash#3581).
+        let braced = format!("${{{inner}}}");
+        if let Some(values) = self.array_transform_word_values(&braced, quoted) {
+            return values;
+        }
         if inner.starts_with('@') || inner.starts_with('*') {
             return self
                 .positional_modified_word_values(inner, quoted)
                 .unwrap_or_default();
         }
-        self.array_pattern_word_values(&format!("${{{inner}}}"), quoted)
+        self.array_pattern_word_values(&braced, quoted)
             .unwrap_or_default()
     }
 
@@ -729,9 +765,18 @@ impl Executor {
         &self,
         raw: &str,
     ) -> Option<Vec<String>> {
-        let segments = quoted_positional_at_segments(raw, &self.shell_state.env_vars, &|name| {
-            self.nameref_target_name(name)
-        })?;
+        let segments = quoted_positional_at_segments(
+            raw,
+            &self.shell_state.env_vars,
+            &|name| self.nameref_target_name(name),
+            &|name| {
+                if is_shell_name(name) && self.nameref_target_name(name).is_some() {
+                    return None;
+                }
+                self.indirect_holder_target_name(name)
+                    .filter(|target| Self::is_valid_indirect_target(target))
+            },
+        )?;
         if segments
             .iter()
             .any(|segment| matches!(segment, QuotedPositionalAtSegment::BracedAlternate(..)))
@@ -762,9 +807,18 @@ impl Executor {
         // words into one field under a null IFS (array6.sub
         // `recho ${foo}"$@"` with IFS=).
         if let Some(segments) = raw.and_then(|raw| {
-            quoted_positional_at_segments(raw, &self.shell_state.env_vars, &|name| {
-                self.nameref_target_name(name)
-            })
+            quoted_positional_at_segments(
+                raw,
+                &self.shell_state.env_vars,
+                &|name| self.nameref_target_name(name),
+                &|name| {
+                    if is_shell_name(name) && self.nameref_target_name(name).is_some() {
+                        return None;
+                    }
+                    self.indirect_holder_target_name(name)
+                        .filter(|target| Self::is_valid_indirect_target(target))
+                },
+            )
         }) {
             // Embedded `${name OP rhs}` alternates resolve to a word list
             // that splices into this word; the expansion needs `&mut self`,

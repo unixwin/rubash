@@ -527,6 +527,12 @@ impl Executor {
             } else {
                 !self.nounset_indexed_element_absent(tbase, tsub)
             }
+        } else if matches!(target, "#" | "?" | "-" | "$" | "@") {
+            true
+        } else if target == "*" {
+            !self.shell_state.positional_window().is_empty()
+        } else if target == "!" {
+            self.shell_state.last_background_pid.is_some()
         } else if let Ok(index) = target.parse::<usize>() {
             index == 0
                 || self

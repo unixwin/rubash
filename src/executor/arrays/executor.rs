@@ -1525,7 +1525,7 @@ impl Executor {
         Some(array_values(&storage))
     }
 
-    fn array_transform_word_values(
+    pub(in crate::executor) fn array_transform_word_values(
         &self,
         word: &str,
         quoted_array_word: bool,

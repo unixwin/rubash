@@ -4,8 +4,9 @@ pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
 use ifs_marks::*;
 pub(in crate::executor) use ifs_marks::{
-    alternate_raw_has_dollar_at, embedded_braced_alternate_parts, mark_literal_ifs_chars,
-    mark_quoted_ifs_from_raw, mark_quoted_ifs_from_raw_checked,
+    alternate_raw_has_dollar_at, embedded_braced_alternate_parts,
+    embedded_braced_list_default_parts, mark_literal_ifs_chars, mark_quoted_ifs_from_raw,
+    mark_quoted_ifs_from_raw_checked,
 };
 pub(in crate::executor) use word_shape::field_split_values_with_quoted_nulls;
 use word_shape::*;
@@ -3893,6 +3894,16 @@ impl Executor {
         &self,
         var_name: &str,
     ) -> Option<(Vec<String>, bool)> {
+        if let Some(indirect_name) = var_name.strip_prefix('!') {
+            if is_shell_name(indirect_name) && self.nameref_target_name(indirect_name).is_some() {
+                return None;
+            }
+            let target = self.indirect_holder_target_name(indirect_name)?;
+            if !Self::is_valid_indirect_target(&target) {
+                return None;
+            }
+            return self.braced_operator_list_values(&target);
+        }
         if var_name == "@" {
             return Some((self.shell_state.positional_window_cloned(), true));
         }
@@ -4757,6 +4768,22 @@ impl Executor {
         &mut self,
         inner: &str,
     ) -> Option<Vec<String>> {
+        if let Some((name, rhs, false, require_non_empty)) =
+            embedded_braced_list_default_parts(inner)
+        {
+            if let Some((values, true)) = self.braced_operator_list_values(name) {
+                let null = values.join(" ").is_empty();
+                if !values.is_empty() && !(require_non_empty && null) {
+                    return Some(values);
+                }
+                let fields = self.expand_alternate_word_fragment(rhs, true);
+                return Some(if fields.is_empty() {
+                    vec![String::new()]
+                } else {
+                    fields
+                });
+            }
+        }
         let (name, rhs, use_when_set, require_non_empty) = embedded_braced_alternate_parts(inner)?;
         let resolved = self.resolved_variable_name(name)?;
         let value = self.shell_state.env_vars.get(&resolved);
