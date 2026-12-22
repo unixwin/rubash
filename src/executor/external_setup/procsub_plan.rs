@@ -589,14 +589,21 @@ impl Executor {
             })
             .collect();
         for fd in text_fds {
-            let Some(FdReadEndpoint::Text(text_rc)) = self.fd_table.read_endpoint(fd) else {
+            let Some(FdReadEndpoint::Text(text_rc)) = self
+                .fd_table
+                .entries
+                .get(&fd)
+                .filter(|entry| !entry.closed)
+                .and_then(|entry| entry.read.clone())
+            else {
                 continue;
             };
             if let Some(existing) = text_rc.borrow().promoted.clone() {
+                let installed = existing.duplicate().unwrap_or(existing);
                 for entry in self.fd_table.entries.values_mut() {
                     if matches!(&entry.read, Some(FdReadEndpoint::Text(other)) if Rc::ptr_eq(&text_rc, other))
                     {
-                        entry.read = Some(FdReadEndpoint::File(existing.clone()));
+                        entry.read = Some(FdReadEndpoint::File(installed.clone()));
                     }
                 }
                 continue;
@@ -654,7 +661,11 @@ impl Executor {
                 is_socket: false,
                 datagram_buf: Default::default(),
             });
-            text_rc.borrow_mut().promoted = Some(file_fd.clone());
+            // Keep a duplicated handle on TextInput::promoted so a child's
+            // `exec 4<&-` retires only the child's own FileFd while parent and
+            // sibling tables keep reading from the same open file description.
+            let promoted_anchor = file_fd.duplicate().unwrap_or_else(|_| file_fd.clone());
+            text_rc.borrow_mut().promoted = Some(promoted_anchor);
             for entry in self.fd_table.entries.values_mut() {
                 if matches!(&entry.read, Some(FdReadEndpoint::Text(other)) if Rc::ptr_eq(&text_rc, other))
                 {

@@ -196,3 +196,53 @@ printf 'x=%s y=%s\n' "$x" "$y"
     );
     assert_eq!(String::from_utf8_lossy(&out.stdout), "x=a y=b\n");
 }
+
+#[test]
+fn herestring_fd_comsub_procsub_preserves_shared_offset() {
+    let out = run_script(
+        r#"
+exec 4<<< $'A
+B'
+out=$(cat <(true); read -r x <&4; printf '%s' "$x")
+read -r y <&4
+printf 'comsub:%s parent:%s
+' "$out" "$y"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "comsub:A parent:B
+"
+    );
+}
+
+#[test]
+fn herestring_fd_comsub_promotion_external_and_close_preserve_parent_offset() {
+    let out = run_script(
+        r#"
+exec 4<<< $'A
+B
+C'
+out=$(cat <(true); read -r x <&4; exec 4<&-; printf '%s' "$x")
+read -r y <&4
+rest=$(cat <&4)
+printf 'comsub:%s parent:%s rest:%s
+' "$out" "$y" "$rest"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "comsub:A parent:B rest:C
+"
+    );
+}

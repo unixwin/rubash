@@ -521,6 +521,23 @@ pub(crate) enum FdWriteEndpoint {
 }
 
 impl FdReadEndpoint {
+    /// rubash#4696: when a `TextInput` was promoted in place to a kernel
+    /// `FileFd` (for example inside a command substitution or sibling
+    /// `saved_table` copy), follow the promotion pointer so parent/sibling
+    /// tables and redirect save records share the same OS open-file
+    /// description and read offset.
+    pub(crate) fn resolve_promoted(&self) -> Self {
+        match self {
+            Self::Text(text_rc) => text_rc
+                .borrow()
+                .promoted
+                .clone()
+                .map(Self::File)
+                .unwrap_or_else(|| self.clone()),
+            other => other.clone(),
+        }
+    }
+
     /// rubash#2212: the (handle, path label) backing this endpoint for
     /// cross-process fd delivery when the endpoint names one of the
     /// process's own standard descriptors. GNU's forked children
@@ -582,7 +599,8 @@ impl FdEntry {
     /// write arm reuses the read arm's duplicate — so closing one
     /// direction still retires the shared descriptor.
     pub(crate) fn dup_file_endpoints(&self) -> std::io::Result<Self> {
-        let read = match &self.read {
+        let resolved_read = self.read.as_ref().map(FdReadEndpoint::resolve_promoted);
+        let read = match &resolved_read {
             // A retired kernel endpoint is already dead — its descriptor
             // number may have been recycled onto an unrelated file, so
             // there is no live descriptor to duplicate; share the dead
