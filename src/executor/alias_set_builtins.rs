@@ -368,6 +368,10 @@ impl Executor {
         // with no redirects it is a proven no-op skip.
         if cmd.words.get(1).map(String::as_str) == Some("--") {
             self.write_buffered_builtin_output(cmd, &[], &[])?;
+            if self.last_builtin_write_failed.get() {
+                self.exit_code = 1;
+                return Ok(());
+            }
             self.shell_state.dollar_vars_changed_by_set = true;
             let new_params = &cmd.words[2..];
             let params = &mut self.shell_state.positional_params;
