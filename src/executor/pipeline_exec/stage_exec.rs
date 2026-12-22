@@ -1,4 +1,5 @@
 use super::super::*;
+use super::{Stage0StdinBase, Stage0StdinCarrier};
 
 use super::super::command_registry::{pipeline_precheck_claims, pipeline_stage_slot, PipelineSlot};
 use super::inline_filters::*;
@@ -3004,9 +3005,10 @@ impl Executor {
             // stdin_string_for_command_mut; stage 0's measured consumption
             // will advance it after the stage exits.
             self.fd_table.set_input_offset(0, fd0_base);
-            self.shell_state
-                .env_vars
-                .insert(crate::executor::fd_stdin_offset_key(0), fd0_base.to_string());
+            self.shell_state.env_vars.insert(
+                crate::executor::fd_stdin_offset_key(0),
+                fd0_base.to_string(),
+            );
             (input, Some(Stage0StdinBase::FdText(fd0_base)), alias_fold)
         } else {
             (input, None, alias_fold)
