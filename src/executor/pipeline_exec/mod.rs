@@ -4728,8 +4728,11 @@ impl Executor {
         );
         let saved_stdin_stream = self.pipeline_stdin_stream;
         self.pipeline_stdin_stream = Some(tail_handle);
+        let saved_final_stage = self.pipeline_final_stage.get();
+        self.pipeline_final_stage.set(true);
         self.set_current_command(tail);
         let tail_result = self.execute_pipeline_stage(tail, "", false, false, true);
+        self.pipeline_final_stage.set(saved_final_stage);
         self.pipeline_stdin_stream = saved_stdin_stream;
         // Restoring fd 0 drops the File endpoint's read handle (FileFd::drop
         // -> close_handle): the producers' next write is a broken pipe.
@@ -4784,10 +4787,34 @@ impl Executor {
         }
 
         let mut tail_result = tail_result?.unwrap_or_default();
-        // The in-shell tail's own fd-2 redirects (`2>/dev/null`, `2>file`,
-        // `2>&1`) are routed here; the prefix producers already died on the
-        // tail's dropped fd 0, so a discarded diagnostic cannot deadlock.
-        self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        // rubash#4925: a compound tail already applied its own redirections
+        // (`> o`, `>> o`, `&> o`, `2> err`, `> o 2>&1`) inside its subshell
+        // (`execute_compound_pipeline_stage`). Running
+        // `write_concurrent_pipeline_output` -> `route_pipeline_stage_streams`
+        // a second time would re-open and truncate `> o` / `2> err` or
+        // double-append `>> o`. Only a simple builtin tail needs its raw
+        // captured streams routed here.
+        if command_is_compound_pipeline_stage(tail) {
+            if self.ambient_stderr_merges_into_pipeline_output() {
+                tail_result.0.push_str(&tail_result.1);
+            } else if !tail_result.1.is_empty() {
+                let _ = self.write_default_stderr(
+                    &crate::executor::substitution_metadata::shell_text_to_raw_bytes(
+                        &tail_result.1,
+                    ),
+                );
+            }
+            if let Some(failed) = self.write_pipeline_output(tail, &tail_result.0, true)? {
+                self.exit_code = failed;
+                tail_result.2 = failed;
+            }
+        } else {
+            // The simple builtin tail's own output redirects (`>file`, `>>file`,
+            // `2>/dev/null`, `2>file`, `2>&1`) are routed here; the prefix
+            // producers already died on the tail's dropped fd 0, so a discarded
+            // diagnostic cannot deadlock.
+            self.write_concurrent_pipeline_output(tail, &mut tail_result)?;
+        }
         statuses[tail_index] = tail_result.2;
         self.exit_code = self.pipeline_exit_status(&statuses);
         self.set_pipestatus(statuses);
