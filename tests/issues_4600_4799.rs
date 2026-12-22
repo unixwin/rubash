@@ -49,6 +49,8 @@ mod issue4689_arith_nonfatal_array_len_nounset;
 mod issue4689_scalar_parens_nounset_and_keys;
 #[path = "issues_4600_4799/issue4691_completion_printable_part.rs"]
 mod issue4691_completion_printable_part;
+#[path = "issues_4600_4799/issue4696_herestring_fd_shared_offset.rs"]
+mod issue4696_herestring_fd_shared_offset;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]

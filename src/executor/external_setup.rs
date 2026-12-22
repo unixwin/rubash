@@ -3426,6 +3426,10 @@ impl Executor {
         // walk uses for dup sources. Virtual endpoints (text inputs,
         // pipes) cannot cross this transport and stay unforwarded,
         // matching ambient_procsub_spawn_fd's Inherit verdict.
+        // rubash#4696: promote ambient fd >= 3 here-string/heredoc Text
+        // endpoints to OS-backed FileFd in place so parent and `>(...)` child
+        // share one OS file offset.
+        self.promote_ambient_text_fds();
         let mut spawn_fds: Vec<(u32, ProcsubSpawnFd)> = spawn_plan.fds.clone();
         for (fd, entry) in &self.fd_table.entries {
             if *fd < 3 || entry.closed || spawn_plan.get(*fd).is_some() {

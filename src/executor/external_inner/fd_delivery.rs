@@ -86,8 +86,12 @@ impl Executor {
                     }
                 }
             };
+            let resolved_read = entry
+                .read
+                .as_ref()
+                .map(crate::executor::fd_table::FdReadEndpoint::resolve_promoted);
             take(
-                entry.read.as_ref().and_then(|read| match read {
+                resolved_read.as_ref().and_then(|read| match read {
                     crate::executor::fd_table::FdReadEndpoint::File(file) => Some(file),
                     crate::executor::fd_table::FdReadEndpoint::CoprocStdout { fd, .. } => Some(fd),
                     _ => None,
@@ -195,7 +199,10 @@ impl Executor {
                 continue;
             }
             if !matches!(
-                entry.read.as_ref(),
+                entry
+                    .read
+                    .as_ref()
+                    .map(crate::executor::fd_table::FdReadEndpoint::resolve_promoted),
                 Some(crate::executor::fd_table::FdReadEndpoint::Text(_))
             ) {
                 continue;
@@ -461,8 +468,12 @@ impl Executor {
                 dups.push(dup);
                 carriers.push((dup, *fd));
             };
+            let resolved_read = entry
+                .read
+                .as_ref()
+                .map(crate::executor::fd_table::FdReadEndpoint::resolve_promoted);
             pass(
-                entry.read.as_ref().and_then(|read| match read {
+                resolved_read.as_ref().and_then(|read| match read {
                     crate::executor::fd_table::FdReadEndpoint::File(file) => Some(file),
                     _ => None,
                 }),

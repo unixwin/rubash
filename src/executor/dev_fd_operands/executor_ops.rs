@@ -76,14 +76,15 @@ impl Executor {
                 // a directory binding). A dup shares the open file
                 // description, offset included, so the child's view
                 // is unchanged.
-                if let Some(FdReadEndpoint::File(file)) = &entry.read {
+                let resolved_read = entry.read.as_ref().map(FdReadEndpoint::resolve_promoted);
+                if let Some(FdReadEndpoint::File(file)) = &resolved_read {
                     if let Ok(dup) = crate::fd::duplicate_handle(file.handle) {
                         m.unix_fd_attach
                             .push((fd, park_attach_source(dup, attach_floor)));
                     }
                     continue;
                 }
-                let (buffered, consume) = match &entry.read {
+                let (buffered, consume) = match &resolved_read {
                     Some(FdReadEndpoint::Text(_) | FdReadEndpoint::ProcessSubstitution(_)) => {
                         // rubash#2589: a materialized copy that names a
                         // reopen origin (the stage-0 copy of a regular
@@ -273,7 +274,8 @@ impl Executor {
         #[cfg_attr(not(windows), allow(unused_variables))] consumer_program: Option<&Path>,
     ) -> Option<String> {
         let entry = self.fd_table.entries.get(&fd).filter(|e| !e.closed)?;
-        if let Some(read) = &entry.read {
+        if let Some(read) = entry.read.as_ref().map(FdReadEndpoint::resolve_promoted) {
+            let read = &read;
             return match read {
                 FdReadEndpoint::Text(_) | FdReadEndpoint::ProcessSubstitution(_) => {
                     // rubash#2589: the origin rule from the Unix

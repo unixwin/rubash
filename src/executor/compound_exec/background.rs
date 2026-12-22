@@ -1112,6 +1112,10 @@ impl Executor {
         // description sharing are the live table's facts), nothing is
         // retired, and no shared handle is closed — the parent's own
         // endpoints are untouched, so its coproc sees no false EOF.
+        // rubash#4696: promote ambient fd >= 3 here-string/heredoc Text
+        // endpoints to OS-backed FileFd in place before snapshotting/spawning
+        // so parent and background child share one OS file offset.
+        self.promote_ambient_text_fds();
         let child_fd_snapshot = {
             let mut snapshot = self.fd_table.clone();
             snapshot.close_coproc_endpoints_for_subshell();

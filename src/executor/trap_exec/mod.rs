@@ -6029,6 +6029,10 @@ impl Executor {
         // capture scope's shared pipe write end — the producer then
         // registers as a writer of that scope (see the output form).
         let mut used_capture_write_end = false;
+        // rubash#4696: promote ambient fd >= 3 here-string/heredoc Text
+        // endpoints to OS-backed FileFd in place so parent and `<(...)` child
+        // share one OS file offset.
+        self.promote_ambient_text_fds();
         #[cfg(unix)]
         let mut ambient_pins: Vec<(std::os::unix::io::RawFd, u32)> = Vec::new();
         for (fd, entry) in &self.fd_table.entries {
