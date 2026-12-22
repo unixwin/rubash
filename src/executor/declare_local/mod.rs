@@ -1,4 +1,5 @@
 mod local_builtin;
+mod plain_bind;
 
 use super::*;
 use crate::executor::builtin_diag::{Diag, DiagKind};
@@ -1507,7 +1508,7 @@ impl Executor {
                     || is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
             });
         if needs_dynamic_assoc_sync {
-            self.sync_dynamic_assoc_vars();
+            self.refresh_dynamic_assoc_mirrors();
         }
         // GNU materializes the DIRSTACK cell only when the command names
         // DIRSTACK itself; a bare list-all `declare -a` must keep the cell
@@ -2242,6 +2243,10 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
+        if self.try_plain_bind(cmd, false) {
+            self.exit_code = 0;
+            return Ok(());
+        }
         // rubash#3344: the -f diversion must not pre-empt the shared
         // --help gate (builtins/common.h:29-41 CHECK_HELPOPT /
         // CASE_HELPOPT; declare.def:362 CASE_HELPOPT in the getopt
