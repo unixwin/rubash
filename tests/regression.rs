@@ -2516,8 +2516,22 @@ mod issue_759 {
         );
         let long_numbered = run("cd a\npushd ../b >/dev/null\ndirs -l -v");
         assert_eq!(
-            long_numbered, numbered,
-            "`dirs -l -v` renders like `dirs -v`"
+            long_numbered.lines().count(),
+            2,
+            "`dirs -l -v` is numbered, one per line: {long_numbered:?}"
+        );
+        // After #4936 ($HOME uses the same POSIX form as $PWD on Windows),
+        // `dirs -v` collapses $HOME to `~` while `dirs -l -v` keeps it expanded,
+        // matching GNU bash.
+        let home = run("printf '%s' \"$HOME\"");
+        assert_eq!(
+            numbered, " 0  ~/b\n 1  ~/a",
+            "`dirs -v` collapses $HOME to `~`: {numbered:?}"
+        );
+        assert_eq!(
+            long_numbered,
+            format!(" 0  {home}/b\n 1  {home}/a"),
+            "`dirs -l -v` keeps $HOME expanded: {long_numbered:?}"
         );
     }
 }
