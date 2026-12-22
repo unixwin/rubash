@@ -1870,7 +1870,8 @@ mod registry_consistency {
     );
     const SRC_EXTERNAL_INNER: &str = concat!(
         include_str!("external_inner/mod.rs"),
-        include_str!("external_inner/fd_setup.rs"),
+        include_str!("external_inner/fd_setup/mod.rs"),
+        include_str!("external_inner/fd_setup/pin_and_anchor.rs"),
         include_str!("external_inner/cwd_anchor.rs"),
         include_str!("external_inner/fd_delivery.rs"),
         include_str!("external_inner/guards_diag.rs"),
