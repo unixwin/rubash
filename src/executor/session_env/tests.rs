@@ -182,7 +182,7 @@ fn non_utf8_process_env_is_treated_as_absent_by_contains() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
 
-    const NAME: &str = "__RUBASH_PR5006_NON_UTF8_CONTAINS_PROBE";
+    const NAME: &str = "PR5006_NON_UTF8_CONTAINS_PROBE";
     struct EnvGuard(&'static str);
     impl Drop for EnvGuard {
         fn drop(&mut self) {
