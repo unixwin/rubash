@@ -5,6 +5,9 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        if self.try_plain_bind(cmd, true) {
+            return Ok(0);
+        }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         // rubash#2974: a nameless `local -F` renders the frame's
@@ -373,9 +376,17 @@ impl Executor {
                         Vec::new()
                     };
                 let mut oob_word = None;
-                // rubash#1569: same listing underlay as declare.
-                let underlay = self.tempenv_listing_underlay();
-                let dynamic_set_views = self.dynamic_set_views();
+                // rubash#1569: same listing underlay as declare. A `local`
+                // listing was rewritten to `-p NAME...` above, so both
+                // stay empty unless only options remain.
+                let listing = args
+                    .iter()
+                    .all(|arg| arg.starts_with('-') || arg.starts_with('+'));
+                let (underlay, dynamic_set_views) = if listing {
+                    (self.tempenv_listing_underlay(), self.dynamic_set_views())
+                } else {
+                    Default::default()
+                };
                 // Same A3-R1 sink binding as the declare route above.
                 let Some(row) = crate::executor::builtin_table::builtin_table_row("local") else {
                     return Ok(2);

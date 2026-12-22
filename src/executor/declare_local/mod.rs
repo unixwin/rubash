@@ -1,4 +1,5 @@
 mod local_builtin;
+mod plain_bind;
 
 use super::*;
 use crate::executor::builtin_diag::{Diag, DiagKind};
@@ -1492,7 +1493,7 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
-        self.sync_dynamic_assoc_vars();
+        self.refresh_dynamic_assoc_mirrors();
         // GNU materializes the DIRSTACK cell only when the command names
         // DIRSTACK itself; a bare list-all `declare -a` must keep the cell
         // empty (variables.c get_dirstack runs on named access only). The
@@ -1802,12 +1803,17 @@ impl Executor {
                 // the generator on every read — GNU declare -p draws once,
                 // a plain declare draws never).
                 let print_requested = declare_args_request_print(&args);
-                // rubash#1569: listing forms render the bindings
-                // underneath this command's own tempenv frame.
-                let underlay = self.tempenv_listing_underlay();
                 let listing = args
                     .iter()
                     .all(|arg| arg.starts_with('-') || arg.starts_with('+'));
+                // rubash#1569: listing forms render the bindings
+                // underneath this command's own tempenv frame. A named
+                // operand never consults it.
+                let underlay = if listing {
+                    self.tempenv_listing_underlay()
+                } else {
+                    Default::default()
+                };
                 let dynamic_views: Vec<crate::builtins::declare::DynamicDeclarationView> = {
                     let mut views: Vec<crate::builtins::declare::DynamicDeclarationView> =
                         Vec::new();
@@ -1948,7 +1954,11 @@ impl Executor {
                 if !print_requested {
                     self.fire_dynamic_operand_lookups(&args);
                 }
-                let dynamic_set_views = self.dynamic_set_views();
+                let dynamic_set_views = if listing {
+                    self.dynamic_set_views()
+                } else {
+                    Vec::new()
+                };
                 // The Diag's sink is this command's own stderr buffer,
                 // so a readonly diagnostic lands in the command's
                 // redirection, not the shell's (A3-R1, rubash#2707).
@@ -2219,6 +2229,10 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
+        if self.try_plain_bind(cmd, false) {
+            self.exit_code = 0;
+            return Ok(());
+        }
         // rubash#3344: the -f diversion must not pre-empt the shared
         // --help gate (builtins/common.h:29-41 CHECK_HELPOPT /
         // CASE_HELPOPT; declare.def:362 CASE_HELPOPT in the getopt
