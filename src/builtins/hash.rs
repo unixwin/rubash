@@ -515,6 +515,11 @@ pub(crate) fn hashed_entries<S: BuildHasher>(
     entries
 }
 
+/// Whether no command location is remembered.
+pub(crate) fn hash_table_is_empty<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> bool {
+    env_vars.get(HASH_TABLE).is_none_or(String::is_empty)
+}
+
 /// GNU hashcmd.c:126 phash_search: the one read of a remembered
 /// location, shared by every consumer GNU routes through it — command
 /// execution (findcmd.c:365 search_for_command), `type`/`command -v`

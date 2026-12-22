@@ -572,6 +572,12 @@ impl VarTable {
         self.attrs.get(name).copied().unwrap_or_default()
     }
 
+    /// Every name holding at least one attribute, valued or not, in no
+    /// particular order.
+    pub(crate) fn attr_entries(&self) -> impl Iterator<Item = (&String, &VarAttrs)> {
+        self.attrs.iter()
+    }
+
     /// Mark typed indexed-array cells potentially stale: a mirror write
     /// happened outside the executor's syncing paths (declare-family
     /// builtins write through VarTable and cannot reach the structured

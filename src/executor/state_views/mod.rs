@@ -341,11 +341,7 @@ impl Executor {
     /// can never resolve differently.
     pub(crate) fn capture_variables(&self) -> Vec<VariableSnapshot> {
         let env_vars = &self.shell_state.env_vars;
-        let empty = std::collections::HashSet::new();
-        let mut names = crate::builtins::declare::declaration_names_to_print(
-            env_vars, false, false, false, false, false, false, false, false, false, false, &empty,
-            &empty, &empty,
-        );
+        let mut names = crate::builtins::declare::declaration_names_to_print(env_vars);
         // The listing merges the dynamic views whose cells live
         // outside the table (declare_local.rs's listing rule).
         for name in ["PIPESTATUS", "BASH_SOURCE", "BASH_LINENO"] {
