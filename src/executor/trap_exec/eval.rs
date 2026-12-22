@@ -1,20 +1,117 @@
 use super::*;
 
+fn eval_command_has_no_redirects(cmd: &CommandNode) -> bool {
+    cmd.redirects.is_empty()
+        && cmd.redirect_in.is_none()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirect_err.is_none()
+        && cmd.redirect_err_append.is_none()
+        && cmd.heredoc.is_none()
+        && cmd.heredoc_body.is_none()
+        && cmd.here_string.is_none()
+        && cmd.here_string_carrier.is_none()
+        && cmd.heredoc_redirects.is_empty()
+}
+
+fn eval_source_needs_reparse_cleanup(source: &str) -> bool {
+    source
+        .bytes()
+        .any(|b| !(((0x20..0x7f).contains(&b) && b != b'`') || b == b'\n' || b == b'\t'))
+}
+
+fn eval_source_has_delimiter_bytes(source: &str) -> bool {
+    source.bytes().any(|b| {
+        matches!(
+            b,
+            b'(' | b')' | b'{' | b'}' | b'\'' | b'"' | b'`' | b'\\' | b'[' | b']' | b'<'
+        )
+    })
+}
+
+fn eval_plain_literal_assignment(source: &str) -> Option<(&str, &str)> {
+    let (name, value) = source.split_once('=')?;
+    if !crate::builtins::setattr::value::valid_identifier(name) {
+        return None;
+    }
+    if matches!(
+        name,
+        "BASH_ALIASES"
+            | "BASH_CMDS"
+            | "BASH_COMPAT"
+            | "DIRSTACK"
+            | "PIPESTATUS"
+            | "COMP_WORDS"
+            | "GROUPS"
+            | "FUNCNAME"
+            | "BASH_SOURCE"
+            | "BASH_LINENO"
+            | "BASH_ARGC"
+            | "BASH_ARGV"
+            | "BASH_REMATCH"
+            | "POSIXLY_CORRECT"
+    ) {
+        return None;
+    }
+    if !value.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'_' | b'.' | b'/' | b'-' | b'+' | b':' | b'@' | b',' | b'%'
+            )
+    }) {
+        return None;
+    }
+    Some((name, value))
+}
+
 impl Executor {
+    /// Fast path for `eval "NAME=VALUE"` where the argument is a single plain
+    /// ASCII literal scalar assignment with no redirects, debug/xtrace/verbose/
+    /// noexec hooks, or special variable attributes.
+    fn try_execute_eval_plain_assignment(&mut self, cmd: &CommandNode, source: &str) -> bool {
+        if !eval_command_has_no_redirects(cmd)
+            || self.xtrace_enabled()
+            || self.noexec_enabled()
+            || self.shell_state.env_vars.shell_option_enabled("verbose")
+            || self.debug_trap_in_scope()
+            || self.debugger_session_here()
+        {
+            return false;
+        }
+        let Some((name, value)) = eval_plain_literal_assignment(source) else {
+            return false;
+        };
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        if attrs.integer || attrs.array || attrs.assoc || attrs.nameref || attrs.readonly {
+            return false;
+        }
+        let ok = self.apply_shell_assignment(name, value.to_string(), None);
+        self.exit_code = if ok { 0 } else { 1 };
+        self.compound_redirect_failed.set(false);
+        true
+    }
+
     pub(in crate::executor) fn execute_eval(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let args = cmd.words[1..].to_vec();
-        match crate::builtins::eval::execute_with_io(
-            args.iter().map(String::as_str),
-            &self.diagnostic_prefix(),
-            &mut stdout,
-            &mut stderr,
-        )? {
-            crate::builtins::eval::EvalAction::Complete(status) => {
+        let raw_args = &cmd.words[1..];
+        let needs_option_diag = raw_args.first().is_some_and(|first| {
+            first == "--help" || (first.starts_with('-') && first != "-" && first != "--")
+        });
+        if needs_option_diag {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let prefix = self.diagnostic_prefix();
+            if let crate::builtins::eval::EvalAction::Complete(status) =
+                crate::builtins::eval::execute_with_io(
+                    raw_args.iter().map(String::as_str),
+                    &prefix,
+                    &mut stdout,
+                    &mut stderr,
+                )?
+            {
                 self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
                 self.exit_code = status;
                 // rubash#2117: eval's option faces (an invalid option,
@@ -28,27 +125,53 @@ impl Executor {
                 if status == crate::builtins::eval::EX_USAGE {
                     self.special_builtin_failed.set(true);
                 }
-                Ok(())
-            }
-            crate::builtins::eval::EvalAction::Execute(source) => {
-                self.write_buffered_builtin_output(cmd, &[], &stderr)?;
-                // GNU execute_cmd.c:5606-5614 (execute_builtin_or_function)
-                // runs a builtin under its own do_redirections (redir.c
-                // do_redirection_internal, RX_UNDOABLE): eval's INPUT
-                // redirections — `< file`, heredocs, here-strings, numbered
-                // inputs — bind for the whole parse_and_execute, so the
-                // reparsed body's commands read eval's descriptors, not the
-                // ambient stdin (rubash#4158: they were never installed, the
-                // body read the caller's stdin and hung on a live one). The
-                // ordinary redirect plan (with_command_input_redirects)
-                // installs them; the output half keeps its existing
-                // application inside execute_eval_source and nests under
-                // this binding.
-                self.with_command_input_redirects(cmd, |executor| {
-                    executor.execute_eval_execute_arm(cmd, source)
-                })
+                return Ok(());
             }
         }
+
+        let start = usize::from(raw_args.first().map(String::as_str) == Some("--"));
+        let operands = &raw_args[start..];
+        if operands.is_empty() {
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+            self.exit_code = 0;
+            return Ok(());
+        }
+
+        let source: std::borrow::Cow<'_, str> = if operands.len() == 1 {
+            std::borrow::Cow::Borrowed(operands[0].as_str())
+        } else {
+            let total_len: usize =
+                operands.iter().map(String::len).sum::<usize>() + operands.len() - 1;
+            let mut joined = String::with_capacity(total_len);
+            for (idx, word) in operands.iter().enumerate() {
+                if idx > 0 {
+                    joined.push(' ');
+                }
+                joined.push_str(word);
+            }
+            std::borrow::Cow::Owned(joined)
+        };
+
+        if self.try_execute_eval_plain_assignment(cmd, &source) {
+            return Ok(());
+        }
+
+        self.write_buffered_builtin_output(cmd, &[], &[])?;
+        // GNU execute_cmd.c:5606-5614 (execute_builtin_or_function)
+        // runs a builtin under its own do_redirections (redir.c
+        // do_redirection_internal, RX_UNDOABLE): eval's INPUT
+        // redirections — `< file`, heredocs, here-strings, numbered
+        // inputs — bind for the whole parse_and_execute, so the
+        // reparsed body's commands read eval's descriptors, not the
+        // ambient stdin (rubash#4158: they were never installed, the
+        // body read the caller's stdin and hung on a live one). The
+        // ordinary redirect plan (with_command_input_redirects)
+        // installs them; the output half keeps its existing
+        // application inside execute_eval_source and nests under
+        // this binding.
+        self.with_command_input_redirects(cmd, |executor| {
+            executor.execute_eval_execute_arm(cmd, &source)
+        })
     }
 
     /// The Execute arm of execute_eval, run under the eval command's
@@ -57,9 +180,13 @@ impl Executor {
     fn execute_eval_execute_arm(
         &mut self,
         cmd: &CommandNode,
-        source: String,
+        source: &str,
     ) -> Result<(), ExecuteError> {
-        let source = eval_source_for_reparse(&source);
+        let source: std::borrow::Cow<'_, str> = if eval_source_needs_reparse_cleanup(source) {
+            std::borrow::Cow::Owned(eval_source_for_reparse(source))
+        } else {
+            std::borrow::Cow::Borrowed(source)
+        };
         // GNU parse.y: EOF inside a matched-pair construct of the
         // eval string reports "unexpected EOF while looking for
         // matching `X'" naming the innermost close delimiter
@@ -70,7 +197,7 @@ impl Executor {
         // (which can consume `${ $() }' text and hide the error).
         // Heredoc bodies are raw text, so inputs carrying `<<` skip
         // this probe like the script driver does.
-        if !source.contains("<<") {
+        if eval_source_has_delimiter_bytes(&source) && !source.contains("<<") {
             // rubash#318/#333: an unclosed `(' in the eval string is
             // NOT the generic close-char shape. GNU re-parses the
             // string as fresh parser input continuing the caller's
@@ -453,7 +580,14 @@ impl Executor {
         // alias expansion applies at command position
         // (parse.y alias_expand_token / push_string; comsub21.sub
         // `eval my_alias` inside a substitution body expands here).
-        let source = self.comsub_body_alias_splice(&source);
+        let source: std::borrow::Cow<'_, str> = if (self.alias_expansion_enabled()
+            || self.posix_mode_enabled())
+            && !self.shell_state.aliases.is_empty()
+        {
+            std::borrow::Cow::Owned(self.comsub_body_alias_splice(&source))
+        } else {
+            source
+        };
         // GNU eval continues the caller's line numbering: eval-input
         // line i sits at script line caller_line+i-1, and EOF inside
         // the input reports at one past the last input line.
