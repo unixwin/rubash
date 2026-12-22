@@ -336,14 +336,14 @@ pub(super) fn pipeline_streaming_plain_stage(command: &CommandNode) -> bool {
         && !command_has_pipeline_process_substitution(command)
 }
 
-/// A streaming tail may carry its own fd-2 destination: the tail runs
-/// in-shell, and its captured stderr is routed after the body
-/// (write_concurrent_pipeline_output). Anything that changes fd 0/1 or the
-/// body's shape still forces the sequential executor.
+/// rubash#4925: a streaming tail may carry its own output-side redirections
+/// (`> o`, `>> o`, `&> o`, `> o 2>&1`, `2> err`, etc., anything not altering
+/// fd 0): a compound tail applies them once inside its subshell, and a simple
+/// builtin tail routes its captured streams in `write_concurrent_pipeline_output`.
+/// Anything that changes fd 0 or the body's shape still forces the sequential
+/// executor.
 pub(super) fn pipeline_streaming_tail_stage(command: &CommandNode) -> bool {
     command.time_command.is_none()
-        && command.redirect_out.is_none()
-        && command.append.is_none()
         && command.redirect_in.is_none()
         && command.heredoc.is_none()
         && command.heredoc_redirects.is_empty()
@@ -351,7 +351,7 @@ pub(super) fn pipeline_streaming_tail_stage(command: &CommandNode) -> bool {
         && command
             .redirects
             .iter()
-            .all(|redirect| redirect.is_output_side() && redirect.fd == Some(2))
+            .all(|redirect| redirect.is_output_side() && redirect.fd != Some(0))
         && command.assignments.is_empty()
         && command.process_substitutions.is_empty()
         && !command.inverted
