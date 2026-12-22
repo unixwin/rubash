@@ -53,9 +53,6 @@ impl Executor {
         )? {
             return Ok(None);
         }
-        if !self.dynamic_assoc_mirrors_are_empty() {
-            self.sync_dynamic_assoc_vars();
-        }
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         Ok(Some(0))
     }
@@ -84,20 +81,5 @@ impl Executor {
             && cell.integer == attrs.integer
             && cell.uppercase == attrs.uppercase
             && cell.lowercase == attrs.lowercase
-    }
-
-    /// Whether `sync_dynamic_assoc_vars` would change nothing: no alias, no
-    /// hashed command, and both mirrors already published as empty.
-    fn dynamic_assoc_mirrors_are_empty(&self) -> bool {
-        self.shell_state.aliases.is_empty()
-            && crate::builtins::hash::hash_table_is_empty(&self.shell_state.env_vars)
-            && ["BASH_ALIASES", "BASH_CMDS"].into_iter().all(|name| {
-                self.shell_state
-                    .env_vars
-                    .get(name)
-                    .is_some_and(|mirror| mirror == "()")
-                    && self.shell_state.env_vars.attr_of(name).assoc
-                    && self.shell_state.variables.get(name).is_none()
-            })
     }
 }

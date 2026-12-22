@@ -410,6 +410,13 @@ impl Executor {
         {
             return false;
         }
+        // Like the general path, an operand command republishes the
+        // BASH_ALIASES/BASH_CMDS mirrors only for a nameref operand.
+        let republish = !is_local
+            && operands.iter().any(|word| {
+                let name = word.split('=').next().unwrap_or(word);
+                is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
+            });
         // Every operand is proven before the first one binds.
         if let [word] = operands {
             let Some(operand) = self.plain_operand(word, context) else {
@@ -437,7 +444,7 @@ impl Executor {
                 self.bind_plain_operand(operand, context);
             }
         }
-        if !is_local {
+        if republish {
             self.refresh_dynamic_assoc_mirrors();
         }
         self.last_builtin_write_failed.set(false);
