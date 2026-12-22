@@ -20,6 +20,8 @@ mod issue4894_read_t0_pipe_eof_ready;
 mod issue4895_eval_syntax_error_stderr_redirect;
 #[path = "issues_4800_4999/issue4921_scalar_parens_append.rs"]
 mod issue4921_scalar_parens_append;
+#[path = "issues_4800_4999/issue4924_child_stdin_consumption.rs"]
+mod issue4924_child_stdin_consumption;
 #[path = "issues_4800_4999/issue4934_complete_wordlist_trailing_equals.rs"]
 mod issue4934_complete_wordlist_trailing_equals;
 #[path = "issues_4800_4999/issue4939_timed_read_nameref_restore.rs"]
