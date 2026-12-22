@@ -582,7 +582,7 @@ impl Executor {
             }
             let pattern: std::borrow::Cow<'_, str> = if pattern.bytes().all(|b| {
                 (b.is_ascii_graphic() || b == b' ')
-                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`')
+                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~')
             }) {
                 std::borrow::Cow::Borrowed(pattern)
             } else {
@@ -761,7 +761,7 @@ impl Executor {
         // the pattern removals pay once per `${a#pat}` fragment.
         if pattern.bytes().all(|b| {
             (b.is_ascii_graphic() || b == b' ')
-                && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`')
+                && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~')
         }) {
             return pattern.to_string();
         }
@@ -799,7 +799,31 @@ impl Executor {
             // escape to the matcher). The shared embedded expander strips the
             // marker context, so expand the span here and emit every output
             // char literal-marked through the slot mechanism below.
-            let pre_masked = mask_quoted_pattern_spans(pattern, self, &mut slots);
+            // GNU subst.c:5681 getpattern -> expand_string_for_pat: an unquoted
+            // leading tilde in a pattern word undergoes tilde expansion, and the
+            // expanded prefix is quoted as literal characters for glob matching
+            // (`HOME=/tmp; x=/tmp/a; ${x/~/Y}` -> `Y/a`, `${x#~/}` -> `a`).
+            let effective_pattern = if pattern.starts_with('~') {
+                if let Some((prefix, rest)) = crate::expand::tilde::tilde::tilde_prefix_split(
+                    pattern,
+                    &self.shell_state.env_vars,
+                ) {
+                    let mut marked = String::new();
+                    crate::executor::parameter_decode::push_literal_pattern_str(
+                        &mut marked,
+                        &prefix,
+                    );
+                    slots.push(marked);
+                    masked.push(crate::executor::markers::IFS_GLUE);
+                    masked.push_str(&(slots.len() - 1).to_string());
+                    rest
+                } else {
+                    pattern
+                }
+            } else {
+                pattern
+            };
+            let pre_masked = mask_quoted_pattern_spans(effective_pattern, self, &mut slots);
             // rubash#4653: mask unquoted `${...}`, `$(...)`, and `` `...` ``
             // units into `slots` before `decode_parameter_pattern_quotes` runs
             // so quotes/backslashes inside an inner command substitution are
@@ -1266,4 +1290,68 @@ fn unclosed_pattern_quote(pattern: &str) -> Option<char> {
         }
     }
     quote
+}
+
+#[cfg(test)]
+mod pattern_tilde_expansion_tests {
+    use crate::executor::Executor;
+
+    #[test]
+    fn leading_unquoted_tilde_expands_literally_in_pattern_words() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("HOME".to_string(), "/tmp".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("x".to_string(), "/tmp/ab".to_string());
+
+        // Plain patsub and prefix/suffix removal expand leading unquoted `~`.
+        assert_eq!(
+            exec.expand_braced_replacement_parameter("x/~/Y").as_deref(),
+            Some("Y/ab")
+        );
+        assert_eq!(exec.expand_parameter_pattern_word("~/"), r"\/\t\m\p/");
+        // Anchored `#~` / `%~` and quoted/escaped tilde do not expand.
+        assert_eq!(
+            exec.expand_braced_replacement_parameter("x/#~/Y")
+                .as_deref(),
+            Some("/tmp/ab")
+        );
+        assert_eq!(
+            exec.expand_braced_replacement_parameter(r#"x/"~"/Y"#)
+                .as_deref(),
+            Some("/tmp/ab")
+        );
+        assert_eq!(
+            exec.expand_braced_replacement_parameter("x/'~'/Y")
+                .as_deref(),
+            Some("/tmp/ab")
+        );
+        assert_eq!(
+            exec.expand_braced_replacement_parameter(r"x/\~/Y")
+                .as_deref(),
+            Some("/tmp/ab")
+        );
+
+        // Glob metacharacters in HOME are literal-marked, not wildcards.
+        exec.shell_state
+            .env_vars
+            .insert("HOME".to_string(), "/a*b".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("z".to_string(), "/a*b/c".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("z2".to_string(), "/axb/c".to_string());
+        assert_eq!(
+            exec.expand_braced_replacement_parameter("z/~/Y").as_deref(),
+            Some("Y/c")
+        );
+        assert_eq!(
+            exec.expand_braced_replacement_parameter("z2/~/Y")
+                .as_deref(),
+            Some("/axb/c")
+        );
+    }
 }
