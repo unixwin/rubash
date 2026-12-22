@@ -1,4 +1,57 @@
+use std::rc::Rc;
+
 use super::*;
+use crate::executor::compound_exec::compound_command_has_redirects;
+use crate::executor::runtime_parse_cache::{
+    EvalRead, EvalReads, RuntimeParseKind, EVAL_READS_MAX_SOURCE_BYTES,
+};
+
+/// Tokenize and parse one read of an eval string. GNU eval reports errors
+/// with the caller line numbering: the string lines continue the script
+/// line counter (posix2.tests: "eval: line 199: syntax error ...").
+fn parse_eval_source(source: &str, caller_line: usize, posix_mode: bool) -> Ast {
+    let mut tokens = crate::lexer::tokenize_with_initial_posix(source, posix_mode);
+    if caller_line > 1 {
+        for token in tokens.iter_mut() {
+            token.position += caller_line - 1;
+            // rubash#3605: end_position shares position's line space.
+            token.end_position += caller_line - 1;
+            // rubash#3605: the gather end line shifts in lockstep
+            // (see script_driver.rs).
+            token.heredoc_end_line = token.heredoc_end_line.map(|line| line + caller_line - 1);
+        }
+    }
+    crate::parser::parse_with_options(
+        &tokens,
+        crate::parser::ParseLoopOptions {
+            stray_close_is_error: true,
+            diagnostic_text: None,
+            source_text: Some(source.into()),
+            source_line_offset: caller_line.saturating_sub(1),
+        },
+    )
+}
+
+/// No syntax-error marker and no read-time substitution error anywhere, so
+/// the screens a fresh parse goes through leave it as it is.
+fn eval_parse_is_clean(ast: &Ast) -> bool {
+    !ast.commands
+        .iter()
+        .any(crate::script_driver::command_tree_has_parse_error)
+        && crate::executor::command_substitution::read_time_body_error(&ast.commands, 0).is_none()
+}
+
+/// `eval_source_for_reparse` rewrites only backquotes and control or
+/// private-use carriers, so other text is returned as it is.
+fn eval_source_is_plain_text(source: &str) -> bool {
+    source
+        .bytes()
+        .all(|b| matches!(b, b' '..=b'_' | b'a'..=b'~' | b'\n' | b'\t'))
+}
+
+/// The parser state a recorded read depends on: posix, extglob gate,
+/// expand_aliases, alias generation.
+type EvalReadState = (bool, bool, bool, u64);
 
 impl Executor {
     pub(in crate::executor) fn execute_eval(
@@ -8,9 +61,15 @@ impl Executor {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let args = cmd.words[1..].to_vec();
+        // Only an option word draws a diagnostic, so only then is the
+        // prefix worth formatting.
+        let prefix = match args.first() {
+            Some(first) if first.starts_with('-') => self.diagnostic_prefix(),
+            _ => String::new(),
+        };
         match crate::builtins::eval::execute_with_io(
             args.iter().map(String::as_str),
-            &self.diagnostic_prefix(),
+            &prefix,
             &mut stdout,
             &mut stderr,
         )? {
@@ -32,6 +91,14 @@ impl Executor {
             }
             crate::builtins::eval::EvalAction::Execute(source) => {
                 self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+                // With nothing to bind, the bracket below only consumes the
+                // one-shot respawn face (rubash#4046).
+                if !compound_command_has_redirects(cmd) {
+                    if self.respawn_payload_face.get() == 4 {
+                        self.respawn_payload_face.set(0);
+                    }
+                    return self.execute_eval_execute_arm(cmd, source);
+                }
                 // GNU execute_cmd.c:5606-5614 (execute_builtin_or_function)
                 // runs a builtin under its own do_redirections (redir.c
                 // do_redirection_internal, RX_UNDOABLE): eval's INPUT
@@ -59,7 +126,21 @@ impl Executor {
         cmd: &CommandNode,
         source: String,
     ) -> Result<(), ExecuteError> {
-        let source = eval_source_for_reparse(&source);
+        let source = if eval_source_is_plain_text(&source) {
+            source
+        } else {
+            eval_source_for_reparse(&source)
+        };
+        // A string with reads on record already passed the screens below,
+        // which depend on nothing but the text and the key.
+        let key = self.eval_reads_key(&source);
+        let recorded = key
+            .as_ref()
+            .and_then(|key| self.runtime_parse_cache.borrow_mut().eval_reads(key));
+        if let Some(reads) = recorded {
+            let caller_line = self.eval_caller_line();
+            return self.execute_eval_reading(&source, caller_line, cmd, Some(&reads));
+        }
         // GNU parse.y: EOF inside a matched-pair construct of the
         // eval string reports "unexpected EOF while looking for
         // matching `X'" naming the innermost close delimiter
@@ -457,13 +538,61 @@ impl Executor {
         // GNU eval continues the caller's line numbering: eval-input
         // line i sits at script line caller_line+i-1, and EOF inside
         // the input reports at one past the last input line.
-        let caller_line: usize = self
-            .shell_state
+        let caller_line = self.eval_caller_line();
+        let reads = key.map(|key| {
+            let reads: Rc<EvalReads> = Rc::default();
+            self.runtime_parse_cache
+                .borrow_mut()
+                .insert_eval_reads(key, Rc::clone(&reads));
+            reads
+        });
+        self.execute_eval_reading(&source, caller_line, cmd, reads.as_deref())
+    }
+
+    fn eval_caller_line(&self) -> usize {
+        self.shell_state
             .env_vars
             .get("__RUBASH_CURRENT_LINE")
             .and_then(|value| value.parse().ok())
-            .unwrap_or(1);
-        self.execute_eval_source(&source, caller_line, cmd)
+            .unwrap_or(1)
+    }
+
+    /// None while the text does not decide the read by itself: an alias
+    /// could fire, `set -v` echoes input, or the lexer's extglob gate is
+    /// out of step with the shopt that the unit is about to pin it to.
+    fn eval_read_state(&self) -> Option<EvalReadState> {
+        let state = self.runtime_parse_state();
+        let (posix_mode, extglob_gate, aliases_enabled, _) = state;
+        let live_alias = (aliases_enabled || posix_mode) && !self.shell_state.aliases.is_empty();
+        let decided = !live_alias
+            && !self.shell_state.env_vars.shell_option_enabled("verbose")
+            && extglob_gate
+                == crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, "extglob");
+        decided.then_some(state)
+    }
+
+    fn eval_reads_key(&self, source: &str) -> Option<RuntimeParseCacheKey> {
+        // Outside the key: `$'\u...'` decodes under the live locale, and
+        // here-documents keep gather state outside the AST.
+        if source.len() > EVAL_READS_MAX_SOURCE_BYTES
+            || source.contains("<<")
+            || source.contains("\\u")
+            || source.contains("\\U")
+        {
+            return None;
+        }
+        let (posix_mode, extglob_gate, aliases_enabled, alias_generation) =
+            self.eval_read_state()?;
+        let mut key = RuntimeParseCacheKey::eval(
+            source,
+            self.eval_caller_line().saturating_sub(1),
+            posix_mode,
+            extglob_gate,
+            aliases_enabled,
+            alias_generation,
+        );
+        key.kind = RuntimeParseKind::EvalReads;
+        Some(key)
     }
 
     /// Set the extglob gate from the live `extglob` shopt state (GNU
@@ -497,6 +626,18 @@ impl Executor {
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+    ) -> Result<(), ExecuteError> {
+        self.execute_eval_reading(source, caller_line, cmd, None)
+    }
+
+    /// `execute_eval_source` with the string's recorded reads, if it may
+    /// have any.
+    fn execute_eval_reading(
+        &mut self,
+        source: &str,
+        caller_line: usize,
+        cmd: &CommandNode,
+        reads: Option<&EvalReads>,
     ) -> Result<(), ExecuteError> {
         let saved_read_generation = self.enter_read_unit();
         // rubash#1563: the string runs through GNU's parse_and_execute
@@ -540,11 +681,17 @@ impl Executor {
         // are read all at once at entry; multi-line evals gather and
         // execute group-by-group via `read_next_source_group`.
         let result = if source.contains('\n') {
-            self.execute_eval_source_grouped(source, caller_line, cmd)
+            self.execute_eval_source_grouped(source, caller_line, cmd, reads)
         } else {
             crate::script_driver::echo_verbose_input_lines(self, source);
-            self.execute_eval_source_inner(source, caller_line, cmd, true, true)
-                .0
+            match reads.and_then(|reads| reads.borrow().first().cloned()) {
+                Some(read) => self.execute_eval_read(&read, cmd, true, true).0,
+                None => {
+                    let record = reads.map(|reads| (reads, 0, 1));
+                    self.execute_eval_source_inner(source, caller_line, cmd, true, true, record)
+                        .0
+                }
+            }
         };
         self.nohist_parse_depth
             .set(self.nohist_parse_depth.get() - 1);
@@ -564,22 +711,44 @@ impl Executor {
         source: &str,
         caller_line: usize,
         cmd: &CommandNode,
+        reads: Option<&EvalReads>,
     ) -> Result<(), ExecuteError> {
+        // A recorded read stands only while the state it was read under
+        // holds, and any group can change that state.
+        let entry_state = self.eval_read_state();
+        let mut reads = reads.filter(|_| entry_state.is_some());
         self.with_compound_output_redirects(cmd, |executor| {
             let raw_lines: Vec<&str> = source.split_inclusive('\n').collect();
             let mut index = 0usize;
+            let mut at = 0usize;
             let mut any_commands = false;
-            while let Some((pending, start_line, _group, _feeder_tokens, _gather_info)) =
-                crate::script_driver::read_next_source_group(executor, &raw_lines, &mut index)
-            {
-                let group_caller_line = caller_line + start_line.saturating_sub(1);
-                let (res, had_commands, had_parse_error) = executor.execute_eval_source_inner(
-                    &pending,
-                    group_caller_line,
-                    cmd,
-                    false,
-                    false,
-                );
+            loop {
+                // Once dropped, stays dropped: line positions may no longer
+                // match the record.
+                reads = reads.filter(|_| executor.eval_read_state() == entry_state);
+                let recorded = reads.and_then(|reads| reads.borrow().get(at).cloned());
+                let (res, had_commands, had_parse_error) = if let Some(read) = recorded {
+                    index = read.next_line;
+                    executor.execute_eval_read(&read, cmd, false, false)
+                } else {
+                    let Some((pending, start_line, _group, _feeder_tokens, _gather_info)) =
+                        crate::script_driver::read_next_source_group(
+                            executor, &raw_lines, &mut index,
+                        )
+                    else {
+                        break;
+                    };
+                    let group_caller_line = caller_line + start_line.saturating_sub(1);
+                    executor.execute_eval_source_inner(
+                        &pending,
+                        group_caller_line,
+                        cmd,
+                        false,
+                        false,
+                        reads.map(|reads| (reads, at, index)),
+                    )
+                };
+                at += 1;
                 if had_commands {
                     any_commands = true;
                 }
@@ -602,6 +771,9 @@ impl Executor {
         cmd: &CommandNode,
         wrap_redirects: bool,
         reset_empty_exit: bool,
+        // Where to record this read if it parses clean: the string's reads,
+        // its position among them, and the line after it.
+        record: Option<(&EvalReads, usize, usize)>,
     ) -> (Result<(), ExecuteError>, bool, bool) {
         // The extglob gate for this unit is pinned by the caller
         // (execute_eval_source) for the unit's whole duration, parse
@@ -646,32 +818,29 @@ impl Executor {
         let mut ast = match self.runtime_parse_lookup(&cache_key) {
             Some(ast) => ast,
             None => {
-                let mut tokens = crate::lexer::tokenize_with_initial_posix(source, posix_mode);
-                // GNU eval reports errors with the caller line numbering:
-                // the string lines continue the script line counter
-                // (posix2.tests: "eval: line 199: syntax error ...").
-                if caller_line > 1 {
-                    for token in tokens.iter_mut() {
-                        token.position += caller_line - 1;
-                        // rubash#3605: end_position shares position's line space.
-                        token.end_position += caller_line - 1;
-                        // rubash#3605: the gather end line shifts in lockstep
-                        // (see script_driver.rs).
-                        token.heredoc_end_line =
-                            token.heredoc_end_line.map(|line| line + caller_line - 1);
+                let ast = parse_eval_source(source, caller_line, posix_mode);
+                match record {
+                    Some((reads, at, next_line))
+                        if reads.borrow().len() == at && eval_parse_is_clean(&ast) =>
+                    {
+                        let read = Rc::new(EvalRead {
+                            ast,
+                            post_extglob_gate: crate::lexer::parse_extended_glob(),
+                            next_line,
+                        });
+                        reads.borrow_mut().push(Rc::clone(&read));
+                        return self.execute_eval_read(
+                            &read,
+                            cmd,
+                            wrap_redirects,
+                            reset_empty_exit,
+                        );
+                    }
+                    _ => {
+                        self.runtime_parse_store(cache_key, &ast);
+                        ast
                     }
                 }
-                let ast = crate::parser::parse_with_options(
-                    &tokens,
-                    crate::parser::ParseLoopOptions {
-                        stray_close_is_error: true,
-                        diagnostic_text: None,
-                        source_text: Some(source.into()),
-                        source_line_offset: caller_line.saturating_sub(1),
-                    },
-                );
-                self.runtime_parse_store(cache_key, &ast);
-                ast
             }
         };
         // Graft resolution (#4078 x #4071): the PR's cache block above,
@@ -740,13 +909,6 @@ impl Executor {
             );
         }
         crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
-        // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
-        // at EXECUTION_SUCCESS, so a string that parses to zero commands
-        // (empty, blank, or comment-only) returns 0 instead of preserving $?
-        // (rubash#1013: `false; eval ""; echo $?` -> 0).
-        if ast.commands.is_empty() && reset_empty_exit {
-            self.exit_code = 0;
-        }
         // A syntax error inside the eval string makes eval return 2;
         // it does not abort the calling script the way a top-level
         // parse error does. An inner exit still exits the shell, so
@@ -755,6 +917,73 @@ impl Executor {
             .commands
             .iter()
             .any(|command| command.has_assignment("__RUBASH_PARSE_ERROR__"));
+        self.run_eval_ast(
+            &ast,
+            cmd,
+            wrap_redirects,
+            reset_empty_exit,
+            has_parse_error,
+            saved_eval_context,
+        )
+    }
+
+    /// Run a recorded read. Splicing the command's redirections is the one
+    /// thing that needs a copy of the shared AST.
+    fn execute_eval_read(
+        &mut self,
+        read: &EvalRead,
+        cmd: &CommandNode,
+        wrap_redirects: bool,
+        reset_empty_exit: bool,
+    ) -> (Result<(), ExecuteError>, bool, bool) {
+        crate::lexer::set_parse_extended_glob(read.post_extglob_gate);
+        let splices = wrap_redirects
+            && (cmd.redirect_out.is_some()
+                || cmd.append.is_some()
+                || cmd.redirect_err.is_some()
+                || cmd.redirect_err_append.is_some());
+        let spliced;
+        let ast = if splices {
+            let mut copy = read.ast.clone();
+            if let Err(err) = self.apply_command_output_redirects(cmd, &mut copy) {
+                return (Err(err), false, false);
+            }
+            spliced = copy;
+            &spliced
+        } else {
+            &read.ast
+        };
+        let saved_eval_context = self
+            .shell_state
+            .env_vars
+            .insert("__RUBASH_EVAL_CONTEXT".to_string(), "1".to_string());
+        self.run_eval_ast(
+            ast,
+            cmd,
+            wrap_redirects,
+            reset_empty_exit,
+            false,
+            saved_eval_context,
+        )
+    }
+
+    /// Execute one parsed read of the eval string and fold its outcome.
+    fn run_eval_ast(
+        &mut self,
+        ast: &Ast,
+        cmd: &CommandNode,
+        wrap_redirects: bool,
+        reset_empty_exit: bool,
+        has_parse_error: bool,
+        saved_eval_context: Option<String>,
+    ) -> (Result<(), ExecuteError>, bool, bool) {
+        // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
+        // at EXECUTION_SUCCESS, so a string that parses to zero commands
+        // (empty, blank, or comment-only) returns 0 instead of preserving $?
+        // (rubash#1013: `false; eval ""; echo $?` -> 0).
+        if ast.commands.is_empty() && reset_empty_exit {
+            self.exit_code = 0;
+        }
         // rubash#1013: an eval string that parses to no commands at all
         // (empty, blanks, or comments only) succeeds — GNU evalstring.c
         // parse_and_execute on an empty string leaves eval_builtin
@@ -779,10 +1008,10 @@ impl Executor {
         // line itself (`++ echo ...`) — rubash#1341.
         let result = if wrap_redirects {
             self.with_compound_output_redirects(cmd, |executor| {
-                executor.with_xtrace_indirection(|executor| executor.execute_ast(&ast))
+                executor.with_xtrace_indirection(|executor| executor.execute_ast(ast))
             })
         } else {
-            self.with_xtrace_indirection(|executor| executor.execute_ast(&ast))
+            self.with_xtrace_indirection(|executor| executor.execute_ast(ast))
         };
         self.eval_list_depth.set(saved_eval_list_depth);
 
@@ -969,5 +1198,35 @@ impl Executor {
             !no_commands,
             has_parse_error || parse_error_raised_during_eval,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_is_unchanged_by_the_reparse_restore() {
+        let alphabet: Vec<char> = (0u8..=127)
+            .map(char::from)
+            .filter(|c| eval_source_is_plain_text(&c.to_string()))
+            .chain("'\"$\\".chars().cycle().take(40))
+            .collect();
+        // xorshift: the corpus is random but fixed.
+        let mut seed = 0x1234_5678_9abc_def1_u64;
+        let mut next = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize % bound
+        };
+        for _ in 0..20_000 {
+            let source: String = (0..next(24))
+                .map(|_| alphabet[next(alphabet.len())])
+                .collect();
+            assert!(eval_source_is_plain_text(&source));
+            assert_eq!(eval_source_for_reparse(&source), source);
+        }
+        assert!(!eval_source_is_plain_text(""));
     }
 }
