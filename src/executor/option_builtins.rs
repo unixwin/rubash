@@ -5,6 +5,19 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        let args = &cmd.words[1..];
+        let is_plain_reset = !args.is_empty()
+            && args[0].len() >= 2
+            && args[0].starts_with('-')
+            && args[0].as_bytes()[1..].iter().all(|&b| b == b'r')
+            && (args.len() == 1 || (args.len() == 2 && args[1] == "--"));
+        if is_plain_reset
+            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+        {
+            crate::builtins::hash::reset_command_hash_table(&mut self.shell_state.env_vars);
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+            return Ok(0);
+        }
         // TODO(redir.c/builtins/hash.def): Redirections are command-level in
         // Bash. This covers `hash -t cat 2>/dev/null` from builtins9.sub.
         let log = super::trap_stack_builtins::OrderedOutputLog::new();
