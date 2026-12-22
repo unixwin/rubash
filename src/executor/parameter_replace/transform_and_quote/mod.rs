@@ -126,15 +126,9 @@ pub(in crate::executor) fn apply_parameter_transform(
         ParameterTransform::Prompt => value.to_string(),
         // ${var@U}/${var@L} run the same casemod.c simple 1:1 mapping
         // as ${var^^}/${var,,} (rubash#1063).
-        ParameterTransform::Upper => value
-            .chars()
-            .map(crate::locale::simple_case_upper)
-            .collect(),
+        ParameterTransform::Upper => crate::locale::simple_uppercase(value),
         ParameterTransform::UpperFirst => uppercase_first_char(value),
-        ParameterTransform::Lower => value
-            .chars()
-            .map(crate::locale::simple_case_lower)
-            .collect(),
+        ParameterTransform::Lower => crate::locale::simple_lowercase(value),
     }
 }
 
@@ -212,7 +206,24 @@ fn key_value_word_contains_shell_metas(word: &str) -> bool {
 }
 
 pub(in crate::executor) fn shell_single_quote_assignment_value(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+    if !value.as_bytes().contains(&b'\'') {
+        let mut out = String::with_capacity(value.len() + 2);
+        out.push('\'');
+        out.push_str(value);
+        out.push('\'');
+        return out;
+    }
+    let mut out = String::with_capacity(value.len() + 6);
+    out.push('\'');
+    let mut rest = value;
+    while let Some(pos) = rest.as_bytes().iter().position(|&b| b == b'\'') {
+        out.push_str(&rest[..pos]);
+        out.push_str("'\\''");
+        rest = &rest[pos + 1..];
+    }
+    out.push_str(rest);
+    out.push('\'');
+    out
 }
 
 /// GNU subst.c shouldexp_replacement (subst.c:9150-9181): the replacement
@@ -247,9 +258,36 @@ pub(super) fn shouldexp_replacement(replacement: &str) -> bool {
 /// Used by the string transforms @Q/@K/@k and by string_var_assignment.
 /// TODO(declare -p): subst.c's declare -p value rendering should share this
 /// helper; it is intentionally left untouched in this pass.
+#[inline]
+fn push_octal_escape(output: &mut String, byte: u8) {
+    let buf = [
+        b'\\',
+        b'0' + (byte >> 6),
+        b'0' + ((byte >> 3) & 7),
+        b'0' + (byte & 7),
+    ];
+    if let Ok(s) = std::str::from_utf8(&buf) {
+        output.push_str(s);
+    }
+}
+
 pub(in crate::executor) fn shell_reusable_quote(value: &str) -> String {
     if value.is_empty() {
         return "''".to_string();
+    }
+    // Fast path for pure ASCII: cannot contain U+E000/U+E400 raw-byte markers
+    // or multibyte characters, and ASCII printability (0x20..=0x7e) is
+    // locale-independent. Avoids decode_to_visible_text, locale::is_utf8(),
+    // and escape_marker_zone_chars intermediate allocations.
+    if value.is_ascii() {
+        if value
+            .as_bytes()
+            .iter()
+            .any(|&b| !(0x20..=0x7e).contains(&b))
+        {
+            return ansic_quote_value_with_utf8(value, true);
+        }
+        return shell_single_quote_assignment_value(value);
     }
     // Raw-byte marker pairs carry bytes that never form printable
     // characters; decode them to the byte view first so the ansic form
@@ -264,8 +302,9 @@ pub(in crate::executor) fn shell_reusable_quote(value: &str) -> String {
         return ansic_quote_bytes(&bytes);
     }
     let visible = crate::locale::decode_to_visible_text(value);
-    let quoted = if ansic_should_quote_value(&visible) {
-        ansic_quote_value(&visible)
+    let utf8 = crate::locale::is_utf8();
+    let quoted = if ansic_should_quote_value(&visible, utf8) {
+        ansic_quote_value_with_utf8(&visible, utf8)
     } else {
         shell_single_quote_assignment_value(&visible)
     };
@@ -286,20 +325,22 @@ pub(in crate::executor) fn shell_reusable_quote(value: &str) -> String {
 /// printable multibyte runs verbatim, one 3-digit octal escape per
 /// non-printable or invalid byte (utf8_mbstrlen walks one byte at a time).
 fn ansic_quote_bytes(bytes: &[u8]) -> String {
-    let mut output = String::from("$'");
+    let mut output = String::with_capacity(bytes.len() + 8);
+    output.push_str("$'");
+    let utf8 = crate::locale::is_utf8();
     let mut rest: &[u8] = bytes;
     while !rest.is_empty() {
         match std::str::from_utf8(rest) {
             Ok(text) => {
-                push_ansic_escaped_chars(&mut output, text.chars());
+                push_ansic_escaped_chars(&mut output, text.chars(), utf8);
                 break;
             }
             Err(error) => {
                 let valid = error.valid_up_to();
                 if let Ok(text) = std::str::from_utf8(&rest[..valid]) {
-                    push_ansic_escaped_chars(&mut output, text.chars());
+                    push_ansic_escaped_chars(&mut output, text.chars(), utf8);
                 }
-                output.push_str(&format!("\\{:03o}", rest[valid]));
+                push_octal_escape(&mut output, rest[valid]);
                 rest = &rest[valid + 1..];
             }
         }
@@ -308,9 +349,7 @@ fn ansic_quote_bytes(bytes: &[u8]) -> String {
     output
 }
 
-fn push_ansic_escaped_chars(output: &mut String, chars: impl Iterator<Item = char>) {
-    // R8: one locale read per walk, not per character.
-    let utf8 = crate::locale::is_utf8();
+fn push_ansic_escaped_chars(output: &mut String, chars: impl Iterator<Item = char>, utf8: bool) {
     for ch in chars {
         match ch {
             crate::executor::markers::QUOTED_WORD_PREFIX => output.push_str("\\E"),
@@ -326,8 +365,8 @@ fn push_ansic_escaped_chars(output: &mut String, chars: impl Iterator<Item = cha
             c if is_ansic_printable(c, utf8) => output.push(c),
             c => {
                 let mut buffer = [0u8; 4];
-                for byte in c.encode_utf8(&mut buffer).as_bytes() {
-                    output.push_str(&format!("\\{byte:03o}"));
+                for &byte in c.encode_utf8(&mut buffer).as_bytes() {
+                    push_octal_escape(output, byte);
                 }
             }
         }
@@ -337,9 +376,7 @@ fn push_ansic_escaped_chars(output: &mut String, chars: impl Iterator<Item = cha
 /// GNU ansic_shouldquote (lib/sh/strtrans.c:341): $'...' quoting is used when
 /// the string contains any character that is not printable in the locale
 /// (ISPRINT for ASCII bytes, iswprint for the rest).
-fn ansic_should_quote_value(value: &str) -> bool {
-    // R8: one locale read per walk, not per character.
-    let utf8 = crate::locale::is_utf8();
+fn ansic_should_quote_value(value: &str, utf8: bool) -> bool {
     value.chars().any(|ch| !is_ansic_printable(ch, utf8))
 }
 
@@ -362,33 +399,10 @@ fn is_ansic_printable(ch: char, utf8: bool) -> bool {
 /// GNU ansic_quote (lib/sh/strtrans.c:230): `$'...'` with named escapes for
 /// \a \b \e(\E) \f \n \r \t \v, `\\` and `\'` doubled, printable characters
 /// copied verbatim, and every other byte rendered as a 3-digit octal escape.
-fn ansic_quote_value(value: &str) -> String {
-    let mut output = String::from("$'");
-    // R8: one locale read per walk, not per character.
-    let utf8 = crate::locale::is_utf8();
-    for ch in value.chars() {
-        match ch {
-            crate::executor::markers::QUOTED_WORD_PREFIX => output.push_str("\\E"),
-            '\x07' => output.push_str("\\a"),
-            '\x08' => output.push_str("\\b"),
-            '\x0b' => output.push_str("\\v"),
-            '\x0c' => output.push_str("\\f"),
-            '\n' => output.push_str("\\n"),
-            '\r' => output.push_str("\\r"),
-            '\t' => output.push_str("\\t"),
-            '\\' => output.push_str("\\\\"),
-            '\'' => output.push_str("\\'"),
-            c if is_ansic_printable(c, utf8) => output.push(c),
-            c => {
-                // GNU walks unsigned bytes; each non-printable byte becomes
-                // \NNN, so encode the UTF-8 byte sequence byte-for-byte.
-                let mut buffer = [0u8; 4];
-                for byte in c.encode_utf8(&mut buffer).as_bytes() {
-                    output.push_str(&format!("\\{byte:03o}"));
-                }
-            }
-        }
-    }
+fn ansic_quote_value_with_utf8(value: &str, utf8: bool) -> String {
+    let mut output = String::with_capacity(value.len() + 6);
+    output.push_str("$'");
+    push_ansic_escaped_chars(&mut output, value.chars(), utf8);
     output.push('\'');
     output
 }
@@ -426,7 +440,74 @@ pub(super) fn replace_with_amp(
     nocase: bool,
     expand_amp: bool,
 ) -> String {
-    let mut output = String::new();
+    if pattern.is_empty() {
+        return value.to_string();
+    }
+    if !nocase {
+        // Zero-alloc byte search for case-sensitive literal replacement.
+        if !global {
+            let Some(index) = value.find(pattern) else {
+                return value.to_string();
+            };
+            let mut output = String::with_capacity(value.len() + replacement.len());
+            output.push_str(&value[..index]);
+            if expand_amp {
+                output.push_str(&expand_replacement_amp(pattern, replacement));
+            } else {
+                output.push_str(replacement);
+            }
+            output.push_str(&value[index + pattern.len()..]);
+            return output;
+        }
+        let mut output = String::with_capacity(value.len());
+        let mut last = 0;
+        for (index, matched) in value.match_indices(pattern) {
+            output.push_str(&value[last..index]);
+            if expand_amp {
+                output.push_str(&expand_replacement_amp(matched, replacement));
+            } else {
+                output.push_str(replacement);
+            }
+            last = index + matched.len();
+        }
+        if last == 0 {
+            return value.to_string();
+        }
+        output.push_str(&value[last..]);
+        return output;
+    }
+    if value.is_ascii() && pattern.is_ascii() {
+        let vb = value.as_bytes();
+        let pb = pattern.as_bytes();
+        let plen = pb.len();
+        let mut output = String::with_capacity(value.len());
+        let mut last = 0;
+        let mut pos = 0;
+        while pos + plen <= vb.len() {
+            if vb[pos..pos + plen].eq_ignore_ascii_case(pb) {
+                output.push_str(&value[last..pos]);
+                let matched = &value[pos..pos + plen];
+                if expand_amp {
+                    output.push_str(&expand_replacement_amp(matched, replacement));
+                } else {
+                    output.push_str(replacement);
+                }
+                pos += plen;
+                last = pos;
+                if !global {
+                    break;
+                }
+            } else {
+                pos += 1;
+            }
+        }
+        if last == 0 {
+            return value.to_string();
+        }
+        output.push_str(&value[last..]);
+        return output;
+    }
+    let mut output = String::with_capacity(value.len());
     let mut last = 0;
     let mut replaced = false;
     for (index, matched) in LiteralMatches::new(value, pattern, nocase) {
@@ -508,3 +589,40 @@ impl<'a> Iterator for LiteralMatches<'a> {
 /// Plain-string pattern replacement honoring `&` expansion.
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod fastpath_tests {
+    use super::*;
+
+    #[test]
+    fn ascii_case_quote_and_literal_replace_fastpaths_match_gnu() {
+        assert_eq!(
+            apply_parameter_transform("hello_world_123", ParameterTransform::Upper),
+            "HELLO_WORLD_123"
+        );
+        assert_eq!(
+            apply_parameter_transform("HELLO_WORLD_123", ParameterTransform::Lower),
+            "hello_world_123"
+        );
+        assert_eq!(
+            apply_parameter_transform("hello", ParameterTransform::UpperFirst),
+            "Hello"
+        );
+        assert_eq!(shell_reusable_quote(""), "''");
+        assert_eq!(shell_reusable_quote("hello world"), "'hello world'");
+        assert_eq!(shell_reusable_quote("a'b'c"), "'a'\\''b'\\''c'");
+        assert_eq!(shell_reusable_quote("a\nb\x01"), "$'a\\nb\\001'");
+        assert_eq!(
+            replace_with_amp("foo bar foo", "foo", "[&]", false, false, true),
+            "[foo] bar foo"
+        );
+        assert_eq!(
+            replace_with_amp("foo bar foo", "foo", "[&]", true, false, true),
+            "[foo] bar [foo]"
+        );
+        assert_eq!(
+            replace_with_amp("Foo bar fOO", "foo", "[&]", true, true, true),
+            "[Foo] bar [fOO]"
+        );
+    }
+}

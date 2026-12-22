@@ -698,13 +698,10 @@ pub fn char_count(s: &str) -> usize {
 /// result only when it is exactly one character (rubash#1063). In a
 /// single-byte locale only ASCII letters map at all (glibc towupper in
 /// the C locale), matching is_utf8()'s byte model.
-pub fn simple_case_upper(ch: char) -> char {
-    if !is_utf8() {
-        return if ch.is_ascii_lowercase() {
-            ch.to_ascii_uppercase()
-        } else {
-            ch
-        };
+#[inline]
+fn simple_case_upper_utf8(ch: char) -> char {
+    if ch.is_ascii() {
+        return ch.to_ascii_uppercase();
     }
     let mut mapped = ch.to_uppercase();
     match (mapped.next(), mapped.next()) {
@@ -713,14 +710,10 @@ pub fn simple_case_upper(ch: char) -> char {
     }
 }
 
-/// Lowercase counterpart of [`simple_case_upper`].
-pub fn simple_case_lower(ch: char) -> char {
-    if !is_utf8() {
-        return if ch.is_ascii_uppercase() {
-            ch.to_ascii_lowercase()
-        } else {
-            ch
-        };
+#[inline]
+fn simple_case_lower_utf8(ch: char) -> char {
+    if ch.is_ascii() {
+        return ch.to_ascii_lowercase();
     }
     // U+0130: glibc towlower gives plain `i` (the simple mapping); the
     // Rust full mapping is `i` + U+0307 (rubash#1063).
@@ -734,18 +727,53 @@ pub fn simple_case_lower(ch: char) -> char {
     }
 }
 
+pub fn simple_case_upper(ch: char) -> char {
+    if ch.is_ascii() {
+        return ch.to_ascii_uppercase();
+    }
+    if !is_utf8() {
+        return ch;
+    }
+    simple_case_upper_utf8(ch)
+}
+
+/// Lowercase counterpart of [`simple_case_upper`].
+pub fn simple_case_lower(ch: char) -> char {
+    if ch.is_ascii() {
+        return ch.to_ascii_lowercase();
+    }
+    if !is_utf8() {
+        return ch;
+    }
+    simple_case_lower_utf8(ch)
+}
+
 /// Whole-string form of [`simple_case_upper`]: GNU sh_modcase
 /// (lib/sh/casemod.c) maps each character through the locale's
 /// towupper, so a bind-time case conversion (variables.c:2970-2986
 /// make_variable_value) is a per-character simple mapping, never
 /// Rust's `str::to_uppercase` full mapping (rubash#3790).
 pub fn simple_uppercase(value: &str) -> String {
-    value.chars().map(simple_case_upper).collect()
+    if value.is_ascii() || !is_utf8() {
+        return value.to_ascii_uppercase();
+    }
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        out.push(simple_case_upper_utf8(ch));
+    }
+    out
 }
 
 /// Whole-string form of [`simple_case_lower`] (rubash#3790).
 pub fn simple_lowercase(value: &str) -> String {
-    value.chars().map(simple_case_lower).collect()
+    if value.is_ascii() || !is_utf8() {
+        return value.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        out.push(simple_case_lower_utf8(ch));
+    }
+    out
 }
 
 /// Byte length of the character at the start of `bytes` under the C
