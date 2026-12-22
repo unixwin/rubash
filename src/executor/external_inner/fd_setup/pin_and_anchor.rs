@@ -1,3 +1,6 @@
+#[allow(unused_imports)]
+use super::*;
+
 /// rubash#1626: pin the shell's ambient fd-table descriptors at their
 /// slot numbers in a forked child, between fork and exec — GNU's child
 /// inherits every descriptor `exec N>file` bound, at the same number.
