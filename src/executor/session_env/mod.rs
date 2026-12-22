@@ -172,7 +172,7 @@ impl SessionEnvOverlay {
                 }
                 false
             }
-            None => std::env::var_os(name).is_some(),
+            None => std::env::var_os(name).is_some_and(|v| v.to_str().is_some()),
         }
     }
 
@@ -474,7 +474,7 @@ pub(crate) fn record_active_session_env_write(name: &str, value: Option<&str>) {
 /// Zero-allocation existence check for `unset_session_env`.
 pub(crate) fn active_session_env_contains(name: &str) -> bool {
     with_active_session_env(|overlay| overlay.contains(name))
-        .unwrap_or_else(|| std::env::var_os(name).is_some())
+        .unwrap_or_else(|| std::env::var_os(name).is_some_and(|v| v.to_str().is_some()))
 }
 
 /// `std::env::var` for code without an executor in hand (builtins, the
