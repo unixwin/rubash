@@ -2146,6 +2146,19 @@ impl Executor {
         // caller's binding when the group ends. For `-t 0` (`value == None`),
         // GNU assigns nothing and leaves `name` completely untouched.
         let saved_value = value.map(|_| self.shell_state.variables.get(name).cloned());
+        // rubash#4939: when `name` is a nameref (possibly chained),
+        // `apply_shell_assignment_command` writes through to the resolved
+        // target variable in both `variables` and `env_vars`. Snapshot and
+        // restore that target key as well so the subshell's `read` cannot
+        // leak through the nameref into the parent shell.
+        let saved_nameref_target = value.and_then(|_| {
+            let target = self.resolved_variable_name(name)?;
+            (target != name).then(|| {
+                let saved_var = self.shell_state.variables.get(&target).cloned();
+                let saved_env = self.shell_state.env_vars.get(&target).cloned();
+                (target, saved_var, saved_env)
+            })
+        });
         if let Some(value) = value {
             let _ = self.apply_shell_assignment_command("read", name, value.to_string(), None);
         }
@@ -2155,6 +2168,20 @@ impl Executor {
             .ok()
             .flatten();
         self.exit_code = saved_status;
+        if let Some((target, saved_var, saved_env)) = saved_nameref_target {
+            self.shell_state.variables.remove(&target);
+            if let Some(saved_var) = saved_var {
+                let _ = self.shell_state.variables.set(target.clone(), saved_var);
+            }
+            match saved_env {
+                Some(previous) => {
+                    self.shell_state.env_vars.insert(target, previous);
+                }
+                None => {
+                    self.shell_state.env_vars.remove(&target);
+                }
+            }
+        }
         if let Some(saved_value) = saved_value {
             self.shell_state.variables.remove(name);
             if let Some(saved_value) = saved_value {
