@@ -498,7 +498,14 @@ fn quote_aware_case_pattern(
             }
         }
         let segment = chars[start..index].iter().collect::<String>();
-        let expanded = expand_word(&segment);
+        // The segment between the source quotes is SOURCE text that never
+        // passed the lexer's dequote walk: apply the walk's entry contract
+        // (rubash#3816) so a literal byte colliding with a transport
+        // carrier rides as an owner-tagged raw-byte marker pair — GNU
+        // read_token_word's got_character (parse.y:5695-5700) puts a
+        // CTLESC in front of a raw CTLESC/CTLNUL byte at read time, so a
+        // bare carrier in the expanded word can only be quoting.
+        let expanded = expand_word(&crate::lexer::ansi::tag_literal_source_span(&segment));
         // The segment text between the source quotes is expanded, and
         // the decode runs in expansion-result mode: quote characters
         // the expansion produced are data, not pattern quoting, and

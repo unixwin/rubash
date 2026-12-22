@@ -553,6 +553,75 @@ pub(crate) fn fold_literal_char_escapes(text: &str) -> String {
     }
 }
 
+/// Pathname-expansion twin of [`fold_literal_char_escapes`] for the glob
+/// entry (`glob::pathname_expand_word_gated`). The pattern's literal
+/// segments are filename text (rubash#3076), so an E400 pair and a
+/// raw-byte pair for a byte that is NOT a transport carrier fold to the
+/// char exactly as there — a raw 0xE9 must stay comparable with the `é`
+/// of a real directory entry. A raw-byte pair for a CARRIER byte (the
+/// set of [`is_carrier_byte`]) is spelled as the matcher's byte char
+/// (U+E100+byte, `markers::BYTE_CHAR_BASE`) instead of the bare char.
+///
+/// The glob engine reads a bare CTLESC as "quote the next character"
+/// (sm_loop.c:121-138). GNU's engine never meets that byte unprotected:
+/// a raw CTLESC or CTLNUL in a word gets a CTLESC in front of it at read
+/// time (parse.y:5695-5700 got_character), and shell_glob_filename hands
+/// glob `\` + byte via quote_string_for_globbing (pathexp.c:449, 271-274)
+/// — a literal no filename can contain. Folding the pair to the bare char
+/// handed rubash's engine the unprotected byte and it quoted the character
+/// after it: `[[:al<0x11>pha:]]` matched `x` once the class-name dequote
+/// honored that quoting (rubash#2666). The byte char is one data unit the
+/// engine compares against the name and never takes for quoting; no
+/// Windows filename can contain a C0 byte, so the unit matches nothing,
+/// the GNU outcome.
+pub(crate) fn fold_glob_pattern_transport(text: &str) -> String {
+    if !crate::executor::markers::contains_decodable_transport(text) {
+        return text.to_string();
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
+            // E400 + c is the literal-char escape: emit c verbatim.
+            match chars.next() {
+                Some(next) => output.push(next),
+                None => output.push(ch),
+            }
+            continue;
+        }
+        if ch as u32 != RAW_BYTE_MARKER_ESCAPE {
+            output.push(ch);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) if next as u32 == RAW_BYTE_MARKER_ESCAPE => {
+                // E000 E000 is an escaped literal U+E000 in user data.
+                chars.next();
+                output.push(ch);
+            }
+            Some(next)
+                if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
+            {
+                chars.next();
+                let byte = next as u32 - RAW_BYTE_MARKER_FIRST;
+                if is_carrier_byte(byte) {
+                    // One data unit for the engine, never a quoting byte.
+                    output.push(
+                        char::from_u32(crate::executor::markers::BYTE_CHAR_BASE + byte)
+                            .unwrap_or(ch),
+                    );
+                } else if let Some(decoded) = char::from_u32(byte) {
+                    output.push(decoded);
+                }
+            }
+            // E000 + <non-payload char> is user data, not a marker.
+            Some(_) => output.push(ch),
+            None => output.push(ch),
+        }
+    }
+    output
+}
+
 /// Convert a name finalized by [`fold_literal_char_escapes`] to the
 /// filesystem byte spelling: byte chars (U+0000..=U+00FF) emit their
 /// single byte; every other char emits its UTF-8 encoding. GNU passes

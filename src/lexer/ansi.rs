@@ -115,6 +115,20 @@ pub(crate) fn push_tagged_source_span(out: &mut String, span: &str) {
     }
 }
 
+/// Owned form of [`push_tagged_source_span`] for the producers that copy
+/// SOURCE text into transport text outside the dequote walk (a pattern
+/// builder's unquoted segment, the case parser's raw pattern word, the
+/// glob engine's source re-encoding). They hand the expansion engine text
+/// that was never dequoted, so the entry contract above applies to them
+/// exactly as it does to the walk: the span comes back with every literal
+/// carrier byte owner-tagged as a raw-byte marker pair, unchanged when it
+/// holds none.
+pub(crate) fn tag_literal_source_span(span: &str) -> String {
+    let mut out = String::with_capacity(span.len());
+    push_tagged_source_span(&mut out, span);
+    out
+}
+
 pub(crate) fn decode_ansi_c_quoted(value: &str) -> String {
     let mut output = String::new();
     let mut chars = value.chars().peekable();
