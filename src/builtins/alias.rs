@@ -67,11 +67,25 @@ impl Alias {
         // the parser, where backslash-newline pairs are removed before token
         // recognition. Keep this narrow normalization until alias expansion is
         // fully parser-stream based.
-        let value = value.replace("\\\n", "");
-        Self {
-            value: value.to_string(),
-            expand_next: value.ends_with(' ') || value.ends_with('\t'),
+        let value = if value.contains("\\\n") {
+            value.replace("\\\n", "")
+        } else {
+            value.to_string()
+        };
+        let expand_next = value.ends_with(' ') || value.ends_with('\t');
+        Self { value, expand_next }
+    }
+
+    pub(crate) fn update_from(&mut self, value: &str) {
+        self.value.clear();
+        if value.contains("\\\n") {
+            for part in value.split("\\\n") {
+                self.value.push_str(part);
+            }
+        } else {
+            self.value.push_str(value);
         }
+        self.expand_next = self.value.ends_with(' ') || self.value.ends_with('\t');
     }
 }
 
@@ -119,30 +133,38 @@ where
     // spec); the single BuiltinOpt machine replaces the hand scan
     // here (Stage-2 ④ Phase 4).
     let mut pflag = false;
-    let args: Vec<&str> = {
-        let mut opt = BuiltinOpt::new(row, args, &mut diag, false);
-        loop {
-            match opt.next() {
-                OptEvent::Help => {
-                    crate::builtins::help::print_builtin_help(row.name, stdout)?;
-                    return Ok(EX_USAGE);
-                }
-                OptEvent::End => break,
-                OptEvent::Opt(c) => {
-                    if c == b'p' {
-                        pflag = true;
+    let operands: &[String] = if args
+        .first()
+        .is_some_and(|first| !first.starts_with('-') || first == "-")
+    {
+        args
+    } else {
+        let operand_start = {
+            let mut opt = BuiltinOpt::new(row, args, &mut diag, false);
+            loop {
+                match opt.next() {
+                    OptEvent::Help => {
+                        crate::builtins::help::print_builtin_help(row.name, stdout)?;
+                        return Ok(EX_USAGE);
                     }
+                    OptEvent::End => break,
+                    OptEvent::Opt(c) => {
+                        if c == b'p' {
+                            pflag = true;
+                        }
+                    }
+                    OptEvent::OptArg(_, _) => {}
                 }
-                OptEvent::OptArg(_, _) => {}
             }
-        }
-        let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        if diag.status() != 0 {
-            diag.usage();
-            diag.flush_with(|| prolog.clone());
-            return Ok(diag.status());
-        }
-        operands
+            let remaining = opt.operands().len();
+            if diag.status() != 0 {
+                diag.usage();
+                diag.flush_with(|| prolog.clone());
+                return Ok(diag.status());
+            }
+            args.len() - remaining
+        };
+        &args[operand_start..]
     };
     // Bash posix-mode notes (item 47): the alias listing omits the leading
     // "alias" unless -p is given. `alias -p` keeps the full prefix in every
@@ -159,21 +181,26 @@ where
     // zz1/zz2 pair, rc 0; the old rubash path printed the table AND then
     // the named line, duplicating zz1). `alias NAME` without -p still
     // prints just the named alias.
-    if args.is_empty() || pflag {
+    if operands.is_empty() || pflag {
         print_aliases(aliases, stdout, include_prefix)?;
         return Ok(EXECUTION_SUCCESS);
     }
 
     let mut status = EXECUTION_SUCCESS;
-    for arg in args {
+    for arg in operands {
         if let Some((name, value)) = arg.split_once('=') {
             if !valid_alias_name(name) {
                 diag.free(format_args!("`{name}': invalid alias name"));
                 status = EXECUTION_FAILURE;
                 continue;
             }
-            aliases.insert(name.to_string(), Alias::new(strip_quote_marker(value)));
-        } else if let Some(alias) = aliases.get(arg) {
+            let stripped = strip_quote_marker(value);
+            if let Some(existing) = aliases.get_mut(name) {
+                existing.update_from(stripped);
+            } else {
+                aliases.insert(name.to_string(), Alias::new(stripped));
+            }
+        } else if let Some(alias) = aliases.get(arg.as_str()) {
             // rubash#4677: flush pending diagnostics before writing the next
             // alias definition to stdout so merged-stream consumers (`2>&1`)
             // observe GNU's operand-order interleaving (cf. rubash#3408).
@@ -222,32 +249,40 @@ where
     }
 
     let mut clear_all = false;
-    let args: Vec<&str> = {
-        let mut opt = BuiltinOpt::new(row, args, &mut diag, false);
-        loop {
-            match opt.next() {
-                OptEvent::Help => {
-                    // GNU unalias.def CASE_HELPOPT: the long help
-                    // goes to stdout with EX_USAGE.
-                    crate::builtins::help::print_builtin_help(row.name, stdout)?;
-                    return Ok(EX_USAGE);
-                }
-                OptEvent::End => break,
-                OptEvent::Opt(c) => {
-                    if c == b'a' {
-                        clear_all = true;
+    let operands: &[String] = if args
+        .first()
+        .is_some_and(|first| !first.starts_with('-') || first == "-")
+    {
+        args
+    } else {
+        let operand_start = {
+            let mut opt = BuiltinOpt::new(row, args, &mut diag, false);
+            loop {
+                match opt.next() {
+                    OptEvent::Help => {
+                        // GNU unalias.def CASE_HELPOPT: the long help
+                        // goes to stdout with EX_USAGE.
+                        crate::builtins::help::print_builtin_help(row.name, stdout)?;
+                        return Ok(EX_USAGE);
                     }
+                    OptEvent::End => break,
+                    OptEvent::Opt(c) => {
+                        if c == b'a' {
+                            clear_all = true;
+                        }
+                    }
+                    OptEvent::OptArg(_, _) => {}
                 }
-                OptEvent::OptArg(_, _) => {}
             }
-        }
-        let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        if diag.status() != 0 {
-            diag.usage();
-            diag.flush_with(|| prolog.clone());
-            return Ok(diag.status());
-        }
-        operands
+            let remaining = opt.operands().len();
+            if diag.status() != 0 {
+                diag.usage();
+                diag.flush_with(|| prolog.clone());
+                return Ok(diag.status());
+            }
+            args.len() - remaining
+        };
+        &args[operand_start..]
     };
 
     if clear_all {
@@ -255,7 +290,7 @@ where
         return Ok(EXECUTION_SUCCESS);
     }
 
-    if args.is_empty() {
+    if operands.is_empty() {
         // Same usage status as the no-arguments entry above: an
         // option-only invocation (`unalias --`) names no alias
         // (rubash#2975).
@@ -265,8 +300,8 @@ where
     }
 
     let mut status = EXECUTION_SUCCESS;
-    for arg in args {
-        if aliases.remove(arg).is_none() {
+    for arg in operands {
+        if aliases.remove(arg.as_str()).is_none() {
             diag.free(format_args!("{arg}: not found"));
             status = EXECUTION_FAILURE;
         }
@@ -309,10 +344,29 @@ where
     } else {
         ""
     };
-    writeln!(stdout, "{prefix}{}='{}'", name, quote_single(&alias.value))
+    stdout.write_all(prefix.as_bytes())?;
+    stdout.write_all(name.as_bytes())?;
+    stdout.write_all(b"='")?;
+    write_quote_single(stdout, &alias.value)?;
+    stdout.write_all(b"'\n")
 }
 
-fn valid_alias_name(name: &str) -> bool {
+fn write_quote_single<W: Write>(stdout: &mut W, value: &str) -> io::Result<()> {
+    if !value.contains('\'') {
+        return stdout.write_all(value.as_bytes());
+    }
+    let mut first = true;
+    for part in value.split('\'') {
+        if !first {
+            stdout.write_all(b"'\\''")?;
+        }
+        stdout.write_all(part.as_bytes())?;
+        first = false;
+    }
+    Ok(())
+}
+
+pub(crate) fn valid_alias_name(name: &str) -> bool {
     // GNU general.c:403-411 valid_alias_name: rejects shellbreak ("()<>;&| \t\n"),
     // shellxquote ("\"`'\\"), shellexp ("$<>"), and '/'.
     !name.is_empty()
@@ -339,11 +393,7 @@ fn valid_alias_name(name: &str) -> bool {
         })
 }
 
-fn quote_single(value: &str) -> String {
-    value.replace('\'', "'\\''")
-}
-
-fn strip_quote_marker(value: &str) -> &str {
+pub(crate) fn strip_quote_marker(value: &str) -> &str {
     value
         .strip_prefix(crate::executor::markers::IFS_GLUE)
         .unwrap_or(value)
