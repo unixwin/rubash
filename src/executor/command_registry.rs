@@ -1854,7 +1854,10 @@ mod registry_consistency {
     const SRC_PIPELINE: &str = concat!(
         include_str!("pipeline_exec/mod.rs"),
         include_str!("pipeline_exec/helpers.rs"),
-        include_str!("pipeline_exec/stage_exec.rs"),
+        include_str!("pipeline_exec/stage_exec/word_prepare.rs"),
+        include_str!("pipeline_exec/stage_exec/outer.rs"),
+        include_str!("pipeline_exec/stage_exec/mod.rs"),
+        include_str!("pipeline_exec/stage_exec/stage0_input.rs"),
         include_str!("pipeline_exec/inline_filters.rs"),
     );
     const SRC_COMSUB: &str = concat!(
