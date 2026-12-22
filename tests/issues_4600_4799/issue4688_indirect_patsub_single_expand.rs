@@ -6,7 +6,7 @@
 //! before quotes (`\'` -> `'`) and then rejected the literal quote on the second
 //! pass with `unexpected EOF while looking for matching `''`, breaking
 //! bash-completion's `_comp_cmd_umount__linux_fstab_unescape`
-//! (`eval "$1='${!1//\'/\047}'"`).
+//! (`eval "$1='${!1//\'/\\047}'"`).
 
 use std::process::{Command, Output};
 
@@ -21,9 +21,14 @@ fn run_script(script: &str) -> Output {
 fn umount_fstab_unescape_eval_with_escaped_quote_pattern() {
     let script = r#"
 _comp_cmd_umount__linux_fstab_unescape() {
-    eval "$1='${!1//\'/\047}'"
-    eval "$1=\$'$1'"
+    eval "$1='${!1//\'/\\047}'"
+    eval "$1='${!1/%\\/\\\\}'"
+    eval "$1=$'${!1}'"
 }
+var=one\'two\\040three\\
+_comp_cmd_umount__linux_fstab_unescape var
+printf '<%s>\n' "$var"
+
 x="/mnt/nice\040test\055path"
 _comp_cmd_umount__linux_fstab_unescape x
 printf '<%s>\n' "$x"
@@ -45,7 +50,7 @@ printf '<%s>\n' "$y"
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "<x>\n<a\\047b\\047c>\n"
+        "<one'two three\\>\n</mnt/nice test-path>\n<a\\047b\\047c>\n"
     );
     assert_eq!(String::from_utf8_lossy(&out.stderr), "");
 }
