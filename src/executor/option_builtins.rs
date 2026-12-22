@@ -26,7 +26,17 @@ impl Executor {
                 .get("__RUBASH_HASH_TABLE")
                 .is_none_or(String::is_empty)
         {
-            self.write_buffered_builtin_output(cmd, b"hash: hash table empty\n", &[])?;
+            // GNU builtins/hash.def:141-144 (rubash#1054): POSIX mode is silent
+            // when listing an empty hash table.
+            let out: &[u8] = if crate::builtins::set::shell_option_enabled(
+                &self.shell_state.env_vars,
+                "posix",
+            ) {
+                b""
+            } else {
+                b"hash: hash table empty\n"
+            };
+            self.write_buffered_builtin_output(cmd, out, &[])?;
             return Ok(0);
         }
         // TODO(redir.c/builtins/hash.def): Redirections are command-level in
@@ -73,9 +83,7 @@ impl Executor {
                         &self.shell_state.env_vars,
                         &args[1],
                     ));
-                    if !cmd.redirects.is_empty() {
-                        self.write_buffered_builtin_output(cmd, &[], &[])?;
-                    }
+                    self.write_buffered_builtin_output(cmd, &[], &[])?;
                     return Ok(status);
                 }
                 "-s" | "-u" => {
@@ -85,9 +93,7 @@ impl Executor {
                         &args[1],
                         enable,
                     );
-                    if !cmd.redirects.is_empty() {
-                        self.write_buffered_builtin_output(cmd, &[], &[])?;
-                    }
+                    self.write_buffered_builtin_output(cmd, &[], &[])?;
                     return Ok(0);
                 }
                 _ => {}
