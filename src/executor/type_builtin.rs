@@ -12,9 +12,28 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
+        let args = &cmd.words[1..];
+        // Fast path for single-flag `command -v <name...>` (never writes stderr):
+        // skips `OrderedOutputLog`, `BuiltinOpt`, and `discard` Vec allocation.
+        if let Some((mode, use_standard_path, first_name)) = fast_parse_command_describe_args(args)
+        {
+            if mode == TypeDescribeMode::Reusable {
+                let mut stdout: Vec<u8> = Vec::new();
+                let mut stderr: Vec<u8> = Vec::new();
+                self.run_command_describe_loop(
+                    &args[first_name..],
+                    mode,
+                    use_standard_path,
+                    &mut stdout,
+                    &mut stderr,
+                )?;
+                self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
+                return Ok(true);
+            }
+        }
         let log = super::trap_stack_builtins::OrderedOutputLog::new();
         if self.execute_command_describe_with_io(
-            &cmd.words[1..],
+            args,
             &mut log.stdout_writer(),
             &mut log.stderr_writer(),
         )? {
@@ -67,28 +86,52 @@ impl Executor {
         // the real stderr would print the diagnostic TWICE (once here,
         // once in the builtin's own scan — caught by the E1 after-run,
         // 2026-11-07: `command -z` printed the error twice).
-        let mut discard: Vec<u8> = Vec::new();
-        let Some((mode, use_standard_path, first_name)) = ({
-            let Some(row) = super::builtin_table::builtin_table_row("command") else {
-                return Ok(false);
-            };
-            let mut diag = super::builtin_diag::Diag::new(row, &mut discard);
-            parse_command_describe_args(args, &mut diag)
-        }) else {
+        let parsed = match fast_parse_command_describe_args(args) {
+            Some(p) => Some(p),
+            None => {
+                let mut discard: Vec<u8> = Vec::new();
+                let Some(row) = super::builtin_table::builtin_table_row("command") else {
+                    return Ok(false);
+                };
+                let mut diag = super::builtin_diag::Diag::new(row, &mut discard);
+                parse_command_describe_args(args, &mut diag)
+            }
+        };
+        let Some((mode, use_standard_path, first_name)) = parsed else {
             return Ok(false);
         };
-        let saved_path = self.use_standard_path_for_lookup(use_standard_path);
+        self.run_command_describe_loop(
+            &args[first_name..],
+            mode,
+            use_standard_path,
+            stdout,
+            stderr,
+        )?;
+        Ok(true)
+    }
+
+    fn run_command_describe_loop<W, E>(
+        &mut self,
+        names: &[String],
+        mode: TypeDescribeMode,
+        use_standard_path: bool,
+        stdout: &mut W,
+        stderr: &mut E,
+    ) -> Result<(), ExecuteError>
+    where
+        W: Write,
+        E: Write,
+    {
         // builtins/command.def:96-97 command_builtin(): `if (list == 0)
         // return (EXECUTION_SUCCESS);` -- the no-operand early return comes
         // BEFORE the describe loop, so `command -v`/`-V` with no names
         // succeeds with no output (GNU probe rc=0) even though the
         // any_found accumulator below would otherwise report failure.
-        let names = &args[first_name..];
         if names.is_empty() {
-            self.restore_lookup_path(saved_path);
             self.exit_code = 0;
-            return Ok(true);
+            return Ok(());
         }
+        let saved_path = self.use_standard_path_for_lookup(use_standard_path);
         // rubash#704 R6.2: `command -v`/`-V` use GNU's ANY-found rule
         // (builtins/command.def: `if (describe_command (...) == 0)
         // any_found++` -> EXECUTION_SUCCESS when one operand resolved).
@@ -113,7 +156,7 @@ impl Executor {
         }
         self.restore_lookup_path(saved_path);
         self.exit_code = if any_found { 0 } else { 1 };
-        Ok(true)
+        Ok(())
     }
 
     pub(in crate::executor) fn use_standard_path_for_lookup(
@@ -193,7 +236,17 @@ impl Executor {
         let Some(row) = super::builtin_table::builtin_table_row("type") else {
             return Ok(1);
         };
-        let rewritten: Vec<String> = {
+        let needs_rewrite = args
+            .iter()
+            .take_while(|word| word.starts_with('-'))
+            .any(|word| {
+                matches!(
+                    &word[1..],
+                    "type" | "-type" | "path" | "-path" | "all" | "-all"
+                )
+            });
+        let rewritten_owned;
+        let rewritten: &[String] = if needs_rewrite {
             let mut words: Vec<String> = args.to_vec();
             for word in words.iter_mut() {
                 if !word.starts_with('-') {
@@ -208,10 +261,13 @@ impl Executor {
                     *word = "-a".to_string();
                 }
             }
-            words
+            rewritten_owned = words;
+            &rewritten_owned
+        } else {
+            args
         };
         let mut diag = super::builtin_diag::Diag::new(row, stderr);
-        let (all, force_path, mode, skip_functions, help, names) = {
+        let (all, force_path, mode, skip_functions, help, operand_start) = {
             let mut opt = super::builtin_opt::BuiltinOpt::new(row, &rewritten, &mut diag, false);
             let mut all = false;
             let mut force_path = false;
@@ -248,9 +304,10 @@ impl Executor {
                     }
                 }
             }
-            let names: Vec<String> = opt.operands().iter().map(|s| s.to_string()).collect();
-            (all, force_path, mode, skip_functions, help, names)
+            let operand_start = rewritten.len() - opt.operands().len();
+            (all, force_path, mode, skip_functions, help, operand_start)
         };
+        let names = &rewritten[operand_start..];
         if help {
             crate::builtins::help::print_builtin_help(row.name, stdout)?;
             // The scan records nothing on the help path, but flush
@@ -266,7 +323,7 @@ impl Executor {
         }
 
         let mut status = 0;
-        for name in &names {
+        for name in names {
             // GNU type.def -> describe_command -> find_user_command: each
             // non-absolute name lookup runs phash_search, whose hit bumps
             // times_found (hashlib.c:254). `-P` (force_path) skips the table.
@@ -296,4 +353,21 @@ impl Executor {
         diag.flush_with(|| self.diagnostic_prolog());
         Ok(status)
     }
+}
+
+fn fast_parse_command_describe_args(args: &[String]) -> Option<(TypeDescribeMode, bool, usize)> {
+    let first = args.first()?.as_str();
+    let (mode, use_standard_path) = match first {
+        "-v" => (TypeDescribeMode::Reusable, false),
+        "-V" => (TypeDescribeMode::Verbose, false),
+        "-pv" | "-vp" => (TypeDescribeMode::Reusable, true),
+        "-pV" | "-Vp" => (TypeDescribeMode::Verbose, true),
+        _ => return None,
+    };
+    if let Some(second) = args.get(1) {
+        if second.starts_with('-') && second != "-" {
+            return None;
+        }
+    }
+    Some((mode, use_standard_path, 1))
 }
