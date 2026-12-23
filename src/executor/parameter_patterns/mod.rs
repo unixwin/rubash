@@ -17,10 +17,14 @@ use crate::executor::markers::DATA_DOLLAR;
 /// pattern `'` (a real U+0027) never matches, and `${t//"'"</* replacement */>}`
 /// silently does nothing -- the quote1.sub failure where `'weferfds'\''dsfsdf'`
 /// came out as `'weferfds'dsfsdf'`.
-fn dequote_storage_marks(value: &str) -> String {
-    if crate::executor::parameter_ops::is_unmarked_text(value) {
-        return value.to_string();
-    }
+#[inline]
+fn has_storage_marks(value: &str) -> bool {
+    value
+        .bytes()
+        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1A | 0x1F | 0xEE))
+}
+
+fn dequote_storage_marks_slow(value: &str) -> String {
     // The ANSI-C markers are registry-zone sentinels: a typed
     // `$'\uE010'`/`$'\uE011'` arrives as the escaped member of an E400
     // pair and is user data — only BARE carriers restore (rubash#840).
@@ -28,7 +32,10 @@ fn dequote_storage_marks(value: &str) -> String {
         &value
             .replace(DATA_DOLLAR, "$")
             .replace(crate::executor::markers::DATA_BACKTICK, "`")
-            .replace(crate::executor::markers::DATA_SQUOTE, "'")
+            .replace(
+                crate::executor::markers::crate::executor::markers::DATA_SQUOTE,
+                "'",
+            )
             .replace(crate::executor::markers::DATA_DQUOTE, "\"")
             .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
         &[
@@ -36,6 +43,122 @@ fn dequote_storage_marks(value: &str) -> String {
             (crate::executor::markers::ANSI_C_DQUOTE_MARKER, "\""),
         ],
     )
+}
+
+pub(super) fn dequote_storage_marks_cow(value: &str) -> std::borrow::Cow<'_, str> {
+    if !has_storage_marks(value) {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    std::borrow::Cow::Owned(dequote_storage_marks_slow(value))
+}
+
+fn dequote_storage_marks(value: &str) -> String {
+    if !has_storage_marks(value) {
+        return value.to_string();
+    }
+    dequote_storage_marks_slow(value)
+}
+
+#[inline]
+fn is_plain_ascii_text(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b < 0x80 && (b >= 0x20 || b == b'\t' || b == b'\n'))
+}
+
+/// Zero-allocation O(N) fast path for `#`, `##`, `%`, `%%` when both `value`
+/// and `pattern` are plain ASCII (no C0/PUA markers or non-ASCII locale-byte
+/// units), extglob is inactive, and `pattern` has no `\`, `[`, or `?` and at
+/// most one `*`.
+fn fast_remove_simple_pattern<'a>(
+    value: &'a str,
+    pattern: &str,
+    operation: PatternRemoval,
+) -> Option<&'a str> {
+    if !is_plain_ascii_text(value) {
+        return None;
+    }
+    let mut star_pos: Option<usize> = None;
+    for (idx, &b) in pattern.as_bytes().iter().enumerate() {
+        if b >= 0x80 || (b < 0x20 && b != b'\t' && b != b'\n') || matches!(b, b'\\' | b'[' | b'?') {
+            return None;
+        }
+        if b == b'*' {
+            if star_pos.is_some() {
+                return None;
+            }
+            star_pos = Some(idx);
+        }
+    }
+    match star_pos {
+        None => match operation {
+            PatternRemoval::ShortestPrefix | PatternRemoval::LongestPrefix => {
+                Some(value.strip_prefix(pattern).unwrap_or(value))
+            }
+            PatternRemoval::ShortestSuffix | PatternRemoval::LongestSuffix => {
+                Some(value.strip_suffix(pattern).unwrap_or(value))
+            }
+        },
+        Some(pos) => {
+            let pre = &pattern[..pos];
+            let suf = &pattern[pos + 1..];
+            match operation {
+                PatternRemoval::ShortestPrefix => {
+                    if !value.starts_with(pre) {
+                        return Some(value);
+                    }
+                    match value[pre.len()..].find(suf) {
+                        Some(rel) => Some(&value[pre.len() + rel + suf.len()..]),
+                        None => Some(value),
+                    }
+                }
+                PatternRemoval::LongestPrefix => {
+                    if !value.starts_with(pre) {
+                        return Some(value);
+                    }
+                    match value[pre.len()..].rfind(suf) {
+                        Some(rel) => Some(&value[pre.len() + rel + suf.len()..]),
+                        None => Some(value),
+                    }
+                }
+                PatternRemoval::ShortestSuffix => {
+                    if !value.ends_with(suf) {
+                        return Some(value);
+                    }
+                    let limit = value.len() - suf.len();
+                    match value[..limit].rfind(pre) {
+                        Some(found) => Some(&value[..found]),
+                        None => Some(value),
+                    }
+                }
+                PatternRemoval::LongestSuffix => {
+                    if !value.ends_with(suf) {
+                        return Some(value);
+                    }
+                    let limit = value.len() - suf.len();
+                    match value[..limit].find(pre) {
+                        Some(found) => Some(&value[..found]),
+                        None => Some(value),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn remove_parameter_pattern_fast(
+    value: &str,
+    pattern: &str,
+    operation: PatternRemoval,
+    extglob: bool,
+) -> String {
+    if extglob {
+        return remove_parameter_pattern(value, pattern, operation, true);
+    }
+    if let Some(trimmed) = fast_remove_simple_pattern(value, pattern, operation) {
+        return trimmed.to_string();
+    }
+    remove_parameter_pattern(value, pattern, operation, false)
 }
 
 impl Executor {
@@ -493,7 +616,7 @@ impl Executor {
         // Plain scalar (namerefs included: parameter_pattern_scalar_value
         // resolves them, and a bare array name reads element [0]).
         if is_shell_name(var_name) {
-            return match self.parameter_pattern_scalar_value(var_name) {
+            return match self.parameter_pattern_scalar_value_cow(var_name) {
                 None => true,
                 Some(value) => empty_is_silent && value.is_empty(),
             };
@@ -579,7 +702,7 @@ impl Executor {
         // patterns without cloning, and skip the `extglob` shopt lookup when
         // the expanded pattern contains no `(`.
         if is_shell_name(var_name) {
-            let Some(value) = self.parameter_pattern_scalar_value(var_name) else {
+            let Some(value) = self.parameter_pattern_scalar_value_cow(var_name) else {
                 return Some(String::new());
             };
             if value.is_empty() {
@@ -594,7 +717,7 @@ impl Executor {
                 std::borrow::Cow::Owned(self.expand_parameter_pattern_word(pattern))
             };
             let extglob = pattern.as_bytes().contains(&b'(') && self.extglob_enabled();
-            return Some(remove_parameter_pattern(
+            return Some(remove_parameter_pattern_fast(
                 &value, &pattern, operation, extglob,
             ));
         }
@@ -608,6 +731,7 @@ impl Executor {
             return Some(String::new());
         }
         let pattern = self.expand_parameter_pattern_word(pattern);
+        let extglob = pattern.as_bytes().contains(&b'(') && self.extglob_enabled();
         if matches!(var_name, "@" | "*") {
             // GNU string_list_dollar_star / string_list_dollar_at
             // (subst.c:2902-3000): `*` joins on IFS[0] — a set-empty IFS
@@ -618,20 +742,18 @@ impl Executor {
                 .shell_state
                 .positional_window()
                 .iter()
-                .map(|value| {
-                    remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
-                })
+                .map(|value| remove_parameter_pattern_fast(value, &pattern, operation, extglob))
                 .collect::<Vec<_>>()
                 .join(&self.positional_transform_separator(var_name));
             return Some(result);
         }
 
         if is_special_parameter_name(var_name) {
-            return Some(remove_parameter_pattern(
+            return Some(remove_parameter_pattern_fast(
                 &self.expand_parameter_named_value(var_name),
                 &pattern,
                 operation,
-                self.extglob_enabled(),
+                extglob,
             ));
         }
 
@@ -640,19 +762,14 @@ impl Executor {
                 self.shell_state
                     .positional_window()
                     .get(index.saturating_sub(1))
-                    .map(|value| {
-                        remove_parameter_pattern(value, &pattern, operation, self.extglob_enabled())
-                    })
+                    .map(|value| remove_parameter_pattern_fast(value, &pattern, operation, extglob))
                     .unwrap_or_default(),
             );
         }
 
         if let Some(value) = self.array_element_parameter_value(var_name) {
-            return Some(remove_parameter_pattern(
-                &value,
-                &pattern,
-                operation,
-                self.extglob_enabled(),
+            return Some(remove_parameter_pattern_fast(
+                &value, &pattern, operation, extglob,
             ));
         }
 
@@ -666,12 +783,7 @@ impl Executor {
                         let values = array_values(&value)
                             .into_iter()
                             .map(|value| {
-                                remove_parameter_pattern(
-                                    &value,
-                                    &pattern,
-                                    operation,
-                                    self.extglob_enabled(),
-                                )
+                                remove_parameter_pattern_fast(&value, &pattern, operation, extglob)
                             })
                             .collect::<Vec<_>>();
                         self.join_expanded_array_values(values, var_name)
@@ -757,5 +869,96 @@ mod pattern_tilde_expansion_tests {
                 .as_deref(),
             Some("/axb/c")
         );
+    }
+}
+
+#[cfg(test)]
+mod fast_pattern_removal_tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    #[test]
+    fn dequote_storage_marks_cow_borrows_plain_text_and_restores_marks() {
+        assert!(matches!(
+            dequote_storage_marks_cow("/usr/local/bin/rubash"),
+            Cow::Borrowed("/usr/local/bin/rubash")
+        ));
+        let marked = format!(
+            "a{}b{}c",
+            crate::executor::markers::DATA_SQUOTE,
+            crate::executor::markers::ANSI_C_DQUOTE_MARKER
+        );
+        assert_eq!(dequote_storage_marks_cow(&marked).as_ref(), "a'b\"c");
+    }
+
+    #[test]
+    fn fast_remove_simple_pattern_matches_all_operations() {
+        use PatternRemoval::*;
+        assert_eq!(
+            fast_remove_simple_pattern("/a/b/c", "*/", ShortestPrefix),
+            Some("a/b/c")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("/a/b/c", "*/", LongestPrefix),
+            Some("c")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("/a/b/c", "/*", ShortestSuffix),
+            Some("/a/b")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("/a/b/c", "/*", LongestSuffix),
+            Some("")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("axbyb", "a*b", ShortestPrefix),
+            Some("yb")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("axbyb", "a*b", LongestPrefix),
+            Some("")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("axayb", "a*b", ShortestSuffix),
+            Some("ax")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("axayb", "a*b", LongestSuffix),
+            Some("")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "*", ShortestPrefix),
+            Some("abc")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "*", LongestPrefix),
+            Some("")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "*", ShortestSuffix),
+            Some("abc")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "*", LongestSuffix),
+            Some("")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("foobar", "foo", ShortestPrefix),
+            Some("bar")
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("foobar", "bar", ShortestSuffix),
+            Some("foo")
+        );
+        // Metacharacters, multiple stars, and non-ASCII defer to the general matcher.
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "a?c", ShortestPrefix),
+            None
+        );
+        assert_eq!(
+            fast_remove_simple_pattern("abc", "a*b*c", ShortestPrefix),
+            None
+        );
+        assert_eq!(fast_remove_simple_pattern("α/β", "*/", LongestPrefix), None);
     }
 }
