@@ -307,10 +307,10 @@ pub(in crate::executor::external_inner) fn file_has_exec_bit(metadata: &std::fs:
     }
 }
 
-/// The binary-file gate itself is `crate::script_driver::check_binary_file`
-/// (general.c:718-741) — one shared implementation for the script-entry
-/// and external-command gates (redundancy R9: the two copies were
-/// byte-identical logic and could only drift apart).
+// The binary-file gate itself is `crate::script_driver::check_binary_file`
+// (general.c:718-741) — one shared implementation for the script-entry
+// and external-command gates (redundancy R9: the two copies were
+// byte-identical logic and could only drift apart).
 
 pub(in crate::executor::external_inner) fn is_exec_format_error(error: &io::Error) -> bool {
     #[cfg(unix)]
