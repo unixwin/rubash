@@ -8,7 +8,8 @@ use std::cell::RefCell;
 
 use super::{
     append_indexed_mirror_segments, format_indexed_array_storage, indexed_array_entries,
-    upsert_typed_assoc_element, AssocElementUpsert,
+    sync_typed_assoc_storage, sync_typed_indexed_storage, upsert_typed_assoc_element,
+    AssocElementUpsert,
 };
 use crate::executor::assignment_helpers::{
     assoc_entries, assoc_storage_append_element, format_assoc_storage,
@@ -40,8 +41,12 @@ struct ElementWrite {
 struct Batch {
     table: u64,
     writes: Vec<ElementWrite>,
-    /// Another kind of write happened in the same evaluation.
-    mixed: bool,
+    /// Arrays written the long way (whole string re-rendered).
+    rebuilt: Vec<String>,
+    /// Nothing was stale just before this evaluation's first write.
+    clean_at_start: bool,
+    /// Something ran whose writes the log does not describe.
+    foreign: bool,
 }
 
 thread_local! {
@@ -52,7 +57,8 @@ impl Batch {
     /// Whether every logged array still is exactly what the log left.
     fn current(&self, env_vars: &VarTable) -> bool {
         self.table == env_vars.instance_id()
-            && !self.mixed
+            && self.rebuilt.is_empty()
+            && !self.foreign
             && self.writes.iter().enumerate().all(|(at, write)| {
                 self.writes[at + 1..].iter().any(|w| w.name == write.name)
                     || env_vars
@@ -118,12 +124,37 @@ pub(in crate::executor) fn arith_max_index(
     })
 }
 
-/// A write this log does not describe; the whole batch takes the old path.
-pub(in crate::executor) fn arith_note_other_write() {
+/// Call before every write of an evaluation: the first one records whether
+/// any typed cell was already stale.
+pub(in crate::executor) fn arith_begin_write(env_vars: &VarTable) {
+    if !crate::executor::arithmetic::arith_write_log_is_empty() {
+        return;
+    }
+    BATCH.with(|batch| {
+        *batch.borrow_mut() = Batch {
+            table: env_vars.instance_id(),
+            clean_at_start: !env_vars.array_cells_dirty(),
+            ..Batch::default()
+        };
+    });
+}
+
+/// Something that can write outside this log ran (a nested expansion, a
+/// special variable, a nameref): the stale bit must stay as it falls.
+pub(in crate::executor) fn arith_note_foreign_write() {
+    if crate::executor::arithmetic::arith_write_log_is_empty() {
+        BATCH.with(|batch| *batch.borrow_mut() = Batch::default());
+        crate::executor::arithmetic::record_arith_write(LOG_SENTINEL, None);
+    }
+    BATCH.with(|batch| batch.borrow_mut().foreign = true);
+}
+
+/// An element write of the long kind: `name` needs its cell rebuilt.
+pub(in crate::executor) fn arith_note_rebuilt(name: &str) {
     BATCH.with(|batch| {
         let mut batch = batch.borrow_mut();
-        if !batch.writes.is_empty() {
-            batch.mixed = true;
+        if !batch.rebuilt.iter().any(|seen| seen == name) {
+            batch.rebuilt.push(name.to_string());
         }
     });
 }
@@ -172,9 +203,6 @@ pub(in crate::executor) fn arith_write_element(
     if !shaped && !unrendered {
         return false;
     }
-    if !env_vars.array_cells_dirty() {
-        BATCH.with(|batch| *batch.borrow_mut() = Batch::default());
-    }
     if unrendered {
         let empty = match key {
             ElementKey::Index(_) => format_indexed_array_storage(Default::default()),
@@ -213,12 +241,13 @@ pub(in crate::executor) fn arith_write_element(
     true
 }
 
-/// Evaluation boundary: apply the logged writes to the typed cells. When any
-/// of them cannot be applied, leave the cells alone and report the names to
-/// the whole-array path.
+/// Evaluation boundary: apply the logged writes to the typed cells. An
+/// evaluation that also re-rendered an array rebuilds the cells it wrote and
+/// clears the stale bit, when nothing else can have made one stale; otherwise
+/// every name takes the whole-array path.
 pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
     let batch = BATCH.with(|batch| std::mem::take(&mut *batch.borrow_mut()));
-    if batch.writes.is_empty() {
+    if batch.writes.is_empty() && batch.rebuilt.is_empty() {
         return;
     }
     let state = &executor.shell_state;
@@ -233,12 +262,73 @@ pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
                     )
             })
         });
-    if !applicable {
-        for write in &batch.writes {
-            crate::executor::arithmetic::record_arith_write(&write.name, None);
-        }
-        return;
+    if applicable {
+        apply_logged(executor, &batch);
+    } else {
+        rebuild_written(executor, &batch);
     }
+}
+
+fn rebuild_written(executor: &mut Executor, batch: &Batch) {
+    let mut names: Vec<&str> = batch.rebuilt.iter().map(String::as_str).collect();
+    for write in &batch.writes {
+        if !names.iter().any(|name| *name == write.name) {
+            names.push(&write.name);
+        }
+    }
+    let state = &mut executor.shell_state;
+    let may_clear = batch.clean_at_start
+        && !batch.foreign
+        && batch.table == state.env_vars.instance_id()
+        && names.iter().all(|&name| {
+            let attrs = state.env_vars.attr_of(name);
+            !attrs.nameref
+                && !attrs.readonly
+                && (attrs.array || attrs.assoc)
+                && !crate::executor::dynamic_arrays::is_dynamic_array_name(name)
+                && state
+                    .variables
+                    .get(name)
+                    .is_none_or(|variable| !variable.readonly)
+                && state.env_vars.get(name).is_some_and(|storage| {
+                    if attrs.assoc {
+                        storage.starts_with('(')
+                    } else {
+                        storage.starts_with(STORAGE_WORD_PREFIX)
+                    }
+                })
+        });
+    for name in names {
+        let Some(storage) = state.env_vars.get(name).cloned() else {
+            continue;
+        };
+        let assoc = state.env_vars.attr_of(name).assoc;
+        if may_clear {
+            if assoc {
+                sync_typed_assoc_storage(&mut state.variables, name, &storage);
+            } else {
+                sync_typed_indexed_storage(&mut state.variables, name, &storage);
+            }
+        } else if batch.writes.iter().any(|write| write.name == name) {
+            crate::executor::arithmetic::record_arith_write(name, None);
+        } else if assoc {
+            // The boundary skips a re-rendered assoc array, so do what it
+            // does for one: the cell stops being an array.
+            if let Some(variable) = state.variables.get_mut(name) {
+                variable.value = ShellValue::Scalar(storage);
+            } else {
+                let _ = state.variables.set_scalar(name, &storage);
+            }
+        }
+    }
+    if may_clear {
+        state.env_vars.clear_array_cells_dirty();
+        #[cfg(debug_assertions)]
+        assert_all_copies_agree(&state.env_vars, &state.variables);
+    }
+}
+
+fn apply_logged(executor: &mut Executor, batch: &Batch) {
     let mut names: Vec<(&str, bool)> = Vec::new();
     for write in &batch.writes {
         let name = write.name.as_str();
@@ -297,10 +387,31 @@ pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
             }
         }
         #[cfg(debug_assertions)]
-        assert_copies_agree(&executor.shell_state.env_vars, &executor.shell_state.variables, name);
+        assert_copies_agree(
+            &executor.shell_state.env_vars,
+            &executor.shell_state.variables,
+            name,
+        );
         executor.note_typed_cell_synced(name);
     }
-    executor.shell_state.env_vars.clear_array_cells_dirty();
+    // A special variable or nameref in the same evaluation leaves the bit set.
+    if batch.clean_at_start && !batch.foreign {
+        executor.shell_state.env_vars.clear_array_cells_dirty();
+    }
+}
+
+#[cfg(debug_assertions)]
+fn assert_all_copies_agree(env_vars: &VarTable, cells: &VariableStore) {
+    for (name, variable) in cells.iter() {
+        if matches!(
+            variable.value,
+            ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
+        ) && env_vars.get(name).is_some()
+            && !crate::executor::dynamic_arrays::is_dynamic_array_name(name)
+        {
+            assert_copies_agree(env_vars, cells, name);
+        }
+    }
 }
 
 /// The typed cell and the re-parsed string copy hold the same elements.
