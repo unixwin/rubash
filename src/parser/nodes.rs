@@ -98,6 +98,58 @@ pub enum RedirectKind {
     Unknown,
 }
 
+impl RedirectKind {
+    /// The variant name exactly as `{:?}` renders it. Hot key builders
+    /// (the redirect-target memo keys) use this instead of running the
+    /// `core::fmt` machinery for every lookup; `debug_name_matches_debug`
+    /// pins the two spellings together.
+    pub(crate) const fn debug_name(&self) -> &'static str {
+        match self {
+            RedirectKind::Input => "Input",
+            RedirectKind::Output => "Output",
+            RedirectKind::Append => "Append",
+            RedirectKind::ReadWrite => "ReadWrite",
+            RedirectKind::DuplicateInput => "DuplicateInput",
+            RedirectKind::DuplicateOutput => "DuplicateOutput",
+            RedirectKind::CloseInput => "CloseInput",
+            RedirectKind::CloseOutput => "CloseOutput",
+            RedirectKind::ClobberOutput => "ClobberOutput",
+            RedirectKind::CombinedOutput => "CombinedOutput",
+            RedirectKind::CombinedAppend => "CombinedAppend",
+            RedirectKind::HereString => "HereString",
+            RedirectKind::HereDoc => "HereDoc",
+            RedirectKind::Unknown => "Unknown",
+        }
+    }
+}
+
+#[cfg(test)]
+mod redirect_kind_debug_name_tests {
+    use super::RedirectKind;
+
+    #[test]
+    fn debug_name_matches_debug() {
+        for kind in [
+            RedirectKind::Input,
+            RedirectKind::Output,
+            RedirectKind::Append,
+            RedirectKind::ReadWrite,
+            RedirectKind::DuplicateInput,
+            RedirectKind::DuplicateOutput,
+            RedirectKind::CloseInput,
+            RedirectKind::CloseOutput,
+            RedirectKind::ClobberOutput,
+            RedirectKind::CombinedOutput,
+            RedirectKind::CombinedAppend,
+            RedirectKind::HereString,
+            RedirectKind::HereDoc,
+            RedirectKind::Unknown,
+        ] {
+            assert_eq!(kind.debug_name(), format!("{kind:?}"));
+        }
+    }
+}
+
 /// Represents a here-document redirection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HereDocRedirect {

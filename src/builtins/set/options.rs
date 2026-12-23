@@ -173,39 +173,74 @@ pub(crate) fn is_flag_only_shell_option(name: &str) -> bool {
     matches!(name, "restricted")
 }
 
-// Consumed previously by the completion setopt action, which now carries its
-// own GNU-aligned table (see builtins/complete.rs).
-#[allow(dead_code)]
+// The `set -o` rows in table order; a row's index is its option-bitmap
+// bit (`local -` serializes the bitmap through it, function_locals.rs).
 pub(crate) fn shell_option_names() -> impl Iterator<Item = &'static str> {
     SHELL_OPTIONS.iter().map(|option| option.name)
 }
+
+/// The `__RUBASH_SETOPT_<name>` storage key of every bitmap-universe
+/// option, in bit order ([`shell_option_bit`]): the `SHELL_OPTIONS` rows
+/// (with `-` folded to `_`) followed by the flag-only `restricted` slot.
+/// Precomputed so the per-probe path never builds a key (the stack-buffer
+/// build plus its `str::from_utf8` re-validation was ~40% of each
+/// uncached probe) and so writers can overwrite the stored value in place
+/// instead of allocating a fresh key String per flip.
+const SETOPT_KEYS: [&str; SHELL_OPTION_SLOTS] = [
+    "__RUBASH_SETOPT_allexport",
+    "__RUBASH_SETOPT_braceexpand",
+    "__RUBASH_SETOPT_emacs",
+    "__RUBASH_SETOPT_errexit",
+    "__RUBASH_SETOPT_errtrace",
+    "__RUBASH_SETOPT_functrace",
+    "__RUBASH_SETOPT_hashall",
+    "__RUBASH_SETOPT_histexpand",
+    "__RUBASH_SETOPT_history",
+    "__RUBASH_SETOPT_ignoreeof",
+    "__RUBASH_SETOPT_interactive_comments",
+    "__RUBASH_SETOPT_keyword",
+    "__RUBASH_SETOPT_monitor",
+    "__RUBASH_SETOPT_noclobber",
+    "__RUBASH_SETOPT_noexec",
+    "__RUBASH_SETOPT_noglob",
+    "__RUBASH_SETOPT_nolog",
+    "__RUBASH_SETOPT_notify",
+    "__RUBASH_SETOPT_nounset",
+    "__RUBASH_SETOPT_onecmd",
+    "__RUBASH_SETOPT_physical",
+    "__RUBASH_SETOPT_pipefail",
+    "__RUBASH_SETOPT_posix",
+    "__RUBASH_SETOPT_privileged",
+    "__RUBASH_SETOPT_verbose",
+    "__RUBASH_SETOPT_vi",
+    "__RUBASH_SETOPT_xtrace",
+    "__RUBASH_SETOPT_restricted",
+];
+
+/// `SHELL_OPTIONS` rows plus the flag-only `restricted` slot.
+const SHELL_OPTION_SLOTS: usize = 28;
+
+/// Default-on options as a bitmap (bit layout: [`shell_option_bit`]):
+/// braceexpand (1), hashall (6), interactive-comments (10). Same truth as
+/// [`shell_option_default`]; `default_bits_agree_with_shell_option_default`
+/// pins the two together.
+const DEFAULT_ON_BITS: u64 = (1 << 1) | (1 << 6) | (1 << 10);
 
 pub(crate) fn shell_option_enabled<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     name: &str,
 ) -> bool {
-    // The option key (`__RUBASH_SETOPT_<name>` with `-` folded to `_`) is
-    // short ASCII; build it in a stack buffer so the per-command/per-word
-    // consults (is_brace_expand_enabled during word expansion, the
-    // errexit/xtrace/noexec preambles) do not allocate a String per probe.
-    // Same key bytes and same lookups as shell_option_key — names longer
-    // than the buffer (none in SHELL_OPTIONS) fall back to it.
-    const PREFIX: &str = "__RUBASH_SETOPT_";
-    let mut buf = [0u8; 48];
-    if PREFIX.len() + name.len() <= buf.len() {
-        buf[..PREFIX.len()].copy_from_slice(PREFIX.as_bytes());
-        let mut end = PREFIX.len();
-        for &byte in name.as_bytes() {
-            buf[end] = if byte == b'-' { b'_' } else { byte };
-            end += 1;
-        }
-        if let Ok(key) = std::str::from_utf8(&buf[..end]) {
-            return match env_vars.get(key) {
-                Some(value) => value == "1",
-                None => shell_option_default(name),
-            };
-        }
+    // Fast path: a bitmap-universe name reads its precomputed key — one
+    // hash probe, no key construction, no UTF-8 re-validation.
+    if let Some(bit) = shell_option_bit(name) {
+        return match env_vars.get(SETOPT_KEYS[bit as usize]) {
+            Some(value) => value == "1",
+            None => DEFAULT_ON_BITS & (1u64 << bit) != 0,
+        };
     }
+    // A name outside the universe (a forged `__RUBASH_SETOPT_<unknown>`
+    // key, or `extdebug`'s historical write through set_shell_option)
+    // keeps the exact old semantics: built key, value "1" means on.
     let key = shell_option_key(name);
     env_vars
         .get(&key)
@@ -217,62 +252,103 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
 /// `SHELL_OPTIONS` in declaration order, with the flag-only
 /// `restricted` in the slot right after them. `None` for a name outside
 /// the bitmap universe.
+///
+/// `SHELL_OPTIONS` is byte-sorted (GNU set.def:194-237 o_options is
+/// alphabetical too), so the lookup is a binary search — ~5 compares —
+/// instead of the old linear `position` scan, which cost up to 27
+/// string compares per probe (xtrace is the last row) and sat under
+/// every cached probe and all 23 letters of `$-`. The ordering invariant
+/// is pinned by `shell_options_table_is_sorted`.
 pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
     if name == "restricted" {
         return Some(SHELL_OPTIONS.len() as u32);
     }
     SHELL_OPTIONS
-        .iter()
-        .position(|option| option.name == name)
+        .binary_search_by(|option| option.name.cmp(name))
+        .ok()
         .map(|index| index as u32)
 }
 
 /// The whole `set -o` option state as one bitmap (bit layout:
-/// [`shell_option_bit`]), built by probing every option once through
-/// [`shell_option_enabled`]. `VarTable` caches this against the SETOPT
-/// write generation so the per-command option probes become one
-/// integer read (rubash#3232 plan item 4).
+/// [`shell_option_bit`]): one hash probe per slot through the
+/// precomputed keys. `VarTable` caches this against the SETOPT write
+/// generation so the per-command option probes become one integer read
+/// (rubash#3232 plan item 4).
 pub(crate) fn shell_option_bitmap<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
     let mut bitmap = 0u64;
-    for (index, option) in SHELL_OPTIONS.iter().enumerate() {
-        if shell_option_enabled(env_vars, option.name) {
-            bitmap |= 1u64 << index;
+    for (bit, key) in SETOPT_KEYS.iter().enumerate() {
+        let on = match env_vars.get(*key) {
+            Some(value) => value == "1",
+            None => DEFAULT_ON_BITS & (1u64 << bit) != 0,
+        };
+        if on {
+            bitmap |= 1u64 << bit;
         }
-    }
-    if shell_option_enabled(env_vars, "restricted") {
-        bitmap |= 1u64 << SHELL_OPTIONS.len();
     }
     bitmap
 }
 
 fn shell_option_default(name: &str) -> bool {
-    // Hot path: `shell_option_enabled` is consulted per command (verbose in
-    // set_current_command, errexit/xtrace in the dispatch preambles) and per
-    // expansion (nounset/braceexpand), and the option key is ABSENT from
-    // env_vars whenever the option still holds its default, so this fallback
-    // ran on every such probe. A linear scan of SHELL_OPTIONS with a `str`
-    // compare per entry was the leaf cost (xtrace is the last of ~28 entries).
-    // Match on the name instead: the compiler switches on length first, so a
-    // hit is a couple of memcmps, and the arms are exactly the table above
-    // (a name outside it is not a shell option — default off, same as before).
-    match name {
-        "allexport" | "emacs" | "errexit" | "errtrace" | "functrace" | "histexpand" | "history"
-        | "ignoreeof" | "keyword" | "monitor" | "noclobber" | "noexec" | "noglob" | "nolog"
-        | "notify" | "nounset" | "onecmd" | "physical" | "pipefail" | "posix" | "privileged"
-        | "verbose" | "vi" | "xtrace" => false,
-        "braceexpand" | "hashall" | "interactive-comments" => true,
-        _ => false,
+    // Outside the bitmap universe every name defaults off; inside it the
+    // DEFAULT_ON_BITS mask is the single truth (braceexpand, hashall,
+    // interactive-comments).
+    match shell_option_bit(name) {
+        Some(bit) => DEFAULT_ON_BITS & (1u64 << bit) != 0,
+        None => false,
     }
 }
 
+/// `$SHELLOPTS` rendered from an option bitmap: every enabled
+/// `SHELL_OPTIONS` row in table order, colon-joined. GNU
+/// builtins/set.def:531-575 set_shellopts walks ALL of o_options[] —
+/// including the readline/history binary options `emacs`, `vi` and
+/// `history` (oracle, bash 5.3.20: `set -o vi; echo $SHELLOPTS` ends in
+/// `:vi`; an interactive shell's SHELLOPTS carries `emacs` and
+/// `history`). The flag-only `restricted` slot is never listed (it is
+/// not an o_options row).
+pub(crate) fn shellopts_from_bitmap(bitmap: u64) -> String {
+    let mut value = String::with_capacity(96);
+    for (bit, option) in SHELL_OPTIONS.iter().enumerate() {
+        if bitmap & (1u64 << bit) != 0 {
+            if !value.is_empty() {
+                value.push(':');
+            }
+            value.push_str(option.name);
+        }
+    }
+    value
+}
+
 pub(crate) fn shellopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
-    SHELL_OPTIONS
-        .iter()
-        .map(|option| option.name)
-        .filter(|name| shellopts_includes_option(name))
-        .filter(|name| shell_option_enabled(env_vars, name))
-        .collect::<Vec<_>>()
-        .join(":")
+    shellopts_from_bitmap(shell_option_bitmap(env_vars))
+}
+
+/// GNU builtins/set.def:531 set_shellopts: rebind `$SHELLOPTS` from the
+/// live option state. Reads the table's cached bitmap, so the rebuild it
+/// pays after a flip also re-primes the cache the next command's option
+/// probes read (instead of the next probe paying it a second time).
+pub(crate) fn rebind_shellopts(env_vars: &mut crate::shell::var_table::VarTable) {
+    let shelopts = shellopts_from_bitmap(env_vars.shell_option_bitmap());
+    env_vars.insert("SHELLOPTS".to_string(), shelopts);
+}
+
+/// Store one option flag. A bitmap-universe name overwrites its existing
+/// value in place (no key or value allocation on the common re-flip);
+/// both arms go through the VarTable choke-point, so the SETOPT
+/// generation bumps exactly as before.
+fn write_option_flag(env_vars: &mut crate::shell::var_table::VarTable, name: &str, enabled: bool) {
+    let value = if enabled { "1" } else { "0" };
+    let Some(bit) = shell_option_bit(name) else {
+        env_vars.insert(shell_option_key(name), value.to_string());
+        return;
+    };
+    let key = SETOPT_KEYS[bit as usize];
+    if let Some(slot) = env_vars.get_mut(key) {
+        slot.clear();
+        slot.push_str(value);
+        return;
+    }
+    env_vars.insert(key.to_string(), value.to_string());
 }
 
 /// GNU variables.c:6205-6217 sv_ignoreeof direction: set only the option
@@ -283,12 +359,8 @@ pub(crate) fn sync_shell_option_flag(
     name: &str,
     enabled: bool,
 ) {
-    env_vars.insert(
-        shell_option_key(name),
-        if enabled { "1" } else { "0" }.to_string(),
-    );
-    let shelopts = shellopts_value(env_vars);
-    env_vars.insert("SHELLOPTS".to_string(), shelopts);
+    write_option_flag(env_vars, name, enabled);
+    rebind_shellopts(env_vars);
 }
 
 pub(crate) fn set_shell_option(
@@ -296,24 +368,35 @@ pub(crate) fn set_shell_option(
     name: &str,
     enabled: bool,
 ) {
+    set_shell_option_deferred(env_vars, name, enabled);
+    rebind_shellopts(env_vars);
+}
+
+/// [`set_shell_option`] without the trailing `$SHELLOPTS` rebind. GNU
+/// set_builtin (builtins/set.def:716-788) runs change_flag per letter and
+/// calls set_shellopts ONCE after the whole word list (`if
+/// (opts_changed) set_shellopts ()`, set.def:787-788); a caller that
+/// applies several flags of one `set` command uses this per flag and
+/// [`rebind_shellopts`] once at the end. Nothing between the flips reads
+/// `$SHELLOPTS`, so the observable result is identical.
+pub(crate) fn set_shell_option_deferred(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    enabled: bool,
+) {
     // GNU builtins/set.def:403-418 set_posix_mode short-circuits no-op
     // flips before sv_strict_posix runs, so capture the prior state before
     // the key write below makes `posix` look already-flipped.
-    let posix_prior = (name == "posix").then(|| shell_option_enabled(env_vars, "posix"));
-    env_vars.insert(
-        shell_option_key(name),
-        if enabled { "1" } else { "0" }.to_string(),
-    );
+    let posix_prior = (name == "posix").then(|| env_vars.shell_option_enabled("posix"));
+    write_option_flag(env_vars, name, enabled);
     // GNU builtins/set.def set_edit_mode (the shared setter for the
     // emacs/vi o_options): turning one editing mode ON turns the other
     // OFF — the two are never on together (rubash#1073). Turning one off
     // does not turn the other on.
     if enabled && matches!(name, "emacs" | "vi") {
         let other = if name == "emacs" { "vi" } else { "emacs" };
-        env_vars.insert(shell_option_key(other), "0".to_string());
+        write_option_flag(env_vars, other, false);
     }
-    let shelopts = shellopts_value(env_vars);
-    env_vars.insert("SHELLOPTS".to_string(), shelopts);
     if let Some(prior) = posix_prior {
         apply_posix_mode_transition(env_vars, enabled, prior);
     }
@@ -339,20 +422,19 @@ pub(crate) fn set_shell_option(
     // extdebug on enables functrace (and errtrace); turning it off clears
     // them, so a later \`set +T\` still stops DEBUG/RETURN inheritance into
     // functions even with extdebug active (dbg-support.tests sets extdebug
-    // at line 19 and set +T at line 91).
+    // at line 19 and set +T at line 91). The caller's SHELLOPTS rebind
+    // covers these writes.
     if name == "extdebug" {
         for option in ["functrace", "errtrace"] {
-            env_vars.insert(
-                shell_option_key(option),
-                if enabled { "1" } else { "0" }.to_string(),
-            );
+            write_option_flag(env_vars, option, enabled);
         }
-        let shelopts = shellopts_value(env_vars);
-        env_vars.insert("SHELLOPTS".to_string(), shelopts);
     }
 }
 
 fn shell_option_key(name: &str) -> String {
+    if let Some(bit) = shell_option_bit(name) {
+        return SETOPT_KEYS[bit as usize].to_string();
+    }
     format!("__RUBASH_SETOPT_{}", name.replace('-', "_"))
 }
 
@@ -469,18 +551,187 @@ pub(crate) fn sync_posix_mode_from_variable(
     env_vars: &mut crate::shell::var_table::VarTable,
     variable_isset: bool,
 ) {
-    let prior = shell_option_enabled(env_vars, "posix");
-    env_vars.insert(
-        shell_option_key("posix"),
-        if variable_isset { "1" } else { "0" }.to_string(),
-    );
+    let prior = env_vars.shell_option_enabled("posix");
+    write_option_flag(env_vars, "posix", variable_isset);
     // set_shellopts (builtins/set.def:531): $SHELLOPTS re-derives from
     // the option flags, so `posix` enters/leaves it with the flip.
-    let shelopts = shellopts_value(env_vars);
-    env_vars.insert("SHELLOPTS".to_string(), shelopts);
+    rebind_shellopts(env_vars);
     apply_posix_mode_walk(env_vars, variable_isset, prior);
 }
 
-fn shellopts_includes_option(name: &str) -> bool {
-    !matches!(name, "emacs" | "history" | "vi")
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::var_table::VarTable;
+
+    #[test]
+    fn shell_options_table_is_sorted() {
+        // shell_option_bit binary-searches SHELL_OPTIONS; a row inserted
+        // out of byte order would silently lose its bit.
+        for pair in SHELL_OPTIONS.windows(2) {
+            assert!(
+                pair[0].name < pair[1].name,
+                "{} must sort before {}",
+                pair[0].name,
+                pair[1].name
+            );
+        }
+    }
+
+    #[test]
+    fn shell_option_bit_matches_table_position() {
+        for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+            assert_eq!(
+                shell_option_bit(option.name),
+                Some(index as u32),
+                "{}",
+                option.name
+            );
+        }
+        assert_eq!(
+            shell_option_bit("restricted"),
+            Some(SHELL_OPTIONS.len() as u32)
+        );
+        assert_eq!(shell_option_bit("not_an_option"), None);
+        assert_eq!(shell_option_bit("extdebug"), None);
+        assert_eq!(shell_option_bit(""), None);
+    }
+
+    #[test]
+    fn setopt_keys_match_the_historical_key_format() {
+        assert_eq!(SHELL_OPTION_SLOTS, SHELL_OPTIONS.len() + 1);
+        for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+            assert_eq!(
+                SETOPT_KEYS[index],
+                format!("__RUBASH_SETOPT_{}", option.name.replace('-', "_"))
+            );
+        }
+        assert_eq!(
+            SETOPT_KEYS[SHELL_OPTIONS.len()],
+            "__RUBASH_SETOPT_restricted"
+        );
+        assert_eq!(
+            shell_option_key("interactive-comments"),
+            "__RUBASH_SETOPT_interactive_comments"
+        );
+        assert_eq!(shell_option_key("extdebug"), "__RUBASH_SETOPT_extdebug");
+    }
+
+    #[test]
+    fn default_bits_agree_with_shell_option_default() {
+        let fresh = VarTable::default();
+        for option in SHELL_OPTIONS {
+            let expected = matches!(
+                option.name,
+                "braceexpand" | "hashall" | "interactive-comments"
+            );
+            assert_eq!(
+                shell_option_default(option.name),
+                expected,
+                "{}",
+                option.name
+            );
+            assert_eq!(
+                shell_option_enabled(&fresh, option.name),
+                expected,
+                "{}",
+                option.name
+            );
+        }
+        assert!(!shell_option_enabled(&fresh, "restricted"));
+        assert_eq!(shell_option_bitmap(&fresh), DEFAULT_ON_BITS);
+    }
+
+    #[test]
+    fn shellopts_lists_emacs_vi_and_history_like_gnu() {
+        // GNU set.def:531-575 set_shellopts walks every o_options row;
+        // bash 5.3.20 prints `braceexpand:hashall:interactive-comments:vi`
+        // after `set -o vi`. The old filter dropped emacs/vi/history.
+        let mut env = VarTable::default();
+        set_shell_option(&mut env, "vi", true);
+        assert_eq!(
+            env.get("SHELLOPTS").map(String::as_str),
+            Some("braceexpand:hashall:interactive-comments:vi")
+        );
+        set_shell_option(&mut env, "emacs", true);
+        assert_eq!(
+            env.get("SHELLOPTS").map(String::as_str),
+            Some("braceexpand:emacs:hashall:interactive-comments")
+        );
+        set_shell_option(&mut env, "history", true);
+        assert_eq!(
+            env.get("SHELLOPTS").map(String::as_str),
+            Some("braceexpand:emacs:hashall:history:interactive-comments")
+        );
+    }
+
+    #[test]
+    fn shellopts_never_lists_flag_only_restricted() {
+        let mut env = VarTable::default();
+        set_shell_option(&mut env, "restricted", true);
+        assert!(shell_option_enabled(&env, "restricted"));
+        assert!(!env.get("SHELLOPTS").unwrap().contains("restricted"));
+    }
+
+    #[test]
+    fn flips_overwrite_in_place_and_invalidate_the_cached_bitmap() {
+        let mut env = VarTable::default();
+        assert!(!env.shell_option_enabled("errexit"));
+        for round in 0..3 {
+            set_shell_option(&mut env, "errexit", true);
+            assert!(env.shell_option_enabled("errexit"), "round {round}");
+            assert_eq!(
+                env.get("__RUBASH_SETOPT_errexit").map(String::as_str),
+                Some("1")
+            );
+            set_shell_option(&mut env, "errexit", false);
+            assert!(!env.shell_option_enabled("errexit"), "round {round}");
+            assert_eq!(
+                env.get("__RUBASH_SETOPT_errexit").map(String::as_str),
+                Some("0")
+            );
+        }
+    }
+
+    #[test]
+    fn deferred_flips_rebind_shellopts_once() {
+        let mut env = VarTable::default();
+        rebind_shellopts(&mut env);
+        let before = env.get("SHELLOPTS").cloned().unwrap();
+        set_shell_option_deferred(&mut env, "errexit", true);
+        set_shell_option_deferred(&mut env, "nounset", true);
+        // Nothing reads SHELLOPTS between the flips of one `set` word list.
+        assert_eq!(env.get("SHELLOPTS"), Some(&before));
+        assert!(env.shell_option_enabled("errexit") && env.shell_option_enabled("nounset"));
+        rebind_shellopts(&mut env);
+        assert_eq!(
+            env.get("SHELLOPTS").map(String::as_str),
+            Some("braceexpand:errexit:hashall:interactive-comments:nounset")
+        );
+    }
+
+    #[test]
+    fn forged_unknown_keys_keep_their_old_semantics() {
+        let mut env = VarTable::default();
+        env.insert("__RUBASH_SETOPT_not_an_option".to_string(), "1".to_string());
+        assert!(shell_option_enabled(&env, "not_an_option"));
+        assert!(env.shell_option_enabled("not_an_option"));
+        // ...and never leak into SHELLOPTS.
+        assert_eq!(
+            shellopts_value(&env),
+            "braceexpand:hashall:interactive-comments"
+        );
+    }
+
+    #[test]
+    fn extdebug_writes_functrace_and_errtrace_under_one_rebind() {
+        let mut env = VarTable::default();
+        set_shell_option(&mut env, "extdebug", true);
+        assert!(env.shell_option_enabled("functrace"));
+        assert!(env.shell_option_enabled("errtrace"));
+        let shellopts = env.get("SHELLOPTS").unwrap();
+        assert!(shellopts.contains("errtrace") && shellopts.contains("functrace"));
+        set_shell_option(&mut env, "extdebug", false);
+        assert!(!env.get("SHELLOPTS").unwrap().contains("trace"));
+    }
 }

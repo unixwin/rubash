@@ -58,15 +58,21 @@ impl Executor {
             }
         }
 
+        // GNU set_builtin (builtins/set.def:716-788): change_flag per
+        // letter, then ONE set_shellopts after the word list.
+        let mut rebind = false;
         for arg in args {
             let enabled = arg.starts_with('-');
             for flag in arg[1..].chars() {
-                crate::builtins::set::apply_short_set_flag(
+                rebind |= crate::builtins::set::apply_short_set_flag_deferred(
                     &mut self.shell_state.env_vars,
                     flag,
                     enabled,
                 );
             }
+        }
+        if rebind {
+            crate::builtins::set::rebind_shellopts(&mut self.shell_state.env_vars);
         }
 
         true
@@ -207,15 +213,19 @@ impl Executor {
     }
 
     pub(in crate::executor) fn apply_set_flag_updates(&mut self, flag_updates: &[(char, String)]) {
+        let mut rebind = false;
         for (prefix, flags) in flag_updates {
             let enabled = *prefix == '-';
             for flag in flags.chars() {
-                crate::builtins::set::apply_short_set_flag(
+                rebind |= crate::builtins::set::apply_short_set_flag_deferred(
                     &mut self.shell_state.env_vars,
                     flag,
                     enabled,
                 );
             }
+        }
+        if rebind {
+            crate::builtins::set::rebind_shellopts(&mut self.shell_state.env_vars);
         }
     }
 
