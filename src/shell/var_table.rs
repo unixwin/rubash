@@ -200,6 +200,8 @@ pub struct VarTable {
     setopt_cache: std::cell::Cell<Option<(u64, u64)>>,
     /// Cached DEBUG trap active state keyed on `trap_generation`.
     debug_trap_active_cache: std::cell::Cell<Option<(u64, bool)>>,
+    /// Cached "some trap action is non-empty", keyed on `trap_generation`.
+    any_trap_action_cache: std::cell::Cell<Option<(u64, bool)>>,
     /// Cached presence of `HISTTIMEFORMAT`, invalidated on any write to that key or `retain`.
     histtimeformat_known: std::cell::Cell<Option<bool>>,
     /// Set when a mirror write bypassed the typed-cell sync (declare-family
@@ -253,6 +255,7 @@ impl Default for VarTable {
             setopt_generation: 0,
             setopt_cache: std::cell::Cell::new(None),
             debug_trap_active_cache: std::cell::Cell::new(None),
+            any_trap_action_cache: std::cell::Cell::new(None),
             histtimeformat_known: std::cell::Cell::new(Some(false)),
             array_cells_dirty: false,
             tracked: FxHashSet::default(),
@@ -285,6 +288,7 @@ impl Clone for VarTable {
             setopt_generation: self.setopt_generation,
             setopt_cache: self.setopt_cache.clone(),
             debug_trap_active_cache: self.debug_trap_active_cache.clone(),
+            any_trap_action_cache: self.any_trap_action_cache.clone(),
             histtimeformat_known: self.histtimeformat_known.clone(),
             array_cells_dirty: self.array_cells_dirty,
             tracked: self.tracked.clone(),
@@ -559,6 +563,27 @@ impl VarTable {
                 );
                 self.debug_trap_active_cache.set(Some((generation, active)));
                 active
+            }
+        }
+    }
+
+    /// Whether any trap has a non-empty action (`trap '' SIG` installs no
+    /// shell code). Finding out walks the whole table, so the answer is kept
+    /// until a trap-family write bumps `trap_generation`.
+    pub(crate) fn any_trap_action(&self) -> bool {
+        use crate::builtins::trap::{TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
+        let generation = self.trap_generation;
+        match self.any_trap_action_cache.get() {
+            Some((cached, any)) if cached == generation => any,
+            _ => {
+                let any = self.values.iter().any(|(key, action)| {
+                    key.starts_with(TRAP_PREFIX)
+                        && key.as_str() != TRAP_RESET
+                        && key.as_str() != TRAP_ORIG_IGNORES
+                        && !action.is_empty()
+                });
+                self.any_trap_action_cache.set(Some((generation, any)));
+                any
             }
         }
     }

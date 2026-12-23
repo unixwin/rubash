@@ -1866,13 +1866,7 @@ impl Executor {
     /// can issue. Metadata keys (`TRAP_RESET`, `TRAP_ORIG_IGNORES`) are not
     /// actions and are skipped.
     fn arith_counter_trap_installed(&self) -> bool {
-        use crate::builtins::trap::{TRAP_ORIG_IGNORES, TRAP_PREFIX, TRAP_RESET};
-        self.shell_state.env_vars.iter().any(|(key, action)| {
-            key.starts_with(TRAP_PREFIX)
-                && key.as_str() != TRAP_RESET
-                && key.as_str() != TRAP_ORIG_IGNORES
-                && !action.is_empty()
-        })
+        self.shell_state.env_vars.any_trap_action()
     }
 
     /// Fast driver for canonical `for ((v=C0; v<C1; v++)); do :; done`
