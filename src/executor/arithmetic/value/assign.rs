@@ -562,10 +562,10 @@ impl ConditionalArithParser<'_> {
             entries.push((key.to_string(), value));
         }
         let had_value = self.env_vars.contains_key(name);
-        let storage = format_assoc_storage(entries);
-        self.env_vars.insert(name.to_string(), storage.clone());
-        // Old equals new: the boundary leaves this cell to the element log.
-        super::super::super::record_arith_write(name, Some(storage));
+        self.env_vars
+            .insert(name.to_string(), format_assoc_storage(entries));
+        // The name stays out of the write log: the boundary would turn an
+        // assoc cell into a scalar. The element log owns it.
         arith_note_rebuilt(name);
         if !is_marked_var(self.env_vars, ASSOC_VARS, name) {
             // GNU arrayfunc.c:481/497 find_or_make_array_variable: an

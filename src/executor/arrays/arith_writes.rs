@@ -151,6 +151,9 @@ pub(in crate::executor) fn arith_note_foreign_write() {
 
 /// An element write of the long kind: `name` needs its cell rebuilt.
 pub(in crate::executor) fn arith_note_rebuilt(name: &str) {
+    if crate::executor::arithmetic::arith_write_log_is_empty() {
+        crate::executor::arithmetic::record_arith_write(LOG_SENTINEL, None);
+    }
     BATCH.with(|batch| {
         let mut batch = batch.borrow_mut();
         if !batch.rebuilt.iter().any(|seen| seen == name) {
@@ -312,8 +315,8 @@ fn rebuild_written(executor: &mut Executor, batch: &Batch) {
         } else if batch.writes.iter().any(|write| write.name == name) {
             crate::executor::arithmetic::record_arith_write(name, None);
         } else if assoc {
-            // The boundary skips a re-rendered assoc array, so do what it
-            // does for one: the cell stops being an array.
+            // The boundary never sees a re-rendered assoc array, so do what
+            // it does for one: the cell stops being an array.
             if let Some(variable) = state.variables.get_mut(name) {
                 variable.value = ShellValue::Scalar(storage);
             } else {
