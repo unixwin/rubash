@@ -320,6 +320,21 @@ fn contains_glob_or_extglob(word: &str) -> bool {
 /// globbing depend on word TEXT instead of quoting state: with a matching
 /// file in CWD, GNU printed `'y` / `{ab` where rubash kept the literal
 /// pattern — a CWD-observable divergence on the #832 face.
+/// expw hotspot H4: exact pre-admission for [`pathname_expand_word`]
+/// that callers can test before building its arguments (the open-fd
+/// list allocates). `false` means `pathname_expand_word` would return
+/// `NoMatch` without looking at any option, directory or fd: an empty
+/// word, or a word that carries none of the admission bytes and no
+/// transport pair whose fold could produce one. A `true` answer only
+/// means "run the real pipeline".
+pub(crate) fn pathname_word_may_glob(word: &str) -> bool {
+    !word.is_empty()
+        && (word
+            .bytes()
+            .any(|byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'(' | b'+' | b'@' | b'!'))
+            || crate::executor::markers::contains_decodable_transport(word))
+}
+
 pub(crate) fn pathname_expand_word<S: BuildHasher>(
     word: &str,
     env_vars: &std::collections::HashMap<String, String, S>,
@@ -371,8 +386,18 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     // engine never meets that byte unprotected (rubash#2666). A NoMatch
     // outcome keeps the CALLER's word, whose own boundary folds apply
     // downstream.
-    let folded_word = crate::executor::substitution_metadata::fold_glob_pattern_transport(word);
-    let word = folded_word.as_str();
+    // expw hotspot H4: fold only when a transport pair is present —
+    // fold_glob_pattern_transport returns `text.to_string()` otherwise, a
+    // per-word copy for nothing.
+    let folded_word: std::borrow::Cow<'_, str> =
+        if crate::executor::markers::contains_decodable_transport(word) {
+            std::borrow::Cow::Owned(
+                crate::executor::substitution_metadata::fold_glob_pattern_transport(word),
+            )
+        } else {
+            std::borrow::Cow::Borrowed(word)
+        };
+    let word: &str = &folded_word;
     // Whitelist admission (rubash#117 discipline): `unquoted_glob_pattern_p`
     // below only reports a pattern when the word holds an unquoted glob
     // metacharacter, and every one of its true arms needs one of these

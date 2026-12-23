@@ -1309,10 +1309,20 @@ impl Executor {
 /// before counting (intl.tests: a=$'\303\251' is 1, not the 4 chars of two
 /// marker pairs).
 pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
+    // expw hotspot H5: an all-ASCII value has one character per byte in
+    // every locale this resolves (byte mode, and UTF-8 via
+    // multibyte_char_count), and it can carry neither marker family
+    // (RAW_BYTE_MARKER_ESCAPE and LITERAL_CHAR_ESCAPE are non-ASCII). The
+    // answer is therefore `len()` without the locale resolution below
+    // (four environment reads per call when no locale table is synced)
+    // or the byte copy.
+    if value.is_ascii() {
+        return value.len();
+    }
     if crate::executor::parameter_ops::is_unmarked_text(value) {
         // Unmarked text is valid UTF-8 carrying its own bytes: in a
         // multibyte locale each `char` is one mbrlen step.
-        return if value.is_ascii() || !crate::locale::is_multi_byte() {
+        return if !crate::locale::is_multi_byte() {
             value.len()
         } else {
             value.chars().count()

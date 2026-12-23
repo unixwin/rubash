@@ -34,6 +34,9 @@ mod rm_directory_semantics;
 #[path = "compat_builtins/script_driver_history_in_regressions.rs"]
 mod script_driver_history_in_regressions;
 
+#[path = "compat_builtins/set_shopt_option_state_regressions.rs"]
+mod set_shopt_option_state_regressions;
+
 #[path = "compat_builtins/shift_count_edge_regressions.rs"]
 mod shift_count_edge_regressions;
 
