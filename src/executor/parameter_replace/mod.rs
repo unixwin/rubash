@@ -666,6 +666,7 @@ fn pattern_literal_tail_ends(
 }
 
 mod compiled;
+pub(in crate::executor) use compiled::{remove_plain_glob, Anchor};
 mod transform_and_quote;
 pub(in crate::executor) use transform_and_quote::{
     apply_parameter_transform, format_key_value_transform_part, invalid_at_transform_base,

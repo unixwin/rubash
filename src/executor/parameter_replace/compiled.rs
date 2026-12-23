@@ -1,4 +1,5 @@
-//! Single-pass pattern substitution for plain (non-extglob) glob patterns.
+//! Single-pass pattern substitution and removal for plain (non-extglob) glob
+//! patterns.
 //!
 //! A glob without extglob groups is a list of fixed-width segments separated
 //! by `*`, so the leftmost-longest match GNU pat_subst wants needs no
@@ -10,12 +11,14 @@
 use std::ops::Range;
 
 use crate::executor::conditional::pattern::{
-    case_pattern_atom_matches, sides_need_byte_char_matching, stage_pattern_match_units,
-    BYTE_CHAR_BASE,
+    case_pattern_atom_matches, sides_need_byte_char_matching, sides_need_byte_locale_units,
+    stage_pattern_match_units, BYTE_CHAR_BASE,
 };
 use crate::executor::markers::{COMSUB_PAYLOAD_SENTINEL, CTLESC, LITERAL_CHAR_ESCAPE};
+use crate::executor::parameter_decode::pattern_uses_extglob_syntax;
 use crate::executor::substitution_metadata::{
-    RAW_BYTE_MARKER_ESCAPE, RAW_BYTE_MARKER_FIRST, RAW_BYTE_MARKER_LAST,
+    bytes_to_shell_text, shell_text_to_raw_bytes, RAW_BYTE_MARKER_ESCAPE, RAW_BYTE_MARKER_FIRST,
+    RAW_BYTE_MARKER_LAST,
 };
 
 const UNKNOWN: u8 = 0;
@@ -37,6 +40,8 @@ struct GlobSegments {
     /// Atom ranges between the stars; a single range means no star at all.
     segments: Vec<Range<usize>>,
     nocase: bool,
+    /// Every match ends its candidate word (prefix removal).
+    ends_word: bool,
 }
 
 enum Outcome {
@@ -77,6 +82,7 @@ impl GlobSegments {
             atoms,
             segments,
             nocase,
+            ends_word: false,
         }
     }
 
@@ -97,7 +103,7 @@ impl GlobSegments {
                         &self.pattern,
                         atom.at,
                         unit,
-                        unit_index + 1 == units.len(),
+                        self.ends_word || unit_index + 1 == units.len(),
                         self.nocase,
                     );
                     if let Some(slot) = slot {
@@ -111,6 +117,79 @@ impl GlobSegments {
             }
         }
         true
+    }
+
+    /// Leftmost (or rightmost) start in `from..=to` where `segment` matches.
+    fn find_segment(
+        &mut self,
+        segment: usize,
+        units: &[char],
+        from: usize,
+        to: usize,
+        rightmost: bool,
+    ) -> Option<usize> {
+        if from > to {
+            return None;
+        }
+        let mut starts = from..=to;
+        if rightmost {
+            starts.rfind(|at| self.segment_matches_at(segment, units, *at))
+        } else {
+            starts.find(|at| self.segment_matches_at(segment, units, *at))
+        }
+    }
+
+    /// End of the shortest or longest prefix of `units` the pattern matches.
+    fn prefix_end(&mut self, units: &[char], longest: bool) -> Option<usize> {
+        // A prefix candidate ends where the match ends, so the atom that
+        // depends on being last always is.
+        self.ends_word = true;
+        if !self.segment_matches_at(0, units, 0) {
+            return None;
+        }
+        let mut position = self.segments[0].len();
+        let last = self.segments.len() - 1;
+        if last == 0 {
+            return Some(position);
+        }
+        for segment in 1..last {
+            let width = self.segments[segment].len();
+            if width > 0 {
+                let to = units.len().checked_sub(width)?;
+                position = self.find_segment(segment, units, position, to, false)? + width;
+            }
+        }
+        let width = self.segments[last].len();
+        if width == 0 {
+            return Some(if longest { units.len() } else { position });
+        }
+        let to = units.len().checked_sub(width)?;
+        Some(self.find_segment(last, units, position, to, longest)? + width)
+    }
+
+    /// Start of the shortest or longest suffix of `units` the pattern matches.
+    fn suffix_start(&mut self, units: &[char], longest: bool) -> Option<usize> {
+        let last = self.segments.len() - 1;
+        let mut limit = units.len().checked_sub(self.segments[last].len())?;
+        if !self.segment_matches_at(last, units, limit) {
+            return None;
+        }
+        if last == 0 {
+            return Some(limit);
+        }
+        for segment in (1..last).rev() {
+            let width = self.segments[segment].len();
+            if width > 0 {
+                let to = limit.checked_sub(width)?;
+                limit = self.find_segment(segment, units, 0, to, true)?;
+            }
+        }
+        let width = self.segments[0].len();
+        if width == 0 {
+            return Some(if longest { 0 } else { limit });
+        }
+        let to = limit.checked_sub(width)?;
+        self.find_segment(0, units, 0, to, !longest)
     }
 
     /// `rightmost` caches the last occurrence of the final segment, which is
@@ -171,7 +250,7 @@ struct ValueUnits {
 /// raw-byte payload (U+E001..=U+E100). A sentinel before anything else is a
 /// data char on its own. `None` when the value carries a quoting or payload
 /// spelling that only the slice matcher stages.
-fn value_units(value: &str) -> Option<ValueUnits> {
+fn value_units(value: &str, staged: bool) -> Option<ValueUnits> {
     let mut units = Vec::with_capacity(value.len());
     let mut offsets = Vec::with_capacity(value.len() + 1);
     let mut doubled_sentinel = false;
@@ -195,7 +274,7 @@ fn value_units(value: &str) -> Option<ValueUnits> {
             }
         } else if matches!(ch, COMSUB_PAYLOAD_SENTINEL | CTLESC) {
             return None;
-        } else if (ch as u32) < 0x20 {
+        } else if staged && (ch as u32) < 0x20 {
             char::from_u32(BYTE_CHAR_BASE + ch as u32)?
         } else {
             ch
@@ -210,6 +289,27 @@ fn value_units(value: &str) -> Option<ValueUnits> {
     })
 }
 
+/// The value's units and the pattern chars to match them with. `None` means
+/// the pair needs the slice matcher.
+fn staged_pair(value: &str, pattern: &str) -> Option<(ValueUnits, Vec<char>)> {
+    let staged = sides_need_byte_char_matching(pattern, value);
+    let value = value_units(value, staged)?;
+    let pattern = if staged {
+        stage_pattern_match_units(pattern, false)
+    } else {
+        pattern.chars().collect()
+    };
+    // The pattern stager keeps a doubled sentinel as two atoms.
+    if value.doubled_sentinel
+        && pattern
+            .iter()
+            .any(|ch| *ch as u32 == RAW_BYTE_MARKER_ESCAPE)
+    {
+        return None;
+    }
+    Some((value, pattern))
+}
+
 /// Substitute a non-empty, non-extglob `pattern` over a non-empty `value`.
 /// `None` means the value needs the slice-by-slice matcher instead.
 pub(super) fn replace_plain_glob(
@@ -219,24 +319,8 @@ pub(super) fn replace_plain_glob(
     global: bool,
     nocase: bool,
 ) -> Option<String> {
-    let ValueUnits {
-        units,
-        offsets,
-        doubled_sentinel,
-    } = value_units(value)?;
-    let pattern = if sides_need_byte_char_matching(pattern, value) {
-        stage_pattern_match_units(pattern, false)
-    } else {
-        pattern.chars().collect()
-    };
-    // The pattern stager keeps a doubled sentinel as two atoms.
-    if doubled_sentinel
-        && pattern
-            .iter()
-            .any(|ch| *ch as u32 == RAW_BYTE_MARKER_ESCAPE)
-    {
-        return None;
-    }
+    let (value_units, pattern) = staged_pair(value, pattern)?;
+    let ValueUnits { units, offsets, .. } = value_units;
     let mut glob = GlobSegments::compile(pattern, nocase);
     let mut rightmost = None;
     let mut output = String::new();
@@ -260,4 +344,87 @@ pub(super) fn replace_plain_glob(
     }
     output.push_str(&value[copied..]);
     Some(output)
+}
+
+/// Which end of the value a removal pattern is anchored to.
+#[derive(Clone, Copy)]
+pub(in crate::executor) enum Anchor {
+    Prefix,
+    Suffix,
+}
+
+/// Whether every raw-byte marker in `pattern` carries an ASCII byte. Such a
+/// pattern cannot match part of a multibyte character, so char units serve.
+fn raw_bytes_are_ascii(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(ch) = chars.next() {
+        if ch as u32 == RAW_BYTE_MARKER_ESCAPE
+            && !chars
+                .next()
+                .is_some_and(|next| (next as u32) < RAW_BYTE_MARKER_FIRST + 0x80)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// `${v#pat}` / `${v%pat}` and their longest-match forms for a non-extglob
+/// pattern: the matching end (or start) is computed from the segments instead
+/// of running the matcher on every candidate slice. GNU removal ignores
+/// nocasematch. `None` means the pair needs the slice matcher.
+pub(in crate::executor) fn remove_plain_glob(
+    value: &str,
+    pattern: &str,
+    anchor: Anchor,
+    longest: bool,
+    extglob: bool,
+) -> Option<String> {
+    if extglob && pattern_uses_extglob_syntax(pattern) {
+        return None;
+    }
+    let raw_pattern = pattern
+        .chars()
+        .any(|ch| ch as u32 == RAW_BYTE_MARKER_ESCAPE);
+    // rubash#1533: a byte locale matches and cuts at byte positions.
+    if !crate::locale::is_utf8() && (raw_pattern || sides_need_byte_locale_units(pattern, value)) {
+        let bytes = shell_text_to_raw_bytes(value);
+        let units = bytes
+            .iter()
+            .map(|&byte| match byte {
+                0x20..=0x7f => Some(char::from(byte)),
+                _ => char::from_u32(BYTE_CHAR_BASE + u32::from(byte)),
+            })
+            .collect::<Option<Vec<char>>>()?;
+        let pattern = stage_pattern_match_units(pattern, true);
+        let Some(cut) = removal_cut(pattern, &units, anchor, longest) else {
+            return Some(value.to_string());
+        };
+        return Some(bytes_to_shell_text(match anchor {
+            Anchor::Prefix => &bytes[cut..],
+            Anchor::Suffix => &bytes[..cut],
+        }));
+    }
+    if raw_pattern && !raw_bytes_are_ascii(pattern) {
+        return None;
+    }
+    let (value_units, pattern) = staged_pair(value, pattern)?;
+    let Some(cut) = removal_cut(pattern, &value_units.units, anchor, longest) else {
+        return Some(value.to_string());
+    };
+    let cut = value_units.offsets[cut];
+    Some(match anchor {
+        Anchor::Prefix => value[cut..].to_string(),
+        Anchor::Suffix => value[..cut].to_string(),
+    })
+}
+
+/// The unit index where the kept text begins (prefix) or ends (suffix), or
+/// `None` when the pattern does not match there.
+fn removal_cut(pattern: Vec<char>, units: &[char], anchor: Anchor, longest: bool) -> Option<usize> {
+    let mut glob = GlobSegments::compile(pattern, false);
+    match anchor {
+        Anchor::Prefix => glob.prefix_end(units, longest),
+        Anchor::Suffix => glob.suffix_start(units, longest),
+    }
 }
