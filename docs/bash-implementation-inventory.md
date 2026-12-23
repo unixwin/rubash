@@ -102,7 +102,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/psize.c` | `skip: build-time GNU support utility` |
 | `builtins/pushd.def` | `src/builtins/pushd.rs` |
 | `builtins/read.def` | `src/executor/read_builtin.rs` |
-| `builtins/reserved.def` | `src/parser/;src/executor/support_names.rs` |
+| `builtins/reserved.def` | `src/parser/;src/executor/support_names/mod.rs` |
 | `builtins/return.def` | `src/executor/pwd_loop_builtins.rs` |
 | `builtins/set.def` | `src/builtins/set.rs` |
 | `builtins/setattr.def` | `src/builtins/setattr.rs` |
