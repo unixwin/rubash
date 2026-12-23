@@ -63,6 +63,9 @@ mod posixexp2_comsub_regressions;
 #[path = "compat_expand/quote_in_double_quote_regressions.rs"]
 mod quote_in_double_quote_regressions;
 
+#[path = "compat_expand/slice_view_regressions.rs"]
+mod slice_view_regressions;
+
 #[path = "compat_expand/utf8_mojibake_regressions.rs"]
 mod utf8_mojibake_regressions;
 

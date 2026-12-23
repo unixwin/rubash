@@ -1309,6 +1309,15 @@ impl Executor {
 /// before counting (intl.tests: a=$'\303\251' is 1, not the 4 chars of two
 /// marker pairs).
 pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
+    if crate::executor::parameter_ops::is_unmarked_text(value) {
+        // Unmarked text is valid UTF-8 carrying its own bytes: in a
+        // multibyte locale each `char` is one mbrlen step.
+        return if value.is_ascii() || !crate::locale::is_multi_byte() {
+            value.len()
+        } else {
+            value.chars().count()
+        };
+    }
     // decode_raw_byte_markers also restores the E400 literal-char escape
     // (E400 + c -> c), so a value carrying user PUA data like
     // `$'\uE301'` (stored as E400 E301) must take the decode path too —

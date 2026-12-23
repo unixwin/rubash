@@ -2,6 +2,12 @@ use super::*;
 use crate::executor::assignment_expansion::{hoist_data_double_quotes, hoist_data_single_quotes};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
+struct ArrayExtent {
+    assoc: bool,
+    count: usize,
+    max_index: Option<usize>,
+}
+
 impl Executor {
     pub(in crate::executor) fn is_brace_expand_enabled(&self) -> bool {
         self.shell_state
@@ -656,6 +662,42 @@ impl Executor {
     /// `None` when this layer cannot price the bound (e.g. no storage
     /// rendering for the array); the caller then keeps the eager
     /// evaluation order rather than guessing.
+    /// The element count and highest index of an ordinary array named by a
+    /// `name[@]` / `name[*]` operand, read from the parsed view: the slice
+    /// verdicts need no element text, so none is rendered or cloned. `None`
+    /// for every other operand, including the computed arrays.
+    fn stored_array_extent(&self, var_name: &str) -> Option<ArrayExtent> {
+        let base = var_name
+            .strip_suffix("[@]")
+            .or_else(|| var_name.strip_suffix("[*]"))?;
+        if !is_shell_name(base) || !self.parameter_is_array_variable(base) {
+            return None;
+        }
+        let name = self.resolved_variable_name(base)?;
+        if name.starts_with("BASH")
+            || matches!(
+                name.as_str(),
+                "PIPESTATUS" | "FUNCNAME" | "GROUPS" | "DIRSTACK"
+            )
+        {
+            return None;
+        }
+        if self.is_assoc_parameter_array(base) {
+            let count = self.shell_state.env_vars.assoc_view(&name)?.entries.len();
+            return Some(ArrayExtent {
+                assoc: true,
+                count,
+                max_index: None,
+            });
+        }
+        let entries = self.shell_state.env_vars.indexed_view(&name)?;
+        Some(ArrayExtent {
+            assoc: false,
+            count: entries.len(),
+            max_index: entries.keys().next_back().copied(),
+        })
+    }
+
     fn substring_offset_bound(&self, var_name: &str, offset: isize) -> Option<i128> {
         // rubash#4633: for `!src` indirect operands (including `!y[@]`,
         // `!y[*]`, `!y[0]`), range-check the offset against the RESOLVED
@@ -685,6 +727,14 @@ impl Executor {
                 bound += 1;
             }
             return Some(bound);
+        }
+        if let Some(extent) = self.stored_array_extent(var_name) {
+            let bound = if extent.assoc {
+                extent.count as i128
+            } else {
+                extent.max_index.map_or(-1, |index| index as i128)
+            };
+            return Some(if offset < 0 { bound + 1 } else { bound });
         }
         if let Some(base) = var_name
             .strip_suffix("[@]")
@@ -879,7 +929,9 @@ impl Executor {
         // `pre_scan_operator_value` (see parse_parameter_substring_for_scan):
         // only a provably-set parameter proceeds to offset/length
         // evaluation; unset and undecidable shapes take the shortcut.
-        let value_is_null = if scan_mode {
+        let value_is_null = if let Some(extent) = self.stored_array_extent(var_name) {
+            extent.count == 0
+        } else if scan_mode {
             !matches!(self.pre_scan_operator_value(var_name), Some(Some(_)))
         } else {
             self.parameter_operator_value(var_name).is_none()
@@ -1181,7 +1233,11 @@ impl Executor {
         // Placed before the single-quoted-operand check: GNU returns
         // before verify_substring_values, so an unset variable never
         // reaches the evalexp that would fail the quoted span either.
-        if !matches!(var_name, "@" | "*") && self.parameter_operator_value(var_name).is_none() {
+        let value_is_null = match self.stored_array_extent(var_name) {
+            Some(extent) => extent.count == 0,
+            None => self.parameter_operator_value(var_name).is_none(),
+        };
+        if !matches!(var_name, "@" | "*") && value_is_null {
             return Some((var_name, 0, Some(0)));
         }
 

@@ -16,6 +16,9 @@ use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 /// silently does nothing -- the quote1.sub failure where `'weferfds'\''dsfsdf'`
 /// came out as `'weferfds'dsfsdf'`.
 fn dequote_storage_marks(value: &str) -> String {
+    if crate::executor::parameter_ops::is_unmarked_text(value) {
+        return value.to_string();
+    }
     // The ANSI-C markers are registry-zone sentinels: a typed
     // `$'\uE010'`/`$'\uE011'` arrives as the escaped member of an E400
     // pair and is user data — only BARE carriers restore (rubash#840).
