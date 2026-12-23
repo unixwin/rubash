@@ -68,14 +68,24 @@ fn run_c(script: &str) -> (String, String, Option<i32>) {
 }
 
 /// One-shot HTTP-ish loopback server: accepts one connection, reads
-/// the request, replies with a fixed response, closes.
+/// the full request through the `\r\n\r\n` terminator (line-buffered
+/// `printf` flushes on each `\n`, so a single `read()` can stop after
+/// the first line and trigger a TCP RST when the trailing `\r\n` lands
+/// on the closed socket), replies with a fixed response, and closes.
 fn start_tcp_server() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind tcp server");
     let port = listener.local_addr().expect("local addr").port();
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut req = Vec::with_capacity(64);
+            let mut buf = [0u8; 256];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 4096 {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => req.extend_from_slice(&buf[..n]),
+                }
+            }
             let _ = stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nhello-body");
             let _ = stream.flush();
         }
@@ -204,7 +214,7 @@ fn issue2793_foreign_child_reads_inherited_devtcp_fd3() {
     assert_eq!(code, Some(0), "stderr:\n{stderr}");
     assert!(
         stdout.starts_with("FD3-GOT:[HTTP/1.0 200 OK"),
-        "stdout: {stdout:?}"
+        "stdout: {stdout:?}\nstderr:\n{stderr}"
     );
     assert!(stdout.contains("hello-body"), "stdout: {stdout:?}");
 }
