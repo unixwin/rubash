@@ -30,6 +30,68 @@ impl Executor {
         None
     }
 
+    /// Fast lane for whole-word `$name`, `${name}`, and `${#name}` (unquoted or
+    /// double-quoted via `QUOTED_WORD_PREFIX` / `STORAGE_WORD_PREFIX`) on plain
+    /// scalar variables. Skips `SubXpassFrame`, `WordCtxGuard`,
+    /// `apply_parameter_assignment_expansions_in_word`, and the full walker.
+    #[inline]
+    fn fast_plain_var_word(&self, word: &str) -> Option<String> {
+        let (quoted, stripped) =
+            if let Some(rest) = word.strip_prefix(crate::executor::markers::QUOTED_WORD_PREFIX) {
+                (true, rest)
+            } else if let Some(rest) = word.strip_prefix(STORAGE_WORD_PREFIX) {
+                (true, rest)
+            } else {
+                (false, word)
+            };
+        let body = stripped.strip_prefix('$')?;
+        let (is_len, name) = if let Some(braced) = body
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+        {
+            if let Some(len_name) = braced.strip_prefix('#') {
+                (true, len_name)
+            } else {
+                (false, braced)
+            }
+        } else {
+            let name = body
+                .strip_suffix(crate::executor::markers::PARAM_NAME_END_MARKER)
+                .unwrap_or(body);
+            (false, name)
+        };
+        if !is_shell_name(name) {
+            return None;
+        }
+        let env = &self.shell_state.env_vars;
+        if env.shell_option_enabled("nounset")
+            || is_marked_var(env, NAMEREF_VARS, name)
+            || is_marked_var(env, ARRAY_VARS, name)
+            || is_marked_var(env, ASSOC_VARS, name)
+            || is_marked_var(env, DECLARED_UNSET_VARS, name)
+            || self.dynamic_stack_array_scalar(name).is_some()
+            || self.dynamic_parameter_value(name).is_some()
+        {
+            return None;
+        }
+        let val = env.get(name).map(String::as_str)?;
+        if is_len {
+            if !val.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+                return None;
+            }
+            return Some(val.len().to_string());
+        }
+        if quoted && val.is_empty() {
+            return None;
+        }
+        if !val.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+' | b'/' | b':' | b',')
+        }) {
+            return None;
+        }
+        Some(val.to_string())
+    }
+
     pub(in crate::executor) fn expand_word_mut_with_context(
         &mut self,
         word: &str,
@@ -48,6 +110,9 @@ impl Executor {
         if crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
             return word.to_string();
         }
+        if let Some(val) = self.fast_plain_var_word(word) {
+            return val;
+        }
         // One cross-pass subscript-eval memo scope per word expansion:
         // the `:=` pre-scan, assignment apply, and real expansion of the
         // same `${}` fragment share its single GNU evaluation. `${}` body
@@ -55,7 +120,12 @@ impl Executor {
         // word's context so their nested sites stay under its path.
         let _xpass = crate::executor::expand_braced_indices::SubXpassFrame::new();
         let _wctx = crate::executor::expand_braced_indices::WordCtxGuard::new_if_absent();
-        self.apply_parameter_assignment_expansions_in_word(word);
+        if word
+            .rfind('=')
+            .is_some_and(|eq_pos| word[..eq_pos].contains("${"))
+        {
+            self.apply_parameter_assignment_expansions_in_word(word);
+        }
 
         if let Some(word) = word.strip_prefix(crate::executor::markers::QUOTED_WORD_PREFIX) {
             return self.expand_embedded_parameters_mut(word);
@@ -207,10 +277,14 @@ impl Executor {
             // admission proof) instead of the hoist + embedded-walker +
             // tilde pipeline below. Only non-compound values qualify (the
             // compound marker byte is outside the splice's closed set).
-            if !compound_assignment {
-                if let Some(spliced) = self.fast_assignment_plain_splice(raw_value) {
-                    return format!("{name}={spliced}");
-                }
+            if let Some(spliced) = (!compound_assignment)
+                .then(|| {
+                    self.fast_assignment_plain_splice(raw_value)
+                        .or_else(|| self.fast_plain_var_word(raw_value))
+                })
+                .flatten()
+            {
+                return format!("{name}={spliced}");
             }
             // Same compound-claim gate as above (rubash#3034).
             if compound_assignment {
@@ -272,11 +346,16 @@ impl Executor {
                     ))
                 })
             } else {
-                let needs_hoist = !raw_value.contains("$(") && !raw_value.contains('`');
-                let hoisted = if needs_hoist {
-                    hoist_data_single_quotes(&hoist_data_double_quotes(raw_value, DQ_DATA), SQ_DATA)
+                let has_quotes = raw_value.bytes().any(|b| b == b'"' || b == b'\'');
+                let needs_hoist =
+                    has_quotes && !raw_value.contains("$(") && !raw_value.contains('`');
+                let hoisted: std::borrow::Cow<'_, str> = if needs_hoist {
+                    std::borrow::Cow::Owned(hoist_data_single_quotes(
+                        &hoist_data_double_quotes(raw_value, DQ_DATA),
+                        SQ_DATA,
+                    ))
                 } else {
-                    raw_value.to_string()
+                    std::borrow::Cow::Borrowed(raw_value)
                 };
                 // GNU subst.c:10278 (parameter_brace_expand's `bad
                 // substitution` default) names the WHOLE word
@@ -300,11 +379,19 @@ impl Executor {
                     word,
                     matches!(context, SubstitutionQuoteContext::HereDocument),
                     || {
-                        crate::executor::assignment_expansion::restore_sq_content_markers(
-                            self.expand_embedded_parameters_mut(&hoisted)
-                                .replace(DQ_DATA, "\"")
-                                .replace(SQ_DATA, "'"),
-                        )
+                        let mut out = self.expand_embedded_parameters_mut(&hoisted);
+                        if needs_hoist || out.as_bytes().contains(&0xEE) {
+                            if out.contains(DQ_DATA) {
+                                out = out.replace(DQ_DATA, "\"");
+                            }
+                            if out.contains(SQ_DATA) {
+                                out = out.replace(SQ_DATA, "'");
+                            }
+                            out = crate::executor::assignment_expansion::restore_sq_content_markers(
+                                out,
+                            );
+                        }
+                        out
                     },
                 )
             };
@@ -314,6 +401,7 @@ impl Executor {
             // expand `~` inside key-position elements like `p:~/r` that
             // GNU leaves literal.
             if !compound_assignment
+                && raw_value.as_bytes().contains(&b'~')
                 && !expanded.contains('=')
                 && tilde_expand::assignment_value_needs_tilde_expansion(raw_value, true)
                 && (self
@@ -589,10 +677,7 @@ impl Executor {
         if is_shell_name(name) {
             return self
                 .dynamic_parameter_value(name)
-                .or_else(|| {
-                    self.shell_variable_value(name)
-                        .map(|value| shell_safe_value(&value))
-                })
+                .or_else(|| self.shell_variable_value(name))
                 .unwrap_or_default();
         }
 
@@ -1728,5 +1813,45 @@ mod current_shell_detector_tests {
         assert!(!word_contains_current_shell_command_substitution(
             "${value:-fallback}"
         ));
+    }
+}
+
+#[cfg(test)]
+mod fast_plain_var_word_tests {
+    use super::*;
+
+    #[test]
+    fn fast_plain_var_word_handles_scalar_braced_and_length() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("s".to_string(), "hello_world".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("empty".to_string(), String::new());
+        exec.shell_state
+            .env_vars
+            .insert("utf8".to_string(), "αβγ".to_string());
+
+        assert_eq!(
+            exec.fast_plain_var_word("$s").as_deref(),
+            Some("hello_world")
+        );
+        assert_eq!(
+            exec.fast_plain_var_word("${s}").as_deref(),
+            Some("hello_world")
+        );
+        assert_eq!(exec.fast_plain_var_word("${#s}").as_deref(), Some("11"));
+        assert_eq!(exec.fast_plain_var_word("${#empty}").as_deref(), Some("0"));
+        let dq_s = format!("{}$s", STORAGE_WORD_PREFIX);
+        assert_eq!(
+            exec.fast_plain_var_word(&dq_s).as_deref(),
+            Some("hello_world")
+        );
+        // Empty quoted scalar must defer so QUOTED_NULL_MARKER is preserved.
+        let dq_empty = format!("{}$empty", STORAGE_WORD_PREFIX);
+        assert_eq!(exec.fast_plain_var_word(&dq_empty), None);
+        // Non-ASCII length defers to char-counting path.
+        assert_eq!(exec.fast_plain_var_word("${#utf8}"), None);
     }
 }
