@@ -2615,7 +2615,29 @@ impl Executor {
         if effective.contains('$') || effective.contains('`') {
             return false;
         }
-        let expanded = self.expand_word(effective);
+        // Redir fast lane: this classifier runs twice per redirected
+        // simple command (fd_var_walk_undoable in the funnel and in
+        // execute_materialized_command), and the full expand_word of the
+        // command word cost ~3.4k instructions per call for `:` (callgrind,
+        // master 335bd269), ~6.8k per command. A word made
+        // only of characters that no expansion stage touches (no quote,
+        // escape, tilde, brace, glob, extglob, parameter, command or
+        // arithmetic syntax, and none of the executor's in-band carrier
+        // bytes, which are all control characters or non-ASCII) expands
+        // to itself — GNU's expand_word_internal copies such characters
+        // through unchanged (subst.c:11949 default arm; a literal IFS
+        // character there is CTLESC-quoted, never split) and no later
+        // stage (brace, tilde, split, glob, quote removal) matches them.
+        let expanded = if is_expansion_inert_literal_word(effective) {
+            debug_assert_eq!(
+                self.expand_word(effective),
+                effective,
+                "expansion-inert literal word must expand to itself"
+            );
+            effective.to_string()
+        } else {
+            self.expand_word(effective)
+        };
         // routes_as_builtin already covers the pure builtin table on both
         // platforms (lookup_paths.rs) — testing is_shell_builtin_name
         // separately is a subsumed disjunct (#813 item 4). The shared
@@ -3236,6 +3258,49 @@ mod bare_test_fastpath_tests {
                 exec.execute_bare_hot_test_command(cmd).is_none(),
                 "expected slow path fallback for `{sc}`"
             );
+        }
+    }
+}
+
+/// A command word whose every byte is one no expansion stage reacts to:
+/// ASCII alphanumerics and `_ - . / : + ,` only. Tilde, quotes, escapes,
+/// braces, glob/extglob characters, `=`, blanks, every control byte (the
+/// executor's in-band carriers) and all non-ASCII are excluded. An empty
+/// word is not inert (it may be a quoted-empty carrier).
+pub(in crate::executor) fn is_expansion_inert_literal_word(word: &str) -> bool {
+    !word.is_empty()
+        && word.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/' | b':' | b'+' | b',')
+        })
+}
+
+#[cfg(test)]
+mod expansion_inert_literal_word_tests {
+    use super::is_expansion_inert_literal_word as inert;
+
+    #[test]
+    fn plain_command_words_are_inert() {
+        for word in [
+            ":",
+            "echo",
+            "read",
+            "printf",
+            "/bin/true",
+            "./run.sh",
+            "a-b_c.d",
+            "x+y,z",
+        ] {
+            assert!(inert(word), "{word:?}");
+        }
+    }
+
+    #[test]
+    fn words_any_expansion_stage_touches_are_not_inert() {
+        for word in [
+            "", "~", "~/bin", "a*", "a?", "[", "[[", "{a,b}", "a{", "$x", "`x`", "'q'", "\"q\"",
+            "a\\b", "@(a)", "!(a)", "a=b", "a b", "\u{11}x", "é", "a\tb",
+        ] {
+            assert!(!inert(word), "{word:?}");
         }
     }
 }
