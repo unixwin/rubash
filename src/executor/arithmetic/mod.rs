@@ -456,6 +456,7 @@ pub(in crate::executor) fn sync_arith_writes(executor: &mut Executor) {
 /// equals its pre-evaluation value is left alone; a removed name is ignored
 /// (the diff loop only visited surviving keys).
 fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
+    crate::executor::arrays::apply_arith_element_writes(executor);
     for (name, old_value) in take_arith_writes() {
         let Some(new_value) = executor.shell_state.env_vars.get(&name).cloned() else {
             continue;
