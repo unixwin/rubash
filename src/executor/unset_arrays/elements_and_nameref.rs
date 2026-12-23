@@ -292,8 +292,9 @@ impl Executor {
             return false;
         };
         let Some(element) = cell.get(key) else {
-            // Nothing is bound there, so nothing changes.
-            return !matches!(key, "@" | "*");
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && !matches!(key, "@" | "*");
         };
         if !crate::executor::arrays::remove_assoc_mirror_segment(
             &mut state.env_vars,
@@ -340,8 +341,9 @@ impl Executor {
             return false;
         };
         let Some(element) = state.variables.indexed_element(name, typed) else {
-            // Nothing is bound there, so nothing changes.
-            return resolved >= 0;
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && resolved >= 0;
         };
         if !crate::executor::arrays::remove_indexed_mirror_segment(
             &mut state.env_vars,
