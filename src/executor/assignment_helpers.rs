@@ -514,7 +514,22 @@ pub(in crate::executor) fn format_assoc_storage(entries: Vec<(String, String)>) 
     // here, and the memo below is fed with the folded entries so a later parse
     // hit agrees with what the string now says.
     let entries = std::sync::Arc::new(dedupe_assoc_entries(entries));
-    let rendered = format!(
+    let rendered = render_assoc_storage(&entries);
+    // Feed the render back so the next mutation of this array parses
+    // nothing: the memo key is the rendered string itself, and a hit
+    // requires the live value to be byte-identical.
+    let mut cache = assoc_parse_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= 128 {
+        cache.clear();
+    }
+    cache.insert(rendered.clone(), std::sync::Arc::clone(&entries));
+    rendered
+}
+
+fn render_assoc_storage(entries: &[(String, String)]) -> String {
+    format!(
         "({})",
         entries
             .iter()
@@ -527,18 +542,16 @@ pub(in crate::executor) fn format_assoc_storage(entries: Vec<(String, String)>) 
             })
             .collect::<Vec<_>>()
             .join(" ")
-    );
-    // Feed the render back so the next mutation of this array parses
-    // nothing: the memo key is the rendered string itself, and a hit
-    // requires the live value to be byte-identical.
-    let mut cache = assoc_parse_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 128 {
-        cache.clear();
-    }
-    cache.insert(rendered.clone(), std::sync::Arc::clone(&entries));
-    rendered
+    )
+}
+
+/// Fold the shadowed segments out of an append-updated storage string,
+/// returning it with its entry count. Unlike `format_assoc_storage` it leaves
+/// the memo alone: more appends follow, so neither string is parsed again, and
+/// keeping them would pile up copies of a large array.
+pub(in crate::executor) fn fold_assoc_storage(storage: &str) -> (String, usize) {
+    let entries = assoc_entries_uncached(storage);
+    (render_assoc_storage(&entries), entries.len())
 }
 
 /// Whether `key` may be written bare in the storage form. The storage form is
