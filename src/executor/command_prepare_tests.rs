@@ -442,7 +442,9 @@ fn multiword_literal_fast_path_admits_and_constructs() {
         ("eval true", true),
         ("echo a b c", true),
         ("[ $x -eq 2 ]", false),
-        ("[ \"a\" = b ]", false),
+        // expw H10: a quoted literal operand is admitted (the field-for-
+        // field pipeline comparison below proves the constructed node).
+        ("[ \"a\" = b ]", true),
         ("echo a > out", false),
         ("A=1 true", false),
         ("echo a$b", false),
@@ -461,7 +463,10 @@ fn multiword_literal_fast_path_admits_and_constructs() {
             cmd.words
         );
         if let Some(expanded) = fast {
-            let expected: Vec<String> = src.split_whitespace().map(str::to_string).collect();
+            let expected: Vec<String> = src
+                .split_whitespace()
+                .map(|word| word.replace(['"', '\''], ""))
+                .collect();
             assert_eq!(
                 expanded.words, expected,
                 "{src:?} words changed: {:?}",
@@ -478,6 +483,56 @@ fn multiword_literal_fast_path_admits_and_constructs() {
             // metadata, routing, compound slots, line info) — a
             // future CommandNode field with expansion semantics fails
             // here instead of shipping a divergence.
+            let piped = executor.expand_command_words(cmd).expect("pipeline failed");
+            assert_eq!(
+                format!("{expanded:?}"),
+                format!("{piped:?}"),
+                "{src:?} fast != pipeline node"
+            );
+        }
+    }
+}
+
+/// expw H10: every quoted-literal command the multi-word fast path
+/// admits must produce the node the full pipeline produces, field for
+/// field; shapes outside the whitelist (and `[[`) must decline.
+#[test]
+fn quoted_literal_fast_path_matches_pipeline() {
+    use super::Executor;
+    let mut executor = Executor::new();
+    let shapes = [
+        (": \"a b c d e f\"", true),
+        ("printf %s \"a b\" 'p  q' x\"y z\"w", true),
+        ("\"echo\" \"hi there\"", true),
+        ("[ \"a b\" = \"a b\" ]", true),
+        // The lexer CTLESC-marks a quoted leading `-` (test operand
+        // protection), so the cooked word differs from the dequoted raw
+        // and the admission declines.
+        ("test \"-n\" = \"-n\"", false),
+        ("eval \"echo hi\"", true),
+        ("declare \"q\"", true),
+        ("unset \"q\"", true),
+        ("echo \"1,2:3/4%5\"", true),
+        // a quoted `+` is CTLESC-marked by the lexer: not admitted
+        ("echo \"1,2:3/4%5+6\"", false),
+        ("echo \"\"", false),
+        ("echo \"$v\"", false),
+        ("echo \"a*\"", false),
+        ("echo \"~/a\"", false),
+        ("echo \"{a,b}\"", false),
+        ("echo \"a=b\"", false),
+        ("echo \"it's\"", false),
+        ("echo \"a\\b\"", false),
+        ("[[ \"a\" == a ]]", false),
+    ];
+    for (src, admitted) in shapes {
+        let tokens = crate::lexer::tokenize(src);
+        let ast = crate::parser::parse(&tokens);
+        assert_eq!(ast.commands.len(), 1, "{src:?} parses to one command");
+        let cmd = &ast.commands[0];
+        let fast = executor.try_expand_literal_words_command(cmd);
+        assert_eq!(fast.is_some(), admitted, "{src:?} (words={:?})", cmd.words);
+        if let Some(expanded) = fast {
             let piped = executor.expand_command_words(cmd).expect("pipeline failed");
             assert_eq!(
                 format!("{expanded:?}"),
