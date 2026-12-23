@@ -1358,7 +1358,7 @@ impl Executor {
                 let bytes = raw.as_bytes();
                 bytes.contains(&b'$') && bytes.contains(&b'{')
             });
-        if !nounset && !has_dollar_brace {
+        if !nounset && (!has_dollar_brace || self.command_braces_cannot_fail(cmd)) {
             return None;
         }
         // rubash#4323: the fragment walk's per-body arithmetic
