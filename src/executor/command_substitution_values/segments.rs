@@ -334,6 +334,14 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
     nameref_target: &dyn Fn(&str) -> Option<String>,
     indirect_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
+    // expw hotspot H6: every word-list source this scan recognizes —
+    // `$@`, `${@}`, `${name[@]}`, `${!ind}`, an `@` slice, a nameref
+    // `$name` — starts with `$`, and the scan returns None unless one was
+    // seen. A `$`-free raw word (every quoted literal) is None without
+    // building the char and byte-offset tables.
+    if !raw.as_bytes().contains(&b'$') {
+        return None;
+    }
     let chars = raw.chars().collect::<Vec<_>>();
     // Map char indices to byte offsets so `${...}` bodies can be skipped with
     // the canonical `matching_parameter_brace` scanner (parameter_ops.rs),

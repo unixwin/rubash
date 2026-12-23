@@ -1359,6 +1359,18 @@ pub(in crate::executor) fn raw_word_is_quoted(raw: Option<&str>) -> bool {
     // whole word into a `Vec<char>` on every expansion. Multi-byte UTF-8
     // bytes are all >= 0x80 and never equal an ASCII delimiter, so this is
     // exact for any input.
+    // expw hotspot H6: the walk below ignores every char before the first
+    // byte it reacts to (`'` `"` `$` backtick `\\`), so when that first
+    // byte is a quote the walk's first decision is `true` — answer it
+    // without collecting the word. Exact: all five are ASCII.
+    match raw
+        .bytes()
+        .find(|b| matches!(b, b'\'' | b'"' | b'$' | b'`' | b'\\'))
+    {
+        None => return false,
+        Some(b'\'' | b'"') => return true,
+        Some(_) => {}
+    }
     if !raw.bytes().any(|b| matches!(b, b'\'' | b'"' | b'$' | b'`')) {
         return false;
     }
@@ -1422,11 +1434,16 @@ pub(super) fn raw_word_is_partially_quoted(raw: Option<&str>) -> bool {
     let Some(raw) = raw else {
         return false;
     };
-    if !raw
+    // expw hotspot H6: same first-reactive-byte shortcut as
+    // raw_word_is_quoted — a leading quote or backslash is the walk's
+    // first verdict (`true`).
+    match raw
         .bytes()
-        .any(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`'))
+        .find(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`'))
     {
-        return false;
+        None => return false,
+        Some(b'\'' | b'"' | b'\\') => return true,
+        Some(_) => {}
     }
     let chars: Vec<char> = raw.chars().collect();
     let mut index = 0usize;

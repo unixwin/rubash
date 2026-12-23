@@ -342,18 +342,24 @@ pub(in crate::executor) fn char_is_text_non_ascii(ch: char) -> bool {
     (ch as u32) >= 0x80 && !matches!(ch as u32, 0xE000..=0xEFFF)
 }
 
+// Both gates test the pure character scan FIRST: `is_utf8()` resolves the
+// locale variable chain (LC_ALL/LC_CTYPE/LC_MESSAGES/LANG, falling back to
+// the process environment block) on every call, while ASCII-only sides,
+// the common case, can never need byte units whatever the locale. GNU
+// resolves the locale once at assignment (locale.c set_locale_var), never
+// per match; `help 'c*'` spent 56% of its time here (78 topic matches).
 pub(in crate::executor) fn sides_need_byte_locale_units(pattern: &str, word: &str) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii) || word.chars().any(char_is_text_non_ascii))
+    (pattern.chars().any(char_is_text_non_ascii) || word.chars().any(char_is_text_non_ascii))
+        && !crate::locale::is_utf8()
 }
 
 pub(in crate::executor) fn sides_need_byte_locale_units_staged(
     pattern: &str,
     word_chars: &[char],
 ) -> bool {
-    !crate::locale::is_utf8()
-        && (pattern.chars().any(char_is_text_non_ascii)
-            || word_chars.iter().copied().any(char_is_text_non_ascii))
+    (pattern.chars().any(char_is_text_non_ascii)
+        || word_chars.iter().copied().any(char_is_text_non_ascii))
+        && !crate::locale::is_utf8()
 }
 
 /// Split every ordinary non-ASCII char in an already-staged unit buffer
