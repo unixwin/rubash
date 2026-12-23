@@ -405,11 +405,14 @@ impl Executor {
             return false;
         }
         let is_safe_name = variable == "OPTARG"
-            || !variable
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_uppercase);
-        if !is_safe_name || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
+            || (variable != "ignoreeof"
+                && !variable
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_uppercase));
+        if !is_safe_name
+            || crate::executor::local_helpers::shell_assignment_needs_session_env(variable)
+            || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
         {
             return false;
         }
@@ -423,6 +426,7 @@ impl Executor {
             || attrs.assoc
             || attrs.exported
             || attrs.trace
+            || self.shell_state.env_vars.is_marked(CAPCASE_VARS, variable)
         {
             return false;
         }
