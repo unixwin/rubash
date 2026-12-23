@@ -725,6 +725,16 @@ impl StdinCharDecoder {
 /// byte-compare sites working unchanged.
 pub(in crate::executor) fn read_delimiter_char(word: &str) -> char {
     let bytes = substitution_metadata::shell_text_to_raw_bytes(word);
+    // Perf (read dossier H5): an empty word (`-d ''`) or an ASCII first
+    // byte is the same delimiter in every locale — the multibyte branch
+    // below decodes it to the very same char — so the locale lookup
+    // (several environment reads per call, once per `read` command) is
+    // skipped for it.
+    match bytes.first() {
+        None => return '\0',
+        Some(&first) if first < 0x80 => return char::from(first),
+        Some(_) => {}
+    }
     // GNU builtins/read.def: the -d delimiter is the first CHARACTER of
     // the argument (read_builtin decodes it with the locale's multibyte
     // rules, and zread compares decoded characters via read_mbchar). In a
@@ -1273,12 +1283,24 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
 ) -> bool {
     let needle = read_delimiter_needle(delimiter);
     let single = read_delimiter_single_form(delimiter, word_first_byte);
-    let chars: Vec<(usize, char)> = input.char_indices().collect();
-    let mut cursor = 0usize;
+    // Perf (read dossier H1): the locale verdict is constant for the
+    // whole walk — resolving it per character (locale_name: four
+    // locale-variable lookups through the session overlay and getenv,
+    // plus the UTF-8 activation check) cost ~7.5k instructions per
+    // input character, which made a single long record (`read -d ''`
+    // slurping a file, a 1 MiB line) 23-29x slower than GNU. The walk
+    // is also lazy now: it stops at the delimiter / budget instead of
+    // first collecting `char_indices()` of the whole input (16 bytes
+    // per character of the entire slurp, even when the delimiter is
+    // the tenth byte).
+    let multi_byte = crate::locale::is_multi_byte();
+    let is_payload = |c: char| (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(c as u32));
+    let char_at = |pos: usize| input.get(pos..).and_then(|rest| rest.chars().next());
+    let mut pos = 0usize;
     let mut units = 0usize;
     let mut escaped = false;
-    while cursor < chars.len() {
-        let (index, ch) = chars[cursor];
+    while let Some(ch) = char_at(pos) {
+        let index = pos;
         if !exact_char_limit
             && !escaped
             && !(escape_aware && ch == '\\')
@@ -1287,11 +1309,8 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
         {
             return false;
         }
-        let pair = ch as u32 == RAW_BYTE_MARKER_ESCAPE
-            && chars.get(cursor + 1).is_some_and(|&(_, payload)| {
-                let code = payload as u32;
-                (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&code)
-            });
+        let next = pos + ch.len_utf8();
+        let pair = ch as u32 == RAW_BYTE_MARKER_ESCAPE && char_at(next).is_some_and(is_payload);
         if pair {
             // A marker pair is one raw byte: consumed as a whole, it is
             // the escaped character when an escape was pending and never
@@ -1310,21 +1329,21 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
             // one byte per unit.
             let was_escaped = escaped;
             escaped = false;
-            if crate::locale::is_multi_byte() {
+            if multi_byte {
                 let mut run: Vec<u8> = Vec::new();
-                let mut look = cursor;
-                while look < chars.len() {
-                    let (_, head) = chars[look];
+                // Text position just past each collected pair.
+                let mut pair_ends: Vec<usize> = Vec::new();
+                let mut look = pos;
+                while let Some(head) = char_at(look) {
                     if head as u32 != RAW_BYTE_MARKER_ESCAPE {
                         break;
                     }
-                    match chars.get(look + 1) {
-                        Some(&(_, payload))
-                            if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST)
-                                .contains(&(payload as u32)) =>
-                        {
+                    let payload_pos = look + head.len_utf8();
+                    match char_at(payload_pos) {
+                        Some(payload) if is_payload(payload) => {
                             run.push((payload as u32 - RAW_BYTE_MARKER_FIRST) as u8);
-                            look += 2;
+                            look = payload_pos + payload.len_utf8();
+                            pair_ends.push(look);
                         }
                         _ => break,
                     }
@@ -1332,35 +1351,33 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
                 let mut unit_len = decoded_unit_len(&run, 0, true);
                 let mut spanned_literal = false;
                 if matches!(std::str::from_utf8(&run), Err(e) if e.error_len().is_none())
-                    && look < chars.len()
+                    && look < input.len()
                 {
                     unit_len = run.len() + 1;
                     spanned_literal = true;
                 }
-                cursor += 2 * unit_len.min(run.len());
+                // `pair` guarantees run.len() >= 1 and decoded_unit_len
+                // is at least one, so at least one pair is consumed.
+                pos = pair_ends[unit_len.min(run.len()) - 1];
                 if spanned_literal {
-                    cursor += 1;
+                    pos += char_at(pos).map_or(0, char::len_utf8);
                 }
                 if !(was_escaped && unit_len == 1 && run.first() == Some(&b'\n')) {
                     units += 1;
                 }
             } else {
-                cursor += 2;
+                pos = next + char_at(next).map_or(0, char::len_utf8);
                 units += 1;
             }
         } else {
-            cursor += 1;
+            pos = next;
             // rubash#3785: in a single-byte locale a literal character
             // costs one unit per BYTE (read.def:851,874,880-886) — an
             // escaped multibyte character's first byte is the escaped unit
             // and its remaining bytes are fresh units, so the count is the
             // character's byte length either way; the multibyte locale
             // keeps one unit per character.
-            let unit_cost = if crate::locale::is_multi_byte() {
-                1
-            } else {
-                ch.len_utf8()
-            };
+            let unit_cost = if multi_byte { 1 } else { ch.len_utf8() };
             if escaped {
                 if ch != '\n' {
                     units += unit_cost;
@@ -1389,6 +1406,23 @@ pub(in crate::executor) fn slurped_record_eof_no_delimiter(
 /// marker system (QUOTED_WORD_PREFIX is 0x1b): declare -p drops them as
 /// markers and pattern comparison against $'\x1b' never matches. Idempotent:
 /// pair chars are >= 0xE000 and pass through untouched.
+/// Owned form of [`tag_read_carrier_text`]: returns `input` itself when
+/// no carrier byte needs tagging (the overwhelmingly common case), so a
+/// long record is not copied once more on its way out of the trim.
+pub(in crate::executor) fn tag_read_carrier_string(input: String) -> String {
+    if !read_record_needs_carrier_tagging(&input) {
+        return input;
+    }
+    tag_read_carrier_text(&input)
+}
+
+fn read_record_needs_carrier_tagging(input: &str) -> bool {
+    input.chars().any(|ch| {
+        let code = ch as u32;
+        code < 0x80 && crate::lexer::ansi::is_assignment_carrier_byte(code)
+    })
+}
+
 pub(in crate::executor) fn tag_read_carrier_text(input: &str) -> String {
     let needs_tagging = input.chars().any(|ch| {
         let code = ch as u32;
@@ -1996,7 +2030,10 @@ pub(in crate::executor) fn trim_read_input(
         escape_aware,
         raw,
     );
-    tag_read_carrier_text(&trimmed)
+    // Perf (read dossier H6): the trimmed record is owned here, so the
+    // common no-carrier case hands it through without the copy
+    // `tag_read_carrier_text` makes for its borrowed input.
+    tag_read_carrier_string(trimmed)
 }
 
 fn trim_read_input_literal(
@@ -2395,7 +2432,9 @@ impl Executor {
         // through the same route, under the same gate as
         // read_byte_domain (single-byte locale, non-ASCII involved);
         // multibyte locales and pure-ASCII records are untouched.
-        let value = if !crate::locale::is_multi_byte_active() && !value.is_ascii() {
+        // Perf (read dossier H5): test the cheap ASCII property first so
+        // the locale lookup runs only for records that can need it.
+        let value = if !value.is_ascii() && !crate::locale::is_multi_byte_active() {
             crate::executor::read_split::byte_domain_value(&value)
         } else {
             value
