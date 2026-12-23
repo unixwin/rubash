@@ -1689,19 +1689,29 @@ impl Executor {
         // child's cursor lives in its env clone; fold it back when both
         // sides still name the same FUNCTION_STDIN buffer.
         if let (Some(parent_input), Some(child_input)) = (
-            self.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
-            subshell.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
+            self.shell_state.env_vars.get(FUNCTION_STDIN),
+            subshell.shell_state.env_vars.get(FUNCTION_STDIN),
         ) {
-            if parent_input == child_input {
-                if let Some(child_offset) = subshell
+            if let Some(child_offset) = subshell
+                .shell_state
+                .env_vars
+                .get(FUNCTION_STDIN_OFFSET)
+                .and_then(|value| value.parse::<usize>().ok())
+            {
+                // A body that left the cursor where it was has nothing
+                // to fold back; fingerprinting the buffer costs the
+                // whole stream, so do it only when something moved.
+                let parent_offset = self
                     .shell_state
                     .env_vars
                     .get(FUNCTION_STDIN_OFFSET)
-                    .and_then(|value| value.parse::<usize>().ok())
-                {
+                    .and_then(|value| value.parse::<usize>().ok());
+                let moved = parent_offset != Some(child_offset)
+                    || self.comsub_stdin_writeback.get().is_some();
+                if moved && parent_input == child_input {
                     self.comsub_stdin_writeback.set(Some((
                         child_offset,
-                        Self::function_stdin_fingerprint(&parent_input),
+                        Self::function_stdin_fingerprint(parent_input),
                     )));
                 }
             }

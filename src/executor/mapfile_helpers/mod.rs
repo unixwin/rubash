@@ -370,7 +370,8 @@ impl Executor {
         // mirror only counts while fd 0 is not closed, mirroring the
         // serve's own condition in stdin_string_for_command_mut.
         if fd == 0
-            && ((!self.fd_table.is_closed(0) && self.function_stdin_remaining().is_some())
+            && ((!self.fd_table.is_closed(0)
+                && self.shell_state.env_vars.contains_key(FUNCTION_STDIN))
                 || self
                     .shell_state
                     .env_vars

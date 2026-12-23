@@ -513,7 +513,7 @@ impl Executor {
             // closed entry) is the command's source, not FUNCTION_STDIN.
             && !self.fd_table.is_closed(0)
             && !matches!(self.fd_table.read_endpoint(0), Some(FdReadEndpoint::File(_)))
-            && self.function_stdin_remaining().is_some()
+            && self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
     }
 
     /// rubash#3792: the fd-0 winner is a `<&N` dup (the `&N` spelling —

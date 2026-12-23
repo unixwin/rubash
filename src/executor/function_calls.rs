@@ -605,7 +605,6 @@ impl Executor {
                 .env_vars
                 .get("__RUBASH_CURRENT_FUNCTION")
                 .cloned();
-            let old_function_stdin = self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
             let old_function_stdin_offset = self
                 .shell_state
                 .env_vars
@@ -615,8 +614,16 @@ impl Executor {
             self.shell_state
                 .env_vars
                 .insert("__RUBASH_CURRENT_FUNCTION".to_string(), name.to_string());
+            // Installing the call's text hands back the displaced
+            // buffer; only a call that keeps the channel copies it for
+            // the unconditional restore below.
+            let mut old_function_stdin = match &call_stdin {
+                Some(_) => None,
+                None => self.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
+            };
             if let Some(input) = call_stdin {
-                self.shell_state
+                old_function_stdin = self
+                    .shell_state
                     .env_vars
                     .insert(FUNCTION_STDIN.to_string(), input);
                 self.shell_state
@@ -1573,7 +1580,7 @@ impl Executor {
             && call_cmd.heredoc.is_none()
             && call_cmd.here_string.is_none()
             && self.virtual_fd_stdin_remaining(0).is_none()
-            && self.function_stdin_remaining().is_some();
+            && self.shell_state.env_vars.contains_key(FUNCTION_STDIN);
         let Some(redirect) = &call_cmd.redirect_in else {
             // rubash#1703: when fd 0 is a live File endpoint (a compound
             // command's `< file` binding), a call without its own stdin

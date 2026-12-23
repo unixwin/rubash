@@ -5596,7 +5596,7 @@ impl Executor {
     /// already absent) is an OPEN descriptor in GNU and is not
     /// this shape.
     fn exec_stdin_closed(&self) -> bool {
-        self.function_stdin_remaining().is_none()
+        !self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
             && self.fd_table.read_endpoint(0).is_none()
             && self.fd_table.has_entry(0)
             && (self.fd_table.is_closed(0)
