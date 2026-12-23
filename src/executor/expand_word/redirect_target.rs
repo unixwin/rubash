@@ -814,11 +814,19 @@ impl Executor {
         }
         let glob_pattern =
             glob::source_literal_glob_pattern(raw).unwrap_or_else(|| expanded.clone());
+        // The open-fd list only feeds `/dev/fd` style matching; a word
+        // that cannot be a pattern is rejected before reading it, so
+        // don't walk the whole fd table for it.
+        let open_fds = if glob::pathname_word_may_glob(&glob_pattern) {
+            self.open_fds()
+        } else {
+            Vec::new()
+        };
         match glob::pathname_expand_word(
             &glob_pattern,
             &self.shell_state.env_vars,
             &self.shell_state.cwd,
-            &self.open_fds(),
+            &open_fds,
         ) {
             // Multiple matches are multiple fields (`> $multi` where the
             // value globs to two files, or a literal `> amb*` with two

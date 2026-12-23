@@ -612,11 +612,18 @@ impl Executor {
             return target.to_string();
         }
 
+        // A word that cannot be a pattern is rejected without reading
+        // the fd list; don't build it.
+        let open_fds = if crate::executor::glob::pathname_word_may_glob(target) {
+            self.open_fds()
+        } else {
+            Vec::new()
+        };
         match pathname_expand_word(
             target,
             &self.shell_state.env_vars,
             &self.shell_state.cwd,
-            &self.open_fds(),
+            &open_fds,
         ) {
             PathnameExpansion::Matches(matches) if matches.len() == 1 => matches[0].clone(),
             _ => target.to_string(),
