@@ -12,6 +12,8 @@ pub(crate) enum BracedOp<'a> {
     Length,
     /// `${!p}`
     Indirect,
+    /// `${p@X}`, `X` one of GNU's transform letters.
+    Transform(u8),
     /// `${p:N}` `${p:N:M}` with decimal literals.
     Substring {
         offset: usize,
@@ -141,6 +143,10 @@ fn operator(rest: &str) -> Option<BracedOp<'_>> {
                 all: doubled,
                 pattern: tail,
             }),
+        b'@' => match bytes {
+            [_, letter] if b"QEPAaKkUuL".contains(letter) => Some(BracedOp::Transform(*letter)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -240,7 +246,9 @@ mod tests {
             "${##}",
             "${1}",
             "${s}x${t}",
-            "${s@Q}",
+            "${s@Z}",
+            "${s@QQ}",
+            "${!s@Q}",
         ] {
             assert_eq!(parse_braced_word(word), None, "{word}");
         }

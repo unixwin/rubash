@@ -13,6 +13,16 @@ fn plain_text(value: &str) -> bool {
         .all(|b| (0x20..0x7f).contains(&b) || b == b'\n' || b == b'\t')
 }
 
+/// Text no later marker pass can touch: no control byte but newline and tab,
+/// and nothing in the private-use range the carriers live in. Unlike
+/// `plain_text` it admits multibyte characters, which the transforms' own
+/// functions handle by locale.
+fn marker_free(value: &str) -> bool {
+    value.chars().all(|c| {
+        matches!(c, '\n' | '\t') || !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c)
+    })
+}
+
 impl Executor {
     /// The value `name` reads when nothing about the read can be observed:
     /// outer `None` means the general walker has to do it.
@@ -56,7 +66,21 @@ impl Executor {
         } else {
             self.typed_scalar(word.name)?.map(Cow::Borrowed)
         };
-        value.as_deref().is_none_or(plain_text).then_some(value)
+        let admitted = match word.op {
+            // Escape decoding and prompt decoding can write carrier bytes,
+            // and a prompt string with `$` or a backquote runs code: all of
+            // that stays with the walker.
+            BracedOp::Transform(letter) => value.as_deref().is_none_or(|v| {
+                marker_free(v)
+                    && match letter {
+                        b'E' => !v.contains('\\'),
+                        b'P' => !v.contains(['$', '`', '\\']),
+                        _ => true,
+                    }
+            }),
+            _ => value.as_deref().is_none_or(plain_text),
+        };
+        admitted.then_some(value)
     }
 
     /// Concatenate literal text and typed references, or `None` to leave the
@@ -138,6 +162,15 @@ impl Executor {
         let result = match word.op {
             BracedOp::Value | BracedOp::Indirect => value.unwrap_or_default().into_owned(),
             BracedOp::Length => value.map_or(0, |v| v.len()).to_string(),
+            // The general path's own transform, on a value just admitted.
+            BracedOp::Transform(letter) => {
+                if word.subscript.is_some() {
+                    return None;
+                }
+                let spec = format!("{}@{}", word.name, char::from(letter));
+                self.expand_braced_transform_parameter(&spec)
+                    .filter(|result| marker_free(result))?
+            }
             // The value is ASCII (`plain_text`), so bytes are characters.
             BracedOp::Substring { offset, length } => value.map_or_else(String::new, |v| {
                 let start = offset.min(v.len());
