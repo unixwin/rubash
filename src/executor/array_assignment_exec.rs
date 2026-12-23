@@ -110,17 +110,29 @@ impl Executor {
         if matches!(name, "BASH_ALIASES" | "BASH_CMDS" | "DIRSTACK") {
             return None;
         }
+        // The subscript's shape first: a word this cannot take costs no lookups.
+        let raw = assignment.subscript_metadata.raw.as_str();
+        let source = if is_plain_literal_subscript(raw) {
+            None
+        } else {
+            let quoted = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"'));
+            let dollar = quoted.unwrap_or(raw).strip_prefix('$')?;
+            let source = dollar
+                .strip_prefix('{')
+                .and_then(|r| r.strip_suffix('}'))
+                .unwrap_or(dollar);
+            Some(is_shell_name(source).then_some(source)?)
+        };
         let raw_value = assignment.raw_value.as_str();
         let value = match classify_fast_plain_scalar_rhs(&assignment.value, Some(raw_value))? {
             FastPlainRhs::Literal(literal) => literal,
             FastPlainRhs::Var(source) => self.plain_element_variable(source)?,
             FastPlainRhs::Array(_) => return None,
         };
-        let raw = assignment.subscript_metadata.raw.as_str();
         let associative = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name)
             || self.is_assoc_parameter_array(name);
         let operator = assignment.operator.as_str();
-        if is_plain_literal_subscript(raw) {
+        let Some(source) = source else {
             // A literal key is its own expansion. A resolved value rides the
             // encoded key, as the splice below does.
             if associative && raw_value.contains('$') {
@@ -128,13 +140,7 @@ impl Executor {
                 return Some(format!("{name}[{key}]{operator}{value}"));
             }
             return Some(format!("{name}[{raw}]{operator}{value}"));
-        }
-        let quoted = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"'));
-        let dollar = quoted.unwrap_or(raw).strip_prefix('$')?;
-        let source = dollar
-            .strip_prefix('{')
-            .and_then(|r| r.strip_suffix('}'))
-            .unwrap_or(dollar);
+        };
         let key = self.plain_element_variable(source)?;
         if associative {
             // An empty key is an error worded from the raw spelling.
