@@ -1842,7 +1842,9 @@ mod registry_consistency {
         include_str!("external_file_builtins/cat_sed_mkfifo/mod.rs"),
         include_str!("external_file_builtins/cat_sed_mkfifo/helpers_and_sed_mkfifo.rs"),
         include_str!("external_file_builtins/options_diag.rs"),
-        include_str!("external_file_builtins/cp_node.rs"),
+        include_str!("external_file_builtins/cp_node/mod.rs"),
+        include_str!("external_file_builtins/cp_node/node_ops.rs"),
+        include_str!("external_file_builtins/cp_node/copy_preserve.rs"),
     );
     const SRC_EXTERNAL_INNER: &str = concat!(
         include_str!("external_inner/mod.rs"),
