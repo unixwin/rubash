@@ -391,7 +391,7 @@ impl Executor {
     /// reuses the parsed condition/body nodes; skipping only deterministic
     /// iterations preserves that evaluation order's one externally visible
     /// product, then the ordinary loop resumes for the final iteration.
-    fn while_counter_fast_shape(
+    pub(super) fn while_counter_fast_shape(
         &self,
         loop_command: &LoopCommand,
         body: &[CommandNode],
