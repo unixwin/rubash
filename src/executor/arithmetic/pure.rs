@@ -67,8 +67,49 @@ impl Executor {
     pub(in crate::executor) fn live_subscript(&self, subscript: &PureSubscript) -> Option<i64> {
         match subscript {
             PureSubscript::Literal(index) => Some(*index),
-            PureSubscript::Name(name) => canonical(self.live_scalar(name)?),
+            PureSubscript::Name(name) | PureSubscript::Var(name) => {
+                canonical(self.live_scalar(name)?)
+            }
+            PureSubscript::Quoted(_) => None,
             PureSubscript::Expr(text) => i64::try_from(self.pure_arith_value(text)?).ok(),
+        }
+    }
+
+    /// `${name[sub]}` with an optional default. An associative key is taken
+    /// as it stands or from a plain variable. An absent indexed element cannot
+    /// be told from an unproven one here, so it never takes the default.
+    fn braced_element(
+        &self,
+        name: &str,
+        subscript: &PureSubscript,
+        default: Option<i64>,
+    ) -> Option<i64> {
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        if !attrs.assoc {
+            return canonical(self.live_element(name, self.live_subscript(subscript)?)?);
+        }
+        if attrs.nameref || name.starts_with("BASH_") || !self.live_name(name) {
+            return None;
+        }
+        let number;
+        let key = match subscript {
+            PureSubscript::Literal(index) => {
+                number = index.to_string();
+                number.as_str()
+            }
+            PureSubscript::Name(word) => word.as_str(),
+            PureSubscript::Var(variable) | PureSubscript::Quoted(variable) => {
+                self.live_scalar(variable)?
+            }
+            PureSubscript::Expr(_) => return None,
+        };
+        // `@` and `*` name the whole array, and an empty key is diagnosed.
+        if matches!(key, "" | "@" | "*") || !plain_text(key) {
+            return None;
+        }
+        match self.assoc_element_value_settled(name, key)? {
+            Some(value) if !value.is_empty() => canonical(&value),
+            _ => default,
         }
     }
 
@@ -87,6 +128,9 @@ impl Executor {
             }
             PureLeaf::Element(name, subscript) => {
                 canonical(self.live_element(name, self.live_subscript(subscript)?)?)
+            }
+            PureLeaf::Braced(name, subscript, default) => {
+                self.braced_element(name, subscript, *default)
             }
             PureLeaf::ElementLength(name, subscript) => {
                 let value = self.live_element(name, self.live_subscript(subscript)?)?;
@@ -151,6 +195,32 @@ mod tests {
             ("RANDOM", None),
             ("\"1\"", None),
             ("$(echo 1)", None),
+        ] {
+            assert_eq!(executor.pure_arith_value(body), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn associative_reads_answer_only_what_the_cell_proves() {
+        let executor = run("declare -A f=([k]=4 ['a b']=7 [w]=x); declare -a n=(3); \
+             k=k; l='a b'; m=none; at=@; e=");
+        for (body, expected) in [
+            ("${f[k]}+1", Some(5)),
+            ("${f[$k]}+${f[\"$l\"]}", Some(11)),
+            ("${f[\"$m\"]:-0}+1", Some(1)),
+            ("5-${f[\"$m\"]:--1}", None),
+            ("${f[m]:-9}", Some(9)),
+            ("${f[$m]}+1", None),
+            ("${f[w]:-0}", None),
+            ("${f[\"$at\"]:-0}", None),
+            ("${f[\"$e\"]:-0}", None),
+            ("${f[\"$unset\"]:-0}", None),
+            ("${f[k]:-x}", None),
+            ("f[k]+1", None),
+            ("${n[0]:-8}", Some(3)),
+            ("${n[1]:-8}", None),
+            ("${n[\"$e\"]}", None),
+            ("${g[k]:-0}", None),
         ] {
             assert_eq!(executor.pure_arith_value(body), expected, "{body}");
         }

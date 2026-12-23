@@ -605,6 +605,8 @@ pub(in crate::executor) enum PureLeaf {
     Length(String),
     /// `a[i]`, `${a[i]}`
     Element(String, PureSubscript),
+    /// `${a[k]}`, `${a[k]:-7}`: the only form that reads an associative array.
+    Braced(String, PureSubscript, Option<i64>),
     /// `${#a[i]}`
     ElementLength(String, PureSubscript),
 }
@@ -612,7 +614,13 @@ pub(in crate::executor) enum PureLeaf {
 #[derive(Clone, Debug)]
 pub(in crate::executor) enum PureSubscript {
     Literal(i64),
+    /// A bare word: a variable for an indexed array, the key itself for an
+    /// associative one.
     Name(String),
+    /// `$k`
+    Var(String),
+    /// `"$k"`, for associative arrays only.
+    Quoted(String),
     /// `i%3`, `i&3`: names, numbers and operators, no expansion or nested
     /// subscript.
     Expr(String),
@@ -757,9 +765,16 @@ fn subscript_at(body: &str, at: usize) -> Option<(PureSubscript, usize)> {
         }
         PureSubscript::Literal(inner.parse().ok()?)
     } else {
-        let name = inner.strip_prefix('$').unwrap_or(inner);
-        if name_end(name.as_bytes(), 0) == Some(name.len()) {
-            PureSubscript::Name(name.to_owned())
+        let whole = |name: &str| name_end(name.as_bytes(), 0) == Some(name.len());
+        let quoted = inner
+            .strip_prefix("\"$")
+            .and_then(|rest| rest.strip_suffix('"'));
+        if whole(inner) {
+            PureSubscript::Name(inner.to_owned())
+        } else if let Some(name) = inner.strip_prefix('$').filter(|name| whole(name)) {
+            PureSubscript::Var(name.to_owned())
+        } else if let Some(name) = quoted.filter(|name| whole(name)) {
+            PureSubscript::Quoted(name.to_owned())
         } else if bytes
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || b"_+-*/%&|^ ()".contains(b))
@@ -770,6 +785,24 @@ fn subscript_at(body: &str, at: usize) -> Option<(PureSubscript, usize)> {
         }
     };
     Some((subscript, close + 1))
+}
+
+/// An optional `:-7` at `at`, and where it ends.
+fn literal_default(body: &str, at: usize) -> Option<(Option<i64>, usize)> {
+    let Some(rest) = body[at..].strip_prefix(":-") else {
+        return Some((None, at));
+    };
+    let text = &rest[..rest.find('}')?];
+    let digits = text.strip_prefix('-').unwrap_or(text).as_bytes();
+    let canonical = !digits.is_empty()
+        && digits.len() <= 18
+        && digits.iter().all(u8::is_ascii_digit)
+        && (digits.len() == 1 || digits[0] != b'0')
+        && text != "-0";
+    if !canonical {
+        return None;
+    }
+    Some((Some(text.parse().ok()?), at + 2 + text.len()))
 }
 
 /// The expansion starting at the `$` at `at`, and where it ends.
@@ -785,12 +818,12 @@ fn dollar_leaf(body: &str, at: usize) -> Option<(PureLeaf, usize)> {
             let name = body[start..end].to_owned();
             let (leaf, end) = if bytes.get(end) == Some(&b'[') {
                 let (subscript, end) = subscript_at(body, end)?;
-                let leaf = if length {
-                    PureLeaf::ElementLength(name, subscript)
+                if length {
+                    (PureLeaf::ElementLength(name, subscript), end)
                 } else {
-                    PureLeaf::Element(name, subscript)
-                };
-                (leaf, end)
+                    let (default, end) = literal_default(body, end)?;
+                    (PureLeaf::Braced(name, subscript, default), end)
+                }
             } else if length {
                 (PureLeaf::Length(name), end)
             } else {
