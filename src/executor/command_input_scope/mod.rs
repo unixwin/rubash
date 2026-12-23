@@ -839,13 +839,9 @@ impl Executor {
                         Some(&spawn_plan),
                     ) {
                         let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-                        let saved_function_stdin =
-                            self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-                        let saved_function_stdin_offset = self
-                            .shell_state
-                            .env_vars
-                            .get(FUNCTION_STDIN_OFFSET)
-                            .cloned();
+                        let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                        let saved_function_stdin_offset =
+                            self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                         self.fd_table
                             .open_input(0, FdReadEndpoint::File(file_fd), false);
                         // rubash#3605: a real fd-0 endpoint bound by the
@@ -855,8 +851,6 @@ impl Executor {
                         // do_redirection_internal after do_piping), so an
                         // async child inherits the file, not the staged
                         // payload. The guard restores the pair at scope end.
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN);
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                         return Ok(Some(CommandFd0InputGuard {
                             saved_fd0_entry,
                             saved_function_stdin,
@@ -874,20 +868,14 @@ impl Executor {
                         self.process_substitution_output_bytes_timed(&source)
                     {
                         let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-                        let saved_function_stdin =
-                            self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-                        let saved_function_stdin_offset = self
-                            .shell_state
-                            .env_vars
-                            .get(FUNCTION_STDIN_OFFSET)
-                            .cloned();
+                        let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                        let saved_function_stdin_offset =
+                            self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                         self.fd_table.open_input(
                             0,
                             FdReadEndpoint::process_substitution_bytes(output),
                             false,
                         );
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN);
-                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                         self.fd_table.set_input_offset(0, 0);
                         if let Some(timing) = body_timing {
                             self.fd_table.set_input_timing(0, timing);
@@ -928,20 +916,14 @@ impl Executor {
                 ));
                 if let Some((data, offset, timing)) = self.procsub_stream_lookup(&path) {
                     let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-                    let saved_function_stdin =
-                        self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-                    let saved_function_stdin_offset = self
-                        .shell_state
-                        .env_vars
-                        .get(FUNCTION_STDIN_OFFSET)
-                        .cloned();
+                    let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                    let saved_function_stdin_offset =
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                     self.fd_table.open_input(
                         0,
                         FdReadEndpoint::process_substitution_bytes(data),
                         false,
                     );
-                    self.shell_state.env_vars.remove(FUNCTION_STDIN);
-                    self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                     self.fd_table.set_input_offset(0, offset);
                     if let Some(timing) = timing {
                         self.fd_table.set_input_timing(0, timing);
@@ -980,18 +962,12 @@ impl Executor {
                 if crate::special_paths::is_net_redirect_target(&target) {
                     let file = self.open_net_redirect(&target)?;
                     let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-                    let saved_function_stdin =
-                        self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-                    let saved_function_stdin_offset = self
-                        .shell_state
-                        .env_vars
-                        .get(FUNCTION_STDIN_OFFSET)
-                        .cloned();
+                    let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
+                    let saved_function_stdin_offset =
+                        self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                     let file_fd = FileFd::from_redirect_file(file, target.into());
                     self.fd_table
                         .open_input(0, FdReadEndpoint::File(file_fd), false);
-                    self.shell_state.env_vars.remove(FUNCTION_STDIN);
-                    self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
                     return Ok(Some(CommandFd0InputGuard {
                         saved_fd0_entry,
                         saved_function_stdin,
@@ -1031,18 +1007,13 @@ impl Executor {
             // is unconditional, and this branch never rewrites the text
             // channel — the guard must put back exactly what it found.
             let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-            let saved_function_stdin = self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-            let saved_function_stdin_offset = self
-                .shell_state
-                .env_vars
-                .get(FUNCTION_STDIN_OFFSET)
-                .cloned();
+            let saved_function_stdin = self.shell_state.env_vars.remove(FUNCTION_STDIN);
+            let saved_function_stdin_offset =
+                self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
             self.fd_table
                 .open_input(0, FdReadEndpoint::File(file), false);
             // rubash#3605: same real-endpoint supersedes-mirror rule as
             // the arms above (GNU do_redirections after do_piping).
-            self.shell_state.env_vars.remove(FUNCTION_STDIN);
-            self.shell_state.env_vars.remove(FUNCTION_STDIN_OFFSET);
             return Ok(Some(CommandFd0InputGuard {
                 saved_fd0_entry,
                 saved_function_stdin,
@@ -1059,16 +1030,12 @@ impl Executor {
             return Ok(None);
         };
         let saved_fd0_entry = self.fd_table.saved_entry(0)?;
-        let saved_function_stdin = self.shell_state.env_vars.get(FUNCTION_STDIN).cloned();
-        let saved_function_stdin_offset = self
+        let saved_function_stdin = self
             .shell_state
             .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .cloned();
-        self.shell_state
-            .env_vars
             .insert(FUNCTION_STDIN.to_string(), input);
-        self.shell_state
+        let saved_function_stdin_offset = self
+            .shell_state
             .env_vars
             .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
         // rubash#1141: the rebound FUNCTION_STDIN is locally produced

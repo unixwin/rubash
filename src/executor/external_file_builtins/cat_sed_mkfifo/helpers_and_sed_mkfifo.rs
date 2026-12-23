@@ -184,7 +184,7 @@ impl Executor {
         if self.fd_table.is_closed(0) {
             return false;
         }
-        if self.function_stdin_remaining().is_some() {
+        if self.shell_state.env_vars.contains_key(FUNCTION_STDIN) {
             return false;
         }
         if self.fd_table.input_snapshot_bytes(0).is_some() {
