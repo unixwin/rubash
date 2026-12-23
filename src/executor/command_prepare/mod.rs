@@ -752,7 +752,18 @@ impl Executor {
                         }
                     }
                 }
-                None => return false,
+                // Alone only: a later word falling back would re-run this
+                // binding, and a subscript may depend on what it changed.
+                Some(FastPlainRhs::Array(read)) if cmd.assignments.len() == 1 => {
+                    let Some(value) = self.plain_array_read(read) else {
+                        return false;
+                    };
+                    let value = value.into_owned();
+                    if self.bind_marks_free_scalar(name, &value) != Some(true) {
+                        return false;
+                    }
+                }
+                Some(FastPlainRhs::Array(_)) | None => return false,
             }
         }
         true
@@ -2828,6 +2839,9 @@ impl Executor {
             && cmd.words.first().is_none_or(|first| first != "[[")
         {
             return vec![word.to_string()];
+        }
+        if let Some(value) = self.plain_quoted_array_word(cmd, index, word, raw) {
+            return vec![value];
         }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)

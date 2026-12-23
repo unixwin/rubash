@@ -1,3 +1,4 @@
+use super::arrays::{array_read_rhs, ArrayRead};
 use super::*;
 use crate::executor::embedded_mutations::collect_command_substitution_source;
 use crate::executor::markers::{
@@ -31,6 +32,8 @@ pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
 pub(in crate::executor) enum FastPlainRhs<'a> {
     Literal(&'a str),
     Var(&'a str),
+    /// `${a[s]}` and its length/default shapes (arrays/plain_read.rs).
+    Array(ArrayRead<'a>),
 }
 
 /// Classify a plain scalar assignment RHS (`name=literal`, `name=$var`,
@@ -40,6 +43,9 @@ pub(in crate::executor) fn classify_fast_plain_scalar_rhs<'a>(
     raw: Option<&'a str>,
 ) -> Option<FastPlainRhs<'a>> {
     let raw = raw?;
+    if let Some(read) = array_read_rhs(value, raw) {
+        return Some(FastPlainRhs::Array(read));
+    }
     if value == raw {
         if let Some(inner) = raw.strip_prefix("${").and_then(|r| r.strip_suffix('}')) {
             if is_shell_name(inner) && !matches!(inner, "RANDOM" | "SRANDOM") {
@@ -576,6 +582,14 @@ impl Executor {
     // subst.c:3524 do_assignment_internal; variables.c:3225 bind_variable).
     fn fast_plain_scalar_rhs(&self, value: &str, raw: Option<&str>) -> Option<String> {
         let raw = raw?;
+        if let Some(read) = array_read_rhs(value, raw) {
+            if self.shell_state.env_vars.shell_option_enabled("nounset") {
+                return None;
+            }
+            return self
+                .plain_array_read(read)
+                .map(std::borrow::Cow::into_owned);
+        }
         if value == raw {
             // Whole-word braced simple parameter `NAME=${name}`: GNU
             // subst.c:9777 parameter_brace_expand takes the same
