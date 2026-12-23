@@ -239,7 +239,9 @@ impl GlobSegments {
 /// The matcher units of a value, with the byte offset of every unit boundary.
 struct ValueUnits {
     units: Vec<char>,
-    offsets: Vec<usize>,
+    /// Byte offset of every unit boundary; `None` when unit and byte indices
+    /// coincide (an ASCII value).
+    offsets: Option<Vec<usize>>,
     /// Some unit is the doubled `U+E000 U+E000` spelling of one U+E000.
     doubled_sentinel: bool,
 }
@@ -251,6 +253,21 @@ struct ValueUnits {
 /// data char on its own. `None` when the value carries a quoting or payload
 /// spelling that only the slice matcher stages.
 fn value_units(value: &str, staged: bool) -> Option<ValueUnits> {
+    if value.is_ascii() {
+        let units = value
+            .bytes()
+            .map(|byte| match char::from(byte) {
+                CTLESC => None,
+                ch if staged && byte < 0x20 => char::from_u32(BYTE_CHAR_BASE + u32::from(ch)),
+                ch => Some(ch),
+            })
+            .collect::<Option<Vec<char>>>()?;
+        return Some(ValueUnits {
+            units,
+            offsets: None,
+            doubled_sentinel: false,
+        });
+    }
     let mut units = Vec::with_capacity(value.len());
     let mut offsets = Vec::with_capacity(value.len() + 1);
     let mut doubled_sentinel = false;
@@ -284,9 +301,15 @@ fn value_units(value: &str, staged: bool) -> Option<ValueUnits> {
     offsets.push(value.len());
     Some(ValueUnits {
         units,
-        offsets,
+        offsets: Some(offsets),
         doubled_sentinel,
     })
+}
+
+impl ValueUnits {
+    fn offset(&self, unit: usize) -> usize {
+        self.offsets.as_ref().map_or(unit, |offsets| offsets[unit])
+    }
 }
 
 /// The value's units and the pattern chars to match them with. `None` means
@@ -320,16 +343,16 @@ pub(super) fn replace_plain_glob(
     nocase: bool,
 ) -> Option<String> {
     let (value_units, pattern) = staged_pair(value, pattern)?;
-    let ValueUnits { units, offsets, .. } = value_units;
+    let units = &value_units.units;
     let mut glob = GlobSegments::compile(pattern, nocase);
     let mut rightmost = None;
     let mut output = String::new();
     let mut copied = 0;
     let mut cursor = 0;
     while cursor < units.len() {
-        match glob.longest_match(&units, cursor, &mut rightmost) {
+        match glob.longest_match(units, cursor, &mut rightmost) {
             Outcome::End(end) => {
-                let (from, to) = (offsets[cursor], offsets[end]);
+                let (from, to) = (value_units.offset(cursor), value_units.offset(end));
                 output.push_str(&value[copied..from]);
                 output.push_str(&replacement(&value[from..to]));
                 copied = to;
@@ -369,6 +392,24 @@ fn raw_bytes_are_ascii(pattern: &str) -> bool {
     true
 }
 
+/// The pattern as one unit per byte, for matching against raw value bytes:
+/// a literal private-use character is as many bytes as any other text.
+fn byte_pattern_units(pattern: &str) -> Option<Vec<char>> {
+    let mut units = Vec::new();
+    for ch in stage_pattern_match_units(pattern, false) {
+        let code = ch as u32;
+        if code < 0x80 || (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&code) {
+            units.push(ch);
+        } else {
+            let mut encoded = [0; 4];
+            for &byte in ch.encode_utf8(&mut encoded).as_bytes() {
+                units.push(char::from_u32(BYTE_CHAR_BASE + u32::from(byte))?);
+            }
+        }
+    }
+    Some(units)
+}
+
 /// `${v#pat}` / `${v%pat}` and their longest-match forms for a non-extglob
 /// pattern: the matching end (or start) is computed from the segments instead
 /// of running the matcher on every candidate slice. GNU removal ignores
@@ -396,7 +437,7 @@ pub(in crate::executor) fn remove_plain_glob(
                 _ => char::from_u32(BYTE_CHAR_BASE + u32::from(byte)),
             })
             .collect::<Option<Vec<char>>>()?;
-        let pattern = stage_pattern_match_units(pattern, true);
+        let pattern = byte_pattern_units(pattern)?;
         let Some(cut) = removal_cut(pattern, &units, anchor, longest) else {
             return Some(value.to_string());
         };
@@ -412,7 +453,7 @@ pub(in crate::executor) fn remove_plain_glob(
     let Some(cut) = removal_cut(pattern, &value_units.units, anchor, longest) else {
         return Some(value.to_string());
     };
-    let cut = value_units.offsets[cut];
+    let cut = value_units.offset(cut);
     Some(match anchor {
         Anchor::Prefix => value[cut..].to_string(),
         Anchor::Suffix => value[..cut].to_string(),
