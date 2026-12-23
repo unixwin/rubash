@@ -132,21 +132,13 @@ impl Executor {
         let pattern: std::borrow::Cow<'_, str> = if plain_pattern {
             std::borrow::Cow::Borrowed(pattern)
         } else {
-            let unescaped: std::borrow::Cow<'_, str> = if pattern.contains(r"\/")
-                || pattern.contains([
+            let unescaped = pattern.replace(r"\/", "/").replace(
+                [
                     crate::executor::markers::DATA_BACKSLASH,
                     crate::executor::markers::DATA_DQUOTE,
-                ]) {
-                std::borrow::Cow::Owned(pattern.replace(r"\/", "/").replace(
-                    [
-                        crate::executor::markers::DATA_BACKSLASH,
-                        crate::executor::markers::DATA_DQUOTE,
-                    ],
-                    "/",
-                ))
-            } else {
-                std::borrow::Cow::Borrowed(pattern)
-            };
+                ],
+                "/",
+            );
             std::borrow::Cow::Owned(self.expand_parameter_pattern_word(&unescaped))
         };
         let replacement: std::borrow::Cow<'_, str> = if plain_replacement {
