@@ -865,8 +865,8 @@ fn compile_template(body: &str) -> Option<ArithTemplate> {
                 continue;
             }
             let (subscript, next) = subscript_at(body, end)?;
-            // `a[i]++` and `a[i]=v` parse as writes to the placeholder and
-            // are refused when evaluated.
+            // `a[i]++` and `a[i]=v` parse as writes to the placeholder,
+            // which are refused below.
             (PureLeaf::Element(body[at..end].to_owned(), subscript), next)
         } else {
             // Quotes, backslashes, substitutions and braces are not ours.
@@ -883,10 +883,20 @@ fn compile_template(body: &str) -> Option<ArithTemplate> {
         leaves.push((leaf, after_sign));
         at = end;
     }
-    Some(ArithTemplate {
-        compiled: compile_arith_expr(&text)?,
-        leaves,
-    })
+    let compiled = compile_arith_expr(&text)?;
+    // Refuse writes at compile time: in an untaken branch `eval` never
+    // reaches them, and `0 && $x++` must still be GNU's syntax error.
+    let writes = compiled.nodes.iter().any(|node| {
+        matches!(
+            node,
+            ArithNode::PreInc(_)
+                | ArithNode::PreDec(_)
+                | ArithNode::PostInc(_)
+                | ArithNode::PostDec(_)
+                | ArithNode::Assign { .. }
+        )
+    });
+    (!writes).then_some(ArithTemplate { compiled, leaves })
 }
 
 pub(in crate::executor::arithmetic) fn lookup_or_compile_template(
