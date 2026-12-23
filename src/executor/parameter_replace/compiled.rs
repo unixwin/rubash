@@ -284,10 +284,11 @@ struct ValueUnits<'a> {
 /// spelling that only the slice matcher stages.
 fn value_units(value: &str, staged: bool) -> Option<ValueUnits<'_>> {
     if value.is_ascii() {
-        if value.contains(CTLESC) {
+        // An ASCII value holds no marker pair, so the byte scan is exact.
+        let bytes = value.as_bytes();
+        if bytes.iter().any(|&byte| char::from(byte) == CTLESC) {
             return None;
         }
-        let bytes = value.as_bytes();
         return Some(ValueUnits {
             units: Units::Ascii { bytes, staged },
             offsets: None,
