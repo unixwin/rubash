@@ -653,15 +653,6 @@ impl Executor {
         }
     }
 
-    /// GNU verify_substring_values' `len` (subst.c:8428-8452): the bound
-    /// an offset is range-checked against, by value kind — VT_POSPARMS
-    /// (`@`/`*`): `number_of_args() + 1`, plus one when the offset is 0
-    /// (counting from $0); VT_ARRAYVAR under `[@]`/`[*]`: assoc element
-    /// count / indexed max index, plus one for a negative offset;
-    /// VT_VARIABLE / VT_ARRAYMEMBER: the value's character length.
-    /// `None` when this layer cannot price the bound (e.g. no storage
-    /// rendering for the array); the caller then keeps the eager
-    /// evaluation order rather than guessing.
     /// The element count and highest index of an ordinary array named by a
     /// `name[@]` / `name[*]` operand, read from the parsed view: the slice
     /// verdicts need no element text, so none is rendered or cloned. `None`
@@ -698,6 +689,15 @@ impl Executor {
         })
     }
 
+    /// GNU verify_substring_values' `len` (subst.c:8428-8452): the bound
+    /// an offset is range-checked against, by value kind — VT_POSPARMS
+    /// (`@`/`*`): `number_of_args() + 1`, plus one when the offset is 0
+    /// (counting from $0); VT_ARRAYVAR under `[@]`/`[*]`: assoc element
+    /// count / indexed max index, plus one for a negative offset;
+    /// VT_VARIABLE / VT_ARRAYMEMBER: the value's character length.
+    /// `None` when this layer cannot price the bound (e.g. no storage
+    /// rendering for the array); the caller then keeps the eager
+    /// evaluation order rather than guessing.
     fn substring_offset_bound(&self, var_name: &str, offset: isize) -> Option<i128> {
         // rubash#4633: for `!src` indirect operands (including `!y[@]`,
         // `!y[*]`, `!y[0]`), range-check the offset against the RESOLVED
