@@ -1182,7 +1182,7 @@ impl IndexedDecodeBase<'_> {
     }
 }
 
-/// True when `token is a field-split transport word whose fields are all
+/// True when `token` is a field-split transport word whose fields are all
 /// final data: no glob, brace, subscript, escape or carrier character, so
 /// quote removal, pathname expansion and marker decoding are each the
 /// identity on every field and only the split itself is left to do.
