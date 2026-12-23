@@ -770,6 +770,11 @@ impl Executor {
             if array_name == "GROUPS" && !self.groups_shadowed() {
                 return Some(self.groups_words().len().to_string());
             }
+            // A visible array with a current cell is set: no nounset case,
+            // and no storage render just to count it.
+            if self.plain_array_cell(array_name).is_some() {
+                return Some(self.array_length(array_name).to_string());
+            }
             let storage = self.parameter_array_storage(array_name);
             let resolved = self
                 .resolved_variable_name(array_name)

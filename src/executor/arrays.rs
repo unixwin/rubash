@@ -5,7 +5,10 @@
 
 mod executor;
 mod mapfile;
+mod plain_read;
 mod storage;
+
+pub(super) use plain_read::{array_read_rhs, ArrayRead};
 
 pub(super) use mapfile::split_mapfile_input;
 pub(crate) use storage::{ansic_quote, ansic_shouldquote};

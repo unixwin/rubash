@@ -803,9 +803,10 @@ pub(crate) fn bash_assoc_order(
     nbuckets: usize,
 ) -> Vec<(usize, (String, String))> {
     // First occurrence fixes the slot; last occurrence supplies the value.
-    let mut first_index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    let mut last_index: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    let mut unique: Vec<usize> = Vec::new();
+    let mut first_index: rustc_hash::FxHashMap<&str, usize> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
+    let mut last_index = first_index.clone();
+    let mut unique: Vec<usize> = Vec::with_capacity(entries.len());
     for (index, (key, _)) in entries.iter().enumerate() {
         if first_index.contains_key(key.as_str()) {
             // A repeated key keeps the slot its first occurrence claimed and
@@ -857,14 +858,14 @@ pub(in crate::executor) fn assoc_hash_ordered_entries(
     value: &str,
     nbuckets: usize,
 ) -> Vec<(String, String)> {
-    bash_assoc_order(&assoc_entries(value), nbuckets)
+    bash_assoc_order(&assoc_entries_cached(value), nbuckets)
         .into_iter()
         .map(|(_, entry)| entry)
         .collect()
 }
 
 pub(in crate::executor) fn assoc_hash_ordered_values(value: &str, nbuckets: usize) -> Vec<String> {
-    bash_assoc_order(&assoc_entries(value), nbuckets)
+    bash_assoc_order(&assoc_entries_cached(value), nbuckets)
         .into_iter()
         .map(|(_, (_, entry_value))| entry_value)
         .collect()
