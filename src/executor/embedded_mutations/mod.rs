@@ -454,6 +454,12 @@ impl Executor {
         // against the live environment, so in-pass bindings are visible
         // to later fragments in document order. Ordinary words keep the
         // pre-scan: their render pass is `&self` and relies on it.
+        if word
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'$' | b'`' | b'\\' | b'\'' | b'"'))
+        {
+            return word.to_string();
+        }
         if !in_order {
             self.apply_parameter_assignment_expansions_in_word(word);
         }
@@ -519,11 +525,18 @@ impl Executor {
         // arm: a comsub-suffixed alternate half is re-protected by the
         // enclosing walker's `${` splice (protect_rhs_value) before the
         // enclosing trailing pass, so the fold stays fixed there too.
+        if expanded.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+            return expanded;
+        }
         let expanded = if restore_rhs_data || alternate {
-            crate::executor::markers::restore_bare_sentinels(
+            match crate::executor::markers::restore_bare_sentinel_cow(
                 &expanded,
-                &[(crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH, "\\")],
-            )
+                crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH,
+                "\\",
+            ) {
+                std::borrow::Cow::Borrowed(_) => expanded,
+                std::borrow::Cow::Owned(restored) => restored,
+            }
         } else {
             expanded
         };
@@ -564,15 +577,25 @@ impl Executor {
         // (assignment rhs, quoted alternates) drops them like GNU's
         // dequote_list.
         if alternate || preserve_quoted_nulls {
-            restored.into_owned()
+            match restored {
+                std::borrow::Cow::Borrowed(_) => expanded,
+                std::borrow::Cow::Owned(s) => s,
+            }
         } else {
             // E400-aware (rubash#2882): drop only the BARE quoted-null
             // carrier; a typed `$'\uE002'` rides as an E400-escaped pair
             // and is user data, not a quoted null.
-            crate::executor::markers::restore_bare_sentinels(
+            match crate::executor::markers::restore_bare_sentinel_cow(
                 &restored,
-                &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
-            )
+                crate::executor::markers::QUOTED_NULL_MARKER,
+                "",
+            ) {
+                std::borrow::Cow::Borrowed(_) => match restored {
+                    std::borrow::Cow::Borrowed(_) => expanded,
+                    std::borrow::Cow::Owned(s) => s,
+                },
+                std::borrow::Cow::Owned(s) => s,
+            }
         }
     }
 
@@ -620,7 +643,7 @@ impl Executor {
                 std::borrow::Cow::Borrowed(value)
             }
         }
-        let mut output = String::new();
+        let mut output = String::with_capacity(word.len());
         let mut chars = word.chars().peekable();
         let mut in_double = false;
         // Top-level `${` ordinal for the cross-pass subscript-eval memo —
@@ -1210,7 +1233,7 @@ impl Executor {
                 // header line offset) and its comsub ordinal. The mark
                 // is set at the dispatch below, after the body scan.
                 let site_prefix_newlines = word
-                    [..word.len() - chars.clone().collect::<String>().len()]
+                    [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                     .matches('\n')
                     .count();
                 let site_ordinal = comsub_ordinal;
@@ -1575,8 +1598,8 @@ impl Executor {
                             // still starts at the `{`, so the `$` sits one byte
                             // before the remaining suffix.
                             let frag_start = in_order.then(|| {
-                                let suffix: String = chars.clone().collect();
-                                word.len() - suffix.len() - 1
+                                let suffix_len: usize = chars.clone().map(char::len_utf8).sum();
+                                word.len() - suffix_len - 1
                             });
                             if let Some(value) =
                                 self.expand_current_shell_braced_substitution(&mut chars)
@@ -1666,16 +1689,18 @@ impl Executor {
                                 } else {
                                     let (name, terminated) =
                                         collect_braced_parameter_body(&mut chars);
-                                    if self.no_closing_brace_verdict(
-                                        &name,
-                                        terminated,
-                                        matches!(
-                                            context,
-                                            SubstitutionQuoteContext::DoubleQuoted
-                                                | SubstitutionQuoteContext::HereDocument
-                                        ) || in_double,
-                                        &format!("\"{word}\""),
-                                    ) {
+                                    if !terminated
+                                        && self.no_closing_brace_verdict(
+                                            &name,
+                                            terminated,
+                                            matches!(
+                                                context,
+                                                SubstitutionQuoteContext::DoubleQuoted
+                                                    | SubstitutionQuoteContext::HereDocument
+                                            ) || in_double,
+                                            &format!("\"{word}\""),
+                                        )
+                                    {
                                         return BracedFragmentControl::Continue;
                                     }
                                     if let Some(start) = frag_start {
@@ -1717,16 +1742,18 @@ impl Executor {
                                 }
                             } else {
                                 let (name, terminated) = collect_braced_parameter_body(&mut chars);
-                                if self.no_closing_brace_verdict(
-                                    &name,
-                                    terminated,
-                                    matches!(
-                                        context,
-                                        SubstitutionQuoteContext::DoubleQuoted
-                                            | SubstitutionQuoteContext::HereDocument
-                                    ) || in_double,
-                                    &format!("\"{word}\""),
-                                ) {
+                                if !terminated
+                                    && self.no_closing_brace_verdict(
+                                        &name,
+                                        terminated,
+                                        matches!(
+                                            context,
+                                            SubstitutionQuoteContext::DoubleQuoted
+                                                | SubstitutionQuoteContext::HereDocument
+                                        ) || in_double,
+                                        &format!("\"{word}\""),
+                                    )
+                                {
                                     return BracedFragmentControl::Continue;
                                 }
                                 if let Some(start) = frag_start {
@@ -1805,7 +1832,7 @@ impl Executor {
                     // a forced comsub, or a plain comsub; the &self
                     // walker enumerates identically.
                     let site_prefix_newlines = word
-                        [..word.len() - chars.clone().collect::<String>().len()]
+                        [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                         .matches('\n')
                         .count();
                     let site_ordinal = comsub_ordinal;
