@@ -2,6 +2,8 @@
 
 mod common;
 
+#[path = "issues_4600_4799/dossier_printf_pins.rs"]
+mod dossier_printf_pins;
 #[path = "issues_4600_4799/issue4607_windows_ctrl_quit_regressions.rs"]
 mod issue4607_windows_ctrl_quit_regressions;
 #[path = "issues_4600_4799/issue4635_cd_physical_collapse_slashes.rs"]
