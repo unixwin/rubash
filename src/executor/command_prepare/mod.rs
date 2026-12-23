@@ -1,4 +1,5 @@
 mod ifs_marks;
+mod inert_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -1737,15 +1738,26 @@ impl Executor {
         if cmd.words.len() < 2 {
             return None;
         }
+        // expw hotspot H10: `[[` keeps quoting-sensitive operands (a
+        // quoted right-hand side matches literally); it never takes the
+        // quoted-literal admission below.
+        let conditional =
+            cmd.conditional_command.is_some() || cmd.words.first().is_some_and(|word| word == "[[");
         for (index, word) in cmd.words.iter().enumerate() {
-            if !crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
-                return None;
-            }
-            let raw_matches = cmd
-                .word_metadata
-                .get(index)
-                .is_some_and(|metadata| metadata.raw == *word);
-            if !raw_matches {
+            let metadata = cmd.word_metadata.get(index)?;
+            let admitted = if metadata.raw == *word {
+                crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
+            } else {
+                // expw hotspot H10: a word whose raw text is inert
+                // characters plus quote delimiters, and whose cooked
+                // text is exactly that raw with the delimiters removed,
+                // expands to its cooked text as one field (GNU
+                // expand_word_internal: quoted characters are pushed
+                // CTLESC-protected, there is no expansion result to
+                // split, and dequote_string removes only the CTLESCs).
+                !conditional && is_quoted_literal_word(&metadata.raw, word)
+            };
+            if !admitted {
                 return None;
             }
         }
@@ -2065,14 +2077,7 @@ impl Executor {
                         // The expanded value carries CTLESC markers between the
                         // metacharacters (`<` CTLESC `(`), so compare against the
                         // dequoted form.
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains("<(")
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains(">(")
+                        || ctlesc_transparent_procsub_opener(&metadata.value)
                 })
             }
         }
@@ -2373,6 +2378,7 @@ impl Executor {
 
         if !is_conditional_cmd {
             let mut words = Vec::new();
+            let mut open_fds_cache: Option<Vec<u32>> = None;
             for (word, suppress_glob, source_glob_pattern) in expanded_words {
                 // W_ARRAYREF rides as an in-band prefix through expansion;
                 // strip it for pathname matching and re-attach to each
@@ -2405,12 +2411,24 @@ impl Executor {
                     words.push(remark(materialized));
                 } else {
                     let glob_pattern = source_glob_pattern.as_deref().unwrap_or(word_text);
-                    match pathname_expand_word(
-                        glob_pattern,
-                        &self.shell_state.env_vars,
-                        &self.shell_state.cwd,
-                        &self.open_fds(),
-                    ) {
+                    // expw hotspot H4: `open_fds()` walks the fd table and
+                    // allocates a Vec; it used to run for every unsuppressed
+                    // word even though pathname_expand_word rejects a
+                    // metacharacter-free word before reading it. Ask the
+                    // exact pre-admission first and build the fd list at
+                    // most once per command.
+                    let outcome = if crate::executor::glob::pathname_word_may_glob(glob_pattern) {
+                        let open_fds = open_fds_cache.get_or_insert_with(|| self.open_fds());
+                        pathname_expand_word(
+                            glob_pattern,
+                            &self.shell_state.env_vars,
+                            &self.shell_state.cwd,
+                            open_fds,
+                        )
+                    } else {
+                        PathnameExpansion::NoMatch
+                    };
+                    match outcome {
                         PathnameExpansion::Matches(matches) => {
                             words.extend(matches.into_iter().map(|value| {
                                 remark(value.replace(crate::executor::markers::DATA_SQUOTE, "'"))
@@ -2717,19 +2735,29 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
-        let memo_key = (
-            index,
-            word.to_string(),
-            raw.map(std::string::ToString::to_string),
-        );
-        if let Some(cached) = self
-            .pipeline_stage_word_memo
-            .borrow()
-            .as_ref()
-            .and_then(|map| map.get(&memo_key).cloned())
-        {
-            return cached;
-        }
+        // expw hotspot H1: the memo is only live inside a pipeline-stage
+        // expansion (`pipeline_stage_word_memo` is `None` for every plain
+        // command), so build the owned `(index, word, raw)` key only when
+        // a map exists — two String allocations per command word otherwise
+        // bought nothing. Same lookup, same insert, same restore order.
+        let memo_key = if self.pipeline_stage_word_memo.borrow().is_some() {
+            let memo_key = (
+                index,
+                word.to_string(),
+                raw.map(std::string::ToString::to_string),
+            );
+            if let Some(cached) = self
+                .pipeline_stage_word_memo
+                .borrow()
+                .as_ref()
+                .and_then(|map| map.get(&memo_key).cloned())
+            {
+                return cached;
+            }
+            Some(memo_key)
+        } else {
+            None
+        };
         let saved_memo = self.pipeline_stage_word_memo.take();
         let saved_frame = self
             .comsub_site_frame
@@ -2740,7 +2768,7 @@ impl Executor {
             }));
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
-        if let Some(mut map) = saved_memo {
+        if let (Some(mut map), Some(memo_key)) = (saved_memo, memo_key) {
             map.insert(memo_key, expanded.clone());
             self.pipeline_stage_word_memo.replace(Some(map));
         }
@@ -2787,6 +2815,29 @@ impl Executor {
                 .get(index)
                 .is_none_or(|metadata| metadata.process_substitutions.is_empty())
             && crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
+        {
+            return vec![word.to_string()];
+        }
+        if raw.is_none_or(|raw| raw == word)
+            && cmd.process_substitutions.is_empty()
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_none_or(|metadata| metadata.process_substitutions.is_empty())
+        {
+            if let Some(value) = self.expand_inert_scalar_word(word) {
+                return vec![value];
+            }
+        }
+        // expw hotspot H10, per-word form: a quoted literal word (see
+        // is_quoted_literal_word) expands to its cooked text, one field,
+        // in a command whose other words need the full pipeline. `[[`
+        // operands keep the general path (quoting changes their
+        // pattern semantics).
+        if raw.is_some_and(|raw| is_quoted_literal_word(raw, word))
+            && cmd.process_substitutions.is_empty()
+            && cmd.conditional_command.is_none()
+            && cmd.words.first().is_none_or(|first| first != "[[")
         {
             return vec![word.to_string()];
         }
@@ -3450,6 +3501,14 @@ impl Executor {
                             values.push(String::new());
                         }
                         continue;
+                    }
+                    // Read per product: an earlier product's side effects
+                    // (`{1,2}$((i++))$v`) are visible here.
+                    if cmd.process_substitutions.is_empty() {
+                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
+                            values.push(value);
+                            continue;
+                        }
                     }
                     if let Some(raw_product) = product.raw.as_deref() {
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(
@@ -5903,4 +5962,70 @@ fn raw_braced_expansion_is_quoted(raw: Option<&str>) -> bool {
         i += 1;
     }
     false
+}
+
+/// expw hotspot H3: `value.replace(CTLESC, "")` followed by
+/// `.contains("<(") || .contains(">(")`, without the two String
+/// allocations per word (`preserves_word_metadata` runs it for every
+/// word of every non-literal command). CTLESC is transparent: the
+/// opener matches when a `<`/`>` and a `(` are adjacent once CTLESC
+/// chars are dropped, exactly as in the replaced form.
+pub(in crate::executor) fn ctlesc_transparent_procsub_opener(value: &str) -> bool {
+    if !value.as_bytes().contains(&b'(') {
+        return false;
+    }
+    let mut previous: Option<char> = None;
+    for ch in value.chars() {
+        if ch == crate::executor::markers::CTLESC {
+            continue;
+        }
+        if ch == '(' && matches!(previous, Some('<' | '>')) {
+            return true;
+        }
+        previous = Some(ch);
+    }
+    false
+}
+
+/// expw hotspot H10: `raw` is a quoted literal word whose quote removal
+/// is exactly `word`. Admitted raw bytes: ASCII letters and digits,
+/// space, `_ . , : / - %`, and `'`/`"` used only as delimiters (a
+/// quote character inside the other kind of quotes declines). Nothing
+/// in that set can introduce an expansion (`$`, backtick, backslash),
+/// a glob (`* ? [ ]`, extglob `@ ! (`), a brace or tilde expansion
+/// (`{`, `~`), an extglob operator the lexer CTLESC-marks inside quotes
+/// (`+`), an assignment or subscript (`=`, `[`), a redirection
+/// or process substitution (`<`, `>`), or a marker byte. At least one
+/// delimiter must be present (the unquoted form is the plain literal
+/// path), quotes must balance, and the word must be non-empty (an
+/// empty quoted word is a quoted null, which keeps the general path).
+/// The byte-for-byte comparison with the cooked word also rejects any
+/// word the lexer decorated with a marker.
+pub(in crate::executor) fn is_quoted_literal_word(raw: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let mut cooked = word.bytes();
+    let mut open: Option<u8> = None;
+    let mut saw_delimiter = false;
+    for byte in raw.bytes() {
+        match (open, byte) {
+            (None, b'\'' | b'"') => {
+                open = Some(byte);
+                saw_delimiter = true;
+                continue;
+            }
+            (Some(quote), _) if byte == quote => {
+                open = None;
+                continue;
+            }
+            _ => {}
+        }
+        let inert = byte.is_ascii_alphanumeric()
+            || matches!(byte, b' ' | b'_' | b'.' | b',' | b':' | b'/' | b'-' | b'%');
+        if !inert || cooked.next() != Some(byte) {
+            return false;
+        }
+    }
+    open.is_none() && saw_delimiter && cooked.next().is_none()
 }
