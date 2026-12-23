@@ -1,6 +1,9 @@
 //! Lvalue/variable/array assignment helpers and octal-literal parsing for `ConditionalArithParser`.
 
 use super::*;
+use crate::executor::arrays::{
+    arith_cells_usable, arith_max_index, arith_note_other_write, arith_write_element, ElementKey,
+};
 
 impl ConditionalArithParser<'_> {
     pub(in super::super) fn update_lvalue(
@@ -252,6 +255,7 @@ impl ConditionalArithParser<'_> {
             || is_marked_var(self.env_vars, ARRAY_VARS, name)
             || is_marked_var(self.env_vars, ASSOC_VARS, name)
         {
+            arith_note_other_write();
             self.env_vars.mark_array_cells_dirty();
         }
         let value = bash_arith(value).to_string();
@@ -443,6 +447,10 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        if self.append_array_element(name, index, value) {
+            return;
+        }
+        arith_note_other_write();
         let mut entries = self
             .env_vars
             .get(name)
@@ -479,6 +487,36 @@ impl ConditionalArithParser<'_> {
         self.env_vars.mark_array_cells_dirty();
     }
 
+    /// The one-element form of the indexed store. A negative subscript counts
+    /// from the end; one that stays negative is left to the general path,
+    /// which words the diagnostic.
+    fn append_array_element(&mut self, name: &str, index: i128, value: i128) -> bool {
+        let Some(cells) = self.cells else {
+            return false;
+        };
+        let index = if index >= 0 {
+            index
+        } else if arith_cells_usable(self.env_vars) {
+            match arith_max_index(self.env_vars, cells, name) {
+                Some(max) => i128::from(max) + 1 + index,
+                None => return false,
+            }
+        } else {
+            return false;
+        };
+        let Ok(index) = i64::try_from(index) else {
+            return false;
+        };
+        index >= 0
+            && arith_write_element(
+                self.env_vars,
+                cells,
+                name,
+                ElementKey::Index(index),
+                &value.to_string(),
+            )
+    }
+
     pub(in super::super) fn set_assoc_element(&mut self, name: &str, key: &str, value: i128) {
         if key.is_empty() {
             // GNU arrayfunc.c:402-407 assign_array_element_internal: an empty
@@ -488,6 +526,13 @@ impl ConditionalArithParser<'_> {
             // AssocEmptyKey; this guard covers any other caller spelling.)
             return;
         }
+        if let Some(cells) = self.cells {
+            let key = ElementKey::Assoc(key.to_string());
+            if arith_write_element(self.env_vars, cells, name, key, &value.to_string()) {
+                return;
+            }
+        }
+        arith_note_other_write();
         let mut entries = self
             .env_vars
             .get(name)

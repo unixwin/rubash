@@ -6,7 +6,12 @@
 mod executor;
 mod mapfile;
 mod plain_read;
+mod arith_writes;
 mod storage;
+pub(in crate::executor) use arith_writes::{
+    apply_arith_element_writes, arith_cells_usable, arith_logged_element, arith_max_index,
+    arith_note_other_write, arith_write_element, ElementKey,
+};
 
 pub(super) use plain_read::{array_read_rhs, ArrayRead};
 

@@ -1,0 +1,361 @@
+//! Arithmetic element writes (`((M[k]++))`) that leave both copies of the
+//! array usable. The evaluator holds the typed store read-only, so it appends
+//! one segment to the string copy, logs the write, and the evaluation
+//! boundary applies the log to the typed cell (GNU bind_array_variable
+//! touches one element of one object).
+
+use std::cell::RefCell;
+
+use super::{
+    append_indexed_mirror_segments, format_indexed_array_storage, indexed_array_entries,
+    upsert_typed_assoc_element, AssocElementUpsert,
+};
+use crate::executor::assignment_helpers::{
+    assoc_entries, assoc_storage_append_element, format_assoc_storage,
+};
+use crate::executor::markers::STORAGE_WORD_PREFIX;
+use crate::executor::Executor;
+use crate::shell::var_table::VarTable;
+use crate::shell::{ShellValue, VariableStore};
+
+/// Keeps the evaluator's write log non-empty so the boundary runs; no
+/// variable has this name.
+const LOG_SENTINEL: &str = "__RUBASH_ARITH_ELEMENT_WRITES";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::executor) enum ElementKey {
+    Index(i64),
+    Assoc(String),
+}
+
+struct ElementWrite {
+    name: String,
+    key: ElementKey,
+    value: String,
+    /// Length of the string copy right after this write.
+    storage_len: usize,
+}
+
+#[derive(Default)]
+struct Batch {
+    table: u64,
+    writes: Vec<ElementWrite>,
+    /// Another kind of write happened in the same evaluation.
+    mixed: bool,
+}
+
+thread_local! {
+    static BATCH: RefCell<Batch> = RefCell::default();
+}
+
+impl Batch {
+    /// Whether every logged array still is exactly what the log left.
+    fn current(&self, env_vars: &VarTable) -> bool {
+        self.table == env_vars.instance_id()
+            && !self.mixed
+            && self.writes.iter().enumerate().all(|(at, write)| {
+                self.writes[at + 1..].iter().any(|w| w.name == write.name)
+                    || env_vars
+                        .get(&write.name)
+                        .is_some_and(|storage| storage.len() == write.storage_len)
+            })
+    }
+}
+
+/// Whether typed cells answer reads once the log is laid over them: nothing
+/// is stale, or only what the log itself holds.
+pub(in crate::executor) fn arith_cells_usable(env_vars: &VarTable) -> bool {
+    !env_vars.array_cells_dirty()
+        || BATCH.with(|batch| {
+            let batch = batch.borrow();
+            !batch.writes.is_empty() && batch.current(env_vars)
+        })
+}
+
+/// The value a logged write gave `name[key]`, when the boundary has not
+/// applied it yet.
+pub(in crate::executor) fn arith_logged_element(
+    env_vars: &VarTable,
+    name: &str,
+    key: &ElementKey,
+) -> Option<String> {
+    if !env_vars.array_cells_dirty() {
+        return None;
+    }
+    BATCH.with(|batch| {
+        let batch = batch.borrow();
+        batch
+            .writes
+            .iter()
+            .rev()
+            .find(|write| write.name == name && write.key == *key)
+            .map(|write| write.value.clone())
+    })
+}
+
+/// The highest index of the indexed array `name`, counting logged writes.
+pub(in crate::executor) fn arith_max_index(
+    env_vars: &VarTable,
+    cells: &VariableStore,
+    name: &str,
+) -> Option<i64> {
+    let cell = cells.indexed_array_shape(name).and_then(|(_, max)| max);
+    if !env_vars.array_cells_dirty() {
+        return cell;
+    }
+    BATCH.with(|batch| {
+        let logged = batch.borrow();
+        let logged = logged
+            .writes
+            .iter()
+            .filter(|write| write.name == name)
+            .filter_map(|write| match write.key {
+                ElementKey::Index(index) => Some(index),
+                ElementKey::Assoc(_) => None,
+            })
+            .max();
+        cell.into_iter().chain(logged).max()
+    })
+}
+
+/// A write this log does not describe; the whole batch takes the old path.
+pub(in crate::executor) fn arith_note_other_write() {
+    BATCH.with(|batch| {
+        let mut batch = batch.borrow_mut();
+        if !batch.writes.is_empty() {
+            batch.mixed = true;
+        }
+    });
+}
+
+/// Store one element by appending to the string copy and logging it. `false`
+/// (nothing changed) unless the typed cell is present, current and of the
+/// key's kind.
+pub(in crate::executor) fn arith_write_element(
+    env_vars: &mut VarTable,
+    cells: &VariableStore,
+    name: &str,
+    key: ElementKey,
+    value: &str,
+) -> bool {
+    let attrs = env_vars.attr_of(name);
+    if attrs.nameref
+        || attrs.readonly
+        || crate::executor::dynamic_arrays::is_dynamic_array_name(name)
+        || !arith_cells_usable(env_vars)
+    {
+        return false;
+    }
+    let cell = cells.get(name);
+    if cell.is_none_or(|variable| variable.readonly) {
+        return false;
+    }
+    let kind_matches = match (&key, cell.map(|variable| &variable.value)) {
+        (ElementKey::Index(_), Some(ShellValue::IndexedArray(_))) => attrs.array && !attrs.assoc,
+        (ElementKey::Assoc(_), Some(ShellValue::AssociativeArray(_))) => attrs.assoc,
+        _ => false,
+    };
+    if !kind_matches {
+        return false;
+    }
+    // `declare -a a` binds an empty string over an empty cell.
+    let empty_cell = match cell.map(|variable| &variable.value) {
+        Some(ShellValue::IndexedArray(entries)) => entries.is_empty(),
+        Some(ShellValue::AssociativeArray(entries)) => entries.is_empty(),
+        _ => false,
+    };
+    let unrendered = empty_cell && env_vars.get(name).is_some_and(String::is_empty);
+    let shaped = env_vars.get(name).is_some_and(|storage| match key {
+        ElementKey::Index(_) => storage.starts_with(STORAGE_WORD_PREFIX) && storage.ends_with(')'),
+        ElementKey::Assoc(_) => storage.starts_with('(') && storage.ends_with(')'),
+    });
+    if !shaped && !unrendered {
+        return false;
+    }
+    if !env_vars.array_cells_dirty() {
+        BATCH.with(|batch| *batch.borrow_mut() = Batch::default());
+    }
+    if unrendered {
+        let empty = match key {
+            ElementKey::Index(_) => format_indexed_array_storage(Default::default()),
+            ElementKey::Assoc(_) => "()".to_string(),
+        };
+        env_vars.insert(name.to_string(), empty);
+    }
+    let appended = match &key {
+        ElementKey::Index(index) => usize::try_from(*index).is_ok_and(|index| {
+            append_indexed_mirror_segments(env_vars, name, std::iter::once((index, value)))
+        }),
+        ElementKey::Assoc(key) => env_vars
+            .get_mut(name)
+            .is_some_and(|storage| assoc_storage_append_element(storage, key, value)),
+    };
+    if !appended {
+        return false;
+    }
+    let storage_len = env_vars.get(name).map_or(0, String::len);
+    let first = BATCH.with(|batch| {
+        let mut batch = batch.borrow_mut();
+        let first = batch.writes.is_empty();
+        batch.table = env_vars.instance_id();
+        batch.writes.push(ElementWrite {
+            name: name.to_string(),
+            key,
+            value: value.to_string(),
+            storage_len,
+        });
+        first
+    });
+    if first {
+        crate::executor::arithmetic::record_arith_write(LOG_SENTINEL, None);
+    }
+    env_vars.mark_array_cells_dirty();
+    true
+}
+
+/// Evaluation boundary: apply the logged writes to the typed cells. When any
+/// of them cannot be applied, leave the cells alone and report the names to
+/// the whole-array path.
+pub(in crate::executor) fn apply_arith_element_writes(executor: &mut Executor) {
+    let batch = BATCH.with(|batch| std::mem::take(&mut *batch.borrow_mut()));
+    if batch.writes.is_empty() {
+        return;
+    }
+    let state = &executor.shell_state;
+    let applicable = batch.current(&state.env_vars)
+        && batch.writes.iter().all(|write| {
+            state.variables.get(&write.name).is_some_and(|variable| {
+                !variable.readonly
+                    && matches!(
+                        (&write.key, &variable.value),
+                        (ElementKey::Index(_), ShellValue::IndexedArray(_))
+                            | (ElementKey::Assoc(_), ShellValue::AssociativeArray(_))
+                    )
+            })
+        });
+    if !applicable {
+        for write in &batch.writes {
+            crate::executor::arithmetic::record_arith_write(&write.name, None);
+        }
+        return;
+    }
+    let mut names: Vec<(&str, bool)> = Vec::new();
+    for write in &batch.writes {
+        let name = write.name.as_str();
+        let state = &mut executor.shell_state;
+        let overwrote = match &write.key {
+            ElementKey::Assoc(key) => matches!(
+                upsert_typed_assoc_element(&mut state.variables, name, key, &write.value),
+                AssocElementUpsert::Overwrote
+            ),
+            ElementKey::Index(index) => {
+                let held = state.variables.indexed_element(name, *index).is_some();
+                let len = state
+                    .variables
+                    .indexed_array_shape(name)
+                    .map_or(0, |(len, _)| len);
+                state.variables.extend_indexed_element(
+                    name,
+                    *index,
+                    &write.value,
+                    len + usize::from(!held),
+                );
+                held
+            }
+        };
+        // Overwrites leave a shadowed segment behind; spend the same budget
+        // element assignment does and fold them when it runs out.
+        let mut fold = false;
+        if overwrote {
+            match state.array_compact_budget.get_mut(name) {
+                Some(budget) if *budget > 0 => *budget -= 1,
+                _ => fold = true,
+            }
+        }
+        match names.iter_mut().find(|(seen, _)| *seen == name) {
+            Some((_, seen_fold)) => *seen_fold |= fold,
+            None => names.push((name, fold)),
+        }
+    }
+    for (name, fold) in names {
+        let state = &mut executor.shell_state;
+        if fold {
+            if let Some(storage) = state.env_vars.get(name).cloned() {
+                let (folded, len) = if storage.starts_with(STORAGE_WORD_PREFIX) {
+                    let entries = indexed_array_entries(&storage);
+                    let len = entries.len();
+                    (format_indexed_array_storage(entries), len)
+                } else {
+                    let entries = assoc_entries(&storage);
+                    let len = entries.len();
+                    (format_assoc_storage(entries), len)
+                };
+                state.env_vars.insert(name.to_string(), folded);
+                state
+                    .array_compact_budget
+                    .insert(name.to_string(), len.max(1) as u32);
+            }
+        }
+        #[cfg(debug_assertions)]
+        assert_copies_agree(&executor.shell_state.env_vars, &executor.shell_state.variables, name);
+        executor.note_typed_cell_synced(name);
+    }
+    executor.shell_state.env_vars.clear_array_cells_dirty();
+}
+
+/// The typed cell and the re-parsed string copy hold the same elements.
+#[cfg(any(debug_assertions, test))]
+pub(in crate::executor) fn assert_copies_agree(
+    env_vars: &VarTable,
+    cells: &VariableStore,
+    name: &str,
+) {
+    let storage = env_vars.get(name).cloned().unwrap_or_default();
+    match cells.get(name).map(|variable| &variable.value) {
+        Some(ShellValue::IndexedArray(cell)) => {
+            let parsed: std::collections::BTreeMap<i64, String> = indexed_array_entries(&storage)
+                .into_iter()
+                .map(|(index, value)| (index as i64, value))
+                .collect();
+            assert_eq!(*cell, parsed, "indexed copies of {name} differ");
+        }
+        Some(ShellValue::AssociativeArray(cell)) => {
+            let parsed: std::collections::HashMap<String, String> =
+                assoc_entries(&storage).into_iter().collect();
+            assert_eq!(
+                cell.len(),
+                parsed.len(),
+                "assoc copies of {name} differ: {storage}"
+            );
+            for (key, value) in parsed {
+                assert_eq!(cell.get(&key), Some(&value), "{name}[{key}] differs");
+            }
+        }
+        _ => panic!("{name} has no array cell"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixed_arithmetic_writes_keep_both_copies() {
+        let script = r#"declare -A M; a=(1 2 3); M[x]=1; M['a b']=2
+for ((i = 0; i < 40; i++)); do
+  ((M[x]++, M['a b'] += i, a[i % 5]++, a[-1] += 2, M[k$((i % 7))]++))
+  : $((a[2] = M[x] + a[1]))
+done"#;
+        let mut executor = Executor::new();
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        executor.execute_ast(&ast).unwrap();
+        for name in ["M", "a"] {
+            assert_copies_agree(
+                &executor.shell_state.env_vars,
+                &executor.shell_state.variables,
+                name,
+            );
+        }
+    }
+}
