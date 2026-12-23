@@ -1839,7 +1839,8 @@ mod registry_consistency {
     const SRC_EXTERNAL_FILE: &str = concat!(
         include_str!("external_file_builtins/mod.rs"),
         include_str!("external_file_builtins/cp_rm.rs"),
-        include_str!("external_file_builtins/cat_sed_mkfifo.rs"),
+        include_str!("external_file_builtins/cat_sed_mkfifo/mod.rs"),
+        include_str!("external_file_builtins/cat_sed_mkfifo/helpers_and_sed_mkfifo.rs"),
         include_str!("external_file_builtins/options_diag.rs"),
         include_str!("external_file_builtins/cp_node.rs"),
     );
