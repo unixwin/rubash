@@ -617,8 +617,11 @@ impl Executor {
     /// references: reads and operators instead of the quoting, tilde and
     /// walker passes.
     pub(in crate::executor) fn typed_rhs(&self, value: &str, raw: &str) -> Option<String> {
-        if value == raw {
-            return self.expand_typed_assignment_body(raw);
+        // Unquoted: the cooked token may carry word-boundary bytes between
+        // the references.
+        if !raw.starts_with('"') {
+            return cooked_is_source_text(value, raw)
+                .then(|| self.expand_typed_assignment_body(raw))?;
         }
         let body = raw.strip_prefix('"')?.strip_suffix('"')?;
         let cooked = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;
