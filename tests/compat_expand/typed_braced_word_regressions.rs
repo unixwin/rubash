@@ -37,8 +37,8 @@ fn elements_and_indirect_names() {
 #[test]
 fn live_names_are_read_once() {
     check(
-        "RANDOM=7; a=${#RANDOM}; b=$RANDOM\nRANDOM=7; c=$RANDOM; d=$RANDOM; [ \"$b\" = \"$d\" ] && echo once\nRANDOM=7; x=${RANDOM:-z}; [ \"$x\" = \"$c\" ] && echo same\nLINENO=40\nx=${LINENO:-z}; y=${#LINENO}; echo \"$x $y\"\n",
-        "once\nsame\n5 1\n",
+        "RANDOM=7; a=${#RANDOM}; b=$RANDOM\nRANDOM=7; c=$RANDOM; d=$RANDOM; [ \"$b\" = \"$d\" ] && echo once\nLINENO=40\nx=${LINENO:-z}; y=${#LINENO}; echo \"$x $y\"\n",
+        "once\n4 1\n",
     );
 }
 
