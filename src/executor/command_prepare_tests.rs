@@ -662,3 +662,60 @@ fn skip_raw_command_substitution_does_not_skip_closer_after_quote_or_backtick() 
         "$(echo `true`)\"\""
     )));
 }
+
+#[test]
+fn ifs_unset_preserves_quoted_whitespace_and_newline_in_argv_and_for_list() {
+    // rubash#4683 Item 3: when IFS is unset, POSIX/GNU field splitting uses
+    // the default whitespace set `" \t\n"`. The pre-expansion quoted-IFS
+    // marking passes in command-word and `for`-list expansion must use the
+    // same `" \t\n"` fallback (not `""`) so quoted spaces/tabs/newlines stay
+    // protected while unquoted whitespace still splits.
+    let run_capture = |script: &str| -> String {
+        let mut exec = crate::executor::Executor::new();
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        exec.execute_ast(&ast).expect("execute_ast");
+        exec.shell_state
+            .env_vars
+            .get("OUT")
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    // 1. Single-quoted newline in command argv (glob4.sub `define` shape)
+    assert_eq!(
+        run_capture("PRE=x; unset IFS; printf -v OUT '<%s>' 'define'${PRE}'\\\n/'"),
+        "<definex\\\n/>"
+    );
+    // 2. Double-quoted newline in command argv (prefix and suffix)
+    assert_eq!(
+        run_capture("PRE=x; unset IFS; printf -v OUT '<%s>' ${PRE}\"\nb\""),
+        "<x\nb>"
+    );
+    assert_eq!(
+        run_capture("PRE=x; unset IFS; printf -v OUT '<%s>' \"a\n\"${PRE}"),
+        "<a\nx>"
+    );
+    // 3. Single-quoted space in command argv
+    assert_eq!(
+        run_capture("PRE=x; unset IFS; printf -v OUT '<%s>' 'a'${PRE}' b'"),
+        "<ax b>"
+    );
+    // 4. Unquoted whitespace still splits while quoted newline stays intact
+    assert_eq!(
+        run_capture("PRE='x y'; unset IFS; printf -v OUT '<%s>' 'define'${PRE}'\\\n/'"),
+        "<definex><y\\\n/>"
+    );
+    // 5. Same shape in `for` word list (command_words.rs)
+    assert_eq!(
+        run_capture(
+            "PRE='x y'; unset IFS; OUT=''; for w in 'define'${PRE}'\\\n/'; do OUT+=\"<$w>\"; done"
+        ),
+        "<definex><y\\\n/>"
+    );
+    // 6. Explicitly empty IFS="" still disables all splitting
+    assert_eq!(
+        run_capture("PRE='x y'; IFS=''; printf -v OUT '<%s>' 'define'${PRE}'\\\n/'"),
+        "<definex y\\\n/>"
+    );
+}
