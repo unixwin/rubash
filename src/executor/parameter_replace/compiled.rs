@@ -86,13 +86,13 @@ impl GlobSegments {
         }
     }
 
-    fn segment_matches_at(&mut self, segment: usize, units: &[char], start: usize) -> bool {
+    fn segment_matches_at(&mut self, segment: usize, units: &Units, start: usize) -> bool {
         let range = self.segments[segment].clone();
         if start + range.len() > units.len() {
             return false;
         }
         for (unit_index, atom) in (start..).zip(range) {
-            let unit = units[unit_index];
+            let unit = units.get(unit_index);
             let atom = &mut self.atoms[atom];
             let slot = (unit.is_ascii() && !atom.positional).then_some(unit as usize);
             let matched = match slot.map(|slot| atom.ascii[slot]) {
@@ -123,7 +123,7 @@ impl GlobSegments {
     fn find_segment(
         &mut self,
         segment: usize,
-        units: &[char],
+        units: &Units,
         from: usize,
         to: usize,
         rightmost: bool,
@@ -140,7 +140,7 @@ impl GlobSegments {
     }
 
     /// End of the shortest or longest prefix of `units` the pattern matches.
-    fn prefix_end(&mut self, units: &[char], longest: bool) -> Option<usize> {
+    fn prefix_end(&mut self, units: &Units, longest: bool) -> Option<usize> {
         // A prefix candidate ends where the match ends, so the atom that
         // depends on being last always is.
         self.ends_word = true;
@@ -168,7 +168,7 @@ impl GlobSegments {
     }
 
     /// Start of the shortest or longest suffix of `units` the pattern matches.
-    fn suffix_start(&mut self, units: &[char], longest: bool) -> Option<usize> {
+    fn suffix_start(&mut self, units: &Units, longest: bool) -> Option<usize> {
         let last = self.segments.len() - 1;
         let mut limit = units.len().checked_sub(self.segments[last].len())?;
         if !self.segment_matches_at(last, units, limit) {
@@ -196,7 +196,7 @@ impl GlobSegments {
     /// the same for every start of one scan.
     fn longest_match(
         &mut self,
-        units: &[char],
+        units: &Units,
         start: usize,
         rightmost: &mut Option<Option<usize>>,
     ) -> Outcome {
@@ -236,9 +236,39 @@ impl GlobSegments {
     }
 }
 
+/// A value's matcher units. An ASCII value is read in place, so a removal
+/// that matches early costs no decoding of the rest.
+enum Units<'a> {
+    Ascii { bytes: &'a [u8], staged: bool },
+    Decoded(Vec<char>),
+}
+
+impl Units<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Units::Ascii { bytes, .. } => bytes.len(),
+            Units::Decoded(units) => units.len(),
+        }
+    }
+
+    #[inline]
+    fn get(&self, index: usize) -> char {
+        match self {
+            Units::Ascii { bytes, staged } => {
+                let byte = bytes[index];
+                match char::from_u32(BYTE_CHAR_BASE + u32::from(byte)) {
+                    Some(unit) if *staged && byte < 0x20 => unit,
+                    _ => char::from(byte),
+                }
+            }
+            Units::Decoded(units) => units[index],
+        }
+    }
+}
+
 /// The matcher units of a value, with the byte offset of every unit boundary.
-struct ValueUnits {
-    units: Vec<char>,
+struct ValueUnits<'a> {
+    units: Units<'a>,
     /// Byte offset of every unit boundary; `None` when unit and byte indices
     /// coincide (an ASCII value).
     offsets: Option<Vec<usize>>,
@@ -252,18 +282,14 @@ struct ValueUnits {
 /// raw-byte payload (U+E001..=U+E100). A sentinel before anything else is a
 /// data char on its own. `None` when the value carries a quoting or payload
 /// spelling that only the slice matcher stages.
-fn value_units(value: &str, staged: bool) -> Option<ValueUnits> {
+fn value_units(value: &str, staged: bool) -> Option<ValueUnits<'_>> {
     if value.is_ascii() {
-        let units = value
-            .bytes()
-            .map(|byte| match char::from(byte) {
-                CTLESC => None,
-                ch if staged && byte < 0x20 => char::from_u32(BYTE_CHAR_BASE + u32::from(ch)),
-                ch => Some(ch),
-            })
-            .collect::<Option<Vec<char>>>()?;
+        if value.contains(CTLESC) {
+            return None;
+        }
+        let bytes = value.as_bytes();
         return Some(ValueUnits {
-            units,
+            units: Units::Ascii { bytes, staged },
             offsets: None,
             doubled_sentinel: false,
         });
@@ -300,13 +326,13 @@ fn value_units(value: &str, staged: bool) -> Option<ValueUnits> {
     }
     offsets.push(value.len());
     Some(ValueUnits {
-        units,
+        units: Units::Decoded(units),
         offsets: Some(offsets),
         doubled_sentinel,
     })
 }
 
-impl ValueUnits {
+impl ValueUnits<'_> {
     fn offset(&self, unit: usize) -> usize {
         self.offsets.as_ref().map_or(unit, |offsets| offsets[unit])
     }
@@ -314,7 +340,7 @@ impl ValueUnits {
 
 /// The value's units and the pattern chars to match them with. `None` means
 /// the pair needs the slice matcher.
-fn staged_pair(value: &str, pattern: &str) -> Option<(ValueUnits, Vec<char>)> {
+fn staged_pair<'a>(value: &'a str, pattern: &str) -> Option<(ValueUnits<'a>, Vec<char>)> {
     let staged = sides_need_byte_char_matching(pattern, value);
     let value = value_units(value, staged)?;
     let pattern = if staged {
@@ -438,7 +464,7 @@ pub(in crate::executor) fn remove_plain_glob(
             })
             .collect::<Option<Vec<char>>>()?;
         let pattern = byte_pattern_units(pattern)?;
-        let Some(cut) = removal_cut(pattern, &units, anchor, longest) else {
+        let Some(cut) = removal_cut(pattern, &Units::Decoded(units), anchor, longest) else {
             return Some(value.to_string());
         };
         return Some(bytes_to_shell_text(match anchor {
@@ -450,6 +476,11 @@ pub(in crate::executor) fn remove_plain_glob(
         return None;
     }
     let (value_units, pattern) = staged_pair(value, pattern)?;
+    // A doubled sentinel may stand for one or two characters of the source
+    // (rubash#856 family); removal leaves such values to the slice matcher.
+    if value_units.doubled_sentinel {
+        return None;
+    }
     let Some(cut) = removal_cut(pattern, &value_units.units, anchor, longest) else {
         return Some(value.to_string());
     };
@@ -462,7 +493,7 @@ pub(in crate::executor) fn remove_plain_glob(
 
 /// The unit index where the kept text begins (prefix) or ends (suffix), or
 /// `None` when the pattern does not match there.
-fn removal_cut(pattern: Vec<char>, units: &[char], anchor: Anchor, longest: bool) -> Option<usize> {
+fn removal_cut(pattern: Vec<char>, units: &Units, anchor: Anchor, longest: bool) -> Option<usize> {
     let mut glob = GlobSegments::compile(pattern, false);
     match anchor {
         Anchor::Prefix => glob.prefix_end(units, longest),
