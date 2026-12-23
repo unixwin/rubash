@@ -95,7 +95,7 @@ fn parse_simple_var_arith_subscript(key: &str) -> Option<(&str, Option<(u8, i64)
         name_end += 1;
     }
     let var_name = &rest[..name_end];
-    let after_name = rest[name_end..].trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let after_name = rest[name_end..].trim_start_matches([' ', '\t']);
     if after_name.is_empty() {
         return Some((var_name, None));
     }
@@ -103,7 +103,7 @@ fn parse_simple_var_arith_subscript(key: &str) -> Option<(&str, Option<(u8, i64)
     if !matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
         return None;
     }
-    let rhs_str = after_name[1..].trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let rhs_str = after_name[1..].trim_start_matches([' ', '\t']);
     if rhs_str.starts_with('-') {
         return None;
     }
