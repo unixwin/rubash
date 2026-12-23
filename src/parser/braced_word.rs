@@ -124,7 +124,7 @@ fn operator(rest: &str) -> Option<BracedOp<'_>> {
 pub(crate) fn parse_braced_word(word: &str) -> Option<BracedWord<'_>> {
     let body = word.strip_prefix("${")?.strip_suffix('}')?;
     let (prefix, body) = match body.as_bytes().first()? {
-        &(c @ (b'#' | b'!')) => (Some(c), &body[1..]),
+        &c @ (b'#' | b'!') => (Some(c), &body[1..]),
         _ => (None, body),
     };
     let (name, rest) = identifier(body)?;
