@@ -86,3 +86,13 @@ fn case_mod_repeated_characters() {
         "AbAB AbAB éé|aBAB aBAB ÉÉ|abab abab éé|aBAB aBAB ÉÉ|AbAB AbAB ÉÉ|ABAB ABAB ÉÉ|abAB abAB éé\n",
     );
 }
+
+// U+E000 decoded from ANSI-C quoting next to an invalid byte is stored as a
+// doubled sentinel, which is one match unit.
+#[test]
+fn literal_sentinel_beside_invalid_byte_is_removed_by_negated_class() {
+    check(
+        r##"v=$'\356\200\200\377'; a="${v//[^b]}"; set -- $'b\356\200\200\377b'; printf '%s|' "$a" "${@//[^b]}"; echo"##,
+        "|bb|\n",
+    );
+}

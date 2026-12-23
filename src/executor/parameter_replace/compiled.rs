@@ -14,7 +14,9 @@ use crate::executor::conditional::pattern::{
     BYTE_CHAR_BASE,
 };
 use crate::executor::markers::{COMSUB_PAYLOAD_SENTINEL, CTLESC, LITERAL_CHAR_ESCAPE};
-use crate::executor::substitution_metadata::RAW_BYTE_MARKER_ESCAPE;
+use crate::executor::substitution_metadata::{
+    RAW_BYTE_MARKER_ESCAPE, RAW_BYTE_MARKER_FIRST, RAW_BYTE_MARKER_LAST,
+};
 
 const UNKNOWN: u8 = 0;
 const HIT: u8 = 1;
@@ -155,27 +157,57 @@ impl GlobSegments {
     }
 }
 
-/// The matcher units of `value`, one per char, exactly as
-/// flatten_word_to_byte_chars stages any slice of it. `None` when the value
-/// carries a spelling whose staging joins several chars into one unit.
-fn value_units(value: &str) -> Option<(Vec<char>, Vec<usize>)> {
+/// The matcher units of a value, with the byte offset of every unit boundary.
+struct ValueUnits {
+    units: Vec<char>,
+    offsets: Vec<usize>,
+    /// Some unit is the doubled `U+E000 U+E000` spelling of one U+E000.
+    doubled_sentinel: bool,
+}
+
+/// One unit per transport pair or plain char, paired greedily exactly as
+/// shell_text_to_raw_bytes and marker_pair_split_points do: a literal-char
+/// escape and its payload, a doubled sentinel, or a sentinel followed by a
+/// raw-byte payload (U+E001..=U+E100). A sentinel before anything else is a
+/// data char on its own. `None` when the value carries a quoting or payload
+/// spelling that only the slice matcher stages.
+fn value_units(value: &str) -> Option<ValueUnits> {
     let mut units = Vec::with_capacity(value.len());
     let mut offsets = Vec::with_capacity(value.len() + 1);
-    for (offset, ch) in value.char_indices() {
-        if matches!(ch, COMSUB_PAYLOAD_SENTINEL | CTLESC | LITERAL_CHAR_ESCAPE)
-            || ch as u32 == RAW_BYTE_MARKER_ESCAPE
-        {
-            return None;
-        }
+    let mut doubled_sentinel = false;
+    let mut chars = value.char_indices().peekable();
+    while let Some((offset, ch)) = chars.next() {
         offsets.push(offset);
-        units.push(if (ch as u32) < 0x20 {
+        let unit = if ch == LITERAL_CHAR_ESCAPE {
+            chars.next().map_or(ch, |(_, payload)| payload)
+        } else if ch as u32 == RAW_BYTE_MARKER_ESCAPE {
+            match chars.peek().map(|&(_, next)| next as u32) {
+                Some(RAW_BYTE_MARKER_ESCAPE) => {
+                    chars.next();
+                    doubled_sentinel = true;
+                    ch
+                }
+                Some(next @ RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST) => {
+                    chars.next();
+                    char::from_u32(BYTE_CHAR_BASE + next - RAW_BYTE_MARKER_FIRST)?
+                }
+                _ => ch,
+            }
+        } else if matches!(ch, COMSUB_PAYLOAD_SENTINEL | CTLESC) {
+            return None;
+        } else if (ch as u32) < 0x20 {
             char::from_u32(BYTE_CHAR_BASE + ch as u32)?
         } else {
             ch
-        });
+        };
+        units.push(unit);
     }
     offsets.push(value.len());
-    Some((units, offsets))
+    Some(ValueUnits {
+        units,
+        offsets,
+        doubled_sentinel,
+    })
 }
 
 /// Substitute a non-empty, non-extglob `pattern` over a non-empty `value`.
@@ -187,12 +219,24 @@ pub(super) fn replace_plain_glob(
     global: bool,
     nocase: bool,
 ) -> Option<String> {
-    let (units, offsets) = value_units(value)?;
+    let ValueUnits {
+        units,
+        offsets,
+        doubled_sentinel,
+    } = value_units(value)?;
     let pattern = if sides_need_byte_char_matching(pattern, value) {
         stage_pattern_match_units(pattern, false)
     } else {
         pattern.chars().collect()
     };
+    // The pattern stager keeps a doubled sentinel as two atoms.
+    if doubled_sentinel
+        && pattern
+            .iter()
+            .any(|ch| *ch as u32 == RAW_BYTE_MARKER_ESCAPE)
+    {
+        return None;
+    }
     let mut glob = GlobSegments::compile(pattern, nocase);
     let mut rightmost = None;
     let mut output = String::new();
