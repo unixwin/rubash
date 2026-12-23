@@ -13,6 +13,56 @@ use crate::executor::types::ARRAY_FIELD_SPLIT_MARKER;
 /// then `declare h[k]=abc` stores ABC, rubash#1400); attributes set
 /// by THIS command are applied by the attrs.rs pass after the bind,
 /// so they are deliberately not consulted here.
+/// Fast path for canonical base-10 signed 64-bit integer literals (no
+/// leading zero that would be octal in bash, no `+`, no `-0`, no spaces).
+pub(super) fn parse_plain_decimal_i64(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes == b"0" {
+        return Some(0);
+    }
+    let digits = if bytes[0] == b'-' { &bytes[1..] } else { bytes };
+    if digits.is_empty() || !(b'1'..=b'9').contains(&digits[0]) {
+        return None;
+    }
+    if !digits[1..].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    s.parse::<i64>().ok()
+}
+
+/// Fast path for canonical base-10 non-negative array subscript literals
+/// within `i64::MAX` (no leading zero octal, no whitespace).
+pub(super) fn parse_plain_nonneg_decimal_usize(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes == b"0" {
+        return Some(0);
+    }
+    if !(b'1'..=b'9').contains(&bytes[0]) || !bytes[1..].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n = s.parse::<i64>().ok()?;
+    usize::try_from(n).ok()
+}
+
+/// Borrowed-first variant of [`declare_case_convert`] that avoids allocating
+/// when the variable carries no case-conversion attribute.
+pub(super) fn declare_case_convert_cow<'a>(
+    value: &'a str,
+    variables: &crate::shell::var_table::VarTable,
+    name: &str,
+) -> std::borrow::Cow<'a, str> {
+    if !declare_has_case_marks(variables, name) {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    std::borrow::Cow::Owned(declare_case_convert(value, variables, name))
+}
+
 pub(super) fn declare_case_convert(
     value: &str,
     variables: &crate::shell::var_table::VarTable,
@@ -40,7 +90,10 @@ pub(super) fn declare_case_convert(
     }
 }
 
-fn declare_has_case_marks(variables: &crate::shell::var_table::VarTable, name: &str) -> bool {
+pub(super) fn declare_has_case_marks(
+    variables: &crate::shell::var_table::VarTable,
+    name: &str,
+) -> bool {
     variables.is_marked(UPPERCASE_VARS, name)
         || variables.is_marked(LOWERCASE_VARS, name)
         || variables.is_marked(CAPCASE_VARS, name)
@@ -50,45 +103,46 @@ fn declare_has_case_marks(variables: &crate::shell::var_table::VarTable, name: &
 /// result is a storage string for array/assoc targets, where only
 /// element VALUES convert (assoc keys never fold, rubash#1398), and
 /// a plain scalar for scalar targets.
-pub(super) fn declare_case_convert_storage(
-    value: &str,
+pub(super) fn declare_case_convert_storage<'a>(
+    value: std::borrow::Cow<'a, str>,
     compound_operand: bool,
     variables: &crate::shell::var_table::VarTable,
     name: &str,
-) -> String {
+) -> std::borrow::Cow<'a, str> {
     if !declare_has_case_marks(variables, name) {
-        return value.to_string();
+        return value;
     }
+    let raw = value.as_ref();
     if variables.is_marked(ASSOC_VARS, name) {
-        let storage = value.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(value);
+        let storage = raw.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(raw);
         if storage.starts_with('(') {
             let entries = parse_assoc_words(storage)
                 .into_iter()
                 .map(|(key, element)| (key, declare_case_convert(&element, variables, name)))
                 .collect::<Vec<_>>();
             let rendered = format_assoc_storage(entries);
-            return if value.starts_with(STORAGE_WORD_PREFIX) {
+            return std::borrow::Cow::Owned(if raw.starts_with(STORAGE_WORD_PREFIX) {
                 format!("{STORAGE_WORD_PREFIX}{rendered}")
             } else {
                 rendered
-            };
+            });
         }
-        return declare_case_convert(value, variables, name);
+        return std::borrow::Cow::Owned(declare_case_convert(raw, variables, name));
     }
     if compound_operand
         || variables.is_marked(ARRAY_VARS, name)
-        || value.starts_with(STORAGE_WORD_PREFIX)
+        || raw.starts_with(STORAGE_WORD_PREFIX)
     {
-        let entries = indexed_array_entries(value);
-        if !entries.is_empty() || value.starts_with('(') {
+        let entries = indexed_array_entries(raw);
+        if !entries.is_empty() || raw.starts_with('(') {
             let converted = entries
                 .into_iter()
                 .map(|(index, element)| (index, declare_case_convert(&element, variables, name)))
                 .collect::<std::collections::BTreeMap<_, _>>();
-            return format_indexed_array_storage(converted);
+            return std::borrow::Cow::Owned(format_indexed_array_storage(converted));
         }
     }
-    declare_case_convert(value, variables, name)
+    std::borrow::Cow::Owned(declare_case_convert(raw, variables, name))
 }
 
 /// GNU variables.c:3320 bind_variable -> assign_array_element: a scalar RHS

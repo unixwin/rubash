@@ -1,6 +1,8 @@
 mod helpers;
 use helpers::*;
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::io;
 
 use super::bare_diag_line;
@@ -302,45 +304,96 @@ pub(super) fn assign_declare_names(
                     diag.error(DiagKind::Readonly(base.to_string()));
                     status = EXECUTION_FAILURE;
                 } else {
-                    let current = match variables.get(base) {
-                        Some(raw)
-                            if (!in_function || force_global)
-                                && !variables.is_marked(ASSOC_VARS, base)
-                                && !variables.is_marked(ARRAY_VARS, base)
-                                && !variables.is_marked(DECLARED_UNSET_VARS, base)
-                                && !raw.starts_with(STORAGE_WORD_PREFIX) =>
-                        {
-                            // GNU arrayfunc.c:111 convert_var_to_assoc: at global
-                            // scope an existing scalar moves into key "0" before
-                            // the subscript element assignment runs (rubash#4681).
-                            format_assoc_storage(vec![("0".to_string(), raw.clone())])
-                        }
-                        Some(raw) => raw.clone(),
-                        None => "()".to_string(),
-                    };
                     // The executor pre-resolved the operand under
                     // ExpandedOnce rules and marker-encoded the key so a
                     // `]`/`=`/whitespace inside it cannot corrupt this
                     // re-parse; decode it and re-quote for the compound
                     // element text.
-                    let key =
-                        crate::executor::arithmetic::decode_arithmetic_assoc_key(index_expression)
-                            .unwrap_or_else(|| index_expression.to_string());
+                    let key: Cow<'_, str> =
+                        match crate::executor::arithmetic::decode_arithmetic_assoc_key(
+                            index_expression,
+                        ) {
+                            Some(decoded) => Cow::Owned(decoded),
+                            None => Cow::Borrowed(index_expression),
+                        };
                     // rubash#1400: the bind converts through the
                     // variable's own case attribute, set by an earlier
                     // declare (`declare -uA h; declare h[k]=abc`
                     // stores ABC) — the attrs.rs pass only converts
                     // for attributes this command itself sets.
-                    let converted = declare_case_convert(value, variables, base);
-                    let element = format!(
-                        "([{}]={})",
-                        super::storage::quote_assoc_key(&key),
-                        quote_assoc_storage_value(&converted)
-                    );
-                    let appended = append_assoc_value(&current, &element, integer, variables);
-                    variables.insert(base.to_string(), appended);
-                    mark_typed(variables, ASSOC_VARS, base);
-                    unmark_typed(variables, DECLARED_UNSET_VARS, base);
+                    let converted = declare_case_convert_cow(value, variables, base);
+                    // O(1) in-place append fast path (rubash#618): when `base`
+                    // is already a marked canonical `(...)` associative array
+                    // under the compaction threshold and neither key nor value
+                    // carries control/marker bytes, append `[k]=v` right before
+                    // the closing `)` instead of re-parsing the whole array.
+                    let can_fast_append = variables.is_marked(ASSOC_VARS, base)
+                        && !variables.is_marked(DECLARED_UNSET_VARS, base)
+                        && key.bytes().all(|b| b >= 0x20)
+                        && converted.bytes().all(|b| b >= 0x20)
+                        && variables.get(base).is_some_and(|s| {
+                            s.len() >= 2
+                                && s.len() < 131_072
+                                && s.starts_with('(')
+                                && s.ends_with(')')
+                                && (s.len() == 2 || s.as_bytes()[1] == b'[')
+                        });
+                    if can_fast_append {
+                        let stored_val: Cow<'_, str> = if integer {
+                            if parse_plain_decimal_i64(&converted).is_some() {
+                                converted
+                            } else {
+                                Cow::Owned(
+                                    eval_conditional_arith_value(&converted, variables)
+                                        .unwrap_or(0)
+                                        .to_string(),
+                                )
+                            }
+                        } else {
+                            converted
+                        };
+                        let qkey = super::storage::quote_assoc_key(&key);
+                        let qval = quote_assoc_storage_value(&stored_val);
+                        if let Some(storage) = variables.get_mut(base) {
+                            storage.pop();
+                            if storage.len() > 1 {
+                                storage.push(' ');
+                            }
+                            storage.push('[');
+                            storage.push_str(&qkey);
+                            storage.push_str("]=");
+                            storage.push_str(&qval);
+                            storage.push(')');
+                        }
+                    } else {
+                        let current = match variables.get(base) {
+                            Some(raw)
+                                if (!in_function || force_global)
+                                    && !variables.is_marked(ASSOC_VARS, base)
+                                    && !variables.is_marked(ARRAY_VARS, base)
+                                    && !variables.is_marked(DECLARED_UNSET_VARS, base)
+                                    && !raw.starts_with(STORAGE_WORD_PREFIX) =>
+                            {
+                                // GNU arrayfunc.c:111 convert_var_to_assoc: at global
+                                // scope an existing scalar moves into key "0" before
+                                // the subscript element assignment runs (rubash#4681).
+                                format_assoc_storage(vec![("0".to_string(), raw.clone())])
+                            }
+                            Some(raw) => raw.clone(),
+                            None => "()".to_string(),
+                        };
+                        let element = format!(
+                            "([{}]={})",
+                            super::storage::quote_assoc_key(&key),
+                            quote_assoc_storage_value(&converted)
+                        );
+                        let appended = append_assoc_value(&current, &element, integer, variables);
+                        variables.insert(base.to_string(), appended);
+                        mark_typed(variables, ASSOC_VARS, base);
+                        if variables.is_marked(DECLARED_UNSET_VARS, base) {
+                            unmark_typed(variables, DECLARED_UNSET_VARS, base);
+                        }
+                    }
                 }
                 continue;
             }
@@ -383,17 +436,6 @@ pub(super) fn assign_declare_names(
                 // maximum index — the same entries the bind below writes,
                 // including elements bound by earlier operands of this
                 // same command.
-                let mut entries = match variables.get(base).cloned() {
-                    Some(current) if current.starts_with(STORAGE_WORD_PREFIX) => {
-                        indexed_array_entries(&current)
-                    }
-                    Some(current)
-                        if !current.is_empty() || !variables.is_marked(ARRAY_VARS, base) =>
-                    {
-                        indexed_array_entries(&current)
-                    }
-                    _ => Default::default(),
-                };
                 let evaluated_index = if index_expression.is_empty() {
                     // `name[]=value` reaches here only through the
                     // declare.rs empty-subscript gate, which already
@@ -403,6 +445,8 @@ pub(super) fn assign_declare_names(
                     // (declare.def:988-1011 -> arrayfunc.c:1422
                     // array_variable_name rejects `ni <= ind + 1`).
                     None
+                } else if let Some(idx) = parse_plain_nonneg_decimal_usize(index_expression) {
+                    Some(idx as i128)
                 } else if index_expression.trim().is_empty() {
                     Some(0)
                 } else if index_expression == crate::executor::types::FAILED_SUBSCRIPT_SENTINEL {
@@ -419,6 +463,73 @@ pub(super) fn assign_declare_names(
                             crate::executor::arithmetic::arith_eval_label_scope(None);
                         eval_conditional_arith_value(index_expression, variables)
                     }
+                };
+                // O(1) in-place fast path for non-append writes to an already
+                // marked indexed array storage string (rubash#616): avoids
+                // parsing and re-rendering the full BTreeMap on every element.
+                if !append_elem {
+                    if let Some(index) = evaluated_index
+                        .filter(|&v| v >= 0)
+                        .and_then(|v| usize::try_from(v).ok())
+                    {
+                        let prefix_len = STORAGE_WORD_PREFIX.len_utf8();
+                        let can_fast_indexed = variables.is_marked(ARRAY_VARS, base)
+                            && variables.get(base).is_some_and(|s| {
+                                s.starts_with(STORAGE_WORD_PREFIX)
+                                    && s.len() >= prefix_len + 2
+                                    && s.len() < 131_072
+                                    && s.as_bytes()[prefix_len] == b'('
+                                    && s.ends_with(')')
+                            });
+                        if can_fast_indexed {
+                            let element = declare_case_convert_cow(value, variables, base);
+                            let quoted = super::storage::quote_array_element_value(&element);
+                            if let Some(storage) = variables.get_mut(base) {
+                                if storage.len() == prefix_len + 2 {
+                                    storage.pop();
+                                    let _ = write!(storage, "[{index}]={quoted})");
+                                } else {
+                                    // Fast in-place overwrite when storage holds a
+                                    // single whitespace-free segment at `index`
+                                    // (e.g. `declare a[0]=$i` in a loop).
+                                    let inner = &storage[prefix_len + 1..storage.len() - 1];
+                                    let mut overwrite_pos = None;
+                                    if let Some(after_bracket) = inner.strip_prefix('[') {
+                                        if let Some((idx_str, rest)) =
+                                            after_bracket.split_once("]=")
+                                        {
+                                            if idx_str.parse::<usize>().ok() == Some(index)
+                                                && !rest.bytes().any(|b| b.is_ascii_whitespace())
+                                            {
+                                                overwrite_pos =
+                                                    Some(prefix_len + 1 + 1 + idx_str.len() + 2);
+                                            }
+                                        }
+                                    }
+                                    if let Some(pos) = overwrite_pos {
+                                        storage.truncate(pos);
+                                        storage.push_str(&quoted);
+                                        storage.push(')');
+                                    } else {
+                                        storage.pop();
+                                        let _ = write!(storage, " [{index}]={quoted})");
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+                let mut entries = match variables.get(base) {
+                    Some(current) if current.starts_with(STORAGE_WORD_PREFIX) => {
+                        indexed_array_entries(current)
+                    }
+                    Some(current)
+                        if !current.is_empty() || !variables.is_marked(ARRAY_VARS, base) =>
+                    {
+                        indexed_array_entries(current)
+                    }
+                    _ => Default::default(),
                 };
                 let index = match evaluated_index {
                     Some(value) if value >= 0 => usize::try_from(value).ok(),
@@ -546,7 +657,9 @@ pub(super) fn assign_declare_names(
             && variables.get(var_name).is_none_or(|cell| cell.is_empty())
         {
             if variables.is_marked(DECLARED_UNSET_VARS, var_name) {
-                unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+                if variables.is_marked(DECLARED_UNSET_VARS, var_name) {
+                    unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+                }
             } else if !in_function {
                 continue;
             }
@@ -634,7 +747,9 @@ pub(super) fn assign_declare_names(
                     bare_diag_line(diag, prolog, variables, &format!("warning: {warning}"));
                 }
                 locale_funnel.note(current_index, false);
-                unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+                if variables.is_marked(DECLARED_UNSET_VARS, var_name) {
+                    unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+                }
                 continue;
             }
         }
@@ -670,7 +785,7 @@ pub(super) fn assign_declare_names(
             } else {
                 (value, false)
             };
-        let value = if append {
+        let value: Cow<'_, str> = if append {
             // GNU variables.c: the integer attribute lives on the
             // VARIABLE (att_integer), not on this command's flags — a
             // flagless re-declare of an integer variable still appends
@@ -679,8 +794,16 @@ pub(super) fn assign_declare_names(
             // command, so fold the existing mark in, the same fold the
             // subscript-element path applies below (rubash#1677).
             let integer = integer || variables.is_marked(INTEGER_VARS, var_name);
-            let current = variables.get(var_name).cloned().unwrap_or_default();
-            if assoc || variables.is_marked(ASSOC_VARS, var_name) {
+            let is_assoc_var = assoc || variables.is_marked(ASSOC_VARS, var_name);
+            let is_indexed_var = !is_assoc_var
+                && (compound_marked
+                    || array
+                    || variables.is_marked(ARRAY_VARS, var_name)
+                    || variables
+                        .get(var_name)
+                        .is_some_and(|c| c.starts_with(STORAGE_WORD_PREFIX)));
+            if is_assoc_var {
+                let current = variables.get(var_name).cloned().unwrap_or_default();
                 if value.starts_with('(') && value.ends_with(')') {
                     if let Some(bare) = assoc_bare_element(value) {
                         diag.free(format_args!("{var_name}: {bare}: must use subscript when assigning associative array"));
@@ -700,19 +823,16 @@ pub(super) fn assign_declare_names(
                         &format!("{word}: bad array subscript"),
                     );
                 }
-                if value.starts_with('(') && value.ends_with(')') {
+                Cow::Owned(if value.starts_with('(') && value.ends_with(')') {
                     append_assoc_value(&current, value, integer, variables)
                 } else {
                     // A bare scalar word under += is NOT a kvlist
                     // operand: GNU variables.c:3138-3142 combines it
                     // with the old value at key "0" (rubash#1677).
                     append_assoc_scalar_append_value(&current, value, integer, variables)
-                }
-            } else if compound_marked
-                || array
-                || variables.is_marked(ARRAY_VARS, var_name)
-                || current.starts_with(STORAGE_WORD_PREFIX)
-            {
+                })
+            } else if is_indexed_var {
+                let current = variables.get(var_name).cloned().unwrap_or_default();
                 let present = variables.contains_key(var_name);
                 let is_existing_indexed = variables.is_marked(ARRAY_VARS, var_name)
                     || current.starts_with(STORAGE_WORD_PREFIX);
@@ -731,7 +851,7 @@ pub(super) fn assign_declare_names(
                     )
                 };
                 match append_array_value(&baseline, value, integer, variables, oob_word) {
-                    Ok(storage) => storage,
+                    Ok(storage) => Cow::Owned(storage),
                     Err(pattern) => {
                         bare_diag_line(diag, prolog, variables, &format!("no match: {pattern}"));
                         status = EXECUTION_FAILURE;
@@ -748,15 +868,26 @@ pub(super) fn assign_declare_names(
                 // "9223372036854775808" verbatim. The array arms self-heal
                 // through their trailing re-eval; this scalar arm stores
                 // the sum directly, so the narrowing must happen here.
-                crate::executor::arithmetic::intmax_append_sum(
-                    eval_integer_value(&current, variables),
-                    eval_integer_value(value, variables),
-                )
-                .to_string()
+                let cur_str = variables.get(var_name).map(String::as_str).unwrap_or("");
+                let fast_l = if cur_str.is_empty() {
+                    Some(0i64)
+                } else {
+                    parse_plain_decimal_i64(cur_str)
+                };
+                let sum = match (fast_l, parse_plain_decimal_i64(value)) {
+                    (Some(l), Some(r)) => l.wrapping_add(r),
+                    _ => crate::executor::arithmetic::intmax_append_sum(
+                        eval_integer_value(cur_str, variables),
+                        eval_integer_value(value, variables),
+                    ),
+                };
+                Cow::Owned(sum.to_string())
             } else {
-                let mut current = current;
-                current.push_str(value);
-                current
+                let cur_str = variables.get(var_name).map(String::as_str).unwrap_or("");
+                let mut combined = String::with_capacity(cur_str.len() + value.len());
+                combined.push_str(cur_str);
+                combined.push_str(value);
+                Cow::Owned(combined)
             }
         } else if (assoc || variables.is_marked(ASSOC_VARS, var_name))
             && value.starts_with('(')
@@ -787,11 +918,11 @@ pub(super) fn assign_declare_names(
                     &format!("{word}: bad array subscript"),
                 );
             }
-            append_assoc_value("()", value, integer, variables)
+            Cow::Owned(append_assoc_value("()", value, integer, variables))
         } else if integer {
             if value.starts_with('(') && value.ends_with(')') {
                 match append_array_value("()", value, true, variables, oob_word) {
-                    Ok(storage) => storage,
+                    Ok(storage) => Cow::Owned(storage),
                     Err(pattern) => {
                         bare_diag_line(diag, prolog, variables, &format!("no match: {pattern}"));
                         status = EXECUTION_FAILURE;
@@ -800,8 +931,14 @@ pub(super) fn assign_declare_names(
                     }
                 }
             } else {
-                let scalar = eval_integer_value(value, variables).to_string();
-                scalar_assign_to_array(var_name, &scalar, variables).unwrap_or(scalar)
+                let scalar: Cow<'_, str> = if parse_plain_decimal_i64(value).is_some() {
+                    Cow::Borrowed(value)
+                } else {
+                    Cow::Owned(eval_integer_value(value, variables).to_string())
+                };
+                scalar_assign_to_array(var_name, &scalar, variables)
+                    .map(Cow::Owned)
+                    .unwrap_or(scalar)
             }
         } else if value.starts_with('(')
             && value.ends_with(')')
@@ -821,7 +958,7 @@ pub(super) fn assign_declare_names(
             // prints `declare -- array="(one two three)"`).
             let expanded_value = expand_compound_array_value(value, variables);
             match append_array_value("()", &expanded_value, false, variables, oob_word) {
-                Ok(storage) => storage,
+                Ok(storage) => Cow::Owned(storage),
                 Err(pattern) => {
                     bare_diag_line(diag, prolog, variables, &format!("no match: {pattern}"));
                     status = EXECUTION_FAILURE;
@@ -836,23 +973,26 @@ pub(super) fn assign_declare_names(
             // "0" is overwritten and every other element survives
             // (array19.sub: `declare -l foo="$value"` keeps [1]/[2]).
             if !append && !compound_marked {
-                let current = variables.get(var_name).cloned().unwrap_or_default();
                 if variables.is_marked(ASSOC_VARS, var_name) {
+                    let current = variables.get(var_name).cloned().unwrap_or_default();
                     let element = format!("([0]={})", quote_assoc_storage_value(value));
-                    append_assoc_value(&current, &element, integer, variables)
+                    Cow::Owned(append_assoc_value(&current, &element, integer, variables))
                 } else {
                     let is_indexed = variables.is_marked(ARRAY_VARS, var_name)
-                        || current.starts_with(STORAGE_WORD_PREFIX);
+                        || variables
+                            .get(var_name)
+                            .is_some_and(|current| current.starts_with(STORAGE_WORD_PREFIX));
                     if is_indexed {
-                        let mut entries = indexed_array_entries(&current);
+                        let current = variables.get(var_name).map(String::as_str).unwrap_or("");
+                        let mut entries = indexed_array_entries(current);
                         entries.insert(0, value.to_string());
-                        format_indexed_array_storage(entries)
+                        Cow::Owned(format_indexed_array_storage(entries))
                     } else {
-                        value.to_string()
+                        Cow::Borrowed(value)
                     }
                 }
             } else {
-                value.to_string()
+                Cow::Borrowed(value)
             }
         };
         // GNU variables.c:3341-3358 bind_variable_value: an ASS_NAMEREF
@@ -863,7 +1003,7 @@ pub(super) fn assign_declare_names(
         // function scope warns and keeps it (nameref15.sub).
         if nameref
             && append
-            && (value == var_name
+            && (value.as_ref() == var_name
                 || declare_indexed_element(&value).is_some_and(|(base, _)| base == var_name))
         {
             // The two arms differ in shape (declare.def:562-573):
@@ -884,8 +1024,13 @@ pub(super) fn assign_declare_names(
         // variable's own case attribute too (`declare -u s; declare
         // s=abc` stores ABC; compound values convert per element,
         // assoc keys never fold — rubash#1398).
-        let value = declare_case_convert_storage(&value, compound_operand, variables, var_name);
-        variables.insert(var_name.to_string(), value.clone());
+        let value = declare_case_convert_storage(value, compound_operand, variables, var_name);
+        if let Some(slot) = variables.get_mut(var_name) {
+            slot.clear();
+            slot.push_str(&value);
+        } else {
+            variables.insert(var_name.to_string(), value.as_ref().to_string());
+        }
         // rubash#3097: the funnel below reads this binding through
         // locale.rs's stored_scalar_value, which judges array-ness
         // from the variable's attribute bits — the same bits every
@@ -925,7 +1070,9 @@ pub(super) fn assign_declare_names(
             bare_diag_line(diag, prolog, variables, &format!("warning: {warning}"));
         }
         locale_funnel.note(current_index, compound_operand);
-        unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+        if variables.is_marked(DECLARED_UNSET_VARS, var_name) {
+            unmark_typed(variables, DECLARED_UNSET_VARS, var_name);
+        }
         // GNU err_badarraysub + any_failed (arrayfunc.c:804-809,
         // rubash#635): an out-of-range subscript stops the whole
         // declaration here; the partial store above stays, and the
