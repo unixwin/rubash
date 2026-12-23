@@ -196,7 +196,7 @@ fn unstable_segment(segment: &str) -> bool {
         || segment
             .chars()
             .skip(1)
-            .any(|ch| ch < ' ' || ('\u{e000}'..='\u{f8ff}').contains(&ch))
+            .any(|ch| ch < ' ' || (0xe000..=0xf8ff).contains(&u32::from(ch)))
 }
 
 /// The value map plus the structured attribute map.

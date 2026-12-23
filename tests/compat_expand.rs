@@ -77,3 +77,6 @@ mod array_write_path_regressions;
 
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;
+
+#[path = "compat_expand/array_element_view_regressions.rs"]
+mod array_element_view_regressions;
