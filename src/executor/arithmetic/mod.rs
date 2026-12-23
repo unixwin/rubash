@@ -1272,21 +1272,36 @@ impl Executor {
         // treats missing bindings as zero, so keep the complete entry for
         // that mode. Writes still drain through the same sync boundary;
         // read-only hits provably leave the log untouched and skip it.
-        if arithmetic_preexpansion_is_identity(expression.as_bytes())
-            && arith_write_log_is_empty()
+        if arith_write_log_is_empty()
             && arith_locale_bind_log_is_empty()
             && !self.shell_state.env_vars.shell_option_enabled("nounset")
         {
-            if let Some((Some(result), writes)) =
-                arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
-            {
-                self.shell_state
-                    .env_vars
-                    .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
-                if writes {
-                    sync_arith_writes_to_shell_state(self);
+            if arithmetic_preexpansion_is_identity(expression.as_bytes()) {
+                if let Some((Some(result), writes)) =
+                    arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
+                {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    if writes {
+                        sync_arith_writes_to_shell_state(self);
+                    }
+                    return Some(result);
                 }
-                return Some(result);
+            }
+            // The read-only shortcut `$(( ))` takes: nothing to write, report
+            // or label, else it declines untouched. `let` operands arrive
+            // already expanded, where a `$` is data.
+            if expand
+                && !self.shell_state.arithmetic_fatal_error.get()
+                && !self.shell_state.arithmetic_nonfatal_error.get()
+            {
+                if let Some(value) = self.pure_arith_value(expression) {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    return Some(value);
+                }
             }
         }
 
@@ -6009,20 +6024,31 @@ enum ArithParseCacheSlot {
     AddImm,
 }
 
+/// Several entries per shape: a body `((n++))` and its loop's `i++` must not
+/// evict each other on every iteration.
 #[derive(Clone, Debug, Default)]
 struct ArithParseCache {
-    cmp_lt: Option<(String, bool, String, i128)>,
-    post_inc: Option<(String, bool, String)>,
-    add_assign: Option<(String, bool, String, ArithAddAssignSrc)>,
-    add_imm: Option<(String, bool, String, i128)>,
+    cmp_lt: Vec<(String, bool, String, i128)>,
+    post_inc: Vec<(String, bool, String)>,
+    add_assign: Vec<(String, bool, String, ArithAddAssignSrc)>,
+    add_imm: Vec<(String, bool, String, i128)>,
+}
+
+const ARITH_PARSE_CACHE_PER_SHAPE: usize = 8;
+
+fn arith_parse_cache_push<T>(entries: &mut Vec<T>, entry: T) {
+    if entries.len() == ARITH_PARSE_CACHE_PER_SHAPE {
+        entries.remove(0);
+    }
+    entries.push(entry);
 }
 
 impl ArithParseCache {
     const EMPTY: Self = Self {
-        cmp_lt: None,
-        post_inc: None,
-        add_assign: None,
-        add_imm: None,
+        cmp_lt: Vec::new(),
+        post_inc: Vec::new(),
+        add_assign: Vec::new(),
+        add_imm: Vec::new(),
     };
 }
 
@@ -6312,22 +6338,22 @@ fn arith_parse_cache_exec_cached(
 ) -> Option<(Option<i128>, bool)> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
-        if let Some((expr, flag, var, bound)) = cache.cmp_lt.as_ref() {
+        for (expr, flag, var, bound) in &cache.cmp_lt {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_cmp_lt(var, *bound, env_vars), false));
             }
         }
-        if let Some((expr, flag, var)) = cache.post_inc.as_ref() {
+        for (expr, flag, var) in &cache.post_inc {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_post_inc(var, env_vars), true));
             }
         }
-        if let Some((expr, flag, dst, src)) = cache.add_assign.as_ref() {
+        for (expr, flag, dst, src) in &cache.add_assign {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_add_assign(dst, src, env_vars), true));
             }
         }
-        if let Some((expr, flag, var, imm)) = cache.add_imm.as_ref() {
+        for (expr, flag, var, imm) in &cache.add_imm {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_add_imm(var, *imm, env_vars), false));
             }
@@ -6346,16 +6372,16 @@ fn arith_parse_cache_store(
         let mut cache = cache.borrow_mut();
         match (slot, kind) {
             (ArithParseCacheSlot::CmpLt, ArithParseCacheKind::CmpLt { var, bound }) => {
-                cache.cmp_lt = Some((expression, no_expand, var, bound));
+                arith_parse_cache_push(&mut cache.cmp_lt, (expression, no_expand, var, bound));
             }
             (ArithParseCacheSlot::PostInc, ArithParseCacheKind::PostInc { var }) => {
-                cache.post_inc = Some((expression, no_expand, var));
+                arith_parse_cache_push(&mut cache.post_inc, (expression, no_expand, var));
             }
             (ArithParseCacheSlot::AddAssign, ArithParseCacheKind::AddAssign { dst, src }) => {
-                cache.add_assign = Some((expression, no_expand, dst, src));
+                arith_parse_cache_push(&mut cache.add_assign, (expression, no_expand, dst, src));
             }
             (ArithParseCacheSlot::AddImm, ArithParseCacheKind::AddImm { var, imm }) => {
-                cache.add_imm = Some((expression, no_expand, var, imm));
+                arith_parse_cache_push(&mut cache.add_imm, (expression, no_expand, var, imm));
             }
             _ => {}
         }
@@ -6401,7 +6427,8 @@ fn arith_parse_cache_exec_cmp_lt(
 ) -> Option<i128> {
     // Read-only shape: readonly cells read fine, but arrays/assocs/namerefs
     // and dynamic spellings re-enter the nested evaluator -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) {
+    if arith_parse_cache_var_doubtful(env_vars, var) || arith_parse_cache_is_unbound(env_vars, var)
+    {
         return None;
     }
     let raw = env_vars
@@ -6419,7 +6446,9 @@ fn arith_parse_cache_exec_post_inc(
 ) -> Option<i128> {
     // Writes need the exact slow-path guards: readonly must diagnose,
     // arrays/assocs/namerefs bind through their own helpers -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) || is_marked_var(env_vars, READONLY_VARS, var)
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || is_marked_var(env_vars, READONLY_VARS, var)
+        || arith_parse_cache_is_unbound(env_vars, var)
     {
         return None;
     }
@@ -6456,12 +6485,11 @@ fn arith_parse_cache_exec_cached_add_imm(
 ) -> Option<i128> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
-        let (expr, flag, var, imm) = cache.add_imm.as_ref()?;
-        if expr == expression && *flag == no_expand {
-            arith_parse_cache_exec_add_imm(var, *imm, env_vars)
-        } else {
-            None
-        }
+        let (_, _, var, imm) = cache
+            .add_imm
+            .iter()
+            .find(|(expr, flag, _, _)| expr == expression && *flag == no_expand)?;
+        arith_parse_cache_exec_add_imm(var, *imm, env_vars)
     })
 }
 
@@ -6666,6 +6694,26 @@ mod arith_parse_cache_tests {
         executor.set_env("x", "1+2");
         executor.set_env("i", "3");
         assert_eq!(executor.eval_arithmetic_command_value("x+=i"), Some(6));
+    }
+
+    #[test]
+    fn cached_entries_of_one_shape_coexist_and_unset_names_decline() {
+        let mut executor = Executor::new();
+        executor.set_env("i", "0");
+        executor.set_env("n", "0");
+        for _ in 0..3 {
+            executor.eval_arithmetic_command_value("i++");
+            executor.eval_arithmetic_command_value("n++");
+        }
+        for expression in ["i++", "n++"] {
+            let env_vars = &mut executor.shell_state.env_vars;
+            let hit = super::arith_parse_cache_exec_cached(expression, true, env_vars);
+            assert!(matches!(hit, Some((Some(3), true))), "{expression}");
+        }
+        executor.shell_state.env_vars.remove("n");
+        let env_vars = &mut executor.shell_state.env_vars;
+        let miss = super::arith_parse_cache_exec_cached("n++", true, env_vars);
+        assert!(matches!(miss, Some((None, true))));
     }
 
     #[test]
