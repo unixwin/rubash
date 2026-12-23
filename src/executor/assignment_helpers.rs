@@ -545,12 +545,14 @@ pub(in crate::executor) fn format_assoc_storage(entries: Vec<(String, String)>) 
 /// re-parsed by `split_storage_words` on every read: a bare ``` or `$` in the
 /// key opens a substitution span in that tokenizer and glues the following
 /// pairs into this pair's value (assoc9.sub dict['`']=2 then dict["'"]=3), so
-/// they must force quoting alongside whitespace, quotes, backslash and `]`.
+/// they must force quoting alongside whitespace, quotes, backslash and
+/// brackets: a bare `[` nests the subscript span, so a later `]` in some
+/// value closes it and the pairs in between merge.
 fn assoc_key_is_plain(key: &str) -> bool {
     !key.is_empty()
         && !key
             .chars()
-            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | ']' | '`' | '$'))
+            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | '[' | ']' | '`' | '$'))
 }
 
 /// Value analogue of [`assoc_key_is_plain`]: a value may carry `]` unquoted.
@@ -753,11 +755,10 @@ pub(crate) fn assoc_value_at(value: &str, key: &str) -> Option<String> {
 }
 
 pub(in crate::executor) fn assoc_keys(value: &str, nbuckets: usize) -> Vec<String> {
-    // bash_assoc_order items are (entry_index, (key, value)); collect keys.
     let entries = assoc_entries_cached(value);
-    bash_assoc_order(entries.as_slice(), nbuckets)
+    bash_assoc_slots(entries.as_slice(), nbuckets)
         .into_iter()
-        .map(|(_, (key, _))| key.clone())
+        .map(|(slot, _)| entries[slot].0.clone())
         .collect()
 }
 
@@ -802,6 +803,15 @@ pub(crate) fn bash_assoc_order(
     entries: &[(String, String)],
     nbuckets: usize,
 ) -> Vec<(usize, (String, String))> {
+    bash_assoc_slots(entries, nbuckets)
+        .into_iter()
+        .map(|(slot, value)| (slot, (entries[slot].0.clone(), entries[value].1.clone())))
+        .collect()
+}
+
+/// `bash_assoc_order` as `(key entry, value entry)` indices, for callers that
+/// want only one side cloned.
+fn bash_assoc_slots(entries: &[(String, String)], nbuckets: usize) -> Vec<(usize, usize)> {
     // First occurrence fixes the slot; last occurrence supplies the value.
     let mut first_index: rustc_hash::FxHashMap<&str, usize> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(entries.len(), Default::default());
@@ -822,6 +832,22 @@ pub(crate) fn bash_assoc_order(
     }
 
     let mut nbuckets: usize = nbuckets.max(1);
+    // Without a regrow the order is just (bucket, newest first), so sort the
+    // keys instead of allocating every bucket of the table.
+    if unique.len() <= nbuckets * 2 {
+        let mut slots: Vec<(usize, usize)> = unique
+            .iter()
+            .map(|&index| {
+                let bucket = bash_hash_string(&entries[index].0) as usize & (nbuckets - 1);
+                (bucket, index)
+            })
+            .collect();
+        slots.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        return slots
+            .into_iter()
+            .map(|(_, index)| (index, last_index[entries[index].0.as_str()]))
+            .collect();
+    }
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); nbuckets];
     for (count, &entry_index) in unique.iter().enumerate() {
         if count >= nbuckets * 2 {
@@ -842,15 +868,9 @@ pub(crate) fn bash_assoc_order(
     buckets
         .into_iter()
         .flatten()
-        .map(|index| {
-            // The slot keeps its first occurrence's key and position; the
-            // value comes from that key's last occurrence.
-            let value_index = last_index[entries[index].0.as_str()];
-            (
-                index,
-                (entries[index].0.clone(), entries[value_index].1.clone()),
-            )
-        })
+        // The slot keeps its first occurrence's key and position; the value
+        // comes from that key's last occurrence.
+        .map(|index| (index, last_index[entries[index].0.as_str()]))
         .collect()
 }
 

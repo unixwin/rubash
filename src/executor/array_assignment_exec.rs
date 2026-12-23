@@ -1,4 +1,5 @@
 use super::*;
+use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
 impl Executor {
@@ -19,6 +20,9 @@ impl Executor {
         &mut self,
         assignment: &crate::parser::ArrayElementAssignment,
     ) -> Option<String> {
+        if let Some(word) = self.plain_array_element_word(assignment) {
+            return Some(word);
+        }
         let name = assignment.name.as_str();
         let raw_subscript = assignment.subscript_metadata.raw.as_str();
         let associative = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name)
@@ -93,6 +97,69 @@ impl Executor {
             super::arithmetic::encode_arithmetic_assoc_key(&key),
             assignment.operator
         ))
+    }
+
+    /// The word the pipeline would produce for `name[sub]=value` when both
+    /// sides are a literal or one plain variable read, without running the
+    /// expanders. Anything else returns `None` and takes the ordinary path.
+    fn plain_array_element_word(
+        &self,
+        assignment: &crate::parser::ArrayElementAssignment,
+    ) -> Option<String> {
+        let name = assignment.name.as_str();
+        if matches!(name, "BASH_ALIASES" | "BASH_CMDS" | "DIRSTACK") {
+            return None;
+        }
+        let raw_value = assignment.raw_value.as_str();
+        let value = match classify_fast_plain_scalar_rhs(&assignment.value, Some(raw_value))? {
+            FastPlainRhs::Literal(literal) => literal,
+            FastPlainRhs::Var(source) => self.plain_element_variable(source)?,
+            FastPlainRhs::Array(_) => return None,
+        };
+        let raw = assignment.subscript_metadata.raw.as_str();
+        let associative = is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name)
+            || self.is_assoc_parameter_array(name);
+        let operator = assignment.operator.as_str();
+        if is_plain_literal_subscript(raw) {
+            // A literal key is its own expansion. A resolved value rides the
+            // encoded key, as the splice below does.
+            if associative && raw_value.contains('$') {
+                let key = super::arithmetic::encode_arithmetic_assoc_key(raw);
+                return Some(format!("{name}[{key}]{operator}{value}"));
+            }
+            return Some(format!("{name}[{raw}]{operator}{value}"));
+        }
+        let quoted = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"'));
+        let dollar = quoted.unwrap_or(raw).strip_prefix('$')?;
+        let source = dollar
+            .strip_prefix('{')
+            .and_then(|r| r.strip_suffix('}'))
+            .unwrap_or(dollar);
+        let key = self.plain_element_variable(source)?;
+        if associative {
+            // An empty key is an error worded from the raw spelling.
+            if key.is_empty() {
+                return None;
+            }
+            let key = super::arithmetic::encode_arithmetic_assoc_key(key);
+            return Some(format!("{name}[{key}]{operator}{value}"));
+        }
+        // Indexed: only a clean decimal, which the store reads without
+        // evaluating the subscript again.
+        super::arithmetic::literal_decimal_subscript(key)?;
+        Some(format!("{name}[{key}]{operator}{value}"))
+    }
+
+    /// `$name` of an ordinary scalar, under the same refusals as `x=$name`.
+    fn plain_element_variable(&self, name: &str) -> Option<&str> {
+        if !is_shell_name(name)
+            || self.shell_state.env_vars.shell_option_enabled("nounset")
+            || self.dynamic_parameter_value(name).is_some()
+        {
+            return None;
+        }
+        let value = self.plain_scalar_value_ref(name)?.unwrap_or_default();
+        (!crate::executor::markers::contains_word_marker_bytes(value)).then_some(value)
     }
 
     pub(in crate::executor) fn execute_array_element_assignment(
@@ -548,11 +615,25 @@ impl Executor {
             // O(1) instead of parsing the whole storage string and re-rendering
             // every key. `+=` and a non-`(...)` storage still take the canonical
             // path below, which reads the current binding or rebuilds the cell.
-            if !append {
+            // `+=` needs the old element only, which a trusted typed cell
+            // answers without parsing the mirror.
+            let fast_text = if !append {
+                Some(value.to_string())
+            } else if attrs.integer || self.shell_state.env_vars.array_cells_dirty() {
+                None
+            } else {
+                match self.shell_state.variables.get(name).map(|cell| &cell.value) {
+                    Some(crate::shell::ShellValue::AssociativeArray(entries)) => Some(
+                        append_scalar_value(entries.get(&key).map_or("", String::as_str), value),
+                    ),
+                    _ => None,
+                }
+            };
+            if let Some(text) = fast_text {
                 let stored = if attrs.integer {
-                    self.eval_integer_assignment_value(value).to_string()
+                    self.eval_integer_assignment_value(&text).to_string()
                 } else {
-                    value.to_string()
+                    text
                 };
                 // rubash#1400: the case attribute applies on an assoc
                 // element store too (GNU variables.c bind_assoc_variable
