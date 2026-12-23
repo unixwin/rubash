@@ -61,3 +61,5 @@ mod issue4755_midword_backslash_fallback;
 mod issue4763_completion_backslash_paths;
 #[path = "issues_4600_4799/issue4793_msys_append_redirect.rs"]
 mod issue4793_msys_append_redirect;
+#[path = "issues_4600_4799/printf_usize_overflow_pins.rs"]
+mod printf_usize_overflow_pins;
