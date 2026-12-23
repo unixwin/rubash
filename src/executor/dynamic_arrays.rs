@@ -2810,12 +2810,14 @@ impl Executor {
     /// its successors removed, so the builtin still binds the earlier words
     /// — `declare -i a=1 b=8+2x c=3` binds a, skips c, rc=1) plus the
     /// rendered evalerror diagnostic for the caller to emit.
-    pub(in crate::executor) fn integer_assignment_eval_failure(
-        &self,
-        value: &str,
-    ) -> Option<String> {
-        if eval_conditional_arith_value(value, &self.shell_state.env_vars).is_some() {
-            return None;
+    /// GNU variables.c:2920-2944 make_variable_value: ONE evalexp per
+    /// integer bind, yielding either the value or the evalerror text.
+    /// The callers used to evaluate twice (a failure probe, then
+    /// eval_integer_assignment_value for the value), doubling the cost
+    /// of every `declare -i n=expr`.
+    pub(in crate::executor) fn integer_assignment_eval(&self, value: &str) -> Result<i128, String> {
+        if let Some(number) = eval_conditional_arith_value(value, &self.shell_state.env_vars) {
+            return Ok(number);
         }
         let message = crate::executor::arithmetic::take_arith_eval_error()
             .map(|record| record.render())
@@ -2828,7 +2830,7 @@ impl Executor {
             });
         // The abort is armed by the caller through raise_evalerror_abort
         // (this helper is &self and shared with non-aborting re-use).
-        Some(message.unwrap_or_default())
+        Err(message.unwrap_or_default())
     }
 
     pub(in crate::executor) fn evaluate_declare_integer_assignment_args(
@@ -2874,19 +2876,17 @@ impl Executor {
                 evaluated.push(arg.clone());
                 continue;
             }
-            if let Some(message) = self.integer_assignment_eval_failure(value) {
-                // GNU's word loop applied the attributes (and created the
-                // variable) before bind_variable_value's evalexp jumped:
-                // the failing name survives as a valueless declare operand
-                // (`declare -p nx` later prints `declare -i nx`).
-                evaluated.push(name.strip_suffix('+').unwrap_or(name).to_string());
-                failure = Some(message);
-                continue;
+            match self.integer_assignment_eval(value) {
+                Ok(number) => evaluated.push(format!("{name}={number}")),
+                Err(message) => {
+                    // GNU's word loop applied the attributes (and created the
+                    // variable) before bind_variable_value's evalexp jumped:
+                    // the failing name survives as a valueless declare operand
+                    // (`declare -p nx` later prints `declare -i nx`).
+                    evaluated.push(name.strip_suffix('+').unwrap_or(name).to_string());
+                    failure = Some(message);
+                }
             }
-            evaluated.push(format!(
-                "{name}={}",
-                self.eval_integer_assignment_value(value)
-            ));
         }
         (evaluated, failure)
     }
@@ -2936,18 +2936,16 @@ impl Executor {
                 evaluated.push(arg.clone());
                 continue;
             }
-            if let Some(message) = self.integer_assignment_eval_failure(value) {
-                // Same variables.c word-loop rule as the declare path: the
-                // attributes were applied before the evalexp jump, so the
-                // failing name survives as a valueless operand.
-                evaluated.push(name.strip_suffix('+').unwrap_or(name).to_string());
-                failure = Some(message);
-                continue;
+            match self.integer_assignment_eval(value) {
+                Ok(number) => evaluated.push(format!("{name}={number}")),
+                Err(message) => {
+                    // Same variables.c word-loop rule as the declare path: the
+                    // attributes were applied before the evalexp jump, so the
+                    // failing name survives as a valueless operand.
+                    evaluated.push(name.strip_suffix('+').unwrap_or(name).to_string());
+                    failure = Some(message);
+                }
             }
-            evaluated.push(format!(
-                "{name}={}",
-                self.eval_integer_assignment_value(value)
-            ));
         }
         (evaluated, failure)
     }

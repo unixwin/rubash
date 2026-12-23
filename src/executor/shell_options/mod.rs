@@ -58,15 +58,21 @@ impl Executor {
             }
         }
 
+        // GNU set_builtin (builtins/set.def:716-788): change_flag per
+        // letter, then ONE set_shellopts after the word list.
+        let mut rebind = false;
         for arg in args {
             let enabled = arg.starts_with('-');
             for flag in arg[1..].chars() {
-                crate::builtins::set::apply_short_set_flag(
+                rebind |= crate::builtins::set::apply_short_set_flag_deferred(
                     &mut self.shell_state.env_vars,
                     flag,
                     enabled,
                 );
             }
+        }
+        if rebind {
+            crate::builtins::set::rebind_shellopts(&mut self.shell_state.env_vars);
         }
 
         true
@@ -207,15 +213,19 @@ impl Executor {
     }
 
     pub(in crate::executor) fn apply_set_flag_updates(&mut self, flag_updates: &[(char, String)]) {
+        let mut rebind = false;
         for (prefix, flags) in flag_updates {
             let enabled = *prefix == '-';
             for flag in flags.chars() {
-                crate::builtins::set::apply_short_set_flag(
+                rebind |= crate::builtins::set::apply_short_set_flag_deferred(
                     &mut self.shell_state.env_vars,
                     flag,
                     enabled,
                 );
             }
+        }
+        if rebind {
+            crate::builtins::set::rebind_shellopts(&mut self.shell_state.env_vars);
         }
     }
 
@@ -312,15 +322,29 @@ impl Executor {
     /// consumer that had already patched around the emptiness judge
     /// (read_inherited_process_stdin_to_string, rubash#436) states this
     /// invariant verbatim.
-    pub(in crate::executor) fn function_stdin_remaining(&self) -> Option<String> {
+    /// rubash#4924: current `FUNCTION_STDIN` transport offset including any
+    /// pending `comsub_stdin_writeback` from an earlier `$(...)` within the
+    /// same word expansion (e.g. `echo $(cat) $(cat)`).
+    pub(in crate::executor) fn effective_function_stdin_offset(&self) -> Option<usize> {
         let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-        let offset = self
+        let mut offset = self
             .shell_state
             .env_vars
             .get(FUNCTION_STDIN_OFFSET)
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(0)
             .min(input.len());
+        if let Some((wb_offset, wb_fp)) = self.comsub_stdin_writeback.get() {
+            if wb_fp == Self::function_stdin_fingerprint(input) {
+                offset = offset.max(wb_offset.min(input.len()));
+            }
+        }
+        Some(offset)
+    }
+
+    pub(in crate::executor) fn function_stdin_remaining(&self) -> Option<String> {
+        let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
+        let offset = self.effective_function_stdin_offset()?;
         Some(input[offset..].to_string())
     }
 

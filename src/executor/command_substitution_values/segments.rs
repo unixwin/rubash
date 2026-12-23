@@ -126,23 +126,38 @@ pub(super) enum QuotedPositionalAtSegment {
     PositionalStar,
 }
 
-/// `${!name}` where `name` holds `arr[@]`/`arr[*]`: the indirect expansion
-/// is the referenced array's element list (subst.c param_expand indirect
-/// name -> array_at), not the literal text. Returns (array_name, is_star).
-fn indirect_array_target<S: BuildHasher>(
-    env_vars: &std::collections::HashMap<String, String, S>,
+enum IndirectListTarget {
+    ArrayAt(String),
+    ArrayStar(String),
+    PositionalAt,
+    PositionalStar,
+}
+
+/// `${!holder}` (named or positional) where the resolved target is `arr[@]`,
+/// `arr[*]`, `@`, or `*`: the indirect expansion carries the referenced list's
+/// word boundaries (subst.c param_expand indirect -> chk_atstar).
+fn indirect_list_target(
+    indirect_target: &dyn Fn(&str) -> Option<String>,
     name: &str,
-) -> Option<(String, bool)> {
-    if !is_shell_name(name) {
-        return None;
+) -> Option<IndirectListTarget> {
+    let target = indirect_target(name)?;
+    if target == "@" {
+        return Some(IndirectListTarget::PositionalAt);
     }
-    let target = env_vars.get(name)?;
+    if target == "*" {
+        return Some(IndirectListTarget::PositionalStar);
+    }
     if let Some(base) = target.strip_suffix("[@]") {
-        return Some((base.to_string(), false));
+        if is_shell_name(base) {
+            return Some(IndirectListTarget::ArrayAt(base.to_string()));
+        }
     }
-    target
-        .strip_suffix("[*]")
-        .map(|base| (base.to_string(), true))
+    if let Some(base) = target.strip_suffix("[*]") {
+        if is_shell_name(base) {
+            return Some(IndirectListTarget::ArrayStar(base.to_string()));
+        }
+    }
+    None
 }
 
 /// An unbraced `$name` whose nameref cell is `arr[@]`/`arr[*]` expands to
@@ -193,7 +208,22 @@ enum AtSliceTarget {
 /// whose slice region contains `$(` or a backtick (offsets evaluated by the
 /// `&self` segment resolver cannot execute command substitutions; those
 /// stay on the `&mut` generic path).
-fn at_slice_segment_body(inner: &str) -> Option<AtSliceTarget> {
+fn at_slice_segment_body(
+    inner: &str,
+    indirect_target: &dyn Fn(&str) -> Option<String>,
+) -> Option<AtSliceTarget> {
+    if let Some(after_bang) = inner.strip_prefix('!') {
+        let (holder, rest) =
+            crate::executor::expand_braced_ops::split_once_outside_subscript(after_bang, ':')?;
+        if !at_slice_rest_admitted(rest) {
+            return None;
+        }
+        return match indirect_list_target(indirect_target, holder)? {
+            IndirectListTarget::PositionalAt => Some(AtSliceTarget::Positional),
+            IndirectListTarget::ArrayAt(_) => Some(AtSliceTarget::Array),
+            IndirectListTarget::ArrayStar(_) | IndirectListTarget::PositionalStar => None,
+        };
+    }
     if let Some(rest) = inner.strip_prefix("@:") {
         return at_slice_rest_admitted(rest).then_some(AtSliceTarget::Positional);
     }
@@ -235,11 +265,14 @@ fn at_slice_segment_body(inner: &str) -> Option<AtSliceTarget> {
 /// targets, and bodies containing `$(` or a backtick anywhere (the `&self`
 /// segment resolver cannot execute command substitutions; those stay on
 /// the generic path).
-fn at_modified_segment_body(inner: &str) -> bool {
+fn at_modified_segment_body(inner: &str, indirect_target: &dyn Fn(&str) -> Option<String>) -> bool {
     if inner.contains("$(") || inner.contains('`') {
         return false;
     }
     let target_ok = |var_name: &str| {
+        if let Some(holder) = var_name.strip_prefix('!') {
+            return indirect_list_target(indirect_target, holder).is_some();
+        }
         var_name == "@"
             || var_name == "*"
             || var_name
@@ -247,6 +280,27 @@ fn at_modified_segment_body(inner: &str) -> bool {
                 .or_else(|| var_name.strip_suffix("[*]"))
                 .is_some_and(is_shell_name)
     };
+    if let Some((var_name, transform)) = parse_parameter_transform(inner) {
+        let supported = matches!(
+            transform,
+            ParameterTransform::Quote
+                | ParameterTransform::Escape
+                | ParameterTransform::Prompt
+                | ParameterTransform::Upper
+                | ParameterTransform::UpperFirst
+                | ParameterTransform::Lower
+                | ParameterTransform::Attributes
+                | ParameterTransform::KeyValueQuoted
+                | ParameterTransform::KeyValueSplit
+        );
+        let transform_target_ok = var_name.strip_suffix("[@]").is_some_and(is_shell_name)
+            || var_name
+                .strip_prefix('!')
+                .is_some_and(|holder| indirect_list_target(indirect_target, holder).is_some());
+        if supported && transform_target_ok {
+            return true;
+        }
+    }
     if let Some((var_name, _, _)) = parse_indirect_pattern_removal(inner) {
         return target_ok(var_name);
     }
@@ -278,7 +332,16 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
     raw: &str,
     env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
+    indirect_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
+    // expw hotspot H6: every word-list source this scan recognizes —
+    // `$@`, `${@}`, `${name[@]}`, `${!ind}`, an `@` slice, a nameref
+    // `$name` — starts with `$`, and the scan returns None unless one was
+    // seen. A `$`-free raw word (every quoted literal) is None without
+    // building the char and byte-offset tables.
+    if !raw.as_bytes().contains(&b'$') {
+        return None;
+    }
     let chars = raw.chars().collect::<Vec<_>>();
     // Map char indices to byte offsets so `${...}` bodies can be skipped with
     // the canonical `matching_parameter_brace` scanner (parameter_ops.rs),
@@ -372,9 +435,12 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                 // to the first/last positional word (GNU subst.c expands the
                 // quoted span into a word list whose boundary words carry the
                 // surrounding quoted text; expand_word_internal 11723-11808).
-                if let Some(body_segments) =
-                    quoted_body_positional_at_segments(body, env_vars, nameref_target)
-                {
+                if let Some(body_segments) = quoted_body_positional_at_segments(
+                    body,
+                    env_vars,
+                    nameref_target,
+                    indirect_target,
+                ) {
                     push_quoted_positional_literal_segment(
                         &mut segments,
                         &chars[literal_start..index],
@@ -483,9 +549,12 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                         continue;
                     }
                 }
-                if let Some(body_segments) =
-                    quoted_body_positional_at_segments(body, env_vars, nameref_target)
-                {
+                if let Some(body_segments) = quoted_body_positional_at_segments(
+                    body,
+                    env_vars,
+                    nameref_target,
+                    indirect_target,
+                ) {
                     push_quoted_positional_literal_segment(
                         &mut segments,
                         &chars[literal_start..index],
@@ -541,26 +610,44 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                             continue;
                         }
                         if inner.first() == Some(&'!') {
-                            // `${!name}` where name's VALUE is `arr[@]` /
-                            // `arr[*]` is the array element list (subst.c
-                            // param_expand indirect expansion), e.g.
-                            // indir='arr[@]' in nameref18.sub.
+                            // `${!holder}` (named or positional) where the
+                            // target is `arr[@]`/`arr[*]`/`@` is a word-list
+                            // source (subst.c param_expand indirect expansion).
+                            // Plain `${!name[@]}` / `${!name[*]}` are array
+                            // key-list expansions, not indirect holder lookups.
                             let ind_name: String = inner[1..].iter().collect();
-                            if let Some((base, star)) = indirect_array_target(env_vars, &ind_name) {
-                                push_quoted_positional_literal_segment(
-                                    &mut segments,
-                                    &chars[literal_start..index],
-                                    false,
-                                )?;
-                                segments.push(if star {
-                                    QuotedPositionalAtSegment::ArrayStar(base, false)
-                                } else {
-                                    QuotedPositionalAtSegment::ArrayAt(base, false)
-                                });
-                                saw_positional_at = true;
-                                index = raw[..=close_byte].chars().count();
-                                literal_start = index;
-                                continue;
+                            let is_plain_key_list = ind_name
+                                .strip_suffix("[@]")
+                                .or_else(|| ind_name.strip_suffix("[*]"))
+                                .is_some_and(is_shell_name);
+                            if let Some(target) = (!is_plain_key_list)
+                                .then(|| indirect_list_target(indirect_target, &ind_name))
+                                .flatten()
+                            {
+                                let segment = match target {
+                                    IndirectListTarget::ArrayAt(base) => {
+                                        Some(QuotedPositionalAtSegment::ArrayAt(base, false))
+                                    }
+                                    IndirectListTarget::ArrayStar(base) => {
+                                        Some(QuotedPositionalAtSegment::ArrayStar(base, false))
+                                    }
+                                    IndirectListTarget::PositionalAt => {
+                                        Some(QuotedPositionalAtSegment::PositionalAt(false))
+                                    }
+                                    IndirectListTarget::PositionalStar => None,
+                                };
+                                if let Some(segment) = segment {
+                                    push_quoted_positional_literal_segment(
+                                        &mut segments,
+                                        &chars[literal_start..index],
+                                        false,
+                                    )?;
+                                    segments.push(segment);
+                                    saw_positional_at = true;
+                                    index = raw[..=close_byte].chars().count();
+                                    literal_start = index;
+                                    continue;
+                                }
                             }
                         }
                         if inner.len() > 3 && inner[inner.len() - 3..] == ['[', '@', ']'] {
@@ -585,9 +672,10 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                         // sees the true span. Unquoted slices field-split
                         // like the unsliced list (same `quoted == false`
                         // contract as `ArrayAt` above).
-                        if let Some(target) =
-                            at_slice_segment_body(&inner.iter().collect::<String>())
-                        {
+                        if let Some(target) = at_slice_segment_body(
+                            &inner.iter().collect::<String>(),
+                            indirect_target,
+                        ) {
                             push_quoted_positional_literal_segment(
                                 &mut segments,
                                 &chars[literal_start..index],
@@ -613,7 +701,7 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                         // unquoted results field-split like the unsliced
                         // list (`quoted == false` contract).
                         let inner_body: String = inner.iter().collect();
-                        if at_modified_segment_body(&inner_body) {
+                        if at_modified_segment_body(&inner_body, indirect_target) {
                             push_quoted_positional_literal_segment(
                                 &mut segments,
                                 &chars[literal_start..index],
@@ -716,6 +804,7 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
     body: &[char],
     env_vars: &std::collections::HashMap<String, String, S>,
     nameref_target: &dyn Fn(&str) -> Option<String>,
+    indirect_target: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Vec<QuotedPositionalAtSegment>> {
     // rubash#4273: a quoted `$*` is claimed as a PositionalStar segment
     // only under a null IFS — the one cell where the plain walk
@@ -765,17 +854,37 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                     let token = &body[index + 2..index + 2 + close];
                     if token.first() == Some(&'!') {
                         let ind_name: String = token[1..].iter().collect();
-                        if let Some((base, star)) = indirect_array_target(env_vars, &ind_name) {
-                            push_body_piece(&mut segments, &body[piece_start..index], true)?;
-                            segments.push(if star {
-                                QuotedPositionalAtSegment::ArrayStar(base, true)
-                            } else {
-                                QuotedPositionalAtSegment::ArrayAt(base, true)
-                            });
-                            saw_positional_at = true;
-                            index += 2 + close + 1;
-                            piece_start = index;
-                            continue;
+                        let is_plain_key_list = ind_name
+                            .strip_suffix("[@]")
+                            .or_else(|| ind_name.strip_suffix("[*]"))
+                            .is_some_and(is_shell_name);
+                        if let Some(target) = (!is_plain_key_list)
+                            .then(|| indirect_list_target(indirect_target, &ind_name))
+                            .flatten()
+                        {
+                            let segment = match target {
+                                IndirectListTarget::ArrayAt(base) => {
+                                    Some(QuotedPositionalAtSegment::ArrayAt(base, true))
+                                }
+                                IndirectListTarget::ArrayStar(base) => {
+                                    Some(QuotedPositionalAtSegment::ArrayStar(base, true))
+                                }
+                                IndirectListTarget::PositionalAt => {
+                                    Some(QuotedPositionalAtSegment::PositionalAt(true))
+                                }
+                                IndirectListTarget::PositionalStar if ifs_is_null => {
+                                    Some(QuotedPositionalAtSegment::PositionalStar)
+                                }
+                                IndirectListTarget::PositionalStar => None,
+                            };
+                            if let Some(segment) = segment {
+                                push_body_piece(&mut segments, &body[piece_start..index], true)?;
+                                segments.push(segment);
+                                saw_positional_at = true;
+                                index += 2 + close + 1;
+                                piece_start = index;
+                                continue;
+                            }
                         }
                     }
                     if token.len() > 3 && token[token.len() - 3..] == ['[', '@', ']'] {
@@ -815,7 +924,7 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                         // offset (`${a[@]:${i}}`), hence the re-scan —
                         // the shape gate below runs on the true span.
                         let true_inner = &rest[..end_byte];
-                        if let Some(target) = at_slice_segment_body(true_inner) {
+                        if let Some(target) = at_slice_segment_body(true_inner, indirect_target) {
                             push_body_piece(&mut segments, &body[piece_start..index], true)?;
                             segments.push(match target {
                                 AtSliceTarget::Array => QuotedPositionalAtSegment::ArrayAtSlice(
@@ -839,7 +948,7 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                         // (`"pre${arr[@]%.txt}"`, rubash#1456): same
                         // brace-aware true inner, same chk_atstar
                         // anchor as the slice gate above.
-                        if at_modified_segment_body(true_inner) {
+                        if at_modified_segment_body(true_inner, indirect_target) {
                             push_body_piece(&mut segments, &body[piece_start..index], true)?;
                             segments.push(QuotedPositionalAtSegment::AtModified(
                                 true_inner.to_string(),
@@ -854,8 +963,24 @@ fn quoted_body_positional_at_segments<S: BuildHasher>(
                         // (`"pre${v- x:"$@" }post"`, rubash#3605):
                         // parameter_brace_expand_rhs splices the rhs
                         // fields into the enclosing quoted word.
-                        if super::command_prepare::embedded_braced_alternate_parts(true_inner)
-                            .is_some()
+                        let list_default =
+                            super::command_prepare::embedded_braced_list_default_parts(true_inner)
+                                .is_some_and(|(lhs, _, _, _)| {
+                                    lhs == "@"
+                                        || lhs.strip_suffix("[@]").is_some_and(is_shell_name)
+                                        || lhs.strip_prefix('!').is_some_and(|holder| {
+                                            matches!(
+                                                indirect_list_target(indirect_target, holder),
+                                                Some(
+                                                    IndirectListTarget::ArrayAt(_)
+                                                        | IndirectListTarget::PositionalAt
+                                                )
+                                            )
+                                        })
+                                });
+                        if list_default
+                            || super::command_prepare::embedded_braced_alternate_parts(true_inner)
+                                .is_some()
                         {
                             push_body_piece(&mut segments, &body[piece_start..index], true)?;
                             segments.push(QuotedPositionalAtSegment::BracedAlternate(

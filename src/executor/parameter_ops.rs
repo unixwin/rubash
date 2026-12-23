@@ -233,6 +233,103 @@ pub(in crate::executor) fn matching_parameter_brace_in_context(
             return Some(close);
         }
     }
+    // expw hotspot H7: one `${...}` word is scanned here by a cascade of
+    // independent probes (positional-at, array-at, alternate, pattern,
+    // diagnostics, the expansion itself) — 14 slow scans of the same text
+    // for `"${arr[3]}"`. The scan below is a pure function of
+    // (input, outer_double_quote, posix): no thread-local, option or
+    // locale state is read. A small per-thread memo of recent slow-path
+    // verdicts therefore returns exactly what a fresh scan would.
+    if input.len() <= BRACE_SCAN_MEMO_MAX_INPUT {
+        if let Some(hit) = brace_scan_memo_lookup(input, outer_double_quote, posix) {
+            return hit;
+        }
+        let verdict = matching_parameter_brace_slow(input, outer_double_quote, posix);
+        brace_scan_memo_store(input, outer_double_quote, posix, verdict);
+        return verdict;
+    }
+    matching_parameter_brace_slow(input, outer_double_quote, posix)
+}
+
+/// Inputs longer than this skip the memo (the copy would cost more than
+/// the bounded scan it saves, and long bodies are rare).
+const BRACE_SCAN_MEMO_MAX_INPUT: usize = 512;
+/// Slots in the per-thread memo; a word's probe cascade touches one or
+/// two distinct suffixes, nested bodies a few more.
+const BRACE_SCAN_MEMO_SLOTS: usize = 8;
+
+struct BraceScanMemoEntry {
+    outer_double_quote: bool,
+    posix: bool,
+    input: String,
+    verdict: Option<usize>,
+}
+
+#[derive(Default)]
+struct BraceScanMemo {
+    entries: Vec<BraceScanMemoEntry>,
+    next: usize,
+}
+
+thread_local! {
+    static BRACE_SCAN_MEMO: std::cell::RefCell<BraceScanMemo> =
+        std::cell::RefCell::new(BraceScanMemo::default());
+}
+
+fn brace_scan_memo_lookup(
+    input: &str,
+    outer_double_quote: bool,
+    posix: bool,
+) -> Option<Option<usize>> {
+    BRACE_SCAN_MEMO
+        .try_with(|memo| {
+            let memo = memo.try_borrow().ok()?;
+            memo.entries
+                .iter()
+                .find(|entry| {
+                    entry.outer_double_quote == outer_double_quote
+                        && entry.posix == posix
+                        && entry.input == input
+                })
+                .map(|entry| entry.verdict)
+        })
+        .ok()
+        .flatten()
+}
+
+fn brace_scan_memo_store(
+    input: &str,
+    outer_double_quote: bool,
+    posix: bool,
+    verdict: Option<usize>,
+) {
+    let _ = BRACE_SCAN_MEMO.try_with(|memo| {
+        let Ok(mut memo) = memo.try_borrow_mut() else {
+            return;
+        };
+        let entry = BraceScanMemoEntry {
+            outer_double_quote,
+            posix,
+            input: input.to_string(),
+            verdict,
+        };
+        if memo.entries.len() < BRACE_SCAN_MEMO_SLOTS {
+            memo.entries.push(entry);
+        } else {
+            let slot = memo.next;
+            memo.entries[slot] = entry;
+        }
+        memo.next = (memo.next + 1) % BRACE_SCAN_MEMO_SLOTS;
+    });
+}
+
+/// The uncached scan behind [`matching_parameter_brace_in_context`]'s
+/// memo (the pre-H7 body, unchanged).
+pub(in crate::executor) fn matching_parameter_brace_slow(
+    input: &str,
+    outer_double_quote: bool,
+    posix: bool,
+) -> Option<usize> {
     // rubash#4513: GNU parse.y (`read_token_word` / `parse_matched_pair`,
     // :5419-5437) and subst.c (`extract_dollar_brace_string` :1954 /
     // `skip_to_delim` :2199) treat single/double quotes inside `${var/pat/repl}`
@@ -352,10 +449,13 @@ pub(in crate::executor) fn whole_word_arithmetic_substitution_body(word: &str) -
     // `$((echo hi) 2>&1)`) is a command substitution, not arithmetic, and
     // must decline here so the `$(`/embedded-walker fallbacks run it
     // (issue #512).
+    // expw hotspot H2: the `$((` prefix is a precondition of the strip
+    // below; testing it first keeps every non-arithmetic quoted word off
+    // the verdict scanner entirely.
+    let rest = word.strip_prefix("$((")?;
     if !crate::lexer::dollar_double_paren_is_arithmetic(word.get(1..)?) {
         return None;
     }
-    let rest = word.strip_prefix("$((")?;
     let bytes = rest.as_bytes();
     // Same scan contract as the embedded walker's collector
     // (embedded_mutations.rs collect_dollar_paren_arithmetic_expansion):
@@ -675,6 +775,26 @@ pub(in crate::executor) fn parameter_substring(
     offset: isize,
     length: Option<isize>,
 ) -> String {
+    // expw hotspot H5: printable ASCII (0x20..=0x7E) is one character
+    // per byte in both branches below, carries no marker pair, and
+    // bytes_to_shell_text maps it to itself (only the C0 carrier block
+    // and non-ASCII are re-tagged). Slice directly: no locale
+    // resolution, no byte-view copies.
+    if value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+        let count = value.len();
+        let Some(start) = parameter_substring_start(count, offset) else {
+            return String::new();
+        };
+        let take = match length {
+            Some(length) if length < 0 => count
+                .saturating_sub(start)
+                .saturating_sub(length.unsigned_abs()),
+            Some(length) => usize::try_from(length).unwrap_or(usize::MAX),
+            None => usize::MAX,
+        };
+        let end = start.saturating_add(take).min(count);
+        return value[start..end.max(start)].to_string();
+    }
     if !crate::locale::is_multi_byte() {
         return parameter_substring_bytes(value, offset, length);
     }

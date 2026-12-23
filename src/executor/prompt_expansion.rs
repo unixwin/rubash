@@ -683,7 +683,6 @@ impl Executor {
     }
 
     pub(in crate::executor) fn shell_option_flags(&self) -> String {
-        let mut flags = String::new();
         // Order matches GNU Bash flags.c:165 shell_flags[] so `$-` output
         // agrees (`set -e -h -B` prints `ehB`, set-e3.sub `echo $-`). `i` is
         // the one table letter with no `set -o` name — flags.c:174 maps it
@@ -694,44 +693,27 @@ impl Executor {
         // invocation shape but change_flag can move it afterwards
         // (`set -ovi` / `set +ovi`, rubash#2961), so it must NOT be
         // read off the immutable invocation bit.
-        for (flag, option) in [
-            ('a', Some("allexport")),
-            ('b', Some("notify")),
-            ('e', Some("errexit")),
-            ('f', Some("noglob")),
-            ('h', Some("hashall")),
-            ('i', None),
-            ('k', Some("keyword")),
-            // flags.c:177 `{ 'm', &jobs_m_flag }` in its table slot between
-            // `k` and `n`. GNU turns jobs_m_flag on via `set -m` /
-            // change_flag (flags.c:216 case 'm') and at startup
-            // initialize_job_control ends with `change_flag ('m', job_control
-            // ? '-' : '+')` (jobs.c:4869) — dropping the letter when no
-            // terminal process group could be taken. The invocation-side
-            // drop lives in main.rs apply_startup_job_control.
-            ('m', Some("monitor")),
-            ('n', Some("noexec")),
-            ('p', Some("privileged")),
-            ('r', Some("restricted")),
-            ('t', Some("onecmd")),
-            ('u', Some("nounset")),
-            ('v', Some("verbose")),
-            ('x', Some("xtrace")),
-            ('B', Some("braceexpand")),
-            ('C', Some("noclobber")),
-            ('E', Some("errtrace")),
-            ('H', Some("histexpand")),
-            ('P', Some("physical")),
-            ('T', Some("functrace")),
-        ] {
-            let on = match option {
-                // GNU print_cmd.c:462: the PS4 expansion runs with the `x`
-                // flag off, so a `$-` read from inside the prefix omits `x`
-                // (rubash#1042) while every other flag — and `$-` anywhere
-                // else — is unaffected.
-                Some("xtrace") if self.shell_state.xtrace_suspended.get() > 0 => false,
-                Some(option) => self.shell_state.env_vars.shell_option_enabled(option),
-                None => self.shell_state.forced_interactive,
+        //
+        // GNU which_set_flags (flags.c:294-311) reads each letter's int
+        // through the table pointer; the counterpart here is ONE read of
+        // the cached option bitmap and a bit test per letter, instead of
+        // 23 name-keyed probes.
+        let mut bitmap = self.shell_state.env_vars.shell_option_bitmap();
+        // GNU print_cmd.c:462: the PS4 expansion runs with the `x` flag
+        // off, so a `$-` read from inside the prefix omits `x`
+        // (rubash#1042) while every other flag — and `$-` anywhere else —
+        // is unaffected.
+        if self.shell_state.xtrace_suspended.get() > 0 {
+            if let Some(bit) = crate::builtins::set::shell_option_bit("xtrace") {
+                bitmap &= !(1u64 << bit);
+            }
+        }
+        let mut flags = String::with_capacity(32);
+        for &(flag, source) in dash_flag_sources() {
+            let on = match source {
+                DashFlagSource::Option(bit) => bitmap & (1u64 << bit) != 0,
+                DashFlagSource::ForcedInteractive => self.shell_state.forced_interactive,
+                DashFlagSource::Never => false,
             };
             if on {
                 flags.push(flag);
@@ -1416,4 +1398,91 @@ pub(in crate::executor) fn strip_prompt_ignore_markers(text: &str) -> String {
                 && ch != &crate::executor::markers::PROMPT_IGNORE_END
         })
         .collect()
+}
+
+/// Where one `$-` letter reads its state (see `shell_option_flags`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::executor) enum DashFlagSource {
+    /// A `set -o` option: its bit in the cached option bitmap.
+    Option(u32),
+    /// `i` (flags.c:174 `forced_interactive`).
+    ForcedInteractive,
+    /// A name that fell out of the option universe — never on. Kept
+    /// instead of a panic; `dash_flag_table_resolves_every_letter` pins
+    /// that no row resolves here.
+    Never,
+}
+
+/// GNU flags.c:165-204 shell_flags[] in table order (the `$-` order),
+/// each letter with its `set -o` name (`None` for `i`).
+const DASH_FLAG_TABLE: [(char, Option<&str>); 21] = [
+    ('a', Some("allexport")),
+    ('b', Some("notify")),
+    ('e', Some("errexit")),
+    ('f', Some("noglob")),
+    ('h', Some("hashall")),
+    ('i', None),
+    ('k', Some("keyword")),
+    // flags.c:177 `{ 'm', &jobs_m_flag }` in its table slot between
+    // `k` and `n`. GNU turns jobs_m_flag on via `set -m` / change_flag
+    // (flags.c:216 case 'm') and at startup initialize_job_control ends
+    // with `change_flag ('m', job_control ? '-' : '+')` (jobs.c:4869) —
+    // dropping the letter when no terminal process group could be
+    // taken. The invocation-side drop lives in main.rs
+    // apply_startup_job_control.
+    ('m', Some("monitor")),
+    ('n', Some("noexec")),
+    ('p', Some("privileged")),
+    ('r', Some("restricted")),
+    ('t', Some("onecmd")),
+    ('u', Some("nounset")),
+    ('v', Some("verbose")),
+    ('x', Some("xtrace")),
+    ('B', Some("braceexpand")),
+    ('C', Some("noclobber")),
+    ('E', Some("errtrace")),
+    ('H', Some("histexpand")),
+    ('P', Some("physical")),
+    ('T', Some("functrace")),
+];
+
+/// [`DASH_FLAG_TABLE`] with every option name resolved to its bitmap
+/// bit, once per process.
+pub(in crate::executor) fn dash_flag_sources() -> &'static [(char, DashFlagSource); 21] {
+    static SOURCES: std::sync::OnceLock<[(char, DashFlagSource); 21]> = std::sync::OnceLock::new();
+    SOURCES.get_or_init(|| {
+        DASH_FLAG_TABLE.map(|(flag, option)| {
+            let source = match option {
+                None => DashFlagSource::ForcedInteractive,
+                Some(name) => match crate::builtins::set::shell_option_bit(name) {
+                    Some(bit) => DashFlagSource::Option(bit),
+                    None => DashFlagSource::Never,
+                },
+            };
+            (flag, source)
+        })
+    })
+}
+
+#[cfg(test)]
+mod dash_flag_tests {
+    use super::*;
+
+    #[test]
+    fn dash_flag_table_resolves_every_letter() {
+        for &(flag, source) in dash_flag_sources() {
+            assert_ne!(
+                source,
+                DashFlagSource::Never,
+                "`{flag}` lost its option bit"
+            );
+        }
+        assert_eq!(
+            dash_flag_sources()
+                .iter()
+                .map(|(flag, _)| *flag)
+                .collect::<String>(),
+            "abefhikmnprtuvxBCEHPT"
+        );
+    }
 }

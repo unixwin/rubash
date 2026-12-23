@@ -107,7 +107,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/set.def` | `src/builtins/set.rs` |
 | `builtins/setattr.def` | `src/builtins/setattr.rs` |
 | `builtins/shift.def` | `src/builtins/shift.rs` |
-| `builtins/shopt.def` | `src/builtins/shopt.rs` |
+| `builtins/shopt.def` | `src/builtins/shopt/mod.rs` |
 | `builtins/source.def` | `src/builtins/source.rs` |
 | `builtins/suspend.def` | `src/builtins/suspend.rs` |
 | `builtins/test.def` | `src/builtins/test.rs` |
@@ -115,7 +115,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/trap.def` | `src/builtins/trap.rs` |
 | `builtins/type.def` | `src/builtins/type.rs` |
 | `builtins/ulimit.def` | `src/builtins/ulimit.rs` |
-| `builtins/umask.def` | `src/builtins/umask.rs` |
+| `builtins/umask.def` | `src/builtins/umask/mod.rs` |
 | `builtins/wait.def` | `src/builtins/wait.rs` |
 | `command.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
 | `config-bot.h` | `src/sys/compat.rs` |

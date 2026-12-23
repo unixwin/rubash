@@ -77,6 +77,13 @@ fn parse_decimal_subject(unsigned: &str, neg: bool) -> (FloatVal, bool) {
             true,
         );
     }
+    // Native fast path: up to 19 significant digits with a small decimal
+    // exponent is exactly representable in u128 arithmetic, so the same
+    // round-once computation runs without the bignum (rubash printf
+    // dossier H6: ~15k instructions per operand on the BigUint path).
+    if let Some(value) = parse_decimal_small(sig, exp10, neg) {
+        return (value, false);
+    }
     // Bounded digit window plus sticky bit (see DECIMAL_KEEP_DIGITS).
     let (sig, exp10, sticky) = if sig.len() > DECIMAL_KEEP_DIGITS {
         let drop = sig.len() - DECIMAL_KEEP_DIGITS;
@@ -239,6 +246,47 @@ pub(in crate::builtins::printf) fn exact_parts(mant: u64, exp: i32) -> (String, 
     if mant == 0 {
         return ("0".to_string(), String::new());
     }
+    if let Some(parts) = exact_parts_small(mant, exp) {
+        return parts;
+    }
+    exact_parts_big(mant, exp)
+}
+
+/// exact_parts in u128 when it fits: `mant * 2^exp` with exp in
+/// [-124, 64]. The integer part is `mant << exp` (<= 128 bits) or
+/// `mant >> -exp`; the fraction loop keeps `rem < 2^shift`, so
+/// `rem * 10 < 2^(shift + 4) <= 2^128`. Same digit-by-digit algorithm
+/// as the BigUint path, without a heap bignum per digit.
+fn exact_parts_small(mant: u64, exp: i32) -> Option<(String, String)> {
+    if exp >= 0 {
+        if exp > 64 {
+            return None;
+        }
+        return Some(((u128::from(mant) << exp).to_string(), String::new()));
+    }
+    let shift = (-(exp as i64)) as u32;
+    if shift > 124 {
+        return None;
+    }
+    let int_part = if shift >= 64 {
+        "0".to_string()
+    } else {
+        (mant >> shift).to_string()
+    };
+    let mask = (1u128 << shift) - 1;
+    let mut rem = u128::from(mant) & mask;
+    let mut frac = String::new();
+    while rem != 0 && frac.len() < shift as usize {
+        rem *= 10;
+        let digit = (rem >> shift) as u8;
+        debug_assert!(digit < 10);
+        rem &= mask;
+        frac.push(decimal_digit_char(digit));
+    }
+    Some((int_part, frac))
+}
+
+fn exact_parts_big(mant: u64, exp: i32) -> (String, String) {
     if exp >= 0 {
         let mut int = BigUint::from_u64(mant);
         int.shl(exp as usize);
@@ -302,4 +350,116 @@ pub(in crate::builtins::printf) fn hex_digit_char(nibble: u8, uppercase: bool) -
         b'a' - 10
     };
     (base + nibble) as char
+}
+
+#[cfg(test)]
+mod fast_path_tests {
+    //! The u128 fast paths must be bit-identical to the exact BigUint
+    //! engine they short-circuit; these sweeps compare the two directly.
+    use super::*;
+
+    fn finite_parts(value: FloatVal) -> (bool, u64, i32) {
+        match value {
+            FloatVal::Finite { neg, mant, exp } => (neg, mant, exp),
+            _ => panic!("fast-path range is always finite"),
+        }
+    }
+
+    /// The BigUint arm of parse_decimal_subject, verbatim, for a subject
+    /// already reduced to (significant digits, decimal exponent).
+    fn parse_big(sig: &str, exp10: i64, neg: bool) -> FloatVal {
+        let mut num = BigUint::zero();
+        for byte in sig.bytes() {
+            num.mul_small(10);
+            num.add_small((byte - b'0') as u64);
+        }
+        if exp10 >= 0 {
+            for _ in 0..exp10 {
+                num.mul_small(5);
+            }
+            round_scaled_to_ld(&num, &BigUint::from_u64(1), exp10, false, neg).0
+        } else {
+            let mut den = BigUint::from_u64(1);
+            for _ in 0..-exp10 {
+                den.mul_small(5);
+            }
+            round_scaled_to_ld(&num, &den, exp10, false, neg).0
+        }
+    }
+
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 11
+        }
+    }
+
+    #[test]
+    fn decimal_fast_path_matches_biguint() {
+        let mut rng = Lcg(0x5eed_1234);
+        for case in 0..20_000u64 {
+            let len = 1 + (rng.next() % 19) as usize;
+            let mut sig = String::new();
+            for i in 0..len {
+                let digit = (rng.next() % 10) as u8;
+                // significant digits carry no leading or trailing zero
+                let digit = if (i == 0 || i + 1 == len) && digit == 0 {
+                    7
+                } else {
+                    digit
+                };
+                sig.push((b'0' + digit) as char);
+            }
+            let exp10 = (rng.next() % 54) as i64 - 26;
+            let neg = case % 2 == 1;
+            let fast = parse_decimal_small(&sig, exp10 as i128, neg).expect("in range");
+            assert_eq!(
+                finite_parts(fast),
+                finite_parts(parse_big(&sig, exp10, neg)),
+                "sig={sig} exp10={exp10}"
+            );
+        }
+        // Exact halfway ties and powers of two at the 64-bit boundary.
+        for (sig, exp10) in [
+            ("18446744073709551615", 0i64), // 20 digits: must decline
+            ("9223372036854775807", 0),
+            ("9223372036854775809", 0),
+            ("1", -26),
+            ("5", 27),
+            ("9999999999999999999", 27),
+            ("9999999999999999999", -26),
+            ("12345", -2),
+            ("5", -1),
+        ] {
+            match parse_decimal_small(sig, exp10 as i128, false) {
+                Some(fast) => assert_eq!(
+                    finite_parts(fast),
+                    finite_parts(parse_big(sig, exp10, false)),
+                    "sig={sig} exp10={exp10}"
+                ),
+                None => assert!(sig.len() > 19, "declined in range: {sig}"),
+            }
+        }
+    }
+
+    #[test]
+    fn exact_parts_fast_path_matches_biguint() {
+        let mut rng = Lcg(0xfeed_5678);
+        for _ in 0..5_000 {
+            let mant = rng.next() | (1u64 << 63) | rng.next() << 20;
+            for exp in [-124i32, -100, -64, -63, -57, -30, -1, 0, 1, 30, 63, 64] {
+                assert_eq!(
+                    exact_parts_small(mant, exp).expect("in range"),
+                    exact_parts_big(mant, exp),
+                    "mant={mant:#x} exp={exp}"
+                );
+            }
+        }
+        assert!(exact_parts_small(1 << 63, 65).is_none());
+        assert!(exact_parts_small(1 << 63, -125).is_none());
+    }
 }

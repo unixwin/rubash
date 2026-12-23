@@ -1,3 +1,4 @@
+#[allow(unused_imports)]
 use super::*;
 
 /// rubash#1626: pin the shell's ambient fd-table descriptors at their

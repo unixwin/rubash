@@ -1839,7 +1839,8 @@ mod registry_consistency {
     const SRC_EXTERNAL_FILE: &str = concat!(
         include_str!("external_file_builtins/mod.rs"),
         include_str!("external_file_builtins/cp_rm.rs"),
-        include_str!("external_file_builtins/cat_sed_mkfifo.rs"),
+        include_str!("external_file_builtins/cat_sed_mkfifo/mod.rs"),
+        include_str!("external_file_builtins/cat_sed_mkfifo/helpers_and_sed_mkfifo.rs"),
         include_str!("external_file_builtins/options_diag.rs"),
         include_str!("external_file_builtins/cp_node.rs"),
     );
@@ -1848,18 +1849,24 @@ mod registry_consistency {
         include_str!("external_inner/fd_setup/mod.rs"),
         include_str!("external_inner/fd_setup/pin_and_anchor.rs"),
         include_str!("external_inner/cwd_anchor.rs"),
-        include_str!("external_inner/fd_delivery.rs"),
+        include_str!("external_inner/fd_delivery/mod.rs"),
+        include_str!("external_inner/fd_delivery/ambient.rs"),
+        include_str!("external_inner/fd_delivery/fd_var.rs"),
         include_str!("external_inner/guards_diag.rs"),
     );
     const SRC_PIPELINE: &str = concat!(
         include_str!("pipeline_exec/mod.rs"),
         include_str!("pipeline_exec/helpers.rs"),
-        include_str!("pipeline_exec/stage_exec.rs"),
+        include_str!("pipeline_exec/stage_exec/word_prepare.rs"),
+        include_str!("pipeline_exec/stage_exec/outer.rs"),
+        include_str!("pipeline_exec/stage_exec/mod.rs"),
+        include_str!("pipeline_exec/stage_exec/stage0_input.rs"),
         include_str!("pipeline_exec/inline_filters.rs"),
     );
     const SRC_COMSUB: &str = concat!(
         include_str!("command_substitution/mod.rs"),
-        include_str!("command_substitution/body_scan.rs"),
+        include_str!("command_substitution/body_scan/mod.rs"),
+        include_str!("command_substitution/body_scan/errors_and_helpers.rs"),
         include_str!("command_substitution/layout.rs"),
     );
     const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");

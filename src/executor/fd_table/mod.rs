@@ -2189,7 +2189,7 @@ impl FdTable {
     /// fd-0 binding serving a process-substitution stream starts at the
     /// stream's shared offset, not at 0). No-op for other endpoint
     /// kinds.
-    pub(crate) fn set_input_offset(&mut self, fd: u32, offset: usize) {
+    pub(crate) fn set_input_offset(&self, fd: u32, offset: usize) {
         if let Some(FdReadEndpoint::Text(input) | FdReadEndpoint::ProcessSubstitution(input)) =
             self.entries.get(&fd).and_then(|entry| entry.read.as_ref())
         {

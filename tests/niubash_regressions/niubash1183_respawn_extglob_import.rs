@@ -122,3 +122,19 @@ fn foreign_env_extglob_function_is_rejected() {
         "stderr: {stderr}"
     );
 }
+
+/// rubash#4935: a function parsed while `extglob` is enabled must still
+/// survive transport into an internal process-substitution child after
+/// `shopt -u extglob` disables the option, while the child executes with
+/// `extglob` off (matching GNU bash).
+#[cfg(windows)]
+#[test]
+fn input_procsub_inherits_extglob_function_after_disable() {
+    let (stdout, stderr, code) = run_rubash(&format!("{DEFINE}shopt -u extglob\ncat <(_comp_x a)"));
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "miss\n");
+    assert!(
+        !stderr.contains("error importing function definition"),
+        "stderr: {stderr}"
+    );
+}

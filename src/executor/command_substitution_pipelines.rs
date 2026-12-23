@@ -978,11 +978,12 @@ impl Executor {
     /// (the child drains the stream from the cursor onward) and return
     /// the remaining text.
     pub(in crate::executor) fn comsub_cat_function_stdin_text(&self) -> String {
+        let remaining = self.function_stdin_remaining().unwrap_or_default();
         if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
             self.comsub_stdin_writeback
                 .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
         }
-        self.function_stdin_remaining().unwrap_or_default()
+        remaining
     }
 
     pub(in crate::executor) fn timed_command_substitution_output(

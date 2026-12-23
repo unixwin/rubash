@@ -9455,6 +9455,37 @@ impl Executor {
             self.fd_var_apply_snapshot = None;
             return Ok(true);
         }
+        // Redir fast lane: a list with no `{var}` entry (plain list AND
+        // heredoc split) has nothing for redir_varassign to do (GNU 5.3.20
+        // redir.c:1470, reached only from the REDIR_VARASSIGN arms of
+        // do_redirection_internal, redir.c:1008/1113/1186). The ordered
+        // walk below exists so a `{var}` entry resolves against the
+        // descriptor space the earlier entries evolved, and stops at the
+        // first failing entry (redir.c:254-262). With no `{var}` entry its
+        // only effects were (a) the verdict-only probes in
+        // non_fd_var_redirect_fails_at, which expanded every redirect word
+        // ahead of the command's xtrace line (GNU prints the trace at
+        // execute_cmd.c:4649 and expands inside do_redirections,
+        // execute_cmd.c:5606 -> redir.c:932) and opened every file target
+        // one extra time, creating then unlinking a new empty output
+        // target (GNU: one redir_open per entry, redir.c:949), and (b)
+        // the bookkeeping reset below. Keep (b) exactly, skip (a): the
+        // reject gate (reject_invalid_redirects) and the bind walks still
+        // perform every expansion, open and diagnostic, in list order.
+        if !super::redirection::command_has_dynamic_fd_var_redirects(cmd) {
+            self.fd_var_close_generation += 1;
+            self.fd_var_pending_close_generation = self.fd_var_close_generation;
+            self.fd_var_external_undo.clear();
+            self.fd_var_pending_closes.clear();
+            self.fd_var_close_restore.clear();
+            // Same record the full walk leaves after an apply with no
+            // binds: a later replay of this exact list replays nothing.
+            self.fd_var_apply_snapshot = Some(FdVarApplySnapshot {
+                fingerprint: FdVarApplySnapshot::fingerprint_of(cmd),
+                binds: Vec::new(),
+            });
+            return Ok(false);
+        }
         let mut redirect_failed = false;
         // rubash#2281: stamp this run's generation on the close records
         // it is about to produce, so a later gate can tell this
