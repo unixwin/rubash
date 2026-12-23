@@ -1163,9 +1163,6 @@ fn eval_fast_unary(
                 && crate::builtins::set::shell_option_enabled(env_vars, operand),
         ),
         "-R" => Some(env_vars.is_marked(NAMEREF_VARS, operand)),
-        "-v" if variable::is_valid_variable_name(operand) => {
-            Some(variable_is_set(operand, env_vars, 0))
-        }
         _ => fast_file_unary(op, operand, env_vars),
     }
 }

@@ -66,7 +66,7 @@ fn dash_v_nameref_verdict(
     Some(false)
 }
 
-pub(super) fn is_valid_variable_name(name: &str) -> bool {
+fn is_valid_variable_name(name: &str) -> bool {
     let mut chars = name.chars();
     match chars.next() {
         Some(first) if first == '_' || first.is_ascii_alphabetic() => {}
