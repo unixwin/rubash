@@ -1897,15 +1897,30 @@ mod fast_plain_var_word_tests {
         let dq_path = format!("{}$path_val", STORAGE_WORD_PREFIX);
         assert_eq!(exec.fast_plain_var_word(&dq_path), None);
         assert_eq!(exec.fast_plain_var_word("${#path_val}"), None);
+        // Restore default IFS so the name guards below (not the IFS guard)
+        // determine deferral for dynamic variables and `_`.
+        exec.shell_state.env_vars.remove("IFS");
+        assert_eq!(
+            exec.fast_plain_var_word("$s").as_deref(),
+            Some("hello_world")
+        );
         // Dynamic variables like RANDOM must defer WITHOUT invoking the getter
-        // (which would advance the PRNG twice on a single expansion).
+        // (which would advance the PRNG twice on a single expansion), and `_`
+        // must defer even when an eligible mirror value exists in env_vars.
         let seed_ast = crate::parser::parse(&crate::lexer::tokenize("RANDOM=42"));
         let mut exec_ref = Executor::new();
         exec_ref.execute_ast(&seed_ast).unwrap();
         let expected_first = exec_ref.dynamic_parameter_value("RANDOM");
         exec.execute_ast(&seed_ast).unwrap();
+        exec.shell_state
+            .env_vars
+            .insert("RANDOM".to_string(), "12345".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("_".to_string(), "mirror_val".to_string());
         assert_eq!(exec.fast_plain_var_word("$RANDOM"), None);
         assert_eq!(exec.fast_plain_var_word("$_"), None);
+        assert_eq!(exec.fast_plain_var_word("${_}"), None);
         assert_eq!(exec.dynamic_parameter_value("RANDOM"), expected_first);
     }
 }
