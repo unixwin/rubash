@@ -23,8 +23,11 @@ pub(in crate::executor) fn normalize_array_expanded_value(value: String) -> Stri
 pub(in crate::executor) fn array_values(value: &str) -> Vec<String> {
     // TODO(array.c/assoc.c/subst.c): This is a lossy representation used while
     // arrays are still stored in the scalar variable table.
-    if let Some(rendered) = value.strip_prefix(STORAGE_WORD_PREFIX) {
-        return rendered_array_values(rendered);
+    if value.starts_with(STORAGE_WORD_PREFIX) {
+        return indexed_array_entries_cached(value)
+            .values()
+            .cloned()
+            .collect();
     }
 
     let Some(inner) = value
@@ -58,6 +61,12 @@ pub(in crate::executor) fn indexed_array_entries(value: &str) -> BTreeMap<usize,
     indexed_array_entries_cached(value).as_ref().clone()
 }
 
+thread_local! {
+    static INDEXED_PARSE_CACHE: std::cell::RefCell<
+        rustc_hash::FxHashMap<String, std::sync::Arc<BTreeMap<usize, String>>>,
+    > = std::cell::RefCell::new(rustc_hash::FxHashMap::default());
+}
+
 /// Content-addressed memo of `indexed_array_entries_uncached`, same
 /// discipline as the assoc parse memo in assignment_helpers.rs: the cache
 /// key IS the exact storage string, so a hit requires the live value to be
@@ -69,35 +78,18 @@ pub(in crate::executor) fn indexed_array_entries(value: &str) -> BTreeMap<usize,
 /// re-scan the whole array, O(n^2) per fill loop, ~70x GNU on the OMB
 /// element-write shape).
 pub(crate) fn indexed_array_entries_cached(value: &str) -> std::sync::Arc<BTreeMap<usize, String>> {
-    let cache = indexed_parse_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if let Some(hit) = cache.get(value) {
-        return std::sync::Arc::clone(hit);
+    if let Some(hit) = INDEXED_PARSE_CACHE.with(|cache| cache.borrow().get(value).cloned()) {
+        return hit;
     }
-    drop(cache);
     let parsed = std::sync::Arc::new(indexed_array_entries_uncached(value));
-    let mut cache = indexed_parse_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 128 {
-        cache.clear();
-    }
-    cache.insert(value.to_string(), std::sync::Arc::clone(&parsed));
+    INDEXED_PARSE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(value.to_string(), std::sync::Arc::clone(&parsed));
+    });
     parsed
-}
-
-fn indexed_parse_cache() -> &'static std::sync::Mutex<
-    std::collections::HashMap<String, std::sync::Arc<BTreeMap<usize, String>>>,
-> {
-    // nested aggregate named by its use sites; an alias would only restate it
-    #[allow(clippy::type_complexity)]
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            std::collections::HashMap<String, std::sync::Arc<BTreeMap<usize, String>>>,
-        >,
-    > = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 fn indexed_array_entries_uncached(value: &str) -> BTreeMap<usize, String> {
@@ -405,13 +397,13 @@ pub(in crate::executor) fn format_indexed_array_values(values: Vec<String>) -> S
 }
 
 fn feed_indexed_parse_cache(storage: &str, entries: &std::sync::Arc<BTreeMap<usize, String>>) {
-    let mut cache = indexed_parse_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 128 {
-        cache.clear();
-    }
-    cache.insert(storage.to_string(), std::sync::Arc::clone(entries));
+    INDEXED_PARSE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(storage.to_string(), std::sync::Arc::clone(entries));
+    });
 }
 
 pub(in crate::executor) fn store_indexed_array(
@@ -999,25 +991,28 @@ fn quote_array_value_is_plain(value: &str) -> bool {
                     | b'A'..=b'Z'
                     | b'a'..=b'z'
                     | b' '
-                    | b'_' | b'-' | b'+' | b'.' | b'/' | b',' | b':' | b'='
+                    | b'_'
+                    | b'-'
+                    | b'+'
+                    | b'.'
+                    | b'/'
+                    | b','
+                    | b':'
+                    | b'='
             )
         })
 }
 
 pub(in crate::executor) fn sh_contains_shell_metas(value: &str) -> bool {
-    let chars: Vec<char> = value.chars().collect();
-    for (index, ch) in chars.iter().enumerate() {
-        match ch {
-            ' ' | '\t' | '\n' | '\'' | '"' | '\\' | '|' | '&' | ';' | '(' | ')' | '<' | '>'
-            | '!' | '{' | '}' | '*' | '[' | '?' | ']' | '^' | '$' | '`' => return true,
-            '~' => {
-                if index == 0 || chars[index - 1] == '=' || chars[index - 1] == ':' {
-                    return true;
-                }
+    let bytes = value.as_bytes();
+    for (index, &b) in bytes.iter().enumerate() {
+        match b {
+            b' ' | b'\t' | b'\n' | b'\'' | b'"' | b'\\' | b'|' | b'&' | b';' | b'(' | b')'
+            | b'<' | b'>' | b'!' | b'{' | b'}' | b'*' | b'[' | b'?' | b']' | b'^' | b'$' | b'`' => {
+                return true
             }
-            '#' if index == 0 => {
-                return true;
-            }
+            b'~' if index == 0 || matches!(bytes[index - 1], b'=' | b':') => return true,
+            b'#' if index == 0 => return true,
             _ => {}
         }
     }
@@ -1239,6 +1234,7 @@ pub(in crate::executor) fn is_marked_array_var(
     env_vars.is_marked(ARRAY_VARS, name) || env_vars.is_marked(ASSOC_VARS, name)
 }
 
+#[cfg(test)]
 fn rendered_array_values(value: &str) -> Vec<String> {
     // Storage can contain an ordered prefix followed by overwrites.
     // Order the borrowed slices first so each live value is decoded just
