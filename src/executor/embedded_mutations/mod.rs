@@ -528,29 +528,33 @@ impl Executor {
         if expanded.bytes().all(|b| (0x20..0x7f).contains(&b)) {
             return expanded;
         }
-        let expanded = if restore_rhs_data || alternate {
-            match crate::executor::markers::restore_bare_sentinel_cow(
+        let mut expanded = expanded;
+        if restore_rhs_data || alternate {
+            if let std::borrow::Cow::Owned(s) = crate::executor::markers::restore_bare_sentinel_cow(
                 &expanded,
                 crate::executor::markers::ASSIGN_EXPANSION_BACKSLASH,
                 "\\",
             ) {
-                std::borrow::Cow::Borrowed(_) => expanded,
-                std::borrow::Cow::Owned(restored) => restored,
+                expanded = s;
             }
-        } else {
-            expanded
-        };
-        let restored = restore_protected_replacement_quotes_cow(&expanded);
-        let restored = crate::executor::markers::cow_replace(
-            &restored,
+        }
+        if let std::borrow::Cow::Owned(s) = restore_protected_replacement_quotes_cow(&expanded) {
+            expanded = s;
+        }
+        if let std::borrow::Cow::Owned(s) = crate::executor::markers::cow_replace(
+            &expanded,
             crate::executor::markers::DATA_DOLLAR_STR,
             "$",
-        );
-        let restored = crate::executor::markers::cow_replace(
-            &restored,
+        ) {
+            expanded = s;
+        }
+        if let std::borrow::Cow::Owned(s) = crate::executor::markers::cow_replace(
+            &expanded,
             crate::executor::markers::DATA_BACKTICK_STR,
             "`",
-        );
+        ) {
+            expanded = s;
+        }
         // rubash#3088: when the caller defers restores, the literal
         // DATA_BACKSLASH carrier stays alive past this boundary — a
         // restored `\` in front of a value starting with `$` would read
@@ -558,45 +562,39 @@ impl Executor {
         // `\\` + `$y` with y=`$b` folded to `$b`). The double-quote
         // unescape converts the carrier itself, so it is safe to carry
         // through; the caller restores it after its pass.
-        let restored = if defer_data_backslash_restore {
-            restored
-        } else {
-            crate::executor::markers::cow_replace(
-                &restored,
+        if !defer_data_backslash_restore {
+            if let std::borrow::Cow::Owned(s) = crate::executor::markers::cow_replace(
+                &expanded,
                 crate::executor::markers::DATA_BACKSLASH_STR,
                 "\\",
-            )
-        };
-        let restored = crate::executor::markers::cow_replace(
-            &restored,
+            ) {
+                expanded = s;
+            }
+        }
+        if let std::borrow::Cow::Owned(s) = crate::executor::markers::cow_replace(
+            &expanded,
             crate::executor::markers::PARAM_NAME_END_MARKER_STR,
             "",
-        );
+        ) {
+            expanded = s;
+        }
         // Quoted-null markers only matter to the alternate field splitter
         // (unquoted_outer_braced_alternate_values); every other consumer
         // (assignment rhs, quoted alternates) drops them like GNU's
         // dequote_list.
-        if alternate || preserve_quoted_nulls {
-            match restored {
-                std::borrow::Cow::Borrowed(_) => expanded,
-                std::borrow::Cow::Owned(s) => s,
-            }
-        } else {
+        if !alternate && !preserve_quoted_nulls {
             // E400-aware (rubash#2882): drop only the BARE quoted-null
             // carrier; a typed `$'\uE002'` rides as an E400-escaped pair
             // and is user data, not a quoted null.
-            match crate::executor::markers::restore_bare_sentinel_cow(
-                &restored,
+            if let std::borrow::Cow::Owned(s) = crate::executor::markers::restore_bare_sentinel_cow(
+                &expanded,
                 crate::executor::markers::QUOTED_NULL_MARKER,
                 "",
             ) {
-                std::borrow::Cow::Borrowed(_) => match restored {
-                    std::borrow::Cow::Borrowed(_) => expanded,
-                    std::borrow::Cow::Owned(s) => s,
-                },
-                std::borrow::Cow::Owned(s) => s,
+                expanded = s;
             }
         }
+        expanded
     }
 
     // wide flat parameter list mirrors the upstream bash call shape
