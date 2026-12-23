@@ -141,6 +141,13 @@ impl Executor {
                 // Other text: nothing that expands.
                 return !raw.contains('$') && !raw.contains('`');
             };
+            // Reading these draws a number or follows a reference: leave the
+            // pre-scan to read them exactly as often as it always has.
+            if matches!(word.name, "RANDOM" | "SRANDOM")
+                || self.shell_state.env_vars.attr_of(word.name).nameref
+            {
+                return false;
+            }
             match word.op {
                 BracedOp::Indirect => alone && self.typed_parameter(&word).is_some(),
                 BracedOp::Test {
