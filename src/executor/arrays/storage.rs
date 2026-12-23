@@ -10,6 +10,7 @@ use crate::executor::{
     mark_env_name, split_storage_words, unquote_storage_value, unquote_stored_element_value,
     ARRAY_VARS,
 };
+use crate::shell::var_table::ElementEdit;
 
 pub(in crate::executor) fn normalize_array_expanded_value(value: String) -> String {
     // GNU array.c: array element values are stored and retrieved verbatim.
@@ -98,6 +99,12 @@ fn indexed_parse_cache() -> &'static std::sync::Mutex<
         >,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The parse of a storage string holding one rendered segment, bypassing the
+/// memo (one-element view patches must not fill it).
+pub(crate) fn indexed_array_segment(value: &str) -> BTreeMap<usize, String> {
+    indexed_array_entries_uncached(value)
 }
 
 fn indexed_array_entries_uncached(value: &str) -> BTreeMap<usize, String> {
@@ -522,6 +529,59 @@ where
     true
 }
 
+/// `append_indexed_mirror_segments` for one element write, keeping the parsed
+/// view in step. `replaced` says `index` was already bound.
+pub(in crate::executor) fn append_indexed_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    index: usize,
+    element: &str,
+    replaced: bool,
+) -> bool {
+    let mut segment = [STORAGE_WORD_PREFIX_STR, "("].concat();
+    let start = segment.len();
+    push_indexed_segment(&mut segment, index, element);
+    segment.push(')');
+    let change = ElementEdit::SetIndexed {
+        segment: &segment,
+        replaced,
+    };
+    env_vars.edit_element(name, change, |mirror| {
+        if !mirror.ends_with(')') || !mirror.starts_with(&segment[..start]) {
+            return false;
+        }
+        mirror.pop();
+        if mirror.len() != start {
+            mirror.push(' ');
+        }
+        mirror.push_str(&segment[start..]);
+        true
+    })
+}
+
+/// The assoc counterpart: `assoc_storage_append_element` with the parsed view
+/// kept in step.
+pub(in crate::executor) fn append_assoc_element_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    key: &str,
+    value: &str,
+    replaced: bool,
+) -> bool {
+    let mut segment = String::from("()");
+    if !crate::executor::assignment_helpers::assoc_storage_append_element(&mut segment, key, value)
+    {
+        return false;
+    }
+    let change = ElementEdit::SetAssoc {
+        segment: &segment,
+        replaced,
+    };
+    env_vars.edit_element(name, change, |mirror| {
+        crate::executor::assignment_helpers::assoc_storage_append_element(mirror, key, value)
+    })
+}
+
 /// The removal twin of `append_indexed_mirror_segments`: cut the segment of
 /// `index` out of a rendered mirror of `count` elements without parsing or
 /// re-rendering the others. `false` leaves the value untouched.
@@ -535,7 +595,8 @@ pub(in crate::executor) fn remove_indexed_mirror_segment(
     let mut segment = String::new();
     push_indexed_segment(&mut segment, index, element);
     let prefix = [STORAGE_WORD_PREFIX_STR, "("].concat();
-    cut_mirror_segment(env_vars, name, &prefix, &segment, count)
+    let change = ElementEdit::RemoveIndexed(index);
+    cut_mirror_segment(env_vars, name, &prefix, &segment, count, change)
 }
 
 /// Assoc counterpart: the mirror is `([k]=v ...)` in the form
@@ -555,18 +616,23 @@ pub(in crate::executor) fn remove_assoc_mirror_segment(
         &crate::executor::assignment_helpers::quote_assoc_storage_value(element),
     ]
     .concat();
-    cut_mirror_segment(env_vars, name, "(", &segment, count)
+    let change = ElementEdit::RemoveAssoc(key);
+    cut_mirror_segment(env_vars, name, "(", &segment, count, change)
 }
 
 /// Cut `segment` and one separating space out of `name`'s `prefix ... )`
-/// mirror, only when what stays behind is what a full render would write.
+/// mirror, only when what stays behind is what a full render would write. A
+/// string already known canonical whose last segment is the target is cut
+/// without being read; anything else is scanned once.
 fn cut_mirror_segment(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     prefix: &str,
     segment: &str,
     count: usize,
+    change: ElementEdit<'_>,
 ) -> bool {
+    let canonical = env_vars.is_canonical_array(name);
     let Some(body) = env_vars
         .get(name)
         .and_then(|mirror| mirror.strip_prefix(prefix))
@@ -574,7 +640,13 @@ fn cut_mirror_segment(
     else {
         return false;
     };
-    let Some(at) = find_canonical_segment(body, segment, count) else {
+    // In a canonical body no quoted value can end in a whole segment (its
+    // quotes are escaped), so a matching tail is the element itself.
+    let tail = body
+        .strip_suffix(segment)
+        .filter(|head| canonical && (head.is_empty() || head.ends_with(' ')))
+        .map(str::len);
+    let Some(at) = tail.or_else(|| find_canonical_segment(body, segment, count)) else {
         return false;
     };
     // Take one separator along: the one before, or for the first segment the
@@ -586,11 +658,13 @@ fn cut_mirror_segment(
         at - 1..end
     };
     let range = range.start + prefix.len()..range.end + prefix.len();
-    let Some(mirror) = env_vars.get_mut(name) else {
-        return false;
-    };
-    mirror.replace_range(range, "");
-    true
+    if !canonical {
+        env_vars.mark_canonical_array(name);
+    }
+    env_vars.edit_element(name, change, |mirror| {
+        mirror.replace_range(range, "");
+        true
+    })
 }
 
 /// Offset of `segment` in a mirror body that is already in canonical form:

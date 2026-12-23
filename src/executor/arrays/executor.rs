@@ -1097,8 +1097,7 @@ impl Executor {
         if let Some(storage_name) = self.plain_array_storage_name(name) {
             let env = &self.shell_state.env_vars;
             return if self.is_assoc_parameter_array(&storage_name) {
-                env.assoc_view(&storage_name)
-                    .map_or(0, |view| view.entries.len())
+                env.assoc_view(&storage_name).map_or(0, |view| view.len())
             } else {
                 env.indexed_view(&storage_name).map_or(0, |view| view.len())
             };

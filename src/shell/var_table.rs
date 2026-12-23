@@ -57,11 +57,12 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::executor::assignment_helpers::assoc_entries_cached;
+use crate::executor::assignment_helpers::{assoc_entries_cached, assoc_entries_uncached};
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
-    indexed_array_entries_cached, ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS,
-    INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS, TRACE_VARS, UPPERCASE_VARS,
+    indexed_array_entries_cached, indexed_array_segment, ARRAY_VARS, ASSOC_VARS,
+    DECLARED_UNSET_VARS, EXPORTED_VARS, INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS,
+    TRACE_VARS, UPPERCASE_VARS,
 };
 
 /// The ten declare-family SHELL_VAR attributes (variables.h:124-133
@@ -161,13 +162,41 @@ static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 struct ParsedArray {
     indexed: Option<Arc<BTreeMap<usize, String>>>,
     assoc: Option<AssocView>,
+    /// The string is known to be in canonical form: one segment per element,
+    /// each spelled as a full render would spell it. Only the one-element
+    /// edits of `edit_element` carry this forward.
+    canonical: bool,
 }
 
-/// One entry per distinct key, plus where key `0` sits (what `${#name}` reads).
-#[derive(Clone, Debug)]
-pub(crate) struct AssocView {
-    pub(crate) entries: Arc<Vec<(String, String)>>,
-    pub(crate) zero: Option<usize>,
+/// One binding per distinct key. Order lives only in the storage string.
+pub(crate) type AssocView = Arc<FxHashMap<String, String>>;
+
+/// What a one-element edit of an array storage string did to its parse.
+pub(crate) enum ElementEdit<'a> {
+    /// A `[index]=value` segment was appended. `segment` is a storage string
+    /// holding only it; `replaced` says the index was already bound, so the
+    /// string now carries it twice.
+    SetIndexed {
+        segment: &'a str,
+        replaced: bool,
+    },
+    /// The assoc counterpart of `SetIndexed`.
+    SetAssoc {
+        segment: &'a str,
+        replaced: bool,
+    },
+    RemoveIndexed(usize),
+    RemoveAssoc(&'a str),
+}
+
+/// A segment a full render could spell differently (`$'...'`, control or
+/// carrier characters).
+fn unstable_segment(segment: &str) -> bool {
+    segment.contains("$'")
+        || segment
+            .chars()
+            .skip(1)
+            .any(|ch| ch < ' ' || ('\u{e000}'..='\u{f8ff}').contains(&ch))
 }
 
 /// The value map plus the structured attribute map.
@@ -486,14 +515,89 @@ impl VarTable {
             return Some(hit);
         }
         let entries = assoc_entries_cached(self.values.get(name)?);
-        let zero = entries.iter().position(|(key, _)| key == "0");
-        let parsed = AssocView { entries, zero };
+        let parsed: AssocView = Arc::new(entries.iter().cloned().collect());
         self.parsed
             .borrow_mut()
             .entry(name.to_string())
             .or_default()
             .assoc = Some(parsed.clone());
         Some(parsed)
+    }
+
+    /// Whether `name`'s storage string is known to be canonical.
+    pub(crate) fn is_canonical_array(&self, name: &str) -> bool {
+        self.parsed
+            .borrow()
+            .get(name)
+            .is_some_and(|view| view.canonical)
+    }
+
+    /// Record that the caller proved `name`'s storage string canonical.
+    pub(crate) fn mark_canonical_array(&mut self, name: &str) {
+        self.parsed
+            .get_mut()
+            .entry(name.to_string())
+            .or_default()
+            .canonical = true;
+    }
+
+    /// `get_mut` for an edit that changes exactly one element: the parsed view
+    /// is patched to match instead of being dropped, so the next read parses
+    /// nothing. `edit` must leave the string untouched when it returns false.
+    pub(crate) fn edit_element(
+        &mut self,
+        name: &str,
+        change: ElementEdit<'_>,
+        edit: impl FnOnce(&mut String) -> bool,
+    ) -> bool {
+        let taken = self.parsed.get_mut().remove(name);
+        let Some(value) = self.get_mut(name) else {
+            return false;
+        };
+        let done = edit(value);
+        let Some(mut view) = taken else {
+            return done;
+        };
+        if done {
+            match change {
+                ElementEdit::SetIndexed { segment, replaced } => {
+                    view.assoc = None;
+                    view.canonical &= !replaced && !unstable_segment(segment);
+                    if let Some(entries) = &mut view.indexed {
+                        // The first patch copies a map still shared with the
+                        // parse memo; later ones are in place.
+                        let entries = Arc::make_mut(entries);
+                        for (index, value) in indexed_array_segment(segment) {
+                            view.canonical &= entries.insert(index, value).is_none();
+                        }
+                    }
+                }
+                ElementEdit::SetAssoc { segment, replaced } => {
+                    view.indexed = None;
+                    view.canonical &= !replaced && !unstable_segment(segment);
+                    if let Some(entries) = &mut view.assoc {
+                        let entries = Arc::make_mut(entries);
+                        for (key, value) in assoc_entries_uncached(segment) {
+                            view.canonical &= entries.insert(key, value).is_none();
+                        }
+                    }
+                }
+                ElementEdit::RemoveIndexed(index) => {
+                    view.assoc = None;
+                    if let Some(entries) = &mut view.indexed {
+                        Arc::make_mut(entries).remove(&index);
+                    }
+                }
+                ElementEdit::RemoveAssoc(key) => {
+                    view.indexed = None;
+                    if let Some(entries) = &mut view.assoc {
+                        Arc::make_mut(entries).remove(key);
+                    }
+                }
+            }
+        }
+        self.parsed.get_mut().insert(name.to_string(), view);
+        done
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----
@@ -991,19 +1095,62 @@ mod tests {
     }
 
     #[test]
+    fn one_element_edits_patch_the_view_and_leave_clones_alone() {
+        let mut t = table();
+        t.insert("a".into(), "([k]=1)".into());
+        assert_eq!(t.assoc_view("a").unwrap().len(), 1);
+        t.mark_canonical_array("a");
+        let child = t.clone();
+        assert!(!child.is_canonical_array("a"));
+        let set = ElementEdit::SetAssoc {
+            segment: "([j]=2)",
+            replaced: false,
+        };
+        assert!(t.edit_element("a", set, |value| {
+            value.replace_range(.., "([k]=1 [j]=2)");
+            true
+        }));
+        assert!(t.is_canonical_array("a"));
+        assert_eq!(t.parsed.borrow()["a"].assoc.as_ref().unwrap().len(), 2);
+        assert_eq!(child.assoc_view("a").unwrap().len(), 1);
+        let remove = ElementEdit::RemoveAssoc("k");
+        assert!(t.edit_element("a", remove, |value| {
+            value.replace_range(.., "([j]=2)");
+            true
+        }));
+        assert_eq!(t.assoc_view("a").unwrap().len(), 1);
+        // A second segment for a bound key ends the canonical form.
+        let again = ElementEdit::SetAssoc {
+            segment: "([j]=3)",
+            replaced: false,
+        };
+        assert!(t.edit_element("a", again, |value| {
+            value.replace_range(.., "([j]=2 [j]=3)");
+            true
+        }));
+        assert!(!t.is_canonical_array("a"));
+        assert_eq!(t.assoc_view("a").unwrap()["j"], "3");
+        t.get_mut("a").unwrap().replace_range(.., "()");
+        assert_eq!(t.assoc_view("a").unwrap().len(), 0);
+    }
+
+    #[test]
     fn parsed_views_are_per_name_and_not_shared_with_clones() {
         let mut t = table();
         t.insert("a".into(), "([k]=1 [0]=two [k]=3)".into());
         let view = t.assoc_view("a").unwrap();
         // Distinct keys, and where key "0" sits.
-        assert_eq!((view.entries.len(), view.zero), (2, Some(1)));
+        assert_eq!(
+            (view.len(), view.get("0").map(String::as_str)),
+            (2, Some("two"))
+        );
         // A write to another name keeps this view.
         t.insert("b".into(), "1".into());
         assert!(t.parsed.borrow().contains_key("a"));
         let mut child = t.clone();
         child.insert("a".into(), "([k]=1)".into());
-        assert_eq!(child.assoc_view("a").unwrap().entries.len(), 1);
-        assert_eq!(t.assoc_view("a").unwrap().entries.len(), 2);
+        assert_eq!(child.assoc_view("a").unwrap().len(), 1);
+        assert_eq!(t.assoc_view("a").unwrap().len(), 2);
     }
 
     #[test]
