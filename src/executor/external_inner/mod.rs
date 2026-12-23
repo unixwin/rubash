@@ -2863,12 +2863,23 @@ impl Executor {
                             "stdout capture drain thread panicked",
                         ))
                     })??;
-                    super::shell_options::write_stdout_capture_at_generation(
+                    match super::shell_options::write_stdout_capture_at_generation(
                         &merged,
                         capture_generation,
-                    )
-                    .map_err(ExecuteError::IoError)?;
-                    self.exit_code = crate::executor::wait_status::process_exit_status(&status);
+                    ) {
+                        Ok(()) => {
+                            self.exit_code =
+                                crate::executor::wait_status::process_exit_status(&status);
+                        }
+                        Err(err)
+                            if err.kind() == std::io::ErrorKind::BrokenPipe
+                                && (super::shell_options::active_capture_stream().is_some()
+                                    || super::shell_options::stdout_capture_budget_armed()) =>
+                        {
+                            self.exit_code = 141;
+                        }
+                        Err(err) => return Err(ExecuteError::IoError(err)),
+                    }
                 } else if let Some(outcome) = self.external_stdio_outcome.take() {
                     // niubash#144: the stdio plan already gave the child real
                     // handles; only the shared capture pipe needs collecting.
