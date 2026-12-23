@@ -539,9 +539,21 @@ mod param_case_pat_bitset_tests {
             apply_parameter_case_mod("héllo", CaseMod::UpperAll, "[aeiou]"),
             "héllO"
         );
+        // GNU sh_modcase maps non-ASCII characters only under a UTF-8 locale
+        // (`LC_ALL=C.UTF-8`: `HÉLLo`, `héllO`, `Éllo`; `LC_ALL=C` / Windows
+        // default unset locale: `HéLLo`, `hÉllO`, `éllo`).
+        let utf8 = crate::locale::is_utf8();
         assert_eq!(
             apply_parameter_case_mod("héllo", CaseMod::UpperAll, "[^aeiou]"),
-            "HÉLLo"
+            if utf8 { "HÉLLo" } else { "HéLLo" }
+        );
+        assert_eq!(
+            apply_parameter_case_mod("HÉLLO", CaseMod::LowerAll, "[^AEIOU]"),
+            if utf8 { "héllO" } else { "hÉllO" }
+        );
+        assert_eq!(
+            apply_parameter_case_mod("éllo", CaseMod::UpperFirst, "[^aeiou]"),
+            if utf8 { "Éllo" } else { "éllo" }
         );
     }
 }
