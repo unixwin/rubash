@@ -287,7 +287,7 @@ src/locale/tests.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inpu
 src/locale/tests.rs | L2 | \\u\{0*1\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/locale/tests.rs | L2 | \\u\{0*3\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/parser/assignment.rs | L3 | replace:STORAGE_WORD_PREFIX | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
-src/parser/case_command.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/parser/case_command/helpers.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/parser/command_substitution/helpers.rs | L2 | \\u\{0*1\} | inert placeholder byte fed to the case-word machine for an opaquely-skipped nested $( span (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/parser/command_substitution/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte fed to the case-word machine for an opaquely-skipped nested $( span (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/parser/conditional_command/mod.rs | L2 | \\u\{0*1\} | field separator inside an internal diagnostic record string (domain-local 0x01)
