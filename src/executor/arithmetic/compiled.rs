@@ -613,7 +613,8 @@ pub(in crate::executor) enum PureLeaf {
 pub(in crate::executor) enum PureSubscript {
     Literal(i64),
     Name(String),
-    /// `i%3`: names, numbers and operators, no expansion or nested subscript.
+    /// `i%3`, `i&3`: names, numbers and operators, no expansion or nested
+    /// subscript.
     Expr(String),
 }
 
@@ -761,7 +762,7 @@ fn subscript_at(body: &str, at: usize) -> Option<(PureSubscript, usize)> {
             PureSubscript::Name(name.to_owned())
         } else if bytes
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"_+-*/% ()".contains(b))
+            .all(|b| b.is_ascii_alphanumeric() || b"_+-*/%&|^ ()".contains(b))
         {
             PureSubscript::Expr(inner.to_owned())
         } else {
