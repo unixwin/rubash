@@ -2863,6 +2863,9 @@ pub struct Executor {
 mod tests;
 
 #[cfg(test)]
+mod expw_perf_tests;
+
+#[cfg(test)]
 mod splits_gate;
 
 #[cfg(test)]

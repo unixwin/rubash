@@ -74,6 +74,68 @@ fn bashopts_lists_both_expand_once_names_when_enabled() {
     assert!(!bashopts.split(':').any(|name| name == "array_expand_once"));
 }
 
+/// Reference implementation: the pre-patch per-row probe.
+fn bashopts_by_probe(env_vars: &crate::shell::var_table::VarTable) -> String {
+    SHOPT_OPTIONS
+        .iter()
+        .copied()
+        .filter(|name| option_enabled(env_vars, name))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+#[test]
+fn bashopts_bitmap_render_matches_per_row_probe() {
+    let mut env_vars = fresh_env();
+    assert_eq!(bashopts_value(&env_vars), bashopts_by_probe(&env_vars));
+    for name in [
+        "extglob",
+        "nullglob",
+        "dotglob",
+        "globstar",
+        "assoc_expand_once",
+    ] {
+        let _ = set_option(&mut env_vars, name, true);
+        assert_eq!(
+            bashopts_value(&env_vars),
+            bashopts_by_probe(&env_vars),
+            "{name}"
+        );
+    }
+    for name in ["cmdhist", "promptvars", "extquote", "nullglob"] {
+        let _ = set_option(&mut env_vars, name, false);
+        assert_eq!(
+            bashopts_value(&env_vars),
+            bashopts_by_probe(&env_vars),
+            "{name}"
+        );
+    }
+    // A forged unknown segment never reaches BASHOPTS either way.
+    env_vars.insert(
+        SHOPT_STATE.to_string(),
+        format!("cmdhist{DATA_DOLLAR_STR}not_a_shopt{DATA_DOLLAR_STR}extglob"),
+    );
+    assert_eq!(bashopts_value(&env_vars), bashopts_by_probe(&env_vars));
+    assert!(option_enabled(&env_vars, "not_a_shopt"));
+}
+
+#[test]
+fn state_bits_absent_state_is_the_default_bitmap() {
+    let env_vars = fresh_env();
+    assert_eq!(state_bits(&env_vars), default_state_bits());
+}
+
+#[test]
+fn is_default_state_agrees_with_set_equality() {
+    assert!(is_default_state(&default_state()));
+    let mut state = default_state();
+    state.insert("extglob".to_string());
+    assert!(!is_default_state(&state));
+    state.remove("cmdhist");
+    assert!(!is_default_state(&state)); // same size, different members
+    assert!(!is_default_state(&HashSet::new()));
+}
+
 #[test]
 fn other_shopts_keep_independent_names() {
     let mut env_vars = fresh_env();
