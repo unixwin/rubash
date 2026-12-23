@@ -101,6 +101,7 @@ impl Executor {
                     | "BASHOPTS"
                     | "PIPESTATUS"
                     | "HISTCMD"
+                    | "_"
             )
         {
             return None;
@@ -1904,6 +1905,7 @@ mod fast_plain_var_word_tests {
         let expected_first = exec_ref.dynamic_parameter_value("RANDOM");
         exec.execute_ast(&seed_ast).unwrap();
         assert_eq!(exec.fast_plain_var_word("$RANDOM"), None);
+        assert_eq!(exec.fast_plain_var_word("$_"), None);
         assert_eq!(exec.dynamic_parameter_value("RANDOM"), expected_first);
     }
 }
