@@ -32,10 +32,7 @@ fn dequote_storage_marks_slow(value: &str) -> String {
         &value
             .replace(DATA_DOLLAR, "$")
             .replace(crate::executor::markers::DATA_BACKTICK, "`")
-            .replace(
-                crate::executor::markers::crate::executor::markers::DATA_SQUOTE,
-                "'",
-            )
+            .replace(crate::executor::markers::DATA_SQUOTE, "'")
             .replace(crate::executor::markers::DATA_DQUOTE, "\"")
             .replace(crate::executor::markers::DATA_BACKSLASH, "\\"),
         &[
