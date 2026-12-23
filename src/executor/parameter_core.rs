@@ -75,8 +75,33 @@ impl Executor {
             || is_marked_var(env, ARRAY_VARS, name)
             || is_marked_var(env, ASSOC_VARS, name)
             || is_marked_var(env, DECLARED_UNSET_VARS, name)
-            || self.dynamic_stack_array_scalar(name).is_some()
-            || self.dynamic_parameter_value(name).is_some()
+            // Pure name check: never invoke `dynamic_parameter_value` here,
+            // because dynamic getters like `RANDOM`/`SRANDOM` advance state and
+            // `SECONDS`/`GROUPS` materialize cells on read.
+            || matches!(
+                name,
+                "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "BASH_MONOSECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "BASH_ARGV0"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "BASH_LINENO"
+                    | "BASH_ARGV"
+                    | "BASH_ARGC"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "SHELLOPTS"
+                    | "BASHOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+            )
         {
             return None;
         }
@@ -1871,5 +1896,14 @@ mod fast_plain_var_word_tests {
         let dq_path = format!("{}$path_val", STORAGE_WORD_PREFIX);
         assert_eq!(exec.fast_plain_var_word(&dq_path), None);
         assert_eq!(exec.fast_plain_var_word("${#path_val}"), None);
+        // Dynamic variables like RANDOM must defer WITHOUT invoking the getter
+        // (which would advance the PRNG twice on a single expansion).
+        let seed_ast = crate::parser::parse(&crate::lexer::tokenize("RANDOM=42"));
+        let mut exec_ref = Executor::new();
+        exec_ref.execute_ast(&seed_ast).unwrap();
+        let expected_first = exec_ref.dynamic_parameter_value("RANDOM");
+        exec.execute_ast(&seed_ast).unwrap();
+        assert_eq!(exec.fast_plain_var_word("$RANDOM"), None);
+        assert_eq!(exec.dynamic_parameter_value("RANDOM"), expected_first);
     }
 }
