@@ -2356,142 +2356,9 @@ impl Executor {
             return Some(String::new());
         }
 
-        // rubash#3212: when the delimiter byte is joined into a literal
-        // character of the mirror text it exists in no form the
-        // character scan below can match — serve the record from the
-        // decoded byte domain and write the unconsumed remainder back
-        // re-encoded (the split can leave the next record starting
-        // inside a character, which only the byte form can spell; the
-        // OFFSET stays at the tail's start in the rewritten mirror).
-        // rubash#3294: a -n/-N budget over raw bytes takes the same
-        // byte-domain serve, because the character scan counts each
-        // byte of an invalid sequence as its own unit while GNU's
-        // read_mbchar consumes the run as one.
-        // rubash#3293: the byte serve is judged against the stream's
-        // production schedule exactly like the character scan's
-        // records (it used to return before the timed judge, so a -t
-        // read served here never timed out), and a mirror rewrite
-        // re-bases the schedule into the rewritten mirror's
-        // coordinates, so the judge keeps working for later reads.
-        if let Some(slice) = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN)
-            .map(|input| input[offset..].to_string())
-        {
-            if joined_delimiter_scan_applies(&slice, delimiter, self.read_delim_word_byte)
-                || byte_unit_scan_applies(&slice, char_limit)
-            {
-                let input = self
-                    .shell_state
-                    .env_vars
-                    .get(FUNCTION_STDIN)
-                    .cloned()
-                    .unwrap_or_default();
-                let input_len = input.len();
-                let scan = scan_text_record_bytes(
-                    &slice,
-                    delimiter,
-                    self.read_delim_word_byte,
-                    char_limit,
-                    exact_char_limit,
-                    escape_aware,
-                    raw,
-                );
-                let mut record = scan.record;
-                let mut tail = scan.tail;
-                let mut consumed_bytes = scan.consumed_bytes;
-                let mut timed_out = false;
-                let mut schedule_matched = false;
-                if let Some(timing) = self.timed_stdin.clone() {
-                    let mut timing = timing.borrow_mut();
-                    if timing.matches_len(input_len) {
-                        schedule_matched = true;
-                        let record_end = if scan.delimiter_found || scan.limit_reached {
-                            Some(offset + text_pos_for_byte_len(&slice, scan.consumed_bytes))
-                        } else {
-                            None
-                        };
-                        if let super::timed_input::TimedVerdict::Timeout { available_end } =
-                            timing.judge(record_end, offset, self.read_deadline)
-                        {
-                            timed_out = true;
-                            self.read_timed_out = true;
-                            // Serve only the in-time prefix (read.def's
-                            // timeout assigns the input that had arrived
-                            // by the deadline); the rest of the stream
-                            // stays for later reads.
-                            let partial = scan_text_record_bytes(
-                                &input[offset..available_end],
-                                delimiter,
-                                self.read_delim_word_byte,
-                                char_limit,
-                                exact_char_limit,
-                                escape_aware,
-                                raw,
-                            );
-                            record = partial.record;
-                            consumed_bytes = partial.consumed_bytes;
-                            let slice_bytes =
-                                substitution_metadata::decode_raw_byte_markers(slice.as_bytes());
-                            tail = substitution_metadata::bytes_to_shell_text(
-                                &slice_bytes[consumed_bytes..],
-                            );
-                        }
-                    }
-                }
-                self.read_eof_no_delimiter =
-                    !timed_out && !scan.delimiter_found && !scan.limit_reached;
-                // When the consumption ends on a transport boundary of
-                // the original mirror, the remainder is already spelled
-                // there: advance the offset and leave the mirror (and
-                // its arrival schedule) untouched.
-                if let Some(aligned) = text_pos_for_byte_len_exact(&slice, consumed_bytes) {
-                    self.shell_state.env_vars.insert(
-                        FUNCTION_STDIN_OFFSET.to_string(),
-                        (offset + aligned).to_string(),
-                    );
-                    return Some(trim_read_input(
-                        record,
-                        delimiter,
-                        self.read_delim_word_byte,
-                        char_limit,
-                        exact_char_limit,
-                        escape_aware,
-                        raw,
-                    ));
-                }
-                let mut mirror = input.clone();
-                mirror.truncate(offset);
-                mirror.push_str(&tail);
-                let new_len = mirror.len();
-                self.shell_state
-                    .env_vars
-                    .insert(FUNCTION_STDIN.to_string(), mirror);
-                self.shell_state
-                    .env_vars
-                    .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
-                if schedule_matched {
-                    if let Some(timing) = self.timed_stdin.clone() {
-                        let mut timing = timing.borrow_mut();
-                        let mapped = remap_arrivals(&timing, &input, offset, consumed_bytes, &tail);
-                        *timing = timing.rebased(mapped, new_len);
-                    }
-                }
-                return Some(trim_read_input(
-                    record,
-                    delimiter,
-                    self.read_delim_word_byte,
-                    char_limit,
-                    exact_char_limit,
-                    escape_aware,
-                    raw,
-                ));
-            }
-        }
-
         // One record scan over a window of the stream; re-run on the
         // in-time prefix when the timing judge cuts the record short.
+        let word_first_byte = self.read_delim_word_byte;
         let scan_record = |slice: &str| -> Option<(String, usize, bool, bool)> {
             let mut output = String::new();
             let mut consumed = 0usize;
@@ -2505,7 +2372,7 @@ impl Executor {
             // of the raw byte itself (rubash#2662) — match every form
             // and advance by the form that matched.
             let delimiter_needle = read_delimiter_needle(delimiter);
-            let delimiter_single = read_delimiter_single_form(delimiter, self.read_delim_word_byte);
+            let delimiter_single = read_delimiter_single_form(delimiter, word_first_byte);
             // Count *decoded* units, not transport chars: a raw-byte marker
             // pair (E000 + E001..=E100) is ONE input byte and consumes ONE
             // unit of the -n/-N budget, and the pair is emitted whole so a
@@ -2516,8 +2383,7 @@ impl Executor {
             // `if (nchars > 0 && nr >= nchars) break;`. ESC is such a
             // character here. This is the same pairing discipline as
             // `read_split::logical_units`, the buffered splitter's unit walk.
-            let chars: Vec<(usize, char)> = slice.char_indices().collect();
-            let mut cursor = 0usize;
+            let mut chars = slice.char_indices().peekable();
             let mut units = 0usize;
             // GNU read.def escape state for the -n/-N budget: the budget
             // is spent on POST-ESCAPE characters (an escape pair counts
@@ -2526,8 +2392,7 @@ impl Executor {
             // the escape introducer itself never matches either
             // (rubash#1300).
             let mut escaped = false;
-            while cursor < chars.len() {
-                let (index, ch) = chars[cursor];
+            while let Some((index, ch)) = chars.next() {
                 if !exact_char_limit && !escaped && !(escape_aware && ch == '\\') {
                     if let Some(form_len) = read_delimiter_match_len(
                         &slice[index..],
@@ -2542,17 +2407,19 @@ impl Executor {
                     }
                 }
 
-                let pair = ch as u32 == RAW_BYTE_MARKER_ESCAPE
-                    && chars.get(cursor + 1).is_some_and(|&(_, payload)| {
+                let raw_payload = if ch as u32 == RAW_BYTE_MARKER_ESCAPE {
+                    chars.next_if(|&(_, payload)| {
                         let code = payload as u32;
                         (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&code)
-                    });
-                if pair {
-                    let (payload_index, payload) = chars[cursor + 1];
+                    })
+                } else {
+                    None
+                };
+                let pair = raw_payload.is_some();
+                if let Some((payload_index, payload)) = raw_payload {
                     output.push(ch);
                     output.push(payload);
                     consumed = payload_index + payload.len_utf8();
-                    cursor += 2;
                     // A marker pair is one raw byte: consumed as a
                     // whole, it is the escaped character when an escape
                     // was pending and never an escape introducer itself.
@@ -2560,7 +2427,6 @@ impl Executor {
                 } else {
                     output.push(ch);
                     consumed = index + ch.len_utf8();
-                    cursor += 1;
                 }
                 took_any = true;
                 if escaped {
@@ -2583,10 +2449,159 @@ impl Executor {
             }
             Some((output, consumed, delimiter_found, limit_reached))
         };
+        // Which domain serves this record, judged on a borrow of the
+        // unread tail: nothing here may cost the whole stream unless the
+        // byte domain is really taken (GNU builtins/read.def read_builtin
+        // consumes one record from the shared descriptor per call).
+        let mut scanned = None;
+        let byte_domain = {
+            let slice = &self.shell_state.env_vars.get(FUNCTION_STDIN)?[offset..];
+            if joined_delimiter_scan_applies(slice, delimiter, word_first_byte) {
+                true
+            } else if char_limit.is_none() {
+                false
+            } else if delimiter.is_ascii()
+                && word_first_byte.is_none_or(|byte| byte == delimiter as u8)
+            {
+                // A -n/-N record ends inside the window the character
+                // scan consumes. When both domains spell and count that
+                // window identically the rest of the stream cannot
+                // change the record; otherwise judge the whole tail.
+                scanned = scan_record(slice);
+                let neutral = scanned.as_ref().is_some_and(|&(_, consumed, _, _)| {
+                    byte_unit_window_is_neutral(&slice[..consumed])
+                });
+                !neutral && byte_unit_scan_applies(slice, char_limit)
+            } else {
+                byte_unit_scan_applies(slice, char_limit)
+            }
+        };
+        // rubash#3212: when the delimiter byte is joined into a literal
+        // character of the mirror text it exists in no form the
+        // character scan below can match — serve the record from the
+        // decoded byte domain and write the unconsumed remainder back
+        // re-encoded (the split can leave the next record starting
+        // inside a character, which only the byte form can spell; the
+        // OFFSET stays at the tail's start in the rewritten mirror).
+        // rubash#3294: a -n/-N budget over raw bytes takes the same
+        // byte-domain serve, because the character scan counts each
+        // byte of an invalid sequence as its own unit while GNU's
+        // read_mbchar consumes the run as one.
+        // rubash#3293: the byte serve is judged against the stream's
+        // production schedule exactly like the character scan's
+        // records (it used to return before the timed judge, so a -t
+        // read served here never timed out), and a mirror rewrite
+        // re-bases the schedule into the rewritten mirror's
+        // coordinates, so the judge keeps working for later reads.
+        if byte_domain {
+            // Only this branch rewrites the mirror, so only it
+            // copies the stream (once).
+            let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?.clone();
+            let input_len = input.len();
+            let slice = &input[offset..];
+            let scan = scan_text_record_bytes(
+                slice,
+                delimiter,
+                self.read_delim_word_byte,
+                char_limit,
+                exact_char_limit,
+                escape_aware,
+                raw,
+            );
+            let mut record = scan.record;
+            let mut tail = scan.tail;
+            let mut consumed_bytes = scan.consumed_bytes;
+            let mut timed_out = false;
+            let mut schedule_matched = false;
+            if let Some(timing) = self.timed_stdin.clone() {
+                let mut timing = timing.borrow_mut();
+                if timing.matches_len(input_len) {
+                    schedule_matched = true;
+                    let record_end = if scan.delimiter_found || scan.limit_reached {
+                        Some(offset + text_pos_for_byte_len(slice, scan.consumed_bytes))
+                    } else {
+                        None
+                    };
+                    if let super::timed_input::TimedVerdict::Timeout { available_end } =
+                        timing.judge(record_end, offset, self.read_deadline)
+                    {
+                        timed_out = true;
+                        self.read_timed_out = true;
+                        // Serve only the in-time prefix (read.def's
+                        // timeout assigns the input that had arrived
+                        // by the deadline); the rest of the stream
+                        // stays for later reads.
+                        let partial = scan_text_record_bytes(
+                            &input[offset..available_end],
+                            delimiter,
+                            self.read_delim_word_byte,
+                            char_limit,
+                            exact_char_limit,
+                            escape_aware,
+                            raw,
+                        );
+                        record = partial.record;
+                        consumed_bytes = partial.consumed_bytes;
+                        let slice_bytes =
+                            substitution_metadata::decode_raw_byte_markers(slice.as_bytes());
+                        tail = substitution_metadata::bytes_to_shell_text(
+                            &slice_bytes[consumed_bytes..],
+                        );
+                    }
+                }
+            }
+            self.read_eof_no_delimiter = !timed_out && !scan.delimiter_found && !scan.limit_reached;
+            // When the consumption ends on a transport boundary of
+            // the original mirror, the remainder is already spelled
+            // there: advance the offset and leave the mirror (and
+            // its arrival schedule) untouched.
+            if let Some(aligned) = text_pos_for_byte_len_exact(slice, consumed_bytes) {
+                self.shell_state.env_vars.insert(
+                    FUNCTION_STDIN_OFFSET.to_string(),
+                    (offset + aligned).to_string(),
+                );
+                return Some(trim_read_input(
+                    record,
+                    delimiter,
+                    self.read_delim_word_byte,
+                    char_limit,
+                    exact_char_limit,
+                    escape_aware,
+                    raw,
+                ));
+            }
+            let mut mirror = input.clone();
+            mirror.truncate(offset);
+            mirror.push_str(&tail);
+            let new_len = mirror.len();
+            self.shell_state
+                .env_vars
+                .insert(FUNCTION_STDIN.to_string(), mirror);
+            self.shell_state
+                .env_vars
+                .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
+            if schedule_matched {
+                if let Some(timing) = self.timed_stdin.clone() {
+                    let mut timing = timing.borrow_mut();
+                    let mapped = remap_arrivals(&timing, &input, offset, consumed_bytes, &tail);
+                    *timing = timing.rebased(mapped, new_len);
+                }
+            }
+            return Some(trim_read_input(
+                record,
+                delimiter,
+                self.read_delim_word_byte,
+                char_limit,
+                exact_char_limit,
+                escape_aware,
+                raw,
+            ));
+        }
+
         let input_len = self.shell_state.env_vars.get(FUNCTION_STDIN)?.len();
-        let (mut output, mut consumed, delimiter_found, limit_reached) = {
-            let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-            scan_record(&input[offset..])?
+        let (mut output, mut consumed, delimiter_found, limit_reached) = match scanned {
+            Some(record) => record,
+            None => scan_record(&self.shell_state.env_vars.get(FUNCTION_STDIN)?[offset..])?,
         };
 
         // rubash#1141: judge the record against the stream's production

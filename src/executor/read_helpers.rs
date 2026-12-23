@@ -1109,6 +1109,25 @@ pub(in crate::executor) fn byte_unit_scan_applies(text: &str, char_limit: Option
     text.chars().any(|ch| (ch as u32) > 0x7F)
 }
 
+/// Whether the character walkers and the byte-domain scan spell and
+/// count `window` identically, so a -n/-N record that ends inside it
+/// needs no look at the stream beyond it. ASCII bytes and, in a
+/// multibyte locale, well-formed characters are one unit in both. Marker
+/// spellings (raw bytes, literal-char escapes) and the control bytes
+/// `bytes_to_shell_text` re-tags are not neutral; in a byte locale no
+/// non-ASCII character is (GNU builtins/read.def read_builtin counts one
+/// unit per byte there).
+pub(in crate::executor) fn byte_unit_window_is_neutral(window: &str) -> bool {
+    let multi_byte = crate::locale::is_multi_byte();
+    window.chars().all(|ch| {
+        if ch.is_ascii() {
+            !crate::lexer::ansi::is_assignment_carrier_byte(ch as u32)
+        } else {
+            multi_byte && !crate::executor::markers::is_marker_zone_char(ch)
+        }
+    })
+}
+
 /// Replay GNU's read loop over the DECODED BYTES of a text-domain
 /// serve (rubash#3212): the delimiter is its first byte
 /// (read.def:385) compared byte-by-byte (read.def:834) BEFORE the
