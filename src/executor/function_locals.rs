@@ -249,22 +249,35 @@ impl Executor {
     /// (set.def:386 set_posix_options). Serialized as `name=0|1` pairs for
     /// the `-` local's value; the posix_vars tail uses a `posixvar:` prefix
     /// so it can never collide with a `set -o` option name.
+    ///
+    /// Built in one buffer from ONE read of the cached option bitmap (the
+    /// row index of `shell_option_names()` is the option's bitmap bit):
+    /// the former shape allocated 32 `format!` Strings, a Vec and the
+    /// joined result per `local -`. The serialized bytes are unchanged.
     pub(in crate::executor) fn current_options_bitmap(&self) -> String {
-        let mut entries: Vec<String> = crate::builtins::set::shell_option_names()
-            .map(|name| {
-                format!(
-                    "{name}={}",
-                    self.shell_state.env_vars.shell_option_enabled(name) as u8
-                )
-            })
-            .collect();
-        for name in Self::POSIX_BITMAP_SHOPTS {
-            entries.push(format!(
-                "posixvar:{name}={}",
-                crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name) as u8
-            ));
+        let bitmap = self.shell_state.env_vars.shell_option_bitmap();
+        let mut value = String::with_capacity(512);
+        for (bit, name) in crate::builtins::set::shell_option_names().enumerate() {
+            if bit > 0 {
+                value.push_str(DATA_DOLLAR_STR);
+            }
+            value.push_str(name);
+            value.push('=');
+            value.push(if bitmap & (1u64 << bit) != 0 {
+                '1'
+            } else {
+                '0'
+            });
         }
-        entries.join(DATA_DOLLAR_STR)
+        for name in Self::POSIX_BITMAP_SHOPTS {
+            value.push_str(DATA_DOLLAR_STR);
+            value.push_str("posixvar:");
+            value.push_str(name);
+            value.push('=');
+            let on = crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name);
+            value.push(if on { '1' } else { '0' });
+        }
+        value
     }
 
     /// GNU general.c:82-92 posix_vars: the shopt-level variables the posix
@@ -328,8 +341,25 @@ impl Executor {
             // set::set_shell_option (see options.rs), including the
             // __RUBASH_POSIX_MODE sync.
         }
+        // GNU set.def:386 -> general.c:157-163 set_posix_options assigns
+        // the posix_vars ints directly: no shopt set-funcs, and no
+        // set_bashopts — $BASHOPTS keeps whatever it held (oracle, bash
+        // 5.3.20: after `set -o posix` leaves BASHOPTS a stale snapshot,
+        // a function return that restores `local -` does not refresh
+        // it). Route through the posix-walk setter, which skips the
+        // BASHOPTS rebind, and only for values that actually differ:
+        // each set_option call rebuilds and re-serializes the whole
+        // shopt state, and the five unconditional calls were ~95% of the
+        // cost of returning from a function that used `local -`.
         for (name, enabled) in posixvars {
-            crate::builtins::shopt::set_option(&mut self.shell_state.env_vars, name, enabled);
+            if crate::builtins::shopt::option_enabled(&self.shell_state.env_vars, name) == enabled {
+                continue;
+            }
+            crate::builtins::shopt::set_option_from_posix_walk(
+                &mut self.shell_state.env_vars,
+                name,
+                enabled,
+            );
         }
     }
 
@@ -570,5 +600,73 @@ impl Executor {
                 saved.local_attrs,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod local_dash_bitmap_tests {
+    use super::*;
+
+    /// The pre-patch serialization, kept as the byte reference.
+    fn reference_bitmap(executor: &Executor) -> String {
+        let mut entries: Vec<String> = crate::builtins::set::shell_option_names()
+            .map(|name| {
+                format!(
+                    "{name}={}",
+                    executor.shell_state.env_vars.shell_option_enabled(name) as u8
+                )
+            })
+            .collect();
+        for name in Executor::POSIX_BITMAP_SHOPTS {
+            entries.push(format!(
+                "posixvar:{name}={}",
+                crate::builtins::shopt::option_enabled(&executor.shell_state.env_vars, name) as u8
+            ));
+        }
+        entries.join(DATA_DOLLAR_STR)
+    }
+
+    #[test]
+    fn current_options_bitmap_bytes_match_the_reference_serialization() {
+        let mut executor = Executor::new();
+        assert_eq!(
+            executor.current_options_bitmap(),
+            reference_bitmap(&executor)
+        );
+        for (name, on) in [
+            ("errexit", true),
+            ("xtrace", true),
+            ("braceexpand", false),
+            ("vi", true),
+            ("pipefail", true),
+            ("posix", true),
+        ] {
+            crate::builtins::set::set_shell_option(&mut executor.shell_state.env_vars, name, on);
+            assert_eq!(
+                executor.current_options_bitmap(),
+                reference_bitmap(&executor),
+                "after {name}={on}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_bitmap_round_trip_restores_every_option() {
+        let mut executor = Executor::new();
+        let saved = executor.current_options_bitmap();
+        for name in [
+            "errexit",
+            "nounset",
+            "noglob",
+            "pipefail",
+            "posix",
+            "ignoreeof",
+        ] {
+            crate::builtins::set::set_shell_option(&mut executor.shell_state.env_vars, name, true);
+        }
+        assert_ne!(executor.current_options_bitmap(), saved);
+        executor.apply_options_bitmap(&saved);
+        assert_eq!(executor.current_options_bitmap(), saved);
+        assert!(executor.shell_state.env_vars.get("IGNOREEOF").is_none());
     }
 }
