@@ -107,7 +107,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/set.def` | `src/builtins/set.rs` |
 | `builtins/setattr.def` | `src/builtins/setattr.rs` |
 | `builtins/shift.def` | `src/builtins/shift.rs` |
-| `builtins/shopt.def` | `src/builtins/shopt.rs` |
+| `builtins/shopt.def` | `src/builtins/shopt/mod.rs` |
 | `builtins/source.def` | `src/builtins/source.rs` |
 | `builtins/suspend.def` | `src/builtins/suspend.rs` |
 | `builtins/test.def` | `src/builtins/test.rs` |
