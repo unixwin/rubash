@@ -1871,7 +1871,10 @@ mod registry_consistency {
         include_str!("command_substitution/body_scan/errors_and_helpers.rs"),
         include_str!("command_substitution/layout.rs"),
     );
-    const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");
+    const SRC_COMSUB_PIPELINES: &str = concat!(
+        include_str!("command_substitution_pipelines/mod.rs"),
+        include_str!("command_substitution_pipelines/heredoc_and_timed.rs"),
+    );
     const SRC_COMSUB_VALUES: &str = concat!(
         include_str!("command_substitution_values/mod.rs"),
         include_str!("command_substitution_values/segments/mod.rs"),

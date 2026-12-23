@@ -84,7 +84,7 @@ src/executor/builtin_matrix.rs::let l = \*?letter as char;
 # diagnostic is NOT allowlisted: it comes from user argv and is
 # rendered via `diagnostic_byte`, see builtin_opt.rs.)
 src/executor/builtin_opt/mod.rs::sign as char
-src/executor/command_substitution_pipelines.rs::as_bytes\(\)\[[0-9]+\] as char
+src/executor/command_substitution_pipelines/mod.rs::as_bytes\(\)\[[0-9]+\] as char
 src/executor/conditional.rs::is_shell_name_char\(bytes\[name_start - 1\] as char\)
 src/executor/conditional.rs::is_shell_name_start\(bytes\[name_start\] as char\)
 src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
