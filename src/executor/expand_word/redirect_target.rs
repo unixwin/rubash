@@ -513,11 +513,50 @@ impl Executor {
         // rubash#4660: a synthesized fd-2 mirror (`> word 2>&1`, `&> word`,
         // `&>> word`) shares its source redirect's memo key so the target word
         // is expanded once rather than twice.
+        let mut key = String::new();
+        Self::push_redirect_target_memo_key(&mut key, redirect);
+        key
+    }
+
+    /// Appends the memo key of `redirect_target_memo_key` to `key`,
+    /// byte-for-byte the old `format!("{kind:?}\x1f{operator}\x1f{fd:?}\x1f{target}")`
+    /// spelling (pinned by `memo_key_builder_matches_format_spelling`),
+    /// without the `core::fmt` machinery: the key is rebuilt on every
+    /// memo probe, several times per redirect per command.
+    fn push_redirect_target_memo_key(key: &mut String, redirect: &crate::parser::Redirect) {
         let (kind, operator, fd) = match &redirect.memo_source {
             Some((kind, operator, fd)) => (kind, operator.as_str(), *fd),
             None => (&redirect.kind, redirect.operator.as_str(), redirect.fd),
         };
-        format!("{kind:?}\x1f{operator}\x1f{fd:?}\x1f{}", redirect.target)
+        let kind = kind.debug_name();
+        key.reserve(kind.len() + operator.len() + redirect.target.len() + 20);
+        key.push_str(kind);
+        key.push('\x1f');
+        key.push_str(operator);
+        key.push('\x1f');
+        match fd {
+            Some(fd) => {
+                key.push_str("Some(");
+                // u32 Display without fmt: at most 10 digits.
+                let mut digits = [0u8; 10];
+                let mut n = fd;
+                let mut at = digits.len();
+                loop {
+                    at -= 1;
+                    digits[at] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                    if n == 0 {
+                        break;
+                    }
+                }
+                // ASCII digits are always valid UTF-8.
+                key.push_str(std::str::from_utf8(&digits[at..]).unwrap_or("0"));
+                key.push(')');
+            }
+            None => key.push_str("None"),
+        }
+        key.push('\x1f');
+        key.push_str(&redirect.target);
     }
 
     /// True when this redirect's expansion resolved through pathname
@@ -541,15 +580,14 @@ impl Executor {
     /// target-memo key, which always begins with the Debug form of the
     /// redirect kind.
     fn redirect_target_field_memo_key(redirect: &crate::parser::Redirect, single: bool) -> String {
-        format!(
-            "{}\x1f{}",
-            if single {
-                "field-single"
-            } else {
-                "field-multi"
-            },
-            Self::redirect_target_memo_key(redirect)
-        )
+        let mut key = String::new();
+        key.push_str(if single {
+            "field-single\x1f"
+        } else {
+            "field-multi\x1f"
+        });
+        Self::push_redirect_target_memo_key(&mut key, redirect);
+        key
     }
 
     /// True when this redirect's IFS-marked expansion field-split into
@@ -842,6 +880,97 @@ impl Executor {
                 self.shell_state.redirect_failglob_error.set(true);
                 self.shell_state.redirect_failglob_seen.set(true);
                 (pattern, false, None)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod memo_key_builder_tests {
+    use crate::executor::Executor;
+    use crate::parser::{Redirect, RedirectKind, WordMetadata};
+
+    fn entry(kind: RedirectKind, operator: &str, fd: Option<u32>, target: &str) -> Redirect {
+        Redirect {
+            kind,
+            fd,
+            fd_var: None,
+            operator: operator.to_string(),
+            operator_metadata: Box::new(WordMetadata::literal(0, String::new(), String::new())),
+            target: target.to_string(),
+            target_metadata: Box::new(WordMetadata::literal(0, String::new(), String::new())),
+            target_start_position: None,
+            append: false,
+            clobber: false,
+            memo_source: None,
+        }
+    }
+
+    /// The pre-builder spelling, kept verbatim as the oracle.
+    fn legacy_key(redirect: &Redirect) -> String {
+        let (kind, operator, fd) = match &redirect.memo_source {
+            Some((kind, operator, fd)) => (kind, operator.as_str(), *fd),
+            None => (&redirect.kind, redirect.operator.as_str(), redirect.fd),
+        };
+        format!("{kind:?}\x1f{operator}\x1f{fd:?}\x1f{}", redirect.target)
+    }
+
+    #[test]
+    fn memo_key_builder_matches_format_spelling() {
+        let fds = [
+            None,
+            Some(0),
+            Some(1),
+            Some(9),
+            Some(10),
+            Some(255),
+            Some(u32::MAX),
+        ];
+        let kinds = [
+            RedirectKind::Input,
+            RedirectKind::Output,
+            RedirectKind::Append,
+            RedirectKind::ReadWrite,
+            RedirectKind::DuplicateInput,
+            RedirectKind::DuplicateOutput,
+            RedirectKind::CloseInput,
+            RedirectKind::CloseOutput,
+            RedirectKind::ClobberOutput,
+            RedirectKind::CombinedOutput,
+            RedirectKind::CombinedAppend,
+            RedirectKind::HereString,
+            RedirectKind::HereDoc,
+            RedirectKind::Unknown,
+        ];
+        for kind in kinds {
+            for fd in fds {
+                for (operator, target) in [
+                    (">", "/dev/null"),
+                    ("2>&1", ""),
+                    ("&>", "f\x1fg"),
+                    ("<<<", "$x ${y}"),
+                    ("", "ünïcode"),
+                ] {
+                    let plain = entry(kind.clone(), operator, fd, target);
+                    assert_eq!(
+                        Executor::redirect_target_memo_key(&plain),
+                        legacy_key(&plain)
+                    );
+                    assert_eq!(
+                        Executor::redirect_target_field_memo_key(&plain, true),
+                        format!("field-single\x1f{}", legacy_key(&plain))
+                    );
+                    assert_eq!(
+                        Executor::redirect_target_field_memo_key(&plain, false),
+                        format!("field-multi\x1f{}", legacy_key(&plain))
+                    );
+                    let mut mirror = plain.clone();
+                    mirror.memo_source = Some((RedirectKind::Output, ">".to_string(), fd));
+                    assert_eq!(
+                        Executor::redirect_target_memo_key(&mirror),
+                        legacy_key(&mirror)
+                    );
+                }
             }
         }
     }
