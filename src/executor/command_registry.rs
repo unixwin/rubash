@@ -1842,7 +1842,9 @@ mod registry_consistency {
         include_str!("external_file_builtins/cat_sed_mkfifo/mod.rs"),
         include_str!("external_file_builtins/cat_sed_mkfifo/helpers_and_sed_mkfifo.rs"),
         include_str!("external_file_builtins/options_diag.rs"),
-        include_str!("external_file_builtins/cp_node.rs"),
+        include_str!("external_file_builtins/cp_node/mod.rs"),
+        include_str!("external_file_builtins/cp_node/node_ops.rs"),
+        include_str!("external_file_builtins/cp_node/copy_preserve.rs"),
     );
     const SRC_EXTERNAL_INNER: &str = concat!(
         include_str!("external_inner/mod.rs"),
@@ -1852,7 +1854,10 @@ mod registry_consistency {
         include_str!("external_inner/fd_delivery/mod.rs"),
         include_str!("external_inner/fd_delivery/ambient.rs"),
         include_str!("external_inner/fd_delivery/fd_var.rs"),
-        include_str!("external_inner/guards_diag.rs"),
+        include_str!("external_inner/guards_diag/mod.rs"),
+        include_str!("external_inner/guards_diag/sigint_guards.rs"),
+        include_str!("external_inner/guards_diag/spawn_diag.rs"),
+        include_str!("external_inner/guards_diag/env_command.rs"),
     );
     const SRC_PIPELINE: &str = concat!(
         include_str!("pipeline_exec/mod.rs"),
@@ -1869,10 +1874,14 @@ mod registry_consistency {
         include_str!("command_substitution/body_scan/errors_and_helpers.rs"),
         include_str!("command_substitution/layout.rs"),
     );
-    const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");
+    const SRC_COMSUB_PIPELINES: &str = concat!(
+        include_str!("command_substitution_pipelines/mod.rs"),
+        include_str!("command_substitution_pipelines/heredoc_and_timed.rs"),
+    );
     const SRC_COMSUB_VALUES: &str = concat!(
         include_str!("command_substitution_values/mod.rs"),
-        include_str!("command_substitution_values/segments.rs"),
+        include_str!("command_substitution_values/segments/mod.rs"),
+        include_str!("command_substitution_values/segments/body_and_expand.rs"),
     );
     const SRC_LOOKUP_PATHS: &str = include_str!("lookup_paths.rs");
 

@@ -3621,7 +3621,7 @@ impl Executor {
                 .env_vars
                 .get("IFS")
                 .map(String::as_str)
-                .unwrap_or("");
+                .unwrap_or(" \t\n");
             // IFS-marking skip (whitelist admission, rubash#117 discipline:
             // any doubt runs the full passes below). Two independent
             // identities, each proven by the pass's own code:
