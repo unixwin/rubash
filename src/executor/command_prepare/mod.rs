@@ -753,7 +753,19 @@ impl Executor {
                         }
                     }
                 }
-                None => return false,
+                None => {
+                    // Only alone: a refusal of a later assignment reruns the
+                    // whole command, and `s=a$s` may not bind twice.
+                    if cmd.assignments.len() != 1 {
+                        return false;
+                    }
+                    let Some(expanded) = self.typed_rhs(value, raw) else {
+                        return false;
+                    };
+                    if self.bind_marks_free_scalar(name, &expanded) != Some(true) {
+                        return false;
+                    }
+                }
             }
         }
         true
@@ -2582,6 +2594,37 @@ impl Executor {
         Some(vec![strip_ifs_protection_markers(&restored).into_owned()])
     }
 
+    /// A command word made of literal text and typed references, quoted as a
+    /// whole or not at all.
+    fn expand_typed_command_word(
+        &self,
+        cmd: &CommandNode,
+        index: usize,
+        word: &str,
+        raw: Option<&str>,
+    ) -> Option<String> {
+        let raw = raw?;
+        if cmd.conditional_command.is_some()
+            || cmd.words.first().is_some_and(|first| first == "[[")
+            || !cmd.process_substitutions.is_empty()
+            || cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| !metadata.process_substitutions.is_empty())
+        {
+            return None;
+        }
+        match raw.strip_prefix('"') {
+            None if raw == word => self.expand_typed_unquoted_word(word),
+            None => None,
+            Some(rest) => {
+                let body = rest.strip_suffix('"')?;
+                crate::executor::assignment_expansion::cooked_is_source_text(word, body)
+                    .then(|| self.expand_typed_quoted_body(body))?
+            }
+        }
+    }
+
     fn expand_simple_substitution_fragments(
         &mut self,
         cmd: &CommandNode,
@@ -2840,6 +2883,9 @@ impl Executor {
             && cmd.words.first().is_none_or(|first| first != "[[")
         {
             return vec![word.to_string()];
+        }
+        if let Some(value) = self.expand_typed_command_word(cmd, index, word, raw) {
+            return vec![value];
         }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)
