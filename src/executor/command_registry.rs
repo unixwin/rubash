@@ -1872,7 +1872,8 @@ mod registry_consistency {
     const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");
     const SRC_COMSUB_VALUES: &str = concat!(
         include_str!("command_substitution_values/mod.rs"),
-        include_str!("command_substitution_values/segments.rs"),
+        include_str!("command_substitution_values/segments/mod.rs"),
+        include_str!("command_substitution_values/segments/body_and_expand.rs"),
     );
     const SRC_LOOKUP_PATHS: &str = include_str!("lookup_paths.rs");
 
