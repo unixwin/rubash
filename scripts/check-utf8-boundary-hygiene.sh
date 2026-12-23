@@ -58,8 +58,8 @@ src/builtins/printf/longdouble/parse_and_format.rs::\(b'0' \+ digit\) as char
 # construction, debug_asserted) plus an ASCII base — never >= 0x80.
 src/builtins/printf/longdouble/parse_and_format.rs::\(base \+ nibble\) as char
 src/builtins/pwd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.\.start\]
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.\.start\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
 src/executor/arithmetic/expression.rs::is_shell_name_char\(\*ch as char\)
 src/executor/arithmetic/factor.rs::(is_shell_name_(char|start)\(ch as char\)|arithmetic_digit_value\(ch as char|peek\(\)\? as char)
 src/executor/arithmetic/lvalue.rs::(is_shell_name_char\(ch as char\)|peek\(\)\? as char)
