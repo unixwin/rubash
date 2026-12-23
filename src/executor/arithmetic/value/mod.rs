@@ -643,6 +643,12 @@ impl ConditionalArithParser<'_> {
                         None => Some(0),
                     };
                 }
+                if attrs.assoc {
+                    return match assoc_value_at(stored, "0") {
+                        Some(elem) => self.evaluate_variable_text(name, &elem),
+                        None => Some(0),
+                    };
+                }
                 let trimmed = stored.trim();
                 if trimmed.is_empty() {
                     return Some(0);
@@ -669,7 +675,7 @@ impl ConditionalArithParser<'_> {
                     super::super::record_arith_unbound_name(name.to_string());
                     return None;
                 }
-                if attrs.array {
+                if attrs.array || attrs.assoc {
                     return Some(0);
                 }
                 match session_val {
