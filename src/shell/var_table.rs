@@ -526,16 +526,24 @@ impl VarTable {
         let Some(bit) = crate::builtins::set::shell_option_bit(name) else {
             return crate::builtins::set::shell_option_enabled(&self.values, name);
         };
+        self.shell_option_bitmap() & (1u64 << bit) != 0
+    }
+
+    /// The whole `set -o` option state as one bitmap (bit layout:
+    /// `crate::builtins::set::shell_option_bit`), rebuilt only when the
+    /// SETOPT generation moved since the last read. Readers that need
+    /// several options at once (`$-`, `$SHELLOPTS`) take this once
+    /// instead of probing per name.
+    pub(crate) fn shell_option_bitmap(&self) -> u64 {
         let generation = self.setopt_generation;
-        let bitmap = match self.setopt_cache.get() {
+        match self.setopt_cache.get() {
             Some((cached_generation, bitmap)) if cached_generation == generation => bitmap,
             _ => {
                 let bitmap = crate::builtins::set::shell_option_bitmap(&self.values);
                 self.setopt_cache.set(Some((generation, bitmap)));
                 bitmap
             }
-        };
-        bitmap & (1u64 << bit) != 0
+        }
     }
 
     /// Cached DEBUG trap active predicate keyed on `trap_generation`.

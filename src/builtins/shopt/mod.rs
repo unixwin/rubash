@@ -10,6 +10,8 @@ pub(crate) use compat::{
     binds_bashcompat_operand, derived_level, flag_for_level, is_compat_flag, level_for_flag,
     parse_bash_compat_value, DEFAULT_COMPAT_LEVEL,
 };
+#[cfg(test)]
+use support::default_state_bits;
 pub(crate) use support::is_supported_option;
 pub(crate) use support::SHOPT_OPTIONS;
 use support::{default_state, print_all_shopts, print_shopt, print_shopts_by_state};
@@ -61,13 +63,64 @@ pub(crate) fn cdable_vars_enabled<S: BuildHasher>(env_vars: &HashMap<String, Str
     option_enabled(env_vars, "cdable_vars")
 }
 
+/// GNU builtins/shopt.def:822-860 set_bashopts: every enabled shopt_vars
+/// row in table order, colon-joined.
+///
+/// The serialized state is parsed ONCE into a bitmap and each row is then
+/// a bit test. The old form called [`option_enabled`] per row, and each
+/// of those 63 calls re-hashed `__RUBASH_SHOPT_STATE` and split-scanned
+/// it — ~70% of every `shopt -s/-u` (store_state rebinds BASHOPTS on each
+/// change) and, through the `local -` restore, of every function return
+/// that used `local -`.
 pub(crate) fn bashopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
-    SHOPT_OPTIONS
-        .iter()
-        .copied()
-        .filter(|name| option_enabled(env_vars, name))
-        .collect::<Vec<_>>()
-        .join(":")
+    let bits = state_bits(env_vars);
+    let mut value = String::with_capacity(320);
+    for name in SHOPT_OPTIONS {
+        if option_enabled_in(env_vars, bits, name) {
+            if !value.is_empty() {
+                value.push(':');
+            }
+            value.push_str(name);
+        }
+    }
+    value
+}
+
+/// The stored shopt state as a bitmap over `support::shopt_bit`
+/// positions: the `$__RUBASH_SHOPT_STATE` segments that name a known
+/// option (unknown segments cannot be listed or queried through a bit,
+/// and [`option_enabled`] still answers them by name), or the default
+/// state while the serialized entry is absent.
+fn state_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
+    match env_vars.get(SHOPT_STATE) {
+        Some(value) => value
+            .split(DATA_DOLLAR)
+            .filter_map(support::shopt_bit)
+            .fold(0u64, |bits, bit| bits | (1u64 << bit)),
+        None => support::default_state_bits(),
+    }
+}
+
+/// [`option_enabled`] for a KNOWN option name against a pre-parsed
+/// [`state_bits`] bitmap. The special arms are exactly option_enabled's:
+/// the three atomics, the `restricted_shell` view of `set -r`, and the
+/// `assoc_expand_once` alias of `array_expand_once`.
+fn option_enabled_in<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+    bits: u64,
+    name: &str,
+) -> bool {
+    let name = canonical_shopt_name(name);
+    match name {
+        "xpg_echo" => xpg_echo_enabled(),
+        "checkhash" => checkhash_enabled(),
+        "sourcepath" => sourcepath_enabled(),
+        "restricted_shell" => crate::builtins::set::shell_option_enabled(env_vars, "restricted"),
+        _ => match support::shopt_bit(name) {
+            Some(bit) => bits & (1u64 << bit) != 0,
+            None => state_contains(env_vars, name),
+        },
+    }
 }
 
 pub fn execute(
@@ -808,7 +861,7 @@ fn store_state(
     // lookups to the serialized split-scan for the whole session, a
     // measured ~1us per simple command. Reads treat absent as default, so
     // nothing observable changes (same shopt -p/BASHOPTS rendering).
-    if state == default_state() {
+    if is_default_state(&state) {
         env_vars.remove(SHOPT_STATE);
     } else {
         env_vars.insert(SHOPT_STATE.to_string(), serialize_state(&state));
@@ -822,6 +875,16 @@ fn store_state(
         let bashopts = bashopts_value(env_vars);
         env_vars.insert("BASHOPTS".to_string(), bashopts);
     }
+}
+
+/// `state == default_state()` without materializing the default set
+/// (13 String allocations + hashing per shopt change): two sets are equal
+/// when they have the same size and one is contained in the other.
+fn is_default_state(state: &HashSet<String>) -> bool {
+    state.len() == support::default_state_len()
+        && state
+            .iter()
+            .all(|name| support::default_state_contains(name))
 }
 
 fn serialize_state(state: &HashSet<String>) -> String {
