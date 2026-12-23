@@ -100,6 +100,13 @@ fn materialize_expanded_command_word(word: &str) -> String {
 /// still handled by falling through to that path. A false negative only
 /// costs speed, never semantics (rubash#117 whitelist rule; rubash#156).
 pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
+    cmd.and_or.is_none() && arithmetic_command_dispatches_directly(cmd)
+}
+
+/// The same whitelist for dispatch alone, which also admits an `&&`/`||`
+/// operand: the list executor owns the connector, errexit suppression and the
+/// ERR exemption. Loop-shape analysis must keep using the stricter form.
+fn arithmetic_command_dispatches_directly(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
@@ -129,7 +136,6 @@ pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool
         && !cmd.background
         && cmd.pipe.is_none()
         && cmd.pipeline_command.is_none()
-        && cmd.and_or.is_none()
         && cmd.and_or_list.is_none()
         && !cmd.inverted
         && cmd.inverted_command.is_none()
@@ -306,7 +312,7 @@ impl Executor {
         {
             return Some(self.execute_bare_colon_command(cmd));
         }
-        if cmd.arithmetic_command.is_some() && arithmetic_command_is_bare(cmd) {
+        if cmd.arithmetic_command.is_some() && arithmetic_command_dispatches_directly(cmd) {
             return Some(self.execute_bare_arithmetic_command(cmd));
         }
         if let Some(for_command) = &cmd.for_command {
