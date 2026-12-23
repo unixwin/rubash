@@ -1,5 +1,6 @@
 use super::*;
 use crate::executor::markers::{PARSE_ERROR_FIELD_SEP, STORAGE_WORD_PREFIX};
+use std::borrow::Cow;
 
 /// Fast byte pre-filter for `has_unclosed_command_substitution`:
 /// every residual it can report is introduced by `` ` ``, `$(`, `${`, or `$'`.

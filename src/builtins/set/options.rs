@@ -253,20 +253,42 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
 /// `restricted` in the slot right after them. `None` for a name outside
 /// the bitmap universe.
 ///
-/// `SHELL_OPTIONS` is byte-sorted (GNU set.def:194-237 o_options is
-/// alphabetical too), so the lookup is a binary search — ~5 compares —
-/// instead of the old linear `position` scan, which cost up to 27
-/// string compares per probe (xtrace is the last row) and sat under
-/// every cached probe and all 23 letters of `$-`. The ordering invariant
-/// is pinned by `shell_options_table_is_sorted`.
+/// Every command probes several options, so this is a `match` that folds
+/// away for a literal name. `shell_option_bit_matches_table_position` pins
+/// the numbers to the table.
+#[inline]
 pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
-    if name == "restricted" {
-        return Some(SHELL_OPTIONS.len() as u32);
-    }
-    SHELL_OPTIONS
-        .binary_search_by(|option| option.name.cmp(name))
-        .ok()
-        .map(|index| index as u32)
+    Some(match name {
+        "allexport" => 0,
+        "braceexpand" => 1,
+        "emacs" => 2,
+        "errexit" => 3,
+        "errtrace" => 4,
+        "functrace" => 5,
+        "hashall" => 6,
+        "histexpand" => 7,
+        "history" => 8,
+        "ignoreeof" => 9,
+        "interactive-comments" => 10,
+        "keyword" => 11,
+        "monitor" => 12,
+        "noclobber" => 13,
+        "noexec" => 14,
+        "noglob" => 15,
+        "nolog" => 16,
+        "notify" => 17,
+        "nounset" => 18,
+        "onecmd" => 19,
+        "physical" => 20,
+        "pipefail" => 21,
+        "posix" => 22,
+        "privileged" => 23,
+        "verbose" => 24,
+        "vi" => 25,
+        "xtrace" => 26,
+        "restricted" => 27,
+        _ => return None,
+    })
 }
 
 /// The whole `set -o` option state as one bitmap (bit layout:

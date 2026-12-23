@@ -367,6 +367,39 @@ pub(super) fn arith_write_recorded(name: &str) -> bool {
 }
 
 impl Executor {
+    /// `(( name = rhs ))` where the right side only reads and the target is a
+    /// bound, writable scalar. `None` has changed nothing.
+    fn assign_plain_scalar(&mut self, expression: &str) -> Option<i128> {
+        let (name, op, rhs) = split_plain_assignment(expression)?;
+        let current = self.live_scalar(name)?;
+        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name) {
+            return None;
+        }
+        let current = match op {
+            "=" => 0,
+            _ => arith_parse_cache_plain_load(current)?,
+        };
+        let rhs = self.pure_arith_value(rhs)?;
+        let value = match op {
+            "=" => rhs,
+            "+=" => bash_arith(current + rhs),
+            "-=" => bash_arith(current - rhs),
+            "*=" => bash_arith(current * rhs),
+            "<<=" => bash_arith((current as i64).wrapping_shl(rhs as u32) as i128),
+            ">>=" => bash_arith((current as i64).wrapping_shr(rhs as u32) as i128),
+            "&=" => bash_arith(current & rhs),
+            "^=" => bash_arith(current ^ rhs),
+            "|=" => bash_arith(current | rhs),
+            // Division by zero is the full path's to report.
+            _ if rhs == 0 => return None,
+            "/=" => bash_arith((current as i64).wrapping_div(rhs as i64) as i128),
+            "%=" if current == i128::from(i64::MIN) && rhs == -1 => 0,
+            _ => current % rhs,
+        };
+        bind_plain_scalar(&mut self.shell_state.env_vars, name, value);
+        Some(value)
+    }
+
     /// Rebuild the PIPESTATUS env mirror from the live cell before an
     /// evaluation. GNU has ONE store (the array object
     /// variables.c:6291 set_pipestatus_array writes); rubash's pipeline
@@ -1300,6 +1333,13 @@ impl Executor {
                     self.shell_state
                         .env_vars
                         .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    return Some(value);
+                }
+                if let Some(value) = self.assign_plain_scalar(expression) {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    sync_arith_writes_to_shell_state(self);
                     return Some(value);
                 }
             }
@@ -6388,6 +6428,52 @@ fn arith_parse_cache_store(
     });
 }
 
+/// Store a number in an ordinary scalar, as `set_variable` does for one.
+fn bind_plain_scalar(env_vars: &mut crate::shell::var_table::VarTable, name: &str, value: i128) {
+    let old_value = env_vars.get(name).cloned();
+    let text = value.to_string();
+    env_vars.insert(name.to_string(), text.clone());
+    record_arith_write(name, old_value);
+    record_arith_locale_bind(
+        name,
+        &text,
+        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
+        env_vars.attr_of("LC_ALL").array,
+        env_vars.attr_of("LC_ALL").assoc,
+    );
+    sync_shell_assignment_session_env(env_vars, name, &text);
+    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
+    if name == "PATH" {
+        crate::builtins::hash::flush_command_hash_table(env_vars);
+    }
+}
+
+/// `name = rhs` or `name op= rhs`. The target is lower case, which no variable
+/// with an assignment hook is apart from `histchars`; the comma binds looser
+/// than assignment, so a body holding one is not this shape.
+fn split_plain_assignment(expression: &str) -> Option<(&str, &str, &str)> {
+    let text = expression.trim_start();
+    let end = text
+        .bytes()
+        .position(|b| !matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))?;
+    let (name, rest) = text.split_at(end);
+    if name.is_empty()
+        || name.as_bytes()[0].is_ascii_digit()
+        || name.starts_with("__")
+        || name == "histchars"
+    {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let op = [
+        "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "=",
+    ]
+    .into_iter()
+    .find(|op| rest.starts_with(op))?;
+    let rhs = &rest[op.len()..];
+    (!rhs.starts_with('=') && !rhs.contains(',')).then_some((name, op, rhs))
+}
+
 /// Plain-decimal load with octal doubt: mirrors `variable_value` /
 /// `evaluate_variable_text` for the values the fast ticket already admits
 /// (empty -> 0, sign+digits -> bash_arith). A leading-zero multi-digit
@@ -6459,22 +6545,7 @@ fn arith_parse_cache_exec_post_inc(
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw)?;
     let updated = current.wrapping_add(1) as i64 as i128;
-    let old_value = env_vars.get(var).cloned();
-    let new_value = updated.to_string();
-    env_vars.insert(var.to_string(), new_value.clone());
-    record_arith_write(var, old_value);
-    record_arith_locale_bind(
-        var,
-        &new_value,
-        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
-        env_vars.attr_of("LC_ALL").array,
-        env_vars.attr_of("LC_ALL").assoc,
-    );
-    sync_shell_assignment_session_env(env_vars, var, &new_value);
-    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
-    if var == "PATH" {
-        crate::builtins::hash::flush_command_hash_table(env_vars);
-    }
+    bind_plain_scalar(env_vars, var, updated);
     Some(current)
 }
 
@@ -6564,22 +6635,7 @@ fn arith_parse_cache_exec_add_assign(
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw_dst)?;
     let updated = current.wrapping_add(addend) as i64 as i128;
-    let old_value = env_vars.get(dst).cloned();
-    let new_value = updated.to_string();
-    env_vars.insert(dst.to_string(), new_value.clone());
-    record_arith_write(dst, old_value);
-    record_arith_locale_bind(
-        dst,
-        &new_value,
-        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
-        env_vars.attr_of("LC_ALL").array,
-        env_vars.attr_of("LC_ALL").assoc,
-    );
-    sync_shell_assignment_session_env(env_vars, dst, &new_value);
-    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
-    if dst == "PATH" {
-        crate::builtins::hash::flush_command_hash_table(env_vars);
-    }
+    bind_plain_scalar(env_vars, dst, updated);
     // `((x+=i))` evaluates to the NEW value, unlike PostInc's old value.
     Some(updated)
 }
@@ -6714,6 +6770,38 @@ mod arith_parse_cache_tests {
         let env_vars = &mut executor.shell_state.env_vars;
         let miss = super::arith_parse_cache_exec_cached("n++", true, env_vars);
         assert!(matches!(miss, Some((None, true))));
+    }
+
+    #[test]
+    fn plain_assignment_shapes() {
+        assert_eq!(
+            super::split_plain_assignment(" v = i%7 "),
+            Some(("v", "=", " i%7 "))
+        );
+        assert_eq!(
+            super::split_plain_assignment("x<<=2"),
+            Some(("x", "<<=", "2"))
+        );
+        for expression in [
+            "v==1",
+            "V=1",
+            "RANDOM=1",
+            "histchars=1",
+            "__x=1",
+            "1=2",
+            "v=1,w",
+            "a[0]=1",
+            "v<=1",
+            "v!=1",
+            "$v=1",
+            "v++",
+        ] {
+            assert_eq!(
+                super::split_plain_assignment(expression),
+                None,
+                "{expression}"
+            );
+        }
     }
 
     #[test]
