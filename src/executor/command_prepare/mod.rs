@@ -26,6 +26,37 @@ use crate::executor::command_substitution_values::{
 };
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
 
+/// A copy without the delimiter and name metadata, which only the parser
+/// reads; a full clone costs four extra boxes of text on every element write.
+fn element_assignment_for_execution(
+    assignment: &crate::parser::ArrayElementAssignment,
+) -> crate::parser::ArrayElementAssignment {
+    let unread = || {
+        Box::new(crate::parser::WordMetadata::new(
+            0,
+            String::new(),
+            String::new(),
+        ))
+    };
+    crate::parser::ArrayElementAssignment {
+        name: assignment.name.clone(),
+        name_metadata: unread(),
+        open_delimiter: String::new(),
+        open_delimiter_metadata: unread(),
+        subscript: assignment.subscript.clone(),
+        subscript_metadata: assignment.subscript_metadata.clone(),
+        close_delimiter: String::new(),
+        close_delimiter_metadata: unread(),
+        value: assignment.value.clone(),
+        raw_value: assignment.raw_value.clone(),
+        operator: assignment.operator.clone(),
+        operator_metadata: unread(),
+        append: assignment.append,
+        word_index: assignment.word_index,
+        word_quotes: assignment.word_quotes.clone(),
+    }
+}
+
 /// The name of a whole word that is exactly one unbraced `$name`
 /// (after the same quote/storage-prefix normalization
 /// `unbraced_nameref_at_values_for_target` applies), or None for every other
@@ -2201,7 +2232,11 @@ impl Executor {
             // this raw text after the lexer de-quoted the token value.
             assignment_raws: cmd.assignment_raws.clone(),
             compound_assignments: cmd.compound_assignments.clone(),
-            array_element_assignments: cmd.array_element_assignments.clone(),
+            array_element_assignments: cmd
+                .array_element_assignments
+                .iter()
+                .map(element_assignment_for_execution)
+                .collect(),
             process_substitutions: cmd.process_substitutions.clone(),
             redirects: cmd.redirects.clone(),
             redirect_in: cmd.redirect_in.clone(),

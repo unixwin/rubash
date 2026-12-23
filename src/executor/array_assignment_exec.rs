@@ -167,6 +167,34 @@ impl Executor {
         (!crate::executor::markers::contains_word_marker_bytes(value)).then_some(value)
     }
 
+    /// The compaction step of the append form: fold the string, then upsert
+    /// the one element into the typed cell instead of rebuilding it.
+    fn fold_and_store_assoc_element(&mut self, name: &str, key: &str, value: &str) -> bool {
+        let state = &mut self.shell_state;
+        let Some(storage) = state.env_vars.get_mut(name) else {
+            return false;
+        };
+        if !super::assignment_helpers::assoc_storage_append_element(storage, key, value) {
+            return false;
+        }
+        let (folded, len) = super::assignment_helpers::fold_assoc_storage(storage);
+        state.env_vars.insert(name.to_string(), folded);
+        if upsert_typed_assoc_element(&mut state.variables, name, key, value)
+            == AssocElementUpsert::NoCell
+        {
+            state.array_compact_budget.remove(name);
+            return false;
+        }
+        state
+            .array_compact_budget
+            .insert(name.to_string(), len.max(1) as u32);
+        self.note_typed_cell_synced(name);
+        unmark_env_name(&mut self.shell_state.env_vars, DECLARED_UNSET_VARS, name);
+        self.note_locale_assignment(name);
+        self.exit_code = 0;
+        true
+    }
+
     pub(in crate::executor) fn execute_array_element_assignment(
         &mut self,
         cmd: &CommandNode,
@@ -739,6 +767,18 @@ impl Executor {
                     // canonical path below rebuilds it and re-seeds.
                     self.shell_state.array_compact_budget.remove(name);
                 }
+            }
+            // A spent budget means this write only has to fold the shadowed
+            // segments; a plain `=` can do that and keep appending.
+            if !append
+                && !attrs.integer
+                && !attrs.uppercase
+                && !attrs.lowercase
+                && !is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name)
+                && self.shell_state.array_compact_budget.get(name) == Some(&0)
+                && self.fold_and_store_assoc_element(name, &key, value)
+            {
+                return true;
             }
             let current = self
                 .shell_state

@@ -12,7 +12,7 @@ use super::{
     AssocElementUpsert,
 };
 use crate::executor::assignment_helpers::{
-    assoc_entries, assoc_storage_append_element, format_assoc_storage,
+    assoc_entries, assoc_storage_append_element, fold_assoc_storage,
 };
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::Executor;
@@ -21,7 +21,7 @@ use crate::shell::{ShellValue, VariableStore};
 
 /// Keeps the evaluator's write log non-empty so the boundary runs; no
 /// variable has this name.
-const LOG_SENTINEL: &str = "__RUBASH_ARITH_ELEMENT_WRITES";
+const LOG_SENTINEL: &str = "[element writes]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::executor) enum ElementKey {
@@ -379,9 +379,7 @@ fn apply_logged(executor: &mut Executor, batch: &Batch) {
                     let len = entries.len();
                     (format_indexed_array_storage(entries), len)
                 } else {
-                    let entries = assoc_entries(&storage);
-                    let len = entries.len();
-                    (format_assoc_storage(entries), len)
+                    fold_assoc_storage(&storage)
                 };
                 state.env_vars.insert(name.to_string(), folded);
                 state
