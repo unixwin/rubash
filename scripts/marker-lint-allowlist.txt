@@ -235,7 +235,8 @@ src/executor/tests.rs | L1 | \\u\{0*E000\} | test data: expected values / probe 
 src/executor/tests.rs | L1 | \\u\{0*E01C\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/expand/braces.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/lexer/classification.rs | L3 | replace:ANSI_C_QUOTE_MARKER_STR | carrier-to-carrier re-encoding inside the owning walker; bare-carrier invariant as the restore chains
-src/lexer/continuation/residuals.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
+src/lexer/continuation/residuals/compound.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
+src/lexer/continuation/residuals/comsub.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/quotes.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/skip/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/lexer/skip/brace_scan/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
