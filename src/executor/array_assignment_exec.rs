@@ -73,7 +73,7 @@ fn parse_clean_assign_decimal_i64(s: &str) -> Option<i64> {
 /// subscript (`i`, `i+1`, `i-1`, `i*2`, `i/2`, `i%10`).
 #[inline]
 fn parse_simple_assign_var_arith_subscript(key: &str) -> Option<(&str, Option<(u8, i64)>)> {
-    let trimmed = key.trim_matches(|c: char| c == ' ' || c == '\t');
+    let trimmed = key.trim_matches([' ', '\t']);
     let bytes = trimmed.as_bytes();
     if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
         return None;
@@ -85,7 +85,7 @@ fn parse_simple_assign_var_arith_subscript(key: &str) -> Option<(&str, Option<(u
         name_end += 1;
     }
     let var_name = &trimmed[..name_end];
-    let after_name = trimmed[name_end..].trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let after_name = trimmed[name_end..].trim_start_matches([' ', '\t']);
     if after_name.is_empty() {
         return Some((var_name, None));
     }
@@ -93,7 +93,7 @@ fn parse_simple_assign_var_arith_subscript(key: &str) -> Option<(&str, Option<(u
     if !matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
         return None;
     }
-    let rhs_str = after_name[1..].trim_start_matches(|c: char| c == ' ' || c == '\t');
+    let rhs_str = after_name[1..].trim_start_matches([' ', '\t']);
     if rhs_str.starts_with('-') {
         return None;
     }
