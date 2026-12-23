@@ -12,49 +12,149 @@ impl Executor {
         // without it (SET_VFLAGS, builtins/common.h:277-289). A failed
         // indexed subscript is an expr.c evalerror: diagnostic already
         // printed, rest of the command list discarded, status 1.
-        let mut words = cmd.words[1..].to_vec();
-        let mut scan = 0usize;
-        while scan < words.len() {
-            let arg = &words[scan];
-            if arg == "--" || !arg.starts_with('-') || arg == "-" {
-                break;
-            }
-            if arg == "-v" {
-                if let Some(operand) = words.get(scan + 1).cloned() {
-                    // GNU printf.def:305 SET_VFLAGS reads W_ARRAYREF off the
-                    // operand word (`list_optflags`): with array_expand_once
-                    // it adds VA_ONEWORD, so `printf -v "A[]]"` keys on the
-                    // LAST `]`. `words` is cmd.words[1..], so the operand
-                    // sits at cmd index scan+2.
-                    let oneword = self.word_is_arrayref(cmd, scan + 2);
-                    match self.rewrite_operand_array_subscript_flags(&operand, oneword) {
-                        Ok(rewritten) => words[scan + 1] = rewritten,
-                        Err(()) => return Ok(1),
-                    }
+        //
+        // Borrow `&cmd.words[1..]` directly on the common path, cloning only
+        // when a `-v` operand actually carries an array subscript (`[`).
+        let mut owned_words: Option<Vec<String>> = None;
+        let mut saw_v_option = false;
+        let mut saw_help_option = false;
+        let mut sync_posix = false;
+        {
+            let slice = &cmd.words[1..];
+            let mut scan = 0usize;
+            while scan < slice.len() {
+                let arg = &slice[scan];
+                if arg == "--help" {
+                    saw_help_option = true;
+                    break;
                 }
-                break;
-            }
-            if let Some(fused) = arg.strip_prefix("-v") {
-                if !fused.is_empty() {
-                    match self.rewrite_operand_array_subscript(fused) {
-                        Ok(rewritten) => words[scan] = format!("-v{rewritten}"),
-                        Err(()) => return Ok(1),
+                if arg == "--" || !arg.starts_with('-') || arg == "-" {
+                    break;
+                }
+                if arg == "-v" {
+                    saw_v_option = true;
+                    if let Some(operand) = slice.get(scan + 1) {
+                        let stripped = crate::builtins::arrayref::take_arrayref_flag(operand).1;
+                        if stripped == "POSIXLY_CORRECT" {
+                            sync_posix = true;
+                        }
+                        if operand.contains('[') {
+                            let oneword = self.word_is_arrayref(cmd, scan + 2);
+                            let operand_owned = operand.clone();
+                            match self
+                                .rewrite_operand_array_subscript_flags(&operand_owned, oneword)
+                            {
+                                Ok(rewritten) => {
+                                    let mut words = slice.to_vec();
+                                    words[scan + 1] = rewritten;
+                                    owned_words = Some(words);
+                                }
+                                Err(()) => return Ok(1),
+                            }
+                        }
                     }
                     break;
                 }
+                if let Some(fused) = arg.strip_prefix("-v") {
+                    if !fused.is_empty() {
+                        saw_v_option = true;
+                        let stripped = crate::builtins::arrayref::take_arrayref_flag(fused).1;
+                        if stripped == "POSIXLY_CORRECT" {
+                            sync_posix = true;
+                        }
+                        if fused.contains('[') {
+                            let fused_owned = fused.to_string();
+                            match self.rewrite_operand_array_subscript(&fused_owned) {
+                                Ok(rewritten) => {
+                                    let mut words = slice.to_vec();
+                                    words[scan] = format!("-v{rewritten}");
+                                    owned_words = Some(words);
+                                }
+                                Err(()) => return Ok(1),
+                            }
+                        }
+                        break;
+                    }
+                }
+                scan += 1;
             }
-            scan += 1;
+            // Keep the full-argv POSIXLY_CORRECT scan for edge cases where
+            // multiple `-v` options appear in one command (e.g. `printf -v a -v POSIXLY_CORRECT`).
+            if saw_v_option && !sync_posix && slice.len() > scan + 2 {
+                let mut index = scan + 1;
+                while index < slice.len() {
+                    let word = &slice[index];
+                    let operand = if word == "-v" {
+                        index += 1;
+                        slice.get(index).map(String::as_str)
+                    } else if let Some(fused) = word.strip_prefix("-v") {
+                        (!fused.is_empty()).then_some(fused)
+                    } else {
+                        None
+                    };
+                    if let Some(operand) = operand {
+                        if crate::builtins::arrayref::take_arrayref_flag(operand).1
+                            == "POSIXLY_CORRECT"
+                        {
+                            sync_posix = true;
+                            break;
+                        }
+                    }
+                    index += 1;
+                }
+            }
         }
+        let words: &[String] = owned_words.as_deref().unwrap_or(&cmd.words[1..]);
+
+        // Fast path for redirect-free `printf -v ...`: stdout is guaranteed
+        // empty (unless `--help` appears in the option prefix), so skip
+        // `OrderedOutputLog`, `pass_boundary`, and chunk routing when stderr
+        // stays empty.
+        let no_redirects = cmd.redirects.is_empty()
+            && cmd.redirect_in.is_none()
+            && cmd.redirect_out.is_none()
+            && cmd.append.is_none()
+            && cmd.redirect_err.is_none()
+            && cmd.redirect_err_append.is_none()
+            && cmd.heredoc.is_none()
+            && cmd.heredoc_body.is_none()
+            && cmd.here_string.is_none()
+            && cmd.here_string_carrier.is_none()
+            && cmd.heredoc_redirects.is_empty();
+        let has_later_help = saw_v_option
+            && words
+                .iter()
+                .take_while(|w| w.as_str() != "--")
+                .any(|w| w.as_str() == "--help");
+        if saw_v_option && !saw_help_option && !has_later_help && no_redirects {
+            let mut stderr = Vec::new();
+            let status = crate::builtins::printf::execute_with_io_and_store(
+                words.iter().map(String::as_str),
+                &mut self.shell_state.env_vars,
+                Some(&mut self.shell_state.variables),
+                &mut std::io::sink(),
+                &mut stderr,
+                None,
+            )?;
+            if sync_posix {
+                self.sync_posix_mode_from_variable();
+            }
+            if stderr.is_empty() {
+                self.last_builtin_write_failed.set(false);
+            } else {
+                self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+            }
+            if self.take_builtin_write_failed() {
+                return Ok(1);
+            }
+            return Ok(status);
+        }
+
         // rubash#3324: run against the ordered log (#2699) and route
         // the chunks in production order — GNU line-buffers stdout
         // (shell.c:1921-1922 sh_setlinebuf), so a conversion
         // diagnostic lands between the values around it in a merged
         // stream (`printf '%d\n' 5 bad 7` -> 5, diagnostic, 0, 7).
-        // The old pair route emitted all of stderr first (the #1134
-        // model, built on full stdio buffering — wrong for multi-arg
-        // shapes; the single-arg case it pinned still holds, since
-        // the diagnostic for a conversion precedes that conversion's
-        // own value).
         let mut log = super::trap_stack_builtins::OrderedOutputLog::new();
         // rubash#3921 (D1): printf's Text segments are final bytes
         // (raw_bytes inside the builtin), so the direct flush must not
@@ -79,27 +179,8 @@ impl Executor {
         // operand re-derives the mode; an element operand's text
         // carries the subscript and matches no special variable
         // (rubash#3661).
-        {
-            let mut index = 0;
-            while index < words.len() {
-                let word = &words[index];
-                let operand = if word == "-v" {
-                    index += 1;
-                    words.get(index).map(String::as_str)
-                } else if let Some(fused) = word.strip_prefix("-v") {
-                    (!fused.is_empty()).then_some(fused)
-                } else {
-                    None
-                };
-                if let Some(operand) = operand {
-                    let operand = crate::builtins::arrayref::take_arrayref_flag(operand).1;
-                    if operand == "POSIXLY_CORRECT" {
-                        self.sync_posix_mode_from_variable();
-                        break;
-                    }
-                }
-                index += 1;
-            }
+        if sync_posix {
+            self.sync_posix_mode_from_variable();
         }
         self.write_buffered_builtin_output_chunks(cmd, &log)?;
         // GNU builtins/printf.def printf_builtin returns
@@ -107,11 +188,7 @@ impl Executor {
         // stdout fd) folds the write failure into the builtin's status —
         // `exec >&-; printf "end\n"` reports
         // `printf: write error: Bad file descriptor` AND exits 1 (issue
-        // #510; builtins/common.c:320-334). The routing already printed
-        // the diagnostic and set the flag; merge it here so the dispatch
-        // site's `self.exit_code = self.execute_printf(cmd)?` keeps the
-        // failure instead of overwriting it with the nominal zero (the
-        // same merge execute_pwd already applies).
+        // #510; builtins/common.c:320-334).
         if self.take_builtin_write_failed() {
             return Ok(1);
         }
