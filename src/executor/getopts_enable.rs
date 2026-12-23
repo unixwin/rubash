@@ -7,7 +7,9 @@ impl Executor {
     ) -> Result<i32, ExecuteError> {
         let mut stderr = Vec::new();
         let status = self.execute_getopts(cmd, &mut stderr);
-        self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+        if !stderr.is_empty() || !cmd.redirects.is_empty() {
+            self.write_buffered_builtin_output(cmd, &[], &stderr)?;
+        }
         Ok(status)
     }
 
@@ -293,7 +295,8 @@ impl Executor {
             );
             return 1;
         }
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, variable) {
+        let attrs = self.shell_state.env_vars.attr_of(variable);
+        if attrs.readonly {
             let _ = writeln!(
                 stderr,
                 "{}{}: readonly variable",
@@ -302,14 +305,18 @@ impl Executor {
             );
             return 2;
         }
+        let starts_upper = variable
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_uppercase);
         // GNU getopts.def (getopts_bind_variable -> bind_variable): an
         // att_noassign name variable fails the bind silently and the
         // call reports failure (oracle: `getopts "a" BASH_SOURCE -a`
         // exits 2 with no output) (rubash#2369).
-        if self.assignment_target_is_noassign(variable) {
+        if (starts_upper || attrs.nameref) && self.assignment_target_is_noassign(variable) {
             return 2;
         }
-        if variable == "OPTIND" {
+        if starts_upper && variable == "OPTIND" {
             return self.getopts_bind_optind_name(value, stderr);
         }
         if self.getopts_apply_bind("getopts", variable, value, stderr) {
@@ -376,6 +383,9 @@ impl Executor {
     where
         W: Write,
     {
+        if self.try_getopts_bind_plain_scalar(variable, value) {
+            return true;
+        }
         let row = crate::executor::builtin_table::builtin_table_row(command)
             .or_else(|| crate::executor::builtin_table::builtin_table_row("getopts"));
         let Some(row) = row else {
@@ -383,6 +393,81 @@ impl Executor {
         };
         let mut diag = crate::executor::builtin_diag::Diag::new(row, stderr);
         self.apply_shell_assignment_command(command, variable, value.to_string(), Some(&mut diag))
+    }
+
+    /// Zero-allocation fast path for plain scalar `getopts` binds (`OPTARG`
+    /// or lowercase loop variables without special attributes, array storage,
+    /// or `set -a` allexport). Anything carrying attributes, uppercase
+    /// special-variable hooks, or compound markers falls back to
+    /// `apply_shell_assignment_command`.
+    fn try_getopts_bind_plain_scalar(&mut self, variable: &str, value: &str) -> bool {
+        if self.shell_state.env_vars.shell_option_enabled("allexport") {
+            return false;
+        }
+        let is_safe_name = variable == "OPTARG"
+            || !variable
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_uppercase);
+        if !is_safe_name || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
+        {
+            return false;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(variable);
+        if attrs.readonly
+            || attrs.nameref
+            || attrs.integer
+            || attrs.uppercase
+            || attrs.lowercase
+            || attrs.array
+            || attrs.assoc
+            || attrs.exported
+            || attrs.trace
+        {
+            return false;
+        }
+        if self
+            .shell_state
+            .env_vars
+            .get(variable)
+            .is_some_and(|existing| is_array_storage(existing))
+        {
+            return false;
+        }
+        if attrs.declared_unset {
+            unmark_env_name(
+                &mut self.shell_state.env_vars,
+                DECLARED_UNSET_VARS,
+                variable,
+            );
+        }
+        if let Some(slot) = self.shell_state.env_vars.get_mut(variable) {
+            if slot != value {
+                slot.clear();
+                slot.push_str(value);
+            }
+        } else {
+            self.shell_state
+                .env_vars
+                .insert(variable.to_string(), value.to_string());
+        }
+        if let Some(var) = self.shell_state.variables.get_mut(variable) {
+            match &mut var.value {
+                crate::shell::ShellValue::Scalar(existing) => {
+                    if existing != value {
+                        existing.clear();
+                        existing.push_str(value);
+                    }
+                }
+                other => *other = crate::shell::ShellValue::Scalar(value.to_string()),
+            }
+        } else {
+            let _ = self
+                .shell_state
+                .variables
+                .set_scalar(variable, value.to_string());
+        }
+        true
     }
 
     /// bind_variable("OPTARG", ...): a readonly OPTARG reports the
@@ -416,15 +501,33 @@ impl Executor {
     where
         W: Write,
     {
-        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, "OPTARG") {
+        let attrs = self.shell_state.env_vars.attr_of("OPTARG");
+        if attrs.readonly {
             let _ = writeln!(stderr, "{}OPTARG: readonly variable", self.error_prefix());
             return;
         }
-        let target = if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, "OPTARG") {
-            self.nameref_target_name("OPTARG")
-        } else {
-            None
-        };
+        if !attrs.nameref {
+            let has_env = self.shell_state.env_vars.contains_key("OPTARG");
+            let has_var = self.shell_state.variables.get("OPTARG").is_some();
+            if !has_env && !has_var && attrs.declared_unset {
+                return;
+            }
+            if has_env {
+                self.remove_env("OPTARG");
+            }
+            if has_var {
+                self.shell_state.variables.remove("OPTARG");
+            }
+            if !attrs.declared_unset {
+                mark_env_name(
+                    &mut self.shell_state.env_vars,
+                    DECLARED_UNSET_VARS,
+                    "OPTARG",
+                );
+            }
+            return;
+        }
+        let target = self.nameref_target_name("OPTARG");
         let name = target.as_deref().unwrap_or("OPTARG");
         self.remove_env(name);
         self.shell_state.variables.remove(name);
@@ -438,10 +541,19 @@ impl Executor {
     /// `typeset -n OPTARG=...` succeeds, and a nameref OPTARG is unset
     /// itself instead of following to its target.
     fn getopts_unbind_optarg(&mut self) {
-        self.remove_env("OPTARG");
-        self.shell_state.variables.remove("OPTARG");
-        unmark_env_name(&mut self.shell_state.env_vars, READONLY_VARS, "OPTARG");
-        unmark_env_name(&mut self.shell_state.env_vars, NAMEREF_VARS, "OPTARG");
+        if self.shell_state.env_vars.contains_key("OPTARG") {
+            self.remove_env("OPTARG");
+        }
+        if self.shell_state.variables.get("OPTARG").is_some() {
+            self.shell_state.variables.remove("OPTARG");
+        }
+        let attrs = self.shell_state.env_vars.attr_of("OPTARG");
+        if attrs.readonly {
+            unmark_env_name(&mut self.shell_state.env_vars, READONLY_VARS, "OPTARG");
+        }
+        if attrs.nameref {
+            unmark_env_name(&mut self.shell_state.env_vars, NAMEREF_VARS, "OPTARG");
+        }
     }
 
     /// variables.c sv_opterr: sh_opterr = OPTERR set and non-empty ?
@@ -494,17 +606,17 @@ impl Executor {
         {
             return;
         }
-        let value = if offset == 1 {
-            "1".to_string()
-        } else {
-            offset.to_string()
-        };
+        let mut buf = [0u8; 20];
+        let value = format_usize_stack(offset, &mut buf);
         if let Some(slot) = self.shell_state.env_vars.get_mut("__RUBASH_GETOPTS_OFFSET") {
-            *slot = value;
+            if slot != value {
+                slot.clear();
+                slot.push_str(value);
+            }
         } else {
             self.shell_state
                 .env_vars
-                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), value);
+                .insert("__RUBASH_GETOPTS_OFFSET".to_string(), value.to_string());
         }
     }
 
@@ -561,33 +673,44 @@ impl Executor {
         {
             self.shell_state.env_vars.remove("__RUBASH_GETOPTS_OPTIND");
         }
-        self.write_optind_value(optind.to_string());
+        let mut buf = [0u8; 20];
+        let optind_str = format_usize_stack(optind, &mut buf);
+        self.write_optind_value_str(optind_str);
     }
 
     fn write_optind_value(&mut self, value: String) {
-        set_session_env("OPTIND", &value);
+        self.write_optind_value_str(&value);
+    }
+
+    fn write_optind_value_str(&mut self, value: &str) {
+        set_session_env("OPTIND", value);
         if let Some(slot) = self.shell_state.env_vars.get_mut("OPTIND") {
-            if *slot != value {
-                *slot = value.clone();
+            if slot != value {
+                slot.clear();
+                slot.push_str(value);
             }
         } else {
             self.shell_state
                 .env_vars
-                .insert("OPTIND".to_string(), value.clone());
+                .insert("OPTIND".to_string(), value.to_string());
         }
 
         // Also sync to shell_state.variables so parameter expansion sees the update
         if let Some(variable) = self.shell_state.variables.get_mut("OPTIND") {
             match &mut variable.value {
                 crate::shell::ShellValue::Scalar(existing) => {
-                    if *existing != value {
-                        *existing = value;
+                    if existing != value {
+                        existing.clear();
+                        existing.push_str(value);
                     }
                 }
-                other => *other = crate::shell::ShellValue::Scalar(value),
+                other => *other = crate::shell::ShellValue::Scalar(value.to_string()),
             }
         } else {
-            let _ = self.shell_state.variables.set_scalar("OPTIND", value);
+            let _ = self
+                .shell_state
+                .variables
+                .set_scalar("OPTIND", value.to_string());
         }
     }
 
@@ -615,6 +738,21 @@ impl Executor {
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         Ok(status)
     }
+}
+
+#[inline]
+fn format_usize_stack(mut n: usize, buf: &mut [u8; 20]) -> &str {
+    if n < 10 {
+        buf[19] = b'0' + (n as u8);
+        return std::str::from_utf8(&buf[19..]).unwrap_or("0");
+    }
+    let mut pos = buf.len();
+    while n > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + ((n % 10) as u8);
+        n /= 10;
+    }
+    std::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
 fn is_ash_shell_name(name: &str) -> bool {
