@@ -6,6 +6,7 @@ use crate::executor::markers::{
 use crate::lexer::dolbrace::{BraceContext, DolbraceState};
 
 mod compound;
+mod fast_rhs;
 mod scan_helpers;
 
 #[allow(unused_imports)]
@@ -703,7 +704,10 @@ impl Executor {
         value: &str,
         raw: Option<&str>,
     ) -> String {
-        if let Some(fast) = self.fast_plain_scalar_rhs(value, raw) {
+        if let Some(fast) = self
+            .fast_plain_scalar_rhs(value, raw)
+            .or_else(|| self.fast_operator_rhs(value, raw))
+        {
             return fast;
         }
         // rubash#1463 route (b): a pure assignment word whose RHS mixes

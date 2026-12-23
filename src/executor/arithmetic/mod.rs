@@ -4,6 +4,9 @@
 //! variables, arrays, assignments, and ternary conditionals.
 
 mod parser;
+mod pure;
+pub(in crate::executor) use parser::compiled::PureSubscript;
+pub(in crate::executor) use pure::plain_text;
 
 use parser::ConditionalArithParser;
 pub(crate) use parser::{ArithEvalDiag, ArithEvalError};
@@ -2143,6 +2146,14 @@ impl Executor {
         self.shell_state
             .env_vars
             .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+
+        if !self.shell_state.arithmetic_fatal_error.get()
+            && !self.shell_state.arithmetic_nonfatal_error.get()
+        {
+            if let Some(value) = self.pure_arith_value(expression) {
+                return Some(value);
+            }
+        }
 
         // $(( )) runs its own expansion pass inside evalexp — the operand is
         // not EXP_EXPANDED, so the assoc subscript scan stays flag-0
