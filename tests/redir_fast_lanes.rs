@@ -427,3 +427,51 @@ mod alloc_counter_enabled {
         assert!(n <= 430, "`f >/dev/null` allocs/iter = {n} (master 437)");
     }
 }
+
+// ---------------------------------------------------------------------
+// The builtin gate open and the dynamic-fd search
+// ---------------------------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn echo_and_printf_write_through_a_dangling_symlink() {
+    // GNU 5.3.20 opens the link once (redir.c redir_open), creating its
+    // target. The gate open used to "undo its creation" by unlinking the
+    // link itself.
+    let dir = scratch_dir("dangling-link");
+    let out = run_in(
+        &dir,
+        "ln -s t1 l1; echo hi >l1; printf bye >>l1; cat t1; [ -L l1 ] && echo link\n\
+         ln -s t2 l2; printf x >l2; cat t2; [ -L l2 ] && echo link2",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "hi\nbyelink\nxlink2\n");
+    assert!(out.status.success(), "status: {:?}", out.status);
+}
+
+#[test]
+fn echo_under_noclobber_keeps_refusing_an_existing_file() {
+    // GNU 5.3.20: the first write creates, the second is refused.
+    let dir = scratch_dir("gate-noclobber");
+    let out = run_in(
+        &dir,
+        "set -C; echo a >n; echo $?; echo b >n 2>/dev/null; echo $?; cat n",
+    );
+    assert_eq!(text(&out.stdout), "0\n1\na\n");
+}
+
+#[test]
+fn dynamic_fd_takes_the_lowest_free_slot_of_the_walk() {
+    // GNU 5.3.20: `10 11 12 11`, then 10 for the slot the same list
+    // closed, then 14 past the numbered bind.
+    let dir = scratch_dir("lowest-free");
+    let out = run_in(
+        &dir,
+        "for i in 1 2 3; do exec {v}</dev/null; echo $v; done\n\
+         exec 11<&-; exec {w}</dev/null; echo $w\n\
+         exec 10>f10; true 10>&- {x}>g; echo $x\n\
+         exec 13>f13 {y}</dev/null; echo $y",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "10\n11\n12\n11\n10\n14\n");
+}
