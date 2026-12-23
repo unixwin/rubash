@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "printf_tests/dossier_pins.rs"]
+mod dossier_pins;
 #[path = "printf_tests/float_numeric.rs"]
 mod float_numeric;
 #[path = "printf_tests/nonfinite_prefix_871.rs"]

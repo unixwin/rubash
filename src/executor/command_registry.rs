@@ -1864,7 +1864,8 @@ mod registry_consistency {
     );
     const SRC_COMSUB: &str = concat!(
         include_str!("command_substitution/mod.rs"),
-        include_str!("command_substitution/body_scan.rs"),
+        include_str!("command_substitution/body_scan/mod.rs"),
+        include_str!("command_substitution/body_scan/errors_and_helpers.rs"),
         include_str!("command_substitution/layout.rs"),
     );
     const SRC_COMSUB_PIPELINES: &str = include_str!("command_substitution_pipelines.rs");

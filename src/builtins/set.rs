@@ -8,9 +8,10 @@ mod unset;
 
 pub(crate) use options::{
     is_flag_only_shell_option, is_shell_option, print_shell_option, print_shell_options,
-    print_shell_options_by_state, set_shell_option, shell_option_bit, shell_option_bitmap,
-    shell_option_enabled, shell_option_names, shellopts_value, sync_posix_mode_from_variable,
-    sync_shell_option_flag, SET_O_PRINT_WIDTH, SHOPT_O_PRINT_WIDTH,
+    print_shell_options_by_state, rebind_shellopts, set_shell_option, set_shell_option_deferred,
+    shell_option_bit, shell_option_bitmap, shell_option_enabled, shell_option_names,
+    shellopts_value, sync_posix_mode_from_variable, sync_shell_option_flag, SET_O_PRINT_WIDTH,
+    SHOPT_O_PRINT_WIDTH,
 };
 pub use unset::unset;
 pub(crate) use unset::unset_with_stderr;
@@ -77,19 +78,34 @@ pub(crate) fn apply_short_set_flag(
     flag: char,
     enabled: bool,
 ) {
-    match flag {
-        'e' => set_shell_option(env_vars, "errexit", enabled),
-        'x' => set_shell_option(env_vars, "xtrace", enabled),
-        'f' => set_shell_option(env_vars, "noglob", enabled),
-        'n' => set_shell_option(env_vars, "noexec", enabled),
-        'C' => set_shell_option(env_vars, "noclobber", enabled),
-        'u' => set_shell_option(env_vars, "nounset", enabled),
-        other => {
-            if let Some(option) = short_flag_option_name(other) {
-                set_shell_option(env_vars, option, enabled);
-            }
-        }
+    if apply_short_set_flag_deferred(env_vars, flag, enabled) {
+        rebind_shellopts(env_vars);
     }
+}
+
+/// [`apply_short_set_flag`] without the `$SHELLOPTS` rebind (GNU
+/// change_flag, flags.c:226-268, never touches SHELLOPTS; set_builtin
+/// rebinds once after the word list, set.def:787-788). Returns whether
+/// the letter named an option, i.e. whether a rebind is owed.
+pub(crate) fn apply_short_set_flag_deferred(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    flag: char,
+    enabled: bool,
+) -> bool {
+    let option = match flag {
+        'e' => "errexit",
+        'x' => "xtrace",
+        'f' => "noglob",
+        'n' => "noexec",
+        'C' => "noclobber",
+        'u' => "nounset",
+        other => match short_flag_option_name(other) {
+            Some(option) => option,
+            None => return false,
+        },
+    };
+    set_shell_option_deferred(env_vars, option, enabled);
+    true
 }
 
 pub(super) const READONLY_VARS: &str = "__RUBASH_READONLY_VARS";
