@@ -19,7 +19,7 @@ fn plain_text(value: &str) -> bool {
 /// functions handle by locale.
 fn marker_free(value: &str) -> bool {
     value.chars().all(|c| {
-        matches!(c, '\n' | '\t') || !c.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&c)
+        matches!(c, '\n' | '\t') || !c.is_control() && !(0xe000..=0xf8ff).contains(&u32::from(c))
     })
 }
 
