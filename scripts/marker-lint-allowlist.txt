@@ -27,10 +27,10 @@ src/debugger/cli_tests.rs | L2 | \\u\{0*1B\} | test data: expected values / prob
 src/debugger/dap_tests.rs | L1 | \\u\{0*E314\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/debugger/dap_tests.rs | L2 | \\u\{0*1B\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/debugger/json.rs | L2 | \\u\{0*1\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/executor/alias_helpers.rs | L2 | \\u\{0*1F\} | glob character-class range table (cntrl class endpoint): data, not a marker reference
-src/executor/alias_helpers.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
-src/executor/alias_helpers.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
-src/executor/alias_helpers.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/executor/alias_helpers/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
+src/executor/alias_helpers/simple_sed.rs | L2 | \\u\{0*1F\} | glob character-class range table (cntrl class endpoint): data, not a marker reference
+src/executor/alias_helpers/simple_sed.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/executor/alias_helpers/simple_sed.rs | L3 | replace:DATA_DOLLAR | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/arithmetic/mod.rs | L2 | \\u\{0*11\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/arithmetic/mod.rs | L3 | replace:DATA_BACKSLASH | test code: needle operations over fixture strings in the test module
 src/executor/arithmetic/mod.rs | L3 | replace:DATA_BACKTICK | test code: needle operations over fixture strings in the test module
