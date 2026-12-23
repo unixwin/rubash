@@ -108,9 +108,13 @@ fn run_script(dir: &Path, script: &str) -> (String, String, Option<i32>) {
 #[cfg(unix)]
 fn issue2602_spawn_error_abort_still_consumes_donor() {
     let dir = test_dir("spawnerr");
+    // Use a single-line payload so line-buffered `printf` (#5036) emits one
+    // atomic write(2): a two-line `AAA\nBBB\n` payload splits across two
+    // writes, allowing `cat` to read `AAA\n` and exit on SIGPIPE from the
+    // failed `./badinterp.sh` stage before `printf` writes `BBB\n`.
     let (out, _err, code) = run_script(
         &dir,
-        "exec 6< <(printf 'AAA\\nBBB\\n')\n\
+        "exec 6< <(printf 'AAABBB\\n')\n\
          cat /dev/fd/6 | ./badinterp.sh\n\
          echo CONTINUED\n\
          cat <&6\n\
