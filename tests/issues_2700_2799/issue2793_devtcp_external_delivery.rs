@@ -184,6 +184,9 @@ fn issue2793_foreign_child_reads_inherited_devtcp_fd3() {
     std::fs::write(
         &helper,
         "import os, sys\n\
+         for fd in sorted(int(f) for f in os.listdir('/proc/self/fd')):\n\
+         \x20   try: sys.stderr.write('child fd %d -> %s\\n' % (fd, os.readlink('/proc/self/fd/%d' % fd)))\n\
+         \x20   except OSError as e: sys.stderr.write('child fd %d -> ? %s\\n' % (fd, e))\n\
          data = b''\n\
          while True:\n\
          \x20   chunk = os.read(3, 4096)\n\
@@ -204,9 +207,12 @@ fn issue2793_foreign_child_reads_inherited_devtcp_fd3() {
     assert_eq!(code, Some(0), "stderr:\n{stderr}");
     assert!(
         stdout.starts_with("FD3-GOT:[HTTP/1.0 200 OK"),
-        "stdout: {stdout:?}"
+        "stdout: {stdout:?}\nstderr:\n{stderr}"
     );
-    assert!(stdout.contains("hello-body"), "stdout: {stdout:?}");
+    assert!(
+        stdout.contains("hello-body"),
+        "stdout: {stdout:?}\nstderr:\n{stderr}"
+    );
 }
 
 /// Extension cell (W-2793): the /dev/udp fd form — `exec 3<>`
