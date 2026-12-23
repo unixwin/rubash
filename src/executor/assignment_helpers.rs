@@ -550,9 +550,9 @@ pub(in crate::executor) fn format_assoc_storage(entries: Vec<(String, String)>) 
 /// value closes it and the pairs in between merge.
 fn assoc_key_is_plain(key: &str) -> bool {
     !key.is_empty()
-        && !key
-            .chars()
-            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | '[' | ']' | '`' | '$'))
+        && !key.chars().any(|ch| {
+            ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | '[' | ']' | '`' | '$')
+        })
 }
 
 /// Value analogue of [`assoc_key_is_plain`]: a value may carry `]` unquoted.
