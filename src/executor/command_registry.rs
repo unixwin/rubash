@@ -1854,7 +1854,10 @@ mod registry_consistency {
         include_str!("external_inner/fd_delivery/mod.rs"),
         include_str!("external_inner/fd_delivery/ambient.rs"),
         include_str!("external_inner/fd_delivery/fd_var.rs"),
-        include_str!("external_inner/guards_diag.rs"),
+        include_str!("external_inner/guards_diag/mod.rs"),
+        include_str!("external_inner/guards_diag/sigint_guards.rs"),
+        include_str!("external_inner/guards_diag/spawn_diag.rs"),
+        include_str!("external_inner/guards_diag/env_command.rs"),
     );
     const SRC_PIPELINE: &str = concat!(
         include_str!("pipeline_exec/mod.rs"),
