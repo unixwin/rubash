@@ -232,6 +232,20 @@ impl Executor {
         }
     }
 
+    /// Builtins that run no shell code and set no attribute, so no variable
+    /// other than the prefix targets (which save their own attribute word)
+    /// can change membership in the EXPORTED or NAMEREF lists. A function of
+    /// the same name, any trap, or `set -a` voids the proof.
+    fn command_leaves_attributes(&self, words: &[String]) -> bool {
+        words.first().is_some_and(|word| {
+            matches!(
+                word.as_str(),
+                ":" | "true" | "false" | "echo" | "printf" | "read" | "test" | "["
+            ) && !self.shell_state.functions.contains_key(word.as_str())
+        }) && self.shell_state.env_vars.trap_generation() == 0
+            && !self.shell_state.env_vars.shell_option_enabled("allexport")
+    }
+
     #[allow(clippy::type_complexity)]
     pub(in crate::executor) fn apply_temporary_assignments(
         &mut self,
@@ -310,12 +324,13 @@ impl Executor {
             // When no assignment can change membership, skip the
             // snapshots entirely (rubash#1120: `IFS= read` in a loop
             // paid both renders and both restores per record).
-            let lists_may_change = assignments.iter().any(|(name, _)| {
-                let (base_name, _) = assignment_name_and_append(name);
-                is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, base_name)
-                    || (self.shell_state.env_vars.get(base_name).is_none()
-                        && self.shell_state.variables.get(base_name).is_none())
-            });
+            let lists_may_change = !self.command_leaves_attributes(words)
+                && assignments.iter().any(|(name, _)| {
+                    let (base_name, _) = assignment_name_and_append(name);
+                    is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, base_name)
+                        || (self.shell_state.env_vars.get(base_name).is_none()
+                            && self.shell_state.variables.get(base_name).is_none())
+                });
             if lists_may_change {
                 // Materialize the write-behind marker lists: restore
                 // replays the string, so the snapshot must reflect

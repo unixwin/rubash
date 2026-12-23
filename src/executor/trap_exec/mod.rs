@@ -2440,9 +2440,7 @@ impl Executor {
             // $BASH_TRAPSIG) would otherwise see nothing. Export it for the
             // duration of the action; this is invisible to the script.
             let bash_trapsig_was_exported =
-                marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-                    .iter()
-                    .any(|name| name == "BASH_TRAPSIG");
+                self.shell_state.env_vars.is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
             if !bash_trapsig_was_exported {
                 mark_env_name(
                     &mut self.shell_state.env_vars,
@@ -3731,9 +3729,7 @@ impl Executor {
         self.shell_state
             .env_vars
             .insert("BASH_TRAPSIG".to_string(), signal.to_string());
-        let bash_trapsig_was_exported = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-            .iter()
-            .any(|name| name == "BASH_TRAPSIG");
+        let bash_trapsig_was_exported = self.shell_state.env_vars.is_marked(EXPORTED_VARS, "BASH_TRAPSIG");
         if !bash_trapsig_was_exported {
             mark_env_name(
                 &mut self.shell_state.env_vars,
@@ -11563,9 +11559,7 @@ impl Executor {
                 .to_vec();
             let env_name = exported_function_env_name(&name);
             let prior_value = self.shell_state.env_vars.get(&env_name).cloned();
-            let prior_marked = marked_env_names(&self.shell_state.env_vars, EXPORTED_VARS)
-                .iter()
-                .any(|marked| marked == &env_name);
+            let prior_marked = self.shell_state.env_vars.is_marked(EXPORTED_VARS, &env_name);
             saved.push((env_name.clone(), prior_value, prior_marked));
             let value = exported_function_env_value(&body.commands, &def_redirects);
             self.shell_state.env_vars.insert(env_name.clone(), value);
