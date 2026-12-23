@@ -64,6 +64,12 @@ impl Executor {
             return None;
         }
         let env = &self.shell_state.env_vars;
+        if !matches!(
+            env.get("IFS").map(String::as_str),
+            None | Some(" \t\n") | Some("")
+        ) {
+            return None;
+        }
         if env.shell_option_enabled("nounset")
             || is_marked_var(env, NAMEREF_VARS, name)
             || is_marked_var(env, ARRAY_VARS, name)
@@ -380,7 +386,7 @@ impl Executor {
                     matches!(context, SubstitutionQuoteContext::HereDocument),
                     || {
                         let mut out = self.expand_embedded_parameters_mut(&hoisted);
-                        if needs_hoist || out.as_bytes().contains(&0xEE) {
+                        if needs_hoist || !out.is_ascii() {
                             if out.contains(DQ_DATA) {
                                 out = out.replace(DQ_DATA, "\"");
                             }
@@ -1853,5 +1859,17 @@ mod fast_plain_var_word_tests {
         assert_eq!(exec.fast_plain_var_word(&dq_empty), None);
         // Non-ASCII length defers to char-counting path.
         assert_eq!(exec.fast_plain_var_word("${#utf8}"), None);
+        // Custom IFS defers to the full path so IFS chars in the ASCII
+        // whitelist (e.g. `:`, `,`, `/`, digits) are never mis-split.
+        exec.shell_state
+            .env_vars
+            .insert("path_val".to_string(), "a:b".to_string());
+        exec.shell_state
+            .env_vars
+            .insert("IFS".to_string(), ":".to_string());
+        assert_eq!(exec.fast_plain_var_word("$path_val"), None);
+        let dq_path = format!("{}$path_val", STORAGE_WORD_PREFIX);
+        assert_eq!(exec.fast_plain_var_word(&dq_path), None);
+        assert_eq!(exec.fast_plain_var_word("${#path_val}"), None);
     }
 }
