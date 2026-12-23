@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::executor::arrays::{
-    arith_cells_usable, arith_max_index, arith_note_other_write, arith_write_element, ElementKey,
+    arith_begin_write, arith_cells_usable, arith_max_index, arith_note_foreign_write,
+    arith_note_rebuilt, arith_write_element, ElementKey,
 };
 
 impl ConditionalArithParser<'_> {
@@ -241,6 +242,15 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        arith_begin_write(self.env_vars);
+        // Only an ordinary variable is fully described by the log: special
+        // names (all upper case) run hooks, a nameref writes elsewhere.
+        if !name.bytes().any(|byte| byte.is_ascii_lowercase())
+            || matches!(name, "histchars" | "auto_resume")
+            || self.env_vars.attr_of(name).nameref
+        {
+            arith_note_foreign_write();
+        }
         // A scalar bind over an array-shaped binding replaces the
         // variable wholesale: the typed cell still holds the old array,
         // so — exactly like the element binds in set_array_element /
@@ -255,7 +265,13 @@ impl ConditionalArithParser<'_> {
             || is_marked_var(self.env_vars, ARRAY_VARS, name)
             || is_marked_var(self.env_vars, ASSOC_VARS, name)
         {
-            arith_note_other_write();
+            // Re-rendered by the element write below; a shape with no
+            // array mark is replaced outright and nothing rebuilds it.
+            if !is_marked_var(self.env_vars, ARRAY_VARS, name)
+                && !is_marked_var(self.env_vars, ASSOC_VARS, name)
+            {
+                arith_note_foreign_write();
+            }
             self.env_vars.mark_array_cells_dirty();
         }
         let value = bash_arith(value).to_string();
@@ -447,10 +463,10 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        arith_begin_write(self.env_vars);
         if self.append_array_element(name, index, value) {
             return;
         }
-        arith_note_other_write();
         let mut entries = self
             .env_vars
             .get(name)
@@ -484,6 +500,7 @@ impl ConditionalArithParser<'_> {
         mark_env_name(self.env_vars, ARRAY_VARS, name);
         // No structured store here (parser context): mark typed cells
         // dirty so reads re-parse instead of trusting a stale cell.
+        arith_note_rebuilt(name);
         self.env_vars.mark_array_cells_dirty();
     }
 
@@ -526,13 +543,13 @@ impl ConditionalArithParser<'_> {
             // AssocEmptyKey; this guard covers any other caller spelling.)
             return;
         }
+        arith_begin_write(self.env_vars);
         if let Some(cells) = self.cells {
             let key = ElementKey::Assoc(key.to_string());
             if arith_write_element(self.env_vars, cells, name, key, &value.to_string()) {
                 return;
             }
         }
-        arith_note_other_write();
         let mut entries = self
             .env_vars
             .get(name)
@@ -544,11 +561,12 @@ impl ConditionalArithParser<'_> {
         } else {
             entries.push((key.to_string(), value));
         }
-        let old_value = self.env_vars.get(name).cloned();
-        let had_value = old_value.is_some();
-        self.env_vars
-            .insert(name.to_string(), format_assoc_storage(entries));
-        super::super::super::record_arith_write(name, old_value);
+        let had_value = self.env_vars.contains_key(name);
+        let storage = format_assoc_storage(entries);
+        self.env_vars.insert(name.to_string(), storage.clone());
+        // Old equals new: the boundary leaves this cell to the element log.
+        super::super::super::record_arith_write(name, Some(storage));
+        arith_note_rebuilt(name);
         if !is_marked_var(self.env_vars, ASSOC_VARS, name) {
             // GNU arrayfunc.c:481/497 find_or_make_array_variable: an
             // existing scalar converts through convert_var_to_assoc (a
