@@ -1,4 +1,5 @@
 mod ifs_marks;
+mod inert_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -2790,6 +2791,17 @@ impl Executor {
         {
             return vec![word.to_string()];
         }
+        if raw.is_none_or(|raw| raw == word)
+            && cmd.process_substitutions.is_empty()
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_none_or(|metadata| metadata.process_substitutions.is_empty())
+        {
+            if let Some(value) = self.expand_inert_scalar_word(word) {
+                return vec![value];
+            }
+        }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)
             .then(crate::executor::expand_braced_indices::AepvMemoFrame::new);
@@ -3450,6 +3462,14 @@ impl Executor {
                             values.push(String::new());
                         }
                         continue;
+                    }
+                    // Read per product: an earlier product's side effects
+                    // (`{1,2}$((i++))$v`) are visible here.
+                    if cmd.process_substitutions.is_empty() {
+                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
+                            values.push(value);
+                            continue;
+                        }
                     }
                     if let Some(raw_product) = product.raw.as_deref() {
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(

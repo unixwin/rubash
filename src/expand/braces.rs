@@ -115,7 +115,7 @@ fn brace_expand_tagged(text: &str) -> Vec<BraceProduct> {
             sequence_null: false,
         });
     } else if preamble.is_empty() {
-        result.extend(tack.clone());
+        result = tack;
     } else if tack.is_empty() {
         result.push(BraceProduct {
             text: preamble.to_string(),
@@ -124,7 +124,7 @@ fn brace_expand_tagged(text: &str) -> Vec<BraceProduct> {
     } else {
         // preamble is single string, tack is Vec<BraceProduct>
         for t in &tack {
-            let text = format!("{}{}", preamble, t.text);
+            let text = [preamble, &t.text].concat();
             result.push(BraceProduct {
                 sequence_null: text.is_empty() && t.sequence_null,
                 text,
@@ -147,7 +147,7 @@ fn brace_expand_tagged(text: &str) -> Vec<BraceProduct> {
     let mut final_result = Vec::new();
     for r in &result {
         for p in &post_expanded {
-            let text = format!("{}{}", r.text, p.text);
+            let text = [r.text.as_str(), &p.text].concat();
             final_result.push(BraceProduct {
                 sequence_null: text.is_empty() && (r.sequence_null || p.sequence_null),
                 text,

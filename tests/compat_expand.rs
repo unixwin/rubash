@@ -22,6 +22,9 @@ mod assignment_chain_regressions;
 #[path = "compat_expand/assignment_quote_roundtrip_regressions.rs"]
 mod assignment_quote_roundtrip_regressions;
 
+#[path = "compat_expand/brace_inert_word_regressions.rs"]
+mod brace_inert_word_regressions;
+
 #[path = "compat_expand/carrier_byte_class_regressions.rs"]
 mod carrier_byte_class_regressions;
 
