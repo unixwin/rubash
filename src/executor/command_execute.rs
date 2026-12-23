@@ -3297,8 +3297,27 @@ mod expansion_inert_literal_word_tests {
     #[test]
     fn words_any_expansion_stage_touches_are_not_inert() {
         for word in [
-            "", "~", "~/bin", "a*", "a?", "[", "[[", "{a,b}", "a{", "$x", "`x`", "'q'", "\"q\"",
-            "a\\b", "@(a)", "!(a)", "a=b", "a b", "\u{11}x", "é", "a\tb",
+            "",
+            "~",
+            "~/bin",
+            "a*",
+            "a?",
+            "[",
+            "[[",
+            "{a,b}",
+            "a{",
+            "$x",
+            "`x`",
+            "'q'",
+            "\"q\"",
+            "a\\b",
+            "@(a)",
+            "!(a)",
+            "a=b",
+            "a b",
+            crate::executor::markers::CTLESC_STR,
+            "é",
+            "a\tb",
         ] {
             assert!(!inert(word), "{word:?}");
         }

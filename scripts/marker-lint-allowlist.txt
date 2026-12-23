@@ -148,6 +148,9 @@ src/executor/embedded_mutations.rs | L3 | replace:DATA_SQUOTE | owner restore ch
 src/executor/embedded_mutations.rs | L3 | replace:IFS_GLUE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/embedded_mutations.rs | L3 | replace:PROTECTED_BACKSLASH | carrier-to-carrier re-encoding inside the owning walker; bare-carrier invariant as the restore chains
 src/executor/embedded_mutations.rs | L3 | replace:PROTECTED_ESCAPED_SQUOTE | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
+src/executor/expw_perf_tests.rs | L2 | \\u\{0*1\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/executor/expw_perf_tests.rs | L2 | \\u\{0*11\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/executor/expw_perf_tests.rs | L3 | replace:CTLESC | test oracle: reproduces the pre-change bare strip over a generated corpus so the fast path can be compared with it; it transforms no shell text
 src/executor/embedded_parameters.rs | L3 | replace:CTLESC | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/executor/embedded_parameters.rs | L3 | replace:DATA_BACKSLASH | carrier-to-carrier re-encoding inside the owning walker; bare-carrier invariant as the restore chains
 src/executor/embedded_parameters.rs | L3 | replace:DATA_BACKTICK | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
