@@ -166,6 +166,9 @@ struct ParsedArray {
     /// each spelled as a full render would spell it. Only the one-element
     /// edits of `edit_element` carry this forward.
     canonical: bool,
+    /// Every segment of the string parses on its own, so appending one adds
+    /// exactly that binding. Duplicate segments are allowed.
+    sound: bool,
 }
 
 /// One binding per distinct key. Order lives only in the storage string.
@@ -187,6 +190,30 @@ pub(crate) enum ElementEdit<'a> {
     },
     RemoveIndexed(usize),
     RemoveAssoc(&'a str),
+}
+
+/// Whether appending a segment to `value` leaves the parse of what is already
+/// there alone: balanced quotes and no spelling (`$'...'`, unquoted escapes,
+/// control or carrier characters) that the parsers read across segments.
+fn sound_storage(value: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = value.chars();
+    if value.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX) {
+        chars.next();
+    }
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\\' if quoted => {
+                chars.next();
+            }
+            '\\' | '\'' if !quoted => return false,
+            '$' if !quoted && chars.as_str().starts_with('\'') => return false,
+            _ if ch < ' ' || (0xe000..=0xf8ff).contains(&u32::from(ch)) => return false,
+            _ => {}
+        }
+    }
+    !quoted
 }
 
 /// A segment a full render could spell differently (`$'...'`, control or
@@ -539,6 +566,9 @@ impl VarTable {
             .entry(name.to_string())
             .or_default()
             .canonical = true;
+        if let Some(view) = self.parsed.get_mut().get_mut(name) {
+            view.sound = true;
+        }
     }
 
     /// `get_mut` for an edit that changes exactly one element: the parsed view
@@ -554,15 +584,30 @@ impl VarTable {
         let Some(value) = self.get_mut(name) else {
             return false;
         };
+        // Read before the edit, and only when there is a parse to keep.
+        let sound = taken.as_ref().is_some_and(|view| {
+            view.sound || ((view.indexed.is_some() || view.assoc.is_some()) && sound_storage(value))
+        });
         let done = edit(value);
         let Some(mut view) = taken else {
             return done;
         };
+        if done
+            && !sound
+            && matches!(
+                change,
+                ElementEdit::SetIndexed { .. } | ElementEdit::SetAssoc { .. }
+            )
+        {
+            return done;
+        }
+        view.sound = sound;
         if done {
             match change {
                 ElementEdit::SetIndexed { segment, replaced } => {
                     view.assoc = None;
                     view.canonical &= !replaced && !unstable_segment(segment);
+                    view.sound &= !unstable_segment(segment);
                     if let Some(entries) = &mut view.indexed {
                         // The first patch copies a map still shared with the
                         // parse memo; later ones are in place.
@@ -575,6 +620,7 @@ impl VarTable {
                 ElementEdit::SetAssoc { segment, replaced } => {
                     view.indexed = None;
                     view.canonical &= !replaced && !unstable_segment(segment);
+                    view.sound &= !unstable_segment(segment);
                     if let Some(entries) = &mut view.assoc {
                         let entries = Arc::make_mut(entries);
                         for (key, value) in assoc_entries_uncached(segment) {
@@ -1130,6 +1176,15 @@ mod tests {
         }));
         assert!(!t.is_canonical_array("a"));
         assert_eq!(t.assoc_view("a").unwrap()["j"], "3");
+        // A string that does not parse segment by segment is parsed afresh.
+        t.insert("b".into(), "([k]=$'x' )".into());
+        assert_eq!(t.assoc_view("b").unwrap().len(), 1);
+        let set = ElementEdit::SetAssoc {
+            segment: "([j]=2)",
+            replaced: false,
+        };
+        assert!(t.edit_element("b", set, |_| true));
+        assert!(t.parsed.borrow().get("b").is_none());
         t.get_mut("a").unwrap().replace_range(.., "()");
         assert_eq!(t.assoc_view("a").unwrap().len(), 0);
     }

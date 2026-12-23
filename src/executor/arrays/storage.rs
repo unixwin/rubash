@@ -646,7 +646,15 @@ fn cut_mirror_segment(
         .strip_suffix(segment)
         .filter(|head| canonical && (head.is_empty() || head.ends_with(' ')))
         .map(str::len);
-    let Some(at) = tail.or_else(|| find_canonical_segment(body, segment, count)) else {
+    let known = || {
+        canonical
+            .then(|| find_known_segment(body, segment))
+            .flatten()
+    };
+    let Some(at) = tail
+        .or_else(known)
+        .or_else(|| find_canonical_segment(body, segment, count))
+    else {
         return false;
     };
     // Take one separator along: the one before, or for the first segment the
@@ -700,6 +708,31 @@ fn find_canonical_segment(body: &str, segment: &str, count: usize) -> Option<usi
         index += 1;
     }
     found.filter(|_| !quoted && segments == count)
+}
+
+/// `find_canonical_segment` for a body already known canonical: a substring
+/// search. A match counts when it starts the body or follows a quote that can
+/// only be closing one: not escaped, and not after `=` or `[` (which open a
+/// value or a key). `None` leaves the answer to the scan.
+fn find_known_segment(body: &str, segment: &str) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let boundary = |at: usize| {
+        at == 0
+            || (at >= 3
+                && bytes[at - 1] == b' '
+                && bytes[at - 2] == b'"'
+                && !matches!(bytes[at - 3], b'=' | b'[')
+                && bytes[..at - 2]
+                    .iter()
+                    .rev()
+                    .take_while(|&&byte| byte == b'\\')
+                    .count()
+                    % 2
+                    == 0)
+    };
+    body.match_indices(segment)
+        .map(|(at, _)| at)
+        .find(|&at| boundary(at))
 }
 
 /// Append the decimal spelling of `value` to `out` without allocating (the

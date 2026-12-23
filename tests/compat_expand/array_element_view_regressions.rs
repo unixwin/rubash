@@ -51,3 +51,19 @@ fn appended_values_that_need_a_full_render() {
         "1\n1 3\n2 9\n0\n2 1 7\ndeclare -a a=([0]=$'\\t')\n",
     );
 }
+
+#[test]
+fn removal_finds_the_element_not_its_text_in_another_value() {
+    check(
+        r#"declare -A m; m[z]='x [k]='; m[m]=' w'; m[k]=' [m]='; m[t]=t; echo ${#m[@]}; unset 'm[t]'; unset 'm[k]'; echo ${#m[@]}; declare -p m; a=(x '[2]=' 'c' 'd' 'e'); a[1]='y [3]="d"'; unset 'a[4]'; unset 'a[3]'; declare -p a"#,
+        "4\n2\ndeclare -A m=([z]=\"x [k]=\" [m]=\" w\" )\ndeclare -a a=([0]=\"x\" [1]=\"y [3]=\\\"d\\\"\" [2]=\"c\")\n",
+    );
+}
+
+#[test]
+fn unsetting_an_unbound_element_changes_nothing() {
+    check(
+        r#"declare -A m=([k]=1 [j]=2); a=(1 2 3); unset 'm[no]' 'a[9]'; echo $? ${#m[@]} ${#a[@]}; m[n]=3; unset 'm[no]'; unset 'a[7]'; a[3]=4; echo ${#m[@]} ${#a[@]}; declare -p a m"#,
+        "0 2 3\n3 4\ndeclare -a a=([0]=\"1\" [1]=\"2\" [2]=\"3\" [3]=\"4\")\ndeclare -A m=([n]=\"3\" [k]=\"1\" [j]=\"2\" )\n",
+    );
+}
