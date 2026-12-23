@@ -207,6 +207,13 @@ mod tests {
     }
 
     #[test]
+    fn a_random_subscript_in_an_element_write_draws_once() {
+        // GNU's first draw after seed 1 is 16807.
+        let executor = run("RANDOM=1; a[$RANDOM]=1");
+        assert_eq!(executor.live_element("a", 16807), Some("1"));
+    }
+
+    #[test]
     fn associative_reads_answer_only_what_the_cell_proves() {
         let executor = run("declare -A f=([k]=4 ['a b']=7 [w]=x); declare -a n=(3); \
              k=k; l='a b'; m=none; at=@; e=");

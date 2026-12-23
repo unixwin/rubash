@@ -156,12 +156,11 @@ impl Executor {
         Some(format!("{name}[{key}]{operator}{value}"))
     }
 
-    /// `$name` of an ordinary scalar, under the same refusals as `x=$name`.
+    /// `$name` of an ordinary scalar. Dynamic names are left to
+    /// `plain_scalar_value_ref` to refuse: asking their getter here would draw
+    /// `$RANDOM` once more than the fallback does.
     fn plain_element_variable(&self, name: &str) -> Option<&str> {
-        if !is_shell_name(name)
-            || self.shell_state.env_vars.shell_option_enabled("nounset")
-            || self.dynamic_parameter_value(name).is_some()
-        {
+        if !is_shell_name(name) || self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
         let value = self.plain_scalar_value_ref(name)?.unwrap_or_default();
