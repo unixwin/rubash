@@ -4,6 +4,9 @@ mod arith_cache_fallback_regressions;
 #[path = "compat_expand/array_compound_quote_regressions.rs"]
 mod array_compound_quote_regressions;
 
+#[path = "compat_expand/array_length_view_regressions.rs"]
+mod array_length_view_regressions;
+
 #[path = "compat_expand/array_store_parity.rs"]
 mod array_store_parity;
 

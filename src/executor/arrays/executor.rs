@@ -1090,6 +1090,21 @@ impl Executor {
                 }
             }
         }
+        // Count through the per-name parsed view: no storage clone, no rehash.
+        // The typed cell above stays limited to what it already answered:
+        // some writers (`wait -p 'm[k]'`) leave an assoc cell behind the
+        // string, so the string's parse is the only truth for the rest.
+        if let Some(storage_name) = self.plain_array_storage_name(name) {
+            let env = &self.shell_state.env_vars;
+            return if self.is_assoc_parameter_array(&storage_name) {
+                env.assoc_view(&storage_name)
+                    .map_or(0, |view| view.entries.len())
+            } else {
+                env.indexed_view(&storage_name).map_or(0, |view| view.len())
+            };
+        }
+        // Left over: synthesized storage (a dynamic array, directly or through
+        // a nameref) and unresolvable namerefs.
         // rubash#618: the storage string can carry a transient duplicated
         // `[k]=v` segment while an element-write burst runs ahead of its next
         // canonical render, and `array_values` counts segments. A GNU assoc
@@ -1105,6 +1120,23 @@ impl Executor {
         self.parameter_array_storage(name)
             .map(|value| array_values(&value).len())
             .unwrap_or(0)
+    }
+
+    /// The `env_vars` key whose string IS `parameter_array_storage(name)`:
+    /// the nameref is followed once here, and the dynamic arrays (whose
+    /// storage is synthesized per read) are not admitted. Length reads use it
+    /// to work on the table's own value instead of a clone of it.
+    pub(in crate::executor) fn plain_array_storage_name<'a>(
+        &self,
+        name: &'a str,
+    ) -> Option<std::borrow::Cow<'a, str>> {
+        let storage_name = if is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
+            std::borrow::Cow::Owned(self.resolved_variable_name(name)?)
+        } else {
+            std::borrow::Cow::Borrowed(name)
+        };
+        (!crate::executor::dynamic_arrays::is_dynamic_array_name(&storage_name))
+            .then_some(storage_name)
     }
 
     /// GNU subst.c get_var_and_type / arrayfunc.c valid_array_reference:
