@@ -161,10 +161,6 @@ impl ConditionalArithParser<'_> {
     /// `DECLARED_UNSET_VARS` over an empty mirror), is unbound; an
     /// assigned empty array (`h=()`) is visible and reads its element
     /// as 0. Returns true (category + name recorded) on a trap.
-    fn trap_unbound_variable_cell(&mut self, name: &str) -> bool {
-        self.trap_unbound_variable_cell_reporting(name, name)
-    }
-
     /// The nounset verdict reads the RESOLVED cell (`name` — GNU
     /// expr.c:1183-1190 array_variable_part follows the nameref before
     /// the `v == 0 || invisible_p (v)` check), but err_unboundvar names
@@ -562,113 +558,126 @@ impl ConditionalArithParser<'_> {
             self.record_recursion_error(name);
             return None;
         }
-        // rubash#2720: a name a plain local/tempenv binding owned when
-        // the context was built reads as that plain cell (find_variable
-        // precedes the global dynamic cell) — skip every dynamic leg
-        // below and let the stored-value legs answer.
-        let shadowed = self
-            .dynamic_values
-            .is_some_and(|context| context.name_shadowed(name));
-        // GNU variables.c:3839 unbind_variable: `unset -v` unbinds a
-        // dynamic variable permanently — the name then reads like an
-        // ordinary unset variable through the env fallback below.
-        if !shadowed && !is_marked_var(self.env_vars, UNSET_DYNAMIC_VARS, name) {
-            if name == "RANDOM" {
-                return self
-                    .random_state
-                    .map(|state| i128::from(next_random_from_state(state, self.env_vars)));
-            }
-            if name == "SRANDOM" {
-                return self
-                    .random_state
-                    .map(|state| i128::from(next_srandom_from_state(state)));
-            }
-            if name == "LINENO" {
-                return self
-                    .env_vars
-                    .get("__RUBASH_CURRENT_LINE")
-                    .and_then(|line| line.parse::<i128>().ok())
-                    .or(Some(1));
-            }
-            // Dynamic parameters ($SECONDS, $EPOCHSECONDS, ...) never have a
-            // stored env_vars entry, so the fallback below would read them as 0.
-            // Resolve them through the same path parameter expansion uses.
-            if let Some(value) = env_derived_dynamic_parameter_value(self.env_vars, name) {
-                if let Ok(number) = value.parse::<i128>() {
-                    return Some(bash_arith(number));
+        // Every dynamic shell variable (RANDOM, SRANDOM, LINENO, SECONDS,
+        // EPOCH*, BASH*, FUNCNAME, GROUPS, HISTCMD, SHELLOPTS, PIPESTATUS)
+        // starts with an ASCII uppercase letter. Lowercase loop counters
+        // and scalars skip the dynamic checks entirely.
+        if name.as_bytes().first().is_some_and(u8::is_ascii_uppercase) {
+            // rubash#2720: a name a plain local/tempenv binding owned when
+            // the context was built reads as that plain cell (find_variable
+            // precedes the global dynamic cell) — skip every dynamic leg
+            // below and let the stored-value legs answer.
+            let shadowed = self
+                .dynamic_values
+                .is_some_and(|context| context.name_shadowed(name));
+            // GNU variables.c:3839 unbind_variable: `unset -v` unbinds a
+            // dynamic variable permanently — the name then reads like an
+            // ordinary unset variable through the env fallback below.
+            if !shadowed && !is_marked_var(self.env_vars, UNSET_DYNAMIC_VARS, name) {
+                if name == "RANDOM" {
+                    return self
+                        .random_state
+                        .map(|state| i128::from(next_random_from_state(state, self.env_vars)));
                 }
-            }
-            // Executor-injected dynamic values (BASHPID, BASH_SUBSHELL,
-            // ...) — GNU expr.c:1150 expr_streval reaches them through
-            // find_variable; the evaluator has no Executor handle, so they
-            // arrive as a lazily-resolved context (the INIT_DYNAMIC_VAR
-            // getter port). String values (SHELLOPTS, BASH_COMMAND)
-            // re-enter as nested expressions, matching expr_streval's
-            // evalexp recursion.
-            if let Some(context) = self.dynamic_values {
-                // rubash#2384: a bare PIPESTATUS read is element 0 of
-                // the same store the indexed reads use — after an
-                // in-evaluation write the snapshot's first element is
-                // stale, so yield to the mirror legs below.
-                if name != "PIPESTATUS" || !super::super::arith_write_recorded(name) {
-                    if let Some(value) = context.resolve(self.env_vars, name) {
-                        return self.evaluate_variable_text(name, &value);
+                if name == "SRANDOM" {
+                    return self
+                        .random_state
+                        .map(|state| i128::from(next_srandom_from_state(state)));
+                }
+                if name == "LINENO" {
+                    return self
+                        .env_vars
+                        .get("__RUBASH_CURRENT_LINE")
+                        .and_then(|line| line.parse::<i128>().ok())
+                        .or(Some(1));
+                }
+                // Dynamic parameters ($SECONDS, $EPOCHSECONDS, ...) never have a
+                // stored env_vars entry, so the fallback below would read them as 0.
+                // Resolve them through the same path parameter expansion uses.
+                if let Some(value) = env_derived_dynamic_parameter_value(self.env_vars, name) {
+                    if let Ok(number) = value.parse::<i128>() {
+                        return Some(bash_arith(number));
+                    }
+                }
+                // Executor-injected dynamic values (BASHPID, BASH_SUBSHELL,
+                // ...) — GNU expr.c:1150 expr_streval reaches them through
+                // find_variable; the evaluator has no Executor handle, so they
+                // arrive as a lazily-resolved context (the INIT_DYNAMIC_VAR
+                // getter port). String values (SHELLOPTS, BASH_COMMAND)
+                // re-enter as nested expressions, matching expr_streval's
+                // evalexp recursion.
+                if let Some(context) = self.dynamic_values {
+                    // rubash#2384: a bare PIPESTATUS read is element 0 of
+                    // the same store the indexed reads use — after an
+                    // in-evaluation write the snapshot's first element is
+                    // stale, so yield to the mirror legs below.
+                    if name != "PIPESTATUS" || !super::super::arith_write_recorded(name) {
+                        if let Some(value) = context.resolve(self.env_vars, name) {
+                            return self.evaluate_variable_text(name, &value);
+                        }
                     }
                 }
             }
         }
 
-        // GNU expr.c treats a bare indexed-array operand as element zero.
-        // The typed store serializes the whole array, which is not itself an
-        // arithmetic expression, so resolve the scalar view before parsing.
-        // An unset element zero (an empty array, or a sparse array with no
-        // [0]) evaluates 0 — the same empty-expanded-text-is-0 contract as
-        // the empty-subscript read (arrayfunc.c:1356 -> expr.c:417); it
-        // must NOT fall through to the serialized storage text, which is
-        // not an expression (niubash#508: `a=(); $((a))` reported
-        // `error token is "()"`).
-        // GNU expr.c:1190 for a bare name: find_variable's cell is
-        // `invisible_p` when declared without a value (`declare -a e`),
-        // which traps under nounset exactly like an absent name.
-        if self.trap_unbound_variable_cell(name) {
-            return None;
+        // Single lookup + attr_of probe for the common scalar read path:
+        // preserves GNU expr.c:1190 nounset/invisible_p, bare indexed-array
+        // element-0 read (niubash#508), and session-env fallback while
+        // avoiding redundant HashMap probes and String clones on plain
+        // numeric scalars.
+        let attrs = self.env_vars.attr_of(name);
+        match self.env_vars.get(name) {
+            Some(stored) => {
+                if stored.is_empty()
+                    && attrs.declared_unset
+                    && self.env_vars.shell_option_enabled("nounset")
+                {
+                    self.error_category =
+                        Some(super::super::ArithmeticErrorCategory::UnboundVariable);
+                    super::super::record_arith_unbound_name(name.to_string());
+                    return None;
+                }
+                if attrs.array {
+                    return match array_value_at(stored, 0) {
+                        Some(elem) => self.evaluate_variable_text(name, &elem),
+                        None => Some(0),
+                    };
+                }
+                let trimmed = stored.trim();
+                if trimmed.is_empty() {
+                    return Some(0);
+                }
+                if let Some(number) = strlong_leading_zero_octal(trimmed) {
+                    return Some(bash_arith(number));
+                }
+                if !leading_zero_digit_string(trimmed) {
+                    if let Ok(number) = trimmed.parse::<i128>() {
+                        return Some(bash_arith(number));
+                    }
+                }
+                let owned = stored.clone();
+                self.evaluate_variable_text(name, &owned)
+            }
+            None => {
+                let session_val = crate::executor::session_env::active_session_env_var(name);
+                if session_val.is_none()
+                    && super::super::arithmetic_name_is_unbound(name, self.env_vars)
+                    && self.env_vars.shell_option_enabled("nounset")
+                {
+                    self.error_category =
+                        Some(super::super::ArithmeticErrorCategory::UnboundVariable);
+                    super::super::record_arith_unbound_name(name.to_string());
+                    return None;
+                }
+                if attrs.array {
+                    return Some(0);
+                }
+                match session_val {
+                    Some(value) => self.evaluate_variable_text(name, &value),
+                    None => Some(0),
+                }
+            }
         }
-        if is_marked_var(self.env_vars, ARRAY_VARS, name) {
-            return match self
-                .env_vars
-                .get(name)
-                .and_then(|value| array_value_at(value, 0))
-            {
-                Some(value) => self.evaluate_variable_text(name, &value),
-                None => Some(0),
-            };
-        }
-
-        // GNU expr.c:1190-1199 expr_streval: a read of a name with
-        // no binding at all traps under nounset. The entry-level
-        // text scan cannot see this read — the name arrives as a
-        // stored VALUE (an element's text, or a scalar's value
-        // re-entering through expr.c:1241's `subexpr (value)`), not
-        // as expression text — so the check lives at this one read
-        // point every value frame funnels through (rubash#3200).
-        // The dynamic legs above already resolved the names they
-        // own; a name merely SET to an empty value is bound and
-        // reads as 0 through the fallback below.
-        if super::super::arithmetic_name_is_unbound(name, self.env_vars)
-            && crate::executor::session_env::active_session_env_var(name).is_none()
-            && self.env_vars.shell_option_enabled("nounset")
-        {
-            self.error_category = Some(super::super::ArithmeticErrorCategory::UnboundVariable);
-            super::super::record_arith_unbound_name(name.to_string());
-            return None;
-        }
-        let value = self
-            .env_vars
-            .get(name)
-            .cloned()
-            .or_else(|| crate::executor::session_env::active_session_env_var(name))
-            .unwrap_or_default();
-        self.evaluate_variable_text(name, &value)
     }
 
     pub(super) fn evaluate_variable_text(
