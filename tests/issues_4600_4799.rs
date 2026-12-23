@@ -65,3 +65,5 @@ mod issue4763_completion_backslash_paths;
 mod issue4793_msys_append_redirect;
 #[path = "issues_4600_4799/printf_usize_overflow_pins.rs"]
 mod printf_usize_overflow_pins;
+#[path = "issues_4600_4799/read_perf_hotpath_pins.rs"]
+mod read_perf_hotpath_pins;
