@@ -348,16 +348,18 @@ impl Executor {
     /// resolve (`${a[$k]:=}`) is not materialized — no verdict body
     /// can reference it either, since a body holding `$` gets no
     /// verdict — and stays answered by the simulated table alone.
-    pub(super) fn scan_evolved_env_vars(&self) -> crate::shell::var_table::VarTable {
-        let mut env =
+    pub(super) fn scan_evolved_env_vars(
+        &self,
+    ) -> std::borrow::Cow<'_, crate::shell::var_table::VarTable> {
+        let pending =
             crate::executor::expand_braced_indices::env_vars_with_pending_subscript_writes(
                 &self.shell_state.env_vars,
-            )
-            .into_owned();
+            );
         let records = crate::executor::expand_braced_indices::scan_sim_snapshot();
         if records.is_empty() {
-            return env;
+            return pending;
         }
+        let mut env = pending.into_owned();
         use crate::executor::expand_braced_indices::ScanSimValue;
         // Bare-name records first, element records second: an element
         // record is the more specific statement about its cell (the
@@ -420,7 +422,7 @@ impl Executor {
                 );
             }
         }
-        env
+        std::borrow::Cow::Owned(env)
     }
 
     /// rubash#3498: the nounset verdict of one `$((body))` the word
@@ -440,7 +442,8 @@ impl Executor {
             .map_or(body, |cutoff| &body[..cutoff]);
         let reads = crate::executor::arithmetic::arith_body_expansion_reads(body);
         let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(&reads);
-        if unbound.is_some() {
+        // A body still holding an expansion gets no evalexp verdict.
+        if unbound.is_some() || crate::executor::arithmetic::arith_expansion_char_present(body) {
             return (unbound, bodies);
         }
         // Judge against the walk's evolved state, not the pre-command

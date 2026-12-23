@@ -3395,7 +3395,8 @@ pub(in crate::executor) fn arith_body_nounset_verdict(
     let saved_events = take_arith_eval_events();
     let saved_writes = ARITH_WRITES.with(|log| std::mem::take(&mut *log.borrow_mut()));
     let saved_name = take_arith_unbound_name();
-    let mut scratch = env_vars.clone();
+    // Seeded, not cloned: the cost must not follow the variable count.
+    let mut scratch = seed_arith_scratch_env(body, env_vars);
     let (_, category) =
         eval_mutable_arith_result(body, &mut scratch, None, None, true, false, None);
     let trapped = take_arith_unbound_name();

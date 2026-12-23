@@ -1027,7 +1027,11 @@ impl Executor {
                 // instead of a phantom trap skipping the re-record.
                 if record_arith_writes && rest.starts_with("$((") {
                     let chars: Vec<char> = rest.chars().collect();
-                    if let Some((body, _end)) = arith_expansion_body_at(&chars, 1) {
+                    if let Some((body, _end)) =
+                        arith_expansion_body_at(&chars, 1).filter(|(body, _)| {
+                            !crate::executor::arithmetic::arith_expansion_char_present(body)
+                        })
+                    {
                         let overlaid = self.scan_evolved_env_vars();
                         let (trap, writes) =
                             crate::executor::arithmetic::arith_body_nounset_verdict(
