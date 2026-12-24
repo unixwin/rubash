@@ -58,8 +58,8 @@ src/builtins/printf/longdouble/parse_and_format.rs::\(b'0' \+ digit\) as char
 # construction, debug_asserted) plus an ASCII base — never >= 0x80.
 src/builtins/printf/longdouble/parse_and_format.rs::\(base \+ nibble\) as char
 src/builtins/pwd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.\.start\]
-src/executor/alias_helpers.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.\.start\]
+src/executor/alias_helpers/simple_sed.rs::for ch in &text\[cursor\.min\(text\.len\(\)\)\.\.\]
 src/executor/arithmetic/expression.rs::is_shell_name_char\(\*ch as char\)
 src/executor/arithmetic/factor.rs::(is_shell_name_(char|start)\(ch as char\)|arithmetic_digit_value\(ch as char|peek\(\)\? as char)
 src/executor/arithmetic/lvalue.rs::(is_shell_name_char\(ch as char\)|peek\(\)\? as char)
@@ -84,7 +84,7 @@ src/executor/builtin_matrix.rs::let l = \*?letter as char;
 # diagnostic is NOT allowlisted: it comes from user argv and is
 # rendered via `diagnostic_byte`, see builtin_opt.rs.)
 src/executor/builtin_opt/mod.rs::sign as char
-src/executor/command_substitution_pipelines.rs::as_bytes\(\)\[[0-9]+\] as char
+src/executor/command_substitution_pipelines/mod.rs::as_bytes\(\)\[[0-9]+\] as char
 src/executor/conditional.rs::is_shell_name_char\(bytes\[name_start - 1\] as char\)
 src/executor/conditional.rs::is_shell_name_start\(bytes\[name_start\] as char\)
 src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
@@ -112,8 +112,8 @@ src/executor/init/mod.rs::bytes\[0\] as char
 src/executor/parameter_case.rs::\} as char\);
 src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/command_spawn.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/windows_argv.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/command_spawn/shebang_and_winuxcmd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/windows_argv/arg_translate.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/shell_root_map.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/pipeline_exec/inline_filters.rs::\|byte\| byte as char
 # read_split.rs: `byte_domain_text` (#2819) widens `*byte` only after the

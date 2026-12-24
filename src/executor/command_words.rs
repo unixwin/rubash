@@ -659,7 +659,7 @@ impl Executor {
                     .env_vars
                     .get("IFS")
                     .map(String::as_str)
-                    .unwrap_or("");
+                    .unwrap_or(" \t\n");
                 marked = super::command_prepare::mark_quoted_ifs_from_raw(
                     raw,
                     &super::command_prepare::mark_literal_ifs_chars(expand_input, ifs),

@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 /// Test harnesses such as `cargo nextest` may leave extra descriptors open
 /// without `FD_CLOEXEC`; `rubash`'s startup `adopt_inherited_fds` legitimately
 /// parks adopted copies at `255`, `254`, ... which would both mask whether
-/// `pregrow_fd_table` grew `FDSize` and look like a leaked fd 255. Marking
+/// `presize_descriptor_table` grew `FDSize` and look like a leaked fd 255. Marking
 /// inherited non-CLOEXEC fds `>= 3` as `FD_CLOEXEC` in `pre_exec` keeps Rust's
 /// own CLOEXEC exec-error pipe intact while isolating the child to fds 0..=2.
 fn rubash_clean_fds(script: &str) -> std::process::Output {

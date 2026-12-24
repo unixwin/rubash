@@ -126,12 +126,11 @@ fn mask_parked_initial_thread_signals() -> Option<libc::sigset_t> {
 fn main() {
     drop_undecodable_environment_entries();
 
-    // Must precede the spawn below: see `pregrow_fd_table`.
-    #[cfg(unix)]
-    rubash::pregrow_fd_table();
-
     #[cfg(unix)]
     let saved_sigmask = mask_parked_initial_thread_signals();
+    // Must run while this is still the only thread.
+    #[cfg(unix)]
+    presize_descriptor_table();
 
     let code = match std::thread::Builder::new()
         .name("rubash-main".to_string())
@@ -159,6 +158,27 @@ fn main() {
     #[cfg(feature = "alloc-counter")]
     emit_alloc_stats_if_configured();
     std::process::exit(code);
+}
+
+/// Linux grows a descriptor table on the first use of a number past its
+/// size, and when threads share the table the growth waits for an RCU
+/// grace period (fs/file.c expand_fdtable, synchronize_rcu): measured at
+/// 15-50 ms per process. The shell parks descriptors up to 255 (GNU
+/// general.c move_to_high_fd; the cwd anchor here), so a launch from a
+/// parent with a small table paid that wait. Touch slot 255 once, before
+/// the second thread exists; growth is free then and the table never
+/// shrinks. The duplicate is closed at once, so no descriptor changes.
+/// A RLIMIT_NOFILE below 256 makes the fcntl fail, which is harmless.
+#[cfg(unix)]
+fn presize_descriptor_table() {
+    for fd in 0..3 {
+        // SAFETY: fcntl/close on plain descriptor numbers.
+        let high = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 255) };
+        if high >= 0 {
+            unsafe { libc::close(high) };
+            break;
+        }
+    }
 }
 
 #[cfg(feature = "alloc-counter")]

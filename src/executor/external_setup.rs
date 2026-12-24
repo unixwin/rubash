@@ -1188,7 +1188,7 @@ impl Executor {
                 // stream (GNU: `< /dev/stdin` is a dup2 of fd 0) —
                 // hand the fold's duplicate so the child's reads
                 // advance the mirror cursor measurably.
-                if self.function_stdin_remaining().is_some()
+                if self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
                     && self.virtual_fd_stdin_remaining(0).is_none()
                     && !matches!(
                         self.fd_table.read_endpoint(0),
