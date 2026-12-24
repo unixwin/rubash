@@ -42,6 +42,8 @@ mod issue3229_unclosed_extglob_group_eof_regressions;
 mod issue3230_declare_family_lazy_views_regressions;
 #[path = "issues_3200_3399/issue3231_conditional_quoted_extglob_parens.rs"]
 mod issue3231_conditional_quoted_extglob_parens;
+#[path = "issues_3200_3399/issue3232_read_byte_domain_cursor.rs"]
+mod issue3232_read_byte_domain_cursor;
 #[path = "issues_3200_3399/issue3235_case_clause_pattern_line_stamp.rs"]
 mod issue3235_case_clause_pattern_line_stamp;
 #[path = "issues_3200_3399/issue3246_arith_nameref_eval_order.rs"]
