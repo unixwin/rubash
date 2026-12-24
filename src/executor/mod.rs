@@ -259,7 +259,7 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
     array_value_at, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_indexed_storage,
+    sync_typed_assoc_storage, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;

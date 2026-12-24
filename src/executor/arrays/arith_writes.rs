@@ -470,4 +470,17 @@ done"#;
             );
         }
     }
+
+    #[test]
+    fn printf_percent_n_into_an_array_keeps_both_copies() {
+        // Arithmetic leaves the typed cells trusted, so a %n that only
+        // replaced the string left reads on the old array.
+        let script = r#"declare -a a=(1 2 3) z=(0); declare -A m=([k]=5)
+((z[0]++)); printf '%sx%n' ab a >/dev/null; r="$((a[0])) $((a[1])) ${a[0]} ${#a[@]}"
+((z[0]++)); printf '%sx%n' abc m >/dev/null; r="$r $((m[0])) $((m[k])) ${#m[@]}""#;
+        let mut executor = Executor::new();
+        let ast = crate::parser::parse(&crate::lexer::tokenize(script));
+        executor.execute_ast(&ast).unwrap();
+        assert_eq!(executor.get_env("r").as_deref(), Some("3 2 3 3 4 5 2"));
+    }
 }

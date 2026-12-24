@@ -92,6 +92,8 @@ struct RenderedPrintf {
     /// `conversion_error' was set (printf.def:826-827) or an error-class
     /// stop fired; a %b \c stop alone keeps EXECUTION_SUCCESS.
     status: i32,
+    /// Arrays `%n` wrote an element of; their typed cells must follow.
+    bound_arrays: Vec<String>,
 }
 
 impl RenderedPrintf {
@@ -274,6 +276,18 @@ where
     };
 
     let rendered = render(format, &args[index + 1..], env_vars, output_var.is_some());
+    let mut variables = variables;
+    if let Some(store) = variables.as_deref_mut() {
+        for name in &rendered.bound_arrays {
+            if let Some(mirror) = env_vars.get(name) {
+                if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
+                    crate::executor::sync_typed_assoc_storage(store, name, mirror);
+                } else {
+                    crate::executor::sync_typed_indexed_storage(store, name, mirror);
+                }
+            }
+        }
+    }
     // GNU line-buffers stdout (shell.c:1921-1922 sh_setlinebuf), so
     // the diagnostics interleave with the output in production
     // order in a merged stream — the segments ARE that order
@@ -972,6 +986,7 @@ struct PrintfOutput {
     /// it per pass; PC adds 1 per byte, PF adds printf's byte count).
     pass_bytes: usize,
     conversion_error: bool,
+    bound_arrays: Vec<String>,
 }
 
 impl PrintfOutput {
@@ -982,6 +997,7 @@ impl PrintfOutput {
             pending: Vec::new(),
             pass_bytes: 0,
             conversion_error: false,
+            bound_arrays: Vec::new(),
         }
     }
 
@@ -1099,6 +1115,7 @@ fn render(
     RenderedPrintf {
         segments: out.segments,
         var_text: out.var.unwrap_or_default(),
+        bound_arrays: out.bound_arrays,
         status,
     }
 }
@@ -1198,7 +1215,19 @@ fn run_pass(
                 if name.is_empty() {
                     // `if (var && *var)': an empty operand binds nothing.
                 } else if valid_identifier(name) {
-                    env_vars.insert(name.to_string(), out.pass_bytes.to_string());
+                    // GNU bind_variable on an array writes element 0.
+                    // Storing a bare scalar left the typed cell holding
+                    // the old array.
+                    let count = out.pass_bytes.to_string();
+                    if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
+                        assign_printf_assoc_element(env_vars, name, "0", count);
+                        out.bound_arrays.push(name.to_string());
+                    } else if is_marked(env_vars, "__RUBASH_ARRAY_VARS", name) {
+                        assign_printf_indexed_element(env_vars, name, 0, count);
+                        out.bound_arrays.push(name.to_string());
+                    } else {
+                        env_vars.insert(name.to_string(), count);
+                    }
                 } else {
                     let line = prefix.with(
                         env_vars,
