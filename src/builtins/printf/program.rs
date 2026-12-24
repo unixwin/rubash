@@ -2,12 +2,9 @@
 //!
 //! GNU builtins/printf.def:368-370 rescans the whole format string at the
 //! top of every pass (`do { tw = 0; for (fmt = format; *fmt; fmt++) ...`).
-//! The scan itself is pure: escape decoding, flag/width/precision parsing
-//! and the static verdicts (missing or invalid format character, bad
-//! `%(...)` time directive) depend only on the format text, never on the
-//! arguments. rubash therefore scans the format ONCE per invocation into a
-//! flat op list and replays it per pass; only `*` width/precision, the
-//! conversions themselves and `%n` run per pass.
+//! Only Unicode escapes consult the locale while compiling. Everything
+//! else in the op list depends solely on the format text. Replay the list
+//! per pass, resolving `*` width/precision, conversions and `%n` each time.
 //!
 //! The invalid-time-format rescan (printf.def:609-614) is GNU resetting
 //! `fmt` to just after the `%` and continuing the SAME loop, so it is
@@ -32,6 +29,53 @@ pub(super) enum Op {
     /// A fatal directive (missing / invalid format character, bare `%T`):
     /// the diagnostic, then PRETURN (EXECUTION_FAILURE).
     Fatal(String),
+}
+
+// Reuse only the parse, never values, diagnostics with a shell prefix,
+// dynamic widths, or per-pass state. Bound retained memory per thread, even
+// for a caller that generates an unbounded number of different formats.
+struct Program {
+    format: String,
+    ops: Vec<Op>,
+}
+
+thread_local! {
+    static PROGRAMS: std::cell::RefCell<Vec<Program>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn with_compiled<T>(format: &str, mut run: impl FnMut(&[Op]) -> T) -> T {
+    const SLOTS: usize = 4;
+    const MAX_BYTES: usize = 256;
+    const MAX_OPS: usize = 64;
+
+    if format.len() <= MAX_BYTES {
+        let result = PROGRAMS.try_with(|cell| {
+            let mut programs = cell.try_borrow_mut().ok()?;
+            if let Some(hit) = programs.iter().rev().find(|p| p.format == format) {
+                return Some(run(&hit.ops));
+            }
+            let ops = compile(format);
+            let result = run(&ops);
+            // GNU printf.def:1132-1140 tescape calls u32cconv under the
+            // current locale. Never retain that expansion across invocations.
+            if ops.capacity() <= MAX_OPS && !format.contains(r"\u") && !format.contains(r"\U") {
+                let mut key = if programs.len() == SLOTS {
+                    programs.remove(0).format
+                } else {
+                    String::new()
+                };
+                key.clear();
+                key.push_str(format);
+                programs.push(Program { format: key, ops });
+            }
+            Some(result)
+        });
+        if let Ok(Some(result)) = result {
+            return result;
+        }
+    }
+    // Reentrant use, TLS teardown, or a large format.
+    run(&compile(format))
 }
 
 pub(super) fn compile(format: &str) -> Vec<Op> {
