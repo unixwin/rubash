@@ -687,6 +687,24 @@ fn escape_case_pattern_literal(value: &str) -> String {
 }
 
 impl Executor {
+    /// A subject that is one whole `$((...))` with no side effect and no way
+    /// to fail, read from the live variables: the general word expansion
+    /// copies the whole variable table to evaluate it.
+    fn pure_arithmetic_case_word(&self, case_command: &CaseCommand) -> Option<String> {
+        let raw = case_command.word_metadata.raw.as_str();
+        let text = if raw.is_empty() {
+            case_command.word.as_str()
+        } else {
+            raw
+        };
+        let text = text
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or(text);
+        let body = text.strip_prefix("$((")?.strip_suffix("))")?;
+        self.pure_arith_value(body).map(|value| value.to_string())
+    }
+
     pub(in crate::executor) fn execute_case_command(
         &mut self,
         case_command: &CaseCommand,
@@ -796,7 +814,9 @@ impl Executor {
         // literal text — and likewise materialized `"<(...)"` spans that
         // were quoted data at the source level.
         let word_substitutions = &case_command.word_metadata.process_substitutions;
-        let word = if case_command.word_metadata.raw.is_empty()
+        let word = if let Some(value) = self.pure_arithmetic_case_word(case_command) {
+            value
+        } else if case_command.word_metadata.raw.is_empty()
             || case_command.word_metadata.raw == case_command.word
         {
             if word_substitutions.is_empty() {
