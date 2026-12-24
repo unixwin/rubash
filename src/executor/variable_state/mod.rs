@@ -1,0 +1,823 @@
+mod tempenv_and_verify;
+
+use super::*;
+use crate::executor::markers::DATA_DOLLAR;
+
+/// GNU sh_modcase CASE_CAPITALIZE (lib/sh/casemod.c, driven from
+/// make_variable_value at variables.c:2975): the first character is
+/// uppercased and the REST of the string is lowercased — the att_capcase
+/// conversion applied on every bind (casemod.tests:99-103). Both halves
+/// are per-character SIMPLE mappings (rubash#3790): Rust's full
+/// `str::to_uppercase`/`to_lowercase` would map `ﬀ` to `FF` and `İ` to
+/// `i` + U+0307, where GNU's towupper/towlower leave `ﬀ` alone and
+/// lowercase `İ` to plain `i`.
+pub(in crate::executor) fn capitalize_value(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => {
+            crate::locale::simple_case_upper(first).to_string()
+                + &crate::locale::simple_lowercase(chars.as_str())
+        }
+        None => value.to_string(),
+    }
+}
+
+/// The case-attribute conversion GNU bind_variable_value applies to a
+/// value being stored (variables.c:2970-2986): at most one of
+/// att_uppercase / att_lowercase / att_capitalize can be in effect, in
+/// that precedence. Shared by the scalar assignment funnel and the
+/// per-element array write paths (rubash#1618/#1619). The conversion is
+/// GNU sh_modcase's per-character SIMPLE mapping (lib/sh/casemod.c
+/// towupper/towlower, locale-aware: no non-ASCII conversion in a
+/// single-byte locale) — never Rust's full `str::to_uppercase` /
+/// `str::to_lowercase` (rubash#3790).
+pub(in crate::executor) fn apply_case_attributes(
+    env_vars: &crate::shell::var_table::VarTable,
+    name: &str,
+    value: String,
+) -> String {
+    if is_marked_var(env_vars, UPPERCASE_VARS, name) {
+        crate::locale::simple_uppercase(&value)
+    } else if is_marked_var(env_vars, LOWERCASE_VARS, name) {
+        crate::locale::simple_lowercase(&value)
+    } else if is_marked_var(env_vars, CAPCASE_VARS, name) {
+        capitalize_value(&value)
+    } else {
+        value
+    }
+}
+
+impl Executor {
+    /// shopt `expand_aliases` state — `pub` for the bin-side grouped-driver
+    /// admission (rubash#414). GNU's non-interactive shell derives the
+    /// parser's live flag as expand_aliases = posixly_correct
+    /// (shell.c:1853 init_noninteractive); rubash folds that into the
+    /// shopt flip itself (apply_posix_mode_transition), so this one
+    /// predicate answers "aliases are live for the reader" in both modes.
+    pub fn alias_expansion_enabled(&self) -> bool {
+        self.shell_state
+            .env_vars
+            .get("__RUBASH_SHOPT_STATE")
+            .is_some_and(|value| {
+                value
+                    .split(DATA_DOLLAR)
+                    .any(|name| name == "expand_aliases")
+            })
+    }
+
+    /// True when alias expansion cannot fire for the current shell state:
+    /// either the alias table is empty, or `expand_aliases` is disabled
+    /// (the non-interactive default, even when CLI startup pre-populates
+    /// default aliases like `ls`/`grep`/`diff`).
+    #[inline]
+    pub(crate) fn aliases_inactive(&self) -> bool {
+        self.shell_state.aliases.is_empty() || !self.alias_expansion_enabled()
+    }
+
+    /// True while executing a command batch whose source text was already
+    /// alias-expanded by the grouped script driver (lexer::alias_stream,
+    /// GNU parse.y alias_expand_token + push_string). Executor-level word
+    /// expansion must not expand those words a second time
+    /// (`echo` -> `echo a` -> `echo a a`).
+    pub(crate) fn alias_streamed(&self) -> bool {
+        self.shell_state
+            .env_vars
+            .contains_key("__RUBASH_ALIAS_STREAMED")
+    }
+
+    /// An inner parse whose source is NOT pre-expanded (source files read
+    /// incrementally like GNU's reader_loop) lifts the streamed marker for
+    /// the duration and restores it afterwards.
+    pub(crate) fn suspend_alias_streamed(&mut self) -> Option<String> {
+        self.shell_state.env_vars.remove("__RUBASH_ALIAS_STREAMED")
+    }
+
+    /// Mark the current execution's source as already alias-expanded at the
+    /// input-stream level (comsub_body_alias_splice / expand_group_aliases).
+    /// Returns the previous marker for resume_alias_streamed.
+    pub(crate) fn mark_alias_streamed(&mut self) -> Option<String> {
+        // rubash#4324 C4: the nested streamed-call hot case writes "1"
+        // over a live "1" — a state-identical rewrite. Skip the insert
+        // and its key String allocation; keep the mirror-write note so
+        // the write stream the freshness protocol observes is exactly
+        // the one VarTable::insert would have produced (for this
+        // never-tracked housekeeping key the note is itself a no-op).
+        // The guard re-reads the LIVE value: __RUBASH_ALIAS_STREAMED is
+        // a user-assignable name, so nothing is assumed about it.
+        // Returns what insert would have returned: the old value.
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == Some("1")
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return Some("1".to_string());
+        }
+        self.shell_state
+            .env_vars
+            .insert("__RUBASH_ALIAS_STREAMED".to_string(), "1".to_string())
+    }
+
+    pub(crate) fn resume_alias_streamed(&mut self, saved: Option<String>) {
+        // rubash#4324 C4: skip the restore write when the live marker
+        // already equals the saved one (common nested streamed case).
+        // Compared against the CURRENT value, so a body that changed
+        // the marker still gets the exact restore below; the mirror
+        // note is kept for the same write-stream reason as in
+        // mark_alias_streamed (VarTable::remove notes too).
+        if self
+            .shell_state
+            .env_vars
+            .get("__RUBASH_ALIAS_STREAMED")
+            .map(String::as_str)
+            == saved.as_deref()
+        {
+            self.shell_state
+                .env_vars
+                .note_mirror_write("__RUBASH_ALIAS_STREAMED");
+            return;
+        }
+        match saved {
+            Some(value) => {
+                self.shell_state
+                    .env_vars
+                    .insert("__RUBASH_ALIAS_STREAMED".to_string(), value);
+            }
+            None => {
+                self.shell_state.env_vars.remove("__RUBASH_ALIAS_STREAMED");
+            }
+        }
+    }
+
+    pub(in crate::executor) fn apply_case_assignment_attributes(
+        &self,
+        name: &str,
+        value: String,
+    ) -> String {
+        apply_case_attributes(&self.shell_state.env_vars, name, value)
+    }
+
+    pub(in crate::executor) fn nameref_target_name(&self, name: &str) -> Option<String> {
+        match self.nameref_resolution(name) {
+            NamerefResolution::Target(target) => Some(target),
+            NamerefResolution::Circular
+            | NamerefResolution::MaxDepth
+            | NamerefResolution::Unresolved
+            | NamerefResolution::NotNameref => None,
+        }
+    }
+
+    pub(in crate::executor) fn resolved_variable_name(&self, name: &str) -> Option<String> {
+        match self.nameref_resolution(name) {
+            NamerefResolution::Target(target) => Some(target),
+            NamerefResolution::Circular | NamerefResolution::MaxDepth => None,
+            // An unresolvable nameref cell still resolves the NAME to the
+            // variable itself: find_variable_nameref_for_assignment
+            // (variables.c:2210-2237) returns the nameref so `ref=x` binds
+            // the cell and `unset ref` unbinds the nameref.
+            NamerefResolution::Unresolved | NamerefResolution::NotNameref => Some(name.to_string()),
+        }
+    }
+
+    pub(in crate::executor) fn nameref_resolution(&self, name: &str) -> NamerefResolution {
+        // GNU variables.c:2011-2047 find_variable_nameref: level counts the
+        // hops; level > NAMEREF_MAX (8, variables.h:181) reports
+        // "maximum nameref depth exceeded" (MaxDepth here). A chain is only
+        // "circular name reference" when the resolved variable is the
+        // starting one (v == orig) or the one we just came from
+        // (v == oldv); cycles that do not pass through orig keep looping
+        // until the depth limit fires.
+        if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name) {
+            return NamerefResolution::NotNameref;
+        }
+        let mut current = name.to_owned();
+        for level in 1..=9 {
+            if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, &current) {
+                return NamerefResolution::Target(current);
+            }
+            if level > 8 {
+                return NamerefResolution::MaxDepth;
+            }
+            let Some(target) = self.shell_state.env_vars.get(&current) else {
+                // Marked nameref with no cell entry at all.
+                return NamerefResolution::Unresolved;
+            };
+            if target.is_empty()
+                || (!is_shell_name(target) && parse_array_subscript(target).is_none())
+            {
+                // GNU variables.c:2023-2026 find_variable_nameref: an empty
+                // or unresolvable cell returns NULL, so the nameref reads
+                // as unset (e.g. `typeset -n ref` -> ${ref-unset} yields
+                // "unset"), never as its own cell text.
+                return NamerefResolution::Unresolved;
+            }
+            if target == name || target == &current {
+                return NamerefResolution::Circular;
+            }
+            current = target.clone();
+        }
+        NamerefResolution::MaxDepth
+    }
+
+    /// GNU variables.c:2182 find_variable_nameref_for_create: returns the
+    /// cell text of the LAST nameref in the chain when the chain stops on
+    /// a missing/empty/invalid cell — the value `sh_invalidid` reports for
+    /// `ref[k]=v` on an unassigned nameref (`': not a valid identifier`).
+    pub(in crate::executor) fn last_nameref_cell(&self, name: &str) -> Option<String> {
+        let mut current = name.to_string();
+        for _ in 0..9 {
+            if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, &current) {
+                return None;
+            }
+            let cell = self
+                .shell_state
+                .env_vars
+                .get(&current)
+                .cloned()
+                .unwrap_or_default();
+            if cell.is_empty() || (!is_shell_name(&cell) && parse_array_subscript(&cell).is_none())
+            {
+                return Some(cell);
+            }
+            if cell == current || cell == name {
+                return None;
+            }
+            current = cell;
+        }
+        None
+    }
+
+    /// GNU variables.c:2011 find_variable_nameref: when a nameref chain
+    /// resolves back onto itself, the fallback is the GLOBAL variable of the
+    /// name that closed the loop, searched without following namerefs
+    /// ("XXX - provisional change - circular refs go to global scope for
+    /// resolution, without namerefs", variables.c:2036-2046). This only
+    /// applies inside a function context (`variable_context && v->context`);
+    /// at the global scope the chain resolution returns nothing.
+    pub(in crate::executor) fn nameref_circular_fallback_name(&self, name: &str) -> Option<String> {
+        if self.shell_state.function_depth == 0 {
+            return None;
+        }
+        let mut current = name;
+        // Same level/circular accounting as nameref_resolution above:
+        // NAMEREF_MAX=8 hops, circular only when the chain returns to the
+        // start name or the variable just traversed (variables.c:2033).
+        for _ in 0..8 {
+            if !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, current) {
+                return None;
+            }
+            let target = self.shell_state.env_vars.get(current)?;
+            if !is_shell_name(target) && parse_array_subscript(target).is_none() {
+                return None;
+            }
+            if target == name || target == current {
+                return Some(target.clone());
+            }
+            current = target.as_str();
+        }
+        None
+    }
+
+    /// The value of the global namesake a circular nameref falls back to
+    /// (GNU find_global_variable_noref): the typed owner only, because the
+    /// legacy env_vars cell holds the local nameref's reference, never the
+    /// shadowed global value.
+    pub(in crate::executor) fn circular_fallback_value(&self, name: &str) -> Option<String> {
+        let fallback = self.nameref_circular_fallback_name(name)?;
+        // GNU find_global_variable_noref reads the binding at the GLOBAL
+        // context. In rubash a shadowed global is the saved entry in the
+        // OUTERMOST local scope that captured the name — a deeper scope's
+        // snapshot holds an intervening local, and the live store slot is
+        // the shadowing local itself (e.g. the `ref -> ref` cell, which is
+        // why reading the live slot yields "ref" instead of the global).
+        for typed_scope in &self.shell_state.local_typed_scopes {
+            if let Some(saved) = typed_scope.get(&fallback) {
+                return match saved {
+                    Some(crate::shell::Variable {
+                        value: crate::shell::ShellValue::Scalar(value),
+                        ..
+                    }) => Some(value.clone()),
+                    _ => None,
+                };
+            }
+        }
+        // No scope shadowed the name: the live entry is the global binding.
+        match self.shell_state.variables.get(&fallback) {
+            Some(crate::shell::Variable {
+                value: crate::shell::ShellValue::Scalar(value),
+                ..
+            }) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    /// GNU variables.c bind_variable: assigning through a circular nameref
+    /// inside a function writes the global namesake (bind_global_variable on
+    /// the maxloop path) while the local nameref keeps its cell. rubash
+    /// models the global binding as the OUTERMOST local-scope snapshot that
+    /// captured the name (see circular_fallback_value); when no scope
+    /// shadowed it the live store entry is the global one.
+    pub(in crate::executor) fn assign_circular_fallback(
+        &mut self,
+        name: &str,
+        value: String,
+        append: bool,
+    ) {
+        let Some(fallback) = self.nameref_circular_fallback_name(name) else {
+            return;
+        };
+        // GNU variables.c bind_global_variable -> bind_variable_internal:
+        // the write goes through the variable's assign_func, so an array or
+        // assoc namesake takes the value at element/key 0 rather than
+        // collapsing to a scalar (nameref15.sub: local `a -> a`, `a=X`
+        // leaves `declare -a a=([0]="X")`).
+        // The marker sets are name-flat, so they describe the LOCAL shadow
+        // (`local -n a` clears -a on `a`). The global namesake's attributes
+        // are the saved VarAttrs in the outermost frame that localized the
+        // name — the same frame holding its saved value.
+        let saved_attrs = self
+            .shell_state
+            .local_var_scopes
+            .iter()
+            .position(|scope| scope.contains_key(&fallback))
+            .and_then(|index| {
+                self.shell_state
+                    .local_attr_scopes
+                    .get(index)
+                    .and_then(|scope| scope.get(&fallback))
+                    .copied()
+                    .map(|attrs| (index, attrs))
+            });
+        if let Some((scope_index, attrs)) =
+            saved_attrs.filter(|(_, attrs)| attrs.array || attrs.assoc)
+        {
+            let saved = self.shell_state.local_var_scopes[scope_index]
+                .get(&fallback)
+                .cloned()
+                .flatten()
+                .unwrap_or_default();
+            let integer = attrs.integer;
+            let updated = if attrs.assoc {
+                let mut entries = crate::executor::assignment_helpers::assoc_entries(&saved);
+                let existing = entries
+                    .iter()
+                    .rev()
+                    .find_map(|(key, entry)| (key == "0").then_some(entry.clone()))
+                    .unwrap_or_default();
+                let element = if append && integer {
+                    // The sum is intmax_t (variables.c:2936-2946), so it
+                    // wraps at INT64_MAX (rubash#3782).
+                    crate::executor::arithmetic::intmax_append_sum(
+                        self.eval_integer_assignment_value(&existing),
+                        self.eval_integer_assignment_value(&value),
+                    )
+                    .to_string()
+                } else if append {
+                    format!("{existing}{value}")
+                } else if integer {
+                    self.eval_integer_assignment_value(&value).to_string()
+                } else {
+                    value.clone()
+                };
+                match entries.iter_mut().rev().find(|(key, _)| key == "0") {
+                    Some((_, entry)) => *entry = element,
+                    None => entries.push(("0".to_string(), element)),
+                }
+                format!(
+                    "({})",
+                    entries
+                        .into_iter()
+                        .map(|(key, entry)| format!(
+                            "[{}]={}",
+                            crate::executor::assignment_helpers::quote_assoc_key(&key),
+                            crate::executor::assignment_helpers::quote_assoc_storage_value(&entry)
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+            } else {
+                let mut entries = super::arrays::indexed_array_entries(&saved);
+                let existing = entries.get(&0).cloned().unwrap_or_default();
+                let element = if append && integer {
+                    // The sum is intmax_t (variables.c:2936-2946), so it
+                    // wraps at INT64_MAX (rubash#3782).
+                    crate::executor::arithmetic::intmax_append_sum(
+                        self.eval_integer_assignment_value(&existing),
+                        self.eval_integer_assignment_value(&value),
+                    )
+                    .to_string()
+                } else if append {
+                    format!("{existing}{value}")
+                } else if integer {
+                    self.eval_integer_assignment_value(&value).to_string()
+                } else {
+                    value.clone()
+                };
+                entries.insert(0, element);
+                super::arrays::format_indexed_array_storage(entries)
+            };
+            self.shell_state.local_var_scopes[scope_index]
+                .insert(fallback.clone(), Some(updated.clone()));
+
+            // rubash#2655: the mirror snapshot above is the global
+            // namesake's saved value — the typed snapshot saved beside it
+            // must move with it, or the frame restore hands the boundary
+            // verifier a mirror the typed cell never saw (nameref15.sub:
+            // `a=X` through circular `a -> a` moved the mirror to "X"
+            // while the cell kept "0"). Rebuild the saved cell from the
+            // same render, preserving the saved variable's flags.
+            let typed_value = if attrs.assoc {
+                crate::shell::ShellValue::AssociativeArray(
+                    crate::executor::assignment_helpers::assoc_entries(&updated)
+                        .into_iter()
+                        .collect(),
+                )
+            } else {
+                crate::shell::ShellValue::IndexedArray(
+                    super::arrays::indexed_array_entries(&updated)
+                        .into_iter()
+                        .map(|(index, value)| (i64::try_from(index).unwrap_or(i64::MAX), value))
+                        .collect(),
+                )
+            };
+            let mut typed_var = self
+                .shell_state
+                .local_typed_scopes
+                .get(scope_index)
+                .and_then(|scope| scope.get(&fallback))
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| crate::shell::Variable::scalar(String::new()));
+            typed_var.value = typed_value;
+            // The typed scopes parallel the var scopes frame for frame;
+            // fall back to the first scope holding the name, like the
+            // scalar path below does.
+            let mut wrote_typed = false;
+            if let Some(typed_scope) = self.shell_state.local_typed_scopes.get_mut(scope_index) {
+                if typed_scope.contains_key(&fallback) {
+                    typed_scope.insert(fallback.clone(), Some(typed_var.clone()));
+                    wrote_typed = true;
+                }
+            }
+            if !wrote_typed {
+                for typed_scope in &mut self.shell_state.local_typed_scopes {
+                    if typed_scope.contains_key(&fallback) {
+                        typed_scope.insert(fallback.clone(), Some(typed_var.clone()));
+                        wrote_typed = true;
+                        break;
+                    }
+                }
+            }
+            if !wrote_typed {
+                if let Some(typed_scope) = self.shell_state.local_typed_scopes.get_mut(scope_index)
+                {
+                    typed_scope.insert(fallback.clone(), Some(typed_var));
+                }
+            }
+            return;
+        }
+        let mut variable = match self.circular_fallback_value(name) {
+            Some(existing) => crate::shell::Variable::scalar(existing),
+            None => crate::shell::Variable::scalar(String::new()),
+        };
+        let scalar = if append {
+            let existing = self.circular_fallback_value(name).unwrap_or_default();
+            format!("{existing}{value}")
+        } else {
+            value.clone()
+        };
+        variable.value = crate::shell::ShellValue::Scalar(scalar.clone());
+        let mut wrote_snapshot = false;
+        for typed_scope in &mut self.shell_state.local_typed_scopes {
+            if typed_scope.contains_key(&fallback) {
+                typed_scope.insert(fallback.clone(), Some(variable.clone()));
+                wrote_snapshot = true;
+                break;
+            }
+        }
+        for scope in &mut self.shell_state.local_var_scopes {
+            if scope.contains_key(&fallback) {
+                scope.insert(fallback.clone(), Some(scalar));
+                break;
+            }
+        }
+        if !wrote_snapshot {
+            let _ = self.shell_state.variables.set(fallback, variable);
+        }
+    }
+
+    /// Zero-allocation read for a plain scalar variable (`Some(Some(s))` when
+    /// set to a plain scalar, `Some(None)` when truly unset, `None` when
+    /// dynamic / array / assoc / nameref / declared_unset / subscripted /
+    /// present in session_env so the caller falls back to `shell_variable_value`).
+    #[inline]
+    pub(in crate::executor) fn plain_scalar_value_ref(&self, name: &str) -> Option<Option<&str>> {
+        if name.contains('[')
+            || matches!(
+                name,
+                "SECONDS"
+                    | "EPOCHSECONDS"
+                    | "EPOCHREALTIME"
+                    | "BASH_MONOSECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "BASH_ARGV0"
+                    | "FUNCNAME"
+                    | "BASH_SOURCE"
+                    | "GROUPS"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "SHELLOPTS"
+                    | "BASHOPTS"
+                    | "PIPESTATUS"
+                    | "HISTCMD"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "DIRSTACK"
+                    | "COMP_WORDS"
+                    | "BASH_ALIASES"
+                    | "BASH_CMDS"
+            )
+        {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        if attrs.nameref || attrs.array || attrs.assoc || attrs.declared_unset {
+            return None;
+        }
+        if let Some(var) = self.shell_state.variables.get(name) {
+            return match &var.value {
+                crate::shell::ShellValue::Scalar(s) => Some(Some(s.as_str())),
+                _ => None,
+            };
+        }
+        if let Some(s) = self.shell_state.env_vars.get(name) {
+            return Some(Some(s.as_str()));
+        }
+        if self.session_env_var_exact(name).is_some() {
+            return None;
+        }
+        Some(None)
+    }
+
+    pub(in crate::executor) fn shell_variable_value(&self, name: &str) -> Option<String> {
+        // Fuse the per-read attribute probes ([whitelist]: GNU reads one
+        // SHELL_VAR flag word per lookup (variables.c); the five probes
+        // below (nameref, array, declared-unset, assoc, array) each paid a
+        // SipHash. One attr_of answers them together. An unmarked name
+        // skips nameref resolution AND the NotNameref String alloc via the
+        // borrow; a marked name takes the unchanged resolution path and
+        // re-fetches flags for its target (attr_of().flag(key) is exactly
+        // what is_marked_var consults, so the verdicts are identical;
+        // resolution only reads, so the pre-fetch stays valid whenever the
+        // name is unchanged).
+        let pre_attrs = self.shell_state.env_vars.attr_of(name);
+        let owned: String;
+        let mut resolved_via_nameref = false;
+        let (name, attrs): (&str, crate::shell::var_table::VarAttrs) = if pre_attrs.nameref {
+            match self.nameref_resolution(name) {
+                NamerefResolution::Target(target) => {
+                    owned = target;
+                    resolved_via_nameref = true;
+                    let attrs = self.shell_state.env_vars.attr_of(&owned);
+                    (&owned, attrs)
+                }
+                NamerefResolution::Circular => {
+                    eprintln!(
+                        "{}warning: {}: circular name reference",
+                        self.diagnostic_prefix(),
+                        name
+                    );
+                    // GNU variables.c:2036-2046: circular refs inside a function
+                    // resolve at the global scope without namerefs.
+                    return self.circular_fallback_value(name);
+                }
+                NamerefResolution::MaxDepth => {
+                    // GNU find_variable_nameref (variables.c:2022-2023): a chain
+                    // past NAMEREF_MAX resolves to nothing — the variable
+                    // expands unset after the depth warning.
+                    eprintln!(
+                        "{}warning: {}: maximum nameref depth (8) exceeded",
+                        self.diagnostic_prefix(),
+                        name
+                    );
+                    return None;
+                }
+                // GNU: find_variable on an unresolvable nameref returns NULL —
+                // the parameter is unset, not set-but-null (C3).
+                NamerefResolution::Unresolved => return None,
+                NamerefResolution::NotNameref => (name, pre_attrs),
+            }
+        } else {
+            (name, pre_attrs)
+        };
+        // GNU variables.c: find_variable_nameref hands the resolved
+        // target to the ordinary variable read, whose dynamic get-hooks
+        // (variables.c: the RANDOM/SECONDS/BASHPID/... dynamic variables)
+        // fire for the TARGET name. The direct-read callers layer
+        // dynamic_parameter_value over the WRITTEN name, so a nameref to
+        // a dynamic variable fell through to the target's never-bound
+        // stored cell and expanded empty (rubash#1352). Consult the
+        // dynamic table for the resolved target before the stored reads.
+        if resolved_via_nameref {
+            if let Some(value) = self.dynamic_parameter_value(name) {
+                return Some(value);
+            }
+        }
+        // GNU find_variable_nameref -> find_variable_internal resolves an
+        // `arr[@]`/`arr[*]` cell to the array; scalar `${ref}` then reads
+        // array_value's all-elements join (nameref18.sub `s=${ref}` yields
+        // "1 2 3").
+        if let Some(array_name) = name
+            .strip_suffix("[@]")
+            .or_else(|| name.strip_suffix("[*]"))
+        {
+            if let Some(storage) = self.parameter_array_storage(array_name) {
+                let values = if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, array_name) {
+                    assoc_hash_ordered_values(
+                        &storage,
+                        assoc_nbuckets(&self.shell_state.env_vars, array_name),
+                    )
+                } else {
+                    array_values(&storage)
+                };
+                return Some(values.join(&self.ifs_first_char_separator()));
+            }
+        }
+        // rubash#1282: BASH_ARGC/BASH_ARGV/BASH_LINENO are live views,
+        // not storage — an unsubscripted read is element 0 of the view
+        // (GNU variables.c: scalar array read == element 0). Falling
+        // through to the env store leaked the raw storage repr
+        // ("\x1d()" / "\x1d([0]=\"0\")") parked there by the startup /
+        // materialization writes, while indexed reads (which divert to
+        // the view) were correct.
+        if matches!(name, "BASH_ARGC" | "BASH_ARGV" | "BASH_LINENO")
+            && !attrs.assoc
+            && !is_marked_var(&self.shell_state.env_vars, UNSET_DYNAMIC_VARS, name)
+            && !self.dynamic_name_shadowed(name)
+        {
+            if let Some(values) = self.dynamic_stack_array_values(name) {
+                // GNU subst.c:10131: the scalar read of a bare array
+                // name is element 0 — absent (NULL) when the view is
+                // empty, never a fabricated "" (rubash#2334).
+                return values.into_iter().next();
+            }
+        }
+        // rubash#2424: DIRSTACK carries the same #1282 shape with a
+        // different view owner — the unsubscripted read is element 0
+        // of the live directory stack (builtins/pushd.rs stack_value
+        // over the __RUBASH_DIR_STACK carrier), and falling through
+        // leaks the parked storage repr ("\u{1d}()") whenever the
+        // mirror was never materialized by a named access. The mirror
+        // presence gate keeps a lifetime `unset DIRSTACK` unbound
+        // (unset removes the mirror; nothing below resurrects it),
+        // and a plain local/tempenv shadow owns the read through its
+        // own cell further down.
+        if name == "DIRSTACK"
+            && !attrs.assoc
+            && !self.dirstack_shadowed()
+            && self.shell_state.env_vars.contains_key("DIRSTACK")
+        {
+            return crate::builtins::pushd::stack_value(
+                &self.shell_state.env_vars,
+                &self.shell_state.cwd,
+                0,
+            );
+        }
+        if let Some(value) = self.array_element_parameter_value(name) {
+            return Some(value);
+        }
+        // GNU semantics (variables.c array_value): once a variable has been
+        // converted to an array (e.g. via `a[2]=bdef`), `${a}` is equivalent
+        // to `${a[0]}`.  The scalar value in `shell_state.variables` is stale
+        // and must not short-circuit the array lookup.  `unset a[0]` removes
+        // element 0 from the array storage, so `${a}` must return empty.
+        // The old is_marked_array_var arm is folded into the fused tail
+        // below: it ran env.get + scalar_parameter_value, exactly the
+        // fallthrough code, so the separate branch was redundant.
+        // GNU builtins/declare.def:800-812: a valueless `declare
+        // [-irux...] NAME` binds a NULL cell (variables.c:1912 var_isset is
+        // `var->value != 0`) and sets att_invisible, so `${V+set}` /
+        // `${V-word}` treat the name as unset until a real assignment binds
+        // a value. The DECLARED_UNSET_VARS mark records that state; the
+        // empty scalar materialized into the typed store by
+        // sync_typed_attributes must not override it (rubash#409).
+        if attrs.declared_unset && !self.shell_state.env_vars.contains_key(name) {
+            return None;
+        }
+        if !attrs.assoc && !attrs.array {
+            if let Some(crate::shell::Variable {
+                value: crate::shell::ShellValue::Scalar(value),
+                ..
+            }) = self.shell_state.variables.get(name)
+            {
+                return Some(value.clone());
+            }
+        }
+        // Same verdicts as scalar_parameter_value (assoc `0`-key, array
+        // element 0, else the stored bytes) answered from the fused flags.
+        self.shell_state.env_vars.get(name).and_then(|value| {
+            if attrs.assoc {
+                assoc_value_at(value, "0")
+            } else if attrs.array {
+                array_value_at(value, 0)
+            } else {
+                Some(value.to_string())
+            }
+        })
+    }
+
+    pub(in crate::executor) fn scalar_parameter_value(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Option<String> {
+        if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, name) {
+            return assoc_value_at(value, "0");
+        }
+        if is_marked_array_var(&self.shell_state.env_vars, name) {
+            return array_value_at(value, 0);
+        }
+        Some(value.to_string())
+    }
+
+    pub(in crate::executor) fn eval_integer_assignment_value(&self, value: &str) -> i128 {
+        eval_conditional_arith_value(value, &self.shell_state.env_vars).unwrap_or(0)
+    }
+
+    /// GNU `make_variable_value` (variables.c:2905) for one array-element
+    /// store, shared by `mapfile` (both drivers) and `read -a` (rubash#3659):
+    /// an integer array's element is evaluated arithmetically first
+    /// (`evalexp`, empty/non-numeric -> 0), then the case attributes fold
+    /// it — the same two steps the direct element assignment path
+    /// (array_assignment_exec.rs) applies inline. The case step after an
+    /// integer eval is a no-op on `itos` output, so this matches GNU's
+    /// if/else-if chain observably. A mapfile -C callback still receives
+    /// the raw record; conversion happens only at the bind.
+    pub(in crate::executor) fn convert_array_element_value(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> String {
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        let value = if attrs.integer {
+            self.eval_integer_assignment_value(value).to_string()
+        } else {
+            value.to_string()
+        };
+        self.apply_case_assignment_attributes(name, value)
+    }
+}
+
+#[cfg(test)]
+mod aliases_inactive_tests {
+    use super::*;
+
+    fn run_script(exec: &mut Executor, script: &str) -> i32 {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        exec.execute_ast(&ast).expect("execute_ast");
+        exec.last_exit_code()
+    }
+
+    #[test]
+    fn aliases_inactive_with_populated_default_aliases_and_shopt_toggle() {
+        let mut exec = Executor::new();
+        // Simulate CLI startup default aliases (e.g., ls, grep, diff) with
+        // expand_aliases disabled (non-interactive default).
+        assert_eq!(
+            run_script(
+                &mut exec,
+                "alias ls='ls --color=auto' grep='grep --color=auto' :='false' mycmd='false'"
+            ),
+            0
+        );
+        assert!(!exec.shell_state.aliases.is_empty());
+        assert!(!exec.alias_expansion_enabled());
+        assert!(exec.aliases_inactive());
+
+        // Bare `:` stays on the fast path and does not expand while inactive.
+        assert_eq!(run_script(&mut exec, "\n:"), 0);
+
+        // Enabling expand_aliases immediately deactivates the fast-path bypass.
+        assert_eq!(run_script(&mut exec, "\nshopt -s expand_aliases"), 0);
+        assert!(exec.alias_expansion_enabled());
+        assert!(!exec.aliases_inactive());
+        assert_eq!(run_script(&mut exec, "\nmycmd"), 1);
+        assert_eq!(run_script(&mut exec, "\n:"), 1);
+
+        // Disabling expand_aliases re-enables the inactive fast path and clears
+        // alias_introduced_words cleanly.
+        assert_eq!(run_script(&mut exec, "\nshopt -u expand_aliases"), 0);
+        assert!(exec.aliases_inactive());
+        assert_eq!(run_script(&mut exec, "\n:"), 0);
+        assert_eq!(exec.alias_introduced_words.get(), 0);
+    }
+}

@@ -24,32 +24,39 @@ fn echo_stdin_unit(guard: &Option<crate::fd::ConsoleOnecharGuard>, unit: &StdinU
     }
 }
 
-/// Arrival segments of `timing` re-expressed for a FUNCTION_STDIN
-/// mirror whose tail — everything past the record a byte-domain
-/// serve consumed — was re-encoded (rubash#3293): segments at or
-/// before the consumed cut drop out; later segments map through the
-/// tail's transport units (a segment boundary inside a re-encoded
-/// character resolves to the character's end, the position at which
-/// its bytes can be served). Segments landing on the same position
-/// keep the earliest arrival, as CaptureTiming::finish does.
+/// rubash#3293: move a timed stream's arrival segments into the mirror
+/// a byte-served record is about to rewrite, where `offset..end`
+/// becomes `replacement` (the re-encoded unread bytes) and the text
+/// after `end` is unchanged. Segments fully consumed before
+/// the cut drop out; a boundary inside the re-encoded bytes resolves to
+/// the end of its transport unit, the position at which its bytes can
+/// be served. Segments landing on the same position keep the earliest
+/// arrival, as CaptureTiming::finish does.
 fn remap_arrivals(
     timing: &super::timed_input::TimedInput,
     input: &str,
     offset: usize,
+    end: usize,
     consumed_bytes: usize,
-    tail: &str,
+    replacement: &str,
 ) -> Vec<(usize, std::time::Duration)> {
-    let base_bytes =
-        substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..offset]).len();
-    let cut = base_bytes + consumed_bytes;
+    let decoded_len = |cum: usize| {
+        substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[offset..cum]).len()
+    };
     let mut mapped: Vec<(usize, std::time::Duration)> = Vec::new();
     for &(cum, elapsed) in timing.arrivals() {
-        let byte_pos =
-            substitution_metadata::decode_raw_byte_markers(&input.as_bytes()[..cum]).len();
-        if byte_pos <= cut {
+        if cum <= offset {
             continue;
         }
-        let new_cum = offset + text_pos_for_byte_len(tail, byte_pos - cut);
+        let new_cum = if cum > end {
+            offset + replacement.len() + (cum - end)
+        } else {
+            let arrived = decoded_len(cum);
+            if arrived <= consumed_bytes {
+                continue;
+            }
+            offset + byte_resume(replacement, arrived - consumed_bytes).unit_end()
+        };
         match mapped.last_mut() {
             Some((c, t)) if *c == new_cum => *t = (*t).min(elapsed),
             _ => mapped.push((new_cum, elapsed)),
@@ -2440,7 +2447,9 @@ impl Executor {
         // Unit semantics are unchanged: the one-character lookahead the
         // marker-pair test needs is a `peek`.
         let word_byte = self.read_delim_word_byte;
-        let scan_record = |slice: &str| -> Option<(String, usize, bool, bool)> {
+        let scan_record = |slice: &str,
+                           mut gate: Option<&mut ByteDomainGate>|
+         -> Option<(String, usize, bool, bool)> {
             let mut output = String::new();
             let mut consumed = 0usize;
             let mut took_any = false;
@@ -2481,6 +2490,12 @@ impl Executor {
                         delimiter_single.as_deref(),
                         delimiter,
                     ) {
+                        if let Some(gate) = gate.as_deref_mut() {
+                            let form = &slice[index..index + form_len];
+                            if form.chars().any(|unit| gate.feed(unit)) {
+                                return None;
+                            }
+                        }
                         consumed = index + form_len;
                         took_any = true;
                         delimiter_found = true;
@@ -2500,6 +2515,11 @@ impl Executor {
                     output.push(ch);
                     output.push(payload);
                     consumed = payload_index + payload.len_utf8();
+                    if let Some(gate) = gate.as_deref_mut() {
+                        if gate.feed(ch) || gate.feed(payload) {
+                            return None;
+                        }
+                    }
                     // A marker pair is one raw byte: consumed as a
                     // whole, it is the escaped character when an escape
                     // was pending and never an escape introducer itself.
@@ -2507,6 +2527,9 @@ impl Executor {
                 } else {
                     output.push(ch);
                     consumed = index + ch.len_utf8();
+                    if gate.as_deref_mut().is_some_and(|gate| gate.feed(ch)) {
+                        return None;
+                    }
                 }
                 took_any = true;
                 if escaped {
@@ -2530,68 +2553,41 @@ impl Executor {
             Some((output, consumed, delimiter_found, limit_reached))
         };
         let input_len = self.shell_state.env_vars.get(FUNCTION_STDIN)?.len();
+        let mut gate = ByteDomainGate::new(delimiter, word_byte, char_limit);
         let char_scan = {
             let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-            scan_record(&input[offset..])
+            scan_record(&input[offset..], gate.as_mut())
         };
 
-        // Perf (read dossier H4): the byte-domain gates are judged over
-        // the text the character scan CONSUMED for this record, not over
-        // the whole remaining mirror, and nothing is copied unless the
-        // byte serve is actually taken. Both gates only ask whether the
-        // record's own units contain a form the character walker
-        // miscounts (a literal character hiding the delimiter byte,
-        // rubash#3212; a raw byte / non-ASCII unit under a -n/-N
-        // budget, rubash#3294/#3785); units after the point where the
-        // character scan stopped cannot move that stop. The previous
-        // form cloned `input[offset..]` (the WHOLE remainder) on every
-        // record before the gates ran.
-        let byte_domain_serve = {
-            let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-            let window_end = char_scan
-                .as_ref()
-                .map_or(input.len(), |scan| (offset + scan.1).min(input.len()));
-            let window = &input[offset..window_end];
-            joined_delimiter_scan_applies(window, delimiter, word_byte)
-                || byte_unit_scan_applies(window, char_limit)
-        };
         // rubash#3212: when the delimiter byte is joined into a literal
         // character of the mirror text it exists in no form the
-        // character scan below can match — serve the record from the
-        // decoded byte domain and write the unconsumed remainder back
-        // re-encoded (the split can leave the next record starting
-        // inside a character, which only the byte form can spell; the
-        // OFFSET stays at the tail's start in the rewritten mirror).
+        // character scan above can match — serve the record from the
+        // decoded byte domain.
         // rubash#3294: a -n/-N budget over raw bytes takes the same
         // byte-domain serve, because the character scan counts each
         // byte of an invalid sequence as its own unit while GNU's
         // read_mbchar consumes the run as one.
         // rubash#3293: the byte serve is judged against the stream's
         // production schedule exactly like the character scan's
-        // records (it used to return before the timed judge, so a -t
-        // read served here never timed out), and a mirror rewrite
-        // re-bases the schedule into the rewritten mirror's
-        // coordinates, so the judge keeps working for later reads.
-        if byte_domain_serve {
-            let slice = self.shell_state.env_vars.get(FUNCTION_STDIN)?[offset..].to_string();
-            let input = self
-                .shell_state
-                .env_vars
-                .get(FUNCTION_STDIN)
-                .cloned()
-                .unwrap_or_default();
-            let input_len = input.len();
-            let scan = scan_text_record_bytes(
-                &slice,
-                delimiter,
-                self.read_delim_word_byte,
-                char_limit,
-                exact_char_limit,
-                escape_aware,
-                raw,
-            );
+        // records, and a mirror rewrite re-bases the schedule into the
+        // rewritten mirror's coordinates.
+        if gate.as_ref().is_some_and(|gate| gate.tripped) {
+            let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
+            let slice = &input[offset..];
+            let scan_bytes = |text: &str| {
+                scan_text_record_bytes(
+                    text,
+                    delimiter,
+                    word_byte,
+                    char_limit,
+                    exact_char_limit,
+                    escape_aware,
+                    raw,
+                )
+            };
+            let scan = scan_bytes(slice);
+            let mut resume = byte_resume(slice, scan.consumed_bytes);
             let mut record = scan.record;
-            let mut tail = scan.tail;
             let mut consumed_bytes = scan.consumed_bytes;
             let mut timed_out = false;
             let mut schedule_matched = false;
@@ -2600,7 +2596,7 @@ impl Executor {
                 if timing.matches_len(input_len) {
                     schedule_matched = true;
                     let record_end = if scan.delimiter_found || scan.limit_reached {
-                        Some(offset + text_pos_for_byte_len(&slice, scan.consumed_bytes))
+                        Some(offset + resume.unit_end())
                     } else {
                         None
                     };
@@ -2613,71 +2609,88 @@ impl Executor {
                         // timeout assigns the input that had arrived
                         // by the deadline); the rest of the stream
                         // stays for later reads.
-                        let partial = scan_text_record_bytes(
-                            &input[offset..available_end],
-                            delimiter,
-                            self.read_delim_word_byte,
-                            char_limit,
-                            exact_char_limit,
-                            escape_aware,
-                            raw,
-                        );
+                        let mut end = available_end;
+                        while end > offset && !input.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        let partial = scan_bytes(&input[offset..end]);
                         record = partial.record;
                         consumed_bytes = partial.consumed_bytes;
-                        let slice_bytes =
-                            substitution_metadata::decode_raw_byte_markers(slice.as_bytes());
-                        tail = substitution_metadata::bytes_to_shell_text(
-                            &slice_bytes[consumed_bytes..],
-                        );
+                        resume = byte_resume(slice, consumed_bytes);
                     }
                 }
             }
             self.read_eof_no_delimiter = !timed_out && !scan.delimiter_found && !scan.limit_reached;
-            // When the consumption ends on a transport boundary of
-            // the original mirror, the remainder is already spelled
-            // there: advance the offset and leave the mirror (and
-            // its arrival schedule) untouched.
-            if let Some(aligned) = text_pos_for_byte_len_exact(&slice, consumed_bytes) {
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (offset + aligned).to_string(),
-                );
-                return Some(trim_read_input(
-                    record,
-                    delimiter,
-                    self.read_delim_word_byte,
-                    char_limit,
-                    exact_char_limit,
-                    escape_aware,
-                    raw,
-                ));
-            }
-            let mut mirror = input.clone();
-            mirror.truncate(offset);
-            mirror.push_str(&tail);
-            let new_len = mirror.len();
-            self.shell_state
-                .env_vars
-                .insert(FUNCTION_STDIN.to_string(), mirror);
-            self.shell_state
-                .env_vars
-                .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
-            if schedule_matched {
-                if let Some(timing) = self.timed_stdin.clone() {
-                    let mut timing = timing.borrow_mut();
-                    let mapped = remap_arrivals(&timing, &input, offset, consumed_bytes, &tail);
-                    *timing = timing.rebased(mapped, new_len);
-                }
-            }
-            return Some(trim_read_input(
+            let value = trim_read_input(
                 record,
                 delimiter,
-                self.read_delim_word_byte,
+                word_byte,
                 char_limit,
                 exact_char_limit,
                 escape_aware,
                 raw,
-            ));
+            );
+            match resume {
+                // The consumption ends on a transport boundary: advance
+                // the offset and leave the mirror (and its arrival
+                // schedule) untouched.
+                ByteResume::At(end) => {
+                    self.shell_state.env_vars.insert(
+                        FUNCTION_STDIN_OFFSET.to_string(),
+                        (offset + end).to_string(),
+                    );
+                }
+                // The next record starts inside a character, which only
+                // the raw-byte form can spell: rewrite the mirror at
+                // the cursor, the offset staying put. The first such
+                // split re-encodes the whole remainder; after that the
+                // remainder is known canonical, and only what was
+                // consumed, up to the split character's end, is
+                // replaced by that character's unread bytes.
+                ByteResume::Inside { end, rest } => {
+                    let (end, replacement) = if self.shell_state.env_vars.canonical_stdin() {
+                        (
+                            offset + end,
+                            substitution_metadata::bytes_to_shell_text(&rest),
+                        )
+                    } else {
+                        let bytes =
+                            substitution_metadata::decode_raw_byte_markers(slice.as_bytes());
+                        (
+                            input_len,
+                            substitution_metadata::bytes_to_shell_text(&bytes[consumed_bytes..]),
+                        )
+                    };
+                    let rebased = match &self.timed_stdin {
+                        Some(timing) if schedule_matched => {
+                            let timing = timing.borrow();
+                            let mapped = remap_arrivals(
+                                &timing,
+                                input,
+                                offset,
+                                end,
+                                consumed_bytes,
+                                &replacement,
+                            );
+                            let new_len = input_len - (end - offset) + replacement.len();
+                            Some(timing.rebased(mapped, new_len))
+                        }
+                        _ => None,
+                    };
+                    self.shell_state
+                        .env_vars
+                        .get_mut(FUNCTION_STDIN)?
+                        .replace_range(offset..end, &replacement);
+                    self.shell_state.env_vars.mark_stdin_canonical();
+                    self.shell_state
+                        .env_vars
+                        .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
+                    if let (Some(timing), Some(rebased)) = (&self.timed_stdin, rebased) {
+                        *timing.borrow_mut() = rebased;
+                    }
+                }
+            }
+            return Some(value);
         }
 
         let (mut output, mut consumed, delimiter_found, limit_reached) = char_scan?;
@@ -2709,7 +2722,12 @@ impl Executor {
                         while end > offset && !input.is_char_boundary(end) {
                             end -= 1;
                         }
-                        scan_record(&input[offset..end]).unwrap_or((String::new(), 0, false, false))
+                        scan_record(&input[offset..end], None).unwrap_or((
+                            String::new(),
+                            0,
+                            false,
+                            false,
+                        ))
                     };
                     output = p_output;
                     consumed = p_consumed;

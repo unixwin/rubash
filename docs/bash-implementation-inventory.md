@@ -102,9 +102,9 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/psize.c` | `skip: build-time GNU support utility` |
 | `builtins/pushd.def` | `src/builtins/pushd.rs` |
 | `builtins/read.def` | `src/executor/read_builtin.rs` |
-| `builtins/reserved.def` | `src/parser/;src/executor/support_names.rs` |
+| `builtins/reserved.def` | `src/parser/;src/executor/support_names/mod.rs` |
 | `builtins/return.def` | `src/executor/pwd_loop_builtins.rs` |
-| `builtins/set.def` | `src/builtins/set.rs` |
+| `builtins/set.def` | `src/builtins/set/mod.rs` |
 | `builtins/setattr.def` | `src/builtins/setattr.rs` |
 | `builtins/shift.def` | `src/builtins/shift.rs` |
 | `builtins/shopt.def` | `src/builtins/shopt/mod.rs` |
@@ -117,13 +117,13 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/ulimit.def` | `src/builtins/ulimit.rs` |
 | `builtins/umask.def` | `src/builtins/umask/mod.rs` |
 | `builtins/wait.def` | `src/builtins/wait.rs` |
-| `command.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `command.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `config-bot.h` | `src/sys/compat.rs` |
 | `config-top.h` | `src/sys/compat.rs` |
 | `conftypes.h` | `src/sys/compat.rs` |
-| `copy_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `dispose_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `dispose_cmd.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `copy_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `dispose_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `dispose_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `error.c` | `needs-owner-review: diagnostics are distributed across executor owners` |
 | `error.h` | `needs-owner-review: diagnostics are distributed across executor owners` |
 | `eval.c` | `src/builtins/eval.rs`; `src/executor/command_execute.rs` |
@@ -220,17 +220,17 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `input.h` | `src/input/input.rs` |
 | `jobs.c` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
 | `jobs.h` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
-| `lib/glob/collsyms.h` | `src/executor/glob.rs` |
-| `lib/glob/glob.c` | `src/executor/glob.rs` |
-| `lib/glob/glob.h` | `src/executor/glob.rs` |
-| `lib/glob/glob_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/gm_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/gmisc.c` | `src/executor/glob.rs` |
-| `lib/glob/sm_loop.c` | `src/executor/glob.rs` |
-| `lib/glob/smatch.c` | `src/executor/glob.rs` |
-| `lib/glob/strmatch.c` | `src/executor/glob.rs` |
-| `lib/glob/strmatch.h` | `src/executor/glob.rs` |
-| `lib/glob/xmbsrtowcs.c` | `src/executor/glob.rs` |
+| `lib/glob/collsyms.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/glob_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/gm_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/gmisc.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/sm_loop.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/smatch.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/strmatch.c` | `src/executor/glob/mod.rs` |
+| `lib/glob/strmatch.h` | `src/executor/glob/mod.rs` |
+| `lib/glob/xmbsrtowcs.c` | `src/executor/glob/mod.rs` |
 | `lib/intl/arg-nonnull.h` | `src/locale/intl/arg_nonnull.rs` |
 | `lib/intl/attribute.h` | `src/locale/intl/attribute.rs` |
 | `lib/intl/bindtextdom.c` | `src/locale/intl/bindtextdom.rs` |
@@ -477,19 +477,19 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `locale.c` | `src/locale/mod.rs` |
 | `mailcheck.c` | `src/shell/mailcheck.rs` |
 | `mailcheck.h` | `src/shell/mailcheck.rs` |
-| `make_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
-| `make_cmd.h` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `make_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
+| `make_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner.rs` |
 | `nojobs.c` | `src/jobs/table.rs`; host-owned process backend |
 | `parse.y` | `src/parser/mod.rs`; `src/parser/parse_loop.rs` |
 | `parser.h` | `src/parser/mod.rs` |
 | `patchlevel.h` | `src/shell/version.rs` |
-| `pathexp.c` | `src/executor/glob.rs`; `src/parser/pathname_pattern.rs` |
-| `pathexp.h` | `src/executor/glob.rs`; `src/parser/pathname_pattern.rs` |
+| `pathexp.c` | `src/executor/glob/mod.rs`; `src/parser/pathname_pattern.rs` |
+| `pathexp.h` | `src/executor/glob/mod.rs`; `src/parser/pathname_pattern.rs` |
 | `pcomplete.c` | `src/complete/pcomplete.rs` |
 | `pcomplete.h` | `src/complete/pcomplete.rs` |
 | `pcomplib.c` | `src/complete/pcomplib.rs` |
-| `print_cmd.c` | `src/parser/nodes.rs`; `src/parser/parse_loop.rs` |
+| `print_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `quit.h` | `src/shell/quit.rs` |
 | `redir.c` | `src/executor/redirection.rs` |
 | `redir.h` | `src/executor/redirection.rs` |
