@@ -494,11 +494,8 @@ impl Executor {
             };
             // Each proof reads the state before the command, which a second
             // operand of the same name no longer sees.
-            if plan
-                .iter()
-                .enumerate()
-                .any(|(slot, operand)| plan[..slot].iter().any(|seen| seen.name == operand.name))
-            {
+            let mut seen = rustc_hash::FxHashSet::default();
+            if !plan.iter().all(|operand| seen.insert(operand.name)) {
                 return false;
             }
             for operand in plan {
