@@ -367,6 +367,15 @@ impl Executor {
         let Some(mut scope) = self.shell_state.local_var_scopes.pop() else {
             return HashSet::new();
         };
+        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
+        let typed_scope = self
+            .shell_state
+            .local_typed_scopes
+            .pop()
+            .unwrap_or_default();
+        if scope.is_empty() && attr_scope.is_empty() && typed_scope.is_empty() {
+            return HashSet::new();
+        }
         // rubash#1525: the frame's PIPESTATUS (shape, vector)
         // snapshot is not a variable binding — pull it out before
         // the name loop and reinstall it with the restored cell.
@@ -392,12 +401,6 @@ impl Executor {
                 self.apply_options_bitmap(&bitmap);
             }
         }
-        let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
-        let typed_scope = self
-            .shell_state
-            .local_typed_scopes
-            .pop()
-            .unwrap_or_default();
         let mut names = HashSet::new();
         for (name, value) in scope {
             names.insert(name.clone());

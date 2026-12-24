@@ -82,38 +82,43 @@ fn patsub_special_parameter_value(exec: &Executor, var_name: &str) -> Option<Str
     }
 }
 
+fn is_plain_patsub_pattern(pattern: &str) -> bool {
+    pattern.bytes().all(|b| {
+        (b.is_ascii_graphic() || b == b' ')
+            && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~')
+    })
+}
+
+fn is_plain_patsub_replacement(replacement: &str) -> bool {
+    replacement.bytes().all(|b| {
+        (b.is_ascii_graphic() || b == b' ')
+            && !matches!(
+                b,
+                b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~' | b'&'
+            )
+    })
+}
+
 impl Executor {
     pub(in crate::executor) fn expand_braced_replacement_parameter(
         &self,
         name: &str,
     ) -> Option<String> {
         let (var_name, pattern, replacement, global) = parse_parameter_replacement(name)?;
+        let plain_pattern = is_plain_patsub_pattern(pattern);
+        let plain_replacement = is_plain_patsub_replacement(replacement);
         // Fast path for plain set scalar variables with plain ASCII pattern and
         // replacement (no quotes, expansions, escapes, tilde, `&`, or internal
         // storage markers): skips pattern/replacement/value cloning and the 6x
         // `dequote_storage_marks` allocation passes.
-        if is_shell_name(var_name)
-            && pattern.bytes().all(|b| {
-                (b.is_ascii_graphic() || b == b' ')
-                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~')
-            })
-            && replacement.bytes().all(|b| {
-                (b.is_ascii_graphic() || b == b' ')
-                    && !matches!(
-                        b,
-                        b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`' | b'~' | b'&'
-                    )
-            })
-        {
-            match self.plain_scalar_value_ref(var_name) {
-                Some(Some(value))
-                    if !value
-                        .bytes()
-                        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE)) =>
+        if plain_pattern && plain_replacement && is_shell_name(var_name) {
+            if let Some(Some(value)) = self.plain_scalar_value_ref(var_name) {
+                if !value
+                    .bytes()
+                    .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE))
                 {
                     return Some(self.replace_patsub_pattern(value, pattern, replacement, global));
                 }
-                _ => {}
             }
         }
         // GNU subst.c:9362-9367 parameter_brace_patsub: an unset parameter
@@ -124,14 +129,23 @@ impl Executor {
         }
         // GNU subst.c match_upattern applies FNMATCH_IGNCASE when nocasematch
         // is set, so pattern substitution honors the shopt (bash 4.3+).
-        let pattern = self.expand_parameter_pattern_word(&pattern.replace(r"\/", "/").replace(
-            [
-                crate::executor::markers::DATA_BACKSLASH,
-                crate::executor::markers::DATA_DQUOTE,
-            ],
-            "/",
-        ));
-        let replacement = self.expand_patsub_replacement_text(replacement);
+        let pattern: std::borrow::Cow<'_, str> = if plain_pattern {
+            std::borrow::Cow::Borrowed(pattern)
+        } else {
+            let unescaped = pattern.replace(r"\/", "/").replace(
+                [
+                    crate::executor::markers::DATA_BACKSLASH,
+                    crate::executor::markers::DATA_DQUOTE,
+                ],
+                "/",
+            );
+            std::borrow::Cow::Owned(self.expand_parameter_pattern_word(&unescaped))
+        };
+        let replacement: std::borrow::Cow<'_, str> = if plain_replacement {
+            std::borrow::Cow::Borrowed(replacement)
+        } else {
+            std::borrow::Cow::Owned(self.expand_patsub_replacement_text(replacement))
+        };
         if let Some(value) =
             self.indirect_replacement_parameter(var_name, &pattern, &replacement, global)
         {
@@ -184,11 +198,23 @@ impl Executor {
                 Some(_) if var_name == "*" && assign_rhs => String::new(),
                 _ => " ".to_string(),
             };
+            let (nocase, patsub_replacement, extglob) =
+                self.replace_patsub_flags(pattern, replacement);
             return Some(
                 self.shell_state
                     .positional_window()
                     .iter()
-                    .map(|value| self.replace_patsub_pattern(value, pattern, replacement, global))
+                    .map(|value| {
+                        replace_parameter_pattern(
+                            value,
+                            pattern,
+                            replacement,
+                            global,
+                            nocase,
+                            patsub_replacement,
+                            extglob,
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(&separator),
             );
@@ -239,10 +265,20 @@ impl Executor {
                     .env_vars
                     .get(array_name)
                     .map(|value| {
+                        let (nocase, patsub_replacement, extglob) =
+                            self.replace_patsub_flags(pattern, replacement);
                         let values = array_values(value)
                             .into_iter()
                             .map(|value| {
-                                self.replace_patsub_pattern(&value, pattern, replacement, global)
+                                replace_parameter_pattern(
+                                    &value,
+                                    pattern,
+                                    replacement,
+                                    global,
+                                    nocase,
+                                    patsub_replacement,
+                                    extglob,
+                                )
                             })
                             .collect::<Vec<_>>();
                         self.join_expanded_array_values(values, var_name)
@@ -268,6 +304,20 @@ impl Executor {
     /// One entry point for pattern substitution: reads nocasematch and the
     /// patsub_replacement shopt (default on in bash 5.2) and runs the single
     /// replacement pass in parameter_replace.rs.
+    fn replace_patsub_flags(&self, pattern: &str, replacement: &str) -> (bool, bool, bool) {
+        let nocase = pattern
+            .bytes()
+            .any(|b| b.is_ascii_alphabetic() || b >= 0x80)
+            && self.nocasematch_enabled();
+        let patsub_replacement = replacement.bytes().any(|b| matches!(b, b'&' | b'\\'))
+            && crate::builtins::shopt::option_enabled(
+                &self.shell_state.env_vars,
+                "patsub_replacement",
+            );
+        let extglob = pattern.contains('(') && self.extglob_enabled();
+        (nocase, patsub_replacement, extglob)
+    }
+
     pub(in crate::executor) fn replace_patsub_pattern(
         &self,
         value: &str,
@@ -275,17 +325,15 @@ impl Executor {
         replacement: &str,
         global: bool,
     ) -> String {
+        let (nocase, patsub_replacement, extglob) = self.replace_patsub_flags(pattern, replacement);
         replace_parameter_pattern(
             value,
             pattern,
             replacement,
             global,
-            self.nocasematch_enabled(),
-            crate::builtins::shopt::option_enabled(
-                &self.shell_state.env_vars,
-                "patsub_replacement",
-            ),
-            self.extglob_enabled(),
+            nocase,
+            patsub_replacement,
+            extglob,
         )
     }
 
@@ -297,6 +345,9 @@ impl Executor {
     /// turns quoted `&`/backslash into the `\&`/`\\` data consumed by the
     /// strcreplace pass in pat_subst.
     pub(in crate::executor) fn expand_patsub_replacement_text(&self, replacement: &str) -> String {
+        if is_plain_patsub_replacement(replacement) {
+            return replacement.to_string();
+        }
         let patsub_replacement = crate::builtins::shopt::option_enabled(
             &self.shell_state.env_vars,
             "patsub_replacement",
@@ -546,23 +597,26 @@ impl Executor {
         // must emit U+E312 — not a decode failure. The function-local PUA
         // markers (U+E310-E313) have no external boundary; if a BARE one
         // appears here, the decode pass failed.
-        let live = quote_scan::strip_escape_pairs(&output);
-        debug_assert!(
-            !live.contains(PATSUB_QUOTED_VALUE_START),
-            "PATSUB_QUOTED_VALUE_START leaked to patsub output"
-        );
-        debug_assert!(
-            !live.contains(PATSUB_QUOTED_VALUE_END),
-            "PATSUB_QUOTED_VALUE_END leaked to patsub output"
-        );
-        debug_assert!(
-            !live.contains(PATSUB_QUOTED_AMP),
-            "PATSUB_QUOTED_AMP leaked to patsub output"
-        );
-        debug_assert!(
-            !live.contains(PATSUB_QUOTED_BACKSLASH),
-            "PATSUB_QUOTED_BACKSLASH leaked to patsub output"
-        );
+        #[cfg(debug_assertions)]
+        {
+            let live = quote_scan::strip_escape_pairs(&output);
+            debug_assert!(
+                !live.contains(PATSUB_QUOTED_VALUE_START),
+                "PATSUB_QUOTED_VALUE_START leaked to patsub output"
+            );
+            debug_assert!(
+                !live.contains(PATSUB_QUOTED_VALUE_END),
+                "PATSUB_QUOTED_VALUE_END leaked to patsub output"
+            );
+            debug_assert!(
+                !live.contains(PATSUB_QUOTED_AMP),
+                "PATSUB_QUOTED_AMP leaked to patsub output"
+            );
+            debug_assert!(
+                !live.contains(PATSUB_QUOTED_BACKSLASH),
+                "PATSUB_QUOTED_BACKSLASH leaked to patsub output"
+            );
+        }
         output
     }
 
@@ -608,9 +662,20 @@ impl Executor {
             return Some(String::new());
         }
 
+        let (nocase, patsub_replacement, extglob) = self.replace_patsub_flags(pattern, replacement);
         let values = values
             .into_iter()
-            .map(|value| self.replace_patsub_pattern(&value, pattern, replacement, global))
+            .map(|value| {
+                replace_parameter_pattern(
+                    &value,
+                    pattern,
+                    replacement,
+                    global,
+                    nocase,
+                    patsub_replacement,
+                    extglob,
+                )
+            })
             .collect::<Vec<_>>();
         Some(self.join_expanded_array_values(values, target_expr))
     }
