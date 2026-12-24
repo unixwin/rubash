@@ -60,7 +60,7 @@ fn split_mapfile_input_sliced(
             if input.is_empty() {
                 return Vec::new();
             }
-            let delim_ch = delim as char;
+            let delim_ch = char::from(delim);
             let cap = match limit {
                 Some(n) => n.min(65_536),
                 None => std::cmp::min(input.len() / 8, 65_536) + 1,
