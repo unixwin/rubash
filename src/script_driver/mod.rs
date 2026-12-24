@@ -44,6 +44,8 @@ pub use pre_scan::{
 #[cfg(test)]
 use stdin_scan::stdin_source_has_unclosed_function_delimited_body;
 pub(crate) use stdin_scan::unclosed_compound_open_line;
+use stdin_scan::StdinReadScan;
+pub(crate) use stdin_scan::TokenWalk;
 use stdin_scan::{
     function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name,
     stdin_heredoc_declarations_with_state, stdin_source_is_function_signature,
@@ -1724,6 +1726,27 @@ impl GroupTextScans {
             return true;
         }
         false
+    }
+
+    /// Whether a quote, substitution, subscript, parenthesis, extglob group
+    /// or backslash continuation is open at the end of `pending`.
+    fn input_open(&mut self, pending: &str) -> bool {
+        // Every arm advances, so none falls behind the text.
+        let quotes = self.advance_quotes();
+        let comsub = self.advance_comsub() && !self.advance_balanced();
+        let subscript = self.advance_subscript();
+        let close_char = self.advance_close_char();
+        let seed = self.extglob_seed;
+        let extglob = self
+            .extglob
+            .get_or_insert_with(|| crate::lexer::ExtglobScan::new(seed))
+            .advance(&self.chars);
+        quotes
+            || comsub
+            || subscript
+            || close_char
+            || extglob.is_some()
+            || crate::lexer::stdin_line_ends_with_continuation(pending)
     }
 
     fn advance_quotes(&mut self) -> bool {
@@ -6956,6 +6979,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
     // stdin line keeps suppressing `<<` on the continuation lines, so it
     // lives as long as the pending group (rubash#3962).
     let mut heredoc_state = HeredocScanState::default();
+    let mut read_scan = StdinReadScan::new(false);
     let mut next_line = 1usize;
     let mut pending_start_line = 1usize;
 
@@ -7037,7 +7061,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
         }
 
         let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
-        if !pending_heredocs.is_empty() || stdin_source_needs_more_posix(&pending, stdin_posix) {
+        if !pending_heredocs.is_empty() || read_scan.needs_more(&pending, stdin_posix) {
             continue;
         }
 

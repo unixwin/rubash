@@ -130,6 +130,16 @@ impl ParamScanCheckpoint {
     }
 }
 
+#[derive(Clone, Default)]
+struct StdinWalk {
+    /// The walk over the committed tokens and the open line's last pass.
+    current: crate::script_driver::TokenWalk,
+    /// The walk at the start of the open logical line, for full re-lexes.
+    line_start: crate::script_driver::TokenWalk,
+    /// The last push lexed the open logical line through its end.
+    lexed_to_end: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct GroupScanFeeder {
     input_origin: InputOrigin,
@@ -290,6 +300,9 @@ pub(crate) struct GroupScanFeeder {
     /// tokens emitted so far (committed lines + the open line's last pass).
     keyword_stack: Vec<&'static str>,
     last_significant: Option<TokenKind>,
+    /// The stdin reader's parked token walk (`StdinReadScan`); `None` for
+    /// every other feeder.
+    stdin_walk: Option<Box<StdinWalk>>,
     /// Tokens of the current open logical line already folded, and the
     /// (stack, last) state at that line's start for full-re-lex refolds.
     open_folded: usize,
@@ -404,6 +417,7 @@ impl GroupScanFeeder {
             opener: None,
             awaiting_bodies: Vec::new(),
             keyword_stack: Vec::new(),
+            stdin_walk: None,
             last_significant: None,
             open_folded: 0,
             open_snapshot,
@@ -417,6 +431,36 @@ impl GroupScanFeeder {
             gate_quotes_parked: false,
             procsub_word_join_open: false,
         }
+    }
+
+    /// A feeder that also parks the stdin reader's token walk. It lexes
+    /// every line it can, without the rubash#155 fast path, so that the
+    /// walk sees each line's tokens as the line arrives.
+    pub(crate) fn for_stdin_walk() -> Self {
+        let mut feeder = Self::new(false);
+        feeder.stdin_walk = Some(Box::default());
+        feeder
+    }
+
+    /// The parked walk and whether here-doc bodies are still outstanding,
+    /// or `None` when part of the open logical line has not been lexed.
+    pub(crate) fn stdin_walk(&self) -> Option<(&crate::script_driver::TokenWalk, bool)> {
+        let walk = self.stdin_walk.as_deref()?;
+        let lexed = self.logical_line.is_empty() || walk.lexed_to_end;
+        lexed.then_some((&walk.current, !self.awaiting_bodies.is_empty()))
+    }
+
+    /// Make the next pass lex the open logical line from its start. A pass
+    /// that ends inside an open construct can leave a resume point there,
+    /// and lexing on from it reads the construct's closer as a token of
+    /// its own, which lexing the whole line does not.
+    pub(crate) fn drop_resume_points(&mut self) {
+        self.boundary = None;
+        self.opener = None;
+    }
+
+    pub(crate) fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     /// The tokenize-derived half of `stdin_source_needs_more_posix` for the
@@ -570,6 +614,9 @@ impl GroupScanFeeder {
     /// must neither push a phantom frame nor make the clause's `;;' read
     /// as stray against that frame (rubash#1721, modernish bin/modernish).
     fn fold_token(&mut self, token: &Token) {
+        if let Some(walk) = &mut self.stdin_walk {
+            walk.current.fold(token);
+        }
         // `=~` RHS fragments are word data (token.rs field doc), never
         // grammar tokens — a `)` inside `[[ x =~ (a|b) ]]` is pattern text.
         if token.kind == TokenKind::Word
@@ -650,6 +697,9 @@ impl GroupScanFeeder {
             self.keyword_stack = snapshot.0;
             self.last_significant = snapshot.1;
             self.stray_close = snapshot.2;
+            if let Some(walk) = &mut self.stdin_walk {
+                walk.current = walk.line_start.clone();
+            }
             // This pass rewrote the token list from the fold point, so the
             // last-bare-`{` mirror is rebuilt by the refold below.
             self.fold_brace_column = None;
@@ -747,6 +797,9 @@ impl GroupScanFeeder {
         total_input_len: usize,
         counted: bool,
     ) {
+        if let Some(walk) = &mut self.stdin_walk {
+            walk.lexed_to_end = false;
+        }
         let tokenize_depth = TOKENIZE_DEPTH.with(|depth| {
             let value = depth.get() + 1;
             depth.set(value);
@@ -904,6 +957,9 @@ impl GroupScanFeeder {
         // The open logical line is fully committed: the next line starts a
         // fresh one, and a later full re-lex must refold from here.
         self.open_folded = 0;
+        if let Some(walk) = &mut self.stdin_walk {
+            walk.line_start = walk.current.clone();
+        }
         self.open_snapshot = (
             self.keyword_stack.clone(),
             self.last_significant.clone(),

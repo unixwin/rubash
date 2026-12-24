@@ -1,10 +1,48 @@
 //! The group reader's scans resume from line to line; each must answer at
 //! every line end exactly what a fresh scan of the whole text answers.
 
-use super::{stdin_source_is_function_signature, SignatureScan};
-use crate::lexer::{
-    subscript_residuals_advance, unclosed_extglob_group_line, ExtglobScan, SubscriptResidualState,
+use super::{
+    stdin_source_is_function_signature, stdin_source_needs_more_posix, SignatureScan, StdinReadScan,
 };
+use crate::lexer::{
+    parse_extended_glob, set_parse_extended_glob, subscript_residuals_advance,
+    unclosed_extglob_group_line, ExtglobScan, SubscriptResidualState,
+};
+
+/// The stdin reader over `text`: the parked scan and the whole-text
+/// function must stop each group at the same line and leave the extglob
+/// parse gate alike. `skip` mirrors the lines the reader does not ask about
+/// (a declared here-doc is still open).
+fn check_stdin_reader(text: &str, posix: bool, skip: usize, label: &str) {
+    let entry = parse_extended_glob();
+    let mut scan = StdinReadScan::new(posix);
+    let mut pending = String::new();
+    for (number, line) in text.split_inclusive('\n').enumerate() {
+        pending.push_str(line);
+        if number % skip != 0 {
+            continue;
+        }
+        let gate = parse_extended_glob();
+        let parked = scan.needs_more(&pending, posix);
+        let parked_gate = parse_extended_glob();
+        set_parse_extended_glob(gate);
+        let fresh = stdin_source_needs_more_posix(&pending, posix);
+        assert_eq!(
+            parked, fresh,
+            "stdin reader posix={posix} skip={skip} {label}: {pending:?}"
+        );
+        assert_eq!(
+            parked_gate,
+            parse_extended_glob(),
+            "gate {label}: {pending:?}"
+        );
+        if !fresh {
+            pending.clear();
+            scan = StdinReadScan::new(posix);
+        }
+    }
+    set_parse_extended_glob(entry);
+}
 
 fn check_lines(text: &str, label: &str) {
     let mut extglob = [ExtglobScan::new(false), ExtglobScan::new(true)];
@@ -71,8 +109,7 @@ fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Windows of each script: from its start and from every function header,
 /// which is where the reader begins a group.
-#[test]
-fn resumed_scans_match_fresh_scans_on_repository_scripts() {
+fn for_each_script_window(starts_per_file: usize, mut check: impl FnMut(&str, &str)) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     collect(&root.join("tests"), &mut files);
@@ -92,10 +129,41 @@ fn resumed_scans_match_fresh_scans_on_repository_scripts() {
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         let mut starts = vec![0];
         starts.extend((1..lines.len()).filter(|&i| lines[i].trim_end().ends_with("() {")));
-        starts.truncate(12);
+        starts.truncate(starts_per_file);
         for start in starts {
             let window = lines[start..lines.len().min(start + limit)].concat();
-            check_lines(&window, &format!("{}:{}", path.display(), start + 1));
+            check(&window, &format!("{}:{}", path.display(), start + 1));
+        }
+    }
+}
+
+#[test]
+fn resumed_scans_match_fresh_scans_on_repository_scripts() {
+    for_each_script_window(12, check_lines);
+}
+
+#[test]
+fn stdin_reader_stops_where_the_whole_text_function_does_on_repository_scripts() {
+    for_each_script_window(2, |window, label| {
+        check_stdin_reader(window, false, 1, label);
+    });
+}
+
+/// Texts on which an earlier attempt at a resumed stdin reader stopped at a
+/// different line than the whole-text function.
+#[test]
+fn stdin_reader_stops_where_the_whole_text_function_does_on_recorded_cases() {
+    let cases = [
+        " esac$;; in [[ shopt -s extglob\" esac  esacf ;;\n",
+        "{\n\tx \"$( )\"\n\t) || y 'z' \\\n\ttrue\n}\n",
+        "fdUser() {\n\t(\n\t\tfor i in 1\n\t\tdo\n\t\t\t:\n\t\tdone 2>&1\n\t) || err_exit 'x' \\\n\t\t\"y\"\n}\n",
+        "{\n\t((x)) && set -x\n\n\tcompound out=( typeset a b ; integer res )\n\tcompound -r -a tests=(\n\t\t(\n\t\t\tcmd='a ;  b' ; p=' 90==90'\n\t\t)\n\t)\n}\n",
+    ];
+    for (number, text) in cases.iter().enumerate() {
+        for posix in [false, true] {
+            for skip in [1, 3] {
+                check_stdin_reader(text, posix, skip, &format!("recorded {number}"));
+            }
         }
     }
 }
@@ -167,6 +235,10 @@ fn resumed_scans_match_fresh_scans_on_generated_text() {
         for _ in 0..next() % 40 + 2 {
             text.push_str(PIECES[next() % PIECES.len()]);
         }
-        check_lines(&text, &format!("round {round}"));
+        let label = format!("round {round}");
+        check_lines(&text, &label);
+        check_stdin_reader(&text, false, 1, &label);
+        check_stdin_reader(&text, true, 1, &label);
+        check_stdin_reader(&text, false, 3, &label);
     }
 }

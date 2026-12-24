@@ -70,7 +70,8 @@ impl GroupScanFeeder {
         // recomputed by the final full pass, so the accepted token stream
         // is byte-identical; only the per-line work drops from
         // O(accumulated buffer) to O(this line).
-        let fast_line = self.brace_join_active && brace_join_fast_path_line(line);
+        let fast_line =
+            self.stdin_walk.is_none() && self.brace_join_active && brace_join_fast_path_line(line);
         if fast_line {
             self.header_scan_from = self.logical_line.len();
             return;
@@ -382,6 +383,9 @@ impl GroupScanFeeder {
         // byte-identical to a fresh full pass in all three cases).
         let _fold_chars = line_tokens.len() as u64;
         self.fold_pass_tokens(&line_tokens, tail_resumed);
+        if let Some(walk) = &mut self.stdin_walk {
+            walk.lexed_to_end = true;
+        }
         if let Some(updated) =
             line_posix_mode_change(&mut self.posix_scan, &line_tokens, tail_resumed)
         {

@@ -4,7 +4,8 @@ mod heredoc;
 pub(super) use function_scan::*;
 pub use heredoc::*;
 
-use crate::lexer::{tokenize, TokenKind};
+use super::GroupTextScans;
+use crate::lexer::{tokenize, GroupScanFeeder, Token, TokenKind};
 use function_scan::stdin_source_has_unclosed_function_body;
 
 pub fn stdin_source_needs_more(source: &str) -> bool {
@@ -128,7 +129,7 @@ pub fn stdin_source_needs_more_posix(source: &str, posix: bool) -> bool {
 /// whole text, in the three channels the composition keeps apart:
 /// what the fresh token stream says about the text's completeness.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TokenWalkVerdict {
+pub(crate) enum TokenWalkVerdict {
     /// Nothing open, nothing terminal: a complete unit.
     Complete,
     /// A construct is still open (keyword stack, `=~` scan,
@@ -141,8 +142,19 @@ enum TokenWalkVerdict {
 }
 
 fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
-    let tokens = tokenize(source);
-    let mut stack = Vec::new();
+    let mut walk = TokenWalk::default();
+    for token in &tokenize(source) {
+        walk.fold(token);
+    }
+    walk.verdict(walk.last_significant.as_ref())
+}
+
+/// The fold `token_walk_verdict` runs over a token stream, held as a value
+/// so the stdin reader can keep it parked between physical lines
+/// (`StdinReadScan`) instead of re-walking the whole group for each one.
+#[derive(Clone, Default)]
+pub(crate) struct TokenWalk {
+    stack: Vec<&'static str>,
     // parse.y:3119 gather_here_documents: at the newline the reader
     // drains every queued here-doc's body from the input stream
     // before the command counts as read (the calls ride the grammar
@@ -150,7 +162,7 @@ fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
     // stamps unterminated means this read is still inside the body.
     // Body tokens are data, never grammar: they fold nothing, and
     // their text must never reach the stray-close arms below.
-    let mut heredoc_pending = false;
+    heredoc_pending: bool,
     // parse.y:5443-5461 read_token_word under PST_REGEXP: once an
     // unquoted `(' opens parse_matched_pair inside a `=~' RHS word, the
     // reader consumes raw text until the balancing `)' — every following
@@ -162,22 +174,50 @@ fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
     // the RHS fragments and counts only keyword parens for its own state
     // (it resets at a data `]]'), so the scan depth is re-derived here
     // from the fragment stream and then tracked across whatever follows.
-    let mut regexp_scan_depth = 0isize;
-    for token in &tokens {
+    regexp_scan_depth: isize,
+    /// Sticky: the walk stops at the first terminal token.
+    terminal: bool,
+    /// Kind of the last token that is neither a line-break separator nor
+    /// a here-doc body.
+    last_significant: Option<TokenKind>,
+    /// `last_significant` as it was before the newest token, when that
+    /// token is a `;`. `tokenize` drops one trailing `;` from its result,
+    /// so a walk parked on an untrimmed stream reads this instead.
+    before_trailing_semicolon: Option<Option<TokenKind>>,
+}
+
+impl TokenWalk {
+    pub(crate) fn fold(&mut self, token: &Token) {
+        self.before_trailing_semicolon =
+            (token.kind == TokenKind::Semicolon).then(|| self.last_significant.clone());
+        if self.terminal {
+            return;
+        }
+        // HereDocBody tokens are skipped for the trailing connector: a
+        // body sitting physically after a header line's trailing
+        // connector (`cat <<EOF &&` + body + delimiter) must not mask that
+        // connector — the AND_AND production is still open at the
+        // delimiter line (rubash#3003). tokenize emits one Semicolon with
+        // line_break=true per physical line, so those are skipped too.
+        if !(token.kind == TokenKind::Semicolon && token.line_break)
+            && token.kind != TokenKind::HereDocBody
+        {
+            self.last_significant = Some(token.kind.clone());
+        }
         if token.kind == TokenKind::HereDocBody {
             if token.is_unterminated_heredoc_body() {
-                heredoc_pending = true;
+                self.heredoc_pending = true;
             }
-            continue;
+            return;
         }
-        if regexp_scan_depth > 0 {
-            regexp_scan_depth = advance_regexp_scan_depth(regexp_scan_depth, token);
-            continue;
+        if self.regexp_scan_depth > 0 {
+            self.regexp_scan_depth = advance_regexp_scan_depth(self.regexp_scan_depth, token);
+            return;
         }
         // `=~` RHS fragments are word data, never grammar tokens.
         if token.regexp_rhs_fragment {
-            regexp_scan_depth = advance_regexp_scan_depth(0, token);
-            continue;
+            self.regexp_scan_depth = advance_regexp_scan_depth(0, token);
+            return;
         }
         // `;;`/`;&`/`;;;&` tokenize as Word: legal only inside a `case` or
         // an arithmetic `( (` frame; anywhere else GNU's grammar rejects
@@ -186,10 +226,11 @@ fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
             && token.raw == token.value
             && matches!(token.value.as_str(), ";;" | ";&" | ";;&")
         {
-            if !matches!(stack.last(), Some(&"esac") | Some(&")")) {
-                return TokenWalkVerdict::Terminal;
+            if !matches!(self.stack.last(), Some(&"esac") | Some(&")")) {
+                self.terminal = true;
+                return;
             }
-            continue;
+            return;
         }
         // rubash#1721: only structural keywords fold — a keyword-spelled
         // argument word (`echo if', `command -vkb if' in a case clause)
@@ -199,20 +240,20 @@ fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
         // it pushes no phantom frame here either. Mirror of
         // GroupScanFeeder::fold_token.
         if !token.structural_keyword() {
-            continue;
+            return;
         }
         match token.value.as_str() {
-            "case" => stack.push("esac"),
-            "if" => stack.push("fi"),
-            "for" | "select" | "while" | "until" => stack.push("done"),
+            "case" => self.stack.push("esac"),
+            "if" => self.stack.push("fi"),
+            "for" | "select" | "while" | "until" => self.stack.push("done"),
             // `{` at command position opens a brace group that must see
             // its `}` — GNU reads until the closing brace (parse.y
             // brace_group), so a multi-line `{ ... }` keeps the group open.
-            "{" => stack.push("}"),
-            "(" => stack.push(")"),
+            "{" => self.stack.push("}"),
+            "(" => self.stack.push(")"),
             ")" => {
-                if stack.last() == Some(&")") {
-                    stack.pop();
+                if self.stack.last() == Some(&")") {
+                    self.stack.pop();
                 } else if !token.case_pattern_close {
                     // niubash#482: a `)` that closes no `(` and is not a
                     // case-pattern terminator is GNU's `syntax error near
@@ -220,67 +261,161 @@ fn token_walk_verdict(source: &str) -> TokenWalkVerdict {
                     // abandons the whole group (yyerror), so gathering can
                     // never produce a legal completion: the group ends here
                     // and the parser reports the stray close.
-                    return TokenWalkVerdict::Terminal;
+                    self.terminal = true;
                 }
             }
             "esac" | "fi" | "done" | "}" => {
-                if stack.last() == Some(&token.value.as_str()) {
-                    stack.pop();
-                } else if matches!(stack.last(), Some(&"fi") | Some(&"done") | Some(&"}")) {
+                if self.stack.last() == Some(&token.value.as_str()) {
+                    self.stack.pop();
+                } else if matches!(self.stack.last(), Some(&"fi") | Some(&"done") | Some(&"}")) {
                     // Same family as the stray `)`: a foreign keyword
                     // closer under a keyword opener is GNU's read-time
                     // syntax error, never a future completion. Under
                     // `(`/case frames `done`/`fi`/`esac` are legal text
                     // (arithmetic, patterns) — keep gathering
                     // (niubash#482).
-                    return TokenWalkVerdict::Terminal;
+                    self.terminal = true;
                 }
             }
             _ => {}
         }
     }
-    if regexp_scan_depth > 0 || !stack.is_empty() || heredoc_pending {
-        return TokenWalkVerdict::NeedsMore;
+
+    fn verdict(&self, last_significant: Option<&TokenKind>) -> TokenWalkVerdict {
+        if self.terminal {
+            return TokenWalkVerdict::Terminal;
+        }
+        if self.regexp_scan_depth > 0 || !self.stack.is_empty() || self.heredoc_pending {
+            return TokenWalkVerdict::NeedsMore;
+        }
+        // GNU parse.y grammar consumes the newline AFTER a binary connector as
+        // part of the same production — `list1: list1 AND_AND newline_list
+        // list1` (parse.y:1286), `... OR_OR newline_list ...` (parse.y:1288),
+        // `pipeline: pipeline '|' newline_list pipeline` (parse.y:1471) and
+        // BAR_AND (parse.y:1473-1474) — so input whose last significant token
+        // is `&&`, `||`, `|`, or `|&` is an INCOMPLETE command: the reader
+        // keeps reading (PS2) instead of submitting the truncated text, whose
+        // parse would die with `syntax error: unexpected end of file`
+        // (rubash#255: ble.sh line 28570, the file's first line-spanning `&&`).
+        // `&` and `;` do NOT continue — they terminate the command
+        // (parse.y:1290 `list1 '&' newline_list list1` completes $1 first).
+        // tokenize emits one Semicolon with line_break=true per physical line,
+        // so skip those trailing separators before inspecting the last token.
+        // HereDocBody tokens are skipped too: the walk above already treats
+        // body tokens as data that folds nothing (they are drained into the
+        // redirection at the newline, parse.y:3120 gather_here_documents),
+        // and a body sitting physically after a header line's trailing
+        // connector (`cat <<EOF &&` + body + delimiter) must not mask that
+        // connector — the AND_AND production is still open at the
+        // delimiter line (rubash#3003). GroupScanFeeder::fold_token skips
+        // body tokens the same way, keeping the two verdicts in agreement.
+        if matches!(
+            last_significant,
+            Some(TokenKind::And)
+                | Some(TokenKind::Or)
+                | Some(TokenKind::Pipe)
+                | Some(TokenKind::PipeErr)
+        ) {
+            TokenWalkVerdict::NeedsMore
+        } else {
+            TokenWalkVerdict::Complete
+        }
     }
-    // GNU parse.y grammar consumes the newline AFTER a binary connector as
-    // part of the same production — `list1: list1 AND_AND newline_list
-    // list1` (parse.y:1286), `... OR_OR newline_list ...` (parse.y:1288),
-    // `pipeline: pipeline '|' newline_list pipeline` (parse.y:1471) and
-    // BAR_AND (parse.y:1473-1474) — so input whose last significant token
-    // is `&&`, `||`, `|`, or `|&` is an INCOMPLETE command: the reader
-    // keeps reading (PS2) instead of submitting the truncated text, whose
-    // parse would die with `syntax error: unexpected end of file`
-    // (rubash#255: ble.sh line 28570, the file's first line-spanning `&&`).
-    // `&` and `;` do NOT continue — they terminate the command
-    // (parse.y:1290 `list1 '&' newline_list list1` completes $1 first).
-    // tokenize emits one Semicolon with line_break=true per physical line,
-    // so skip those trailing separators before inspecting the last token.
-    // HereDocBody tokens are skipped too: the walk above already treats
-    // body tokens as data that folds nothing (they are drained into the
-    // redirection at the newline, parse.y:3120 gather_here_documents),
-    // and a body sitting physically after a header line's trailing
-    // connector (`cat <<EOF &&` + body + delimiter) must not mask that
-    // connector — the AND_AND production is still open at the
-    // delimiter line (rubash#3003). GroupScanFeeder::fold_token skips
-    // body tokens the same way, keeping the two verdicts in agreement.
-    let last_significant = tokens
-        .iter()
-        .rev()
-        .find(|token| {
-            !(token.kind == TokenKind::Semicolon && token.line_break)
-                && token.kind != TokenKind::HereDocBody
-        })
-        .map(|token| token.kind.clone());
-    if matches!(
-        last_significant,
-        Some(TokenKind::And)
-            | Some(TokenKind::Or)
-            | Some(TokenKind::Pipe)
-            | Some(TokenKind::PipeErr)
-    ) {
-        TokenWalkVerdict::NeedsMore
-    } else {
-        TokenWalkVerdict::Complete
+}
+
+/// `stdin_source_needs_more_posix` for a group that grows line by line
+/// (the stdin reader), with the same answer: the token walk is parked
+/// over a `GroupScanFeeder`, which lexes only the appended line when its
+/// view of the open logical line allows it; every other line (inside an
+/// open quote, substitution or parenthesis, after a backslash
+/// continuation, after an extglob gate flip) takes the whole-text
+/// function.
+pub(crate) struct StdinReadScan {
+    feeder: GroupScanFeeder,
+    extglob_entry: bool,
+    seen: String,
+    posix: bool,
+    input: GroupTextScans,
+    disabled: bool,
+}
+
+impl StdinReadScan {
+    pub(crate) fn new(posix: bool) -> Self {
+        Self {
+            feeder: GroupScanFeeder::for_stdin_walk(),
+            extglob_entry: crate::lexer::parse_extended_glob(),
+            seen: String::new(),
+            posix,
+            input: GroupTextScans::new(posix),
+            disabled: false,
+        }
+    }
+
+    pub(crate) fn needs_more(&mut self, pending: &str, posix: bool) -> bool {
+        let Some(verdict) = self.walk_verdict(pending, posix) else {
+            return stdin_source_needs_more_posix(pending, posix);
+        };
+        debug_assert!(
+            verdict == token_walk_verdict(pending),
+            "parked token walk differs on {pending:?}"
+        );
+        match verdict {
+            TokenWalkVerdict::Terminal => false,
+            TokenWalkVerdict::NeedsMore => true,
+            TokenWalkVerdict::Complete => {
+                stdin_source_text_needs_more(pending, posix)
+                    || crate::lexer::source_ends_in_cond_command(pending, posix)
+            }
+        }
+    }
+
+    fn walk_verdict(&mut self, pending: &str, posix: bool) -> Option<TokenWalkVerdict> {
+        if self.disabled {
+            return None;
+        }
+        let extended_glob = crate::lexer::parse_extended_glob();
+        // A new group, a line fed before its newline arrived, or a changed
+        // parse gate: lex from the start again.
+        let extends =
+            pending.starts_with(&self.seen) && (self.seen.is_empty() || self.seen.ends_with('\n'));
+        if !extends || extended_glob != self.extglob_entry || posix != self.posix {
+            *self = Self::new(posix);
+        }
+        let appended = &pending[self.seen.len()..];
+        let mut input_open = false;
+        for raw in appended.split_inclusive('\n') {
+            let line = raw.strip_suffix('\n').unwrap_or(raw);
+            self.feeder.push_line(line, pending.len());
+            self.seen.push_str(raw);
+            self.input.push_raw_line(raw);
+            input_open = self.input.input_open(&self.seen);
+            if input_open {
+                self.feeder.drop_resume_points();
+            }
+        }
+        if self.feeder.extglob_toggled() || self.feeder.overflowed() {
+            crate::lexer::set_parse_extended_glob(extended_glob);
+            self.disabled = true;
+            return None;
+        }
+        if input_open {
+            return None;
+        }
+        let (walk, open_heredoc) = self.feeder.stdin_walk()?;
+        if open_heredoc {
+            // `tokenize` stamps the outstanding body unterminated, which
+            // keeps the command open unless a terminal token preceded it.
+            return Some(if walk.terminal {
+                TokenWalkVerdict::Terminal
+            } else {
+                TokenWalkVerdict::NeedsMore
+            });
+        }
+        let last = walk
+            .before_trailing_semicolon
+            .as_ref()
+            .unwrap_or(&walk.last_significant);
+        Some(walk.verdict(last.as_ref()))
     }
 }
 
