@@ -1290,25 +1290,21 @@ pub(super) fn append_array_value(
     // An unquoted expansion's glued fields that hold nothing any later pass
     // acts on stay ONE token here and are stored straight from its slices
     // below, instead of being re-split and then re-scanned field by field.
-    let tokens = array_assignment_tokens(value)
-        .into_iter()
-        .flat_map(|token| {
-            if !scalar_append && is_inert_field_transport(&token, ifs) {
-                return vec![(true, token)];
+    let mut tokens = Vec::new();
+    for token in array_assignment_tokens(value) {
+        if !scalar_append && is_inert_field_transport(&token, ifs) {
+            tokens.push((true, token));
+            continue;
+        }
+        for token in split_indexed_tagged_token(&token, ifs) {
+            if brace_expand && !token.contains("${") && !token.contains('=') {
+                let words = crate::expand::braces::expand_braces(&token);
+                tokens.extend(words.into_iter().map(|token| (false, token)));
+            } else {
+                tokens.push((false, token));
             }
-            split_indexed_tagged_token(&token, ifs)
-                .into_iter()
-                .flat_map(|token| {
-                    if brace_expand && !token.contains("${") && !token.contains('=') {
-                        crate::expand::braces::expand_braces(&token)
-                    } else {
-                        vec![token]
-                    }
-                })
-                .map(|token| (false, token))
-                .collect()
-        })
-        .collect::<Vec<_>>();
+        }
+    }
     let plain_compound = !scalar_append && !integer && entries.case == ElementCase::None;
     for (inert_fields, mut token) in tokens {
         if inert_fields {
