@@ -282,6 +282,31 @@ fn exec_keeps_output_process_substitution(words: &[String], redirect: &Redirect)
         || matches!(words, [command, fd] if command == "exec" && dynamic_fd_word(fd).is_some())
 }
 
+/// A single literal stdout redirect and its identical mirror need no
+/// rewrite. Only admit plain expanded arguments (in particular no
+/// assignment / substitution pair to merge). The caller still checks
+/// word metadata, substitutions and the remaining redirect slots.
+/// The normal ordered walk owns the open, including failures and
+/// noclobber (GNU redir.c:237 do_redirections, :725 redir_open).
+fn has_plain_builtin_stdout(cmd: &CommandNode) -> bool {
+    let [entry] = cmd.redirects.as_slice() else {
+        return false;
+    };
+    let mirror = match (cmd.redirect_out.as_deref(), cmd.append.as_deref()) {
+        (Some(out), None) | (None, Some(out)) => out,
+        _ => return false,
+    };
+    matches!(
+        cmd.words.first().map(String::as_str),
+        Some("echo" | "printf")
+    ) && super::command_execute::is_literal_stdout_redirect(entry)
+        && mirror == entry
+        && cmd
+            .words
+            .iter()
+            .all(|word| super::assignment_helpers::is_expand_fast_literal_word(word))
+}
+
 pub(in crate::executor) fn command_needs_process_substitution_materialization(
     cmd: &CommandNode,
 ) -> bool {
@@ -314,10 +339,9 @@ pub(in crate::executor) fn command_needs_process_substitution_materialization(
         return false;
     }
 
-    if cmd.redirects.is_empty()
+    if ((cmd.redirects.is_empty() && cmd.redirect_out.is_none() && cmd.append.is_none())
+        || has_plain_builtin_stdout(cmd))
         && cmd.redirect_in.is_none()
-        && cmd.redirect_out.is_none()
-        && cmd.append.is_none()
         && cmd.redirect_err.is_none()
         && cmd.redirect_err_append.is_none()
         && cmd.heredoc.is_none()

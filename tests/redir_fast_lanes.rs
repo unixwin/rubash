@@ -54,6 +54,33 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+#[test]
+fn literal_stdout_keeps_open_order_and_expansion_effects() {
+    let dir = scratch_dir("literal-stdout");
+    let out = run_in(
+        &dir,
+        r#"word=hello
+           echo "$word" >out
+           printf world >>out
+           set -C
+           echo lost >out
+           echo "refused=$?"
+           set +C
+           n=0
+           echo hi >f$((++n)) 2>&1
+           echo "expanded=$n"
+           printf ok >new >missing/file >later"#,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"refused=1\nexpanded=1\n");
+    assert!(text(&out.stderr).contains("out"));
+    assert!(text(&out.stderr).contains("missing/file"));
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), b"hello\nworld");
+    assert_eq!(std::fs::read(dir.join("f1")).unwrap(), b"hi\n");
+    assert_eq!(std::fs::metadata(dir.join("new")).unwrap().len(), 0);
+    assert!(!dir.join("later").exists());
+}
+
 // ---------------------------------------------------------------------
 // Fail-first: xtrace order (GNU execute_cmd.c:4649 before :5606)
 // ---------------------------------------------------------------------
@@ -404,6 +431,18 @@ mod alloc_counter_enabled {
             n <= 204,
             "`echo x >/dev/null` allocs/iter = {n} (master 212)"
         );
+    }
+
+    #[test]
+    fn single_literal_stdout_does_not_clone_the_command_again() {
+        for (body, limit) in [
+            ("echo x >/dev/null", 155),
+            ("printf hello >/dev/null", 175),
+            (r#"echo "$i" >/dev/null"#, 170),
+        ] {
+            let n = per_iteration(body);
+            assert!(n <= limit, "{body}: {n} allocations per iteration");
+        }
     }
 
     #[test]
