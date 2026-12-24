@@ -63,6 +63,12 @@ mod posixexp2_comsub_regressions;
 #[path = "compat_expand/quote_in_double_quote_regressions.rs"]
 mod quote_in_double_quote_regressions;
 
+#[path = "compat_expand/slice_view_regressions.rs"]
+mod slice_view_regressions;
+
+#[path = "compat_expand/typed_braced_word_regressions.rs"]
+mod typed_braced_word_regressions;
+
 #[path = "compat_expand/utf8_mojibake_regressions.rs"]
 mod utf8_mojibake_regressions;
 
@@ -71,6 +77,9 @@ mod word_byte_char_matching_regressions;
 
 #[path = "compat_expand/wt56_dolbrace_first_close_regressions.rs"]
 mod wt56_dolbrace_first_close_regressions;
+
+#[path = "compat_expand/array_write_path_regressions.rs"]
+mod array_write_path_regressions;
 
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;

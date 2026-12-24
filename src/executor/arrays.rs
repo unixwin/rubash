@@ -17,10 +17,10 @@ pub(super) use storage::{
     format_indexed_array_values, indexed_array_entries, is_array_storage, is_marked_array_var,
     normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
     parse_array_subscript, parse_expanded_array_subscript, quote_array_value,
-    resolve_indexed_array_subscript, resolve_indexed_subscript_in, skipsubscript_close,
-    store_indexed_array, store_indexed_array_state, sync_typed_assoc_array,
-    sync_typed_indexed_array, sync_typed_indexed_element, upsert_typed_assoc_element,
-    AssocElementUpsert,
+    remove_assoc_mirror_segment, remove_indexed_mirror_segment, resolve_indexed_array_subscript,
+    resolve_indexed_subscript_in, skipsubscript_close, store_indexed_array,
+    store_indexed_array_state, sync_typed_assoc_array, sync_typed_indexed_array,
+    sync_typed_indexed_element, upsert_typed_assoc_element, AssocElementUpsert,
 };
 pub(crate) use storage::{
     array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, indexed_array_entries_cached,
@@ -1182,6 +1182,53 @@ impl IndexedDecodeBase<'_> {
     }
 }
 
+/// True when `token` is a field-split transport word whose fields are all
+/// final data: no glob, brace, subscript, escape or carrier character, so
+/// quote removal, pathname expansion and marker decoding are each the
+/// identity on every field and only the split itself is left to do.
+fn is_inert_field_transport(token: &str, ifs: Option<&str>) -> bool {
+    let Some(body) = token.strip_prefix(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER) else {
+        return false;
+    };
+    // The boundary set of split_indexed_tagged_token.
+    let boundaries = match ifs {
+        Some(ifs) if !ifs.is_empty() => ifs,
+        _ => " \t\n",
+    };
+    for (ordinal, chunk) in body
+        .split(crate::executor::markers::COMPOUND_EXPANSION_WS_TAG)
+        .enumerate()
+    {
+        let mut chars = chunk.chars();
+        if ordinal > 0 && !chars.next().is_some_and(|next| boundaries.contains(next)) {
+            return false;
+        }
+        let field = chars.as_str();
+        if field.is_empty() {
+            continue;
+        }
+        // compound_field_split_transport wraps every field with
+        // quote_compound_field_value; only the verbatim `"..."` form counts.
+        let Some(inner) = field
+            .strip_prefix('"')
+            .and_then(|field| field.strip_suffix('"'))
+        else {
+            return false;
+        };
+        let inert = inner.chars().all(|ch| match ch {
+            '*' | '?' | '[' | ']' | '\\' | '\'' | '"' | '$' | '`' | '(' | ')' | '{' | '}' => false,
+            // The private use area holds the carrier registry.
+            other if (0xE000..=0xF8FF).contains(&u32::from(other)) => false,
+            '\t' | '\n' => true,
+            other => !other.is_control(),
+        });
+        if !inert {
+            return false;
+        }
+    }
+    true
+}
+
 /// GNU assign_compound_array_list (arrayfunc.c:700+): builds the indexed
 /// element map for a compound `( ... )` value. `cell` is the target's
 /// structured cell when it has one (Phase 1c seed) — pass `None` to decode
@@ -1240,19 +1287,47 @@ pub(super) fn append_array_value(
     if crate::executor::assignment_expansion::dbg_aav_enabled() {
         eprintln!("[AAV] value={value:?}");
     }
-    let tokens = array_assignment_tokens(value)
-        .into_iter()
-        .flat_map(|token| split_indexed_tagged_token(&token, ifs))
-        .flat_map(|token| {
+    // An unquoted expansion's glued fields that hold nothing any later pass
+    // acts on stay ONE token here and are stored straight from its slices
+    // below, instead of being re-split and then re-scanned field by field.
+    let mut tokens = Vec::new();
+    for token in array_assignment_tokens(value) {
+        if !scalar_append && is_inert_field_transport(&token, ifs) {
+            tokens.push((true, token));
+            continue;
+        }
+        for token in split_indexed_tagged_token(&token, ifs) {
             if brace_expand && !token.contains("${") && !token.contains('=') {
-                crate::expand::braces::expand_braces(&token)
+                let words = crate::expand::braces::expand_braces(&token);
+                tokens.extend(words.into_iter().map(|token| (false, token)));
             } else {
-                vec![token]
+                tokens.push((false, token));
             }
-        })
-        .collect::<Vec<_>>();
+        }
+    }
     let plain_compound = !scalar_append && !integer && entries.case == ElementCase::None;
-    for mut token in tokens {
+    for (inert_fields, mut token) in tokens {
+        if inert_fields {
+            // Every chunk after the first starts with the separator that
+            // followed its U+E309 tag.
+            let body = &token[crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER.len_utf8()..];
+            for (ordinal, chunk) in body
+                .split(crate::executor::markers::COMPOUND_EXPANSION_WS_TAG)
+                .enumerate()
+            {
+                let mut chars = chunk.chars();
+                if ordinal > 0 {
+                    chars.next();
+                }
+                let field = chars.as_str();
+                if !field.is_empty() {
+                    // Drop the transport's surrounding quotes.
+                    entries.insert(next_index, field[1..field.len() - 1].to_string());
+                    next_index += 1;
+                }
+            }
+            continue;
+        }
         // Field and brace preprocessing is complete. For one whole quoted
         // literal without any shell operators or carriers, the only work
         // left by expand_compound_array_assignment (arrayfunc.c:557-610)
