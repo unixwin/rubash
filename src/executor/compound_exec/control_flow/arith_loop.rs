@@ -396,14 +396,11 @@ impl Executor {
         loop_command: &LoopCommand,
         body: &[CommandNode],
     ) -> Option<WhileCounterFastShape> {
-        if loop_command.until {
-            return None;
-        }
         let [condition_command] = loop_command.condition.as_slice() else {
             return None;
         };
         let (var, inclusive, bound_operand, test_kind) =
-            counter_condition_shape(condition_command)?;
+            counter_condition_shape(condition_command, loop_command.until)?;
         let uses_colon = counter_body_shape(body, &var)?;
 
         let bound = match &bound_operand {
@@ -414,6 +411,7 @@ impl Executor {
                 // except the distinct counter, and the runtime gates exclude
                 // traps/jobs/functions that could mutate it as a side effect.
                 if bound_var == &var
+                    || bound_var == "_"
                     || crate::executor::arithmetic::arith_counter_var_doubtful(
                         &self.shell_state.env_vars,
                         bound_var,
@@ -455,6 +453,8 @@ impl Executor {
         };
 
         if crate::executor::arithmetic::arith_counter_var_doubtful(&self.shell_state.env_vars, &var)
+            || var == "_"
+            || var == "BASH_XTRACEFD"
             || var == "LANG"
             || var.starts_with("LC_")
         {
@@ -507,14 +507,26 @@ impl Executor {
             return None;
         }
         match test_kind {
-            WhileCounterTestKind::TestBracket => {
-                if !self.counter_builtin_dispatch_clear("[") {
+            WhileCounterTestKind::TestBracket { unquoted_var }
+            | WhileCounterTestKind::TestBuiltin { unquoted_var } => {
+                let builtin_name = match test_kind {
+                    WhileCounterTestKind::TestBracket { .. } => "[",
+                    WhileCounterTestKind::TestBuiltin { .. } => "test",
+                    _ => unreachable!(),
+                };
+                if !self.counter_builtin_dispatch_clear(builtin_name) {
                     return None;
                 }
-            }
-            WhileCounterTestKind::TestBuiltin => {
-                if !self.counter_builtin_dispatch_clear("test") {
-                    return None;
+                if unquoted_var {
+                    let ifs_bytes = self
+                        .shell_state
+                        .env_vars
+                        .get("IFS")
+                        .map(String::as_bytes)
+                        .unwrap_or(b" \t\n");
+                    if ifs_bytes.iter().any(|b| b.is_ascii_digit() || *b == b'-') {
+                        return None;
+                    }
                 }
             }
             WhileCounterTestKind::Arithmetic | WhileCounterTestKind::Conditional => {}

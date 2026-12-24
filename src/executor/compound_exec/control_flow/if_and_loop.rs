@@ -755,6 +755,16 @@ mod arith_counter_fast_loop_tests {
             ("while [[ $i -lt $n ]]; do i=$((i+1)); done", false, 50),
             ("while [[ i -le n ]]; do i=$((i+1)); done", true, 50),
             ("while [ $i -lt $n ]; do :; i=$((i+1)); done", false, 50),
+            ("until (( i >= 50 )); do ((i++)); done", false, 50),
+            ("until (( i > 50 )); do ((i++)); done", true, 50),
+            ("until [[ $i -ge 50 ]]; do i=$((i+1)); done", false, 50),
+            ("until [[ i -gt 50 ]]; do i=$((i + 1)); done", true, 50),
+            ("until [ $i -ge 50 ]; do :; i=$((i+1)); done", false, 50),
+            ("until [ \"$i\" -gt 50 ]; do :; i=$((i+1)); done", true, 50),
+            ("until test $i -ge 50; do i=$((i+1)); done", false, 50),
+            ("until (( i >= n )); do ((i++)); done", false, 50),
+            ("until [[ $i -ge $n ]]; do i=$((i+1)); done", false, 50),
+            ("until [ $i -gt $n ]; do :; i=$((i+1)); done", true, 50),
         ] {
             let loop_command = parsed_loop(script);
             let mut executor = Executor::new();
@@ -826,6 +836,28 @@ mod arith_counter_fast_loop_tests {
                 "i=0; n=50; while [ $i -lt $n ]; do :; i=$((i+1)); done",
                 "50",
             ),
+            ("i=0; until (( i >= 50 )); do ((i++)); done", "50"),
+            ("i=1; until (( i > 50 )); do ((i++)); done", "51"),
+            ("i=0; until [[ $i -ge 50 ]]; do i=$((i+1)); done", "50"),
+            ("i=0; until [[ $i -gt 50 ]]; do :; i=$((i+1)); done", "51"),
+            ("i=0; until [ $i -ge 50 ]; do :; i=$((i+1)); done", "50"),
+            ("i=1; until [ $i -gt 50 ]; do :; i=$((i+1)); done", "51"),
+            ("i=0; until test $i -ge 50; do i=$((i+1)); done", "50"),
+            ("i=0; n=50; until (( i >= n )); do ((i++)); done", "50"),
+            ("i=60; until (( i >= 50 )); do ((i++)); done", "60"),
+            ("i=49; until (( i >= 50 )); do ((i++)); done", "50"),
+            ("i=-5; until (( i >= 5 )); do ((i++)); done", "5"),
+            (
+                "IFS=0; i=1; n=50; until [ \"$i\" -ge $n ]; do i=$((i+1)); done",
+                "5",
+            ),
+            ("IFS=0; i=1; until [ $i -ge 50 ]; do i=$((i+1)); done", "51"),
+            (
+                "IFS=0; i=1; n=50; until [ \"$i\" -ge \"$n\" ]; do i=$((i+1)); done",
+                "50",
+            ),
+            ("i=0; : 50; until (( i >= _ )); do i=$((i+1)); done", "1"),
+            ("i=0; : 50; while (( i < _ )); do i=$((i+1)); done", "1"),
         ] {
             let fast_script = format!(": PIVOT; {body}");
             let (fast_code, fast_state) = run_and_snapshot(&fast_script);
