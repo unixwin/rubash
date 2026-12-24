@@ -16,7 +16,7 @@ fn plain_text(value: &str) -> bool {
 impl Executor {
     /// The value `name` reads when nothing about the read can be observed:
     /// outer `None` means the general walker has to do it.
-    fn typed_scalar(&self, name: &str) -> Option<Option<&str>> {
+    fn typed_scalar<'a>(&'a self, name: &'a str) -> Option<Option<&'a str>> {
         // Order matters: the name list refuses RANDOM before anything can
         // draw from it.
         let value = self.plain_scalar_value_ref(name)?;
@@ -26,7 +26,7 @@ impl Executor {
     }
 
     /// The parameter's value (`None` = unset) for a typed word. Reads only.
-    fn typed_parameter<'a>(&'a self, word: &BracedWord<'_>) -> Option<Option<Cow<'a, str>>> {
+    fn typed_parameter<'a>(&'a self, word: &BracedWord<'a>) -> Option<Option<Cow<'a, str>>> {
         let value = if let Some(key) = word.subscript {
             let attrs = self.shell_state.env_vars.attr_of(word.name);
             // An indexed subscript is arithmetic: only a decimal literal
