@@ -321,87 +321,147 @@ pub(in crate::executor) fn read_delimiter_first_byte(word: &str) -> u8 {
         .unwrap_or(0)
 }
 
-/// Whether the byte-domain record scan (`scan_text_record_bytes`) must
-/// serve `text` for `delimiter` because the character-domain walkers
-/// cannot see the delimiter byte: the canonical storage encoder stores
-/// a whole valid UTF-8 chunk as ONE literal character, so a delimiter
-/// byte joined into a character (0xC3 followed by data byte 0xA9
-/// arrives as 'é') exists in none of the three testable forms
-/// (needle / single-byte marker / literal) and every text serve read
-/// to EOF, losing the record (rubash#3212). The gate is deliberately
-/// narrow so unaffected reads keep the historical walkers exactly:
-/// ASCII and newline delimiters never join (their bytes cannot occur
-/// inside a multibyte character); in a byte locale the scan engages
-/// only when a literal multibyte character is present (a split or a
-/// -n/-N budget cut can then land inside it); in a multibyte locale it
-/// engages when a literal character is or contains the delimiter's
-/// first byte in a position the character scan would not split at
-/// identically — the delimiter character itself counts, because a
-/// character split there leaves the character's tail bytes to the
-/// NEXT record (GNU consumed only the first byte), which only the
-/// mirror serve can observe.
+/// Whether a record must be served by the byte-domain scan
+/// (`scan_text_record_bytes`) because the character-domain walkers
+/// cannot see the delimiter byte, or count -n/-N units GNU would not.
+/// The verdict is fed one stored char at a time, so a `read` pays for
+/// its own record only: the character scan stops at the first char
+/// that decides it, and never walks past its own record end.
+///
+/// Delimiter half: the canonical storage encoder stores a whole valid
+/// UTF-8 chunk as ONE literal character, so a delimiter byte joined
+/// into a character (0xC3 followed by data byte 0xA9 arrives as 'é')
+/// exists in none of the three testable forms (needle / single-byte
+/// marker / literal) and every text serve read to EOF, losing the
+/// record (rubash#3212). Deliberately narrow so unaffected reads keep
+/// the historical walkers exactly: ASCII and newline delimiters never
+/// join (their bytes cannot occur inside a multibyte character); in a
+/// byte locale it engages only when a literal multibyte character is
+/// present (a split or a -n/-N budget cut can then land inside it); in
+/// a multibyte locale it engages when a literal character is or
+/// contains the delimiter's first byte in a position the character
+/// scan would not split at identically — the delimiter character
+/// itself counts, because a character split there leaves the
+/// character's tail bytes to the NEXT record (GNU consumes only the
+/// first byte: builtins/read.def read_builtin compares `(unsigned
+/// char)c == delim` before read_mbchar), which only the byte serve can
+/// observe. A raw-byte marker pair holding the delimiter byte that
+/// comes first settles this half as "no": the historical single-byte
+/// form matches it exactly.
+///
+/// Budget half (rubash#3294/#3785): in a multibyte locale any raw byte
+/// can join an invalid sequence whose bytes the walkers count one by
+/// one while GNU's read_mbchar consumes the run as one unit; in a
+/// single-byte locale the budget counts BYTES, so a literal multibyte
+/// character is as many units as its bytes.
+pub(in crate::executor) struct ByteDomainGate {
+    multi_byte: bool,
+    delimiter: char,
+    delim_byte: u8,
+    delimiter_open: bool,
+    budget: bool,
+    pending: Option<char>,
+    /// Set once some fed char decides for the byte domain.
+    pub(in crate::executor) tripped: bool,
+}
+
+impl ByteDomainGate {
+    /// `None` when no text can need the byte domain (an ASCII delimiter
+    /// without a budget), which also skips the locale lookup.
+    pub(in crate::executor) fn new(
+        delimiter: char,
+        word_first_byte: Option<u8>,
+        char_limit: Option<usize>,
+    ) -> Option<Self> {
+        let budget = char_limit.is_some();
+        let mut delimiter_open = (delimiter as u32) > 0x7F;
+        if !delimiter_open && !budget {
+            return None;
+        }
+        let multi_byte = crate::locale::is_multi_byte();
+        if delimiter_open && !multi_byte {
+            // Byte locale: only a literal multibyte character can hide
+            // the delimiter byte; raw-byte marker pairs are single
+            // bytes the historical forms already match.
+            delimiter_open = read_delimiter_single_form(delimiter, word_first_byte).is_some();
+        }
+        let delim_byte =
+            word_first_byte.unwrap_or_else(|| delimiter_stream_byte(delimiter, multi_byte));
+        Some(Self {
+            multi_byte,
+            delimiter,
+            delim_byte,
+            delimiter_open,
+            budget,
+            pending: None,
+            tripped: false,
+        })
+    }
+
+    /// Feed the next stored char; true once the byte domain must serve.
+    pub(in crate::executor) fn feed(&mut self, ch: char) -> bool {
+        self.tripped |= self.decides(ch);
+        self.tripped
+    }
+
+    fn decides(&mut self, ch: char) -> bool {
+        if self.budget {
+            let counts_differently = if self.multi_byte {
+                ch as u32 == RAW_BYTE_MARKER_ESCAPE
+            } else {
+                (ch as u32) > 0x7F
+            };
+            if counts_differently {
+                return true;
+            }
+        }
+        if !self.delimiter_open {
+            return false;
+        }
+        if !self.multi_byte {
+            return (ch as u32) > 0x7F && !crate::executor::markers::is_marker_zone_char(ch);
+        }
+        let mut buf = [0u8; 4];
+        match self.pending.take() {
+            Some(escape) if escape as u32 == RAW_BYTE_MARKER_ESCAPE => {
+                if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(ch as u32))
+                    && (ch as u32 - RAW_BYTE_MARKER_FIRST) as u8 == self.delim_byte
+                {
+                    self.delimiter_open = false;
+                }
+                false
+            }
+            // E400 + c stores the literal character c.
+            Some(_) => ch
+                .encode_utf8(&mut buf)
+                .as_bytes()
+                .contains(&self.delim_byte),
+            None => {
+                if ch as u32 == RAW_BYTE_MARKER_ESCAPE
+                    || ch == crate::executor::markers::LITERAL_CHAR_ESCAPE
+                {
+                    self.pending = Some(ch);
+                    return false;
+                }
+                ch == self.delimiter
+                    || ((ch as u32) > 0x7F
+                        && ch
+                            .encode_utf8(&mut buf)
+                            .as_bytes()
+                            .contains(&self.delim_byte))
+            }
+        }
+    }
+}
+
+/// The delimiter half of [`ByteDomainGate`] over a whole slurped text.
 pub(in crate::executor) fn joined_delimiter_scan_applies(
     text: &str,
     delimiter: char,
     word_first_byte: Option<u8>,
 ) -> bool {
-    if (delimiter as u32) <= 0x7F {
-        return false;
-    }
-    if !crate::locale::is_multi_byte() {
-        // Byte locale: only a literal multibyte character can hide the
-        // delimiter byte or a budget cut; raw-byte marker pairs are
-        // single bytes the historical forms already match exactly.
-        return read_delimiter_single_form(delimiter, word_first_byte).is_some()
-            && text.chars().any(|ch| {
-                (ch as u32) > 0x7F && !crate::executor::markers::is_marker_zone_char(ch)
-            });
-    }
-    let delim_byte = word_first_byte.unwrap_or_else(|| delimiter_stream_byte(delimiter, true));
-    let mut units = text.char_indices().peekable();
-    while let Some((_, ch)) = units.next() {
-        if ch as u32 == RAW_BYTE_MARKER_ESCAPE {
-            // A raw-byte marker pair is one stream byte: the historical
-            // single-byte form matches it exactly when it is the
-            // delimiter byte, so the character scan is faithful there.
-            match units.next() {
-                Some((_, payload))
-                    if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST)
-                        .contains(&(payload as u32))
-                        && (payload as u32 - RAW_BYTE_MARKER_FIRST) as u8 == delim_byte =>
-                {
-                    return false;
-                }
-                _ => {}
-            }
-            continue;
-        }
-        if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
-            // E400 + c stores the literal character c: judge it as a
-            // literal unit and skip its spelling.
-            if let Some((_, literal)) = units.next() {
-                let mut buf = [0u8; 4];
-                if literal
-                    .encode_utf8(&mut buf)
-                    .as_bytes()
-                    .contains(&delim_byte)
-                {
-                    return true;
-                }
-            }
-            continue;
-        }
-        if ch == delimiter {
-            return true;
-        }
-        if (ch as u32) > 0x7F {
-            let mut buf = [0u8; 4];
-            if ch.encode_utf8(&mut buf).as_bytes().contains(&delim_byte) {
-                return true;
-            }
-        }
-    }
-    false
+    ByteDomainGate::new(delimiter, word_first_byte, None)
+        .is_some_and(|mut gate| text.chars().any(|ch| gate.feed(ch)))
 }
 
 /// One unit of the decoded stream under GNU's consumption rules
@@ -455,12 +515,10 @@ fn decoded_unit_len(bytes: &[u8], index: usize, multi_byte: bool) -> usize {
     consumed
 }
 
-/// The product of a byte-domain record scan: the record and the
-/// unconsumed remainder, both re-encoded into canonical shell text,
-/// plus the two verdicts the text walkers report.
+/// The product of a byte-domain record scan. The unconsumed remainder
+/// is not materialized: [`byte_resume`] locates it in the text.
 pub(in crate::executor) struct ByteRecordScan {
     pub record: String,
-    pub tail: String,
     pub delimiter_found: bool,
     pub limit_reached: bool,
     /// Decoded bytes consumed in total (record + delimiter, or the
@@ -468,112 +526,78 @@ pub(in crate::executor) struct ByteRecordScan {
     pub consumed_bytes: usize,
 }
 
-/// Transport units of `text` as (text start, text end, decoded byte
-/// length) triples, mirroring `decode_raw_byte_markers` exactly: a
-/// literal char is its own UTF-8 bytes, a raw-byte marker pair is one
-/// byte, a literal-char escape is the escaped char's bytes, and an
-/// escaped literal U+E000 is its own bytes.
-fn text_unit_spans(text: &str) -> Vec<(usize, usize, usize)> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut spans = Vec::with_capacity(chars.len());
-    let mut i = 0usize;
-    while i < chars.len() {
-        let (start, ch) = chars[i];
-        let (span, unit_bytes) = if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
-            match chars.get(i + 1) {
-                Some((_, literal)) => (2, literal.len_utf8()),
-                None => (1, ch.len_utf8()),
+/// Decode the transport unit starting at `pos` of `text`, mirroring
+/// `decode_raw_byte_markers` exactly: append its bytes to `out` and
+/// return the position after it, or None at the end. A literal char is
+/// its own UTF-8 bytes, a raw-byte marker pair is one byte, a
+/// literal-char escape is the escaped char's bytes, and an escaped
+/// literal U+E000 is its own bytes.
+fn next_text_unit(text: &str, pos: usize, out: &mut Vec<u8>) -> Option<usize> {
+    let mut chars = text.get(pos..)?.chars();
+    let ch = chars.next()?;
+    let mut end = pos + ch.len_utf8();
+    let mut buf = [0u8; 4];
+    if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
+        let literal = chars.next();
+        end += literal.map_or(0, char::len_utf8);
+        out.extend_from_slice(literal.unwrap_or(ch).encode_utf8(&mut buf).as_bytes());
+        return Some(end);
+    }
+    if ch as u32 == RAW_BYTE_MARKER_ESCAPE {
+        if let Some(next) = chars.next() {
+            let code = next as u32;
+            if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&code) {
+                out.push((code - RAW_BYTE_MARKER_FIRST) as u8);
+                return Some(end + next.len_utf8());
             }
-        } else if ch as u32 == RAW_BYTE_MARKER_ESCAPE {
-            match chars.get(i + 1) {
-                Some((_, next)) if *next as u32 == RAW_BYTE_MARKER_ESCAPE => (2, ch.len_utf8()),
-                Some((_, next))
-                    if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(*next as u32)) =>
-                {
-                    (2, 1)
-                }
-                _ => (1, ch.len_utf8()),
+            if code == RAW_BYTE_MARKER_ESCAPE {
+                end += next.len_utf8();
             }
-        } else {
-            (1, ch.len_utf8())
+        }
+    }
+    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+    Some(end)
+}
+
+/// Where a byte-domain consumption leaves the cursor in the text.
+pub(in crate::executor) enum ByteResume {
+    /// On a transport-unit boundary: the remainder is already spelled
+    /// there.
+    At(usize),
+    /// Inside the unit ending at `end`: `rest` are its unread bytes,
+    /// which only the raw-byte form can spell.
+    Inside { end: usize, rest: Vec<u8> },
+}
+
+impl ByteResume {
+    /// The text position at which the consumed bytes have all arrived: a
+    /// character split there arrived (and can only be served) whole.
+    pub(in crate::executor) fn unit_end(&self) -> usize {
+        match self {
+            ByteResume::At(end) | ByteResume::Inside { end, .. } => *end,
+        }
+    }
+}
+
+/// Locate the decoded byte offset `byte_len` in `text`, walking only
+/// the consumed units.
+pub(in crate::executor) fn byte_resume(text: &str, byte_len: usize) -> ByteResume {
+    let mut pos = 0usize;
+    let mut total = 0usize;
+    let mut unit = Vec::with_capacity(4);
+    while total < byte_len {
+        unit.clear();
+        let Some(end) = next_text_unit(text, pos, &mut unit) else {
+            break;
         };
-        let end = chars
-            .get(i + span)
-            .map(|(next_start, _)| *next_start)
-            .unwrap_or(text.len());
-        spans.push((start, end, unit_bytes));
-        i += span;
-    }
-    spans
-}
-
-/// Text position in `text` at which the decoded byte offset
-/// `byte_len` falls: the end of the transport unit that contains the
-/// byte, or the unit boundary itself when the offset lands on one.
-/// A byte offset in the middle of a literal character resolves to
-/// that character's end — the character arrived (and can only be
-/// served) whole.
-pub(in crate::executor) fn text_pos_for_byte_len(text: &str, byte_len: usize) -> usize {
-    if byte_len == 0 {
-        return 0;
-    }
-    let mut bytes = 0usize;
-    for (_, end, unit_bytes) in text_unit_spans(text) {
-        bytes += unit_bytes;
-        if bytes >= byte_len {
-            return end;
+        pos = end;
+        total += unit.len();
+        if total > byte_len {
+            let rest = unit.split_off(unit.len() - (total - byte_len));
+            return ByteResume::Inside { end, rest };
         }
     }
-    text.len()
-}
-
-/// The text position of the decoded byte offset `byte_len` when it
-/// lands exactly on a transport-unit boundary of `text`; None when
-/// the offset falls inside a unit (a byte-served record that splits
-/// a character — the remainder exists only in re-encoded form).
-pub(in crate::executor) fn text_pos_for_byte_len_exact(
-    text: &str,
-    byte_len: usize,
-) -> Option<usize> {
-    if byte_len == 0 {
-        return Some(0);
-    }
-    let mut bytes = 0usize;
-    for (_, end, unit_bytes) in text_unit_spans(text) {
-        bytes += unit_bytes;
-        if bytes == byte_len {
-            return Some(end);
-        }
-        if bytes > byte_len {
-            return None;
-        }
-    }
-    None
-}
-
-/// Whether the byte-domain record scan (`scan_text_record_bytes`) must
-/// serve `text` for a -n/-N budget because the character-domain walkers
-/// count units GNU would not.
-/// In a multibyte locale any raw byte (a raw-byte marker pair in the
-/// transport text) can join an invalid sequence whose bytes the walkers
-/// count one by one while GNU consumes the run as one unit (rubash#3294).
-/// Without a budget, or without raw bytes, the two domains agree unit for
-/// unit.
-/// In a single-byte locale the budget counts BYTES (GNU
-/// builtins/read.def:851,874,880-886), so a literal multibyte character
-/// is as many units as its bytes and the character scan under-counts it
-/// (rubash#3785) — the byte-domain scan must decide whenever the mirror
-/// text holds a non-ASCII character (the scan's decoded_unit_len already
-/// returns one byte per unit there). Pure-ASCII text agrees unit for unit,
-/// so it keeps the historical character scan exactly.
-pub(in crate::executor) fn byte_unit_scan_applies(text: &str, char_limit: Option<usize>) -> bool {
-    if !char_limit.is_some() {
-        return false;
-    }
-    if crate::locale::is_multi_byte() {
-        return text.chars().any(|ch| ch as u32 == RAW_BYTE_MARKER_ESCAPE);
-    }
-    text.chars().any(|ch| (ch as u32) > 0x7F)
+    ByteResume::At(pos)
 }
 
 /// Replay GNU's read loop over the DECODED BYTES of a text-domain
@@ -585,7 +609,9 @@ pub(in crate::executor) fn byte_unit_scan_applies(text: &str, char_limit: Option
 /// first byte is the delimiter; a backslash-newline pair vanishes and
 /// costs no budget); the -n/-N budget counts post-escape units
 /// (read.def:884-886 `nr++; if (nchars > 0 && nr >= nchars) break;`).
-/// Callers gate on `joined_delimiter_scan_applies`; the record is
+/// The bytes are decoded as the loop asks for them, so a record costs
+/// its own length, not the remaining stream's.
+/// Callers gate on `ByteDomainGate`; the record is
 /// re-encoded whole with `bytes_to_shell_text`, so the text the
 /// assignment walkers receive is the canonical storage form the byte
 /// readers produce.
@@ -599,12 +625,20 @@ pub(in crate::executor) fn scan_text_record_bytes(
     raw: bool,
 ) -> ByteRecordScan {
     let multi_byte = crate::locale::is_multi_byte();
-    let bytes = substitution_metadata::decode_raw_byte_markers(text.as_bytes());
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut text_pos = 0usize;
     let delim = word_first_byte.unwrap_or_else(|| delimiter_stream_byte(delimiter, multi_byte));
     let mut index = 0usize;
     let mut units = 0usize;
     let mut escaped = false;
     let (record_end, consumed, delimiter_found, limit_reached) = loop {
+        // One unit never looks further than four bytes ahead.
+        while bytes.len() < index + 4 {
+            let Some(end) = next_text_unit(text, text_pos, &mut bytes) else {
+                break;
+            };
+            text_pos = end;
+        }
         if index >= bytes.len() {
             break (bytes.len(), bytes.len(), false, false);
         }
@@ -634,7 +668,6 @@ pub(in crate::executor) fn scan_text_record_bytes(
     };
     ByteRecordScan {
         record: substitution_metadata::bytes_to_shell_text(&bytes[..record_end]),
-        tail: substitution_metadata::bytes_to_shell_text(&bytes[consumed..]),
         delimiter_found,
         limit_reached,
         consumed_bytes: consumed,
