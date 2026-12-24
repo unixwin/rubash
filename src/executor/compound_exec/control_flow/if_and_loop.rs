@@ -395,12 +395,14 @@ impl Executor {
     }
 
     /// The restore half of bind_numbered_heredoc_redirects: each bound
-    /// slot returns to the entry it shadowed (or to unbound).
+    /// slot returns to the entry it shadowed (or to unbound) in reverse
+    /// (LIFO) order so repeated heredocs on the same fd unwind cleanly back
+    /// to the caller's original binding.
     pub(in crate::executor) fn restore_numbered_heredoc_redirects(
         &mut self,
         saved_fd_inputs: Vec<(u32, Option<crate::executor::fd_table::FdEntry>)>,
     ) {
-        for (fd, old_entry) in saved_fd_inputs {
+        for (fd, old_entry) in saved_fd_inputs.into_iter().rev() {
             match old_entry {
                 Some(entry) => {
                     self.fd_table.entries.insert(fd, entry);
