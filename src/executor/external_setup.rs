@@ -307,6 +307,43 @@ fn has_plain_builtin_stdout(cmd: &CommandNode) -> bool {
             .all(|word| super::assignment_helpers::is_expand_fast_literal_word(word))
 }
 
+/// GNU redir.c:237 do_redirections applies numbered files and closes
+/// in order. When all targets are literal, no subst.c:6362
+/// process_substitute call can rewrite them. Keep the original list for
+/// the descriptor walk, including repeated opens and persistent exec.
+/// As with plain stdout, the caller checks word metadata and aggregates.
+fn has_plain_numbered_redirects(cmd: &CommandNode) -> bool {
+    use crate::parser::RedirectKind;
+    !cmd.redirects.is_empty()
+        && cmd.redirect_out.is_none()
+        && cmd.append.is_none()
+        && cmd.redirects.iter().all(|r| {
+            matches!(r.fd, Some(2..))
+                && r.fd_var.is_none()
+                && r.memo_source.is_none()
+                && r.target_metadata.process_substitutions.is_empty()
+                && r.target_metadata.raw == r.target
+                && match r.kind {
+                    RedirectKind::Input | RedirectKind::Output | RedirectKind::Append => {
+                        super::assignment_helpers::is_expand_fast_literal_word(&r.target)
+                    }
+                    RedirectKind::CloseInput | RedirectKind::CloseOutput => r.target == "&-",
+                    _ => false,
+                }
+        })
+        && [
+            cmd.redirect_err.as_deref(),
+            cmd.redirect_err_append.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|mirror| cmd.redirects.contains(mirror))
+        && cmd
+            .words
+            .iter()
+            .all(|word| super::assignment_helpers::is_expand_fast_literal_word(word))
+}
+
 pub(in crate::executor) fn command_needs_process_substitution_materialization(
     cmd: &CommandNode,
 ) -> bool {
@@ -339,11 +376,12 @@ pub(in crate::executor) fn command_needs_process_substitution_materialization(
         return false;
     }
 
-    if ((cmd.redirects.is_empty() && cmd.redirect_out.is_none() && cmd.append.is_none())
-        || has_plain_builtin_stdout(cmd))
-        && cmd.redirect_in.is_none()
-        && cmd.redirect_err.is_none()
+    let plain_stdio = cmd.redirect_err.is_none()
         && cmd.redirect_err_append.is_none()
+        && ((cmd.redirects.is_empty() && cmd.redirect_out.is_none() && cmd.append.is_none())
+            || has_plain_builtin_stdout(cmd));
+    if (plain_stdio || has_plain_numbered_redirects(cmd))
+        && cmd.redirect_in.is_none()
         && cmd.heredoc.is_none()
         && cmd.heredoc_redirects.is_empty()
         && cmd.here_string.is_none()
