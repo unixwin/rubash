@@ -798,76 +798,6 @@ pub(super) fn field_split_positional_values_with_ifs(
     field_split_values_with_ifs(&joined, ifs)
 }
 
-#[cfg(test)]
-mod field_split_tests {
-    use super::field_split_values_with_ifs;
-
-    #[test]
-    fn non_whitespace_ifs_keeps_leading_empty_fields() {
-        assert_eq!(field_split_values_with_ifs(":", Some(":")), vec![""]);
-        assert_eq!(field_split_values_with_ifs("::", Some(":")), vec!["", ""]);
-        assert_eq!(field_split_values_with_ifs(":a:", Some(":")), vec!["", "a"]);
-    }
-
-    #[test]
-    fn mixed_ifs_keeps_leading_empty_fields() {
-        assert_eq!(field_split_values_with_ifs(" : ", Some(": ")), vec![""]);
-        assert_eq!(field_split_values_with_ifs(": :", Some(": ")), vec!["", ""]);
-    }
-
-    #[test]
-    fn custom_newline_ifs_preserves_spaces_inside_fields() {
-        assert_eq!(
-            field_split_values_with_ifs("a b\na c\nx z", Some("\n")),
-            vec!["a b", "a c", "x z"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_still_splits_shell_whitespace() {
-        assert_eq!(
-            field_split_values_with_ifs("a b\na c", Some(" \t\n")),
-            vec!["a", "b", "a", "c"]
-        );
-    }
-
-    #[test]
-    fn custom_space_ifs_collapses_repeated_spaces() {
-        assert_eq!(
-            field_split_values_with_ifs("a  b", Some(" ")),
-            vec!["a", "b"]
-        );
-    }
-
-    #[test]
-    fn custom_newline_ifs_keeps_spaces_in_fields() {
-        assert_eq!(
-            field_split_values_with_ifs("a  b\nc  d", Some("\n")),
-            vec!["a  b", "c  d"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_does_not_split_vertical_tab_or_form_feed() {
-        assert_eq!(
-            field_split_values_with_ifs("a\x0bb\x0cc", None),
-            vec!["a\x0bb\x0cc"]
-        );
-        assert_eq!(
-            field_split_values_with_ifs("a\x0bb\x0cc", Some(" \t\n")),
-            vec!["a\x0bb\x0cc"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_does_not_split_non_ascii_whitespace() {
-        assert_eq!(
-            field_split_values_with_ifs("a\u{00a0}b\u{2003}c", None),
-            vec!["a\u{00a0}b\u{2003}c"]
-        );
-    }
-}
-
 pub(super) fn word_is_unquoted_array_list_expansion(word: &str) -> bool {
     if word.starts_with('"') || word.starts_with('\'') || word.starts_with(STORAGE_WORD_PREFIX) {
         return false;
@@ -2016,4 +1946,74 @@ pub(in crate::executor) fn is_live_noassign_bash_array(
 ) -> bool {
     let base = name.split('[').next().unwrap_or(name);
     is_noassign_bash_array(base) && !is_marked_var(env_vars, super::UNSET_DYNAMIC_VARS, base)
+}
+
+#[cfg(test)]
+mod field_split_tests {
+    use super::field_split_values_with_ifs;
+
+    #[test]
+    fn non_whitespace_ifs_keeps_leading_empty_fields() {
+        assert_eq!(field_split_values_with_ifs(":", Some(":")), vec![""]);
+        assert_eq!(field_split_values_with_ifs("::", Some(":")), vec!["", ""]);
+        assert_eq!(field_split_values_with_ifs(":a:", Some(":")), vec!["", "a"]);
+    }
+
+    #[test]
+    fn mixed_ifs_keeps_leading_empty_fields() {
+        assert_eq!(field_split_values_with_ifs(" : ", Some(": ")), vec![""]);
+        assert_eq!(field_split_values_with_ifs(": :", Some(": ")), vec!["", ""]);
+    }
+
+    #[test]
+    fn custom_newline_ifs_preserves_spaces_inside_fields() {
+        assert_eq!(
+            field_split_values_with_ifs("a b\na c\nx z", Some("\n")),
+            vec!["a b", "a c", "x z"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_still_splits_shell_whitespace() {
+        assert_eq!(
+            field_split_values_with_ifs("a b\na c", Some(" \t\n")),
+            vec!["a", "b", "a", "c"]
+        );
+    }
+
+    #[test]
+    fn custom_space_ifs_collapses_repeated_spaces() {
+        assert_eq!(
+            field_split_values_with_ifs("a  b", Some(" ")),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn custom_newline_ifs_keeps_spaces_in_fields() {
+        assert_eq!(
+            field_split_values_with_ifs("a  b\nc  d", Some("\n")),
+            vec!["a  b", "c  d"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_does_not_split_vertical_tab_or_form_feed() {
+        assert_eq!(
+            field_split_values_with_ifs("a\x0bb\x0cc", None),
+            vec!["a\x0bb\x0cc"]
+        );
+        assert_eq!(
+            field_split_values_with_ifs("a\x0bb\x0cc", Some(" \t\n")),
+            vec!["a\x0bb\x0cc"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_does_not_split_non_ascii_whitespace() {
+        assert_eq!(
+            field_split_values_with_ifs("a\u{00a0}b\u{2003}c", None),
+            vec!["a\u{00a0}b\u{2003}c"]
+        );
+    }
 }
