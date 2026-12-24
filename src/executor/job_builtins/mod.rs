@@ -746,6 +746,10 @@ impl Executor {
                 return Ok(127);
             }
 
+            // An exit already woke this loop and the pass after it found no
+            // finished candidate: sleep the slice instead of spinning.
+            #[cfg(target_os = "linux")]
+            let mut woken = false;
             loop {
                 self.refresh_background_jobs_observed()?;
                 // wait.def:328-331: the -n wait loop is interruptible by a
@@ -771,28 +775,38 @@ impl Executor {
                     return Ok(status);
                 }
                 // Any candidate still running? GNU blocks in wait_for
-                // (ANY_PID) until a child exits; we poll the Child handles.
-                let alive = if candidates.is_empty() {
-                    self.shell_state.job_table.jobs.values().any(|job| {
-                        job.background
-                            && job
-                                .pids
-                                .iter()
-                                .any(|pid| self.background_children.contains_key(pid))
-                    })
+                // (ANY_PID) until a child exits; we poll the Child handles
+                // and wake on an exit within the slice.
+                let mut running: Vec<u32> = if candidates.is_empty() {
+                    let jobs = self.shell_state.job_table.jobs.values();
+                    jobs.filter(|job| job.background)
+                        .flat_map(|job| job.pids.iter().copied())
+                        .collect()
                 } else {
-                    candidates
-                        .iter()
-                        .any(|pid| self.background_children.contains_key(pid))
+                    candidates.clone()
                 };
-                if !alive {
+                running.retain(|pid| self.background_children.contains_key(pid));
+                if running.is_empty() {
                     // wait_for_any_job returns -1 with nothing left to wait
                     // for; wait.def:243-245 maps that to 127 and leaves -p's
                     // variable unset.
                     self.write_buffered_builtin_output(cmd, &[], &stderr)?;
                     return Ok(127);
                 }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                const SLICE_MS: u16 = 5;
+                #[cfg(target_os = "linux")]
+                {
+                    let polled = if woken {
+                        None
+                    } else {
+                        crate::fd::poll_child_exit(&running, SLICE_MS)
+                    };
+                    woken = polled == Some(true);
+                    if polled.is_some() {
+                        continue;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(SLICE_MS.into()));
             }
         }
 
@@ -2860,9 +2874,6 @@ impl Executor {
         let Some(mut child) = self.background_children.remove(&pid) else {
             return Ok(WaitPidOutcome::NotFound);
         };
-        #[cfg(target_os = "linux")]
-        let streamed_procsub = self.procsub_stream_children.remove(&pid).is_some();
-        #[cfg(not(target_os = "linux"))]
         self.procsub_stream_children.remove(&pid);
         // GNU jobs.c:3064 wait_for + wait.def:178-191 wait_intr_flag: the
         // blocking waitpid is interruptible — a trapped signal longjmps out
@@ -2954,13 +2965,12 @@ impl Executor {
                     }
                 }
             }
-            // A streamed producer can exit just after its last write.
             // Wake on exit within the same capture/signal observation
             // slice. Keep the signal-first check and try_wait above as
             // the only path to consuming its status (jobs.c:3064).
             const SLICE_MS: u16 = 5;
             #[cfg(target_os = "linux")]
-            if streamed_procsub && crate::fd::poll_procsub_exit(pid, SLICE_MS) {
+            if crate::fd::poll_child_exit(&[pid], SLICE_MS).is_some() {
                 continue;
             }
             std::thread::sleep(std::time::Duration::from_millis(SLICE_MS.into()));

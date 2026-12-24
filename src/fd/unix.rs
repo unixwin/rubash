@@ -1646,28 +1646,45 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
-/// Wait for at most one observation slice without reaping. Unlike
-/// waitpid_blocking, the wait builtin must check its signal queue
-/// before consuming a status. Return false to use the usual sleep if
-/// pidfds are unavailable (including when the fd limit is reached).
+/// Wait until one of `pids` exits, for at most one observation slice,
+/// without reaping. Unlike waitpid_blocking, the wait builtin must check
+/// its signal queue before consuming a status. Returns whether an exit
+/// ended the slice, or `None` to use the usual sleep if there is nothing
+/// to poll or a pidfd is unavailable (including when the fd limit is
+/// reached).
 #[cfg(target_os = "linux")]
-pub(crate) fn poll_procsub_exit(pid: u32, timeout_ms: u16) -> bool {
-    // SAFETY: pidfd_open takes a pid and flags, with no pointer arguments.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
-    if fd < 0 {
-        return false;
+pub(crate) fn poll_child_exit(pids: &[u32], timeout_ms: u16) -> Option<bool> {
+    let mut polled = Vec::with_capacity(pids.len());
+    for &pid in pids {
+        // SAFETY: pidfd_open takes a pid and flags, with no pointer arguments.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+        if fd < 0 {
+            break;
+        }
+        polled.push(libc::pollfd {
+            fd: fd as RawFd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
     }
-    let mut pfd = libc::pollfd {
-        fd: fd as RawFd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one initialized pollfd, owned here for this call only.
-    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms.into()) };
-    let interrupted =
-        rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
-    close_handle(pfd.fd);
-    rc >= 0 || interrupted
+    let mut exited = None;
+    if !polled.is_empty() && polled.len() == pids.len() {
+        // SAFETY: initialized pollfds, owned here for this call only.
+        let rc = unsafe {
+            libc::poll(
+                polled.as_mut_ptr(),
+                polled.len() as libc::nfds_t,
+                timeout_ms.into(),
+            )
+        };
+        if rc >= 0 || std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            exited = Some(rc > 0);
+        }
+    }
+    for pfd in polled {
+        close_handle(pfd.fd);
+    }
+    exited
 }
 
 /// Take ownership of a pipe end as a raw fd (coproc endpoints).
