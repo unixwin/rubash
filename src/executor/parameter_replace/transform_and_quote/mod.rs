@@ -230,6 +230,10 @@ pub(in crate::executor) fn shell_single_quote_assignment_value(value: &str) -> S
 /// needs the strcreplace pass when it contains an unquoted `&`, a `\&`,
 /// or a `\\` (an escaped backslash).
 pub(super) fn shouldexp_replacement(replacement: &str) -> bool {
+    let bytes = replacement.as_bytes();
+    if !bytes.iter().any(|&b| b == b'&' || b == b'\\') {
+        return false;
+    }
     let mut chars = replacement.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
@@ -409,8 +413,17 @@ fn ansic_quote_value_with_utf8(value: &str, utf8: bool) -> String {
 
 /// Expands `&` in a patsub replacement string to the matched text, like Bash
 /// (subst.c replace_pattern): `&` copies the match, `\&` is a literal `&`.
-pub(super) fn expand_replacement_amp(matched: &str, replacement: &str) -> String {
-    let mut output = String::new();
+#[inline]
+pub(super) fn push_expanded_replacement(
+    output: &mut String,
+    matched: &str,
+    replacement: &str,
+    expand_amp: bool,
+) {
+    if !expand_amp {
+        output.push_str(replacement);
+        return;
+    }
     let mut chars = replacement.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
@@ -429,6 +442,11 @@ pub(super) fn expand_replacement_amp(matched: &str, replacement: &str) -> String
             _ => output.push(ch),
         }
     }
+}
+
+pub(super) fn expand_replacement_amp(matched: &str, replacement: &str) -> String {
+    let mut output = String::with_capacity(replacement.len());
+    push_expanded_replacement(&mut output, matched, replacement, true);
     output
 }
 
