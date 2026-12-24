@@ -132,6 +132,15 @@ pub(in crate::executor) fn remove_matching_prefix(
     length: MatchLength,
     extglob: bool,
 ) -> String {
+    if let Some(output) = remove_near_end(
+        value,
+        pattern,
+        Anchor::Prefix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
+    }
     // rubash#1533: in a byte locale the candidate boundaries are byte
     // positions, not char boundaries — a match may end mid-character
     // (`${v#h?}` under LC_ALL=C leaves the trailing byte of é), so the
@@ -238,6 +247,15 @@ pub(in crate::executor) fn remove_matching_suffix(
     length: MatchLength,
     extglob: bool,
 ) -> String {
+    if let Some(output) = remove_near_end(
+        value,
+        pattern,
+        Anchor::Suffix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
+    }
     // rubash#1533: byte-locale candidates are byte positions (see
     // remove_matching_prefix).
     if pattern_has_raw_byte_markers(pattern)

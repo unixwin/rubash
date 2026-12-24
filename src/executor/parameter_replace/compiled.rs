@@ -236,7 +236,8 @@ impl GlobSegments {
     }
 }
 
-/// A value's matcher units. An ASCII value is read in place, so a removal
+/// A value's matcher units. Bytes (an ASCII value, or the raw bytes of a
+/// byte locale) are read in place, so a removal
 /// that matches early costs no decoding of the rest.
 enum Units<'a> {
     Ascii { bytes: &'a [u8], staged: bool },
@@ -257,7 +258,7 @@ impl Units<'_> {
             Units::Ascii { bytes, staged } => {
                 let byte = bytes[index];
                 match char::from_u32(BYTE_CHAR_BASE + u32::from(byte)) {
-                    Some(unit) if *staged && byte < 0x20 => unit,
+                    Some(unit) if (*staged && byte < 0x20) || byte >= 0x80 => unit,
                     _ => char::from(byte),
                 }
             }
@@ -405,7 +406,7 @@ pub(in crate::executor) enum Anchor {
 
 /// Whether every raw-byte marker in `pattern` carries an ASCII byte. Such a
 /// pattern cannot match part of a multibyte character, so char units serve.
-fn raw_bytes_are_ascii(pattern: &str) -> bool {
+pub(super) fn raw_bytes_are_ascii(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
         if ch as u32 == RAW_BYTE_MARKER_ESCAPE
@@ -457,15 +458,12 @@ pub(in crate::executor) fn remove_plain_glob(
     // rubash#1533: a byte locale matches and cuts at byte positions.
     if !crate::locale::is_utf8() && (raw_pattern || sides_need_byte_locale_units(pattern, value)) {
         let bytes = shell_text_to_raw_bytes(value);
-        let units = bytes
-            .iter()
-            .map(|&byte| match byte {
-                0x20..=0x7f => Some(char::from(byte)),
-                _ => char::from_u32(BYTE_CHAR_BASE + u32::from(byte)),
-            })
-            .collect::<Option<Vec<char>>>()?;
+        let units = Units::Ascii {
+            bytes: &bytes,
+            staged: true,
+        };
         let pattern = byte_pattern_units(pattern)?;
-        let Some(cut) = removal_cut(pattern, &Units::Decoded(units), anchor, longest) else {
+        let Some(cut) = removal_cut(pattern, &units, anchor, longest) else {
             return Some(value.to_string());
         };
         return Some(bytes_to_shell_text(match anchor {

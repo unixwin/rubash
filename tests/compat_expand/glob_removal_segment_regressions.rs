@@ -72,3 +72,12 @@ fn arrays_positionals_and_backslash() {
         "<a><x><><c><y><><q/r><s><p/q><s> a\\b a b\\\n",
     );
 }
+
+// Removals decided from one end of the value, without decoding the rest.
+#[test]
+fn one_end_removals_and_character_loop() {
+    check(
+        r##"v='aé:b/c*d'; o=; while [ -n "$v" ]; do o="$o<${v%"${v#?}"}>"; v=${v#?}; done; echo "$o"; printf -v p '%*s' 90 ''; p=${p// /é}; w=/$p:$p/; echo "${#w} ${w#*[/:]}|${w##*[/:]}|${w%[/:]*}|${w%%[:]*}" | cksum; u=$'x\356\200\200y'; printf '%s|' "${u%?}" "${u%??}" "${u#??}" "${u#*[y]}" | od -An -tx1"##,
+        "<a><é><:><b></><c><*><d>\n2013811783 913\n 78 ee 80 80 7c 78 7c 79 7c 7c\n",
+    );
+}
