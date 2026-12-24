@@ -8,9 +8,12 @@ use std::borrow::Cow;
 
 /// Bytes on which every later marker, quoting and locale pass is the identity.
 fn plain_text(value: &str) -> bool {
+    // Whole blocks without an early exit, so the compiler can vectorize.
+    let plain = |b: u8| (0x20..0x7f).contains(&b) | (b == b'\n') | (b == b'\t');
     value
-        .bytes()
-        .all(|b| (0x20..0x7f).contains(&b) || b == b'\n' || b == b'\t')
+        .as_bytes()
+        .chunks(64)
+        .all(|block| block.iter().fold(true, |ok, &b| ok & plain(b)))
 }
 
 /// Text no later marker pass can touch: no control byte but newline and tab,
@@ -219,6 +222,19 @@ impl Executor {
                 replacement,
             } => match value {
                 None => String::new(),
+                // The typed form admits no metacharacter but `*` and `?`, and no
+                // `&`: anything else is a plain substring replacement.
+                Some(value)
+                    if !pattern.is_empty()
+                        && !pattern.contains(['*', '?'])
+                        && !self.nocasematch_enabled() =>
+                {
+                    if global {
+                        value.replace(pattern, replacement)
+                    } else {
+                        value.replacen(pattern, replacement, 1)
+                    }
+                }
                 Some(value) => self.replace_patsub_pattern(&value, pattern, replacement, global),
             },
             BracedOp::Case {
