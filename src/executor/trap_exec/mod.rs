@@ -8020,6 +8020,11 @@ impl Executor {
         &mut self,
         parent_env: &crate::shell::var_table::VarTable,
     ) {
+        // An in-place region's saved table is a placeholder for its journal.
+        let parent_value = |key: &str| match parent_env.boundary_mark() {
+            Some(mark) => self.shell_state.env_vars.value_at(mark, key),
+            None => parent_env.get(key),
+        };
         let mut owned: Vec<u32> = self
             .fd_table
             .entries
@@ -8034,15 +8039,12 @@ impl Executor {
                     return false;
                 };
                 let path_text = path.to_string_lossy();
-                parent_env
-                    .get(&super::command_text::fd_output_process_substitution_key(
-                        **fd,
-                    ))
-                    .map(String::as_str)
+                parent_value(&super::command_text::fd_output_process_substitution_key(
+                    **fd,
+                ))
+                .map(String::as_str)
                     != Some(command.as_str())
-                    || parent_env
-                        .get(&super::command_text::fd_output_key(**fd))
-                        .map(String::as_str)
+                    || parent_value(&super::command_text::fd_output_key(**fd)).map(String::as_str)
                         != Some(path_text.as_ref())
             })
             .map(|(fd, _)| *fd)

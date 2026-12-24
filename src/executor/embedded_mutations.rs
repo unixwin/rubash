@@ -3222,7 +3222,7 @@ impl Executor {
         // back. The typed ShellState clone is the whole boundary (the cwd
         // rides it since G-02); process resources (OS env, exit code,
         // captures) are handled separately below.
-        let saved_state = self.shell_state.clone_for_child_save();
+        let saved_state = self.shell_state.save_for_in_place_child();
         // The forked child owns its descriptor table: `exec 2>/dev/null`
         // inside the body (modernish fatal.sh line 37) must not silence the
         // parent's stderr or xtrace after the substitution returns. The
@@ -3489,7 +3489,7 @@ impl Executor {
         // `$(f)` runs the function inside the substitution's subshell — a
         // forked child in GNU — so variable/scope/job mutations of the call
         // die with the substitution. Whole-state clone, not a field list.
-        let saved_state = self.shell_state.clone_for_child_save();
+        let saved_state = self.shell_state.save_for_in_place_child();
         // GNU subst.c:7143 command_substitute forks a child whose
         // execute_in_subshell frame carries the parent's subshell level + 1
         // (execute_cmd.c:1576). The in-place call must carry that level too:

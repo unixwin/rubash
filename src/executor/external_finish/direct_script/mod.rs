@@ -232,7 +232,7 @@ impl Executor {
             // write it (variables.c:6301-6303 set_pipestatus_array
             // returns early on a non-array cell).
             let child_pipestatus_scalar = child_env.contains_key("PIPESTATUS");
-            self.shell_state.env_vars = child_env;
+            self.shell_state.env_vars.replace_with(child_env);
             if child_pipestatus_scalar {
                 self.shell_state.pipestatus_shape = crate::shell::state::PipestatusShape::Scalar;
             }
@@ -248,8 +248,9 @@ impl Executor {
             // the child table was just re-seeded by
             // initialize_fresh_shell_env_vars, so bind exported from
             // the table's attributes, not blanket-true.
-            self.shell_state.variables =
+            let child_store =
                 crate::shell::VariableStore::from_var_table(&self.shell_state.env_vars);
+            self.shell_state.variables.replace_with(child_store);
             // GNU variables.c:511-526 (initialize_shell_variables): a fresh
             // shell invocation inherits only exported variables and exported
             // functions (via BASH_FUNC_<name>%% env vars). Non-exported

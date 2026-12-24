@@ -42,7 +42,17 @@ impl Variable {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// What one in-place subshell boundary must put back: the first prior cell
+/// of every name written since it opened.
+#[derive(Debug, Default, Clone)]
+struct StoreLayer {
+    cells: std::collections::HashMap<String, Option<Rc<Variable>>>,
+    /// Debug builds also keep the whole map and check the journal against it.
+    #[cfg(debug_assertions)]
+    shadow: Rc<BTreeMap<String, Rc<Variable>>>,
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct VariableStore {
     /// The typed cells. issue #2245 slice 1 (COW): the map rides an `Rc`
     /// and each cell an `Rc<Variable>`, so a `ShellState` clone — the
@@ -79,7 +89,19 @@ pub struct VariableStore {
     /// like the verifier itself.
     #[cfg(debug_assertions)]
     cell_candidates: HashSet<String>,
+    /// One layer per open in-place subshell boundary (see `VarTable`).
+    journal: Vec<StoreLayer>,
+    /// Set only on the empty placeholder a saved `ShellState` carries.
+    boundary: Option<usize>,
 }
+
+/// Equality is over the variables; boundary bookkeeping is not state.
+impl PartialEq for VariableStore {
+    fn eq(&self, other: &Self) -> bool {
+        self.variables == other.variables
+    }
+}
+impl Eq for VariableStore {}
 
 impl VariableStore {
     /// Unshare the COW map only when it is already unique or `name` is
@@ -95,6 +117,75 @@ impl VariableStore {
         self.variables.contains_key(name)
     }
 
+    /// The map, about to change `name`: the one funnel every write uses.
+    fn map_mut(&mut self, name: &str) -> &mut BTreeMap<String, Rc<Variable>> {
+        if let Some(layer) = self.journal.last_mut() {
+            if !layer.cells.contains_key(name) {
+                layer
+                    .cells
+                    .insert(name.to_owned(), self.variables.get(name).cloned());
+            }
+        }
+        Rc::make_mut(&mut self.variables)
+    }
+
+    pub(crate) fn open_boundary(&mut self) -> VariableStore {
+        self.journal.push(StoreLayer {
+            cells: Default::default(),
+            #[cfg(debug_assertions)]
+            shadow: Rc::clone(&self.variables),
+        });
+        VariableStore {
+            boundary: Some(self.journal.len() - 1),
+            ..VariableStore::default()
+        }
+    }
+
+    pub(crate) fn boundary_mark(&self) -> Option<usize> {
+        self.boundary
+    }
+
+    /// Put the store back to what it was when boundary `mark` opened.
+    pub(crate) fn roll_back(&mut self, mark: usize) {
+        debug_assert!(self.journal.len() > mark, "boundary journal lost");
+        while self.journal.len() > mark {
+            let Some(layer) = self.journal.pop() else {
+                break;
+            };
+            for (name, prior) in layer.cells {
+                self.note_cell_candidate(&name);
+                let map = Rc::make_mut(&mut self.variables);
+                match prior {
+                    Some(cell) => {
+                        map.insert(name, cell);
+                    }
+                    None => {
+                        map.remove(&name);
+                    }
+                }
+            }
+            #[cfg(debug_assertions)]
+            assert_eq!(self.variables, layer.shadow, "journal missed a cell");
+        }
+    }
+
+    /// Become `next` wholesale without losing the open boundaries.
+    pub(crate) fn replace_with(&mut self, mut next: VariableStore) {
+        if !self.journal.is_empty() {
+            let names: Vec<String> = self
+                .variables
+                .keys()
+                .chain(next.variables.keys())
+                .cloned()
+                .collect();
+            for name in &names {
+                self.map_mut(name);
+            }
+            next.journal = std::mem::take(&mut self.journal);
+        }
+        *self = next;
+    }
+
     pub fn get(&self, name: &str) -> Option<&Variable> {
         self.variables.get(name).map(|variable| &**variable)
     }
@@ -103,7 +194,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return None;
         }
-        let map = Rc::make_mut(&mut self.variables);
+        let map = self.map_mut(name);
         Some(Rc::make_mut(map.get_mut(name)?))
     }
 
@@ -112,7 +203,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return None;
         }
-        let cell = Rc::make_mut(&mut self.variables).remove(name)?;
+        let cell = self.map_mut(name).remove(name)?;
         Some(Rc::try_unwrap(cell).unwrap_or_else(|cell| (*cell).clone()))
     }
 
@@ -125,7 +216,7 @@ impl VariableStore {
             variable.value,
             ShellValue::IndexedArray(_) | ShellValue::AssociativeArray(_)
         );
-        match Rc::make_mut(&mut self.variables).entry(name.clone()) {
+        match self.map_mut(&name).entry(name.clone()) {
             std::collections::btree_map::Entry::Occupied(mut occupied) => {
                 // In-place cell replace on the (overwhelmingly common)
                 // unique-store path: no new allocation, and a shared cell
@@ -197,7 +288,8 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
+        let variable = self
+            .map_mut(name)
             .entry(name.to_string())
             .or_insert_with(|| {
                 Rc::new(Variable {
@@ -230,7 +322,8 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
+        let variable = self
+            .map_mut(name)
             .entry(name.to_string())
             .or_insert_with(|| {
                 Rc::new(Variable {
@@ -271,7 +364,8 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
+        let variable = self
+            .map_mut(name)
             .entry(name.to_string())
             .or_insert_with(|| {
                 Rc::new(Variable {
@@ -318,7 +412,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return false;
         }
-        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
+        let Some(variable) = self.map_mut(name).get_mut(name) else {
             return false;
         };
         let variable = Rc::make_mut(variable);
@@ -351,7 +445,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return false;
         }
-        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
+        let Some(variable) = self.map_mut(name).get_mut(name) else {
             return false;
         };
         let variable = Rc::make_mut(variable);
@@ -388,7 +482,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return false;
         }
-        let Some(variable) = Rc::make_mut(&mut self.variables).get_mut(name) else {
+        let Some(variable) = self.map_mut(name).get_mut(name) else {
             return false;
         };
         let variable = Rc::make_mut(variable);
@@ -458,7 +552,8 @@ impl VariableStore {
         V: Into<String>,
     {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
+        let variable = self
+            .map_mut(name)
             .entry(name.to_string())
             .or_insert_with(|| {
                 Rc::new(Variable {
@@ -490,7 +585,8 @@ impl VariableStore {
         value: impl Into<String>,
     ) -> Result<(), &'static str> {
         self.note_cell_candidate(name);
-        let variable = Rc::make_mut(&mut self.variables)
+        let variable = self
+            .map_mut(name)
             .entry(name.to_string())
             .or_insert_with(|| {
                 Rc::new(Variable {
@@ -559,7 +655,7 @@ impl VariableStore {
         if !self.unshare_if_bound(name) {
             return Ok(None);
         }
-        let cell = Rc::make_mut(&mut self.variables).remove(name);
+        let cell = self.map_mut(name).remove(name);
         Ok(cell.map(|cell| Rc::try_unwrap(cell).unwrap_or_else(|cell| (*cell).clone())))
     }
 
@@ -601,6 +697,8 @@ impl VariableStore {
         }
         Self {
             variables: Rc::new(variables),
+            journal: Vec::new(),
+            boundary: None,
             #[cfg(debug_assertions)]
             cell_candidates: HashSet::new(),
         }
@@ -638,6 +736,8 @@ impl VariableStore {
         }
         Self {
             variables: Rc::new(variables),
+            journal: Vec::new(),
+            boundary: None,
             #[cfg(debug_assertions)]
             cell_candidates: HashSet::new(),
         }
