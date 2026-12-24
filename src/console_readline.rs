@@ -22,9 +22,13 @@
 //! save_tty_state/unix:tty restoration (bind.c prepare_terminal).
 
 #[cfg(windows)]
+use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+#[cfg(windows)]
 use windows_sys::Win32::System::Console::{
     GetConsoleMode, ReadConsoleInputW, SetConsoleMode, INPUT_RECORD as WIN_INPUT_RECORD,
 };
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 /// Turn one console key event into the character stream the edit
 /// dispatcher consumes. Pure and platform-independent so the mapping is
@@ -320,6 +324,100 @@ impl RawConsole {
             return Ok(Some(out));
         }
     }
+
+    /// Read one key event, bounding the wait to at most `timeout_ms` ms
+    /// (rubash#5124). Returns `Ok(Some(Vec::new()))` when the timeout expires
+    /// before a key-down event arrives, `Ok(None)` on console EOF, or
+    /// `Ok(Some(chars))` for a translated key event.
+    pub fn next_key_timeout(&mut self, timeout_ms: u32) -> std::io::Result<Option<Vec<char>>> {
+        let slice_deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(u64::from(timeout_ms));
+        loop {
+            let remaining_ms = slice_deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .min(u32::MAX as u128) as u32;
+            let wait = unsafe { WaitForSingleObject(self.handle, remaining_ms) };
+            if wait == WAIT_TIMEOUT {
+                return Ok(Some(Vec::new()));
+            }
+            if wait != WAIT_OBJECT_0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(6 /* ERROR_INVALID_HANDLE */) {
+                    return Ok(None);
+                }
+                return Err(err);
+            }
+            let mut record = INPUT_RECORD {
+                event_type: 0,
+                key: KEY_EVENT_RECORD {
+                    key_down: 0,
+                    repeat: 0,
+                    vk: 0,
+                    scan: 0,
+                    ch: 0,
+                    state: 0,
+                },
+            };
+            let mut read = 0u32;
+            let ok = unsafe {
+                ReadConsoleInputW(
+                    self.handle,
+                    &mut record as *mut INPUT_RECORD as *mut WIN_INPUT_RECORD,
+                    1,
+                    &mut read,
+                )
+            };
+            if ok == 0 {
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(6 /* ERROR_INVALID_HANDLE */) {
+                    return Ok(None);
+                }
+                return Err(err);
+            }
+            if read == 0 || record.event_type != KEY_EVENT {
+                if std::time::Instant::now() >= slice_deadline {
+                    return Ok(Some(Vec::new()));
+                }
+                continue;
+            }
+            let key = &record.key;
+            if key.key_down == 0 || key.repeat == 0 {
+                if std::time::Instant::now() >= slice_deadline {
+                    return Ok(Some(Vec::new()));
+                }
+                continue;
+            }
+            let ch = if (0xD800..0xDC00).contains(&key.ch) {
+                self.pending_high_surrogate = Some(key.ch);
+                None
+            } else if (0xDC00..0xE000).contains(&key.ch) {
+                match self.pending_high_surrogate.take() {
+                    Some(high) => {
+                        let c =
+                            0x10000 + (((high as u32) - 0xD800) << 10) + ((key.ch as u32) - 0xDC00);
+                        char::from_u32(c)
+                    }
+                    None => None,
+                }
+            } else {
+                self.pending_high_surrogate = None;
+                char::from_u32(key.ch as u32).filter(|c| *c != ' ')
+            };
+            let translated = translate_console_key(key.vk, ch);
+            if translated.is_empty() {
+                if std::time::Instant::now() >= slice_deadline {
+                    return Ok(Some(Vec::new()));
+                }
+                continue;
+            }
+            let mut out = Vec::with_capacity(translated.len() * key.repeat as usize);
+            for _ in 0..key.repeat {
+                out.extend_from_slice(&translated);
+            }
+            return Ok(Some(out));
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -343,6 +441,9 @@ impl RawConsole {
     pub fn restore(&mut self) {}
     pub fn write(&self, _text: &str) {}
     pub fn next_key(&mut self) -> std::io::Result<Option<Vec<char>>> {
+        Ok(None)
+    }
+    pub fn next_key_timeout(&mut self, _timeout_ms: u32) -> std::io::Result<Option<Vec<char>>> {
         Ok(None)
     }
 }

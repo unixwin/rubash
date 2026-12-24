@@ -532,7 +532,11 @@ impl Executor {
             {
                 return Some(self.read_editor_stream_eof(editor));
             }
-            let mut buf = [0u8; 4096];
+            // rubash#5124: read one byte at a time (matching GNU readline's
+            // rl_getc) so a single read(2) never over-reads past an accepted
+            // newline/CR and discards subsequent lines queued on the tty for
+            // later `read -e`, plain `read`, or child commands.
+            let mut buf = [0u8; 1];
             let count = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if count < 0 {
                 if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
@@ -584,8 +588,9 @@ impl Executor {
     /// as char batches (ENABLE_PROCESSED_INPUT is off in raw mode, so
     /// Ctrl-C arrives as a 0x03 char rather than a signal — it aborts
     /// the read like the Unix SIGINT path, 128+SIGINT, assigning
-    /// nothing). The deadline is checked between key events; a -t
-    /// expiry mid-wait resolves at the next keypress.
+    /// nothing). Console waits are bounded in <= 50 ms slices (matching
+    /// the Unix poll slice) so `read -e -t` returns at its deadline
+    /// without waiting for a keypress (rubash#5124).
     #[cfg(windows)]
     fn pump_line_editor(
         &mut self,
@@ -603,8 +608,12 @@ impl Executor {
             self.repaint_read_editor(editor, false);
         }
         loop {
-            if let Some(deadline) = self.read_deadline {
-                if std::time::Instant::now() >= deadline {
+            if self.host_cancel_requested() {
+                return Some(None);
+            }
+            let wait_ms = if let Some(deadline) = self.read_deadline {
+                let now = std::time::Instant::now();
+                if now >= deadline {
                     self.read_timed_out = true;
                     let partial = editor.buffer().to_string();
                     if partial.is_empty() {
@@ -613,8 +622,15 @@ impl Executor {
                     self.read_eof_no_delimiter = true;
                     return Some(Some(partial));
                 }
-            }
-            let batch = match console.next_key() {
+                deadline
+                    .saturating_duration_since(now)
+                    .as_millis()
+                    .clamp(1, 50) as u32
+            } else {
+                50
+            };
+            let batch = match console.next_key_timeout(wait_ms) {
+                Ok(Some(chars)) if chars.is_empty() => continue,
                 Ok(Some(chars)) => chars,
                 Ok(None) => return Some(self.read_editor_stream_eof(editor)),
                 Err(_) => return Some(self.read_editor_stream_eof(editor)),
