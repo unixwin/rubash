@@ -36,5 +36,8 @@ mod pipeline_stderr_redirect_streaming;
 #[path = "compat_redir_pipeline/pipeline_streaming_regressions.rs"]
 mod pipeline_streaming_regressions;
 
+#[path = "compat_redir_pipeline/stdin_mirror_record_regressions.rs"]
+mod stdin_mirror_record_regressions;
+
 #[path = "compat_redir_pipeline/stdin_multibyte_regressions.rs"]
 mod stdin_multibyte_regressions;
