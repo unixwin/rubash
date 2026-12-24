@@ -354,3 +354,22 @@ fn boundary_rolls_back_every_write_route() {
     assert!(!t.canonical_stdin());
     assert!(t.trap_generation > generation);
 }
+
+#[test]
+fn restoring_a_list_snapshot_undoes_every_later_membership_change() {
+    let mut t = VarTable::default();
+    t.mark_name(EXPORTED_VARS, "kept");
+    t.mark_name(EXPORTED_VARS, "dropped");
+    let snapshot = t.snapshot_attr_list(EXPORTED_VARS);
+    t.mark_name(EXPORTED_VARS, "added");
+    t.unmark_name(EXPORTED_VARS, "dropped");
+    let mark = t.open_boundary().boundary_mark().unwrap();
+    t.mark_name(EXPORTED_VARS, "inside");
+    let inner = t.snapshot_attr_list(EXPORTED_VARS);
+    t.unmark_name(EXPORTED_VARS, "kept");
+    t.roll_back(mark, |_, _, _| {});
+    drop(inner);
+    t.restore_attr_string(EXPORTED_VARS, snapshot.clone());
+    assert_eq!(t.marked_names(EXPORTED_VARS), ["dropped", "kept"]);
+    assert_eq!(t.get(EXPORTED_VARS), snapshot.as_ref());
+}
