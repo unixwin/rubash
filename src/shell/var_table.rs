@@ -190,6 +190,12 @@ pub struct VarTable {
     /// Bump-on-write generation for the `__RUBASH_SETOPT_*` key family,
     /// same funnel. Tags the cached option bitmap below (plan item 4).
     setopt_generation: u64,
+    /// The FUNCTION_STDIN mirror is in canonical `bytes_to_shell_text`
+    /// form from the read cursor on. Any write to that key clears it
+    /// through `note_mirror_write`; `read` sets it after re-encoding the
+    /// remainder, so the next split character needs only the bytes at
+    /// the cursor rewritten.
+    canonical_stdin: bool,
     /// Cached `set -o` option bitmap for `setopt_generation`:
     /// `(generation, bitmap)` as built by
     /// `crate::builtins::set::shell_option_bitmap`. `None` until first
@@ -251,6 +257,7 @@ impl Default for VarTable {
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             trap_generation: 0,
             setopt_generation: 0,
+            canonical_stdin: false,
             setopt_cache: std::cell::Cell::new(None),
             debug_trap_active_cache: std::cell::Cell::new(None),
             histtimeformat_known: std::cell::Cell::new(Some(false)),
@@ -283,6 +290,7 @@ impl Clone for VarTable {
             instance_id: NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             trap_generation: self.trap_generation,
             setopt_generation: self.setopt_generation,
+            canonical_stdin: self.canonical_stdin,
             setopt_cache: self.setopt_cache.clone(),
             debug_trap_active_cache: self.debug_trap_active_cache.clone(),
             histtimeformat_known: self.histtimeformat_known.clone(),
@@ -336,6 +344,8 @@ impl VarTable {
             self.setopt_generation = self.setopt_generation.wrapping_add(1);
         } else if name == "HISTTIMEFORMAT" {
             self.histtimeformat_known.set(None);
+        } else if name == crate::executor::types::FUNCTION_STDIN {
+            self.canonical_stdin = false;
         }
         if !self.tracked.contains(name) {
             return;
@@ -345,6 +355,17 @@ impl VarTable {
             .entry(name.to_string())
             .and_modify(|epoch| *epoch = epoch.wrapping_add(1))
             .or_insert(1);
+    }
+
+    /// Whether the FUNCTION_STDIN mirror is still in the canonical form
+    /// `read` left it in (see the field docs).
+    pub(crate) fn canonical_stdin(&self) -> bool {
+        self.canonical_stdin
+    }
+
+    /// Record that `read` has just re-encoded the mirror's remainder.
+    pub(crate) fn mark_stdin_canonical(&mut self) {
+        self.canonical_stdin = true;
     }
 
     /// Mirror `HashMap::insert` through the choke-point.
@@ -399,6 +420,7 @@ impl VarTable {
         self.trap_generation = self.trap_generation.wrapping_add(1);
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
         self.histtimeformat_known.set(None);
+        self.canonical_stdin = false;
         if self.tracked.is_empty() {
             self.values.retain(f);
             return;
