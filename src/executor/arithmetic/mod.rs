@@ -1285,6 +1285,14 @@ impl Executor {
                 }
                 return Some(result);
             }
+            if let Some(result) =
+                parser::compiled::eval_compiled_fast_with_executor(self, expression)
+            {
+                self.shell_state
+                    .env_vars
+                    .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                return Some(result);
+            }
         }
 
         // GNU execute_cmd.c:3903/3931 (execute_arith_command),
@@ -3293,6 +3301,15 @@ pub(crate) fn eval_conditional_arith_value_categorized_with_writes(
         let _ = take_arith_unbound_name();
         return (Some(result), Vec::new(), None);
     }
+    if arithmetic_preexpansion_is_identity(value.as_bytes())
+        && !env_vars.shell_option_enabled("nounset")
+    {
+        if let Some(result) = parser::compiled::eval_compiled_fast_readonly(value, env_vars) {
+            let _ = take_arith_eval_error();
+            let _ = take_arith_unbound_name();
+            return (Some(result), Vec::new(), None);
+        }
+    }
     let mut cloned = seed_arith_scratch_env(value, env_vars);
     let (result, category) =
         eval_mutable_arith_result(value, &mut cloned, None, None, false, false, None);
@@ -5270,12 +5287,19 @@ pub(crate) fn intmax_append_sum(lval: i128, rval: i128) -> i64 {
 }
 
 fn checked_arithmetic_pow(base: i128, exponent: i128) -> Option<i128> {
-    let exponent = u32::try_from(exponent).ok()?;
-    let mut value = 1i128;
-    for _ in 0..exponent {
-        value = bash_arith(value * base);
+    let mut exp = u64::try_from(exponent).ok()?;
+    let mut acc: i64 = 1;
+    let mut factor: i64 = base as i64;
+    while exp > 0 {
+        if exp & 1 != 0 {
+            acc = acc.wrapping_mul(factor);
+        }
+        exp >>= 1;
+        if exp > 0 {
+            factor = factor.wrapping_mul(factor);
+        }
     }
-    Some(value)
+    Some(i128::from(acc))
 }
 
 fn arithmetic_digit_value(ch: char, base: u32) -> Option<u32> {
