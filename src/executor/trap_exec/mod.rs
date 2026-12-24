@@ -8845,54 +8845,47 @@ impl Executor {
         }
     }
 
-    /// rubash#2615: the descriptor space the owning walk has evolved
-    /// at its current position, as an occupied-slot set for F_DUPFD
-    /// searches: the ambient table's occupied slots plus the slots
-    /// the walk itself has bound or saved so far (`occupied_slots`),
-    /// minus the slots the walk has CLOSED at this position — a
-    /// close frees its descriptor for the walk's later allocations
-    /// in GNU's single space (`exec 10>f` then `cmd 10>&- {v}>g`
-    /// allocates v=10), even though the ambient table — which the
-    /// funnel path never applies the fixed entries to — still holds
-    /// it open.
-    pub(in crate::executor) fn fd_walk_occupied_set(
-        &self,
-        occupied_slots: &std::collections::HashSet<u32>,
-        walk: &FdWalkSpace,
-    ) -> std::collections::HashSet<u32> {
-        let mut occupied: std::collections::HashSet<u32> = self
-            .fd_table
-            .entries
-            .iter()
-            .filter(|(_, entry)| !entry.closed && (entry.read.is_some() || entry.write.is_some()))
-            .map(|(fd, _)| *fd)
-            .collect();
-        occupied.extend(occupied_slots.iter().copied());
-        for (fd, binding) in walk.iter() {
-            if matches!(binding, FdWalkBinding::Closed) {
-                occupied.remove(fd);
-            }
-        }
-        occupied
-    }
-
-    /// The lowest descriptor >= `base` outside `occupied`, under the
-    /// same soft-limit ceiling the fd table's own allocator applies
-    /// (see FdTable::allocate_dynamic_with_limit).
+    /// The lowest descriptor >= `base` that is free in the owning
+    /// walk's descriptor space, under the same soft-limit ceiling the
+    /// fd table's own allocator applies (see
+    /// FdTable::allocate_dynamic_with_limit). A slot is taken when
+    /// this walk has claimed it (`claimed`), or when the ambient table
+    /// or the walk's bound slots (`occupied_slots`) hold it and the
+    /// walk has not CLOSED it at this position: a close frees its
+    /// descriptor for the walk's later allocations in GNU's single
+    /// space (`exec 10>f` then `cmd 10>&- {v}>g` allocates v=10), even
+    /// though the ambient table, which the funnel path never applies
+    /// the fixed entries to, still holds it open.
+    ///
+    /// GNU asks the kernel (redir.c:940 F_DUPFD), which answers from
+    /// the descriptor bitmap without copying the table. The search
+    /// here walks the table's ordered entries alongside the candidate,
+    /// so it neither builds a set of every open descriptor nor hashes
+    /// each one per allocation.
     pub(in crate::executor) fn fd_walk_lowest_free(
         &self,
         base: u32,
-        occupied: &std::collections::HashSet<u32>,
+        occupied_slots: &std::collections::HashSet<u32>,
+        walk: &FdWalkSpace,
+        claimed: &[u32],
     ) -> Option<u32> {
         let limit = self.open_files_limit();
+        let mut table = self.fd_table.entries.range(base..).peekable();
         let mut candidate = base;
         loop {
-            if let Some(limit) = limit {
-                if candidate >= limit {
-                    return None;
-                }
+            if limit.is_some_and(|limit| candidate >= limit) {
+                return None;
             }
-            if !occupied.contains(&candidate) {
+            while table.next_if(|(fd, _)| **fd < candidate).is_some() {}
+            let in_table = table.peek().is_some_and(|(fd, entry)| {
+                **fd == candidate
+                    && !entry.closed
+                    && (entry.read.is_some() || entry.write.is_some())
+            });
+            let taken = claimed.contains(&candidate)
+                || ((in_table || occupied_slots.contains(&candidate))
+                    && !matches!(walk.get(&candidate), Some(FdWalkBinding::Closed)));
+            if !taken {
                 return Some(candidate);
             }
             candidate += 1;
@@ -8900,7 +8893,7 @@ impl Executor {
     }
 
     /// rubash#2615: allocate a dynamic fd against the descriptor
-    /// space the owning walk has evolved (see fd_walk_occupied_set):
+    /// space the owning walk has evolved (see fd_walk_lowest_free):
     /// like allocate_dynamic_fd_avoiding, except a descriptor the
     /// walk has closed at this position is free even when the
     /// ambient table still holds it open.
@@ -8909,8 +8902,7 @@ impl Executor {
         occupied_slots: &std::collections::HashSet<u32>,
         walk: &FdWalkSpace,
     ) -> Option<u32> {
-        let occupied = self.fd_walk_occupied_set(occupied_slots, walk);
-        self.fd_walk_lowest_free(10, &occupied)
+        self.fd_walk_lowest_free(10, occupied_slots, walk, &[])
     }
 
     /// The diagnostic name GNU's redirection_error (redir.c:149-158)
@@ -8982,35 +8974,36 @@ impl Executor {
         ) {
             return Some(Vec::new());
         }
-        let mut occupied = self.fd_walk_occupied_set(occupied_slots, walk);
+        // Slots this entry's own open and saves take, on top of the
+        // walk's space.
+        let mut claimed: Vec<u32> = Vec::new();
         let mut saves: Vec<(u32, u32)> = Vec::new();
-        let mut claim =
-            |base: u32, source: u32, occupied: &mut std::collections::HashSet<u32>| -> bool {
-                // GNU redir.c:1303-1315 add_undo_redirect:
-                // try fdbase+1 / SHELL_FD_BASE, then SHELL_FD_BASE (10), then 0.
-                let slot = self
-                    .fd_walk_lowest_free(base, occupied)
-                    .or_else(|| {
-                        (base > 10)
-                            .then(|| self.fd_walk_lowest_free(10, occupied))
-                            .flatten()
-                    })
-                    .or_else(|| {
-                        (base > 0)
-                            .then(|| self.fd_walk_lowest_free(0, occupied))
-                            .flatten()
-                    });
-                if let Some(slot) = slot {
-                    occupied.insert(slot);
-                    saves.push((slot, source));
-                    true
-                } else {
-                    false
-                }
-            };
+        let mut claim = |base: u32, source: u32, claimed: &mut Vec<u32>| -> bool {
+            // GNU redir.c:1303-1315 add_undo_redirect:
+            // try fdbase+1 / SHELL_FD_BASE, then SHELL_FD_BASE (10), then 0.
+            let slot = self
+                .fd_walk_lowest_free(base, occupied_slots, walk, claimed)
+                .or_else(|| {
+                    (base > 10)
+                        .then(|| self.fd_walk_lowest_free(10, occupied_slots, walk, claimed))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (base > 0)
+                        .then(|| self.fd_walk_lowest_free(0, occupied_slots, walk, claimed))
+                        .flatten()
+                });
+            if let Some(slot) = slot {
+                claimed.push(slot);
+                saves.push((slot, source));
+                true
+            } else {
+                false
+            }
+        };
         match redirect.kind {
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput => {
-                if !claim(10, effective_fd, &mut occupied) {
+                if !claim(10, effective_fd, &mut claimed) {
                     return None;
                 }
             }
@@ -9020,11 +9013,11 @@ impl Executor {
                 if let Some((source_fd, move_source)) = redirect_target_fd_and_move(&target) {
                     if source_fd != effective_fd {
                         let base = if source_fd >= 10 { source_fd + 1 } else { 10 };
-                        if !claim(base, effective_fd, &mut occupied) {
+                        if !claim(base, effective_fd, &mut claimed) {
                             return None;
                         }
                     }
-                    if move_source && !claim(10, source_fd, &mut occupied) {
+                    if move_source && !claim(10, source_fd, &mut claimed) {
                         return None;
                     }
                 }
@@ -9042,10 +9035,11 @@ impl Executor {
                 // add_undo_redirect (redir.c:983/1101), so if a slot is
                 // available for the open it is occupied when the save
                 // dup runs.
-                if let Some(open_slot) = self.fd_walk_lowest_free(0, &occupied) {
-                    occupied.insert(open_slot);
+                if let Some(open_slot) = self.fd_walk_lowest_free(0, occupied_slots, walk, &claimed)
+                {
+                    claimed.push(open_slot);
                 }
-                if !claim(10, effective_fd, &mut occupied) {
+                if !claim(10, effective_fd, &mut claimed) {
                     return None;
                 }
             }

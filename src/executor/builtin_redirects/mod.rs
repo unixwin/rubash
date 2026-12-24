@@ -163,6 +163,31 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<bool, ExecuteError> {
+        // GNU opens each redirection once (redir.c do_redirections /
+        // redir_open). For a builtin whose whole serving path is the
+        // buffered-output walk, this gate's open can be that one open:
+        // park the File for the walk to adopt
+        // (take_pending_preopened) instead of creating or truncating
+        // the target here and then again there. Nothing is re-opened,
+        // so there is no creation to undo.
+        if self.pregate_open_is_adopted(cmd) {
+            let parked: Vec<usize> = self
+                .pending_preopened_redirects
+                .borrow()
+                .keys()
+                .copied()
+                .collect();
+            let failed = self.apply_redirect_setup_side_effects_retained(cmd)?;
+            if failed {
+                // The command will not run, so nothing adopts what
+                // this walk parked: close it here and leave the
+                // failure path as the unretained walk leaves it.
+                self.pending_preopened_redirects
+                    .borrow_mut()
+                    .retain(|position, _| parked.contains(position));
+            }
+            return Ok(failed);
+        }
         let mut created = Vec::new();
         let failed =
             self.apply_redirect_setup_side_effects_tracked(cmd, Some(&mut created), false)?;
@@ -176,6 +201,21 @@ impl Executor {
             }
         }
         Ok(failed)
+    }
+
+    /// Whether `cmd` runs a builtin that writes only through the
+    /// buffered-output walk, which adopts parked preopened files.
+    /// Other builtins (`set -C > new` among them) open by their own
+    /// routes and must not meet a file this gate left behind. Under
+    /// noclobber the gate keeps its probe-and-remove form: the later
+    /// walks of a failing list report the refusal from their own
+    /// opens.
+    fn pregate_open_is_adopted(&self, cmd: &CommandNode) -> bool {
+        cmd.words.first().is_some_and(|word| {
+            matches!(word.as_str(), "echo" | "printf")
+                && self.function_name_for_command_word(word).is_none()
+                && !crate::builtins::enable::is_disabled(&self.shell_state.env_vars, word)
+        }) && !self.shell_state.env_vars.shell_option_enabled("noclobber")
     }
 
     /// rubash#3828: hand a walk-opened File to the bind walk through
