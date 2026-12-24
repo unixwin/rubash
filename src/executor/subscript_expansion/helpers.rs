@@ -653,6 +653,100 @@ pub(super) fn split_subscript_plain_name(raw: &str) -> Option<(&str, &str, &str)
     Some((prefix, name, suffix))
 }
 
+/// Split a wholly double-quoted `"prefix$name+suffix"` subscript containing
+/// exactly one plain `$name` read and literal text around it; `None` for every
+/// other shape (including embedded quotes, escapes, backticks, or `$(`/`${`).
+pub(super) fn split_double_quoted_subscript_plain_name(raw: &str) -> Option<(&str, &str, &str)> {
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.is_empty() || crate::executor::markers::contains_word_marker_bytes(inner) {
+        return None;
+    }
+    let dollar = inner.find('$')?;
+    let (prefix, rest) = inner.split_at(dollar);
+    if prefix.contains(['"', '\\', '`', '(', ')', '{', '}']) {
+        return None;
+    }
+    let after = &rest[1..];
+    let first = after.bytes().next()?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    let mut len = 1;
+    while len < after.len()
+        && (after.as_bytes()[len].is_ascii_alphanumeric() || after.as_bytes()[len] == b'_')
+    {
+        len += 1;
+    }
+    let (name, suffix) = after.split_at(len);
+    if suffix.contains(['$', '"', '\\', '`', '(', ')', '{', '}']) {
+        return None;
+    }
+    Some((prefix, name, suffix))
+}
+
+/// Return the inner text of a wholly double-quoted literal subscript (`"foo"`)
+/// containing no expansion triggers, escapes, nested quotes, or marker bytes.
+pub(super) fn wholly_double_quoted_literal(raw: &str) -> Option<&str> {
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.contains(['"', '\\', '$', '`'])
+        || crate::executor::markers::contains_word_marker_bytes(inner)
+    {
+        return None;
+    }
+    Some(inner)
+}
+
+fn eval_plain_subscript_atom(
+    atom: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i64> {
+    if let Some(v) = crate::executor::arithmetic::literal_decimal_subscript(atom) {
+        return i64::try_from(v).ok();
+    }
+    crate::executor::arithmetic::plain_variable_subscript_index(atom, env_vars)
+        .and_then(|v| i64::try_from(v).ok())
+}
+
+/// Side-effect-free binary `lhs + rhs` / `lhs - rhs` indexed-subscript fast
+/// path (e.g. `a[i+1]`, `a[k-1]`, `a[i+j]`) where each operand is either a
+/// non-zero-led ASCII decimal literal or a plain scalar variable admitted by
+/// `plain_variable_subscript_index`. Any multiple operators (`a++`, `a+b+c`,
+/// `-a+1`), octal literals (`010`), `nounset`, dynamic/array/nameref variables,
+/// or 64-bit overflow falls back to the full arithmetic evaluator.
+pub(super) fn plain_binary_add_sub_subscript_index(
+    resolved: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> Option<i128> {
+    let text = resolved.trim();
+    let bytes = text.as_bytes();
+    let mut op_pos = None;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'+' || b == b'-' {
+            if op_pos.is_some() {
+                return None;
+            }
+            op_pos = Some(idx);
+        }
+    }
+    let pos = op_pos?;
+    if pos == 0 || pos + 1 >= bytes.len() {
+        return None;
+    }
+    let lhs = text[..pos].trim_end();
+    let rhs = text[pos + 1..].trim_start();
+    if lhs.is_empty() || rhs.is_empty() {
+        return None;
+    }
+    let lhs_val = eval_plain_subscript_atom(lhs, env_vars)?;
+    let rhs_val = eval_plain_subscript_atom(rhs, env_vars)?;
+    let result = if bytes[pos] == b'+' {
+        lhs_val.checked_add(rhs_val)?
+    } else {
+        lhs_val.checked_sub(rhs_val)?
+    };
+    Some(i128::from(result))
+}
+
 /// Whether `raw` is a wholly-literal subscript: non-empty ASCII bytes from
 /// the closed literal set (alphanumerics plus `_. - + / : ,`). Used by
 /// the literal fast lane in `expand_subscript_string_inner` and by the
@@ -895,5 +989,38 @@ mod tests {
         // Mid-word tilde and glob/bracket bytes are literal data: admitted.
         assert_eq!(split_subscript_plain_name("a~$i"), Some(("a~", "i", "")));
         assert_eq!(split_subscript_plain_name("k$i*"), Some(("k", "i", "*")));
+    }
+
+    #[test]
+    fn double_quoted_and_binary_subscript_helpers() {
+        use super::{
+            plain_binary_add_sub_subscript_index, split_double_quoted_subscript_plain_name,
+            wholly_double_quoted_literal,
+        };
+        assert_eq!(
+            split_double_quoted_subscript_plain_name(r#""k_$i""#),
+            Some(("k_", "i", ""))
+        );
+        assert_eq!(
+            split_double_quoted_subscript_plain_name(r#""$i""#),
+            Some(("", "i", ""))
+        );
+        assert_eq!(split_double_quoted_subscript_plain_name(r#""k_\$i""#), None);
+        assert_eq!(
+            split_double_quoted_subscript_plain_name(r#""k_$(x)""#),
+            None
+        );
+        assert_eq!(wholly_double_quoted_literal(r#""hello""#), Some("hello"));
+        assert_eq!(wholly_double_quoted_literal(r#""k_$i""#), None);
+
+        let mut env = crate::shell::var_table::VarTable::default();
+        env.insert("i".to_string(), "10".to_string());
+        env.insert("j".to_string(), "3".to_string());
+        assert_eq!(plain_binary_add_sub_subscript_index("i+1", &env), Some(11));
+        assert_eq!(plain_binary_add_sub_subscript_index("i - j", &env), Some(7));
+        assert_eq!(plain_binary_add_sub_subscript_index("j-10", &env), Some(-7));
+        assert_eq!(plain_binary_add_sub_subscript_index("i++", &env), None);
+        assert_eq!(plain_binary_add_sub_subscript_index("i+010", &env), None);
+        assert_eq!(plain_binary_add_sub_subscript_index("-i+1", &env), None);
     }
 }

@@ -19,7 +19,9 @@ use helpers::{
     compound_element_diagnostic_word, compound_element_word,
     compound_element_word_has_no_expansion, compound_token_diagnostic_word, decode_ansi_c_spans,
     decode_deferred_compound_body, dequote_compound_subscript, encode_compound_assoc_key,
-    mask_subscript_escapes, split_subscript_plain_name,
+    mask_subscript_escapes, plain_binary_add_sub_subscript_index,
+    split_double_quoted_subscript_plain_name, split_subscript_plain_name,
+    wholly_double_quoted_literal,
 };
 pub(in crate::executor) use helpers::{
     decode_subscript_reparse_markers, diagnostic_single_quote, is_plain_literal_subscript,
@@ -163,6 +165,9 @@ impl Executor {
         if is_plain_literal_subscript(raw) {
             return raw.to_string();
         }
+        if let Some(literal) = wholly_double_quoted_literal(raw) {
+            return literal.to_string();
+        }
         // whitelist fast lane: `prefix$name+suffix` with exactly one plain
         // `$name` read and literal text around it. The walker below would
         // copy the literal bytes verbatim (no field splitting, no pathname
@@ -284,7 +289,13 @@ impl Executor {
     /// irrelevant: the `$'` decode it gates needs a quote the shape
     /// forbids. GNU owner: subst.c:11063 expand_subscript_string.
     fn expand_subscript_plain_name_fast(&self, raw: &str) -> Option<String> {
-        let (prefix, name, suffix) = split_subscript_plain_name(raw)?;
+        let (prefix, name, suffix, double_quoted) =
+            if let Some((p, n, s)) = split_subscript_plain_name(raw) {
+                (p, n, s, false)
+            } else {
+                let (p, n, s) = split_double_quoted_subscript_plain_name(raw)?;
+                (p, n, s, true)
+            };
         // Mirror fast_plain_copy conservatism (assignment_expansion.rs): a
         // nounset shell reports unbound names with diagnostics the splice
         // cannot reproduce, so it keeps the slow path entirely.
@@ -292,6 +303,9 @@ impl Executor {
             return None;
         }
         if crate::executor::embedded_parameters::expand_depth_limit_reached() {
+            if double_quoted {
+                return None;
+            }
             // The walker returns the masked word unchanged past its depth
             // limit, and masking is identity on the admitted shape.
             return Some(raw.to_string());
@@ -301,16 +315,36 @@ impl Executor {
             // with side effects the splice must not duplicate or skip.
             return None;
         }
-        let value = self
-            .shell_variable_value(name)
-            .or_else(|| self.session_env_var_exact(name))
-            .unwrap_or_default();
+        let attrs = self.shell_state.env_vars.attr_of(name);
+        let value: std::borrow::Cow<'_, str> = if !attrs.nameref
+            && !attrs.array
+            && !attrs.assoc
+            && !attrs.declared_unset
+            && !matches!(name, "BASH_ARGC" | "BASH_ARGV" | "BASH_LINENO" | "DIRSTACK")
+        {
+            if let Some(v) = self.shell_state.env_vars.get(name) {
+                std::borrow::Cow::Borrowed(v)
+            } else if let Some(v) = self.session_env_var_exact(name) {
+                std::borrow::Cow::Owned(v)
+            } else {
+                std::borrow::Cow::Borrowed("")
+            }
+        } else {
+            std::borrow::Cow::Owned(
+                self.shell_variable_value(name)
+                    .or_else(|| self.session_env_var_exact(name))
+                    .unwrap_or_default(),
+            )
+        };
         // A value carrying sentinel bytes would be transformed by the
         // walker's tail restores (DATA_BACKSLASH, PARAM_NAME_END_MARKER)
         // and the subscript marker-strip chain (IFS_GLUE, E309, E401):
         // keep the slow path, which owns those decodings.
         if crate::executor::markers::contains_word_marker_bytes(&value) {
             return None;
+        }
+        if prefix.is_empty() && suffix.is_empty() {
+            return Some(value.into_owned());
         }
         let mut out = String::with_capacity(prefix.len() + value.len() + suffix.len());
         out.push_str(prefix);
@@ -367,12 +401,31 @@ impl Executor {
         match source {
             SubscriptSource::Protected(text) => text.to_string(),
             SubscriptSource::Raw(raw) => {
+                // Pure literal and single-plain-`$name` subscripts have no
+                // expansion side effects and are independent of arith_grade
+                // (never start with unquoted `~`), so bypass the cross-pass
+                // key allocation and memo table entirely.
+                if is_plain_literal_subscript(raw) {
+                    return raw.to_string();
+                }
+                if let Some(literal) = wholly_double_quoted_literal(raw) {
+                    return literal.to_string();
+                }
+                if let Some(expanded) = self.expand_subscript_plain_name_fast(raw) {
+                    return expanded;
+                }
                 // expand_subscript_string runs expansion side effects
                 // (`$((i++))`, `$(...)`): dedup repeated resolves of the
                 // same `${}` fragment across the validate/pre-scan/real
                 // passes (SUB_RES_XPASS docs).
-                let key_text = format!("{grade_tag}{raw}");
-                let Some(key) = crate::executor::expand_braced_indices::sub_site_key(&key_text)
+                let key_owned;
+                let key_text = if arith_grade {
+                    key_owned = format!("{grade_tag}{raw}");
+                    key_owned.as_str()
+                } else {
+                    raw
+                };
+                let Some(key) = crate::executor::expand_braced_indices::sub_site_key(key_text)
                 else {
                     return expand(self, raw);
                 };
@@ -384,6 +437,9 @@ impl Executor {
                 resolved
             }
             SubscriptSource::ExpandedOnce(text) => {
+                if is_plain_literal_subscript(text) {
+                    return text.to_string();
+                }
                 if crate::builtins::shopt::option_enabled(
                     &self.shell_state.env_vars,
                     "array_expand_once",
@@ -392,6 +448,12 @@ impl Executor {
                     // word expansion; the consumer uses the text verbatim.
                     text.to_string()
                 } else {
+                    if let Some(literal) = wholly_double_quoted_literal(text) {
+                        return literal.to_string();
+                    }
+                    if let Some(expanded) = self.expand_subscript_plain_name_fast(text) {
+                        return expanded;
+                    }
                     // expand_subscript_string re-parses the subscript text:
                     // operand-resident quotes are SYNTAX (`unset
                     // 'assoc["@"]'` unsets key `@`), while quote characters
@@ -400,8 +462,14 @@ impl Executor {
                     // is not re-lexed). Marking the whole operand's quotes
                     // as data here is wrong — it breaks the deferred-quote
                     // semantics the builtin paths rely on.
-                    let key_text = format!("{grade_tag}{text}");
-                    let Some(key) = crate::executor::expand_braced_indices::sub_site_key(&key_text)
+                    let key_owned;
+                    let key_text = if arith_grade {
+                        key_owned = format!("{grade_tag}{text}");
+                        key_owned.as_str()
+                    } else {
+                        text
+                    };
+                    let Some(key) = crate::executor::expand_braced_indices::sub_site_key(key_text)
                     else {
                         return expand(self, text);
                     };
@@ -445,6 +513,15 @@ impl Executor {
             .and_then(crate::executor::expand_braced_indices::sub_idx_lookup)
         {
             return hit;
+        }
+        if let Some(index) =
+            plain_binary_add_sub_subscript_index(&resolved, &self.shell_state.env_vars)
+        {
+            let result = IndexedSubscript::Index(index);
+            if let Some(key) = memo_key {
+                crate::executor::expand_braced_indices::sub_idx_store(key, result);
+            }
+            return result;
         }
         let result = match self.eval_indexed_subscript_expression(&resolved, expand) {
             Some(index) => IndexedSubscript::Index(index),
@@ -534,7 +611,9 @@ impl Executor {
             if let Some(index) = crate::executor::arithmetic::plain_variable_subscript_index(
                 &resolved,
                 &self.shell_state.env_vars,
-            ) {
+            )
+            .or_else(|| plain_binary_add_sub_subscript_index(&resolved, &self.shell_state.env_vars))
+            {
                 let result = IndexedSubscript::Index(index);
                 if let Some(key) = memo_key {
                     crate::executor::expand_braced_indices::sub_idx_store(key, result);
