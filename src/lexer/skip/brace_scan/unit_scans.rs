@@ -69,74 +69,95 @@ pub(crate) fn skip_backtick_corrected(chars: &[char], mut index: usize) -> Optio
 /// is the walk's top-level `${` arm below (GNU parse.y:3877
 /// parse_matched_pair ('{', '}', P_FIRSTCLOSE|P_DOLBRACE)).
 pub fn skip_braced_unit_scan(chars: &[char], open: usize) -> (usize, usize, bool) {
-    let mut depth = 1usize;
-    let mut scan = open + 1;
-    let mut newlines = 0usize;
-    let mut closed = false;
-    let mut scan_single = false;
-    let mut scan_double = false;
-    let mut scan_ansi = false;
-    let mut scan_escaped = false;
-    while scan < chars.len() {
-        let c = chars[scan];
-        if c == '\n' {
-            newlines += 1;
+    let mut scan = BracedUnitScan::new(open);
+    let closed = scan.advance(chars);
+    let end = if closed { scan.pos } else { chars.len() };
+    (end, scan.newlines, closed)
+}
+
+/// [`skip_braced_unit_scan`] as a state machine that can be resumed when the
+/// buffer grows by appends: GNU reads the body once (parse.y:3877), so an
+/// open `${` must not be re-read from its start after every added line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BracedUnitScan {
+    /// Next unread char; past the closing `}` once closed.
+    pub(crate) pos: usize,
+    pub(crate) newlines: usize,
+    depth: usize,
+    single: bool,
+    double: bool,
+    ansi: bool,
+    escaped: bool,
+}
+
+impl BracedUnitScan {
+    pub(crate) fn new(open: usize) -> Self {
+        Self {
+            pos: open + 1,
+            newlines: 0,
+            depth: 1,
+            single: false,
+            double: false,
+            ansi: false,
+            escaped: false,
         }
-        if scan_escaped {
-            scan_escaped = false;
-            scan += 1;
-            continue;
-        }
-        if scan_ansi {
-            if c == '\\' {
-                scan_escaped = true;
-            } else if c == '\'' {
-                scan_ansi = false;
+    }
+
+    /// Read on to the closing `}` (true) or the buffer end (false). A `$`
+    /// that ends the buffer stays unread: its meaning depends on the next
+    /// char.
+    pub(crate) fn advance(&mut self, chars: &[char]) -> bool {
+        while self.pos < chars.len() {
+            let c = chars[self.pos];
+            let plain = !(self.escaped || self.ansi || self.single || self.double);
+            if plain && c == '$' && self.pos + 1 == chars.len() {
+                return false;
             }
-            scan += 1;
-            continue;
-        }
-        if scan_single {
-            if c == '\'' {
-                scan_single = false;
+            if c == '\n' {
+                self.newlines += 1;
             }
-            scan += 1;
-            continue;
-        }
-        if scan_double {
-            if c == '\\' {
-                scan_escaped = true;
-            } else if c == '"' {
-                scan_double = false;
-            }
-            scan += 1;
-            continue;
-        }
-        match c {
-            '\\' => scan_escaped = true,
-            '\'' => scan_single = true,
-            '"' => scan_double = true,
-            '$' if chars.get(scan + 1) == Some(&'$') => {
-                scan += 1;
-            }
-            '$' if chars.get(scan + 1) == Some(&'\'') => {
-                scan_ansi = true;
-                scan += 1;
-            }
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    closed = true;
-                    scan += 1;
-                    break;
+            self.pos += 1;
+            if self.escaped {
+                self.escaped = false;
+            } else if self.ansi {
+                if c == '\\' {
+                    self.escaped = true;
+                } else if c == '\'' {
+                    self.ansi = false;
+                }
+            } else if self.single {
+                if c == '\'' {
+                    self.single = false;
+                }
+            } else if self.double {
+                if c == '\\' {
+                    self.escaped = true;
+                } else if c == '"' {
+                    self.double = false;
+                }
+            } else {
+                match c {
+                    '\\' => self.escaped = true,
+                    '\'' => self.single = true,
+                    '"' => self.double = true,
+                    '$' if chars.get(self.pos) == Some(&'$') => self.pos += 1,
+                    '$' if chars.get(self.pos) == Some(&'\'') => {
+                        self.ansi = true;
+                        self.pos += 1;
+                    }
+                    '{' => self.depth += 1,
+                    '}' => {
+                        self.depth -= 1;
+                        if self.depth == 0 {
+                            return true;
+                        }
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
         }
-        scan += 1;
+        false
     }
-    (scan, newlines, closed)
 }
 
 /// Standalone corrected `skip_parenthesized_unit`: given the char slice and

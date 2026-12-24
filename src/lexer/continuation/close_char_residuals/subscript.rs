@@ -42,6 +42,9 @@ pub(crate) struct SubscriptResidualState {
     /// (parse.y:5635: the subscript owns everything ahead of any other
     /// construct).
     pub(crate) reported: Option<(usize, bool)>,
+    /// A `${` body still open at the end of the buffer: the next advance
+    /// reads on inside it instead of restarting at the `${`.
+    open_brace: Option<crate::lexer::skip::BracedUnitScan>,
 }
 
 impl Default for SubscriptResidualState {
@@ -59,6 +62,7 @@ impl Default for SubscriptResidualState {
             element_start: false,
             line: 1,
             reported: None,
+            open_brace: None,
         }
     }
 }
@@ -109,6 +113,16 @@ pub(crate) fn subscript_residuals_advance(
 ) -> Option<SubscriptResidualPark> {
     let mut index = from.min(chars.len());
     let mut park: Option<SubscriptResidualPark> = None;
+
+    if let Some(mut body) = state.open_brace.take() {
+        if !body.advance(chars) {
+            state.open_brace = Some(body);
+            return None;
+        }
+        state.line += body.newlines;
+        state.word.clear();
+        index = body.pos;
+    }
 
     while index < chars.len() {
         let ch = chars[index];
@@ -233,88 +247,17 @@ pub(crate) fn subscript_residuals_advance(
                 // (a longer buffer may close it and reveal a later `[`);
                 // the oracle consumed it to the buffer end and returned no
                 // report, so the committed state matches that prefix.
-                let mut depth = 1usize;
-                let mut scan = index + 2;
-                let mut scan_single = false;
-                let mut scan_double = false;
-                let mut scan_ansi = false;
-                let mut scan_escaped = false;
-                let mut closed = false;
-                // The park snapshot must be the state AT the `${` (before
-                // this arm's line-count mutations) — the re-derivation on a
-                // longer buffer re-counts the body's newlines.
-                let park_snapshot = park.is_none().then(|| state.clone());
-                while scan < chars.len() {
-                    let c = chars[scan];
-                    if c == '\n' {
-                        state.line += 1;
-                    }
-                    if scan_escaped {
-                        scan_escaped = false;
-                        scan += 1;
-                        continue;
-                    }
-                    if scan_ansi {
-                        if c == '\\' {
-                            scan_escaped = true;
-                        } else if c == '\'' {
-                            scan_ansi = false;
-                        }
-                        scan += 1;
-                        continue;
-                    }
-                    if scan_single {
-                        if c == '\'' {
-                            scan_single = false;
-                        }
-                        scan += 1;
-                        continue;
-                    }
-                    if scan_double {
-                        if c == '\\' {
-                            scan_escaped = true;
-                        } else if c == '"' {
-                            scan_double = false;
-                        }
-                        scan += 1;
-                        continue;
-                    }
-                    match c {
-                        '\\' => scan_escaped = true,
-                        '\'' => scan_single = true,
-                        '"' => scan_double = true,
-                        '$' if chars.get(scan + 1) == Some(&'$') => {
-                            scan += 1;
-                        }
-                        '$' if chars.get(scan + 1) == Some(&'$') => {
-                            scan += 1;
-                        }
-                        '$' if chars.get(scan + 1) == Some(&'\'') => {
-                            scan_ansi = true;
-                            scan += 1;
-                        }
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                closed = true;
-                                scan += 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    scan += 1;
+                let mut body = crate::lexer::skip::BracedUnitScan::new(index + 1);
+                if body.advance(chars) {
+                    state.line += body.newlines;
+                    index = body.pos;
+                } else if park.is_none() {
+                    state.open_brace = Some(body);
+                    return None;
+                } else {
+                    state.line += body.newlines;
+                    index = chars.len();
                 }
-                if !closed {
-                    if let Some(snapshot) = park_snapshot {
-                        park = Some(SubscriptResidualPark {
-                            pos: index,
-                            snapshot,
-                        });
-                    }
-                }
-                index = scan;
                 state.word.clear();
                 continue;
             }

@@ -47,7 +47,7 @@ pub(crate) use stdin_scan::unclosed_compound_open_line;
 use stdin_scan::{
     function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name,
     stdin_heredoc_declarations_with_state, stdin_source_is_function_signature,
-    strip_word_initial_comment_spans, CommentAwareScan,
+    strip_word_initial_comment_spans, CommentAwareScan, SignatureScan,
 };
 pub use stdin_scan::{
     heredoc_delimiter_unclosed_quote, line_paren_delta, stdin_heredoc_declarations,
@@ -1594,6 +1594,9 @@ pub(super) struct GroupTextScans {
     close_char: Option<ScanCheckpoint<crate::lexer::CloseCharResidualState>>,
     fnbody_brace: Option<ScanCheckpoint<FnBodyResidualState>>,
     fnbody_paren: Option<ScanCheckpoint<FnBodyResidualState>>,
+    signature: SignatureScan,
+    /// Built at the first use, after `extglob_seed` is set.
+    extglob: Option<crate::lexer::ExtglobScan>,
 }
 
 impl GroupTextScans {
@@ -1630,6 +1633,8 @@ impl GroupTextScans {
                 resume: 0,
                 snapshot: FnBodyResidualState::default(),
             }),
+            signature: SignatureScan::new(),
+            extglob: None,
         }
     }
 
@@ -1637,6 +1642,7 @@ impl GroupTextScans {
     /// pushed into `pending`, newline included).
     fn push_raw_line(&mut self, raw: &str) {
         self.chars.extend(raw.chars());
+        self.signature.push(raw);
     }
 
     /// The parked equivalent of `stdin_source_text_needs_more(pending,
@@ -1683,10 +1689,18 @@ impl GroupTextScans {
         // rubash#3229: an unclosed extglob pattern group
         // (parse.y:5466-5489) — word-internal, so no parked machine
         // above can see it (the word tokenizer folds the group into
-        // the word). A fresh probe over the pending text instead; the
-        // scan's operator-byte fast reject keeps it at memchr speed
-        // for the groups that carry no group opener.
-        if crate::lexer::unclosed_extglob_group_line(pending, self.extglob_seed).is_some() {
+        // the word).
+        let extglob_seed = self.extglob_seed;
+        let extglob_open = self
+            .extglob
+            .get_or_insert_with(|| crate::lexer::ExtglobScan::new(extglob_seed))
+            .advance(&self.chars);
+        debug_assert_eq!(
+            extglob_open,
+            crate::lexer::unclosed_extglob_group_line(pending, extglob_seed),
+            "resumed extglob scan differs on {pending:?}"
+        );
+        if extglob_open.is_some() {
             return true;
         }
         // parse.y:5379-5384: trailing unquoted backslash keeps the line
@@ -1694,9 +1708,13 @@ impl GroupTextScans {
         if crate::lexer::stdin_line_ends_with_continuation(pending) {
             return true;
         }
-        // O(tail) fresh probe (fast-reject on the last char / `function `
-        // prefix; the peel only runs on signature-shaped tails).
-        if stdin_source_is_function_signature(pending) {
+        let signature = self.signature.is_signature();
+        debug_assert_eq!(
+            signature,
+            stdin_source_is_function_signature(pending),
+            "resumed signature scan differs on {pending:?}"
+        );
+        if signature {
             return true;
         }
         if self.advance_fnbody('{', pending) {
@@ -7847,3 +7865,6 @@ pub fn read_script_bytes(path: &std::path::Path) -> std::io::Result<String> {
 #[cfg(test)]
 #[path = "../script_driver_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod reading_scan_tests;
