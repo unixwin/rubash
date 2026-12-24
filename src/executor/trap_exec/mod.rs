@@ -1006,7 +1006,17 @@ impl Executor {
         dynamic: bool,
         file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
+        // A File parked by another walk reaches this bind too: only a
+        // plain filesystem spelling may skip the socket question.
+        let file_fd = if !crate::special_paths::is_net_redirect_target(&target)
+            && matches!(
+                crate::special_paths::classify_special_path(&target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            ) {
+            FileFd::from_filesystem_file(file, target.clone().into())
+        } else {
+            FileFd::from_redirect_file(file, target.clone().into())
+        };
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));

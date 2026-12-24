@@ -167,6 +167,7 @@ impl Executor {
                         Some(crate::shell::state::CwdAnchor {
                             path: cwd.to_path_buf(),
                             dir: std::sync::Arc::new(dir),
+                            identity: Default::default(),
                         });
                 }
             }
@@ -251,11 +252,10 @@ impl Executor {
                 let anchor = self.shell_state.cwd_anchor.borrow();
                 anchor.as_ref().and_then(|anchor| {
                     if anchor.path == cwd {
-                        anchor
-                            .dir
-                            .metadata()
-                            .ok()
-                            .map(|meta| (meta.dev(), meta.ino()))
+                        anchor.identity.get().copied().or_else(|| {
+                            let meta = anchor.dir.metadata().ok()?;
+                            Some(*anchor.identity.get_or_init(|| (meta.dev(), meta.ino())))
+                        })
                     } else {
                         None
                     }
