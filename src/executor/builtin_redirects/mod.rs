@@ -245,7 +245,7 @@ impl Executor {
     /// the caller records only after both pass), so the command's
     /// later walks skip the probe battery for it (see
     /// Executor::redirect_probe_verdicts).
-    fn record_redirect_probe_verdict(
+    pub(in crate::executor) fn record_redirect_probe_verdict(
         &self,
         position: usize,
         target: &str,
@@ -255,6 +255,26 @@ impl Executor {
             position,
             (target.to_string(), self.preopened_generation.get(), verdict),
         );
+    }
+
+    /// Whether an earlier walk of this command already proved that the
+    /// plain filesystem `< word` at `position` opens. GNU opens each
+    /// redirection once (redir.c do_redirections -> redir_open); the
+    /// later walks' read-only probes of a plain path repeat that open
+    /// and add nothing. Fd-alias, device and net spellings keep their
+    /// own probes: their answer depends on the position in the list.
+    pub(in crate::executor) fn input_open_already_probed(
+        &self,
+        position: usize,
+        target: &str,
+    ) -> bool {
+        redirect_target_fd(target).is_none()
+            && matches!(
+                crate::special_paths::classify_special_path(target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            )
+            && !crate::special_paths::is_net_redirect_target(target)
+            && self.redirect_probe_verdict(position, target).is_some()
     }
 
     /// rubash#4325: the verdict an earlier walk of this command
