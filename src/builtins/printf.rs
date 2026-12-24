@@ -1152,6 +1152,10 @@ fn render(
     env_vars: &mut crate::shell::var_table::VarTable,
     to_var: bool,
 ) -> RenderedPrintf {
+    // An empty format still starts one pass but has no ops to cache.
+    if format.is_empty() {
+        return render_program(&[], args, env_vars, to_var);
+    }
     program::with_compiled(format, |ops| render_program(ops, args, env_vars, to_var))
 }
 

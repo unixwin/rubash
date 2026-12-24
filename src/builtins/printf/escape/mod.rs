@@ -2,6 +2,7 @@ mod quote;
 
 pub(super) use quote::shell_quote_form;
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::executor::substitution_metadata::encode_raw_byte_marker;
@@ -160,33 +161,30 @@ pub(super) fn raw_text_len(value: &str) -> usize {
 /// stopped the output, and an optional bare builtin_error body for the
 /// missing-digit diagnostics (GNU tescape: builtin_error only, exit status
 /// unaffected).
-pub(super) fn expand_percent_b(value: &str) -> (String, bool, Option<String>) {
-    // Fast path: plain %b argument without any backslash escape.
-    if !value.as_bytes().contains(&b'\\') {
-        return (value.to_string(), false, None);
-    }
+pub(super) fn expand_percent_b(value: &str) -> (Cow<'_, str>, bool, Option<String>) {
+    // GNU printf.def:1176 bexpand walks only the unconsumed suffix.
+    // Carry the split forward so neither plain text nor an escape prefix
+    // needs a second search. Unescaped operands can stay borrowed.
+    let Some(mut parts) = value.split_once('\\') else {
+        return (Cow::Borrowed(value), false, None);
+    };
 
     let mut output = String::with_capacity(value.len());
-    let mut rest = value;
     let mut stop_output = false;
     let mut diagnostic = None;
 
-    while let Some(bs) = rest.as_bytes().iter().position(|&b| b == b'\\') {
-        if bs > 0 {
-            output.push_str(&rest[..bs]);
-        }
-        let after_bs = &rest[bs + 1..];
+    loop {
+        let (literal, after_bs) = parts;
+        output.push_str(literal);
         let mut chars = after_bs.chars();
         let Some(esc) = chars.next() else {
             output.push('\\');
-            rest = "";
             break;
         };
         let mut tail = chars.as_str();
         match esc {
             'c' => {
                 stop_output = true;
-                rest = "";
                 break;
             }
             'a' => output.push('\x07'),
@@ -249,14 +247,13 @@ pub(super) fn expand_percent_b(value: &str) -> (String, bool, Option<String>) {
                 output.push(other);
             }
         }
-        rest = tail;
+        let Some(next) = tail.split_once('\\') else {
+            output.push_str(tail);
+            break;
+        };
+        parts = next;
     }
-
-    if !stop_output && !rest.is_empty() {
-        output.push_str(rest);
-    }
-
-    (output, stop_output, diagnostic)
+    (Cow::Owned(output), stop_output, diagnostic)
 }
 
 #[inline]
@@ -401,16 +398,16 @@ mod zero_alloc_tests {
     fn percent_b_and_shell_quote_fast_paths_match_gnu() {
         assert_eq!(
             expand_percent_b("plain_text"),
-            ("plain_text".to_string(), false, None)
+            (Cow::Borrowed("plain_text"), false, None)
         );
         assert_eq!(
             expand_percent_b("a\\tb\\x41\\0101\\cignored"),
-            ("a\tbAA".to_string(), true, None)
+            (Cow::Owned("a\tbAA".to_string()), true, None)
         );
         assert_eq!(
             expand_percent_b("bad\\x"),
             (
-                "bad\\x".to_string(),
+                Cow::Owned("bad\\x".to_string()),
                 false,
                 Some("printf: missing hex digit for \\x".to_string())
             )

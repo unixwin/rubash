@@ -71,9 +71,6 @@ pub(super) fn format_value<'a>(
     };
     let rendered: Cow<'_, str> = match spec.specifier {
         's' | 'S' => truncate_precision_str(value, effective_precision, byte_mode),
-        'b' if !value.as_bytes().contains(&b'\\') => {
-            truncate_precision_str(value, effective_precision, byte_mode)
-        }
         'b' => {
             let (expanded, stop, diagnostic) = expand_percent_b(value);
             stop_output = stop;
@@ -82,7 +79,12 @@ pub(super) fn format_value<'a>(
             if let Some(body) = diagnostic {
                 diagnostics.push((body, false));
             }
-            truncate_precision_locale(expanded, effective_precision, byte_mode).into()
+            match expanded {
+                Cow::Borrowed(text) => truncate_precision_str(text, effective_precision, byte_mode),
+                Cow::Owned(text) => {
+                    truncate_precision_locale(text, effective_precision, byte_mode).into()
+                }
+            }
         }
         'q' => truncate_precision_locale(
             shell_quote_form(value, spec.alternate_form),
