@@ -6219,6 +6219,17 @@ impl Executor {
         child.stdout(writer);
         child.stderr(self.procsub_plan_stdio(Some(&stderr_disposition)));
         self.stamp_spawn_cwd(&mut child);
+        // mint_respawn_proof already made its fd (>= 100) inheritable.
+        // With no ambient pins, only stdio is remapped, so the proof
+        // survives at its own number just as in the output procsub.
+        // On Linux an otherwise redundant pre_exec hook would force
+        // std to fork and synchronize exec over a socketpair instead
+        // of letting it use posix_spawn. Keep the hook after any pins
+        // and preserve the existing spawn path on other platforms.
+        #[cfg(unix)]
+        let proof_for_pre_exec = respawn_proof
+            .as_ref()
+            .filter(|_| !cfg!(target_os = "linux") || !ambient_pins.is_empty());
         // A foreign child ignores the __RUBASH_FD_* env stamps: it
         // needs the descriptors themselves at their slot numbers
         // (rubash#1626's pin transport, reused). The pins are the
@@ -6237,10 +6248,9 @@ impl Executor {
         // rubash#3300: a SEPARATE pre_exec closure for the proof —
         // never appended to ambient_pins (the pin pass skips
         // anonymous pipes, so the proof would be dropped there). The
-        // mint already cleared CLOEXEC; re-clear here so the fd
-        // survives exec at its number.
+        // hook runs after slot remapping.
         #[cfg(unix)]
-        if let Some((proof_fd, _)) = respawn_proof {
+        if let Some(&(proof_fd, _)) = proof_for_pre_exec {
             use std::os::unix::process::CommandExt;
             unsafe {
                 child.pre_exec(move || {

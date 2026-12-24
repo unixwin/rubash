@@ -132,6 +132,26 @@ fn mapfile_bounded_forms_stay_streamed_and_correct() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn bounded_mapfile_preserves_producer_identity_and_wait_status() {
+    // GNU subst.c:6362 process_substitute and jobs.c:3064 wait_for.
+    // No extra fds to pin. The producer must still be its own shell,
+    // with the real pid in $! and its status available after the read.
+    let (stdout, stderr, code) = rubash(
+        r#"n=BASHPID
+x=parent
+mapfile -t -n 1 a < <(x=child; printf '%s %s %s\n' "${!n}" "$x" "$BASH_SUBSHELL"; exit 17)
+p=$!
+[[ ${a[0]} == "$p child 1" && $p != "$BASHPID" ]] && echo real
+wait "$p"; echo "$? $x"
+kill -0 "$p" 2>/dev/null; echo "$?""#,
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stdout, "real\n17 parent\n1\n");
+    assert_eq!(stderr, "");
+}
+
+#[test]
 fn mapfile_function_shadow_bypasses_drain_form() {
     // A function named mapfile runs instead of the builtin; the
     // redirect still materializes (streamed) and the function sees
