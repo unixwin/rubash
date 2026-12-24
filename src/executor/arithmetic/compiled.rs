@@ -162,8 +162,13 @@ fn expr_admissible_for_compile(input: &[u8]) -> bool {
 pub(in crate::executor::arithmetic) fn lookup_or_compile(
     normalized: &str,
 ) -> Option<Rc<CompiledArithExpr>> {
+    lookup_or_compile_noting_miss(normalized).map(|(compiled, _)| compiled)
+}
+
+/// `lookup_or_compile`, and whether the expression was compiled just now.
+fn lookup_or_compile_noting_miss(normalized: &str) -> Option<(Rc<CompiledArithExpr>, bool)> {
     if let Some(hit) = ARITH_COMPILE_CACHE.with(|cache| cache.borrow_mut().get(normalized)) {
-        return Some(hit);
+        return Some((hit, false));
     }
     let compiled = Rc::new(compile_arith_expr(normalized)?);
     ARITH_COMPILE_CACHE.with(|cache| {
@@ -171,7 +176,7 @@ pub(in crate::executor::arithmetic) fn lookup_or_compile(
             .borrow_mut()
             .insert(normalized.to_string(), Rc::clone(&compiled));
     });
-    Some(compiled)
+    Some((compiled, true))
 }
 
 fn compile_arith_expr(expression: &str) -> Option<CompiledArithExpr> {
@@ -1188,7 +1193,7 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_with_executor(
     {
         return None;
     }
-    let compiled = lookup_or_compile(expression)?;
+    let (compiled, first) = lookup_or_compile_noting_miss(expression)?;
     if !compiled.fast_names_safe {
         return None;
     }
@@ -1246,6 +1251,11 @@ pub(in crate::executor::arithmetic) fn eval_compiled_fast_with_executor(
                 }
             }
         }
+    }
+    // This route answers before the evaluator that fills the parse cache, so
+    // a shape the cache specializes is handed to it from here.
+    if first {
+        crate::executor::arithmetic::arith_parse_cache_admit(expression, true);
     }
     Some(result)
 }

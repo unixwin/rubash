@@ -5232,8 +5232,8 @@ fn eval_mutable_arith_result(
         if let Some(result) = result {
             return (Some(result), None);
         }
-    } else if let Some((kind, slot)) = arith_parse_cache_try_admit(value) {
-        arith_parse_cache_store(slot, value.to_string(), no_expand, kind);
+    } else {
+        arith_parse_cache_admit(value, no_expand);
     }
     let normalized = normalize_arithmetic_quotes(value);
     if normalized.trim().is_empty() {
@@ -6425,6 +6425,12 @@ fn arith_parse_cache_exec_cached(
         }
         None
     })
+}
+
+fn arith_parse_cache_admit(expression: &str, no_expand: bool) {
+    if let Some((kind, slot)) = arith_parse_cache_try_admit(expression) {
+        arith_parse_cache_store(slot, expression.to_string(), no_expand, kind);
+    }
 }
 
 fn arith_parse_cache_store(
