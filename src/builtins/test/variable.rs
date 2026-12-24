@@ -32,13 +32,12 @@ fn dash_v_nameref_verdict(
         Some(index) => (&operand[..index], &operand[index..]),
         None => (operand, ""),
     };
-    let namerefs = marked_vars(env_vars, NAMEREF_VARS);
-    if !namerefs.iter().any(|marked| marked == base) {
+    if !env_vars.is_marked(NAMEREF_VARS, base) {
         return None;
     }
     let mut current = base.to_string();
     for level in 1..=9 {
-        if !namerefs.iter().any(|marked| marked == &current) {
+        if !env_vars.is_marked(NAMEREF_VARS, &current) {
             if current.contains('[') {
                 return Some(false);
             }
@@ -117,9 +116,7 @@ pub(crate) fn variable_is_set(
         .strip_suffix("[@]")
         .or_else(|| operand.strip_suffix("[*]"))
     {
-        let arrays = marked_vars(env_vars, ARRAY_VARS);
-        let assocs = marked_vars(env_vars, ASSOC_VARS);
-        if assocs.iter().any(|marked| marked == name) {
+        if env_vars.is_marked(ASSOC_VARS, name) {
             // GNU test.c:664-681 unary_operator `-v` (test.def -v): the
             // operand already went through word expansion once, so
             // `a[@]`/`a[*]` arrive with AV_ALLOWALL. Under the default
@@ -144,7 +141,7 @@ pub(crate) fn variable_is_set(
                 .map(|value| assoc_is_nonempty(value))
                 .unwrap_or(false);
         }
-        if arrays.iter().any(|marked| marked == name) {
+        if env_vars.is_marked(ARRAY_VARS, name) {
             return env_vars
                 .get(name)
                 .map(|value| StorageIndexScan::new(value).next_index().is_some())
@@ -171,13 +168,11 @@ pub(crate) fn variable_is_set(
     }
 
     if let Some((name, subscript)) = parse_array_subscript(operand) {
-        let arrays = marked_vars(env_vars, ARRAY_VARS);
-        let assocs = marked_vars(env_vars, ASSOC_VARS);
         let Some(value) = env_vars.get(name) else {
             return subscript == "0" && dynamic_parameter_is_set(name, env_vars);
         };
 
-        if assocs.iter().any(|marked| marked == name) {
+        if env_vars.is_marked(ASSOC_VARS, name) {
             // The executor's -v pre-pass (rewrite_operand_array_subscript)
             // hex-encodes the resolved key behind the \x1e carrier so `]`,
             // `=` or quoting inside a key cannot corrupt the re-parse.
@@ -186,7 +181,7 @@ pub(crate) fn variable_is_set(
             return assoc_key_is_set(value, &key);
         }
 
-        if arrays.iter().any(|marked| marked == name) || is_array_storage(value) {
+        if env_vars.is_marked(ARRAY_VARS, name) || is_array_storage(value) {
             // GNU arrayfunc.c:1373-1377 array_expand_index clears
             // this_command_name around evalexp (rubash#3295).
             let index = {
@@ -202,15 +197,13 @@ pub(crate) fn variable_is_set(
         return subscript == "0" && (!value.is_empty() || env_vars.contains_key(name));
     }
 
-    let arrays = marked_vars(env_vars, ARRAY_VARS);
-    let assocs = marked_vars(env_vars, ASSOC_VARS);
-    if assocs.iter().any(|marked| marked == operand) {
+    if env_vars.is_marked(ASSOC_VARS, operand) {
         return env_vars
             .get(operand)
             .map(|value| assoc_key_is_set(value, "0"))
             .unwrap_or(false);
     }
-    if arrays.iter().any(|marked| marked == operand) {
+    if env_vars.is_marked(ARRAY_VARS, operand) {
         return env_vars
             .get(operand)
             .map(|value| array_index_is_set(value, 0))
@@ -224,12 +217,6 @@ pub(crate) fn variable_is_set(
 // ordinary one; the UNSET_DYNAMIC_VARS mark records that unbind so `-v`
 // reports the name as unset.
 fn dynamic_parameter_is_set(name: &str, env_vars: &crate::shell::var_table::VarTable) -> bool {
-    if marked_vars(env_vars, UNSET_DYNAMIC_VARS)
-        .iter()
-        .any(|marked| marked == name)
-    {
-        return false;
-    }
     matches!(
         name,
         "EPOCHSECONDS"
@@ -248,7 +235,7 @@ fn dynamic_parameter_is_set(name: &str, env_vars: &crate::shell::var_table::VarT
             | "SHELLOPTS"
             | "BASHOPTS"
             | "PIPESTATUS"
-    )
+    ) && !env_vars.is_marked(UNSET_DYNAMIC_VARS, name)
 }
 
 fn parse_array_subscript(value: &str) -> Option<(&str, &str)> {
@@ -520,10 +507,4 @@ fn unquote_storage_value(value: &str) -> String {
         unquoted.push('\\');
     }
     unquoted
-}
-
-fn marked_vars(env_vars: &crate::shell::var_table::VarTable, key: &str) -> Vec<String> {
-    // Rendered from the structured flags, not the serialized string
-    // (writers stopped maintaining it per mark; #916).
-    env_vars.marked_names(key)
 }
