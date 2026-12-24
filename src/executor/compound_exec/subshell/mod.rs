@@ -273,7 +273,7 @@ impl Executor {
             // redirect failure in the forked child exits inverted — the
             // parent wait-side (:763) flips it back, netting status 1 with
             // no flip. Mark it so an enclosing `!` suppresses its flip.
-            if let Err(error) = self.prepare_compound_output_redirects(&stdio_redirect_cmd) {
+            if let Err(error) = self.prepare_compound_output_redirects(&stdio_redirect_cmd, false) {
                 if matches!(error, ExecuteError::IoError(_)) {
                     self.note_compound_redirect_failure();
                 }

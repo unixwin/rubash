@@ -4027,22 +4027,33 @@ impl Executor {
     /// Error contract is the apply pass's: an IoError from a create
     /// propagates to the wrapper, which adjudicates it through
     /// note_compound_redirect_failure (rubash#846) exactly as before.
+    ///
+    /// `retain` carries each created File on to the bind walk, which
+    /// adopts it as the entry's one open (GNU redir.c do_redirections
+    /// opens each entry once), as prepare_brace_group_redirects does.
+    /// The subshell passes false: it prepares a filtered copy of the
+    /// node, so list positions would not name the binder's entries.
     pub(in crate::executor) fn prepare_compound_output_redirects(
         &mut self,
         cmd: &CommandNode,
+        retain: bool,
     ) -> Result<(), ExecuteError> {
         for arm in compound_stdio_arms_in_parse_order(cmd) {
             match arm {
-                CompoundStdioArm::Out => self.prepare_compound_out_arm(cmd)?,
+                CompoundStdioArm::Out => self.prepare_compound_out_arm(cmd, retain)?,
                 CompoundStdioArm::Append => self.prepare_compound_append_arm(cmd)?,
-                CompoundStdioArm::Err => self.prepare_compound_err_arm(cmd)?,
+                CompoundStdioArm::Err => self.prepare_compound_err_arm(cmd, retain)?,
                 CompoundStdioArm::ErrAppend => self.prepare_compound_err_append_arm(cmd)?,
             }
         }
         Ok(())
     }
 
-    fn prepare_compound_out_arm(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
+    fn prepare_compound_out_arm(
+        &mut self,
+        cmd: &CommandNode,
+        retain: bool,
+    ) -> Result<(), ExecuteError> {
         if let Some(redirect) = cmd
             .redirect_out
             .as_deref()
@@ -4069,11 +4080,7 @@ impl Executor {
             // targets are entry-bound already (never created), and
             // closed targets (`>&-`) create nothing.
             if !is_closed_redirect_target(&expanded) && redirect_target_fd(&expanded).is_none() {
-                self.create_redirect_output_prepared_for(
-                    Some(redirect),
-                    &expanded,
-                    redirect.clobber,
-                )?;
+                self.create_compound_prologue_target(cmd, redirect, &expanded, retain)?;
             }
         }
         Ok(())
@@ -4101,7 +4108,11 @@ impl Executor {
         Ok(())
     }
 
-    fn prepare_compound_err_arm(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
+    fn prepare_compound_err_arm(
+        &mut self,
+        cmd: &CommandNode,
+        retain: bool,
+    ) -> Result<(), ExecuteError> {
         if let Some(redirect) = cmd
             .redirect_err
             .as_deref()
@@ -4126,11 +4137,7 @@ impl Executor {
                 && !is_closed_redirect_target(&expanded)
                 && !is_null_device(&expanded)
             {
-                self.create_redirect_output_prepared_for(
-                    Some(redirect),
-                    &expanded,
-                    redirect.clobber,
-                )?;
+                self.create_compound_prologue_target(cmd, redirect, &expanded, retain)?;
             }
         }
         Ok(())
@@ -4155,6 +4162,37 @@ impl Executor {
             if let Some(error) = self.redirect_target_arithmetic_error_as_execute_error(redirect) {
                 return Err(error);
             }
+        }
+        Ok(())
+    }
+
+    fn create_compound_prologue_target(
+        &mut self,
+        cmd: &CommandNode,
+        redirect: &Redirect,
+        target: &str,
+        retain: bool,
+    ) -> Result<(), ExecuteError> {
+        let opened = self.create_redirect_output_prepared_open_for(
+            Some(redirect),
+            target,
+            redirect.clobber,
+        )?;
+        // Devices keep their own open in the binder, and so does a
+        // `>&word` target: the binder opens the word, not "&word", and a
+        // File it never takes would hold a descriptor across the body.
+        let retain = retain
+            && !target.starts_with('&')
+            && matches!(
+                crate::special_paths::classify_special_path(target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            )
+            && !self.redirect_word_may_reach_descriptor(target);
+        if let Some(file) = opened.filter(|_| retain) {
+            self.retain_prepared_output_file(cmd, redirect, target, file);
+            // The binder adopts the File and never asks for the
+            // noclobber record, so it must not outlive this command.
+            self.take_noclobber_prepared_target(target);
         }
         Ok(())
     }
@@ -6565,7 +6603,30 @@ impl Executor {
             // fd 3 closed when fd 3 started closed: the probe held
             // fd 3, the application opened fd 4, the placement
             // dup2'd 4 onto 3, and the probe FileFd's Drop closed 3.
-            drop(self.take_pending_preopened(position, &target));
+            //
+            // The dispatch pregate may instead have opened the target
+            // for this walk to adopt (pregate_open_is_adopted). Only a
+            // list that is one plain truncating output takes that File
+            // over, at the probe point below; every other shape closes
+            // it here, and so does a word that can reach a descriptor:
+            // which number it names depends on the opens still to come.
+            let reaches_descriptor = std::cell::OnceCell::new();
+            let adopted_open = self
+                .take_pending_preopened(position, &target)
+                .filter(|_| {
+                    cmd.redirects.len() == 1
+                        && matches!(
+                            redirect.kind,
+                            crate::parser::RedirectKind::Output
+                                | crate::parser::RedirectKind::ClobberOutput
+                                | crate::parser::RedirectKind::CombinedOutput
+                        )
+                })
+                .filter(|_| {
+                    !*reaches_descriptor
+                        .get_or_init(|| self.redirect_word_may_reach_descriptor(&target))
+                })
+                .and_then(crate::executor::fd_table::FileFd::into_redirect_file);
             // rubash#3991: GNU's exec walk is undoable while the
             // list applies (execute_cmd.c:5619), so an entry's undo
             // save is a real descriptor a later entry of THIS list
@@ -6599,6 +6660,15 @@ impl Executor {
                         return Err(ExecuteError::ExitCode(1));
                     }
                     return Ok(Some(1));
+                };
+                let saves = if !saves.is_empty()
+                    && exec_undo_saves_are_unreadable(cmd, position, &target, &saves, || {
+                        *reaches_descriptor
+                            .get_or_init(|| self.redirect_word_may_reach_descriptor(&target))
+                    }) {
+                    Vec::new()
+                } else {
+                    saves
                 };
                 for (slot, source) in saves {
                     occupied_slots.insert(slot);
@@ -7115,7 +7185,9 @@ impl Executor {
                     // net targets likewise resolve only (rubash#1967).
                     // The append arm skips the probe: its bind open in
                     // set_fd_output_file is already the single open.
-                    let probed = if !is_null_device(&target) && !append {
+                    let probed = if adopted_open.is_some() && !append {
+                        adopted_open
+                    } else if !is_null_device(&target) && !append {
                         crate::executor::shell_options::probe_output_redirect_file(
                             self,
                             Some(redirect),
@@ -9069,6 +9141,46 @@ impl Executor {
             crate::parser::RedirectKind::Unknown => {}
         }
         Some(saves)
+    }
+
+    /// Whether opening this file word could land on a descriptor of the
+    /// shell itself: a /dev or /proc spelling, a name inside a directory
+    /// under /proc (`10` with /proc/self/fd as the directory), or a
+    /// symbolic link leading to one of those (`s` -> /dev/fd/10). Any
+    /// other link is an ordinary file word.
+    fn redirect_word_may_reach_descriptor(&self, target: &str) -> bool {
+        let word = target.strip_prefix('&').unwrap_or(target);
+        if word == "/dev/null" {
+            return false;
+        }
+        if word.starts_with("/dev/") || word.starts_with("/proc/") {
+            return true;
+        }
+        // the path the open itself takes: a subshell's `cd` moves only
+        // the shell's cwd, not the process's
+        let mut path = self.session_path(
+            self.redirect_target_filesystem_path_for_write(&self.redirect_output_path_target(word)),
+        );
+        // the kernel gives up after 40 links (ELOOP)
+        for _ in 0..40 {
+            let Ok(to) = std::fs::read_link(&path) else {
+                return false;
+            };
+            let Some(dir) = path.parent() else {
+                return false;
+            };
+            if std::fs::canonicalize(dir).is_ok_and(|dir| dir.starts_with("/proc"))
+                || ["/proc", "/dev/fd", "/dev/std"].iter().any(|root| {
+                    to.as_os_str()
+                        .as_encoded_bytes()
+                        .starts_with(root.as_bytes())
+                })
+            {
+                return true;
+            }
+            path = dir.join(to);
+        }
+        false
     }
 
     /// rubash#3991: register one fixed entry's undo saves into the
@@ -11817,7 +11929,7 @@ pub(in crate::executor) fn command_own_numbered_slots(
     slots
 }
 
-fn exec_has_only_redirects(cmd: &CommandNode) -> bool {
+pub(in crate::executor) fn exec_has_only_redirects(cmd: &CommandNode) -> bool {
     if cmd.words.len() == 1 {
         return true;
     }
@@ -11919,4 +12031,49 @@ fn compound_stdio_arms_in_parse_order(command: &CommandNode) -> Vec<CompoundStdi
         .collect();
     order.sort_by_key(|(position, _)| *position);
     order.into_iter().map(|(_, arm)| arm).collect()
+}
+
+/// Whether no later reader can see the undo saves the `exec` walk would
+/// materialize for the entry at `position`. GNU's saves are real
+/// descriptors (redir.c add_undo_redirect), so they can be named by a
+/// later entry of the same list, by a later `{var}` allocation, or by
+/// the entry itself when it is a dup: add_undo_redirect runs before the
+/// dup2, so a save that lands on the dup source is read by it (only
+/// when no number from 10 up is free: `ulimit -n 10; exec 1>&3`). A
+/// file word is opened before its save exists. When none of those
+/// readers exists the save is created only to be closed again.
+fn exec_undo_saves_are_unreadable(
+    cmd: &CommandNode,
+    position: usize,
+    target: &str,
+    saves: &[(u32, u32)],
+    reaches_descriptor: impl FnOnce() -> bool,
+) -> bool {
+    use crate::parser::RedirectKind;
+    if position + 1 != cmd.redirects.len()
+        || !cmd.heredoc_redirects.is_empty()
+        || cmd.here_string.is_some()
+        || cmd.here_string_carrier.is_some()
+    {
+        return false;
+    }
+    match cmd.redirects[position].kind {
+        RedirectKind::CloseInput | RedirectKind::CloseOutput => true,
+        RedirectKind::Input
+        | RedirectKind::Output
+        | RedirectKind::Append
+        | RedirectKind::ClobberOutput
+        | RedirectKind::ReadWrite
+        | RedirectKind::CombinedOutput
+        | RedirectKind::CombinedAppend
+        | RedirectKind::DuplicateInput
+        | RedirectKind::DuplicateOutput => match redirect_target_fd_and_move(target) {
+            Some((source_fd, _)) => !saves.iter().any(|(slot, _)| *slot == source_fd),
+            // A file word. GNU opens it before the save exists; this walk
+            // saves first, so a word that can reach a descriptor keeps
+            // its saves (redirect_word_may_reach_descriptor).
+            None => !reaches_descriptor(),
+        },
+        _ => false,
+    }
 }

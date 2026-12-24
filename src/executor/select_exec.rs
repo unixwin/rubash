@@ -152,7 +152,7 @@ impl Executor {
                 group_outputs = Vec::new();
                 cmd
             };
-        let result = self.prepare_compound_output_redirects(redirect_cmd);
+        let result = self.prepare_compound_output_redirects(redirect_cmd, true);
         let status = self.exit_code;
         if let Err(error) = result {
             // rubash#846 (GNU execute_cmd.c:854-883): the select's OWN
