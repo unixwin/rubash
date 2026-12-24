@@ -106,6 +106,11 @@ fn operator(rest: &str) -> Option<BracedOp<'_>> {
     let Some(&first) = bytes.first() else {
         return Some(BracedOp::Value);
     };
+    // `${sé}`: no operator starts with a multibyte character, and the byte
+    // offsets below would split it.
+    if !first.is_ascii() {
+        return None;
+    }
     let doubled = bytes.get(1) == Some(&first);
     let tail = &rest[1 + usize::from(doubled)..];
     match first {
@@ -249,6 +254,8 @@ mod tests {
             "${s@Z}",
             "${s@QQ}",
             "${!s@Q}",
+            "${sé}",
+            "${s[0]中}",
         ] {
             assert_eq!(parse_braced_word(word), None, "{word}");
         }

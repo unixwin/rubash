@@ -409,13 +409,15 @@ pub(in crate::executor) enum Anchor {
 
 /// Whether every raw-byte marker in `pattern` carries an ASCII byte. Such a
 /// pattern cannot match part of a multibyte character, so char units serve.
+/// A doubled sentinel (a literal U+E000) is no such marker: what follows it may
+/// be the second half of a pair with any byte.
 pub(super) fn raw_bytes_are_ascii(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
         if ch as u32 == RAW_BYTE_MARKER_ESCAPE
-            && !chars
-                .next()
-                .is_some_and(|next| (next as u32) < RAW_BYTE_MARKER_FIRST + 0x80)
+            && !chars.next().is_some_and(|next| {
+                (RAW_BYTE_MARKER_FIRST..RAW_BYTE_MARKER_FIRST + 0x80).contains(&(next as u32))
+            })
         {
             return false;
         }
@@ -423,9 +425,26 @@ pub(super) fn raw_bytes_are_ascii(pattern: &str) -> bool {
     true
 }
 
+/// Whether `pattern` spells a literal character of the byte-char range. Staging
+/// drops its escape, after which it reads as the byte that byte-char carries.
+/// The second half of a raw-byte pair is not a literal.
+fn has_literal_byte_char(pattern: &str) -> bool {
+    let mut after_escape = false;
+    pattern.chars().any(|ch| {
+        let literal =
+            !after_escape && (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&(ch as u32));
+        after_escape = ch as u32 == RAW_BYTE_MARKER_ESCAPE;
+        literal
+    })
+}
+
 /// The pattern as one unit per byte, for matching against raw value bytes:
 /// a literal private-use character is as many bytes as any other text.
+/// `None` when staging would confuse such a character with a byte.
 fn byte_pattern_units(pattern: &str) -> Option<Vec<char>> {
+    if has_literal_byte_char(pattern) {
+        return None;
+    }
     let mut units = Vec::new();
     for ch in stage_pattern_match_units(pattern, false) {
         let code = ch as u32;

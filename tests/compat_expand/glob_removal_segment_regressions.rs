@@ -81,3 +81,22 @@ fn one_end_removals_and_character_loop() {
         "<a><é><:><b></><c><*><d>\n2013811783 913\n 78 ee 80 80 7c 78 7c 79 7c 7c\n",
     );
 }
+
+// U+E100..U+E1FF is also how the matcher spells a byte; a literal one in the
+// pattern is three bytes.
+#[test]
+fn byte_locale_literal_private_use_beside_multibyte() {
+    check(
+        r##"LC_ALL=C; c=$'\356\204\243'; p=é$c; v=${p}b; w=b$p; printf '%s|' "${v#$p}" "${v##"$p"}" "${v#*$c}" "${w%$p}" "${w%%"$p"}" "${w%$c*}" | od -An -tx1"##,
+        " 62 7c 62 7c 62 7c 62 7c 62 7c 62 c3 a9 7c\n",
+    );
+}
+
+// The storage form of U+E000 doubles the raw-byte sentinel.
+#[test]
+fn private_use_sentinel_before_an_invalid_byte() {
+    check(
+        r##"p=$'\356\200\200\356'; v=$p$'\207\203cbc'; printf '%s|' "${v#$p}" "${v##"$p"}" "${v#$p?}" | od -An -tx1"##,
+        " 87 83 63 62 63 7c 87 83 63 62 63 7c 83 63 62 63\n 7c\n",
+    );
+}

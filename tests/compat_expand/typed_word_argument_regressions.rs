@@ -41,3 +41,11 @@ fn computed_names_are_not_taken_as_stored() {
         "same\nsame\nsame\nv10 100\nsame\nsame\nsame\n7 a7b 7\n",
     );
 }
+
+#[test]
+fn a_multibyte_name_tail_is_a_bad_substitution() {
+    check(
+        "s=abc\necho x${sé}\necho \"a $?\"\n: \"x${s中}y\"\necho \"b $?\"\nprintf '%s\\n' x${s[0]é}\necho \"c $?\"\ny=x${sé}\necho \"d $? $s\"\n",
+        "a 1\nb 1\nc 1\nd 1 abc\n",
+    );
+}
