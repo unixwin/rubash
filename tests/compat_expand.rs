@@ -4,6 +4,9 @@ mod arith_cache_fallback_regressions;
 #[path = "compat_expand/array_compound_quote_regressions.rs"]
 mod array_compound_quote_regressions;
 
+#[path = "compat_expand/array_length_view_regressions.rs"]
+mod array_length_view_regressions;
+
 #[path = "compat_expand/array_store_parity.rs"]
 mod array_store_parity;
 
@@ -18,6 +21,9 @@ mod assignment_chain_regressions;
 
 #[path = "compat_expand/assignment_quote_roundtrip_regressions.rs"]
 mod assignment_quote_roundtrip_regressions;
+
+#[path = "compat_expand/brace_inert_word_regressions.rs"]
+mod brace_inert_word_regressions;
 
 #[path = "compat_expand/carrier_byte_class_regressions.rs"]
 mod carrier_byte_class_regressions;
@@ -65,3 +71,6 @@ mod word_byte_char_matching_regressions;
 
 #[path = "compat_expand/wt56_dolbrace_first_close_regressions.rs"]
 mod wt56_dolbrace_first_close_regressions;
+
+#[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
+mod glob_patsub_single_pass_regressions;
