@@ -1,10 +1,42 @@
 use super::*;
 
 impl Executor {
+    fn shift_positional_window(&mut self, amount: usize) {
+        self.shell_state.positional_offset += amount;
+        let offset = self.shell_state.positional_offset;
+        let len = self.shell_state.positional_params.len();
+        if offset >= len {
+            self.shell_state.positional_params.clear();
+            self.shell_state.positional_offset = 0;
+        } else if offset > 1024 && offset >= len / 2 {
+            self.shell_state.positional_params.drain(..offset);
+            self.shell_state.positional_offset = 0;
+        }
+    }
+
     pub(in crate::executor) fn execute_shift_command(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
+        // Fast path for redirect-free `shift` / `shift N` (pure ASCII digits,
+        // in-range count): skips builtin_table_row lookup, Diag/Vec staging,
+        // builtins::shift::execute_with_io, and empty output flush.
+        if !super::compound_command_has_redirects(cmd) {
+            let fast_amount = match cmd.words.as_slice() {
+                [_] => Some(1usize),
+                [_, arg] if !arg.is_empty() && arg.as_bytes().iter().all(u8::is_ascii_digit) => {
+                    arg.parse::<usize>().ok()
+                }
+                _ => None,
+            };
+            if let Some(amount) = fast_amount {
+                if amount <= self.shell_state.positional_len() {
+                    self.shift_positional_window(amount);
+                    self.exit_code = 0;
+                    return Ok(());
+                }
+            }
+        }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let action = if let Some(row) = super::builtin_table::builtin_table_row("shift") {
@@ -96,22 +128,7 @@ impl Executor {
                 // param and no drain memmove. The shifted prefix stays in
                 // the backing storage, invisible behind the window, until
                 // the next reset/compaction reclaims it.
-                self.shell_state.positional_offset += amount;
-                let offset = self.shell_state.positional_offset;
-                let len = self.shell_state.positional_params.len();
-                if offset >= len {
-                    // Empty window: drop the dead prefix outright so a
-                    // shift-to-empty never retains memory (`set --`
-                    // likewise starts from a clean storage).
-                    self.shell_state.positional_params.clear();
-                    self.shell_state.positional_offset = 0;
-                } else if offset > 1024 && offset >= len / 2 {
-                    // Long shift run without a reset: fold the dead prefix
-                    // so the backing storage stays O(live) (amortized O(1)
-                    // per shift; GNU frees the shifted list cells likewise).
-                    self.shell_state.positional_params.drain(..offset);
-                    self.shell_state.positional_offset = 0;
-                }
+                self.shift_positional_window(amount);
                 self.exit_code = 0;
             }
         }
@@ -386,5 +403,46 @@ impl Executor {
         self.write_default_stdout(&output)?;
         self.exit_code = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod shift_fastpath_tests {
+    use super::*;
+
+    #[test]
+    fn shift_fastpath_matches_slow_path() {
+        // Compare redirect-free fast path against redirect-bearing slow path
+        // (>/dev/null disables the fast path without changing positional state).
+        let pairs = [
+            (
+                "set -- a b c d e; shift; shift 2; shift 0; printf '%s:%s' \"$#\" \"$*\"",
+                "set -- a b c d e; shift >/dev/null; shift 2 >/dev/null; shift 0 >/dev/null; printf '%s:%s' \"$#\" \"$*\"",
+            ),
+            (
+                "set -- a b; shift 2; printf '%s' \"$#\"",
+                "set -- a b; shift 2 >/dev/null; printf '%s' \"$#\"",
+            ),
+            (
+                "set -- a; shift 3; printf 'rc=%d len=%s' \"$?\" \"$#\"",
+                "set -- a; shift 3 >/dev/null; printf 'rc=%d len=%s' \"$?\" \"$#\"",
+            ),
+            (
+                "set -- a b; shift -- 1; printf '%s:%s' \"$#\" \"$1\"",
+                "set -- a b; shift -- 1 >/dev/null; printf '%s:%s' \"$#\" \"$1\"",
+            ),
+        ];
+        for (fast_src, slow_src) in pairs {
+            let mut e_fast = Executor::new();
+            let (out_fast, rc_fast) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_fast, fast_src, false)
+            });
+            let mut e_slow = Executor::new();
+            let (out_slow, rc_slow) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_slow, slow_src, false)
+            });
+            assert_eq!(rc_fast, rc_slow, "rc mismatch for {fast_src}");
+            assert_eq!(out_fast, out_slow, "stdout mismatch for {fast_src}");
+        }
     }
 }
