@@ -425,9 +425,50 @@ pub(super) fn raw_bytes_are_ascii(pattern: &str) -> bool {
 
 /// The pattern as one unit per byte, for matching against raw value bytes:
 /// a literal private-use character is as many bytes as any other text.
+/// Rewrite literal-char escape pairs (`LITERAL_CHAR_ESCAPE` + payload) into
+/// raw-byte marker pairs before `stage_pattern_match_units` strips the escape,
+/// so a literal PUA codepoint in `BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100`
+/// expands to its UTF-8 bytes rather than colliding with an encoded byte unit.
+fn expand_literal_escapes_for_byte_locale(pattern: &str) -> std::borrow::Cow<'_, str> {
+    if !pattern.chars().any(|ch| ch == LITERAL_CHAR_ESCAPE) {
+        return std::borrow::Cow::Borrowed(pattern);
+    }
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars();
+    let mut encoded = [0u8; 4];
+    while let Some(ch) = chars.next() {
+        if ch == LITERAL_CHAR_ESCAPE {
+            if let Some(payload) = chars.next() {
+                if payload.is_ascii() {
+                    if (payload as u32) >= 0x20 {
+                        out.push(CTLESC);
+                    }
+                    out.push(payload);
+                } else {
+                    for &byte in payload.encode_utf8(&mut encoded).as_bytes() {
+                        if let (Some(esc), Some(bch)) = (
+                            char::from_u32(RAW_BYTE_MARKER_ESCAPE),
+                            char::from_u32(RAW_BYTE_MARKER_FIRST + u32::from(byte)),
+                        ) {
+                            out.push(esc);
+                            out.push(bch);
+                        }
+                    }
+                }
+            } else {
+                out.push(ch);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn byte_pattern_units(pattern: &str) -> Option<Vec<char>> {
+    let expanded = expand_literal_escapes_for_byte_locale(pattern);
     let mut units = Vec::new();
-    for ch in stage_pattern_match_units(pattern, false) {
+    for ch in stage_pattern_match_units(expanded.as_ref(), false) {
         let code = ch as u32;
         if code < 0x80 || (BYTE_CHAR_BASE..BYTE_CHAR_BASE + 0x100).contains(&code) {
             units.push(ch);
@@ -500,5 +541,24 @@ fn removal_cut(pattern: Vec<char>, units: &Units, anchor: Anchor, longest: bool)
     match anchor {
         Anchor::Prefix => glob.prefix_end(units, longest),
         Anchor::Suffix => glob.suffix_start(units, longest),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_pattern_units_preserves_literal_escaped_pua_bytes() {
+        let pua = char::from_u32(BYTE_CHAR_BASE + 0x23).unwrap();
+        let pattern = format!("é{LITERAL_CHAR_ESCAPE}{pua}");
+        let units = byte_pattern_units(&pattern).expect("byte pattern units");
+        let literal = format!("é{pua}");
+        let expected: Vec<char> = literal
+            .as_bytes()
+            .iter()
+            .map(|&b| char::from_u32(BYTE_CHAR_BASE + u32::from(b)).unwrap())
+            .collect();
+        assert_eq!(units, expected);
     }
 }

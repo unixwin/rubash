@@ -106,8 +106,11 @@ fn operator(rest: &str) -> Option<BracedOp<'_>> {
     let Some(&first) = bytes.first() else {
         return Some(BracedOp::Value);
     };
+    if !first.is_ascii() {
+        return None;
+    }
     let doubled = bytes.get(1) == Some(&first);
-    let tail = &rest[1 + usize::from(doubled)..];
+    let tail = rest.get(1 + usize::from(doubled)..)?;
     match first {
         b':' | b'-' | b'+' | b'=' | b'?' => {
             let colon = first == b':';
@@ -249,6 +252,7 @@ mod tests {
             "${s@Z}",
             "${s@QQ}",
             "${!s@Q}",
+            "${sé}",
         ] {
             assert_eq!(parse_braced_word(word), None, "{word}");
         }
