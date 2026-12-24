@@ -68,9 +68,7 @@ pub(in crate::executor) fn indexed_array_entries(value: &str) -> BTreeMap<usize,
 /// O(1) linked-list append; the string representation made each write
 /// re-scan the whole array, O(n^2) per fill loop, ~70x GNU on the OMB
 /// element-write shape).
-pub(in crate::executor) fn indexed_array_entries_cached(
-    value: &str,
-) -> std::sync::Arc<BTreeMap<usize, String>> {
+pub(crate) fn indexed_array_entries_cached(value: &str) -> std::sync::Arc<BTreeMap<usize, String>> {
     let cache = indexed_parse_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -131,10 +129,21 @@ pub(in crate::executor) fn resolve_indexed_array_subscript(
         return usize::try_from(index).ok();
     }
 
-    let max_index = indexed_array_entries_cached(value)
-        .keys()
-        .next_back()
-        .copied()?;
+    resolve_indexed_subscript_in(&indexed_array_entries_cached(value), index)
+}
+
+/// `resolve_indexed_array_subscript` for a caller that already holds the
+/// parsed entries: a negative index counts back from `array_max_index` + 1
+/// (arrayfunc.c:1581).
+pub(in crate::executor) fn resolve_indexed_subscript_in(
+    entries: &BTreeMap<usize, String>,
+    index: i128,
+) -> Option<usize> {
+    if index >= 0 {
+        return usize::try_from(index).ok();
+    }
+
+    let max_index = entries.keys().next_back().copied()?;
     let resolved = i128::try_from(max_index)
         .ok()?
         .checked_add(1)?

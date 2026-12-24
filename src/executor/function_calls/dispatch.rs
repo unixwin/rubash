@@ -129,12 +129,15 @@ impl Executor {
         // GNU shares fd 0 between caller and function: capture the parent's
         // FUNCTION_STDIN cursor before function_call_stdin carves the
         // remainder so the child's consumed prefix can fold back onto it.
-        let parent_stdin_base = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
+        let parent_stdin_base = if self.shell_state.env_vars.contains_key(FUNCTION_STDIN) {
+            self.shell_state
+                .env_vars
+                .get(FUNCTION_STDIN_OFFSET)
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let mut fd0_bindings: Vec<FunctionCallStdinBinding> = Vec::new();
         // rubash#2239: the inherited fd-0 entry displaced below while
         // this call's staged FUNCTION_STDIN text serves the body;
@@ -210,34 +213,31 @@ impl Executor {
         // FUNCTION_STDIN, holding the enclosing stream's production
         // schedule for the exit path to restore.
         let mut saved_timed_stdin: Option<Option<super::timed_input::SharedTimedInput>> = None;
-        let (old_function, old_function_stdin, old_function_stdin_offset, old_positional_params) = {
+        let call_stdin_replaced = call_stdin.is_some();
+        let (
+            old_function,
+            old_function_stdin,
+            old_function_stdin_offset,
+            old_positional_params,
+            old_positional_offset,
+            definition_line,
+            def_body_open_line,
+        ) = {
             let old_function = self
                 .shell_state
                 .env_vars
                 .get("__RUBASH_CURRENT_FUNCTION")
                 .cloned();
-            let old_function_stdin_offset = self
-                .shell_state
-                .env_vars
-                .get(FUNCTION_STDIN_OFFSET)
-                .cloned();
-            let old_positional_params = self.shell_state.positional_window_cloned();
             self.shell_state
                 .env_vars
                 .insert("__RUBASH_CURRENT_FUNCTION".to_string(), name.to_string());
-            // Installing the call's text hands back the displaced
-            // buffer; only a call that keeps the channel copies it for
-            // the unconditional restore below.
-            let mut old_function_stdin = match &call_stdin {
-                Some(_) => None,
-                None => self.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
-            };
-            if let Some(input) = call_stdin {
-                old_function_stdin = self
+            let (old_function_stdin, old_function_stdin_offset) = if let Some(input) = call_stdin {
+                let old_stdin = self
                     .shell_state
                     .env_vars
                     .insert(FUNCTION_STDIN.to_string(), input);
-                self.shell_state
+                let old_offset = self
+                    .shell_state
                     .env_vars
                     .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
                 // rubash#1141: a stdin carved from the parent's stream
@@ -252,7 +252,10 @@ impl Executor {
                         .and_then(|timing| timing.borrow().shifted(parent_stdin_base))
                         .map(|timing| timing.shared());
                 }
-            }
+                (old_stdin, old_offset)
+            } else {
+                (None, None)
+            };
             self.shell_state
                 .function_name_stack
                 .insert(0, name.to_string());
@@ -280,10 +283,10 @@ impl Executor {
             // Functions with no recorded definition site (imported
             // from the environment) keep the caller-source fallback,
             // whose empty case is the "environment" frame label.
-            let source = self
-                .shell_state
-                .function_definition_locations
-                .get(name)
+            let def_loc = self.shell_state.function_definition_locations.get(name);
+            let definition_line = def_loc.map(|location| location.line);
+            let def_body_open_line = def_loc.and_then(|location| location.body_open_line);
+            let source = def_loc
                 .map(|location| location.source.clone())
                 .filter(|source| !source.is_empty())
                 .unwrap_or_else(|| self.current_bash_source());
@@ -321,9 +324,9 @@ impl Executor {
                 for arg in args {
                     self.shell_state.bash_argv_stack.insert(0, arg.clone());
                 }
-            } else if crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) <= 44
-                && self.shell_state.bash_arg_bottom.borrow().is_none()
+            } else if self.shell_state.bash_arg_bottom.borrow().is_none()
                 && !self.shell_state.bash_argv_initialized.get()
+                && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) <= 44
             {
                 // rubash#1110 item 4 / rubash#1051 integration: GNU
                 // execute_cmd.c:5337-5339 runs init_bash_argv at
@@ -349,12 +352,18 @@ impl Executor {
                 // ()), hence the flag guard on this branch.
                 *self.shell_state.bash_arg_bottom.borrow_mut() = Some(Vec::new());
             }
-            self.set_positional_params(args.to_vec());
+            let old_positional_params =
+                std::mem::replace(&mut self.shell_state.positional_params, args.to_vec());
+            let old_positional_offset =
+                std::mem::replace(&mut self.shell_state.positional_offset, 0);
             (
                 old_function,
                 old_function_stdin,
                 old_function_stdin_offset,
                 old_positional_params,
+                old_positional_offset,
+                definition_line,
+                def_body_open_line,
             )
         };
         self.shell_state.local_var_scopes.push(HashMap::new());
@@ -423,11 +432,6 @@ impl Executor {
         if return_trap_removed {
             crate::builtins::trap::clear_return_trap(&mut self.shell_state.env_vars);
         }
-        let definition_line = self
-            .shell_state
-            .function_definition_locations
-            .get(name)
-            .map(|location| location.line);
         // GNU execute_cmd.c:5351: `line_number = function_line_number =
         // tc->line` — tc is the function's BODY group command, so the
         // ambient line for the body is the `{` line, not the `name()`
@@ -437,11 +441,7 @@ impl Executor {
             .function_command
             .as_ref()
             .and_then(|function| function.body_open_line)
-            .or(self
-                .shell_state
-                .function_definition_locations
-                .get(name)
-                .and_then(|location| location.body_open_line))
+            .or(def_body_open_line)
             .or(definition_line);
         // GNU execute_cmd.c:5387-5391: the entry fire's DebugDecision — a
         // non-zero trap status under debugging_mode skips the body entirely
@@ -514,7 +514,9 @@ impl Executor {
         // happen — the caller's loop_level carries into the body, so a
         // `break` inside the function breaks the caller's loop.
         let saved_loop_depth = self.shell_state.loop_depth;
-        if crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 43 {
+        if saved_loop_depth != 0
+            && crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars) > 43
+        {
             self.shell_state.loop_depth = 0;
         }
         // The fresh loop scope covers fork-inherited depth too: a function
@@ -595,8 +597,15 @@ impl Executor {
             .shell_state
             .env_vars
             .is_marked(UNSTREAMED_FUNCTION_BODIES, name);
-        let saved_alias_streamed = if body_unstreamed {
-            self.suspend_alias_streamed()
+        let already_streamed = self.alias_streamed();
+        let (alias_streamed_changed, saved_alias_streamed) = if body_unstreamed {
+            if already_streamed {
+                (true, self.suspend_alias_streamed())
+            } else {
+                (false, None)
+            }
+        } else if already_streamed {
+            (false, None)
         } else {
             // rubash#2511: a streamed body was already alias-expanded by
             // the reader that produced it. GNU expands aliases only while
@@ -612,17 +621,35 @@ impl Executor {
             // the marker for the body's duration so the protection
             // travels with the body that earned it; both arms hand
             // resume_alias_streamed the caller's previous marker value.
-            self.mark_alias_streamed()
+            (true, self.mark_alias_streamed())
         };
         // execute_cmd.c:5391: the skipped body keeps the call's success
         // status — no body execution, no RETURN trap (both live inside the
         // `debugging_mode == 0 || result == EXECUTION_SUCCESS` branch). The
         // unwind restores below run for the skip path too, like
         // run_unwind_frame does in GNU.
+        let call_has_no_redirects = call_cmd.redirects.is_empty()
+            && call_cmd.redirect_out.is_none()
+            && call_cmd.append.is_none()
+            && call_cmd.redirect_err.is_none()
+            && call_cmd.redirect_err_append.is_none()
+            && call_cmd.redirect_in.is_none()
+            && call_cmd.heredoc.is_none()
+            && call_cmd.heredoc_body.is_none()
+            && call_cmd.here_string.is_none()
+            && call_cmd.here_string_carrier.is_none()
+            && call_cmd.heredoc_redirects.is_empty();
         let result = if let Some(status) = debug_entry_return {
             Err(ExecuteError::Return(status))
         } else if debug_entry_skip_status.is_some() {
             Ok(())
+        } else if call_has_no_redirects
+            && deferred_fd_var_closes.is_empty()
+            && definition_body_redirects.is_none()
+        {
+            self.with_ambient_line(body_open_line, |executor| {
+                executor.execute_ast_inner(&body_ast.commands)
+            })
         } else {
             self.with_compound_output_redirects(call_cmd, |executor| {
                 // rubash#1867: the call's numbered input redirects and
@@ -661,7 +688,9 @@ impl Executor {
                 })
             })
         };
-        self.resume_alias_streamed(saved_alias_streamed);
+        if alias_streamed_changed {
+            self.resume_alias_streamed(saved_alias_streamed);
+        }
         self.shell_state.loop_depth = saved_loop_depth;
         self.shell_state.inherited_loop_depth = saved_inherited_loop_depth;
         // GNU execute_cmd.c:5269+ — the call's input redirections are
@@ -770,10 +799,12 @@ impl Executor {
         // the session at this site, with the status the caller will
         // observe. Exit unwinds are not returns: the session learns of
         // them through DE-09 instead.
-        if !matches!(
-            result,
-            Err(ExecuteError::ExitCode(_)) | Err(ExecuteError::LastpipeExit(_))
-        ) {
+        if self.debugger_session_here()
+            && !matches!(
+                result,
+                Err(ExecuteError::ExitCode(_)) | Err(ExecuteError::LastpipeExit(_))
+            )
+        {
             let (route, frame_status) = if let Some(status) = debug_entry_skip_status {
                 (crate::debugger::ReturnRoute::EntrySkipped, status)
             } else if let Some(status) = debug_entry_return {
@@ -822,7 +853,8 @@ impl Executor {
         {
             self.shell_state.function_depth -= 1;
             self.restore_function_locals();
-            self.set_positional_params(old_positional_params);
+            self.shell_state.positional_params = old_positional_params;
+            self.shell_state.positional_offset = old_positional_offset;
             // rubash#2482: an ExitCode/LastpipeExit unwind while
             // `set -e` is live is GNU's longjmp to the top level —
             // execute_function's frame pop (the uw_restore_funcarray_
@@ -886,35 +918,37 @@ impl Executor {
             // the child's FUNCTION_STDIN buffer, so it must apply while
             // that buffer is still installed.
             self.apply_comsub_stdin_writeback();
-            restore_optional_env_var(
-                &mut self.shell_state.env_vars,
-                FUNCTION_STDIN,
-                old_function_stdin,
-            );
-            if let Some(saved) = saved_timed_stdin {
-                self.timed_stdin = saved;
-            }
-            if stdin_carved_from_parent {
-                // The child's FUNCTION_STDIN_OFFSET is its cursor into the
-                // carved remainder; fold it back into the parent's cursor so
-                // input the function did not read stays readable after return
-                // (GNU: shared fd 0 position).
-                let child_offset = self
-                    .shell_state
-                    .env_vars
-                    .get(FUNCTION_STDIN_OFFSET)
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(0);
-                self.shell_state.env_vars.insert(
-                    FUNCTION_STDIN_OFFSET.to_string(),
-                    (parent_stdin_base + child_offset).to_string(),
-                );
-            } else {
+            if call_stdin_replaced {
                 restore_optional_env_var(
                     &mut self.shell_state.env_vars,
-                    FUNCTION_STDIN_OFFSET,
-                    old_function_stdin_offset,
+                    FUNCTION_STDIN,
+                    old_function_stdin,
                 );
+                if let Some(saved) = saved_timed_stdin {
+                    self.timed_stdin = saved;
+                }
+                if stdin_carved_from_parent {
+                    // The child's FUNCTION_STDIN_OFFSET is its cursor into the
+                    // carved remainder; fold it back into the parent's cursor so
+                    // input the function did not read stays readable after return
+                    // (GNU: shared fd 0 position).
+                    let child_offset = self
+                        .shell_state
+                        .env_vars
+                        .get(FUNCTION_STDIN_OFFSET)
+                        .and_then(|value| value.parse::<usize>().ok())
+                        .unwrap_or(0);
+                    self.shell_state.env_vars.insert(
+                        FUNCTION_STDIN_OFFSET.to_string(),
+                        (parent_stdin_base + child_offset).to_string(),
+                    );
+                } else {
+                    restore_optional_env_var(
+                        &mut self.shell_state.env_vars,
+                        FUNCTION_STDIN_OFFSET,
+                        old_function_stdin_offset,
+                    );
+                }
             }
             match old_function {
                 Some(value) => {
@@ -962,5 +996,71 @@ impl Executor {
             }
             other => other,
         }
+    }
+}
+
+#[cfg(test)]
+mod fn_call_frame_fastpath_tests {
+    use super::*;
+
+    fn run(script: &str) -> (i32, String) {
+        let mut exec = Executor::new();
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        exec.execute_ast(&ast).expect("execute_ast");
+        (
+            exec.last_exit_code(),
+            exec.shell_state
+                .env_vars
+                .get("OUT")
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
+    #[test]
+    fn positional_swap_locals_stdin_and_loop_depth_parity() {
+        // 1. Positional params preserved across nested calls with shift
+        let (rc, out) = run(r#"
+            set -- a b c
+            shift
+            inner() { OUT="${OUT}|inner:$#:$*"; }
+            outer() { inner x y; OUT="${OUT}|outer:$#:$*"; }
+            outer p q
+            OUT="${OUT}|top:$#:$*"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "|inner:2:x y|outer:2:p q|top:2:b c");
+
+        // 2. Empty locals fast-return vs populated locals restore
+        let (rc, out) = run(r#"
+            x=global
+            nolocal() { :; }
+            withlocal() { local x=inner; OUT="${OUT}|$x"; }
+            nolocal
+            withlocal
+            OUT="${OUT}|$x"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "|inner|global");
+
+        // 3. Herestring stdin restore vs no-stdin calls
+        let (rc, out) = run(r#"
+            reader() { read -r line; OUT="${OUT}|$line"; }
+            reader <<< "hello"
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "|hello");
+
+        // 4. Loop depth reset in bash 5.x vs preserved in compat43
+        let (rc, out) = run(r#"
+            stopper() { break 2>/dev/null; }
+            for i in 1 2; do
+                stopper
+                OUT="${OUT}${i}"
+            done
+            "#);
+        assert_eq!(rc, 0);
+        assert_eq!(out, "12");
     }
 }

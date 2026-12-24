@@ -319,6 +319,29 @@ impl FileFd {
     /// handle to the table's close discipline.
     pub(crate) fn from_redirect_file(file: crate::fd::RedirectFile, path: PathBuf) -> Rc<Self> {
         let is_socket = file.is_socket();
+        Self::adopt_redirect_file(file, path, is_socket)
+    }
+
+    /// [`Self::from_redirect_file`] for a File that open(2) returned for
+    /// a plain filesystem path. That is never a socket (opening a socket
+    /// node fails ENXIO, /proc/self/fd/N of a socket included), so on
+    /// Linux the fstat that would ask is skipped.
+    pub(crate) fn from_filesystem_file(file: crate::fd::RedirectFile, path: PathBuf) -> Rc<Self> {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            Self::adopt_redirect_file(file, path, false)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            Self::from_redirect_file(file, path)
+        }
+    }
+
+    fn adopt_redirect_file(
+        file: crate::fd::RedirectFile,
+        path: PathBuf,
+        is_socket: bool,
+    ) -> Rc<Self> {
         let handle = file.into_raw();
         Rc::new(Self {
             handle,

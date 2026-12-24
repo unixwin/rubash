@@ -153,10 +153,23 @@ impl Executor {
             if self.plain_array_cell(array_name).is_some() {
                 return Some(self.array_length(array_name).to_string());
             }
-            let storage = self.parameter_array_storage(array_name);
-            let resolved = self
-                .resolved_variable_name(array_name)
-                .unwrap_or_else(|| array_name.to_string());
+            // Only whether the name is bound matters here; a plain array
+            // answers that without cloning its storage.
+            let (bound, resolved) = match self.plain_array_storage_name(array_name) {
+                Some(storage_name) => (
+                    self.shell_state
+                        .env_vars
+                        .contains_key(storage_name.as_ref()),
+                    storage_name,
+                ),
+                None => (
+                    self.parameter_array_storage(array_name).is_some(),
+                    std::borrow::Cow::Owned(
+                        self.resolved_variable_name(array_name)
+                            .unwrap_or_else(|| array_name.to_string()),
+                    ),
+                ),
+            };
             // Cell type, not storage text: `${#x[@]}` on a scalar
             // `x='(a b c)'` is 1, not 3 (rubash#755).
             let is_array = self.parameter_is_array_variable(&resolved);
@@ -180,7 +193,7 @@ impl Executor {
             // marks it in ARRAY_VARS (probe 2026-09-27: set -u;
             // echo ${#FUNCNAME[@]} at top level errors non-fatally, the
             // other dynamic arrays do not).
-            let unbound_class = storage.is_none()
+            let unbound_class = !bound
                 || (array_name == "FUNCNAME" && self.shell_state.function_depth == 0)
                 || is_marked_var(&self.shell_state.env_vars, DECLARED_UNSET_VARS, &resolved)
                 || !is_array;
@@ -192,18 +205,12 @@ impl Executor {
                 self.shell_state.arithmetic_nonfatal_errexit.set(true);
                 return Some(String::new());
             }
-            return Some(
-                storage
-                    .map(|_value| {
-                        if is_array {
-                            self.array_length(array_name)
-                        } else {
-                            1
-                        }
-                    })
-                    .unwrap_or(0)
-                    .to_string(),
-            );
+            let count = match (bound, is_array) {
+                (false, _) => 0,
+                (true, true) => self.array_length(array_name),
+                (true, false) => 1,
+            };
+            return Some(count.to_string());
         }
         // `${#}` is the braced spelling of `$#`; `${##pat}` and `${#%pat}`
         // are prefix/suffix removal on `$#`, not length expansions. The
@@ -325,10 +332,10 @@ impl Executor {
                 self.shell_state.arithmetic_nonfatal_error.set(true);
                 return String::new();
             }
-            if let Some(value) = self.shell_state.env_vars.get(array_name) {
-                if let Some(resolved) = resolve_indexed_array_subscript(value, index) {
-                    if let Some(element) = array_value_at(value, resolved) {
-                        return parameter_char_length(&element).to_string();
+            if let Some(entries) = self.shell_state.env_vars.indexed_view(array_name) {
+                if let Some(resolved) = resolve_indexed_subscript_in(&entries, index) {
+                    if let Some(element) = entries.get(&resolved) {
+                        return parameter_char_length(element).to_string();
                     }
                 } else if index < 0 {
                     self.write_diagnostic_fd2(
@@ -344,13 +351,7 @@ impl Executor {
         if let Some((array_name, index)) = parse_array_numeric_subscript(var_name)
             .filter(|(array_name, _)| !self.is_assoc_parameter_array(array_name))
         {
-            return self
-                .shell_state
-                .env_vars
-                .get(array_name)
-                .and_then(|value| array_value_at(value, index))
-                .map(|value| parameter_char_length(&value).to_string())
-                .unwrap_or_else(|| "0".to_string());
+            return self.stored_element_length(array_name, index);
         }
         if let Some((array_name, raw_key)) = parse_array_subscript(var_name) {
             if self.is_assoc_parameter_array(array_name) {
@@ -443,9 +444,11 @@ impl Executor {
             };
             if let Some(index) = index {
                 if let Some(value) = self.shell_state.env_vars.get(array_name) {
-                    if let Some(resolved) = resolve_indexed_array_subscript(value, index) {
-                        if let Some(element) = array_value_at(value, resolved) {
-                            return parameter_char_length(&element).to_string();
+                    if let Some(entries) = self.shell_state.env_vars.indexed_view(array_name) {
+                        if let Some(element) = resolve_indexed_subscript_in(&entries, index)
+                            .and_then(|resolved| entries.get(&resolved))
+                        {
+                            return parameter_char_length(element).to_string();
                         }
                     }
                     // Scalar variable: ${#scalar[$(( 0 ))]} is the length
@@ -485,14 +488,7 @@ impl Executor {
                 }
                 if let Some(target_value) = self.shell_state.env_vars.get(&cell) {
                     if self.parameter_is_array_variable(&cell) {
-                        let element_zero = if self.is_assoc_parameter_array(&cell) {
-                            assoc_value_at(target_value, "0")
-                        } else {
-                            array_value_at(target_value, 0)
-                        };
-                        return element_zero
-                            .map(|value| parameter_char_length(&value).to_string())
-                            .unwrap_or_else(|| "0".to_string());
+                        return self.element_zero_length(&cell);
                     }
                     return parameter_char_length(target_value).to_string();
                 }
@@ -522,13 +518,7 @@ impl Executor {
                         .unwrap_or_else(|| "0".to_string());
                 }
                 if let Ok(index) = key.parse::<usize>() {
-                    return self
-                        .shell_state
-                        .env_vars
-                        .get(array_name)
-                        .and_then(|value| array_value_at(value, index))
-                        .map(|value| parameter_char_length(&value).to_string())
-                        .unwrap_or_else(|| "0".to_string());
+                    return self.stored_element_length(array_name, index);
                 }
                 return "0".to_string();
             }
@@ -542,19 +532,39 @@ impl Executor {
                 // length for a scalar `x='(a b c)'`, element 0's length for
                 // a genuine array (rubash#755).
                 if self.parameter_is_array_variable(var_name) {
-                    let element_zero = if self.is_assoc_parameter_array(var_name) {
-                        assoc_value_at(value, "0")
-                    } else {
-                        array_value_at(value, 0)
-                    };
-                    element_zero
-                        .map(|value| parameter_char_length(&value).to_string())
-                        .unwrap_or_else(|| "0".to_string())
+                    self.element_zero_length(var_name)
                 } else {
                     parameter_char_length(value).to_string()
                 }
             })
             .unwrap_or_else(|| "0".to_string())
+    }
+
+    /// `${#name[index]}` read from the stored value of `name` itself.
+    fn stored_element_length(&self, name: &str, index: usize) -> String {
+        self.shell_state
+            .env_vars
+            .indexed_view(name)
+            .and_then(|entries| {
+                entries
+                    .get(&index)
+                    .map(|element| parameter_char_length(element).to_string())
+            })
+            .unwrap_or_else(|| "0".to_string())
+    }
+
+    /// `${#name}` of an array: the length of element 0, the key `0` for an
+    /// associative one (subst.c array_length_reference).
+    fn element_zero_length(&self, name: &str) -> String {
+        if !self.is_assoc_parameter_array(name) {
+            return self.stored_element_length(name, 0);
+        }
+        self.shell_state
+            .env_vars
+            .assoc_view(name)
+            .and_then(|view| Some(parameter_char_length(&view.entries[view.zero?].1)))
+            .unwrap_or(0)
+            .to_string()
     }
 
     pub(in crate::executor) fn expand_braced_substring_parameter(
@@ -695,6 +705,15 @@ pub(in crate::executor) fn parameter_char_length(value: &str) -> usize {
     // or the byte copy.
     if value.is_ascii() {
         return value.len();
+    }
+    if crate::executor::parameter_ops::is_unmarked_text(value) {
+        // Unmarked text is valid UTF-8 carrying its own bytes: in a
+        // multibyte locale each `char` is one mbrlen step.
+        return if !crate::locale::is_multi_byte() {
+            value.len()
+        } else {
+            value.chars().count()
+        };
     }
     // decode_raw_byte_markers also restores the E400 literal-char escape
     // (E400 + c -> c), so a value carrying user PUA data like

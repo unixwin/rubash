@@ -4,6 +4,62 @@ fn table() -> VarTable {
     VarTable::default()
 }
 
+fn indexed_len(t: &VarTable) -> Option<usize> {
+    t.indexed_view("a").map(|view| view.len())
+}
+
+#[test]
+fn parsed_views_are_dropped_by_every_value_write() {
+    let mut t = table();
+    assert_eq!(indexed_len(&t), None);
+    t.insert("a".into(), "(x y)".into());
+    assert_eq!(indexed_len(&t), Some(2));
+    t.insert("a".into(), "(x y z)".into());
+    assert_eq!(indexed_len(&t), Some(3));
+    t.get_mut("a").unwrap().replace_range(.., "(x)");
+    assert_eq!(indexed_len(&t), Some(1));
+    t.entry("a".into())
+        .and_modify(|v| v.replace_range(.., "(p q)"));
+    assert_eq!(indexed_len(&t), Some(2));
+    t.retain(|_, value| {
+        value.replace_range(.., "(p q r s)");
+        true
+    });
+    assert_eq!(indexed_len(&t), Some(4));
+    t.remove("a");
+    assert_eq!(indexed_len(&t), None);
+}
+
+#[test]
+fn parsed_views_do_not_outlive_the_boundary_they_were_read_in() {
+    let mut t = table();
+    t.insert("a".into(), "(x y)".into());
+    let mark = t.open_boundary().boundary_mark().unwrap();
+    t.insert("a".into(), "(x y z)".into());
+    t.insert("m".into(), "([k]=1)".into());
+    assert_eq!(indexed_len(&t), Some(3));
+    assert!(t.assoc_view("m").is_some());
+    t.roll_back(mark, |_, _, _| {});
+    assert_eq!(indexed_len(&t), Some(2));
+    assert!(t.assoc_view("m").is_none());
+}
+
+#[test]
+fn parsed_views_are_per_name_and_not_shared_with_clones() {
+    let mut t = table();
+    t.insert("a".into(), "([k]=1 [0]=two [k]=3)".into());
+    let view = t.assoc_view("a").unwrap();
+    // Distinct keys, and where key "0" sits.
+    assert_eq!((view.entries.len(), view.zero), (2, Some(1)));
+    // A write to another name keeps this view.
+    t.insert("b".into(), "1".into());
+    assert!(t.parsed.borrow().contains_key("a"));
+    let mut child = t.clone();
+    child.insert("a".into(), "([k]=1)".into());
+    assert_eq!(child.assoc_view("a").unwrap().entries.len(), 1);
+    assert_eq!(t.assoc_view("a").unwrap().entries.len(), 2);
+}
+
 #[test]
 fn marker_append_preserves_duplicates_and_import_normalization() {
     let mut vars = table();

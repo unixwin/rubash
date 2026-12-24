@@ -2776,6 +2776,11 @@ impl Executor {
         } else {
             self.shell_state.cwd.join(&read_path)
         };
+        // Windows only: its open of a directory fails "Permission
+        // denied". On unix the open succeeds and the read fails EISDIR
+        // (mapped below), and a directory that cannot be opened reports
+        // that failure as GNU does.
+        #[cfg(not(unix))]
         if read_path.is_dir() {
             self.last_command_substitution_status.set(Some(0));
             return String::new();

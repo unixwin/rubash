@@ -1006,7 +1006,17 @@ impl Executor {
         dynamic: bool,
         file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
+        // A File parked by another walk reaches this bind too: only a
+        // plain filesystem spelling may skip the socket question.
+        let file_fd = if !crate::special_paths::is_net_redirect_target(&target)
+            && matches!(
+                crate::special_paths::classify_special_path(&target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            ) {
+            FileFd::from_filesystem_file(file, target.clone().into())
+        } else {
+            FileFd::from_redirect_file(file, target.clone().into())
+        };
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -6204,6 +6214,17 @@ impl Executor {
         child.stdout(writer);
         child.stderr(self.procsub_plan_stdio(Some(&stderr_disposition)));
         self.stamp_spawn_cwd(&mut child);
+        // mint_respawn_proof already made its fd (>= 100) inheritable.
+        // With no ambient pins, only stdio is remapped, so the proof
+        // survives at its own number just as in the output procsub.
+        // On Linux an otherwise redundant pre_exec hook would force
+        // std to fork and synchronize exec over a socketpair instead
+        // of letting it use posix_spawn. Keep the hook after any pins
+        // and preserve the existing spawn path on other platforms.
+        #[cfg(unix)]
+        let proof_for_pre_exec = respawn_proof
+            .as_ref()
+            .filter(|_| !cfg!(target_os = "linux") || !ambient_pins.is_empty());
         // A foreign child ignores the __RUBASH_FD_* env stamps: it
         // needs the descriptors themselves at their slot numbers
         // (rubash#1626's pin transport, reused). The pins are the
@@ -6222,10 +6243,9 @@ impl Executor {
         // rubash#3300: a SEPARATE pre_exec closure for the proof —
         // never appended to ambient_pins (the pin pass skips
         // anonymous pipes, so the proof would be dropped there). The
-        // mint already cleared CLOEXEC; re-clear here so the fd
-        // survives exec at its number.
+        // hook runs after slot remapping.
         #[cfg(unix)]
-        if let Some((proof_fd, _)) = respawn_proof {
+        if let Some(&(proof_fd, _)) = proof_for_pre_exec {
             use std::os::unix::process::CommandExt;
             unsafe {
                 child.pre_exec(move || {
@@ -8855,10 +8875,9 @@ impl Executor {
     /// the fixed entries to, still holds it open.
     ///
     /// GNU asks the kernel (redir.c:940 F_DUPFD), which answers from
-    /// the descriptor bitmap without copying the table. The search
-    /// here walks the table's ordered entries alongside the candidate,
-    /// so it neither builds a set of every open descriptor nor hashes
-    /// each one per allocation.
+    /// the descriptor bitmap. The table keeps its occupied numbers as
+    /// runs (FdEntries::occupied_through), so the search jumps a whole
+    /// run at a time, stopping only at a number the walk closed.
     pub(in crate::executor) fn fd_walk_lowest_free(
         &self,
         base: u32,
@@ -8867,25 +8886,29 @@ impl Executor {
         claimed: &[u32],
     ) -> Option<u32> {
         let limit = self.open_files_limit();
-        let mut table = self.fd_table.entries.range(base..).peekable();
+        let closed = |fd: &u32| matches!(walk.get(fd), Some(FdWalkBinding::Closed));
         let mut candidate = base;
         loop {
             if limit.is_some_and(|limit| candidate >= limit) {
                 return None;
             }
-            while table.next_if(|(fd, _)| **fd < candidate).is_some() {}
-            let in_table = table.peek().is_some_and(|(fd, entry)| {
-                **fd == candidate
-                    && !entry.closed
-                    && (entry.read.is_some() || entry.write.is_some())
-            });
+            let run = self.fd_table.entries.occupied_through(candidate);
             let taken = claimed.contains(&candidate)
-                || ((in_table || occupied_slots.contains(&candidate))
-                    && !matches!(walk.get(&candidate), Some(FdWalkBinding::Closed)));
+                || ((run.is_some() || occupied_slots.contains(&candidate)) && !closed(&candidate));
             if !taken {
                 return Some(candidate);
             }
-            candidate += 1;
+            candidate = match run {
+                // Every number up to the run's end is taken unless the
+                // walk closed it.
+                Some(last) if !closed(&candidate) => walk
+                    .keys()
+                    .copied()
+                    .filter(|fd| *fd > candidate && *fd <= last && closed(fd))
+                    .min()
+                    .unwrap_or(last + 1),
+                _ => candidate + 1,
+            };
         }
     }
 

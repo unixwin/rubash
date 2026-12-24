@@ -402,7 +402,9 @@ impl Executor {
                     self.probe_input_redirect_readwrite(&target)
                         .map_err(|e| crate::posix_errors::path_error(&target, e))?;
                 }
-            } else {
+            } else if !self
+                .input_open_already_probed(self.redirect_list_position(cmd, redirect), &target)
+            {
                 // rubash#2329: positional — a spelling target's
                 // source may be bound by this command's own list.
                 self.probe_input_redirect_positional(cmd, redirect, &target)?;
@@ -618,7 +620,10 @@ impl Executor {
                     if is_closed_redirect_target(&target) {
                     } else if let Some(source_fd) = dup_spelling_source_fd(&target) {
                         self.validate_builtin_dup_source(cmd, index, source_fd)?;
-                    } else if !target.starts_with("<(") && !target.starts_with(">(") {
+                    } else if !target.starts_with("<(")
+                        && !target.starts_with(">(")
+                        && !self.input_open_already_probed(index, &target)
+                    {
                         // rubash#2329: positional — see
                         // probe_input_redirect_positional.
                         self.probe_input_redirect_positional(cmd, redirect, &target)?;

@@ -182,6 +182,57 @@ impl Executor {
         Some(true)
     }
 
+    /// Read-only preflight matching `bind_marks_free_scalar`'s acceptance
+    /// contract so multi-variable callers can validate every target before
+    /// committing the first store.
+    pub(in crate::executor) fn can_bind_marks_free_scalar(&self, base: &str, value: &str) -> bool {
+        let mut non_export_attrs = self.shell_state.env_vars.attr_of(base);
+        non_export_attrs.exported = false;
+        let integer_literal = if non_export_attrs.integer {
+            let mut only_integer = non_export_attrs;
+            only_integer.integer = false;
+            if only_integer == VarAttrs::default() {
+                Self::eval_integer_literal(value)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if base.contains('[')
+            || value.starts_with(COMPOUND_ASSIGNMENT_MARKER)
+            || value.starts_with(STORAGE_WORD_PREFIX)
+            || matches!(
+                base,
+                "IGNOREEOF"
+                    | "ignoreeof"
+                    | "SECONDS"
+                    | "RANDOM"
+                    | "SRANDOM"
+                    | "BASHPID"
+                    | "BASH_SUBSHELL"
+                    | "FUNCNAME"
+                    | "LINENO"
+                    | "BASH_COMMAND"
+                    | "BASH_ARGC"
+                    | "BASH_ARGV"
+                    | "BASH_LINENO"
+                    | "BASH_SOURCE"
+                    | "PIPESTATUS"
+                    | "GLOBIGNORE"
+            )
+            || shell_assignment_needs_session_env(base)
+            || (non_export_attrs != VarAttrs::default() && integer_literal.is_none())
+            || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, base)
+        {
+            return false;
+        }
+        match self.shell_state.variables.get(base) {
+            Some(v) => !v.readonly && matches!(v.value, crate::shell::ShellValue::Scalar(_)),
+            None => true,
+        }
+    }
+
     /// Closed-form evalexp for a PURE numeric literal RHS — the only
     /// integer-bind shape the scalar lane evaluates itself. The grammar
     /// is GNU expr.c `strlong()`'s single-literal token: optional

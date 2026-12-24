@@ -119,6 +119,10 @@ pub(crate) struct CwdAnchor {
     pub(crate) path: PathBuf,
     #[cfg(unix)]
     pub(crate) dir: std::sync::Arc<std::fs::File>,
+    /// (dev, ino) of `dir`, filled on first use. A descriptor keeps its
+    /// inode, so one fstat answers for the life of the anchor.
+    #[cfg(unix)]
+    pub(crate) identity: std::cell::OnceCell<(u64, u64)>,
 }
 
 /// Function bodies, definition redirects, print forms and locations have
@@ -917,7 +921,7 @@ pub struct ShellState {
     /// Only the SAVED snapshot's copy is ever read; the live state's
     /// own copy is inert. None where there are no process rlimits
     /// (Windows: the emulated table rides the env save/restore).
-    pub(crate) fork_saved_process_rlimits: Option<Vec<(char, u64, u64)>>,
+    pub(crate) fork_saved_process_rlimits: Option<crate::builtins::ulimit::RlimitMark>,
     /// Target platform semantic axis (rubash#2829); defaults to `Platform::host()`.
     pub(crate) platform: crate::platform::Platform,
 }

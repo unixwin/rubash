@@ -6,6 +6,7 @@ use crate::executor::markers::{
 };
 use crate::lexer::dolbrace::{BraceContext, DolbraceState};
 
+mod braced_typed;
 mod compound;
 mod fast_rhs;
 mod scan_helpers;
@@ -620,6 +621,21 @@ impl Executor {
         }
         self.fast_plain_copy(src)
     }
+    /// `NAME=${...}` / `NAME="${...}"` whose word has the typed form: one
+    /// read and one operator instead of the quoting, tilde and walker passes.
+    fn typed_braced_rhs(&self, value: &str, raw: &str) -> Option<String> {
+        let body = if value == raw {
+            raw
+        } else {
+            let body = raw.strip_prefix('"')?.strip_suffix('"')?;
+            let cooked = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;
+            let cooked = cooked
+                .strip_suffix(markers::PARAM_NAME_END_MARKER)
+                .unwrap_or(cooked);
+            (cooked == body).then_some(body)?
+        };
+        self.expand_typed_braced_word(body)
+    }
     // Borrowed read behind `$name`: one clone of the walker's cell
     // (shell_variable_value); dynamics and `set -u` stay general.
     fn fast_plain_copy(&self, src: &str) -> Option<String> {
@@ -723,6 +739,9 @@ impl Executor {
             .or_else(|| self.fast_operator_rhs(value, raw))
         {
             return fast;
+        }
+        if let Some(expanded) = raw.and_then(|raw| self.typed_braced_rhs(value, raw)) {
+            return expanded;
         }
         // rubash#1463 route (b): a pure assignment word whose RHS mixes
         // quoted and unquoted segments reaches here with only the

@@ -80,40 +80,72 @@ pub(super) fn logical_destination(old_pwd: &Path, target: &Path) -> PathBuf {
     normalize_logical_path(&combined)
 }
 
+fn is_clean_unix_abs_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'/') {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    // Reject `//`, `\`, `/.` (covers `/.` and `/..`).
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' {
+            return false;
+        }
+        if b == b'/' && i + 1 < bytes.len() {
+            let next = bytes[i + 1];
+            if next == b'/' || next == b'.' {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    true
+}
+
 pub(super) fn logical_destination_display(old_pwd: &Path, target: &Path) -> String {
-    let target_display = path_display_text(target);
-    let old_display = path_display_text(old_pwd);
-    // The raw combined text is the only place the exactly-two-slashes
-    // prefix survives; both Path::components and split('/') erase it.
-    let absolute_target = target.is_absolute() || target_display.starts_with('/');
-    let combined_raw = if absolute_target {
-        target_display.clone()
-    } else {
-        format!("{old_display}/{target_display}")
-    };
-    // rubash#2211: the two-slashes EVIDENCE is the spelling the new path
-    // was built FROM — the target's own spelling for an absolute
-    // target, the old directory's spelling for a relative one — never
-    // the joined text. Joining manufactures the prefix at the seam:
-    // old "/" + "home" joins to "//home" although neither side spelled
-    // a double slash (GNU binds /home), and old "//" + "etc" joins to
-    // "///etc", which reads as a collapsible triple although the move
-    // stays under the // root (GNU binds //etc).
-    let slash_evidence = if absolute_target {
-        target_display.as_str()
-    } else {
-        old_display.as_str()
-    };
     if !cfg!(windows) {
+        if let Some(t) = target.to_str() {
+            if is_clean_unix_abs_path(t) {
+                return t.to_string();
+            }
+        }
+        let target_display = path_display_text(target);
+        let absolute_target = target.is_absolute() || target_display.starts_with('/');
+        let slash_evidence_owned;
+        let slash_evidence = if absolute_target {
+            target_display.as_str()
+        } else {
+            slash_evidence_owned = path_display_text(old_pwd);
+            slash_evidence_owned.as_str()
+        };
         return preserve_leading_double_slash(
             slash_evidence,
             &shell_display_path(&logical_destination(old_pwd, target)),
         );
     }
 
+    let target_display = path_display_text(target);
+    let old_display = path_display_text(old_pwd);
+    // The raw combined text is the only place the exactly-two-slashes
+    // prefix survives; both Path::components and split('/') erase it.
+    let absolute_target = target.is_absolute() || target_display.starts_with('/');
+    let slash_evidence = if absolute_target {
+        target_display.as_str()
+    } else {
+        old_display.as_str()
+    };
+
     let normalized = if absolute_target {
         normalize_logical_display(&target_display)
     } else {
+        let combined_raw = format!("{old_display}/{target_display}");
         normalize_logical_display(&combined_raw)
     };
     let normalized = windows_slash_drive_display_to_native(&normalized).unwrap_or(normalized);
@@ -144,6 +176,13 @@ pub(super) fn logical_canon_erased_components_exist<S: BuildHasher>(
     target: &Path,
     env_vars: &HashMap<String, String, S>,
 ) -> bool {
+    // Fast path: without any `..` segment, sh_canonpath erases nothing.
+    let target_may_have_dotdot = target.to_str().is_none_or(|s| s.contains(".."));
+    let old_may_have_dotdot =
+        !target.is_absolute() && old_pwd.to_str().is_none_or(|s| s.contains(".."));
+    if !target_may_have_dotdot && !old_may_have_dotdot {
+        return true;
+    }
     let target_display = path_display_text(target);
     let old_display = path_display_text(old_pwd);
     let absolute_target = target.is_absolute() || target_display.starts_with('/');

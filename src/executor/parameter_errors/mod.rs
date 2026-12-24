@@ -1359,7 +1359,7 @@ impl Executor {
                 let bytes = raw.as_bytes();
                 bytes.contains(&b'$') && bytes.contains(&b'{')
             });
-        if !nounset && !has_dollar_brace {
+        if !nounset && (!has_dollar_brace || self.command_braces_cannot_fail(cmd)) {
             return None;
         }
         // Checked for the command as a whole: a bind recorded by one word

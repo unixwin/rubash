@@ -2,6 +2,109 @@ use super::*;
 use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 
+/// Returns true if `name` is a dynamic/special shell variable whose arithmetic
+/// evaluation may depend on live shell state or have side effects (e.g. `RANDOM`),
+/// so it must not bypass the full `evalexp` pipeline.
+#[inline]
+fn is_dynamic_assign_subscript_var(name: &str) -> bool {
+    matches!(
+        name,
+        "RANDOM"
+            | "SRANDOM"
+            | "SECONDS"
+            | "LINENO"
+            | "EPOCHSECONDS"
+            | "EPOCHREALTIME"
+            | "BASHPID"
+            | "PPID"
+            | "UID"
+            | "EUID"
+            | "SHLVL"
+            | "BASH_SUBSHELL"
+            | "OPTIND"
+            | "PIPESTATUS"
+            | "FUNCNAME"
+            | "BASH_LINENO"
+            | "BASH_ARGC"
+            | "BASH_ARGV"
+            | "BASH_SOURCE"
+            | "DIRSTACK"
+            | "GROUPS"
+            | "COMP_WORDS"
+            | "BASH_REMATCH"
+            | "HISTCMD"
+            | "PWD"
+            | "OLDPWD"
+    )
+}
+
+/// Strict decimal integer parser (`0`, `[1-9][0-9]*`, or `-[1-9][0-9]*`, up to
+/// 18 digits) with no octal leading-zero ambiguity, whitespace, or overflow risk.
+#[inline]
+fn parse_clean_assign_decimal_i64(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return None;
+    }
+    if digits.len() > 1 && digits[0] == b'0' {
+        return None;
+    }
+    if neg && digits == b"0" {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for &b in digits {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + (b - b'0') as i64;
+    }
+    Some(if neg { -acc } else { acc })
+}
+
+/// Parse a quote-free, expansion-free simple variable or `<var> <op> <uint>`
+/// subscript (`i`, `i+1`, `i-1`, `i*2`, `i/2`, `i%10`).
+#[inline]
+fn parse_simple_assign_var_arith_subscript(key: &str) -> Option<(&str, Option<(u8, i64)>)> {
+    let trimmed = key.trim_matches([' ', '\t']);
+    let bytes = trimmed.as_bytes();
+    if bytes.is_empty() || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_') {
+        return None;
+    }
+    let mut name_end = 1usize;
+    while name_end < bytes.len()
+        && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_')
+    {
+        name_end += 1;
+    }
+    let var_name = &trimmed[..name_end];
+    let after_name = trimmed[name_end..].trim_start_matches([' ', '\t']);
+    if after_name.is_empty() {
+        return Some((var_name, None));
+    }
+    let op = after_name.as_bytes()[0];
+    if !matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
+        return None;
+    }
+    let rhs_str = after_name[1..].trim_start_matches([' ', '\t']);
+    if rhs_str.starts_with('-') {
+        return None;
+    }
+    let rhs = parse_clean_assign_decimal_i64(rhs_str)?;
+    if matches!(op, b'/' | b'%') && rhs == 0 {
+        return None;
+    }
+    Some((var_name, Some((op, rhs))))
+}
+
 impl Executor {
     /// GNU never expands `name[subscript]=value` as one word:
     /// `general.c:480 assignment()` splits the SYNTACTIC word into name,
@@ -651,20 +754,23 @@ impl Executor {
             // `+=` needs the old element only, which a trusted typed cell
             // answers without parsing the mirror.
             let fast_text = if !append {
-                Some(value.to_string())
+                Some(std::borrow::Cow::Borrowed(value))
             } else if attrs.integer || self.shell_state.env_vars.array_cells_dirty() {
                 None
             } else {
                 match self.shell_state.variables.get(name).map(|cell| &cell.value) {
-                    Some(crate::shell::ShellValue::AssociativeArray(entries)) => Some(
-                        append_scalar_value(entries.get(&key).map_or("", String::as_str), value),
-                    ),
+                    Some(crate::shell::ShellValue::AssociativeArray(entries)) => {
+                        Some(std::borrow::Cow::Owned(append_scalar_value(
+                            entries.get(&key).map_or("", String::as_str),
+                            value,
+                        )))
+                    }
                     _ => None,
                 }
             };
             if let Some(text) = fast_text {
-                let stored = if attrs.integer {
-                    self.eval_integer_assignment_value(&text).to_string()
+                let stored: std::borrow::Cow<'_, str> = if attrs.integer {
+                    std::borrow::Cow::Owned(self.eval_integer_assignment_value(&text).to_string())
                 } else {
                     text
                 };
@@ -673,15 +779,15 @@ impl Executor {
                 // runs the value through the att_uppercase/att_lowercase
                 // conversion, exactly like the indexed branch's #1401
                 // handling below) — `declare -uA h; h[k]=abc` stores ABC.
-                let stored = if attrs.uppercase {
-                    crate::locale::simple_uppercase(&stored)
+                let stored: std::borrow::Cow<'_, str> = if attrs.uppercase {
+                    std::borrow::Cow::Owned(crate::locale::simple_uppercase(&stored))
                 } else if attrs.lowercase {
-                    crate::locale::simple_lowercase(&stored)
+                    std::borrow::Cow::Owned(crate::locale::simple_lowercase(&stored))
                 } else if is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name) {
                     // rubash#1619: capcase has no typed-cell bit (it lives
                     // only in the marker list), so the #1400 chain missed
                     // it — `declare -cA h; h[k]=abc` stored abc, not Abc.
-                    super::variable_state::capitalize_value(&stored)
+                    std::borrow::Cow::Owned(super::variable_state::capitalize_value(&stored))
                 } else {
                     stored
                 };
@@ -928,7 +1034,44 @@ impl Executor {
             Some(raw) if raw.contains('\'') => None,
             _ => super::arithmetic::literal_decimal_subscript(index),
         };
-        let computed_index = if let Some(index) = literal_index {
+        // Fast lane for simple variable / `<var> <op> <uint>` subscripts
+        // (`a[i]=v`, `a[i%10]=v`, `a[i+1]=v`) when the raw subscript has no
+        // quotes, escapes, or expansion characters and `<var>` is a plain
+        // non-dynamic scalar holding a clean decimal integer.
+        let fast_var_index = if literal_index.is_some() {
+            None
+        } else {
+            let candidate = raw_subscript.unwrap_or(index);
+            if !candidate
+                .bytes()
+                .any(|b| matches!(b, b'\'' | b'"' | b'\\' | b'$' | b'`'))
+            {
+                parse_simple_assign_var_arith_subscript(candidate).and_then(|(var_name, op_rhs)| {
+                    if is_dynamic_assign_subscript_var(var_name) {
+                        return None;
+                    }
+                    let var_attrs = self.shell_state.env_vars.attr_of(var_name);
+                    if var_attrs.nameref || var_attrs.array || var_attrs.assoc {
+                        return None;
+                    }
+                    let raw_val = self.shell_state.env_vars.get(var_name)?;
+                    let lhs = parse_clean_assign_decimal_i64(raw_val)?;
+                    let val = match op_rhs {
+                        None => Some(lhs),
+                        Some((b'+', rhs)) => lhs.checked_add(rhs),
+                        Some((b'-', rhs)) => lhs.checked_sub(rhs),
+                        Some((b'*', rhs)) => lhs.checked_mul(rhs),
+                        Some((b'/', rhs)) => lhs.checked_div(rhs),
+                        Some((b'%', rhs)) => lhs.checked_rem(rhs),
+                        Some(_) => None,
+                    }?;
+                    Some(i128::from(val))
+                })
+            } else {
+                None
+            }
+        };
+        let computed_index = if let Some(index) = literal_index.or(fast_var_index) {
             index
         } else {
             let eval_text;
@@ -974,20 +1117,20 @@ impl Executor {
                     eval_text = self.expand_arithmetic_special_parameters(raw);
                     eval_text.as_str()
                 }
-                // Quoting other than sq (dq, backslash) normalizes identically
-                // in the cooked index only when no substitution ran; rebuild the
-                // dq/escape-stripped form from raw so `a[" "]` resolves to 0.
-                Some(raw) if crate::lexer::remove_shell_quotes(raw) == index => {
-                    eval_text = super::arithmetic::arith_subscript_text(raw);
-                    eval_text.as_str()
-                }
                 // GNU never word-expands the LHS subscript of `name[sub]=v`:
                 // array_expand_index (arrayfunc.c:1356) receives the RAW text
                 // and expand_arith_string is its ONE expansion pass — a `$(...)`
                 // produced by that pass is data to evalexp, never re-scanned
                 // (a[$key] with key=`x],b[$(echo uname >&2)` errors with the
-                // literal token, verified GNU 5.3). Feeding the already-expanded
-                // `index` here ran the produced `$(...)` a second time.
+                // literal token, verified GNU 5.3). When `raw` has no quote or
+                // escape bytes, `arith_subscript_text` is the identity.
+                Some(raw)
+                    if !raw
+                        .bytes()
+                        .any(|b| matches!(b, b'"' | b'\'' | b'\\' | b'$' | b'`')) =>
+                {
+                    raw
+                }
                 Some(raw) => {
                     eval_text = super::arithmetic::arith_subscript_text(raw);
                     eval_text.as_str()
@@ -1127,7 +1270,7 @@ impl Executor {
         // The old element is only read for `+=`; a plain `=` overwrites and
         // must not pay the cell lookup (structured) or a full mirror parse
         // (non-structured) at all.
-        let element = if append {
+        let element: std::borrow::Cow<'_, str> = if append {
             let current_element = if structured.is_some() {
                 self.shell_state
                     .variables
@@ -1167,32 +1310,34 @@ impl Executor {
                 // (expr.c), exactly like the assoc branch below — the old
                 // split('+') evaluator stored 0 for `a[0]+='2*3'`
                 // (rubash#1617).
-                (self.eval_integer_assignment_value(&current_element)
-                    + self.eval_integer_assignment_value(value))
-                .to_string()
+                std::borrow::Cow::Owned(
+                    (self.eval_integer_assignment_value(&current_element)
+                        + self.eval_integer_assignment_value(value))
+                    .to_string(),
+                )
             } else {
-                append_scalar_value(&current_element, value)
+                std::borrow::Cow::Owned(append_scalar_value(&current_element, value))
             }
         } else {
-            value.to_string()
+            std::borrow::Cow::Borrowed(value)
         };
-        let element = if attrs.integer {
-            self.eval_integer_assignment_value(&element).to_string()
+        let element: std::borrow::Cow<'_, str> = if attrs.integer {
+            std::borrow::Cow::Owned(self.eval_integer_assignment_value(&element).to_string())
         } else {
             element
         };
         // rubash#1401: `declare -u a; a[0]=abc` must uppercase the element
         // (GNU applies the case attribute on element store, not just
         // compound init and scalar assignment).
-        let element = if attrs.uppercase {
-            crate::locale::simple_uppercase(&element)
+        let element: std::borrow::Cow<'_, str> = if attrs.uppercase {
+            std::borrow::Cow::Owned(crate::locale::simple_uppercase(&element))
         } else if attrs.lowercase {
-            crate::locale::simple_lowercase(&element)
+            std::borrow::Cow::Owned(crate::locale::simple_lowercase(&element))
         } else if is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, name) {
             // rubash#1619: `declare -c a; a[0]=hello` stores Hello — the
             // capcase attribute lives only in the marker list (no typed
             // bit), so the attrs chain above cannot see it.
-            super::variable_state::capitalize_value(&element)
+            std::borrow::Cow::Owned(super::variable_state::capitalize_value(&element))
         } else {
             element
         };
@@ -1225,7 +1370,7 @@ impl Executor {
                 append_indexed_mirror_segments(
                     &mut self.shell_state.env_vars,
                     name,
-                    std::iter::once((index, element.as_str())),
+                    std::iter::once((index, element.as_ref())),
                 ) && self.shell_state.variables.extend_indexed_element(
                     name,
                     typed_index,
@@ -1280,7 +1425,7 @@ impl Executor {
                     let mirror_ok = append_indexed_mirror_segments(
                         &mut self.shell_state.env_vars,
                         name,
-                        std::iter::once((index, element.as_str())),
+                        std::iter::once((index, element.as_ref())),
                     );
                     // Mirror first, cell second (same rationale as 1b): the
                     // canonical fallback re-parses the extended mirror and
@@ -1320,7 +1465,7 @@ impl Executor {
             } else {
                 indexed_array_entries(&current)
             };
-            entries.insert(index, element);
+            entries.insert(index, element.into_owned());
             // rubash#616 (plan Phase 1a): the structured cell follows the
             // mirror in lockstep so `${#a[@]}` reads the count in O(1) (GNU
             // array.h:121 num_elements) instead of reparsing the render. The

@@ -50,15 +50,18 @@
 //! attribute mutation goes through `mark_name` / `unmark_name` /
 //! `set_attrs` / `replace_attr_list`.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Deref;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::executor::assignment_helpers::assoc_entries_cached;
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
-    ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS, INTEGER_VARS, LOWERCASE_VARS,
-    NAMEREF_VARS, READONLY_VARS, TRACE_VARS, UPPERCASE_VARS,
+    indexed_array_entries_cached, ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS,
+    INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS, TRACE_VARS, UPPERCASE_VARS,
 };
 
 /// The ten declare-family SHELL_VAR attributes (variables.h:124-133
@@ -196,6 +199,22 @@ struct ListMark {
     log_at: usize,
 }
 
+/// Parsed forms of one variable's array storage string, each filled on its
+/// first read. A name can be read both ways (`${#m[3]}` on an assoc takes
+/// the indexed parse), hence two slots behind one invalidation key.
+#[derive(Debug, Default)]
+struct ParsedArray {
+    indexed: Option<Arc<BTreeMap<usize, String>>>,
+    assoc: Option<AssocView>,
+}
+
+/// One entry per distinct key, plus where key `0` sits (what `${#name}` reads).
+#[derive(Clone, Debug)]
+pub(crate) struct AssocView {
+    pub(crate) entries: Arc<Vec<(String, String)>>,
+    pub(crate) zero: Option<usize>,
+}
+
 /// The value map plus the structured attribute map.
 ///
 /// `Deref` exposes the value map for the hundreds of existing read-only
@@ -288,6 +307,14 @@ pub struct VarTable {
     list_marks: Vec<ListMark>,
     list_log: Vec<(String, VarAttrs)>,
     list_log_epoch: u64,
+    /// Per-name parsed views of array storage. The content-addressed parse
+    /// memos hash and compare the whole storage string on every hit, so a
+    /// length or element read cost O(array size); a view keyed by NAME is
+    /// O(1) and stays right because every value write passes
+    /// `note_mirror_write` (or `retain`), which drops it. A `&mut String`
+    /// handed out by `get_mut`/`entry` borrows the table exclusively, so no
+    /// view can be filled from the old value while that borrow is alive.
+    parsed: RefCell<FxHashMap<String, ParsedArray>>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -332,6 +359,7 @@ impl Default for VarTable {
             list_marks: Vec::new(),
             list_log: Vec::new(),
             list_log_epoch: 0,
+            parsed: RefCell::default(),
         }
     }
 }
@@ -373,6 +401,8 @@ impl Clone for VarTable {
             list_marks: Vec::new(),
             list_log: Vec::new(),
             list_log_epoch: 0,
+            // Derived data: a clone refills on its own first read.
+            parsed: RefCell::default(),
         }
     }
 }
@@ -462,6 +492,8 @@ impl VarTable {
                 break;
             };
             for (name, prior) in layer.values {
+                // A view parsed inside the boundary describes the child's text.
+                self.parsed.get_mut().remove(&name);
                 let child = self.values.get(&name);
                 if child != prior.as_ref() {
                     changed(&name, child.map(String::as_str), prior.as_deref());
@@ -709,6 +741,11 @@ impl VarTable {
     /// its existing owners and semantics; P1b wires the sync helpers to
     /// the per-name protocol).
     pub(crate) fn note_mirror_write(&mut self, name: &str) {
+        // Drop the parsed view first: it must go for untracked names too.
+        let parsed = self.parsed.get_mut();
+        if !parsed.is_empty() {
+            parsed.remove(name);
+        }
         // rubash#3232: family generations bump FIRST, before the
         // tracked-name early return — trap/option keys are never
         // tracked, but their writes must still invalidate the reconcile
@@ -817,6 +854,8 @@ impl VarTable {
             }
             keep
         };
+        // The predicate may rewrite any value in place.
+        self.parsed.get_mut().clear();
         if self.tracked.is_empty() {
             self.values.retain(f);
             return;
@@ -831,6 +870,50 @@ impl VarTable {
         for name in maybe_touched {
             self.note_mirror_write(&name);
         }
+    }
+
+    // ---- Parsed array views (see the `parsed` field). ----
+
+    /// The indexed parse of `name`'s storage string, or `None` when the name
+    /// has no value. Equals `indexed_array_entries` of the live value.
+    pub(crate) fn indexed_view(&self, name: &str) -> Option<Arc<BTreeMap<usize, String>>> {
+        if let Some(hit) = self
+            .parsed
+            .borrow()
+            .get(name)
+            .and_then(|view| view.indexed.clone())
+        {
+            return Some(hit);
+        }
+        let parsed = indexed_array_entries_cached(self.values.get(name)?);
+        self.parsed
+            .borrow_mut()
+            .entry(name.to_string())
+            .or_default()
+            .indexed = Some(Arc::clone(&parsed));
+        Some(parsed)
+    }
+
+    /// The associative parse of `name`'s storage string, or `None` when the
+    /// name has no value.
+    pub(crate) fn assoc_view(&self, name: &str) -> Option<AssocView> {
+        if let Some(hit) = self
+            .parsed
+            .borrow()
+            .get(name)
+            .and_then(|view| view.assoc.clone())
+        {
+            return Some(hit);
+        }
+        let entries = assoc_entries_cached(self.values.get(name)?);
+        let zero = entries.iter().position(|(key, _)| key == "0");
+        let parsed = AssocView { entries, zero };
+        self.parsed
+            .borrow_mut()
+            .entry(name.to_string())
+            .or_default()
+            .assoc = Some(parsed.clone());
+        Some(parsed)
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----

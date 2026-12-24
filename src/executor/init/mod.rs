@@ -1256,6 +1256,7 @@ impl Executor {
                         .map(|dir| crate::shell::state::CwdAnchor {
                             path: field.clone(),
                             dir: std::sync::Arc::new(dir),
+                            identity: Default::default(),
                         });
                     #[cfg(not(unix))]
                     let anchor: Option<crate::shell::state::CwdAnchor> = None;

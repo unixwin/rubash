@@ -177,3 +177,50 @@ E
         b"l1:x:l2:here l1:zz\nl3:x:l4:here l3:zz\nl5:x:l6:here l5:zz\n",
     );
 }
+
+#[test]
+fn fd0_herestring_eof_does_not_fall_through_to_pipeline_stdin() {
+    assert_script(
+        "C.UTF-8",
+        r##"echo "FROM_PIPE" | { read a; read b; echo "a=$a b=$b rc=$?"; } 0<<<"FROM_HERESTR"
+"##,
+        b"a=FROM_HERESTR b= rc=1\n",
+    );
+}
+
+#[test]
+fn fd0_heredoc_eof_does_not_fall_through_to_pipeline_stdin() {
+    assert_script(
+        "C.UTF-8",
+        r##"echo "FROM_PIPE" | { read a; read b; echo "a=$a b=$b rc=$?"; } 0<<EOF
+FROM_HDOC
+EOF
+"##,
+        b"a=FROM_HDOC b= rc=1\n",
+    );
+}
+
+#[test]
+fn fd0_herestring_eof_preserves_enclosing_pipeline_stdin() {
+    assert_script(
+        "C.UTF-8",
+        r##"printf "P1\nP2\n" | {
+  { read a; read b; echo "inner=$a|$b|$?"; } 0<<<"H1"
+  read c
+  echo "outer=$c|$?"
+}
+"##,
+        b"inner=H1||1\nouter=P1|0\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn fd0_procsub_eof_does_not_fall_through_to_pipeline_stdin() {
+    assert_script(
+        "C.UTF-8",
+        r##"echo "FROM_PIPE" | { read a; read b; echo "a=$a b=$b rc=$?"; } 0< <(printf "FROM_PROCSUB\n")
+"##,
+        b"a=FROM_PROCSUB b= rc=1\n",
+    );
+}

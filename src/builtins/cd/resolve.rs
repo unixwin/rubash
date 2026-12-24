@@ -29,12 +29,13 @@ where
             break;
         }
 
-        for option in arg[1..].chars() {
-            match option {
-                'L' => mode = Mode::Logical,
-                'P' => mode = Mode::Physical,
-                'e' => {}
-                other => {
+        for (idx, &byte) in arg.as_bytes()[1..].iter().enumerate() {
+            match byte {
+                b'L' => mode = Mode::Logical,
+                b'P' => mode = Mode::Physical,
+                b'e' => {}
+                _ => {
+                    let other = arg[1 + idx..].chars().next().unwrap_or('?');
                     writeln!(
                         stderr,
                         "{}cd: -{}: invalid option",
