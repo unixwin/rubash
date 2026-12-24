@@ -218,3 +218,15 @@ fn pending_bytes_cross_pass_and_full_buffer_after_newline() {
         ]
     );
 }
+
+#[test]
+fn percent_b_continues_at_the_first_unconsumed_byte() {
+    let (rc, out, err) = run_bytes(&["[%b]", r"a\t\x41\0101b\", r"\\", r"z\cignored"]);
+    assert_eq!(rc, 0);
+    assert_eq!(out, b"[a\tAAb\\][\\][z");
+    assert!(err.is_empty());
+    let (rc, out, err, vars) = run(&["-v", "word", "", "extra"]);
+    assert_eq!(rc, 0);
+    assert!(out.is_empty() && err.is_empty());
+    assert_eq!(vars.get("word").map(String::as_str), Some(""));
+}
