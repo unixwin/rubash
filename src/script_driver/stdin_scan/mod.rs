@@ -323,6 +323,12 @@ impl TokenWalk {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Lines `StdinReadScan` answered with the whole-text function.
+    pub(crate) static WHOLE_TEXT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `stdin_source_needs_more_posix` for a group that grows line by line
 /// (the stdin reader), with the same answer: the token walk is parked
 /// over a `GroupScanFeeder`, which lexes only the appended line when its
@@ -352,7 +358,18 @@ impl StdinReadScan {
     }
 
     pub(crate) fn needs_more(&mut self, pending: &str, posix: bool) -> bool {
+        let more = self.answer(pending, posix);
+        if !more {
+            // The reader runs the group; the next one starts afresh.
+            *self = Self::new(posix);
+        }
+        more
+    }
+
+    fn answer(&mut self, pending: &str, posix: bool) -> bool {
         let Some(verdict) = self.walk_verdict(pending, posix) else {
+            #[cfg(test)]
+            WHOLE_TEXT_CALLS.with(|calls| calls.set(calls.get() + 1));
             return stdin_source_needs_more_posix(pending, posix);
         };
         debug_assert!(
@@ -370,9 +387,6 @@ impl StdinReadScan {
     }
 
     fn walk_verdict(&mut self, pending: &str, posix: bool) -> Option<TokenWalkVerdict> {
-        if self.disabled {
-            return None;
-        }
         let extended_glob = crate::lexer::parse_extended_glob();
         // A new group, a line fed before its newline arrived, or a changed
         // parse gate: lex from the start again.
@@ -381,6 +395,10 @@ impl StdinReadScan {
         if !extends || extended_glob != self.extglob_entry || posix != self.posix {
             *self = Self::new(posix);
         }
+        if self.disabled {
+            self.seen.push_str(&pending[self.seen.len()..]);
+            return None;
+        }
         let appended = &pending[self.seen.len()..];
         let mut input_open = false;
         for raw in appended.split_inclusive('\n') {
@@ -388,9 +406,11 @@ impl StdinReadScan {
             self.feeder.push_line(line, pending.len());
             self.seen.push_str(raw);
             self.input.push_raw_line(raw);
-            input_open = self.input.input_open(&self.seen);
-            if input_open {
-                self.feeder.drop_resume_points();
+            if self.seen.len() == pending.len() || self.feeder.has_resume_point() {
+                input_open = self.input.input_open(&self.seen);
+                if input_open {
+                    self.feeder.drop_resume_points();
+                }
             }
         }
         if self.feeder.extglob_toggled() || self.feeder.overflowed() {

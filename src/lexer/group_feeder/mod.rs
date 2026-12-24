@@ -459,6 +459,10 @@ impl GroupScanFeeder {
         self.opener = None;
     }
 
+    pub(crate) fn has_resume_point(&self) -> bool {
+        self.boundary.is_some() || self.opener.is_some()
+    }
+
     pub(crate) fn overflowed(&self) -> bool {
         self.overflowed
     }

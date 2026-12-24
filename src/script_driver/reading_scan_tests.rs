@@ -2,7 +2,8 @@
 //! every line end exactly what a fresh scan of the whole text answers.
 
 use super::{
-    stdin_source_is_function_signature, stdin_source_needs_more_posix, SignatureScan, StdinReadScan,
+    stdin_source_is_function_signature, stdin_source_needs_more_posix, SignatureScan,
+    StdinReadScan, WHOLE_TEXT_CALLS,
 };
 use crate::lexer::{
     parse_extended_glob, set_parse_extended_glob, subscript_residuals_advance,
@@ -38,7 +39,6 @@ fn check_stdin_reader(text: &str, posix: bool, skip: usize, label: &str) {
         );
         if !fresh {
             pending.clear();
-            scan = StdinReadScan::new(posix);
         }
     }
     set_parse_extended_glob(entry);
@@ -147,6 +147,35 @@ fn stdin_reader_stops_where_the_whole_text_function_does_on_repository_scripts()
     for_each_script_window(2, |window, label| {
         check_stdin_reader(window, false, 1, label);
     });
+}
+
+/// A group that flips the extglob gate takes the whole-text function; the
+/// groups after it must not.
+#[test]
+fn a_group_after_an_extglob_toggle_is_resumed_again() {
+    let entry = parse_extended_glob();
+    for executed in [true, false] {
+        set_parse_extended_glob(false);
+        let mut scan = StdinReadScan::new(false);
+        let first = "shopt -s extglob\n";
+        assert!(!scan.needs_more(first, false));
+        set_parse_extended_glob(executed);
+        WHOLE_TEXT_CALLS.with(|calls| calls.set(0));
+        let mut pending = String::from("f() {\n");
+        assert!(scan.needs_more(&pending, false));
+        for number in 0..50 {
+            pending.push_str(&format!("x{number}=1\n"));
+            assert!(scan.needs_more(&pending, false));
+        }
+        pending.push_str("}\n");
+        assert!(!scan.needs_more(&pending, false));
+        assert_eq!(
+            WHOLE_TEXT_CALLS.with(|calls| calls.get()),
+            0,
+            "executed={executed}"
+        );
+    }
+    set_parse_extended_glob(entry);
 }
 
 /// Texts on which an earlier attempt at a resumed stdin reader stopped at a

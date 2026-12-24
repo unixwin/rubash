@@ -46,6 +46,8 @@ use stdin_scan::stdin_source_has_unclosed_function_delimited_body;
 pub(crate) use stdin_scan::unclosed_compound_open_line;
 use stdin_scan::StdinReadScan;
 pub(crate) use stdin_scan::TokenWalk;
+#[cfg(test)]
+use stdin_scan::WHOLE_TEXT_CALLS;
 use stdin_scan::{
     function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name,
     stdin_heredoc_declarations_with_state, stdin_source_is_function_signature,
