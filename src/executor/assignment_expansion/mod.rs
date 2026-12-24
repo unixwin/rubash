@@ -28,6 +28,18 @@ pub(in crate::executor) const DATA_DOUBLE_QUOTE: &str =
 /// Whitelist bytes needing no expansion on an assignment RHS (#609).
 pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
 
+/// Whether `value` holds a carrier that only the general copy decodes. The
+/// first test looks for their lead bytes in whole blocks, without an early
+/// exit, so the compiler can vectorize it.
+pub(in crate::executor) fn holds_ifs_carrier(value: &str) -> bool {
+    let lead = |b: u8| (b == markers::IFS_GLUE as u8) | (b == 0xee);
+    value
+        .as_bytes()
+        .chunks(64)
+        .any(|block| block.iter().fold(false, |hit, &b| hit | lead(b)))
+        && value.contains([markers::IFS_GLUE, markers::ANSI_C_IFS_GUARD])
+}
+
 /// The cooked token of a quoted word holds its source text and nothing but
 /// word-boundary carriers beside it.
 pub(in crate::executor) fn cooked_is_source_text(cooked: &str, source: &str) -> bool {
@@ -642,7 +654,7 @@ impl Executor {
             return None;
         }
         let value = self.shell_variable_value(src).unwrap_or_default();
-        (!value.contains([markers::IFS_GLUE, markers::ANSI_C_IFS_GUARD])).then_some(value)
+        (!holds_ifs_carrier(&value)).then_some(value)
     }
 
     /// `literal$text` splice for the word-funnel assignment path

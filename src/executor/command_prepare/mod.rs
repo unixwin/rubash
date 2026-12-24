@@ -689,7 +689,9 @@ impl Executor {
     /// allocation on read, and post-assignment hook overhead when every binding
     /// is a plain scalar without special side-effect names.
     fn try_execute_fast_plain_scalar_assignments(&mut self, cmd: &CommandNode) -> bool {
-        use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
+        use crate::executor::assignment_expansion::{
+            classify_fast_plain_scalar_rhs, holds_ifs_carrier, FastPlainRhs,
+        };
         for ((name, value), raw) in cmd.assignments.iter().zip(cmd.assignment_raws.iter()) {
             if name.ends_with('+')
                 || name.contains('[')
@@ -729,10 +731,7 @@ impl Executor {
                             }
                         }
                         Some(s) => {
-                            if s.contains([
-                                crate::executor::markers::IFS_GLUE,
-                                crate::executor::markers::ANSI_C_IFS_GUARD,
-                            ]) {
+                            if holds_ifs_carrier(s) {
                                 return false;
                             }
                             if s.len() <= 128 {
