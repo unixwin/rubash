@@ -1139,6 +1139,12 @@ impl Executor {
             } else {
                 entries.push((key, value));
             }
+            // The typed cell follows, or a current one keeps the old value.
+            crate::executor::arrays::sync_typed_assoc_array(
+                &mut self.shell_state.variables,
+                &base,
+                &entries,
+            );
             self.shell_state
                 .env_vars
                 .insert(base.clone(), format_assoc_storage(entries));
