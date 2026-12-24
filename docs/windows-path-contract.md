@@ -6,8 +6,7 @@
 > argv 方言的契约正本为 niubash `docs/src/windows-path-contract.md`，
 > 本文与之冲突时以正本为准）。本文把"每层边界谁负责转换、POSIX 形态
 > 通到哪、什么必须 verbatim"从部落知识固化为契约，并配契约测试套件
-> `tests/path_contract_boundary_*.rs`（三不变量 × 正/反用例，当前全绿；
-> 红即契约被合并推翻）。配套阅读：
+> [`tests/path_contract_boundary.rs`](../tests/path_contract_boundary.rs)，覆盖三项不变量的正反用例。配套阅读
 > [`platform-identity.md`](platform-identity.md)（per-child dialect 的设计
 > 叙述）、[`issue329-path-form-policy-analysis.md`](issue329-path-form-policy-analysis.md)
 > （四类转换源的归因分析）、AGENTS.md《WinuxCmd / Winuxsh Tooling Issues》。
@@ -20,9 +19,9 @@
 | B | **POSIX 形态可用** | shell 内（重定向/cd/pwd/$PWD/$(pwd)）吃 POSIX 且渲染 POSIX；winuxcmd 工具吃显式 POSIX 操作数；env 通道 PWD 形态与语义 | `path_contract_boundary_posix_forms.rs` |
 | C | **verbatim 保真** | 单引号操作数字节保真（#511/#555 家族）；commit -m 消息字节；分支名/rev spec 零转换；GIT_SSH_COMMAND 等环境通道 | `path_contract_boundary_verbatim.rs` |
 
-测试运行：`cargo test --test path_contract_boundary_`（Windows 实边界；
-POSIX 平台自动 no-op）。B②/C② 两处依赖安装树（`WINUXCMD_HOME`）的单元
-在工具链缺失时（CI）跳过并留提示，不失败。
+在 Windows 上运行 `cargo test --locked --test path_contract_boundary`。
+测试模块位于 [`tests/path_contract_boundary/`](../tests/path_contract_boundary/)，均受 `cfg(windows)` 限制。
+其他平台会显示 0 项测试。需要 WinuxCmd 安装树的用例在缺少 `WINUXCMD_HOME` 时会提示跳过。
 
 ## 1. 四层边界表
 

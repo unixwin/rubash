@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/unixwin/rubash)](https://github.com/unixwin/rubash/releases)
 [![Rust Version](https://img.shields.io/badge/rust-1.91+-blue)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Net code size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/unixwin/rubash/master/docs/code-size-badge.json)](docs/code-size.md)
+[![Net code size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/unixwin/rubash/main/docs/code-size-badge.json)](docs/code-size.md)
 [![Stars](https://img.shields.io/github/stars/unixwin/rubash)](https://github.com/unixwin/rubash/stargazers)
 
 Rubash is a from-scratch reimplementation of GNU Bash semantics in Rust — lexer, parser, expansion engine, executor, builtins — packaged as an **embeddable, headless engine**. It targets byte-level compatibility with GNU Bash 5.3.x (the vendored upstream tree is at the Bash-5.3 patch 20 level, #957) and runs natively on Windows, Linux, and macOS.
@@ -23,7 +23,7 @@ Rubash itself is not a shell product. It ships a reference CLI used by the compa
 | --- | --- |
 | **Bash language level** | GNU Bash 5.3 semantics — including 5.3-only syntax such as no-fork command substitution `${ cmd; }` ([#195](https://github.com/unixwin/rubash/issues/195)) |
 | **Compatibility** | 244/246 on our differential suite vs GNU Bash 5.3.20 · 83/83 GNU upstream suites on the true-baseline ledger ([Compatibility at a Glance](#compatibility-at-a-glance)) |
-| **Platforms** | Windows (full stack, primary target) · Linux x86_64 (native, release binaries, CI lanes, upstream corpus replayed every push) · macOS aarch64 (release binaries, library tests in CI) |
+| **Platforms** | Windows (full stack, primary target) · Linux x86_64 (native, release binaries, CI lanes, upstream corpus replayed on each push to `main`) · macOS aarch64 (release binaries, library tests in CI) |
 | **Embedding** | Rust library + reference CLI; stable, versioned engine API since 1.5.0 ([#595](https://github.com/unixwin/rubash/issues/595)); niubash is the reference host |
 | **License** | MIT |
 
@@ -34,6 +34,8 @@ Rubash itself is not a shell product. It ships a reference CLI used by the compa
 ### Get it
 
 Prebuilt tarballs for Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`), with SHA256 sums, are attached to each [release](https://github.com/unixwin/rubash/releases) — the release badge at the top of this README tracks the latest one. On Windows, the engine ships inside [niubash](https://github.com/unixwin/niubash) — that is the binary to install; this repo ships no Windows binary of its own.
+
+After extracting the tarball, run `./rubash --version` from the extraction directory. The Linux checksum file is `SHA256SUMS` and the macOS file is `SHA256SUMS-darwin`.
 
 ### Build from source
 
@@ -64,11 +66,14 @@ $ target/debug/rubash path/to/script.sh
 ### Run the compatibility suites
 
 ```sh
-# GNU upstream corpus replay (the CI lane runner, Linux):
+# From the repository root, initialize the corpus before either runner.
+git submodule update --init --depth 1 third_party/bash
+
+# Linux CI progress report. Check the summary even on exit 0.
 scripts/run-bash-upstream-tests.sh        # writes target/bash-upstream-tests/summary.md
 
-# Full 83-suite true-baseline measurement (the harness behind the ledger;
-# from Windows, per scripts/true-baseline.sh's own header):
+# Windows ledger. Build target/debug/rubash.exe first. WSL needs GNU Bash
+# 5.3 at /usr/local/bin/bash matching third_party/bash/patchlevel.h.
 MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh          # all 83 suites
 MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh array    # single suite
 ```
@@ -100,9 +105,10 @@ let exit_code = session.close(); // runs the EXIT trap and logout rules
 
 **Paths are first-class, one dialect per child.** The MSYS model *guesses* which arguments look like paths and rewrites them; MSYS2's own documentation concedes the conversion "isn't perfect" and rewrites arguments that are not paths at all — which is why every AI agent and script ends up setting `MSYS_NO_PATHCONV=1` to stop `/flags` from becoming `C:/Program Files/Git/flags`. Rubash inverts the model with a per-child dialect contract (the same line GNU draws: `shell_execve` hands `execve` the raw word bytes and never rewrites argv):
 
-- **POSIX-layer children** — anything resolved out of a WinuxCmd installation, or through the `winuxcmd` dispatcher — keep the shell's spellings and resolve `/tmp`, `/dev/*` and the shell tree itself. One documented exception crosses child classes: drive-form operands (`/d/...`) are translated by the engine funnel for every child ([#592](https://github.com/unixwin/rubash/issues/592)).
+- **WinuxCmd** — the dispatcher and its applet hardlinks resolve shell paths such as `/tmp` themselves. Rubash translates drive paths such as `/d/repo` for them ([#592](https://github.com/unixwin/rubash/issues/592)). Third-party executables in the same tree, such as `rg.exe`, follow native rules.
 - **Native Windows programs** receive real Win32 spellings for classified path-shaped operands — virtual roots, `/mnt/X`, and drive forms with components such as `/d/repo` — translated whether or not the target exists yet. The documented verbatim classes cross exactly as typed: the bare `/`, drive-root forms (`/d`, `/d/`), attached values (`--opt=/d/x`), and grammar-data operands ([#748](https://github.com/unixwin/niubash/issues/748), [#779](https://github.com/unixwin/niubash/issues/779)).
-- **The surface stays deliberately narrow**: quoted arguments are never rewritten, and the one device translation is the exact token `/dev/null` → `nul` ([#1506](https://github.com/unixwin/rubash/issues/1506)). Every overreach the suites ever found ([#31](https://github.com/unixwin/rubash/issues/31), [#59](https://github.com/unixwin/rubash/issues/59), [#60](https://github.com/unixwin/rubash/issues/60)) became a public issue and a regression test.
+- **Device arguments** — native path translation maps `/dev/null`, `--output=/dev/null` and `-o/dev/null` to `nul`, `--output=nul` and `-onul` respectively ([#1506](https://github.com/unixwin/rubash/issues/1506)).
+- **Remote commands** — by default `wsl`, `ssh`, `scp`, `sftp` and `mosh` receive arguments verbatim. Use native spelling for local files, e.g. `ssh -i C:/Users/me/.ssh/id_ed25519 host`.
 - **Emergency rollback**: the pre-Option-B translation behavior is available by exporting `__RUBASH_ARGV_DIALECT=legacy`.
 
 The contract of record is niubash's `docs/src/windows-path-contract.md`.
@@ -116,7 +122,7 @@ The contract of record is niubash's `docs/src/windows-path-contract.md`.
 **Platform status — cross-platform, Windows-first.** The engine's semantic model (in-process subshells, fd-table semantics, process boundaries) is deliberately platform-neutral, so the same ledger travels:
 
 - **Windows** — the primary target and the platform with the full stack: one self-contained binary solving the classic Windows bash pain points (no POSIX emulation layer, no path-conversion heuristics, no `MSYS_NO_PATHCONV`, native Win32 paths as the currency, MSYS2-compatible identity for the bash ecosystem).
-- **Linux** (`x86_64-unknown-linux-gnu`) — prebuilt tarballs ship with each release; builds and runs natively with real getrlimit/chmod/faccessat/uname(2) semantics and signal delivery. CI runs the engine's test lanes on Ubuntu (library tests, compatibility `cli_tests`, marker goldens) and replays the GNU upstream corpus on every push (the `Bash upstream test progress` job, `scripts/run-bash-upstream-tests.sh`); an earlier manual pass of the same corpus on the Linux binary scored 17/24 suites byte-identical (2026-09-27, ledger archived in #477/#581), and the remaining gap is tracked in the issue tracker.
+- **Linux** (`x86_64-unknown-linux-gnu`) — prebuilt tarballs ship with each release; builds and runs natively with real getrlimit/chmod/faccessat/uname(2) semantics and signal delivery. CI runs the engine's test lanes on Ubuntu (library tests, compatibility `cli_tests`, marker goldens) and replays the GNU upstream corpus on each push to `main` (the `Bash upstream test progress` job, `scripts/run-bash-upstream-tests.sh`); an earlier manual pass of the same corpus on the Linux binary scored 17/24 suites byte-identical (2026-09-27, ledger archived in #477/#581), and the remaining gap is tracked in the issue tracker.
 - **macOS** (`aarch64-apple-darwin`) — prebuilt binaries ship with each release alongside the Linux tarballs; CI runs the library test suite natively on `macos-latest` alongside the cross-target check.
 
 ## Rubash vs Git Bash / MSYS2
@@ -210,9 +216,9 @@ The same true-baseline method (script files, byte-level diff vs GNU 5.3.x) appli
 | **nvm.sh** (v0.40.x loader) | loads byte-clean incl. empty-`NVM_DIR` auto-use on Windows native (`$PWD` POSIX persona, #537); own test slice engine-caused failures fixed |
 | **FFmpeg / OpenSSH / PHP / ltmain / cmake configure scripts** | `--help`/error-path output **byte-identical** |
 | **git's own test framework** (t/test-lib.sh) | runs end-to-end under the engine |
-| **GNU 83-suite on Linux native binary** | 17/24 byte-identical (2026-09-27 wt4/linuxrun lane, ledger archived in #477/#581); the corpus is now replayed in CI on every push (`Bash upstream test progress`, Ubuntu) |
+| **GNU 83-suite on Linux native binary** | 17/24 byte-identical (2026-09-27 wt4/linuxrun lane, ledger archived in #477/#581); the corpus is now replayed in CI on each push to `main` (`Bash upstream test progress`, Ubuntu) |
 
-Everything above is pinned as regression fixtures under [`tests/`](tests/) running in CI on every push: since [#4219](https://github.com/unixwin/rubash/pull/4219) the per-issue regression tests are consolidated into grouped integration crates, alongside `tests/regression.rs`'s GNU-golden matrices, suite-slice snapshots, and perf canaries — plus a C-source line-level audit ([`docs/SOURCE-AUDIT.md`](docs/SOURCE-AUDIT.md), 336 behaviors inventoried) that keeps finding and closing gaps before suites hit them.
+Everything above is pinned as regression fixtures under [`tests/`](tests/) running in CI on each push to `main`: since [#4219](https://github.com/unixwin/rubash/pull/4219) the per-issue regression tests are consolidated into grouped integration crates, alongside `tests/regression.rs`'s GNU-golden matrices, suite-slice snapshots, and perf canaries — plus a C-source line-level audit ([`docs/SOURCE-AUDIT.md`](docs/SOURCE-AUDIT.md), 336 behaviors inventoried) that keeps finding and closing gaps before suites hit them.
 
 ## Performance
 
@@ -320,16 +326,16 @@ cargo test --test cli_tests bashdb_compat -- --nocapture
 # Source expansion
 cargo test --test cli_tests source_expands -- --nocapture
 
-# Console-less session gate (single hidden console, zero visible windows)
-cargo test --test console_window_gate
+# Windows console checks. Set NIU_SHELL to niu.exe for the host forwarding test.
+cargo test --locked --features windows-shim --test compat_builtins console_window_gate
 ```
 
 The engine also runs the [bashdb](https://github.com/Trepan-Debuggers/bashdb) core debugger loop (list, step, next, where, continue, quit) end-to-end.
 
 Compatibility is defended four ways, all of them mechanical:
 
-- **GNU's own corpus** — the 83-suite upstream test suite, replayed in CI on every push and re-measured in full on the ledger cadence above.
-- **An independent differential suite** — 246 hand-written cases run against a locally built GNU Bash 5.3.20 oracle, comparing stdout, stderr, and exit code byte-for-byte: **244/246** on current master (222/246 at the first audit, 2026-10-22; residuals tracked as issues).
+- **GNU's own corpus** — the 83-suite upstream test suite, replayed in CI on each push to `main` and re-measured in full on the ledger cadence above.
+- **An independent differential suite** — 246 hand-written cases run against a locally built GNU Bash 5.3.20 oracle, comparing stdout, stderr, and exit code byte-for-byte: **244/246** reported (222/246 at the first audit, 2026-10-22; residuals tracked as issues).
 - **The regression matrix** — every fixed issue lands with a regression test in `tests/` named for its issue, asserting the GNU behavior, in the same change as the fix. Fixes without a pinned test do not count as done.
 - **Ecosystem fixtures** — the real-world corpora in the table above (oh-my-bash, bash-completion, nvm, git's test framework, …) pinned as CI fixtures, so a semantic change that breaks the ecosystem fails the build, not a user.
 
