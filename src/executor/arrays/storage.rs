@@ -513,6 +513,112 @@ where
     true
 }
 
+/// The removal twin of `append_indexed_mirror_segments`: cut the segment of
+/// `index` out of a rendered mirror of `count` elements without parsing or
+/// re-rendering the others. `false` leaves the value untouched.
+pub(in crate::executor) fn remove_indexed_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    index: usize,
+    element: &str,
+    count: usize,
+) -> bool {
+    let mut segment = String::new();
+    push_indexed_segment(&mut segment, index, element);
+    let prefix = [STORAGE_WORD_PREFIX_STR, "("].concat();
+    cut_mirror_segment(env_vars, name, &prefix, &segment, count)
+}
+
+/// Assoc counterpart: the mirror is `([k]=v ...)` in the form
+/// `assoc_storage_append_element` writes. Entry order is the string's order,
+/// so cutting one segment is what re-rendering the remaining entries yields.
+pub(in crate::executor) fn remove_assoc_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    key: &str,
+    element: &str,
+    count: usize,
+) -> bool {
+    let segment = [
+        "[",
+        &crate::executor::assignment_helpers::quote_assoc_key(key),
+        "]=",
+        &crate::executor::assignment_helpers::quote_assoc_storage_value(element),
+    ]
+    .concat();
+    cut_mirror_segment(env_vars, name, "(", &segment, count)
+}
+
+/// Cut `segment` and one separating space out of `name`'s `prefix ... )`
+/// mirror, only when what stays behind is what a full render would write.
+fn cut_mirror_segment(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    name: &str,
+    prefix: &str,
+    segment: &str,
+    count: usize,
+) -> bool {
+    let Some(body) = env_vars
+        .get(name)
+        .and_then(|mirror| mirror.strip_prefix(prefix))
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let Some(at) = find_canonical_segment(body, segment, count) else {
+        return false;
+    };
+    // Take one separator along: the one before, or for the first segment the
+    // one after.
+    let end = at + segment.len();
+    let range = if at == 0 {
+        0..end + usize::from(end < body.len())
+    } else {
+        at - 1..end
+    };
+    let range = range.start + prefix.len()..range.end + prefix.len();
+    let Some(mirror) = env_vars.get_mut(name) else {
+        return false;
+    };
+    mirror.replace_range(range, "");
+    true
+}
+
+/// Offset of `segment` in a mirror body that is already in canonical form:
+/// exactly `count` top-level segments (an appended overwrite leaves more,
+/// which only a full render folds) and no byte whose re-render could differ
+/// from its current spelling (`$'...'`, control or carrier characters).
+fn find_canonical_segment(body: &str, segment: &str, count: usize) -> Option<usize> {
+    let bytes = body.as_bytes();
+    let heads = |at: usize| {
+        bytes[at..].starts_with(segment.as_bytes())
+            && matches!(bytes.get(at + segment.len()), None | Some(b' '))
+    };
+    let mut found = heads(0).then_some(0);
+    let mut segments = 1;
+    let mut quoted = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => quoted = !quoted,
+            b'\\' if quoted => index += 1,
+            b' ' if !quoted => {
+                segments += 1;
+                if found.is_none() && heads(index + 1) {
+                    found = Some(index + 1);
+                }
+            }
+            b'\\' | b'\'' if !quoted => return None,
+            // 0xEE/0xEF lead the private use area (carrier characters).
+            0..=0x1f | 0xee | 0xef => return None,
+            b'$' if bytes.get(index + 1) == Some(&b'\'') && !quoted => return None,
+            _ => {}
+        }
+        index += 1;
+    }
+    found.filter(|_| !quoted && segments == count)
+}
+
 /// Append the decimal spelling of `value` to `out` without allocating (the
 /// element-fill hot path appends one segment per write, so the index digits
 /// must not cost a `to_string`).
