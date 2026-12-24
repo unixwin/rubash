@@ -123,8 +123,7 @@ fn try_fast_ascii_glob(pattern: &[u8], string: &[u8], flags: u32) -> Option<bool
         } else if pi < pattern.len()
             && (pattern[pi] == b'?'
                 || pattern[pi] == string[si]
-                || (casefold
-                    && pattern[pi].to_ascii_lowercase() == string[si].to_ascii_lowercase()))
+                || (casefold && pattern[pi].eq_ignore_ascii_case(&string[si])))
         {
             pi += 1;
             si += 1;
@@ -227,11 +226,11 @@ pub(crate) fn strmatch_bytes(pattern: &[u8], string: &[u8], flags: u32) -> bool 
     if pattern.len() <= STACK_CAP && string.len() <= STACK_CAP {
         let mut pat = ['\0'; STACK_CAP];
         for (dst, &b) in pat.iter_mut().zip(pattern) {
-            *dst = b as char;
+            *dst = char::from(b);
         }
         let mut s = ['\0'; STACK_CAP];
         for (dst, &b) in s.iter_mut().zip(string) {
-            *dst = b as char;
+            *dst = char::from(b);
         }
         return gmatch(&pat[..pattern.len()], &s[..string.len()], flags & !FNM_WIDE);
     }
