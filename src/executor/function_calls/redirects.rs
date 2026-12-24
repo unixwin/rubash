@@ -224,6 +224,18 @@ impl Executor {
         call_cmd: &CommandNode,
     ) -> Result<(Option<String>, bool, Option<FunctionCallStdinBinding>), ExecuteError> {
         self.apply_comsub_stdin_writeback();
+        if call_cmd.redirect_in.is_none()
+            && call_cmd.heredoc.is_none()
+            && call_cmd.heredoc_body.is_none()
+            && call_cmd.here_string.is_none()
+            && call_cmd.here_string_carrier.is_none()
+            && call_cmd.heredoc_redirects.is_empty()
+            && call_cmd.redirects.is_empty()
+            && !self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
+            && self.virtual_fd_stdin_remaining(0).is_none()
+        {
+            return Ok((None, false, None));
+        }
         let carves_parent_stdin = call_cmd.redirect_in.is_none()
             && call_cmd.heredoc.is_none()
             && call_cmd.here_string.is_none()
