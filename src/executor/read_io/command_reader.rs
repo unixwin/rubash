@@ -1117,12 +1117,13 @@ impl Executor {
 
         // Persistent fd 0 owns the shared cursor. The legacy mirror can be
         // present for external setup, but must not reset a shell read to offset 0.
-        // A FILE binding from an explicit stdin redirection is a real open
-        // file description (`done < file` / `exec 0<file`): GNU builtin_read
-        // reads one descriptor (read.def:294), so EOF on the file is final —
-        // falling through to the FUNCTION_STDIN mirror would serve the
-        // enclosing pipeline stage's stdin as the file's trailing record and
-        // leave that mirror consumed (niubash#276: `while read; done < f`
+        // A File, Text (heredoc/here-string), or ProcessSubstitution binding
+        // from an explicit stdin redirection is a real open file description
+        // (`done < file` / `exec 0<file` / `{ ...; } 0<<<str` / `0< <(cmd)`):
+        // GNU builtin_read reads one descriptor (read.def:294), so EOF on that
+        // endpoint is final — falling through to the FUNCTION_STDIN mirror
+        // would serve the enclosing pipeline stage's stdin as a trailing record
+        // and leave that mirror consumed (niubash#276: `while read; done < f`
         // then `read` saw a false EOF).
         // EXCEPTION — the null device on fd 0 is not a user binding: async
         // materialization parks the /dev/null default there, and the staged
@@ -1140,7 +1141,11 @@ impl Executor {
         if !fd0_file_is_null
             && matches!(
                 self.fd_table.read_endpoint(0),
-                Some(FdReadEndpoint::File(_))
+                Some(
+                    FdReadEndpoint::File(_)
+                        | FdReadEndpoint::Text(_)
+                        | FdReadEndpoint::ProcessSubstitution(_)
+                )
             )
         {
             return self.read_virtual_fd_stdin(
@@ -1153,12 +1158,7 @@ impl Executor {
                 raw,
             );
         }
-        if fd0_file_is_null
-            || matches!(
-                self.fd_table.read_endpoint(0),
-                Some(FdReadEndpoint::Text(_) | FdReadEndpoint::ProcessSubstitution(_))
-            )
-        {
+        if fd0_file_is_null {
             if let Some(line) = self.read_virtual_fd_stdin(
                 0,
                 silent,
