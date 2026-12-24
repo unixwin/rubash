@@ -2,6 +2,34 @@ use super::READ_USAGE;
 use crate::executor::*;
 
 impl Executor {
+    /// Whether apply_redirect_setup_side_effects, which `read` has just
+    /// run successfully, performed this very open: a plain filesystem
+    /// `< word` of the command's own list. GNU opens a redirection once
+    /// (redir.c do_redirections -> redir_open). Fd-alias, device and net
+    /// spellings keep the positional probe, whose answer depends on
+    /// their place in the list.
+    pub(super) fn read_input_probed_by_setup(
+        &self,
+        cmd: &CommandNode,
+        redirect: &crate::parser::Redirect,
+        target: &str,
+    ) -> bool {
+        redirect_target_fd(target).is_none()
+            && crate::executor::execution_misc::dev_stdio_redirect_fd(target).is_none()
+            && !crate::special_paths::is_net_redirect_target(target)
+            && matches!(
+                crate::special_paths::classify_special_path(target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            )
+            && cmd.redirects.iter().any(|entry| {
+                entry.kind == crate::parser::RedirectKind::Input
+                    && entry.fd.unwrap_or(0) == 0
+                    && entry.fd_var.is_none()
+                    && entry.target == redirect.target
+                    && !crate::executor::support_names::is_injected_group_redirect(entry)
+            })
+    }
+
     /// GNU builtins/read.def: an argument-taking option letter appearing
     /// last in its word with no following word is a usage error —
     /// `read: -X: option requires an argument` plus the usage line,
