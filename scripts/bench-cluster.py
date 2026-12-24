@@ -4,7 +4,10 @@ usage: SHELLBENCH_DIR=checkout-of-unixwin/shellbench bench-cluster.py OUT.json N
 First NAME is the reference. Shells are interleaved rep by rep on one pinned CPU per
 worker (one worker per physical core). cold = whole process running ONE iteration
 (startup + first op). warm = (loop run - cold p50)/iters.
-stdout+stderr+rc of a fixed 3-iteration run are compared with the reference."""
+stdout+stderr+rc of a fixed 3-iteration run are compared with the reference, and every
+timed run must exit with the status of the reference's 3-iteration run. A shell's
+aggregates cover only the cases it passed on both counts; the others are listed, stay in
+the JSON (same=false, failed=[...]) and make the script exit 1."""
 import os; CWD=os.getcwd()
 import sys,re,json,time,subprocess,tempfile,statistics as st,math,threading,queue,argparse
 SB=os.path.expanduser(os.environ.get('SHELLBENCH_DIR','~/shellbench')); sys.path.insert(0,SB); os.chdir(SB)
@@ -37,21 +40,27 @@ def run(b,w,p,e,cpu,cap=False):
         return 0,r
     t=time.perf_counter_ns()
     r=subprocess.Popen([b,p],cwd=w,env=e,stdin=NULLR,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    os.waitpid(r.pid,0); d=time.perf_counter_ns()-t; r.returncode=0
-    return d,None
+    s=os.waitpid(r.pid,0)[1]; d=time.perf_counter_ns()-t; r.returncode=os.waitstatus_to_exitcode(s)
+    return d,r
 def one(c,cpu):
     w,p3,e=prep(c,3,'v'); outs={n:run(b,w,p3,e,cpu,True)[1] for n,b in sh}
     key=lambda r:(r.stdout,r.stderr,r.returncode)
     same={n:key(outs[n])==key(outs[ref]) for n,_ in sh}
+    want=outs[ref].returncode; failed={n:[] for n,_ in sh}
+    if want<0 or want in (124,126,127): raise RuntimeError(f'reference exits {want}')
+    def timed(n,b,p,phase):
+        d,r=run(b,w,p,e,cpu)
+        if r.returncode!=want: failed[n].append([phase,r.returncode])
+        return d
     _,p1,e=prep(c,1,'c'); cold={n:[] for n,_ in sh}
     for i in range(a.reps):
-        for n,b in (sh if i%2 else sh[::-1]): cold[n].append(run(b,w,p1,e,cpu)[0])
-    _,pp,e=prep(c,200,'p'); d=min(run(sh[0][1],w,pp,e,cpu)[0] for _ in range(2))-st.median(cold[ref])
+        for n,b in sh[i%len(sh):]+sh[:i%len(sh)]: cold[n].append(timed(n,b,p1,'cold'))
+    _,pp,e=prep(c,200,'p'); d=min(timed(ref,sh[0][1],pp,'probe') for _ in range(2))-st.median(cold[ref])
     n_it=int(max(50,min(20000,a.ms*1e6/max(d/200,300))))
     _,pw,e=prep(c,n_it,'w'); warm={n:[] for n,_ in sh}
     for i in range(a.reps):
-        for n,b in (sh if i%2 else sh[::-1]): warm[n].append((run(b,w,pw,e,cpu)[0]-st.median(cold[n]))/n_it)
-    return dict(id=c.id,title=c.title,iters=n_it,same=same,
+        for n,b in sh[i%len(sh):]+sh[:i%len(sh)]: warm[n].append((timed(n,b,pw,'warm')-st.median(cold[n]))/n_it)
+    return dict(id=c.id,title=c.title,iters=n_it,rc=want,same=same,failed=failed,
       s={n:dict(cold_p50=st.median(cold[n]),cold_p95=p95(cold[n]),warm_p50=st.median(warm[n]),warm_p95=p95(warm[n])) for n,_ in sh})
 q=queue.Queue(); [q.put(c) for c in cases]; res=[]
 def work(cpu):
@@ -68,8 +77,17 @@ ok=[r for r in res if 's' in r]
 gm=lambda v: math.exp(sum(math.log(max(x,1e-9)) for x in v)/len(v))
 print(f'cases={len(ok)} errors={len(res)-len(ok)} wall={time.time()-t0:.0f}s load={os.getloadavg()[0]:.2f}')
 R={r['id']:r['s'][ref] for r in ok}
-print(f"{'shell':10} {'cold p50 ms':>12} {'cold p95 ms':>12} {'warm p50 us':>12} {'warm p95 us':>12} {'med x/ref':>10} {'geo x/ref':>10} ahead same")
+print(f"{'shell':10} {'cold p50 ms':>12} {'cold p95 ms':>12} {'warm p50 us':>12} {'warm p95 us':>12} {'med x/ref':>10} {'geo x/ref':>10} ahead valid same")
 for n,_ in sh:
-    g=lambda k:st.median(r['s'][n][k] for r in ok)
-    x=[r['s'][n]['warm_p50']/max(R[r['id']]['warm_p50'],1) for r in ok]
-    print(f"{n:10} {g('cold_p50')/1e6:12.2f} {g('cold_p95')/1e6:12.2f} {g('warm_p50')/1e3:12.2f} {g('warm_p95')/1e3:12.2f} {st.median(x):10.2f} {gm(x):10.2f} {sum(v<1 for v in x):5} {sum(r['same'][n] for r in ok)}/{len(ok)}")
+    good=[r for r in ok if r['same'][n] and not r['failed'][n] and not r['failed'][ref]]
+    same=f"{sum(r['same'][n] for r in ok)}/{len(ok)}"
+    if not good: print(f"{n:10} no valid case, same {same}"); continue
+    g=lambda k:st.median(r['s'][n][k] for r in good)
+    x=[r['s'][n]['warm_p50']/max(R[r['id']]['warm_p50'],1) for r in good]
+    print(f"{n:10} {g('cold_p50')/1e6:12.2f} {g('cold_p95')/1e6:12.2f} {g('warm_p50')/1e3:12.2f} {g('warm_p95')/1e3:12.2f} {st.median(x):10.2f} {gm(x):10.2f} {sum(v<1 for v in x):5} {len(good)}/{len(ok)} {same}")
+for r in res:
+    if 'error' in r: print('ERROR',r['id'],r['error']); continue
+    for n,_ in sh:
+        if not r['same'][n]: print('EXCLUDED',n,r['id'],'output differs from the reference')
+        if r['failed'][n]: print('EXCLUDED',n,r['id'],f"exit status, expected {r['rc']}:",r['failed'][n][:3])
+sys.exit(any('error' in r or any(r['failed'].values()) or not all(r['same'].values()) for r in res))
