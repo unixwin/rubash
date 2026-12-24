@@ -20,6 +20,10 @@ use std::ops::{Deref, DerefMut};
 /// Numbers recorded since the last query before a full rebuild is cheaper.
 const PENDING_LIMIT: usize = 32;
 
+/// Largest table whose index debug builds check against a rebuild.
+#[cfg(debug_assertions)]
+const DEBUG_CHECK_LIMIT: usize = 64;
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FdEntries {
     map: BTreeMap<u32, FdEntry>,
@@ -176,8 +180,10 @@ impl FdEntries {
     fn query<T>(&self, ask: impl FnOnce(&Index) -> T) -> T {
         let mut index = self.index.borrow_mut();
         index.refresh(&self.map);
+        // Small tables only: a rebuild per query is quadratic, and debug
+        // builds run tests that open thousands of descriptors.
         #[cfg(debug_assertions)]
-        {
+        if self.map.len() <= DEBUG_CHECK_LIMIT {
             let mut fresh = Index {
                 all_pending: true,
                 ..Index::default()
