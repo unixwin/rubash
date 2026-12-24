@@ -203,6 +203,7 @@ impl FdEntries {
 
     /// The table numbers, ascending, whose arms name kernel number
     /// `handle`. A superset filtered by nothing: the caller re-checks.
+    #[cfg(any(unix, test))]
     pub(crate) fn naming(&self, handle: crate::fd::HANDLE) -> Vec<u32> {
         self.query(|index| {
             index
