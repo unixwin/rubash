@@ -171,9 +171,29 @@ struct Layer {
     stale: FxHashSet<String>,
     mirror_epoch: FxHashMap<String, u64>,
     synced_epoch: FxHashMap<String, u64>,
+    /// Open list snapshots and how much of their undo log existed.
+    list_marks: Vec<ListMark>,
+    list_log_len: usize,
+    list_log_epoch: u64,
     /// Debug builds also take the full copy and check the journal against it.
     #[cfg(debug_assertions)]
     shadow: (FxHashMap<String, String>, FxHashMap<String, VarAttrs>),
+}
+
+/// The attribute lists a prefix assignment snapshots and replays.
+const SNAPSHOT_LISTS: [&str; 2] = [EXPORTED_VARS, NAMEREF_VARS];
+
+/// Past this many logged attribute writes (plus four per attributed name) the
+/// open snapshots are forgotten; restoring one then rebuilds the whole list.
+const LIST_LOG_LIMIT: usize = 4096;
+
+/// One open list snapshot: the text handed out and where the undo log stood.
+/// Equal text means equal membership, so any mark with the same text serves.
+#[derive(Clone, Debug)]
+struct ListMark {
+    list: usize,
+    text: Option<std::rc::Rc<str>>,
+    log_at: usize,
 }
 
 /// The value map plus the structured attribute map.
@@ -261,6 +281,13 @@ pub struct VarTable {
     journal: Vec<Layer>,
     /// Set only on the empty placeholder a saved `ShellState` carries.
     boundary: Option<usize>,
+    /// Rendered text of each snapshot list while its membership is unchanged.
+    list_text: [Option<Option<std::rc::Rc<str>>>; 2],
+    /// Snapshots not yet restored, and the attributes each write replaced
+    /// since the oldest one opened.
+    list_marks: Vec<ListMark>,
+    list_log: Vec<(String, VarAttrs)>,
+    list_log_epoch: u64,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -301,6 +328,10 @@ impl Default for VarTable {
             synced_epoch: FxHashMap::default(),
             journal: Vec::new(),
             boundary: None,
+            list_text: [None, None],
+            list_marks: Vec::new(),
+            list_log: Vec::new(),
+            list_log_epoch: 0,
         }
     }
 }
@@ -337,6 +368,11 @@ impl Clone for VarTable {
             synced_epoch: self.synced_epoch.clone(),
             journal: self.journal.clone(),
             boundary: self.boundary,
+            // A copy restores any outstanding snapshot by rebuilding it.
+            list_text: self.list_text.clone(),
+            list_marks: Vec::new(),
+            list_log: Vec::new(),
+            list_log_epoch: 0,
         }
     }
 }
@@ -382,6 +418,9 @@ impl VarTable {
             stale: self.stale.clone(),
             mirror_epoch: self.mirror_epoch.clone(),
             synced_epoch: self.synced_epoch.clone(),
+            list_marks: self.list_marks.clone(),
+            list_log_len: self.list_log.len(),
+            list_log_epoch: self.list_log_epoch,
             #[cfg(debug_assertions)]
             shadow: (self.values.clone(), self.attrs.clone()),
         });
@@ -450,6 +489,16 @@ impl VarTable {
             {
                 assert_eq!(self.values, layer.shadow.0, "journal missed a value");
                 assert_eq!(self.attrs, layer.shadow.1, "journal missed an attribute");
+            }
+            // Snapshots opened inside the region die with it; older ones
+            // keep their marks, and the writes logged since are dropped
+            // because the attributes are back where they were.
+            self.list_text = [None, None];
+            if self.list_log_epoch == layer.list_log_epoch {
+                self.list_marks = layer.list_marks;
+                self.list_log.truncate(layer.list_log_len);
+            } else {
+                self.forget_list_marks();
             }
             // Generations only move forward. What a cache held at the
             // boundary describes the restored content again, so it is carried
@@ -532,6 +581,7 @@ impl VarTable {
             next.debug_trap_active_cache.set(None);
             next.any_trap_action_cache.set(None);
             next.journal = std::mem::take(&mut self.journal);
+            next.list_log_epoch = self.list_log_epoch.wrapping_add(1);
         }
         *self = next;
     }
@@ -551,6 +601,12 @@ impl VarTable {
     /// Call before any change to `attrs[name]`.
     #[inline]
     fn journal_attr(&mut self, name: &str) {
+        if !self.list_marks.is_empty() {
+            self.list_log.push((name.to_owned(), self.attr_of(name)));
+            if self.list_log.len() > LIST_LOG_LIMIT + 4 * self.attrs.len() {
+                self.forget_list_marks();
+            }
+        }
         if let Some(layer) = self.journal.last_mut() {
             if !layer.attrs.contains_key(name) {
                 layer
@@ -558,6 +614,91 @@ impl VarTable {
                     .insert(name.to_owned(), self.attrs.get(name).copied());
             }
         }
+    }
+
+    fn forget_list_marks(&mut self) {
+        self.list_marks.clear();
+        self.list_log.clear();
+        self.list_log_epoch = self.list_log_epoch.wrapping_add(1);
+    }
+
+    /// Call when the membership of a snapshot list may have changed.
+    fn lists_changed(&mut self, old: VarAttrs, new: VarAttrs) {
+        if old.exported != new.exported {
+            self.list_text[0] = None;
+        }
+        if old.nameref != new.nameref {
+            self.list_text[1] = None;
+        }
+    }
+
+    /// `rendered_attr_list` for a list that will be handed back to
+    /// `restore_attr_string`. The cost is one string copy while the list does
+    /// not change, and restoring it costs one step per attribute write made
+    /// in between, not one per listed name.
+    pub(crate) fn snapshot_attr_list(&mut self, key: &str) -> Option<String> {
+        let Some(list) = SNAPSHOT_LISTS.iter().position(|known| *known == key) else {
+            return self.rendered_attr_list(key);
+        };
+        let text = match &self.list_text[list] {
+            Some(text) => text.clone(),
+            None => {
+                let text: Option<std::rc::Rc<str>> = self.rendered_attr_list(key).map(Into::into);
+                self.list_text[list] = Some(text.clone());
+                text
+            }
+        };
+        debug_assert_eq!(text.as_deref(), self.rendered_attr_list(key).as_deref());
+        self.list_marks.push(ListMark {
+            list,
+            text: text.clone(),
+            log_at: self.list_log.len(),
+        });
+        text.map(|text| text.to_string())
+    }
+
+    /// Put a snapshot list back by undoing the logged writes. False when no
+    /// open snapshot carries this text.
+    fn restore_marked_list(&mut self, key: &str, value: Option<&str>) -> bool {
+        let Some(list) = SNAPSHOT_LISTS.iter().position(|known| *known == key) else {
+            return false;
+        };
+        let Some(found) = self
+            .list_marks
+            .iter()
+            .rposition(|mark| mark.list == list && mark.text.as_deref() == value)
+        else {
+            return false;
+        };
+        let mark = self.list_marks.remove(found);
+        // Newest first, so the oldest write of a name decides.
+        let mut earlier: FxHashMap<String, bool> = FxHashMap::default();
+        for (name, prior) in self.list_log[mark.log_at..].iter().rev() {
+            earlier.insert(name.clone(), prior.flag(key) == Some(true));
+        }
+        for (name, member) in earlier {
+            if (self.attr_of(&name).flag(key) == Some(true)) != member {
+                self.write_flag(key, &name, member);
+            }
+        }
+        if self.list_marks.is_empty() {
+            self.list_log.clear();
+        }
+        self.list_text[list] = Some(mark.text);
+        debug_assert_eq!(self.rendered_attr_list(key).as_deref(), value);
+        if self.values.get(key).map(String::as_str) != value {
+            self.note_mirror_write(key);
+            self.journal_value(key);
+            match value {
+                Some(value) => {
+                    self.values.insert(key.to_string(), value.to_string());
+                }
+                None => {
+                    self.values.remove(key);
+                }
+            }
+        }
+        true
     }
 
     // ---- P1a dirty choke-point: every mirror write observes here. ----
@@ -937,7 +1078,9 @@ impl VarTable {
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
         self.journal_attr(name);
-        self.attrs.remove(name);
+        if let Some(old) = self.attrs.remove(name) {
+            self.lists_changed(old, VarAttrs::default());
+        }
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
     }
 
@@ -964,6 +1107,7 @@ impl VarTable {
         if new == old {
             return;
         }
+        self.lists_changed(old, new);
         if new.is_empty() {
             self.attrs.remove(name);
         } else {
@@ -992,6 +1136,7 @@ impl VarTable {
             self.values
                 .insert(key.to_string(), names.join(DATA_DOLLAR_STR));
         }
+        self.list_text = [None, None];
         if VarAttrs::default().flag(key).is_some() {
             // Ten-key family: rebuild the structured bits. Clear the bit
             // for every name not in the new list, set it for every name
@@ -1067,6 +1212,10 @@ impl VarTable {
     /// structured bits for the ten attribute keys so a restored list and
     /// the flags map cannot diverge; `None` means the key was absent.
     pub(crate) fn restore_attr_string(&mut self, key: &str, value: Option<String>) {
+        if self.restore_marked_list(key, value.as_deref()) {
+            return;
+        }
+        self.list_text = [None, None];
         let Some(value) = value else {
             self.note_mirror_write(key);
             self.journal_value(key);
@@ -1099,9 +1248,11 @@ impl VarTable {
     fn write_flag(&mut self, key: &str, name: &str, value: bool) {
         self.journal_attr(name);
         let mut attrs = self.attr_of(name);
+        let old = attrs;
         if let Some(flag) = attrs.flag_mut(key) {
             *flag = value;
         }
+        self.lists_changed(old, attrs);
         if attrs.is_empty() {
             self.attrs.remove(name);
         } else {
