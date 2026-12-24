@@ -745,7 +745,8 @@ pub(crate) enum RedirectProbeVerdict {
     /// may still carry the entry's real effect (a FIFO's rendezvous
     /// open, a net target's connect, an fd-alias re-open, an input
     /// entry's positional probe): only the setup walks skip; the
-    /// mirror keeps its own open.
+    /// mirror keeps its own open, except for a plain filesystem input
+    /// (`input_open_already_probed`).
     ProbedOther,
 }
 

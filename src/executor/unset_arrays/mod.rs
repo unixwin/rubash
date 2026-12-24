@@ -16,11 +16,89 @@ fn split_oneword_array_subscript(name: &str) -> Option<(&str, &str)> {
     Some((base, sub))
 }
 
+fn is_plain_ascii_ident(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first == b'_' || first.is_ascii_alphabetic())
+        && bytes[1..]
+            .iter()
+            .all(|&b| b == b'_' || b.is_ascii_alphanumeric())
+}
+
 impl Executor {
+    fn unset_name_has_special_hook(&self, name: &str) -> bool {
+        let first = name.as_bytes()[0];
+        if first == b'i' {
+            return name == "ignoreeof";
+        }
+        if !first.is_ascii_uppercase() {
+            return false;
+        }
+        matches!(
+            name,
+            "POSIXLY_CORRECT"
+                | "PIPESTATUS"
+                | "IGNOREEOF"
+                | "GLOBIGNORE"
+                | "BASH_COMPAT"
+                | "PATH"
+                | "BASH_SOURCE"
+                | "BASH_LINENO"
+                | "BASH_ARGC"
+                | "BASH_ARGV"
+                | "DIRSTACK"
+                | "BASH_ALIASES"
+                | "BASH_CMDS"
+                | "BASH_ARGV0"
+        ) || self.dynamic_parameter_is_set(name)
+    }
+
     pub(in crate::executor) fn execute_unset(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        let args = &cmd.words[1..];
+        // Fast path for plain `unset a [b ...]` / `unset -v a [b ...]` outside
+        // local variable scopes when every operand is a plain ASCII identifier
+        // with no special/dynamic/nameref/readonly/function hooks.
+        if self.shell_state.local_var_scopes.is_empty() && !args.is_empty() {
+            let (variable_only, operands) = if args[0] == "-v" {
+                (true, &args[1..])
+            } else {
+                (false, args)
+            };
+            if !operands.is_empty()
+                && (variable_only
+                    || self
+                        .shell_state
+                        .env_vars
+                        .get(READONLY_FUNCTIONS)
+                        .is_none_or(String::is_empty))
+                && operands.iter().all(|w| {
+                    let name = w.as_str();
+                    is_plain_ascii_ident(name)
+                        && !self.unset_name_has_special_hook(name)
+                        && !is_marked_var(&self.shell_state.env_vars, NAMEREF_VARS, name)
+                        && !is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name)
+                        && (variable_only || !self.shell_state.functions.contains_key(name))
+                })
+            {
+                for w in operands {
+                    let name = w.as_str();
+                    self.shell_state.env_vars.remove(name);
+                    self.shell_state.variables.remove(name);
+                    crate::executor::local_helpers::unset_session_env(name);
+                    self.shell_state.env_vars.remove_unset_marks(name);
+                }
+                if !cmd.redirects.is_empty() {
+                    let _ = self.write_buffered_builtin_output(cmd, &[], &[]);
+                }
+                return Ok(0);
+            }
+        }
+
         // GNU execute_cmd.c:4370 fix_arrayref_words: a word that is a valid
         // array reference at the SYNTACTIC level (flag-0
         // valid_array_reference on the unexpanded token — `name[` outside
@@ -30,18 +108,27 @@ impl Executor {
         // bound verbatim. A `[` inside quotes (`"dict[$k]"`) or single
         // quotes (`'dict[$k]'`) does not count — the expanded operand falls
         // back to the flag-0/VA_NOEXPAND validity scan.
-        let arrayref_flags: Vec<bool> = (1..cmd.words.len())
-            .map(|index| {
-                cmd.word_metadata.get(index).is_some_and(|metadata| {
-                    crate::executor::subscript_expansion::valid_array_reference_env(
-                        &metadata.raw,
-                        false,
-                        false,
-                        &self.shell_state.env_vars,
-                    )
+        let has_bracket = args.iter().any(|w| w.as_bytes().contains(&b'['))
+            || cmd
+                .word_metadata
+                .get(1..)
+                .is_some_and(|m| m.iter().any(|md| md.raw.as_bytes().contains(&b'[')));
+        let arrayref_flags: Vec<bool> = if has_bracket {
+            (1..cmd.words.len())
+                .map(|index| {
+                    cmd.word_metadata.get(index).is_some_and(|metadata| {
+                        crate::executor::subscript_expansion::valid_array_reference_env(
+                            &metadata.raw,
+                            false,
+                            false,
+                            &self.shell_state.env_vars,
+                        )
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         // GNU execute_cmd.c:5606 (execute_builtin_or_function):
         // do_redirections binds the command's fds exactly ONCE, before
@@ -172,23 +259,30 @@ impl Executor {
                 if !function_only && variable_exists {
                     continue;
                 }
-                if marked_env_names(&self.shell_state.env_vars, READONLY_FUNCTIONS)
-                    .iter()
-                    .any(|readonly| readonly.as_str() == *name)
+                if self
+                    .shell_state
+                    .env_vars
+                    .get(READONLY_FUNCTIONS)
+                    .is_some_and(|s| !s.is_empty())
+                    && marked_env_names(&self.shell_state.env_vars, READONLY_FUNCTIONS)
+                        .iter()
+                        .any(|readonly| readonly.as_str() == *name)
                 {
                     diag.free(format_args!("{name}: cannot unset: readonly function"));
                     function_status = 1;
                     continue;
                 }
-                self.shell_state.functions.remove(name);
-                self.shell_state.function_definition_redirects.remove(name);
-                self.shell_state.function_def_infos.remove(name);
-                unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_FUNCTIONS, name);
-                unmark_env_name(
-                    &mut self.shell_state.env_vars,
-                    UNSTREAMED_FUNCTION_BODIES,
-                    name,
-                );
+                if self.shell_state.functions.contains_key(*name) {
+                    self.shell_state.functions.remove(name);
+                    self.shell_state.function_definition_redirects.remove(name);
+                    self.shell_state.function_def_infos.remove(name);
+                    unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_FUNCTIONS, name);
+                    unmark_env_name(
+                        &mut self.shell_state.env_vars,
+                        UNSTREAMED_FUNCTION_BODIES,
+                        name,
+                    );
+                }
             }
         }
 

@@ -66,17 +66,29 @@ pub(crate) fn cdable_vars_enabled<S: BuildHasher>(env_vars: &HashMap<String, Str
 /// GNU builtins/shopt.def:822-860 set_bashopts: every enabled shopt_vars
 /// row in table order, colon-joined.
 ///
-/// The serialized state is parsed ONCE into a bitmap and each row is then
-/// a bit test. The old form called [`option_enabled`] per row, and each
-/// of those 63 calls re-hashed `__RUBASH_SHOPT_STATE` and split-scanned
-/// it — ~70% of every `shopt -s/-u` (store_state rebinds BASHOPTS on each
-/// change) and, through the `local -` restore, of every function return
-/// that used `local -`.
+/// Read the mirror once. Writers already have the updated bits.
 pub(crate) fn bashopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> String {
-    let bits = state_bits(env_vars);
+    let (bits, _) = state_bits(env_vars);
+    bashopts_from_bits(env_vars, bits)
+}
+
+fn bashopts_from_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>, bits: u64) -> String {
     let mut value = String::with_capacity(320);
-    for name in SHOPT_OPTIONS {
-        if option_enabled_in(env_vars, bits, name) {
+    // The table index IS the bit position. Only the alias needs a different
+    // index. The three atomics and the restricted view still read live state.
+    for (index, &name) in SHOPT_OPTIONS.iter().enumerate() {
+        let enabled = match name {
+            "xpg_echo" => xpg_echo_enabled(),
+            "checkhash" => checkhash_enabled(),
+            "sourcepath" => sourcepath_enabled(),
+            "restricted_shell" => {
+                crate::builtins::set::shell_option_enabled(env_vars, "restricted")
+            }
+            "assoc_expand_once" => support::shopt_bit(canonical_shopt_name(name))
+                .is_some_and(|bit| bits & (1u64 << bit) != 0),
+            _ => bits & (1u64 << index) != 0,
+        };
+        if enabled {
             if !value.is_empty() {
                 value.push(':');
             }
@@ -86,41 +98,23 @@ pub(crate) fn bashopts_value<S: BuildHasher>(env_vars: &HashMap<String, String, 
     value
 }
 
-/// The stored shopt state as a bitmap over `support::shopt_bit`
-/// positions: the `$__RUBASH_SHOPT_STATE` segments that name a known
-/// option (unknown segments cannot be listed or queried through a bit,
-/// and [`option_enabled`] still answers them by name), or the default
-/// state while the serialized entry is absent.
-fn state_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> u64 {
-    match env_vars.get(SHOPT_STATE) {
-        Some(value) => value
-            .split(DATA_DOLLAR)
-            .filter_map(support::shopt_bit)
-            .fold(0u64, |bits, bit| bits | (1u64 << bit)),
-        None => support::default_state_bits(),
+/// The raw option bits and whether they represent the entire stored set.
+/// An imported or directly assigned mirror can contain unknown names. They
+/// never reach BASHOPTS, but writing back just the bits would discard them.
+fn state_bits<S: BuildHasher>(env_vars: &HashMap<String, String, S>) -> (u64, bool) {
+    let Some(value) = env_vars.get(SHOPT_STATE) else {
+        return (support::default_state_bits(), true);
+    };
+    let mut bits = 0;
+    let mut complete = true;
+    for name in value.split(DATA_DOLLAR).filter(|name| !name.is_empty()) {
+        if let Some(bit) = support::shopt_bit(name) {
+            bits |= 1u64 << bit;
+        } else {
+            complete = false;
+        }
     }
-}
-
-/// [`option_enabled`] for a KNOWN option name against a pre-parsed
-/// [`state_bits`] bitmap. The special arms are exactly option_enabled's:
-/// the three atomics, the `restricted_shell` view of `set -r`, and the
-/// `assoc_expand_once` alias of `array_expand_once`.
-fn option_enabled_in<S: BuildHasher>(
-    env_vars: &HashMap<String, String, S>,
-    bits: u64,
-    name: &str,
-) -> bool {
-    let name = canonical_shopt_name(name);
-    match name {
-        "xpg_echo" => xpg_echo_enabled(),
-        "checkhash" => checkhash_enabled(),
-        "sourcepath" => sourcepath_enabled(),
-        "restricted_shell" => crate::builtins::set::shell_option_enabled(env_vars, "restricted"),
-        _ => match support::shopt_bit(name) {
-            Some(bit) => bits & (1u64 << bit) != 0,
-            None => state_contains(env_vars, name),
-        },
-    }
+    (bits, complete)
 }
 
 pub fn execute(
@@ -772,15 +766,59 @@ fn set_option_inner(
         return apply_shopt_compat_change(env_vars, name, enabled);
     }
 
-    let mut state = state(env_vars);
-    state.remove("assoc_expand_once");
-    if enabled {
-        state.insert(name.to_string());
+    let (bits, complete) = state_bits(env_vars);
+    if let (true, Some(bit), Some(alias)) = (
+        complete,
+        support::shopt_bit(name),
+        support::shopt_bit("assoc_expand_once"),
+    ) {
+        let mask = 1u64 << bit;
+        let bits = bits & !(1u64 << alias);
+        let updated = if enabled { bits | mask } else { bits & !mask };
+        store_option_bits(env_vars, updated, rebind_bashopts);
     } else {
-        state.remove(name);
+        // Keep the general set path for names outside the table.
+        let mut state = state(env_vars);
+        state.remove("assoc_expand_once");
+        if enabled {
+            state.insert(name.to_string());
+        } else {
+            state.remove(name);
+        }
+        store_state(env_vars, state, rebind_bashopts);
     }
-    store_state(env_vars, state, rebind_bashopts);
     None
+}
+
+/// Keep each mirror write, even on a redundant operand: the VarTable write
+/// is observable and a preceding POSIX walk can leave BASHOPTS out of date.
+/// The sorted table gives the same byte order as serialize_state.
+fn store_option_bits(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    bits: u64,
+    rebind_bashopts: bool,
+) {
+    if bits == support::default_state_bits() {
+        env_vars.remove(SHOPT_STATE);
+    } else {
+        let value = env_vars
+            .entry(SHOPT_STATE.to_string())
+            .or_insert_with(|| String::with_capacity(320));
+        value.clear();
+        let mut remaining = bits;
+        while remaining != 0 {
+            let index = remaining.trailing_zeros() as usize;
+            if !value.is_empty() {
+                value.push(DATA_DOLLAR);
+            }
+            value.push_str(SHOPT_OPTIONS[index]);
+            remaining &= remaining - 1;
+        }
+    }
+    if rebind_bashopts {
+        let value = bashopts_from_bits(env_vars, bits);
+        env_vars.insert("BASHOPTS".to_string(), value);
+    }
 }
 
 /// GNU `builtins/shopt.def:654-708 set_compatibility_level()`: setting a

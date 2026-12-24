@@ -311,6 +311,11 @@ impl Executor {
     /// Returns `None` when `path` is not a registered substitution.
     fn procsub_stream_key(&self, path: &std::path::Path) -> Option<PathBuf> {
         let streams = self.shell_state.procsub_streams.borrow();
+        // Every `read < file` asks: with nothing registered, resolving
+        // the path could not match anything.
+        if streams.is_empty() {
+            return None;
+        }
         if streams.contains_key(path) {
             return Some(path.to_path_buf());
         }

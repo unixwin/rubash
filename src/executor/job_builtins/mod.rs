@@ -2864,6 +2864,9 @@ impl Executor {
         let Some(mut child) = self.background_children.remove(&pid) else {
             return Ok(WaitPidOutcome::NotFound);
         };
+        #[cfg(target_os = "linux")]
+        let streamed_procsub = self.procsub_stream_children.remove(&pid).is_some();
+        #[cfg(not(target_os = "linux"))]
         self.procsub_stream_children.remove(&pid);
         // GNU jobs.c:3064 wait_for + wait.def:178-191 wait_intr_flag: the
         // blocking waitpid is interruptible — a trapped signal longjmps out
@@ -2955,7 +2958,16 @@ impl Executor {
                     }
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            // A streamed producer can exit just after its last write.
+            // Wake on exit within the same capture/signal observation
+            // slice. Keep the signal-first check and try_wait above as
+            // the only path to consuming its status (jobs.c:3064).
+            const SLICE_MS: u16 = 5;
+            #[cfg(target_os = "linux")]
+            if streamed_procsub && crate::fd::poll_procsub_exit(pid, SLICE_MS) {
+                continue;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(SLICE_MS.into()));
         };
         self.join_coproc_stderr_forwarder(pid)?;
         self.shell_state.job_table.mark_completed(pid, status);

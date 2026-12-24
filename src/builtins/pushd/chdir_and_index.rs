@@ -102,26 +102,30 @@ pub(super) fn bindpwd_write(
     // (builtins::prefix, rubash#2791): the old no-pair arm's literal
     // "bash: " discarded a present script/line arm and named every
     // renamed shell "bash".
+    let oldpwd_ro = var_is_readonly(env_vars, "OLDPWD");
+    let pwd_ro = var_is_readonly(env_vars, "PWD");
+    if !oldpwd_ro && !pwd_ro {
+        env_vars.insert("OLDPWD".to_string(), old_pwd.to_string());
+        env_vars.insert("PWD".to_string(), new_pwd.to_string());
+        return false;
+    }
     let error_prefix = crate::builtins::prefix::readonly_error_prefix(
         &|key: &str| env_vars.get(key).cloned(),
         crate::builtins::shopt::option_enabled(env_vars, "gnu_errfmt"),
     );
-    let mut failed = false;
-    if var_is_readonly(env_vars, "OLDPWD") {
+    if oldpwd_ro {
         diag.sink()
             .write_str(&format!("{error_prefix}OLDPWD: readonly variable\n"));
-        failed = true;
     } else {
         env_vars.insert("OLDPWD".to_string(), old_pwd.to_string());
     }
-    if var_is_readonly(env_vars, "PWD") {
+    if pwd_ro {
         diag.sink()
             .write_str(&format!("{error_prefix}PWD: readonly variable\n"));
-        failed = true;
     } else {
         env_vars.insert("PWD".to_string(), new_pwd.to_string());
     }
-    failed
+    true
 }
 
 /// The same readonly-marker membership cd.rs reads for its own bindpwd mirror

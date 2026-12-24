@@ -370,23 +370,26 @@ fn blocksize(block: Block, posix_mode: bool) -> u64 {
 #[path = "plat_unix.rs"]
 mod plat;
 
-/// rubash#2636: the PROCESS rlimit set recorded at a flat fork-save
+/// rubash#2636: the PROCESS rlimit state at a flat fork-save
 /// point. GNU's fork boundaries (execute_cmd.c:1576
 /// execute_in_subshell, subst.c:7143 command_substitute,
 /// execute_cmd.c:2620 execute_pipeline) give the child its own
 /// process, so a `ulimit` set inside dies with the child
 /// (builtins/ulimit.def set_limit -> setrlimit, ulimit.def:632).
 /// rubash's regions are flat — they run against this same process —
-/// so the boundary snapshots the process rlimits into the saved
-/// state and re-applies them when the region ends, exactly like the
+/// so the boundary marks the builtin's journal of overwritten
+/// limits and rewinds to the mark when the region ends, like the
 /// process umask (rubash#1907). Returns None where there are no
 /// process rlimits (Windows: the emulated table lives in the env
 /// map, which already rides the state save/restore), which makes
 /// the restore a no-op there.
-pub(crate) fn snapshot_process_rlimits() -> Option<Vec<(char, u64, u64)>> {
+#[derive(Debug, Clone)]
+pub(crate) struct RlimitMark(#[cfg_attr(not(unix), allow(dead_code))] usize);
+
+pub(crate) fn snapshot_process_rlimits() -> Option<RlimitMark> {
     #[cfg(unix)]
     {
-        Some(plat::snapshot_rlimits())
+        Some(RlimitMark(plat::mark_rlimits()))
     }
     #[cfg(not(unix))]
     {
@@ -395,14 +398,14 @@ pub(crate) fn snapshot_process_rlimits() -> Option<Vec<(char, u64, u64)>> {
 }
 
 /// The restore half of `snapshot_process_rlimits`.
-pub(crate) fn apply_process_rlimits(snapshot: &[(char, u64, u64)]) {
+pub(crate) fn apply_process_rlimits(mark: &RlimitMark) {
     #[cfg(unix)]
     {
-        plat::apply_rlimits(snapshot);
+        plat::rewind_rlimits(mark.0);
     }
     #[cfg(not(unix))]
     {
-        let _ = snapshot;
+        let _ = mark;
     }
 }
 

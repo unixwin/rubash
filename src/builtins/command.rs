@@ -48,7 +48,7 @@ pub(crate) fn execute_with_io<'a, W>(
 where
     W: Write,
 {
-    let (use_standard_path, describe_mode, help, operands) = {
+    let (use_standard_path, describe_mode, help, operand_start) = {
         let mut opt = BuiltinOpt::new(row, args, diag, false);
         let mut use_standard_path = false;
         let mut describe_mode = None;
@@ -72,9 +72,10 @@ where
                 }
             }
         }
-        let operands: Vec<&str> = opt.operands().iter().map(String::as_str).collect();
-        (use_standard_path, describe_mode, help, operands)
+        let operand_start = args.len() - opt.operands().len();
+        (use_standard_path, describe_mode, help, operand_start)
     };
+    let operands = &args[operand_start..];
     if help {
         crate::builtins::help::print_builtin_help(row.name, stdout)?;
         return Ok(CommandAction::Complete(EX_USAGE));
@@ -106,7 +107,7 @@ where
     }
 
     Ok(CommandAction::Execute {
-        words: operands.iter().map(|word| (*word).to_string()).collect(),
+        words: operands.to_vec(),
         use_standard_path,
     })
 }
