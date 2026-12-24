@@ -313,3 +313,44 @@ fn cloned_tables_gate_keys_diverge_after_equal_write_counts() {
         (b.instance_id, b.trap_generation)
     );
 }
+
+#[test]
+fn boundary_rolls_back_every_write_route() {
+    let mut t = table();
+    t.insert("a".into(), "1".into());
+    t.insert("b".into(), "2".into());
+    t.mark_name(EXPORTED_VARS, "a");
+    let (values, attrs) = (t.values.clone(), t.attrs.clone());
+    t.mark_stdin_canonical();
+    let outer = t.open_boundary().boundary_mark().unwrap();
+    for i in 0..100 {
+        t.insert("a".into(), i.to_string());
+    }
+    assert_eq!(t.journal[outer].values.len(), 1);
+    t.remove("b");
+    t.entry("c".into()).or_insert_with(|| "3".into());
+    t.mark_name(READONLY_VARS, "a");
+    // An inner boundary left without a restore.
+    t.open_boundary();
+    t.get_mut("a").unwrap().push('x');
+    t.retain(|name, _| name != "a");
+    t.remove_unset_marks("a");
+    t.replace_attr_list(EXPORTED_VARS, ["z"]);
+    t.restore_attr_string(EXPORTED_VARS, None);
+    let mut next = VarTable::default();
+    next.insert("fresh".into(), "1".into());
+    t.replace_with(next);
+    let generation = t.trap_generation;
+    t.insert("__RUBASH_TRAP_USR1".into(), "x".into());
+    t.roll_back(outer, |_, _, _| {});
+    assert_eq!(t.values, values);
+    assert_eq!(t.attrs, attrs);
+    assert!(t.journal.is_empty());
+    assert!(t.canonical_stdin());
+    t.insert(crate::executor::types::FUNCTION_STDIN.into(), "q".into());
+    let mark = t.open_boundary().boundary_mark().unwrap();
+    t.mark_stdin_canonical();
+    t.roll_back(mark, |_, _, _| {});
+    assert!(!t.canonical_stdin());
+    assert!(t.trap_generation > generation);
+}

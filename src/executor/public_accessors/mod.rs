@@ -1768,7 +1768,7 @@ impl Executor {
 
     pub(in crate::executor) fn restore_flat_subshell(
         &mut self,
-        saved_state: crate::shell::ShellState,
+        mut saved_state: crate::shell::ShellState,
     ) {
         // rubash#2897: the depth this restore returns to — an in-place
         // `( )` region's process save is tagged with exactly it.
@@ -1806,7 +1806,28 @@ impl Executor {
         // substitutions the region opened before the parent's env (which
         // carries their registrations) is swapped back (rubash#1336).
         self.flush_region_owned_output_process_substitutions(&saved_state.env_vars);
-        self.resync_session_env(&saved_state.env_vars);
+        // An in-place region journaled its writes: take the live stores back
+        // to the boundary and hand them to the saved state. A full clone
+        // already holds the parent's tables.
+        match saved_state.env_vars.boundary_mark() {
+            Some(mark) => {
+                let _session_env_guard = push_session_env(&self.session_env);
+                let mut env_vars = std::mem::take(&mut self.shell_state.env_vars);
+                env_vars.roll_back(mark, |name, _, parent| match parent {
+                    Some(value) if is_valid_process_env(name, value) => {
+                        set_session_env(name, value)
+                    }
+                    _ => remove_session_env(name),
+                });
+                saved_state.env_vars = env_vars;
+            }
+            None => self.resync_session_env(&saved_state.env_vars),
+        }
+        if let Some(mark) = saved_state.variables.boundary_mark() {
+            let mut variables = std::mem::take(&mut self.shell_state.variables);
+            variables.roll_back(mark);
+            saved_state.variables = variables;
+        }
         // rubash#2836 slice 4: a job stopped inside the region is a
         // PARENT-visible job — GNU's parent wait_for registers the
         // stopped subshell in the parent's table (jobs.c), while the

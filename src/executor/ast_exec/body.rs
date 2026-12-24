@@ -941,7 +941,7 @@ impl Executor {
                         .env_vars
                         .insert("__RUBASH_CURRENT_COMMAND".to_string(), region_text);
                 }
-                subshell_state = Some(self.shell_state.clone_for_child_save());
+                subshell_state = Some(self.shell_state.save_for_in_place_child());
                 subshell_fd_table = Some(self.fd_table.saved_table());
                 // rubash#4181: GNU execute_cmd.c:1713-1715 — the forked
                 // child closes every coproc endpoint (coproc_closeall),

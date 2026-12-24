@@ -151,6 +151,31 @@ pub(crate) const ATTR_KEYS: [&str; 10] = [
 /// never alias a real table.
 static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// What one in-place subshell boundary must put back: the first prior value
+/// of every name written since it opened, plus the small bookkeeping fields.
+/// Saving costs nothing per variable; restoring costs one step per written
+/// name, however often it was written.
+#[derive(Clone, Debug)]
+struct Layer {
+    values: FxHashMap<String, Option<String>>,
+    attrs: FxHashMap<String, Option<VarAttrs>>,
+    trap_generation: u64,
+    setopt_generation: u64,
+    setopt_cache: Option<(u64, u64)>,
+    debug_trap_active_cache: Option<(u64, bool)>,
+    any_trap_action_cache: Option<(u64, bool)>,
+    histtimeformat_known: Option<bool>,
+    canonical_stdin: bool,
+    array_cells_dirty: bool,
+    tracked: FxHashSet<String>,
+    stale: FxHashSet<String>,
+    mirror_epoch: FxHashMap<String, u64>,
+    synced_epoch: FxHashMap<String, u64>,
+    /// Debug builds also take the full copy and check the journal against it.
+    #[cfg(debug_assertions)]
+    shadow: (FxHashMap<String, String>, FxHashMap<String, VarAttrs>),
+}
+
 /// The value map plus the structured attribute map.
 ///
 /// `Deref` exposes the value map for the hundreds of existing read-only
@@ -231,6 +256,11 @@ pub struct VarTable {
     /// Epoch the typed cell was last synced at (P1b sync helpers record
     /// here via `mark_cell_synced`).
     synced_epoch: FxHashMap<String, u64>,
+    /// One layer per open boundary, innermost last. A clone copies them, so
+    /// a clone assigned back later is still coherent with its boundaries.
+    journal: Vec<Layer>,
+    /// Set only on the empty placeholder a saved `ShellState` carries.
+    boundary: Option<usize>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -269,6 +299,8 @@ impl Default for VarTable {
             stale: FxHashSet::default(),
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
+            journal: Vec::new(),
+            boundary: None,
         }
     }
 }
@@ -303,6 +335,8 @@ impl Clone for VarTable {
             stale: self.stale.clone(),
             mirror_epoch: self.mirror_epoch.clone(),
             synced_epoch: self.synced_epoch.clone(),
+            journal: self.journal.clone(),
+            boundary: self.boundary,
         }
     }
 }
@@ -325,6 +359,205 @@ impl VarTable {
     /// The strings stay in `values` — they are the transport encoding.
     pub(crate) fn from_values(values: HashMap<String, String>) -> Self {
         VarTable::from(values)
+    }
+
+    // ---- Boundary journal. Every change to `values` or `attrs` must go
+    // through `journal_value` / `journal_attr` first. ----
+
+    /// Open a boundary on this table and return the placeholder that stands
+    /// for the parent's table in the saved state.
+    pub(crate) fn open_boundary(&mut self) -> VarTable {
+        self.journal.push(Layer {
+            values: FxHashMap::default(),
+            attrs: FxHashMap::default(),
+            trap_generation: self.trap_generation,
+            setopt_generation: self.setopt_generation,
+            setopt_cache: self.setopt_cache.get(),
+            debug_trap_active_cache: self.debug_trap_active_cache.get(),
+            any_trap_action_cache: self.any_trap_action_cache.get(),
+            histtimeformat_known: self.histtimeformat_known.get(),
+            canonical_stdin: self.canonical_stdin,
+            array_cells_dirty: self.array_cells_dirty,
+            tracked: self.tracked.clone(),
+            stale: self.stale.clone(),
+            mirror_epoch: self.mirror_epoch.clone(),
+            synced_epoch: self.synced_epoch.clone(),
+            #[cfg(debug_assertions)]
+            shadow: (self.values.clone(), self.attrs.clone()),
+        });
+        VarTable {
+            boundary: Some(self.journal.len() - 1),
+            ..VarTable::default()
+        }
+    }
+
+    /// The boundary a placeholder stands for; `None` for a real table.
+    pub(crate) fn boundary_mark(&self) -> Option<usize> {
+        self.boundary
+    }
+
+    /// The value `key` had when boundary `mark` opened.
+    pub(crate) fn value_at(&self, mark: usize, key: &str) -> Option<&String> {
+        match self
+            .journal
+            .iter()
+            .skip(mark)
+            .find_map(|layer| layer.values.get(key))
+        {
+            Some(prior) => prior.as_ref(),
+            None => self.values.get(key),
+        }
+    }
+
+    /// Put the table back to what it was when boundary `mark` opened, along
+    /// with any inner boundary that was left without a restore.
+    /// `changed(name, child, parent)` sees every value that differs.
+    pub(crate) fn roll_back(
+        &mut self,
+        mark: usize,
+        mut changed: impl FnMut(&str, Option<&str>, Option<&str>),
+    ) {
+        debug_assert!(self.journal.len() > mark, "boundary journal lost");
+        while self.journal.len() > mark {
+            let Some(layer) = self.journal.pop() else {
+                break;
+            };
+            for (name, prior) in layer.values {
+                let child = self.values.get(&name);
+                if child != prior.as_ref() {
+                    changed(&name, child.map(String::as_str), prior.as_deref());
+                }
+                match prior {
+                    Some(value) => {
+                        self.values.insert(name, value);
+                    }
+                    None => {
+                        self.values.remove(&name);
+                    }
+                }
+            }
+            for (name, prior) in layer.attrs {
+                match prior {
+                    Some(attrs) => {
+                        self.attrs.insert(name, attrs);
+                    }
+                    None => {
+                        self.attrs.remove(&name);
+                    }
+                }
+            }
+            #[cfg(debug_assertions)]
+            {
+                assert_eq!(self.values, layer.shadow.0, "journal missed a value");
+                assert_eq!(self.attrs, layer.shadow.1, "journal missed an attribute");
+            }
+            // Generations only move forward. What a cache held at the
+            // boundary describes the restored content again, so it is carried
+            // over to the new generation instead of being recomputed.
+            if self.trap_generation != layer.trap_generation {
+                let generation = self.trap_generation.wrapping_add(1);
+                self.trap_generation = generation;
+                let carry = |cache: Option<(u64, bool)>| {
+                    cache
+                        .filter(|(at, _)| *at == layer.trap_generation)
+                        .map(|(_, value)| (generation, value))
+                };
+                self.debug_trap_active_cache
+                    .set(carry(layer.debug_trap_active_cache));
+                self.any_trap_action_cache
+                    .set(carry(layer.any_trap_action_cache));
+            }
+            if self.setopt_generation != layer.setopt_generation {
+                let generation = self.setopt_generation.wrapping_add(1);
+                self.setopt_generation = generation;
+                self.setopt_cache.set(
+                    layer
+                        .setopt_cache
+                        .filter(|(at, _)| *at == layer.setopt_generation)
+                        .map(|(_, bitmap)| (generation, bitmap)),
+                );
+            }
+            self.histtimeformat_known.set(layer.histtimeformat_known);
+            self.canonical_stdin = layer.canonical_stdin;
+            self.array_cells_dirty = layer.array_cells_dirty;
+            self.tracked = layer.tracked;
+            self.stale = layer.stale;
+            // Epochs the region moved go past it; a cell that was in sync at
+            // the boundary stays in sync.
+            let mut mirror_epoch = layer.mirror_epoch;
+            let mut synced_epoch = layer.synced_epoch;
+            for (name, child) in &self.mirror_epoch {
+                let saved = mirror_epoch.get(name).copied();
+                if saved == Some(*child) {
+                    continue;
+                }
+                let next = child.wrapping_add(1);
+                if synced_epoch.get(name).copied() == saved {
+                    synced_epoch.insert(name.clone(), next);
+                }
+                mirror_epoch.insert(name.clone(), next);
+            }
+            self.mirror_epoch = mirror_epoch;
+            self.synced_epoch = synced_epoch;
+        }
+        // As a restored clone would: a fresh id forces one trap reconcile.
+        self.instance_id = NEXT_TABLE_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Become `next` wholesale without losing the open boundaries: with any
+    /// open, every name on either side is journaled first.
+    pub(crate) fn replace_with(&mut self, mut next: VarTable) {
+        if !self.journal.is_empty() {
+            let names: Vec<String> = self
+                .values
+                .keys()
+                .chain(next.values.keys())
+                .cloned()
+                .collect();
+            for name in &names {
+                self.journal_value(name);
+            }
+            let names: Vec<String> = self
+                .attrs
+                .keys()
+                .chain(next.attrs.keys())
+                .cloned()
+                .collect();
+            for name in &names {
+                self.journal_attr(name);
+            }
+            next.trap_generation = self.trap_generation.wrapping_add(1);
+            next.setopt_generation = self.setopt_generation.wrapping_add(1);
+            next.setopt_cache.set(None);
+            next.debug_trap_active_cache.set(None);
+            next.any_trap_action_cache.set(None);
+            next.journal = std::mem::take(&mut self.journal);
+        }
+        *self = next;
+    }
+
+    /// Call before any change to `values[key]`.
+    #[inline]
+    fn journal_value(&mut self, key: &str) {
+        if let Some(layer) = self.journal.last_mut() {
+            if !layer.values.contains_key(key) {
+                layer
+                    .values
+                    .insert(key.to_owned(), self.values.get(key).cloned());
+            }
+        }
+    }
+
+    /// Call before any change to `attrs[name]`.
+    #[inline]
+    fn journal_attr(&mut self, name: &str) {
+        if let Some(layer) = self.journal.last_mut() {
+            if !layer.attrs.contains_key(name) {
+                layer
+                    .attrs
+                    .insert(name.to_owned(), self.attrs.get(name).copied());
+            }
+        }
     }
 
     // ---- P1a dirty choke-point: every mirror write observes here. ----
@@ -375,6 +608,7 @@ impl VarTable {
     /// Mirror `HashMap::insert` through the choke-point.
     pub(crate) fn insert(&mut self, key: String, value: String) -> Option<String> {
         self.note_mirror_write(&key);
+        self.journal_value(&key);
         self.values.insert(key, value)
     }
 
@@ -383,6 +617,7 @@ impl VarTable {
     /// but the read gates must not trust a cell with no mirror behind it).
     pub(crate) fn remove(&mut self, key: &str) -> Option<String> {
         self.note_mirror_write(key);
+        self.journal_value(key);
         self.values.remove(key)
     }
 
@@ -391,6 +626,7 @@ impl VarTable {
     /// the name is marked at call time (all current call sites mutate).
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut String> {
         self.note_mirror_write(key);
+        self.journal_value(key);
         self.values.get_mut(key)
     }
 
@@ -403,6 +639,7 @@ impl VarTable {
         key: String,
     ) -> std::collections::hash_map::Entry<'_, String, String> {
         self.note_mirror_write(&key);
+        self.journal_value(&key);
         self.values.entry(key)
     }
 
@@ -425,6 +662,20 @@ impl VarTable {
         self.setopt_generation = self.setopt_generation.wrapping_add(1);
         self.histtimeformat_known.set(None);
         self.canonical_stdin = false;
+        // Inside a boundary, remember every entry the predicate changes.
+        let mut f = f;
+        let journal = &mut self.journal;
+        let f = move |name: &String, value: &mut String| {
+            let Some(layer) = journal.last_mut() else {
+                return f(name, value);
+            };
+            let before = value.clone();
+            let keep = f(name, value);
+            if (!keep || *value != before) && !layer.values.contains_key(name) {
+                layer.values.insert(name.clone(), Some(before));
+            }
+            keep
+        };
         if self.tracked.is_empty() {
             self.values.retain(f);
             return;
@@ -685,6 +936,7 @@ impl VarTable {
     /// dropped through its string path; TRACE goes with the rest (the
     /// variable is gone, GNU keeps no trace without a variable).
     pub(crate) fn remove_unset_marks(&mut self, name: &str) {
+        self.journal_attr(name);
         self.attrs.remove(name);
         self.string_remove(crate::executor::types::ASSOC_128_VARS, name);
     }
@@ -707,6 +959,7 @@ impl VarTable {
     /// serialized string is not maintained (see `mark_name`). An
     /// identical set is a no-op bit compare.
     pub(crate) fn set_attrs(&mut self, name: &str, new: VarAttrs) {
+        self.journal_attr(name);
         let old = self.attr_of(name);
         if new == old {
             return;
@@ -732,6 +985,7 @@ impl VarTable {
             .filter(|name| !name.is_empty())
             .collect();
         self.note_mirror_write(key);
+        self.journal_value(key);
         if names.is_empty() {
             self.values.remove(key);
         } else {
@@ -752,12 +1006,14 @@ impl VarTable {
                 .collect();
             for name in flagged {
                 if !members.contains(name.as_str()) {
+                    self.journal_attr(&name);
                     if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
                         *flag = false;
                     }
                 }
             }
             for name in &members {
+                self.journal_attr(name);
                 let attrs = self.attrs.entry(name.to_string()).or_default();
                 if let Some(flag) = attrs.flag_mut(key) {
                     *flag = true;
@@ -813,6 +1069,7 @@ impl VarTable {
     pub(crate) fn restore_attr_string(&mut self, key: &str, value: Option<String>) {
         let Some(value) = value else {
             self.note_mirror_write(key);
+            self.journal_value(key);
             self.values.remove(key);
             if VarAttrs::default().flag(key).is_some() {
                 let flagged: Vec<String> = self
@@ -822,6 +1079,7 @@ impl VarTable {
                     .map(|(name, _)| name.clone())
                     .collect();
                 for name in flagged {
+                    self.journal_attr(&name);
                     if let Some(flag) = self.attrs.get_mut(&name).and_then(|a| a.flag_mut(key)) {
                         *flag = false;
                     }
@@ -839,6 +1097,7 @@ impl VarTable {
     }
 
     fn write_flag(&mut self, key: &str, name: &str, value: bool) {
+        self.journal_attr(name);
         let mut attrs = self.attr_of(name);
         if let Some(flag) = attrs.flag_mut(key) {
             *flag = value;
@@ -888,6 +1147,7 @@ impl VarTable {
             }
         }
         self.note_mirror_write(key);
+        self.journal_value(key);
         if normalize {
             let mut names = self.string_marked_names(key);
             names.push(name.to_owned());
@@ -913,6 +1173,7 @@ impl VarTable {
         // An emptied list drops the key (unset.rs's whole-family unbind
         // removes the entry; no consumer distinguishes "" from absent).
         self.note_mirror_write(key);
+        self.journal_value(key);
         if names.is_empty() {
             self.values.remove(key);
         } else {
