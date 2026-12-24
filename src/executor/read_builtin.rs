@@ -63,6 +63,7 @@ impl Executor {
                 if !is_closed_redirect_target(&target)
                     && redirect_target_fd_and_move(&target).is_none()
                     && !target.starts_with("<(")
+                    && !self.read_input_probed_by_setup(cmd, redirect, &target)
                 {
                     // rubash#2329: positional — the spelling's
                     // source may be bound by this command's own

@@ -151,14 +151,27 @@ pub(super) fn push_raw_byte_marker(output: &mut String, byte: u8) {
 /// decoders can tell payload chars apart from marker introducers
 /// (E000 doubles; other zone chars get one prefix).
 pub(super) fn push_escaped_text_with_carriers(output: &mut String, text: &str) {
-    for ch in text.chars() {
-        let byte = ch as u32;
-        if byte < 0x80 && is_carrier_byte(byte) {
-            push_raw_byte_marker(output, byte as u8);
-        } else {
-            crate::executor::markers::push_literal_char(output, ch);
+    // Only a carrier control byte or a registry-zone char (U+E000..=U+E401,
+    // UTF-8 lead byte 0xEE) is rewritten, so the runs between them are
+    // copied whole: every byte of a `$(<file)` comes through here twice.
+    output.reserve(text.len());
+    let mut rest = text;
+    while let Some(at) = rest
+        .bytes()
+        .position(|byte| byte == 0xee || (byte < 0x20 && is_carrier_byte(u32::from(byte))))
+    {
+        output.push_str(&rest[..at]);
+        let mut chars = rest[at..].chars();
+        if let Some(ch) = chars.next() {
+            if ch.is_ascii() {
+                push_raw_byte_marker(output, ch as u8);
+            } else {
+                crate::executor::markers::push_literal_char(output, ch);
+            }
         }
+        rest = chars.as_str();
     }
+    output.push_str(rest);
 }
 
 pub(super) fn is_carrier_byte(byte: u32) -> bool {
@@ -390,12 +403,26 @@ pub(crate) fn read_shell_input_file(path: impl AsRef<std::path::Path>) -> std::i
 /// Only sentinel-introduced marker pairs decode to bytes; every other code
 /// point, including private-use glyphs, keeps its UTF-8 encoding.
 pub(crate) fn shell_text_to_raw_bytes(text: &str) -> Vec<u8> {
-    let mut output = Vec::new();
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut output = Vec::with_capacity(text.len());
+    let mut rest = text;
+    // Every marker starts with a char whose UTF-8 lead byte is 0xEE (E000
+    // and E400); the runs before one are their own bytes.
+    while let Some(at) = rest.bytes().position(|byte| byte == 0xee) {
+        output.extend_from_slice(&rest.as_bytes()[..at]);
+        let mut chars = rest[at..].chars();
+        let Some(ch) = chars.next() else {
+            break;
+        };
+        // What follows this decode unit; a marker pair moves it on.
+        rest = chars.as_str();
+        let next = chars.next();
+        let after_next = chars.as_str();
         if ch == crate::executor::markers::LITERAL_CHAR_ESCAPE {
             // E400 + c is the literal-char escape: emit c verbatim.
-            let literal = chars.next().unwrap_or(ch);
+            if next.is_some() {
+                rest = after_next;
+            }
+            let literal = next.unwrap_or(ch);
             let mut encoded = [0; 4];
             output.extend_from_slice(literal.encode_utf8(&mut encoded).as_bytes());
             continue;
@@ -405,16 +432,16 @@ pub(crate) fn shell_text_to_raw_bytes(text: &str) -> Vec<u8> {
             output.extend_from_slice(ch.encode_utf8(&mut encoded).as_bytes());
             continue;
         }
-        match chars.peek().copied() {
+        match next {
             Some(next) if next as u32 == RAW_BYTE_MARKER_ESCAPE => {
-                chars.next();
+                rest = after_next;
                 let mut encoded = [0; 4];
                 output.extend_from_slice(ch.encode_utf8(&mut encoded).as_bytes());
             }
             Some(next)
                 if (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&(next as u32)) =>
             {
-                chars.next();
+                rest = after_next;
                 output.push((next as u32 - RAW_BYTE_MARKER_FIRST) as u8);
             }
             // E000 + <non-payload char> is user data, not a marker: a
@@ -431,6 +458,7 @@ pub(crate) fn shell_text_to_raw_bytes(text: &str) -> Vec<u8> {
             }
         }
     }
+    output.extend_from_slice(rest.as_bytes());
     output
 }
 

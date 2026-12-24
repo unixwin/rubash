@@ -581,3 +581,66 @@ fn issue2881_raw_byte_decoders_agree_on_registry_inputs() {
         );
     }
 }
+
+/// The bulk-copy forms of the carrier escape and its decode must agree
+/// with the char-by-char walk on every mix of plain text, carrier
+/// controls, registry-zone characters and marker pairs.
+#[test]
+fn carrier_run_copies_match_the_per_char_walk() {
+    use crate::executor::markers::{push_literal_char, LITERAL_CHAR_ESCAPE, MARKER_ZONE_FIRST};
+    // Plain text and carrier controls, then offsets into the registry
+    // zone (marker escape, payloads, literal escape) and past it.
+    let zone = |offset: u32| char::from_u32(MARKER_ZONE_FIRST + offset).unwrap_or_default();
+    let mut alphabet = vec![
+        'a', ' ', '\n', '\u{1}', '\u{c}', '\u{11}', '\u{13}', '\u{14}', '\u{1f}', '\u{7f}', 'é',
+        '€', '𝄞', '\u{d7ff}', '\u{f000}',
+    ];
+    alphabet.extend([0, 1, 0x42, 0x100, 0x101, 0x400, 0x401, 0x402, 0xfff].map(zone));
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for _ in 0..20_000 {
+        let text: String = (0..next(12))
+            .map(|_| alphabet[next(alphabet.len())])
+            .collect();
+
+        let mut expected = String::new();
+        for ch in text.chars() {
+            if ch.is_ascii() && is_carrier_byte(u32::from(ch)) {
+                push_raw_byte_marker(&mut expected, ch as u8);
+            } else {
+                push_literal_char(&mut expected, ch);
+            }
+        }
+        let mut escaped = String::new();
+        push_escaped_text_with_carriers(&mut escaped, &text);
+        assert_eq!(escaped, expected, "escape {text:?}");
+
+        let mut decoded = Vec::new();
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            let mut keep = ch;
+            if ch == LITERAL_CHAR_ESCAPE {
+                keep = chars.next().unwrap_or(ch);
+            } else if u32::from(ch) == RAW_BYTE_MARKER_ESCAPE {
+                match chars.peek().map(|c| u32::from(*c)) {
+                    Some(RAW_BYTE_MARKER_ESCAPE) => {
+                        chars.next();
+                    }
+                    Some(payload @ RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST) => {
+                        chars.next();
+                        decoded.push((payload - RAW_BYTE_MARKER_FIRST) as u8);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            decoded.extend_from_slice(keep.encode_utf8(&mut [0; 4]).as_bytes());
+        }
+        assert_eq!(shell_text_to_raw_bytes(&text), decoded, "decode {text:?}");
+    }
+}
