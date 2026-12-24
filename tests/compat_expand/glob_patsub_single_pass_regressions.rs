@@ -96,3 +96,11 @@ fn literal_sentinel_beside_invalid_byte_is_removed_by_negated_class() {
         "|bb|\n",
     );
 }
+
+#[test]
+fn literal_sentinel_beside_invalid_byte_is_in_no_character_class() {
+    check(
+        r##"v=$'b\356\200\200\377'; for r in "${v//b[[:punct:]]/X}" "${v//[[:punct:]]/X}" "${v/[[:graph:]][[:graph:]]/X}"; do [[ $r == "$v" ]]; echo $?; done"##,
+        "0\n0\n0\n",
+    );
+}
