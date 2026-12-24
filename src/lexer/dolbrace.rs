@@ -73,8 +73,24 @@ pub(crate) fn scan_braced_parameter(input: &str, options: BraceContext) -> Optio
     if !input.starts_with("${") {
         return None;
     }
-    let chars: Vec<char> = input.chars().collect();
-    let scan = scan_braced_chars_from(&chars, 0, options)?;
+    // Callers pass the whole rest of their buffer, so collect only as much
+    // of it as the span needs: a span closing well inside the window reads
+    // the same as one over the whole input.
+    let mut window = 128;
+    let scan = loop {
+        let chars: Vec<char> = input.chars().take(window).collect();
+        let whole = chars.len() < window;
+        match scan_braced_chars_from(&chars, 0, options) {
+            Some(scan) if whole || scan.end + 64 < window => break scan,
+            None if whole => return None,
+            _ => window *= 8,
+        }
+    };
+    debug_assert_eq!(
+        Some(scan.end),
+        scan_braced_chars_from(&input.chars().collect::<Vec<_>>(), 0, options).map(|full| full.end),
+        "windowed `${{` scan differs on {input:?}"
+    );
     // Translate char indices to byte offsets for the &str API contract.
     let mut char_to_byte = Vec::with_capacity(scan.end + 1);
     let mut max_event = scan.end;
