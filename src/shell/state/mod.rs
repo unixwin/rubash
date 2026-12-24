@@ -119,6 +119,10 @@ pub(crate) struct CwdAnchor {
     pub(crate) path: PathBuf,
     #[cfg(unix)]
     pub(crate) dir: std::sync::Arc<std::fs::File>,
+    /// (dev, ino) of `dir`, filled on first use. A descriptor keeps its
+    /// inode, so one fstat answers for the life of the anchor.
+    #[cfg(unix)]
+    pub(crate) identity: std::cell::OnceCell<(u64, u64)>,
 }
 
 /// Function bodies, definition redirects, print forms and locations have

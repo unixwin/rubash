@@ -551,7 +551,7 @@ impl Executor {
             &self.redirect_output_path_target(target),
             &self.shell_state.env_vars,
         ));
-        let file_fd = crate::executor::fd_table::FileFd::from_redirect_file(file, path);
+        let file_fd = crate::executor::fd_table::FileFd::from_filesystem_file(file, path);
         let position = self.redirect_list_position(cmd, redirect);
         self.store_pending_preopened(position, target, file_fd);
     }
