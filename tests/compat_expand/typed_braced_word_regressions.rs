@@ -66,3 +66,16 @@ fn associative_array_written_by_printf_v() {
         "qqq 3 [] d\n[] 0\n",
     );
 }
+
+#[test]
+fn literal_replacement_is_a_substring_scan() {
+    check(
+        r##"s=abcabc; e=; x=${s//b/X}; y=${s/b/X}; z="${s//bc/}"; w=${s//Z/X}; v=${e//b/X}; echo "$x $y $z $w [$v]"
+shopt -s nocasematch; x=${s//B/X}; y="${s/C/_}"; echo "$x $y"; shopt -u nocasematch
+s=aaa; x=${s//aa/b}; y=${s//a/aa}; s='a%b#c'; z=${s//%/=}; w=${s//#/=}; echo "$x $y $z $w""##,
+        r##"aXcaXc aXcabc aa abcabc []
+aXcaXc ab_abc
+ba aaaaaa a=b#c a%b=c
+"##,
+    );
+}
