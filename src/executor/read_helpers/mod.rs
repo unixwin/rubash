@@ -532,7 +532,11 @@ pub(in crate::executor) struct ByteRecordScan {
 /// its own UTF-8 bytes, a raw-byte marker pair is one byte, a
 /// literal-char escape is the escaped char's bytes, and an escaped
 /// literal U+E000 is its own bytes.
-fn next_text_unit(text: &str, pos: usize, out: &mut Vec<u8>) -> Option<usize> {
+pub(in crate::executor) fn next_text_unit(
+    text: &str,
+    pos: usize,
+    out: &mut Vec<u8>,
+) -> Option<usize> {
     let mut chars = text.get(pos..)?.chars();
     let ch = chars.next()?;
     let mut end = pos + ch.len_utf8();

@@ -1162,7 +1162,7 @@ impl Executor {
             let dup = crate::fd::duplicate_handle(file_fd.handle).ok()?;
             process.stdin(Stdio::from(crate::fd::handle_to_file(dup)));
         } else if let Some(input) = self.function_stdin_remaining() {
-            let base_offset = self.effective_function_stdin_offset().unwrap_or(0);
+            let base_offset = self.function_stdin_view().map_or(0, |view| view.offset);
             let raw = crate::executor::substitution_metadata::shell_text_to_raw_bytes(&input);
             if let Some((dup, tracker)) = self.create_measured_stdin_file(&raw) {
                 // rubash#4924: share one open file description with the child so
@@ -1365,10 +1365,9 @@ impl Executor {
                     &remainder,
                     consumed_raw,
                 );
-                if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
-                    let new_offset = (base_offset + delta).min(text.len());
-                    self.comsub_stdin_writeback
-                        .set(Some((new_offset, Self::function_stdin_fingerprint(text))));
+                if let Some(view) = self.function_stdin_view() {
+                    let new_offset = (base_offset + delta).min(view.buffer().len());
+                    self.record_stdin_writeback(new_offset, view.rewritten.clone());
                 }
             }
             Some(ComsubMeasuredStdin::FdText {
@@ -1381,10 +1380,7 @@ impl Executor {
             }
             None => {
                 if piped_stdin.is_some() && !fd_table_text_stdin {
-                    if let Some(text) = self.shell_state.env_vars.get(FUNCTION_STDIN) {
-                        self.comsub_stdin_writeback
-                            .set(Some((text.len(), Self::function_stdin_fingerprint(text))));
-                    }
+                    self.record_stdin_drained();
                 }
                 if fd_table_text_stdin {
                     // The child drained the buffered fd-0 stream (shared-offset

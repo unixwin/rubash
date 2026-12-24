@@ -1685,36 +1685,17 @@ impl Executor {
         output.extend_from_slice(&captured);
 
         // GNU subst.c:7143 command_substitute forks sharing the parent's
-        // fd 0 — input the body consumed is gone for the caller too. The
-        // child's cursor lives in its env clone; fold it back when both
-        // sides still name the same FUNCTION_STDIN buffer.
-        if let (Some(parent_input), Some(child_input)) = (
-            self.shell_state.env_vars.get(FUNCTION_STDIN),
-            subshell.shell_state.env_vars.get(FUNCTION_STDIN),
-        ) {
-            if let Some(child_offset) = subshell
-                .shell_state
-                .env_vars
-                .get(FUNCTION_STDIN_OFFSET)
-                .and_then(|value| value.parse::<usize>().ok())
-            {
-                // A body that left the cursor where it was has nothing
-                // to fold back; fingerprinting the buffer costs the
-                // whole stream, so do it only when something moved.
-                let parent_offset = self
-                    .shell_state
-                    .env_vars
-                    .get(FUNCTION_STDIN_OFFSET)
-                    .and_then(|value| value.parse::<usize>().ok());
-                let moved = parent_offset != Some(child_offset)
-                    || self.comsub_stdin_writeback.get().is_some();
-                if moved && parent_input == child_input {
-                    self.comsub_stdin_writeback.set(Some((
-                        child_offset,
-                        Self::function_stdin_fingerprint(parent_input),
-                    )));
-                }
-            }
+        // fd 0 — input the body consumed is gone for the caller too.
+        subshell.apply_comsub_stdin_writeback();
+        // A body that bound a descriptor on fd 0 left the mirror behind.
+        let rebound_fd0 =
+            subshell.fd_table.entries.contains_key(&0) && !self.fd_table.entries.contains_key(&0);
+        let child = super::stdin_position::child_stdin_position(
+            &self.shell_state.env_vars,
+            &subshell.shell_state.env_vars,
+        );
+        if let Some(child) = child.filter(|_| !rebound_fd0) {
+            self.record_stdin_writeback(child.offset, child.buffer.map(std::rc::Rc::new));
         }
 
         let readback = SubstitutionOutput::readback(output, status, context);
@@ -1746,6 +1727,10 @@ impl Executor {
         // subst.c:7143 command_substitute), so new semantic fields are
         // isolated automatically — no per-field list to maintain.
         let mut shell_state = self.shell_state.clone();
+        shell_state.env_vars.set_stdin_rebound(false);
+        if let Some(writeback) = self.comsub_stdin_writeback.borrow().as_ref() {
+            Self::apply_stdin_writeback(&mut shell_state.env_vars, writeback);
+        }
         // GNU forks carry the parent's loop_level into the child, and the
         // substitution body / a simple pipeline element runs through
         // parse_and_execute there — NOT execute_in_subshell — so a
@@ -2047,8 +2032,9 @@ impl Executor {
             // A forked comsub child starts with no in-flight parent word
             // expansion (same rule as last_command_substitution_status above).
             word_expansion_comsub_exit: Cell::new(None),
-            comsub_stdin_writeback: Cell::new(None),
+            comsub_stdin_writeback: RefCell::new(None),
             pipeline_stdin_consumed: Cell::new(None),
+            pipeline_stdin_rewritten: RefCell::new(None),
             pipeline_stage_measure_stdin: Cell::new(false),
             pipeline_stage_fds_pre_wired: std::cell::Cell::new(false),
             stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),

@@ -215,6 +215,12 @@ pub struct VarTable {
     /// remainder, so the next split character needs only the bytes at
     /// the cursor rewritten.
     canonical_stdin: bool,
+    /// Times FUNCTION_STDIN was rewritten in place (`get_mut`), so a copy
+    /// of the table can tell that its offsets now index another buffer.
+    stdin_rewrites: u64,
+    /// This copy of the table bound FUNCTION_STDIN to an input of its own
+    /// for the rest of its life.
+    stdin_rebound: bool,
     /// Cached `set -o` option bitmap for `setopt_generation`:
     /// `(generation, bitmap)` as built by
     /// `crate::builtins::set::shell_option_bitmap`. `None` until first
@@ -285,6 +291,8 @@ impl Default for VarTable {
             trap_generation: 0,
             setopt_generation: 0,
             canonical_stdin: false,
+            stdin_rewrites: 0,
+            stdin_rebound: false,
             setopt_cache: std::cell::Cell::new(None),
             debug_trap_active_cache: std::cell::Cell::new(None),
             histtimeformat_known: std::cell::Cell::new(Some(false)),
@@ -319,6 +327,8 @@ impl Clone for VarTable {
             trap_generation: self.trap_generation,
             setopt_generation: self.setopt_generation,
             canonical_stdin: self.canonical_stdin,
+            stdin_rewrites: self.stdin_rewrites,
+            stdin_rebound: self.stdin_rebound,
             setopt_cache: self.setopt_cache.clone(),
             debug_trap_active_cache: self.debug_trap_active_cache.clone(),
             histtimeformat_known: self.histtimeformat_known.clone(),
@@ -403,6 +413,18 @@ impl VarTable {
         self.canonical_stdin = true;
     }
 
+    pub(crate) fn stdin_rewrites(&self) -> u64 {
+        self.stdin_rewrites
+    }
+
+    pub(crate) fn stdin_rebound(&self) -> bool {
+        self.stdin_rebound
+    }
+
+    pub(crate) fn set_stdin_rebound(&mut self, rebound: bool) {
+        self.stdin_rebound = rebound;
+    }
+
     /// Mirror `HashMap::insert` through the choke-point.
     pub(crate) fn insert(&mut self, key: String, value: String) -> Option<String> {
         self.note_mirror_write(&key);
@@ -422,6 +444,9 @@ impl VarTable {
     /// the name is marked at call time (all current call sites mutate).
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut String> {
         self.note_mirror_write(key);
+        if key == crate::executor::types::FUNCTION_STDIN {
+            self.stdin_rewrites += 1;
+        }
         self.values.get_mut(key)
     }
 
