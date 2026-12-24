@@ -216,12 +216,19 @@ where
     // target's display leaked into the error tail, so a failed
     // cdable_vars lookup reported the variable's VALUE, where GNU
     // reports the operand).
-    let dirname_display = target.display.clone();
     let (cdpath_found, cdpath_attempts) = resolve_cdpath(&target, env_vars, cwd);
     let cdpath_hit = cdpath_found.is_some();
+    let mut dirname_display: Option<PathBuf> = if cdpath_hit {
+        target.display.clone()
+    } else {
+        None
+    };
     let target = cdpath_found.unwrap_or(target);
     let cdable_found = resolve_cdable_vars(&target, env_vars, cwd);
     let cdable_substituted = cdable_found.is_some();
+    if cdable_substituted && dirname_display.is_none() {
+        dirname_display = target.display.clone();
+    }
     let target = cdable_found.unwrap_or(target);
 
     // rubash#3574: GNU builtins/cd.def:529-534 change_to_directory —
@@ -304,14 +311,14 @@ where
     // a stored string, and change_to_directory uses it as the
     // make_absolute base unconditionally. Trust the stored value
     // whenever the cwd itself no longer canonicalizes.
-    let old_logical = match logical_cwd.as_deref() {
+    let old_logical: std::borrow::Cow<'_, Path> = match logical_cwd.as_deref() {
         Some(tcwd)
             if crate::builtins::pwd::logical_value_names_cwd(tcwd, cwd, env_vars)
                 || cwd.canonicalize().is_err() =>
         {
-            PathBuf::from(tcwd)
+            std::borrow::Cow::Borrowed(Path::new(tcwd))
         }
-        _ => validated_logical_pwd(env_vars, cwd),
+        _ => std::borrow::Cow::Owned(validated_logical_pwd(env_vars, cwd)),
     };
     if let Some(logical_dir) = logical_posix_test_dir(&target, env_vars) {
         // G-02: the bridge rewrites the logical state only — the session
@@ -387,11 +394,13 @@ where
     // before.
     let target_display = target.display.as_deref().unwrap_or(&target.path);
     // The physical join (physical mode's probe, and logical mode's
-    // verbatim fallback below).
-    let native_target = if target.path.is_absolute() {
-        target.path.clone()
-    } else {
-        cwd.join(&target.path)
+    // verbatim fallback below) — computed lazily so logical hits avoid a PathBuf alloc.
+    let native_target = || -> std::borrow::Cow<'_, Path> {
+        if target.path.is_absolute() {
+            std::borrow::Cow::Borrowed(&target.path)
+        } else {
+            std::borrow::Cow::Owned(cwd.join(&target.path))
+        }
     };
     // rubash#3788: the probe is the chdir verdict itself — canonicalize
     // + directory + the search-permission check on the target
@@ -461,7 +470,7 @@ where
         Err(error)
     };
     let probed = match mode {
-        Mode::Physical => match probe(&native_target) {
+        Mode::Physical => match probe(&native_target()) {
             Ok(physical) => Ok(Move {
                 pwd_value: shell_pwd_display_path(&physical.to_string_lossy()),
                 physical,
@@ -515,7 +524,13 @@ where
                     // form is the POSIX /<drive>/... spelling
                     // (rubash#537), so the value renders through
                     // shell_pwd_display_path.
-                    pwd_value: shell_pwd_display_path(&logical_dest_display),
+                    pwd_value: if !cfg!(windows)
+                        && !logical_dest_display.as_bytes().contains(&b'\\')
+                    {
+                        logical_dest_display
+                    } else {
+                        shell_pwd_display_path(&logical_dest_display)
+                    },
                     physical,
                     stayed_deleted_dot: None,
                     // With a stored logical base, GNU's make_absolute turns
@@ -532,7 +547,7 @@ where
                     // inode — not an adoption of the recreated path.
                     path_adopting: !(entry_poisoned && operand_is_dot_only(target_display)),
                 }),
-                _ => match probe(&native_target) {
+                _ => match probe(&native_target()) {
                     // GNU's canon-failed fallback: chdir(newdir)
                     // verbatim succeeds, resetpwd re-reads the
                     // position with getcwd, and bindpwd binds that
@@ -649,12 +664,35 @@ where
     // after the chdir). The stored logical cwd follows the bound
     // value: bindpwd binds $PWD from the_current_working_directory
     // (or its physical form under -P), so the two are one value here.
-    *cwd = physical.clone();
-    *logical_cwd = Some(pwd_value.clone());
-    let new_pwd_display = match mode {
-        Mode::Logical => logical_destination_display(&old_logical, target_display),
-        Mode::Physical => shell_display_path(&physical),
+    let print_line: Option<String> = match target.print {
+        PrintPath::Always => Some(
+            target
+                .display
+                .as_deref()
+                .and_then(Path::to_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let display = match mode {
+                        Mode::Logical => logical_destination_display(&old_logical, target_display),
+                        Mode::Physical => shell_display_path(&physical),
+                    };
+                    shell_pwd_display_path(&display)
+                }),
+        ),
+        PrintPath::CdPath => {
+            let found = target.display.as_deref().unwrap_or(&target.path);
+            Some(match mode {
+                Mode::Physical => found.to_string_lossy().into_owned(),
+                Mode::Logical => {
+                    shell_pwd_display_path(&logical_destination_display(&old_logical, found))
+                }
+            })
+        }
+        PrintPath::Never => None,
     };
+    drop(old_logical);
+    *cwd = physical;
+    *logical_cwd = Some(pwd_value.clone());
     // The move has committed (the session cwd field above), so the
     // directory stack's top slot follows it now — even when a readonly
     // bind below fails, since GNU's chdir stands in that case too.
@@ -688,41 +726,8 @@ where
     }
     env_vars.remove("__RUBASH_PHYSICAL_PWD");
 
-    match target.print {
-        // GNU builtins/cd.def prints the operand VALUE verbatim for the
-        // LCD_PRINTPATH/cdable_vars success cases: cd.def:397-400
-        // `printf ("%s\n", temp)` where temp is get_string_value(dirname)
-        // — the variable's raw string, `./` components included — and
-        // cd.def:377-378 prints dirname, the raw $OLDPWD value for `cd -`.
-        // Verified against WSL GNU 5.3.0: `v=$PWD/./real; cd v > f` puts
-        // "..././real" in f on both paths.
-        PrintPath::Always => {
-            let verbatim = target
-                .display
-                .as_deref()
-                .and_then(Path::to_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| shell_pwd_display_path(&new_pwd_display));
-            writeln!(stdout, "{verbatim}")?
-        }
-        // GNU builtins/cd.def:370 `path = no_symlinks ? temp :
-        // the_current_working_directory`: under -P the announcement is
-        // `temp` itself — the sh_makepath join of the CDPATH unit and the
-        // operand, verbatim (a relative unit stays relative, `./` and
-        // `..` components stay; rubash#3395) — never the resolved
-        // physical directory (rubash#1329). Under -L it is the new
-        // logical cwd, the canonical absolute destination.
-        PrintPath::CdPath => {
-            let found = target.display.as_deref().unwrap_or(&target.path);
-            let announced = match mode {
-                Mode::Physical => found.to_string_lossy().into_owned(),
-                Mode::Logical => {
-                    shell_pwd_display_path(&logical_destination_display(&old_logical, found))
-                }
-            };
-            writeln!(stdout, "{announced}")?
-        }
-        _ => {}
+    if let Some(line) = print_line {
+        writeln!(stdout, "{line}")?;
     }
 
     let status = if failed {
