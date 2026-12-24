@@ -105,7 +105,7 @@ pub(in crate::executor) fn local_assignment_name(arg: &str) -> Option<&str> {
 }
 
 pub(in crate::executor) fn local_names(args: &[String]) -> Vec<String> {
-    let mut names = Vec::new();
+    let mut names = Vec::with_capacity(args.len());
     for arg in args {
         if arg == "--" {
             continue;
@@ -126,7 +126,7 @@ pub(in crate::executor) fn local_names(args: &[String]) -> Vec<String> {
 /// tell "no operands" apart from "operands with invalid names".
 pub(in crate::executor) fn local_operands(args: &[String]) -> Vec<&str> {
     let mut parsing_options = true;
-    let mut operands = Vec::new();
+    let mut operands = Vec::with_capacity(args.len());
     for arg in args {
         if parsing_options && arg == "--" {
             parsing_options = false;
@@ -173,10 +173,10 @@ pub(in crate::executor) fn restore_optional_shell_var(
 ) {
     match value {
         Some(value) => {
-            env_vars.insert(name.to_string(), value.clone());
             if is_valid_process_env(name, &value) {
-                set_session_env(name, value);
+                set_session_env(name, &value);
             }
+            env_vars.insert(name.to_string(), value);
         }
         None => {
             env_vars.remove(name);
@@ -203,8 +203,11 @@ pub(in crate::executor) fn set_var_attrs(
     env_vars.set_attrs(name, attrs);
 }
 
+#[inline]
 pub(in crate::executor) fn is_valid_process_env(name: &str, value: &str) -> bool {
-    !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0')
+    !name.is_empty()
+        && !name.as_bytes().iter().any(|&b| b == b'=' || b == 0)
+        && !value.as_bytes().contains(&0)
 }
 
 #[cfg(unix)]
@@ -274,7 +277,7 @@ pub(crate) fn remove_session_env(name: &str) {
 /// shadowing it would override sandbox configuration).
 pub(crate) fn set_session_env(name: &str, value: impl AsRef<str>) {
     let value = value.as_ref();
-    if crate::locale::is_locale_family_name(name) {
+    if name.as_bytes().first() == Some(&b'L') && crate::locale::is_locale_family_name(name) {
         crate::locale::update_synced_thread_locale_var(name, Some(value));
     }
     if name != "TMPDIR"
@@ -296,11 +299,10 @@ pub(crate) fn set_session_env(name: &str, value: impl AsRef<str>) {
 /// existence check keeps the common "never inherited" unset from
 /// recording anything.
 pub(crate) fn unset_session_env(name: &str) {
-    if crate::locale::is_locale_family_name(name) {
+    if name.as_bytes().first() == Some(&b'L') && crate::locale::is_locale_family_name(name) {
         crate::locale::update_synced_thread_locale_var(name, None);
     }
-    if is_valid_process_env(name, "") && super::session_env::active_session_env_var(name).is_some()
-    {
+    if is_valid_process_env(name, "") && super::session_env::active_session_env_contains(name) {
         super::session_env::record_active_session_env_write(name, None);
     }
 }
@@ -316,7 +318,7 @@ impl Executor {
     /// `defer_locale_assignment_warnings`), the bind is only recorded;
     /// the dispatch then flushes or drops the record.
     pub(in crate::executor) fn note_locale_assignment(&mut self, name: &str) {
-        if !crate::locale::is_locale_family_name(name) {
+        if name.as_bytes().first() != Some(&b'L') || !crate::locale::is_locale_family_name(name) {
             return;
         }
         if self.defer_locale_assignment_warnings.get() {
@@ -406,32 +408,37 @@ pub(crate) const INVOCATION_STATE_ENV_KEYS: &[&str] = &[
     crate::script_driver::READ_STDIN_MARKER,
 ];
 
+#[inline]
 pub(crate) fn shell_assignment_needs_session_env(name: &str) -> bool {
-    // rubash#2259: invocation-classification keys are never recorded
-    // (see INVOCATION_STATE_ENV_KEYS above) — they live only in the live
-    // variable table of the process that derived them.
-    if INVOCATION_STATE_ENV_KEYS.contains(&name) {
+    // Fast first-byte dispatch: every special/session-mirrored name starts
+    // with `_`, `H`, `L`, `O`, `P`, `T`, or `U`; ordinary lowercase shell
+    // variables exit in one byte comparison.
+    let Some(&first) = name.as_bytes().first() else {
         return false;
-    }
-    matches!(
-        name,
-        "HOME" | "OLDPWD" | "PATH" | "PATHEXT" | "PWD" | "TEMP" | "TMP" | "TMPDIR" | "USERPROFILE"
-    ) || name.starts_with("__RUBASH_")
-        // rubash#1531: the locale family. GNU variables.c's special_vars
-        // table binds LANG and every LC_* category to sv_locale, which
-        // fires on ASSIGNMENT (not export) and recomputes the effective
-        // locale (locale.c set_locale_var: LC_ALL > LC_<cat> > LANG).
-        // Rubash's locale readers fall back to the session view
-        // (crate::locale read_effective_locale_var) when no synchronized
-        // table exists, so a plain `LC_COLLATE=de_DE.UTF-8` must be
-        // recorded immediately or glob order, `[[ a<b ]]`, ${#v} and
-        // printf number parsing never see it. The save/restore machinery
-        // (temporary assignments, function locals) keys off this same
-        // gate, so scoped assignments restore the previous value too.
-        || matches!(
+    };
+    match first {
+        // rubash#2259: invocation-classification keys are never recorded
+        // (see INVOCATION_STATE_ENV_KEYS above) — they live only in the live
+        // variable table of the process that derived them.
+        b'_' => name.starts_with("__RUBASH_") && !INVOCATION_STATE_ENV_KEYS.contains(&name),
+        b'H' => name == "HOME",
+        // rubash#1531: the locale family (LANG / LC_*).
+        b'L' => matches!(
             name,
-            "LANG" | "LC_ALL" | "LC_COLLATE" | "LC_CTYPE" | "LC_MESSAGES" | "LC_NUMERIC" | "LC_TIME"
-        )
+            "LANG"
+                | "LC_ALL"
+                | "LC_COLLATE"
+                | "LC_CTYPE"
+                | "LC_MESSAGES"
+                | "LC_NUMERIC"
+                | "LC_TIME"
+        ),
+        b'O' => name == "OLDPWD",
+        b'P' => matches!(name, "PATH" | "PATHEXT" | "PWD"),
+        b'T' => matches!(name, "TEMP" | "TMP" | "TMPDIR"),
+        b'U' => name == "USERPROFILE",
+        _ => false,
+    }
 }
 
 pub(in crate::executor) fn safe_temp_dir_string() -> String {

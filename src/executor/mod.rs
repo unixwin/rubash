@@ -261,8 +261,8 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // builtins::printf, including the drop helper the declare sparse-cell fix
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
-    array_value_at, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_indexed_storage,
+    array_value_at, drop_typed_indexed_array, indexed_array_entries_cached,
+    replace_typed_indexed_array, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;
@@ -748,7 +748,8 @@ pub(crate) enum RedirectProbeVerdict {
     /// may still carry the entry's real effect (a FIFO's rendezvous
     /// open, a net target's connect, an fd-alias re-open, an input
     /// entry's positional probe): only the setup walks skip; the
-    /// mirror keeps its own open.
+    /// mirror keeps its own open, except for a plain filesystem input
+    /// (`input_open_already_probed`).
     ProbedOther,
 }
 

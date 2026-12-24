@@ -1,4 +1,5 @@
 mod ifs_marks;
+mod inert_word;
 mod plain_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
@@ -2834,6 +2835,17 @@ impl Executor {
         {
             return vec![word.to_string()];
         }
+        if raw.is_none_or(|raw| raw == word)
+            && cmd.process_substitutions.is_empty()
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_none_or(|metadata| metadata.process_substitutions.is_empty())
+        {
+            if let Some(value) = self.expand_inert_scalar_word(word) {
+                return vec![value];
+            }
+        }
         // expw hotspot H10, per-word form: a quoted literal word (see
         // is_quoted_literal_word) expands to its cooked text, one field,
         // in a command whose other words need the full pipeline. `[[`
@@ -3518,6 +3530,14 @@ impl Executor {
                             values.push(String::new());
                         }
                         continue;
+                    }
+                    // Read per product: an earlier product's side effects
+                    // (`{1,2}$((i++))$v`) are visible here.
+                    if cmd.process_substitutions.is_empty() {
+                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
+                            values.push(value);
+                            continue;
+                        }
                     }
                     if let Some(raw_product) = product.raw.as_deref() {
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(

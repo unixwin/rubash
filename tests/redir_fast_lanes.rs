@@ -54,6 +54,33 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+#[test]
+fn literal_stdout_keeps_open_order_and_expansion_effects() {
+    let dir = scratch_dir("literal-stdout");
+    let out = run_in(
+        &dir,
+        r#"word=hello
+           echo "$word" >out
+           printf world >>out
+           set -C
+           echo lost >out
+           echo "refused=$?"
+           set +C
+           n=0
+           echo hi >f$((++n)) 2>&1
+           echo "expanded=$n"
+           printf ok >new >missing/file >later"#,
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"refused=1\nexpanded=1\n");
+    assert!(text(&out.stderr).contains("out"));
+    assert!(text(&out.stderr).contains("missing/file"));
+    assert_eq!(std::fs::read(dir.join("out")).unwrap(), b"hello\nworld");
+    assert_eq!(std::fs::read(dir.join("f1")).unwrap(), b"hi\n");
+    assert_eq!(std::fs::metadata(dir.join("new")).unwrap().len(), 0);
+    assert!(!dir.join("later").exists());
+}
+
 // ---------------------------------------------------------------------
 // Fail-first: xtrace order (GNU execute_cmd.c:4649 before :5606)
 // ---------------------------------------------------------------------
@@ -407,6 +434,18 @@ mod alloc_counter_enabled {
     }
 
     #[test]
+    fn single_literal_stdout_does_not_clone_the_command_again() {
+        for (body, limit) in [
+            ("echo x >/dev/null", 155),
+            ("printf hello >/dev/null", 175),
+            (r#"echo "$i" >/dev/null"#, 170),
+        ] {
+            let n = per_iteration(body);
+            assert!(n <= limit, "{body}: {n} allocations per iteration");
+        }
+    }
+
+    #[test]
     fn builtin_input_redirect_allocations() {
         let n = per_iteration("read -r l < inp");
         assert!(n <= 238, "`read -r l < inp` allocs/iter = {n} (master 244)");
@@ -474,4 +513,39 @@ fn dynamic_fd_takes_the_lowest_free_slot_of_the_walk() {
     );
     assert_eq!(text(&out.stderr), "");
     assert_eq!(text(&out.stdout), "10\n11\n12\n11\n10\n14\n");
+}
+
+#[test]
+fn input_redirect_is_opened_once_before_later_words_expand() {
+    // GNU 5.3.20 holds the descriptor from the first open (redir.c
+    // do_redirections -> redir_open), so a later word that removes the
+    // file does not fail the list.
+    let dir = scratch_dir("input-once");
+    let out = run_in(
+        &dir,
+        "echo a >in; true <in >$(rm -f in; echo out); echo $?; ls\n\
+         echo c >in; command : <in >$(mv in moved; echo out2); echo $?",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "0\nout\n0\n");
+}
+
+#[test]
+fn dynamic_fd_allocation_reuses_holes_up_to_the_soft_limit() {
+    // GNU 5.3.20: the lowest free number at or above 10, holes first,
+    // and the allocation fails once every number below the limit is
+    // taken.
+    let dir = scratch_dir("fd-holes");
+    let out = run_in(
+        &dir,
+        "ulimit -n 64\n\
+         for ((i=0;i<40;i++)); do exec {v}</dev/null; done; echo $v\n\
+         exec 20<&- 21<&- 35<&-\n\
+         for i in 1 2 3 4; do exec {w}</dev/null; echo $w; done\n\
+         exec 51>f 52>&1 53>&51\n\
+         exec {w}</dev/null; echo $w; exec {w}>&51; echo $w\n\
+         ulimit -n 58\n\
+         for ((i=0;i<20;i++)); do unset w; exec {w}</dev/null || break; done; echo $i ${w-unset}",
+    );
+    assert_eq!(text(&out.stdout), "49\n20\n21\n35\n50\n54\n55\n2 unset\n");
 }

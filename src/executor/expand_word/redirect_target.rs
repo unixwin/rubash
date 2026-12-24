@@ -303,6 +303,16 @@ impl Executor {
         if let Some(hit) = self.redirect_target_memo.borrow().get(&key) {
             return hit.clone();
         }
+        // An inert stdout operand has no IFS, brace, glob or transport
+        // work. Keep the same per-command memo entry for later walks
+        // and synthesized mirrors (GNU redir.c:932, :949).
+        if super::command_execute::is_literal_stdout_redirect(redirect) {
+            let literal = redirect.target.clone();
+            self.redirect_target_memo
+                .borrow_mut()
+                .insert(key, literal.clone());
+            return literal;
+        }
         // rubash#3089: expand through the SAME IFS marking the argument
         // pipeline applies (command_prepare.rs expand_command_word):
         // GNU's walk CTLESC-protects quoted characters as it goes

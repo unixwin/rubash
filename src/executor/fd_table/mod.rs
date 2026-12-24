@@ -4,9 +4,12 @@
 //! Native Windows handles remain an executor/backend concern.
 
 mod endpoints;
+mod entries;
+use entries::FdEntries;
 
 pub(crate) use endpoints::*;
 
+#[cfg(test)]
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -14,7 +17,7 @@ use crate::executor::substitution_metadata::bytes_to_shell_text;
 
 #[derive(Debug, Clone)]
 pub(crate) struct FdTable {
-    pub(crate) entries: BTreeMap<u32, FdEntry>,
+    pub(crate) entries: FdEntries,
     /// builtins/read.def read_timeout: while `read -t N` runs, handle-backed
     /// reads wait at most until this deadline for input. `None` means an
     /// unbounded read. Only the blocking endpoints (File/CoprocStdout)
@@ -106,7 +109,7 @@ pub(crate) struct LentOutput {
 impl FdTable {
     pub(crate) fn new() -> Self {
         let mut table = Self {
-            entries: BTreeMap::new(),
+            entries: FdEntries::default(),
             read_deadline: None,
             read_timed_out: false,
             read_eof_no_delimiter: false,
@@ -352,17 +355,10 @@ impl FdTable {
         if upper <= 10 {
             return None;
         }
-        let mut candidate: usize = 10;
-        for (&fd, entry) in &self.entries {
-            if (fd as usize) < candidate || !Self::occupied(entry) {
-                continue;
-            }
-            if fd as usize == candidate {
-                candidate += 1;
-            } else {
-                break;
-            }
-        }
+        let candidate = match self.entries.occupied_through(10) {
+            Some(last) => last as usize + 1,
+            None => 10,
+        };
         if candidate >= upper {
             return None;
         }
@@ -470,7 +466,10 @@ impl FdTable {
     #[cfg(unix)]
     fn evict_adopted_copy_from(&mut self, target: crate::fd::HANDLE) -> bool {
         let mut victims: Vec<Rc<FileFd>> = Vec::new();
-        for entry in self.entries.values() {
+        for fd in self.entries.naming(target) {
+            let Some(entry) = self.entries.get(&fd) else {
+                continue;
+            };
             for f in [
                 match &entry.read {
                     Some(FdReadEndpoint::File(f)) => Some(f),
@@ -539,7 +538,10 @@ impl FdTable {
     /// the kernel number the alias still resolves through).
     #[cfg(unix)]
     fn other_entry_holds_kernel_fd(&self, exclude_fd: u32, target: crate::fd::HANDLE) -> bool {
-        self.entries.iter().any(|(other, entry)| {
+        self.entries.naming(target).iter().any(|other| {
+            let Some(entry) = self.entries.get(other) else {
+                return false;
+            };
             *other != exclude_fd
                 && !entry.closed
                 && (matches!(&entry.read,
@@ -1410,7 +1412,10 @@ impl FdTable {
         if file.is_retired() {
             return;
         }
-        let still_bound = self.entries.values().any(|entry| {
+        let still_bound = self.entries.naming(file.handle).iter().any(|fd| {
+            let Some(entry) = self.entries.get(fd) else {
+                return false;
+            };
             let read_shares = match &entry.read {
                 Some(FdReadEndpoint::File(other))
                 | Some(FdReadEndpoint::CoprocStdout { fd: other, .. }) => Rc::ptr_eq(other, &file),
@@ -2846,7 +2851,7 @@ impl FdTable {
     }
 
     fn entry_mut(&mut self, fd: u32, dynamic: bool) -> &mut FdEntry {
-        self.entries.entry(fd).or_insert_with(|| FdEntry {
+        self.entries.get_or_insert_with(fd, || FdEntry {
             read: None,
             write: None,
             closed: false,

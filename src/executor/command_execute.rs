@@ -21,6 +21,22 @@ pub(in crate::executor) fn raw_may_have_unclosed_comsub(raw: &str) -> bool {
     false
 }
 
+/// GNU redir.c:298 redirection_expand returns one unchanged word for
+/// an unquoted literal with no expansion syntax. Require the source
+/// spelling too: cooked text alone loses quoting and substitution sites.
+pub(in crate::executor) fn is_literal_stdout_redirect(redirect: &Redirect) -> bool {
+    use crate::parser::RedirectKind;
+    matches!(
+        (&redirect.kind, redirect.operator.as_str()),
+        (RedirectKind::Output, ">") | (RedirectKind::Append, ">>")
+    ) && matches!(redirect.fd, None | Some(1))
+        && redirect.fd_var.is_none()
+        && redirect.memo_source.is_none()
+        && redirect.target_metadata.process_substitutions.is_empty()
+        && redirect.target_metadata.raw == redirect.target
+        && heredoc_and_errors::is_expansion_inert_literal_word(&redirect.target)
+}
+
 pub(in crate::executor) fn hot_test_command_is_fast(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()

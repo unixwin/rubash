@@ -130,33 +130,6 @@ impl RedirectKind {
     }
 }
 
-#[cfg(test)]
-mod redirect_kind_debug_name_tests {
-    use super::RedirectKind;
-
-    #[test]
-    fn debug_name_matches_debug() {
-        for kind in [
-            RedirectKind::Input,
-            RedirectKind::Output,
-            RedirectKind::Append,
-            RedirectKind::ReadWrite,
-            RedirectKind::DuplicateInput,
-            RedirectKind::DuplicateOutput,
-            RedirectKind::CloseInput,
-            RedirectKind::CloseOutput,
-            RedirectKind::ClobberOutput,
-            RedirectKind::CombinedOutput,
-            RedirectKind::CombinedAppend,
-            RedirectKind::HereString,
-            RedirectKind::HereDoc,
-            RedirectKind::Unknown,
-        ] {
-            assert_eq!(kind.debug_name(), format!("{kind:?}"));
-        }
-    }
-}
-
 /// Represents a here-document redirection.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HereDocRedirect {
@@ -587,4 +560,31 @@ pub struct ArrayElementAssignment {
     // and read by the executor's compound-list shape check
     // (array_assignment_exec) — a live record, not a dead one.
     pub word_quotes: Vec<WordQuote>,
+}
+
+#[cfg(test)]
+mod redirect_kind_debug_name_tests {
+    use super::RedirectKind;
+
+    #[test]
+    fn debug_name_matches_debug() {
+        for kind in [
+            RedirectKind::Input,
+            RedirectKind::Output,
+            RedirectKind::Append,
+            RedirectKind::ReadWrite,
+            RedirectKind::DuplicateInput,
+            RedirectKind::DuplicateOutput,
+            RedirectKind::CloseInput,
+            RedirectKind::CloseOutput,
+            RedirectKind::ClobberOutput,
+            RedirectKind::CombinedOutput,
+            RedirectKind::CombinedAppend,
+            RedirectKind::HereString,
+            RedirectKind::HereDoc,
+            RedirectKind::Unknown,
+        ] {
+            assert_eq!(kind.debug_name(), format!("{kind:?}"));
+        }
+    }
 }

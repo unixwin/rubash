@@ -666,7 +666,7 @@ pub(in crate::executor) fn backtick_substitution_spans_whole_word(word: &str) ->
 mod substring_and_replace;
 
 pub(in crate::executor) use substring_and_replace::{
-    has_indirect_parameter_word_operator, is_parameter_error_name, parameter_substring,
-    parameter_substring_has_negative_result, parse_parameter_replacement,
+    has_indirect_parameter_word_operator, is_parameter_error_name, is_unmarked_text,
+    parameter_substring, parameter_substring_has_negative_result, parse_parameter_replacement,
     positional_parameter_substring_with_zero, split_parameter_separator,
 };

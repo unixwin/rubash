@@ -73,6 +73,51 @@ impl Executor {
 
     /// rubash#4189: register with the producer's entry-time spawn
     /// plan (see procsub_producer_stdio_disposition in trap_exec.rs).
+    /// Returns `true` when an input `<(source)` body is a single simple
+    /// finite builtin (`echo`, `printf`, `:`, `true`, `false`) with no
+    /// pipelines, lists, subshells, command substitutions, redirections,
+    /// background operators, `BASHPID` reference, shadowing function, active
+    /// alias, or disabled builtin. Such a producer always terminates
+    /// immediately with bounded output and can never starve an early-exit
+    /// consumer (e.g. `read -r x < <(echo hi)`), so it can safely materialize
+    /// in-process via `process_substitution_output_bytes_timed` instead of
+    /// spawning an OS child process.
+    pub(in crate::executor) fn procsub_source_is_finite_in_process(&self, source: &str) -> bool {
+        let trimmed = source.trim();
+        if trimmed.is_empty()
+            || trimmed.contains("BASHPID")
+            || trimmed.contains("$(")
+            || trimmed.as_bytes().iter().any(|&b| {
+                matches!(
+                    b,
+                    b'|' | b';' | b'&' | b'\n' | b'\r' | b'`' | b'<' | b'>' | b'(' | b')'
+                )
+            })
+        {
+            return false;
+        }
+        let head = trimmed
+            .split(|c: char| c.is_ascii_whitespace())
+            .next()
+            .unwrap_or("");
+        if !matches!(head, "echo" | "printf" | ":" | "true" | "false") {
+            return false;
+        }
+        if self.shell_state.functions.contains_key(head) {
+            return false;
+        }
+        if self.alias_expansion_enabled() && self.shell_state.aliases.contains_key(head) {
+            return false;
+        }
+        if crate::builtins::enable::disabled_builtins(&self.shell_state.env_vars)
+            .iter()
+            .any(|name| name == head)
+        {
+            return false;
+        }
+        true
+    }
+
     fn register_process_substitution_child_with_plan(
         &mut self,
         source: &str,
@@ -311,6 +356,11 @@ impl Executor {
     /// Returns `None` when `path` is not a registered substitution.
     fn procsub_stream_key(&self, path: &std::path::Path) -> Option<PathBuf> {
         let streams = self.shell_state.procsub_streams.borrow();
+        // Every `read < file` asks: with nothing registered, resolving
+        // the path could not match anything.
+        if streams.is_empty() {
+            return None;
+        }
         if streams.contains_key(path) {
             return Some(path.to_path_buf());
         }
@@ -585,5 +635,49 @@ mod procsub_stream_registry_tests {
             if streams.len() == 1 { "y" } else { "ies" },
             streams.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn procsub_inproc_fastpath_predicate_and_equivalence() {
+        let exec = crate::executor::Executor::new();
+        assert!(exec.procsub_source_is_finite_in_process("echo hello"));
+        assert!(exec.procsub_source_is_finite_in_process("  printf '%s\\n' a b "));
+        assert!(exec.procsub_source_is_finite_in_process(":"));
+        assert!(exec.procsub_source_is_finite_in_process("true"));
+        assert!(exec.procsub_source_is_finite_in_process("false"));
+        assert!(!exec.procsub_source_is_finite_in_process(""));
+        assert!(!exec.procsub_source_is_finite_in_process("cat /etc/hosts"));
+        assert!(!exec.procsub_source_is_finite_in_process("echo a | cat"));
+        assert!(!exec.procsub_source_is_finite_in_process("echo a; exit 7"));
+        assert!(!exec.procsub_source_is_finite_in_process("echo $BASHPID"));
+        assert!(!exec.procsub_source_is_finite_in_process("echo $(pwd)"));
+        assert!(!exec.procsub_source_is_finite_in_process("echo hi >/dev/null"));
+
+        let pairs = [
+            (
+                r#"read -r x < <(echo hello); printf '%s' "$x""#,
+                r#"read -r x < <(echo hello; :); printf '%s' "$x""#,
+            ),
+            (
+                r#"mapfile -t a < <(printf 'p\nq\n'); printf '%s,%s' "${a[0]}" "${a[1]}""#,
+                r#"mapfile -t a < <(printf 'p\nq\n'; :); printf '%s,%s' "${a[0]}" "${a[1]}""#,
+            ),
+            (
+                r#"read -r x < <(false); printf 'rc=%d' "$?""#,
+                r#"read -r x < <(false; :); printf 'rc=%d' "$?""#,
+            ),
+        ];
+        for (fast_src, slow_src) in pairs {
+            let mut e_fast = crate::executor::Executor::new();
+            let (out_fast, rc_fast) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_fast, fast_src, false)
+            });
+            let mut e_slow = crate::executor::Executor::new();
+            let (out_slow, rc_slow) = crate::executor::shell_options::capture_stdout(|| {
+                crate::script_driver::run_source(&mut e_slow, slow_src, false)
+            });
+            assert_eq!(rc_fast, rc_slow, "rc mismatch for {fast_src}");
+            assert_eq!(out_fast, out_slow, "stdout mismatch for {fast_src}");
+        }
     }
 }

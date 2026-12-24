@@ -14,17 +14,17 @@ pub(crate) use storage::{ansic_quote, ansic_shouldquote};
 pub(super) use storage::{
     append_indexed_mirror_segments, array_indices, array_store_enabled, array_values,
     clean_negative_literal_subscript, decode_rendered_array_value, format_indexed_array_storage,
-    format_indexed_array_values, indexed_array_entries, indexed_array_entries_cached,
-    is_array_storage, is_marked_array_var, normalize_array_expanded_value,
-    parse_array_integer_subscript, parse_array_numeric_subscript, parse_array_subscript,
-    parse_expanded_array_subscript, quote_array_value, resolve_indexed_array_subscript,
-    skipsubscript_close, store_indexed_array, store_indexed_array_state, sync_typed_assoc_array,
-    sync_typed_indexed_array, sync_typed_indexed_element, upsert_typed_assoc_element,
-    AssocElementUpsert,
+    format_indexed_array_values, indexed_array_entries, is_array_storage, is_marked_array_var,
+    normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
+    parse_array_subscript, parse_expanded_array_subscript, quote_array_value,
+    remove_assoc_mirror_segment, remove_indexed_mirror_segment, resolve_indexed_array_subscript,
+    resolve_indexed_subscript_in, skipsubscript_close, store_indexed_array,
+    store_indexed_array_state, sync_typed_assoc_array, sync_typed_indexed_array,
+    sync_typed_indexed_element, upsert_typed_assoc_element, AssocElementUpsert,
 };
 pub(crate) use storage::{
-    array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_assoc_storage, sync_typed_indexed_storage,
+    array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, indexed_array_entries_cached,
+    replace_typed_indexed_array, sync_typed_assoc_storage, sync_typed_indexed_storage,
 };
 
 use std::collections::{BTreeMap, HashMap};
@@ -796,76 +796,6 @@ pub(super) fn field_split_positional_values_with_ifs(
     field_split_values_with_ifs(&joined, ifs)
 }
 
-#[cfg(test)]
-mod field_split_tests {
-    use super::field_split_values_with_ifs;
-
-    #[test]
-    fn non_whitespace_ifs_keeps_leading_empty_fields() {
-        assert_eq!(field_split_values_with_ifs(":", Some(":")), vec![""]);
-        assert_eq!(field_split_values_with_ifs("::", Some(":")), vec!["", ""]);
-        assert_eq!(field_split_values_with_ifs(":a:", Some(":")), vec!["", "a"]);
-    }
-
-    #[test]
-    fn mixed_ifs_keeps_leading_empty_fields() {
-        assert_eq!(field_split_values_with_ifs(" : ", Some(": ")), vec![""]);
-        assert_eq!(field_split_values_with_ifs(": :", Some(": ")), vec!["", ""]);
-    }
-
-    #[test]
-    fn custom_newline_ifs_preserves_spaces_inside_fields() {
-        assert_eq!(
-            field_split_values_with_ifs("a b\na c\nx z", Some("\n")),
-            vec!["a b", "a c", "x z"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_still_splits_shell_whitespace() {
-        assert_eq!(
-            field_split_values_with_ifs("a b\na c", Some(" \t\n")),
-            vec!["a", "b", "a", "c"]
-        );
-    }
-
-    #[test]
-    fn custom_space_ifs_collapses_repeated_spaces() {
-        assert_eq!(
-            field_split_values_with_ifs("a  b", Some(" ")),
-            vec!["a", "b"]
-        );
-    }
-
-    #[test]
-    fn custom_newline_ifs_keeps_spaces_in_fields() {
-        assert_eq!(
-            field_split_values_with_ifs("a  b\nc  d", Some("\n")),
-            vec!["a  b", "c  d"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_does_not_split_vertical_tab_or_form_feed() {
-        assert_eq!(
-            field_split_values_with_ifs("a\x0bb\x0cc", None),
-            vec!["a\x0bb\x0cc"]
-        );
-        assert_eq!(
-            field_split_values_with_ifs("a\x0bb\x0cc", Some(" \t\n")),
-            vec!["a\x0bb\x0cc"]
-        );
-    }
-
-    #[test]
-    fn default_ifs_does_not_split_non_ascii_whitespace() {
-        assert_eq!(
-            field_split_values_with_ifs("a\u{00a0}b\u{2003}c", None),
-            vec!["a\u{00a0}b\u{2003}c"]
-        );
-    }
-}
-
 pub(super) fn word_is_unquoted_array_list_expansion(word: &str) -> bool {
     if word.starts_with('"') || word.starts_with('\'') || word.starts_with(STORAGE_WORD_PREFIX) {
         return false;
@@ -1182,6 +1112,53 @@ impl IndexedDecodeBase<'_> {
     }
 }
 
+/// True when `token` is a field-split transport word whose fields are all
+/// final data: no glob, brace, subscript, escape or carrier character, so
+/// quote removal, pathname expansion and marker decoding are each the
+/// identity on every field and only the split itself is left to do.
+fn is_inert_field_transport(token: &str, ifs: Option<&str>) -> bool {
+    let Some(body) = token.strip_prefix(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER) else {
+        return false;
+    };
+    // The boundary set of split_indexed_tagged_token.
+    let boundaries = match ifs {
+        Some(ifs) if !ifs.is_empty() => ifs,
+        _ => " \t\n",
+    };
+    for (ordinal, chunk) in body
+        .split(crate::executor::markers::COMPOUND_EXPANSION_WS_TAG)
+        .enumerate()
+    {
+        let mut chars = chunk.chars();
+        if ordinal > 0 && !chars.next().is_some_and(|next| boundaries.contains(next)) {
+            return false;
+        }
+        let field = chars.as_str();
+        if field.is_empty() {
+            continue;
+        }
+        // compound_field_split_transport wraps every field with
+        // quote_compound_field_value; only the verbatim `"..."` form counts.
+        let Some(inner) = field
+            .strip_prefix('"')
+            .and_then(|field| field.strip_suffix('"'))
+        else {
+            return false;
+        };
+        let inert = inner.chars().all(|ch| match ch {
+            '*' | '?' | '[' | ']' | '\\' | '\'' | '"' | '$' | '`' | '(' | ')' | '{' | '}' => false,
+            // The private use area holds the carrier registry.
+            other if (0xE000..=0xF8FF).contains(&u32::from(other)) => false,
+            '\t' | '\n' => true,
+            other => !other.is_control(),
+        });
+        if !inert {
+            return false;
+        }
+    }
+    true
+}
+
 /// GNU assign_compound_array_list (arrayfunc.c:700+): builds the indexed
 /// element map for a compound `( ... )` value. `cell` is the target's
 /// structured cell when it has one (Phase 1c seed) — pass `None` to decode
@@ -1240,19 +1217,47 @@ pub(super) fn append_array_value(
     if crate::executor::assignment_expansion::dbg_aav_enabled() {
         eprintln!("[AAV] value={value:?}");
     }
-    let tokens = array_assignment_tokens(value)
-        .into_iter()
-        .flat_map(|token| split_indexed_tagged_token(&token, ifs))
-        .flat_map(|token| {
+    // An unquoted expansion's glued fields that hold nothing any later pass
+    // acts on stay ONE token here and are stored straight from its slices
+    // below, instead of being re-split and then re-scanned field by field.
+    let mut tokens = Vec::new();
+    for token in array_assignment_tokens(value) {
+        if !scalar_append && is_inert_field_transport(&token, ifs) {
+            tokens.push((true, token));
+            continue;
+        }
+        for token in split_indexed_tagged_token(&token, ifs) {
             if brace_expand && !token.contains("${") && !token.contains('=') {
-                crate::expand::braces::expand_braces(&token)
+                let words = crate::expand::braces::expand_braces(&token);
+                tokens.extend(words.into_iter().map(|token| (false, token)));
             } else {
-                vec![token]
+                tokens.push((false, token));
             }
-        })
-        .collect::<Vec<_>>();
+        }
+    }
     let plain_compound = !scalar_append && !integer && entries.case == ElementCase::None;
-    for mut token in tokens {
+    for (inert_fields, mut token) in tokens {
+        if inert_fields {
+            // Every chunk after the first starts with the separator that
+            // followed its U+E309 tag.
+            let body = &token[crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER.len_utf8()..];
+            for (ordinal, chunk) in body
+                .split(crate::executor::markers::COMPOUND_EXPANSION_WS_TAG)
+                .enumerate()
+            {
+                let mut chars = chunk.chars();
+                if ordinal > 0 {
+                    chars.next();
+                }
+                let field = chars.as_str();
+                if !field.is_empty() {
+                    // Drop the transport's surrounding quotes.
+                    entries.insert(next_index, field[1..field.len() - 1].to_string());
+                    next_index += 1;
+                }
+            }
+            continue;
+        }
         // Field and brace preprocessing is complete. For one whole quoted
         // literal without any shell operators or carriers, the only work
         // left by expand_compound_array_assignment (arrayfunc.c:557-610)
@@ -1939,4 +1944,74 @@ pub(in crate::executor) fn is_live_noassign_bash_array(
 ) -> bool {
     let base = name.split('[').next().unwrap_or(name);
     is_noassign_bash_array(base) && !is_marked_var(env_vars, super::UNSET_DYNAMIC_VARS, base)
+}
+
+#[cfg(test)]
+mod field_split_tests {
+    use super::field_split_values_with_ifs;
+
+    #[test]
+    fn non_whitespace_ifs_keeps_leading_empty_fields() {
+        assert_eq!(field_split_values_with_ifs(":", Some(":")), vec![""]);
+        assert_eq!(field_split_values_with_ifs("::", Some(":")), vec!["", ""]);
+        assert_eq!(field_split_values_with_ifs(":a:", Some(":")), vec!["", "a"]);
+    }
+
+    #[test]
+    fn mixed_ifs_keeps_leading_empty_fields() {
+        assert_eq!(field_split_values_with_ifs(" : ", Some(": ")), vec![""]);
+        assert_eq!(field_split_values_with_ifs(": :", Some(": ")), vec!["", ""]);
+    }
+
+    #[test]
+    fn custom_newline_ifs_preserves_spaces_inside_fields() {
+        assert_eq!(
+            field_split_values_with_ifs("a b\na c\nx z", Some("\n")),
+            vec!["a b", "a c", "x z"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_still_splits_shell_whitespace() {
+        assert_eq!(
+            field_split_values_with_ifs("a b\na c", Some(" \t\n")),
+            vec!["a", "b", "a", "c"]
+        );
+    }
+
+    #[test]
+    fn custom_space_ifs_collapses_repeated_spaces() {
+        assert_eq!(
+            field_split_values_with_ifs("a  b", Some(" ")),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn custom_newline_ifs_keeps_spaces_in_fields() {
+        assert_eq!(
+            field_split_values_with_ifs("a  b\nc  d", Some("\n")),
+            vec!["a  b", "c  d"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_does_not_split_vertical_tab_or_form_feed() {
+        assert_eq!(
+            field_split_values_with_ifs("a\x0bb\x0cc", None),
+            vec!["a\x0bb\x0cc"]
+        );
+        assert_eq!(
+            field_split_values_with_ifs("a\x0bb\x0cc", Some(" \t\n")),
+            vec!["a\x0bb\x0cc"]
+        );
+    }
+
+    #[test]
+    fn default_ifs_does_not_split_non_ascii_whitespace() {
+        assert_eq!(
+            field_split_values_with_ifs("a\u{00a0}b\u{2003}c", None),
+            vec!["a\u{00a0}b\u{2003}c"]
+        );
+    }
 }

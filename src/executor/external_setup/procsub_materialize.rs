@@ -260,7 +260,13 @@ impl Executor {
                 // `read`, `-n`/`-C` forms) keep the streamed
                 // producer, whose early-exit consumers a collected
                 // body would starve.
-                let prefer_collected = redirect.fd.unwrap_or(0) == 0 && redirect_in_words_drain;
+                let read_finite_in_process = redirect.fd.unwrap_or(0) == 0
+                    && original_redirects.len() == 1
+                    && rewritten.words.first().map(String::as_str) == Some("read")
+                    && spawn_plan.as_ref().is_none_or(|plan| plan.fds().is_empty())
+                    && self.procsub_source_is_finite_in_process(source);
+                let prefer_collected = (redirect.fd.unwrap_or(0) == 0 && redirect_in_words_drain)
+                    || read_finite_in_process;
                 let streamed = if prefer_collected {
                     None
                 } else {

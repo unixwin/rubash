@@ -171,3 +171,41 @@ fn sessions_on_two_threads_never_observe_each_other() {
     );
     assert!(std::env::var_os(NAME).is_none());
 }
+
+/// Non-UTF-8 process environment values are invisible to `var()` (which
+/// follows `std::env::var`), so `contains()` and
+/// `active_session_env_contains()` must also treat them as absent rather
+/// than triggering a deletion tombstone in `unset_session_env`.
+#[cfg(unix)]
+#[test]
+fn non_utf8_process_env_is_treated_as_absent_by_contains() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    const NAME: &str = "PR5006_NON_UTF8_CONTAINS_PROBE";
+    struct EnvGuard(&'static str);
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            std::env::remove_var(self.0);
+        }
+    }
+    let _cleanup = EnvGuard(NAME);
+    std::env::set_var(NAME, OsStr::from_bytes(&[0xff, 0xfe]));
+
+    // Outside an active session overlay.
+    assert!(!active_session_env_contains(NAME));
+    assert_eq!(active_session_env_var(NAME), None);
+
+    // Inside an active SessionEnvOverlay::over_process().
+    let env: SessionEnv = Rc::new(RefCell::new(SessionEnvOverlay::over_process()));
+    let _guard = push_session_env(&env);
+    assert!(!env.borrow().contains(NAME));
+    assert!(!active_session_env_contains(NAME));
+    assert_eq!(active_session_env_var(NAME), None);
+
+    // Valid UTF-8 process value is still detected.
+    std::env::set_var(NAME, "ok");
+    assert!(env.borrow().contains(NAME));
+    assert!(active_session_env_contains(NAME));
+    assert_eq!(active_session_env_var(NAME), Some("ok".to_string()));
+}

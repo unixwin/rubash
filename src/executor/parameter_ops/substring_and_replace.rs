@@ -107,6 +107,66 @@ pub(in crate::executor) fn has_indirect_parameter_word_operator(name: &str) -> b
     false
 }
 
+/// True when `value` is stored as its own characters: no control byte that
+/// can be a data carrier and no byte that can lead a private-use marker
+/// (U+E000..U+F8FF all start 0xEE or 0xEF). Such a value needs no marker
+/// decoding, so its bytes are the shell's bytes. The fold has no early exit so
+/// that it vectorizes: it must stay far cheaper than a character walk.
+pub(in crate::executor) fn is_unmarked_text(value: &str) -> bool {
+    value.as_bytes().chunks(128).all(|chunk| {
+        chunk.iter().fold(true, |plain, &byte| {
+            plain
+                & (((byte >= 0x20) & (byte != 0x7f) & (byte != 0xee) & (byte != 0xef))
+                    | (byte == b'\n')
+                    | (byte == b'\t'))
+        })
+    })
+}
+
+/// The character range GNU's substring expansion selects from unmarked valid
+/// UTF-8, walking only as far as the range reaches: from the front for a
+/// non-negative offset or length, from the back for a negative one.
+fn unmarked_substring(value: &str, offset: isize, length: Option<isize>) -> &str {
+    // The byte position `count` characters after the front, if it has that many.
+    fn forward(text: &str, count: usize, ascii: bool) -> Option<usize> {
+        if ascii {
+            return (count <= text.len()).then_some(count);
+        }
+        text.char_indices()
+            .map(|(position, _)| position)
+            .chain([text.len()])
+            .nth(count)
+    }
+    // The byte position `count` characters before the end, likewise.
+    fn backward(text: &str, count: usize, ascii: bool) -> Option<usize> {
+        if count == 0 {
+            Some(text.len())
+        } else if ascii {
+            text.len().checked_sub(count)
+        } else {
+            text.char_indices().rev().nth(count - 1).map(|(at, _)| at)
+        }
+    }
+    // `is_ascii` reads the whole value, but a word at a time.
+    let ascii = value.is_ascii();
+    let start = if offset < 0 {
+        backward(value, offset.unsigned_abs(), ascii)
+    } else {
+        forward(value, offset.unsigned_abs(), ascii)
+    };
+    let Some(start) = start else {
+        return "";
+    };
+    let tail = &value[start..];
+    match length {
+        None => tail,
+        Some(length) if length < 0 => {
+            backward(tail, length.unsigned_abs(), ascii).map_or("", |end| &tail[..end])
+        }
+        Some(length) => &tail[..forward(tail, length.unsigned_abs(), ascii).unwrap_or(tail.len())],
+    }
+}
+
 pub(in crate::executor) fn parameter_substring(
     value: &str,
     offset: isize,
@@ -132,7 +192,13 @@ pub(in crate::executor) fn parameter_substring(
         let end = start.saturating_add(take).min(count);
         return value[start..end.max(start)].to_string();
     }
-    if !crate::locale::is_multi_byte() {
+    let multibyte = crate::locale::is_multi_byte();
+    // Byte mode can cut a multibyte character, which needs the re-tagging
+    // path below, so only ASCII is its own byte view there.
+    if (multibyte || value.is_ascii()) && is_unmarked_text(value) {
+        return unmarked_substring(value, offset, length).to_string();
+    }
+    if !multibyte {
         return parameter_substring_bytes(value, offset, length);
     }
     // GNU subst.c:9087-9092 parameter_brace_substring calls mb_substring()

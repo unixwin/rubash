@@ -1018,6 +1018,20 @@ impl Executor {
                     Some(verdict) => verdict,
                     None => super::shell_options::probe_input_redirect_gate(&path),
                 };
+                // The setup and mirror walks of this command reuse a
+                // success instead of opening the file again.
+                if probe_verdict.is_ok()
+                    && matches!(
+                        crate::special_paths::classify_special_path(&target),
+                        crate::special_paths::SpecialPathClass::Filesystem
+                    )
+                {
+                    self.record_redirect_probe_verdict(
+                        index,
+                        &target,
+                        crate::executor::RedirectProbeVerdict::ProbedOther,
+                    );
+                }
                 if let Err(error) = probe_verdict {
                     // posix_errors::path_error already renders the
                     // `{target}: {errno text}` shape (same convention the
