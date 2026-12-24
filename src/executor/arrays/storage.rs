@@ -666,20 +666,13 @@ const BLOCK: usize = 64;
 /// `bytes.iter().any(wanted)`, testing a whole block before it can stop so
 /// the loop vectorises.
 fn any_byte(bytes: &[u8], wanted: impl Fn(u8) -> bool) -> bool {
-    let mut blocks = bytes.chunks_exact(BLOCK);
-    for block in &mut blocks {
-        let Ok(block) = <&[u8; BLOCK]>::try_from(block) else {
-            return true;
-        };
-        let mut any = 0u8;
-        for at in 0..BLOCK {
-            any |= u8::from(wanted(block[at]));
-        }
-        if any != 0 {
-            return true;
-        }
-    }
-    blocks.remainder().iter().any(|&byte| wanted(byte))
+    let (blocks, rest) = bytes.as_chunks::<BLOCK>();
+    blocks.iter().any(|block| {
+        block
+            .iter()
+            .fold(0u8, |any, &byte| any | u8::from(wanted(byte)))
+            != 0
+    }) || rest.iter().any(|&byte| wanted(byte))
 }
 
 /// Whether a double-quoted span is open after `bytes`, given the state before
@@ -689,15 +682,13 @@ fn quote_state(bytes: &[u8], mut quoted: bool) -> Option<bool> {
     if !any_byte(bytes, |byte| (byte == b'\\') | (byte == b'\'')) {
         // Parity only: one lane-wise xor per block, folded at the end.
         let mut lanes = [0u8; BLOCK];
-        let mut blocks = bytes.chunks_exact(BLOCK);
-        for block in &mut blocks {
-            let block: &[u8; BLOCK] = block.try_into().ok()?;
-            for at in 0..BLOCK {
-                lanes[at] ^= u8::from(block[at] == b'"');
+        let (blocks, rest) = bytes.as_chunks::<BLOCK>();
+        for block in blocks {
+            for (lane, &byte) in lanes.iter_mut().zip(block) {
+                *lane ^= u8::from(byte == b'"');
             }
         }
-        let odd = blocks
-            .remainder()
+        let odd = rest
             .iter()
             .fold(0u8, |odd, &byte| odd ^ u8::from(byte == b'"'));
         let odd = lanes.iter().fold(odd, |odd, &lane| odd ^ lane);
