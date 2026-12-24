@@ -8858,10 +8858,9 @@ impl Executor {
     /// the fixed entries to, still holds it open.
     ///
     /// GNU asks the kernel (redir.c:940 F_DUPFD), which answers from
-    /// the descriptor bitmap without copying the table. The search
-    /// here walks the table's ordered entries alongside the candidate,
-    /// so it neither builds a set of every open descriptor nor hashes
-    /// each one per allocation.
+    /// the descriptor bitmap. The table keeps its occupied numbers as
+    /// runs (FdEntries::occupied_through), so the search jumps a whole
+    /// run at a time, stopping only at a number the walk closed.
     pub(in crate::executor) fn fd_walk_lowest_free(
         &self,
         base: u32,
@@ -8870,25 +8869,29 @@ impl Executor {
         claimed: &[u32],
     ) -> Option<u32> {
         let limit = self.open_files_limit();
-        let mut table = self.fd_table.entries.range(base..).peekable();
+        let closed = |fd: &u32| matches!(walk.get(fd), Some(FdWalkBinding::Closed));
         let mut candidate = base;
         loop {
             if limit.is_some_and(|limit| candidate >= limit) {
                 return None;
             }
-            while table.next_if(|(fd, _)| **fd < candidate).is_some() {}
-            let in_table = table.peek().is_some_and(|(fd, entry)| {
-                **fd == candidate
-                    && !entry.closed
-                    && (entry.read.is_some() || entry.write.is_some())
-            });
+            let run = self.fd_table.entries.occupied_through(candidate);
             let taken = claimed.contains(&candidate)
-                || ((in_table || occupied_slots.contains(&candidate))
-                    && !matches!(walk.get(&candidate), Some(FdWalkBinding::Closed)));
+                || ((run.is_some() || occupied_slots.contains(&candidate)) && !closed(&candidate));
             if !taken {
                 return Some(candidate);
             }
-            candidate += 1;
+            candidate = match run {
+                // Every number up to the run's end is taken unless the
+                // walk closed it.
+                Some(last) if !closed(&candidate) => walk
+                    .keys()
+                    .copied()
+                    .filter(|fd| *fd > candidate && *fd <= last && closed(fd))
+                    .min()
+                    .unwrap_or(last + 1),
+                _ => candidate + 1,
+            };
         }
     }
 
