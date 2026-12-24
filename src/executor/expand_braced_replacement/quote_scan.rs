@@ -618,6 +618,7 @@ pub(super) fn backtick_replacement_span_end(chars: &[char], start: usize) -> usi
 /// codepoint in the output is restored user data (`${v/b/$'\uE312'}` emits
 /// U+E312), not a decode failure. A trailing lead with no payload is
 /// skipped with the pair.
+#[cfg(debug_assertions)]
 pub(super) fn strip_escape_pairs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
