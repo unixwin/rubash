@@ -19,7 +19,9 @@ fn parse_span_slot(text: &str) -> Option<Option<usize>> {
 /// form and reads with no first-element stamp; parent and child are
 /// the same binary, so it can only arrive from a hand-built stamp,
 /// never from a live transport.
-pub(in crate::executor) fn parse_line_spans(text: &str) -> Option<Vec<crate::parser::CommandLineSpan>> {
+pub(in crate::executor) fn parse_line_spans(
+    text: &str,
+) -> Option<Vec<crate::parser::CommandLineSpan>> {
     let mut spans = Vec::new();
     if !text.is_empty() {
         for entry in text.split(',') {

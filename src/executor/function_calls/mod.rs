@@ -223,7 +223,9 @@ impl Executor {
         }
         self.shell_state.functions.insert(
             function.name.clone(),
-            Rc::new(crate::executor::function_body::FunctionAst::new(body_commands)),
+            Rc::new(crate::executor::function_body::FunctionAst::new(
+                body_commands,
+            )),
         );
         // GNU expands aliases in the reader while the definition is
         // parsed (parse.y:3013 alias_expand_token), so the stored body is

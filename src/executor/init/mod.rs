@@ -1454,7 +1454,8 @@ impl Executor {
                     if let Some(body) = imported_functions.get_mut(&name) {
                         let mut commands = body.commands.clone();
                         if crate::parser::apply_command_line_spans(&mut commands, &spans) {
-                            *body = std::rc::Rc::new(super::function_body::FunctionAst::new(commands));
+                            *body =
+                                std::rc::Rc::new(super::function_body::FunctionAst::new(commands));
                         }
                     }
                 }

@@ -195,10 +195,9 @@ impl Executor {
                     && kinds.contains(&entry.kind)
             })
         };
-        let redirect_in_words_drain =
-            mapfile_drain_form(&rewritten.words, |name| {
-                self.shell_state.functions.contains_key(name)
-            });
+        let redirect_in_words_drain = mapfile_drain_form(&rewritten.words, |name| {
+            self.shell_state.functions.contains_key(name)
+        });
         if let Some(redirect) = &mut rewritten.redirect_in {
             if let Some(source) = redirect
                 .target

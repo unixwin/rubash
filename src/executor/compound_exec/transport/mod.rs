@@ -3,9 +3,8 @@ use crate::executor::*;
 mod span_and_binary;
 
 pub(in crate::executor) use span_and_binary::{
-    decode_function_line_spans, decode_root_line_spans, encode_root_line_spans, format_line_spans,
-    parse_line_spans,
-    first_leaf_command_line, respawn_source_needs_file,
+    decode_function_line_spans, decode_root_line_spans, encode_root_line_spans,
+    first_leaf_command_line, format_line_spans, parse_line_spans, respawn_source_needs_file,
 };
 pub(crate) use span_and_binary::{
     test_rubash_binary_from_current_exe, test_rubash_binary_from_env,
@@ -519,17 +518,16 @@ impl Executor {
         let span_entries: Vec<String> = if textual.is_empty() {
             Vec::new()
         } else {
-            self
-            .background_prelude_function_entries()
-            .iter()
-            .filter(|(name, _)| textual.contains(name.as_str()))
-            .map(|(name, body)| {
-                let mut spans = Vec::new();
-                crate::parser::collect_command_line_spans(&body.commands, &mut spans);
-                let rendered = format_line_spans(&spans);
-                format!("{name}={rendered}")
-            })
-            .collect()
+            self.background_prelude_function_entries()
+                .iter()
+                .filter(|(name, _)| textual.contains(name.as_str()))
+                .map(|(name, body)| {
+                    let mut spans = Vec::new();
+                    crate::parser::collect_command_line_spans(&body.commands, &mut spans);
+                    let rendered = format_line_spans(&spans);
+                    format!("{name}={rendered}")
+                })
+                .collect()
         };
         if !span_entries.is_empty() {
             entries.push((

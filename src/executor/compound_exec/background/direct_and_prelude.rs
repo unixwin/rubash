@@ -1,7 +1,7 @@
 //! Direct-exec checks, source serialization, and function preludes for async `&` spawns.
 
-use crate::executor::function_body::function_export_value;
 use super::*;
+use crate::executor::function_body::function_export_value;
 
 impl Executor {
     /// rubash#1035: whether GNU would EXECUTE the background body as a fresh
@@ -287,11 +287,7 @@ impl Executor {
         Some((program, expanded.words))
     }
 
-    pub(super) fn background_command_source(
-        &self,
-        prelude: &str,
-        command: &CommandNode,
-    ) -> String {
+    pub(super) fn background_command_source(&self, prelude: &str, command: &CommandNode) -> String {
         let mut source = prelude.to_string();
         source.push_str(&self.background_trap_rearm_source());
         source.push_str(&bash_command_source_text(command));
