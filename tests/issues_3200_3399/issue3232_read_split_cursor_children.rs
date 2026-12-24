@@ -227,3 +227,23 @@ fn a_child_that_binds_its_own_fd0_hands_nothing_back() {
         );
     }
 }
+
+#[test]
+fn mapfile_noop_callback_after_split_character_reaches_eof() {
+    check(
+        r#"{ mapfile -d é -C : -c 1 a; IFS= read -r rest; printf 'rc=%d rest=<%s>\n' "$?" "$rest"; } <<<'éXéY'
+"#,
+        b"rc=1 rest=<>
+",
+    );
+}
+
+#[test]
+fn comsub_keeps_pre_rebind_stdin_position_after_exec_fd0() {
+    check(
+        r#"{ x=$(IFS= read -r a; exec </dev/null; printf '%s' "$a"); IFS= read -r b; printf 'x=<%s> b=<%s>\n' "$x" "$b"; } <<<$'first\nsecond'
+"#,
+        b"x=<first> b=<second>
+",
+    );
+}

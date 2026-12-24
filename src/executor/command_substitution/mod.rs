@@ -1687,14 +1687,13 @@ impl Executor {
         // GNU subst.c:7143 command_substitute forks sharing the parent's
         // fd 0 — input the body consumed is gone for the caller too.
         subshell.apply_comsub_stdin_writeback();
-        // A body that bound a descriptor on fd 0 left the mirror behind.
-        let rebound_fd0 =
-            subshell.fd_table.entries.contains_key(&0) && !self.fd_table.entries.contains_key(&0);
-        let child = super::stdin_position::child_stdin_position(
+        // Any consumption before a body rebound fd 0 already advanced the
+        // mirror, while reads after rebinding use the descriptor and leave
+        // the mirror at its pre-rebind position.
+        if let Some(child) = super::stdin_position::child_stdin_position(
             &self.shell_state.env_vars,
             &subshell.shell_state.env_vars,
-        );
-        if let Some(child) = child.filter(|_| !rebound_fd0) {
+        ) {
             self.record_stdin_writeback(child.offset, child.buffer.map(std::rc::Rc::new));
         }
 

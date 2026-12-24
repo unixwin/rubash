@@ -34,6 +34,7 @@ pub(in crate::executor::mapfile_helpers) enum MapfilePullSource {
         text: String,
         pos: usize,
         encoded: bool,
+        mirror_encoded: bool,
         published: u64,
         cursor: (usize, u64),
     },
@@ -284,6 +285,7 @@ impl MapfileRecordPuller {
         let MapfilePullSource::StagedText {
             text,
             encoded,
+            mirror_encoded,
             published,
             cursor,
             ..
@@ -302,8 +304,8 @@ impl MapfileRecordPuller {
         // the two cursors; in a rewritten one (which spells raw bytes as
         // marker pairs), what is left over says.
         let rewritten = rewrites != cursor.1;
-        let stream_len = |part: &str| {
-            if *encoded {
+        let stream_len = |part: &str, is_encoded: bool| {
+            if is_encoded {
                 shell_text_to_raw_bytes(part).len()
             } else {
                 part.len()
@@ -313,9 +315,11 @@ impl MapfileRecordPuller {
             let left = input
                 .get(offset..)
                 .map_or(0, |part| shell_text_to_raw_bytes(part).len());
-            stream_len(text).saturating_sub(left + *published as usize)
+            stream_len(text, *encoded).saturating_sub(left + *published as usize)
         } else {
-            input.get(cursor.0..offset).map_or(0, stream_len)
+            input
+                .get(cursor.0..offset)
+                .map_or(0, |part| stream_len(part, *mirror_encoded))
         };
         let mut remaining = consumed;
         while remaining > 0 {
@@ -332,13 +336,13 @@ impl MapfileRecordPuller {
             remaining -= drained;
         }
         if let MapfilePullSource::StagedText {
-            encoded,
+            mirror_encoded,
             published,
             cursor: seen,
             ..
         } = &mut self.source
         {
-            *encoded |= rewritten;
+            *mirror_encoded |= rewritten;
             *published = self.taken;
             *seen = (offset, rewrites);
         }

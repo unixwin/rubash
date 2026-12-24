@@ -180,9 +180,11 @@ impl MapfileRecordSource {
     /// (rubash#2779). `cursor` is the mirror's position `text` was read
     /// from.
     pub(super) fn staged(text: String, cursor: (usize, u64)) -> Self {
+        let encoded = has_raw_byte_pair(&text);
         MapfileRecordSource::Pull(MapfileRecordPuller {
             source: MapfilePullSource::StagedText {
-                encoded: has_raw_byte_pair(&text),
+                encoded,
+                mirror_encoded: encoded,
                 text,
                 pos: 0,
                 published: 0,
@@ -205,7 +207,7 @@ impl MapfileRecordSource {
         };
         let taken = puller.taken;
         let MapfilePullSource::StagedText {
-            encoded,
+            mirror_encoded,
             published,
             cursor,
             ..
@@ -213,7 +215,7 @@ impl MapfileRecordSource {
         else {
             return;
         };
-        let (offset, _) = executor.stdin_cursor();
+        let (offset, rewrites) = executor.stdin_cursor();
         let read = (taken - *published) as usize;
         let plain_end = offset + read;
         let on_boundary = executor
@@ -221,7 +223,7 @@ impl MapfileRecordSource {
             .env_vars
             .get(FUNCTION_STDIN)
             .is_some_and(|input| input.is_char_boundary(plain_end));
-        if !*encoded && on_boundary {
+        if !*mirror_encoded && on_boundary {
             executor
                 .shell_state
                 .env_vars
@@ -230,7 +232,9 @@ impl MapfileRecordSource {
             executor.commit_stdin_bytes(offset, read);
         }
         *published = taken;
-        *cursor = executor.stdin_cursor();
+        let next_cursor = executor.stdin_cursor();
+        *mirror_encoded |= next_cursor.1 != rewrites;
+        *cursor = next_cursor;
     }
 
     pub(super) fn from_endpoint(endpoint: &FdReadEndpoint) -> Option<Self> {
