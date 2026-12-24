@@ -1242,9 +1242,11 @@ impl Executor {
             // state and the alias table) when none can fire. `for`/`select`
             // may advance past empty-word commands before their marker test,
             // so an empty-words command keeps the chain.
-            let alias_chain_applicable = if self.aliases_inactive() {
+            let aliases_inactive = self.aliases_inactive();
+            let first_word = command.words.first().map(String::as_str);
+            let alias_chain_applicable = if aliases_inactive {
                 matches!(
-                    command.words.first().map(String::as_str),
+                    first_word,
                     Some(
                         "!" | "("
                             | "{"
@@ -1262,12 +1264,14 @@ impl Executor {
             let alias_for_select_applicable =
                 alias_chain_applicable || (command.words.is_empty() && index + 1 < commands.len());
 
-            if let Some(next_index) =
-                self.execute_time_prefixed_command_sequence(commands, index)?
-            {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+            if first_word == Some("time") {
+                if let Some(next_index) =
+                    self.execute_time_prefixed_command_sequence(commands, index)?
+                {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
             if alias_chain_applicable {
@@ -1280,18 +1284,24 @@ impl Executor {
                 }
             }
 
-            if let Some(next_index) =
-                crate::builtins::source::execute_simple_if(self, commands, index)?
+            if !aliases_inactive
+                || matches!(first_word, Some("if" | "elif" | "__RUBASH_PARSE_ERROR__"))
             {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+                if let Some(next_index) =
+                    crate::builtins::source::execute_simple_if(self, commands, index)?
+                {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
-            if let Some(next_index) = self.execute_simple_loop(commands, index)? {
-                index = next_index;
-                close_subshell_region_if_ended!(command);
-                continue;
+            if !aliases_inactive || matches!(first_word, Some("while" | "until")) {
+                if let Some(next_index) = self.execute_simple_loop(commands, index)? {
+                    index = next_index;
+                    close_subshell_region_if_ended!(command);
+                    continue;
+                }
             }
 
             if command.pipe.is_some() {
@@ -1685,7 +1695,7 @@ impl Executor {
                 continue;
             }
 
-            if command_is_time_prefixed_compound(command) {
+            if first_word == Some("time") && command_is_time_prefixed_compound(command) {
                 let execution_result = self.execute_time_prefixed_compound_command(command);
                 match execution_result {
                     Ok(()) => {}
