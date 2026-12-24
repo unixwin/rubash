@@ -1835,4 +1835,49 @@ mod tests {
         );
         assert!(store.get("A").is_none(), "readonly cell dropped");
     }
+
+    #[test]
+    fn find_bytes_agrees_with_str_find_across_block_edges() {
+        let needle = "[k7]=";
+        for before in [0, 1, 58, 59, 60, 63, 64, 65, 127, 128, 200] {
+            for after in [0, 1, 63, 64, 70] {
+                let hay = ["[".repeat(before).as_str(), needle, &"=".repeat(after)].concat();
+                for from in [0, 1, before, before + 1] {
+                    let want = hay
+                        .get(from..)
+                        .and_then(|rest| rest.find(needle))
+                        .map(|at| at + from);
+                    assert_eq!(find_bytes(hay.as_bytes(), needle.as_bytes(), from), want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn find_segments_takes_every_shadowed_segment_and_no_quoted_text() {
+        let filler = "[f]=1 ".repeat(30);
+        let body = format!("[k]=old [v]=\"x [k]=new y\" {filler}[k]=new");
+        let found = find_segments(&body, "[k]=", "[k]=new", &[]).expect("editable");
+        let cut: Vec<&str> = found.iter().map(|&(a, b)| &body[a..b]).collect();
+        assert_eq!(cut, ["[k]=old", "[k]=new"]);
+        // The last segment must be the live binding.
+        assert_eq!(find_segments(&body, "[k]=", "[k]=old", &[]), None);
+        // Spellings a re-render would change are left to the full path.
+        let other = [String::from("[\"k\"]=")];
+        assert_eq!(
+            find_segments("[\"k\"]=1 [k]=2", "[k]=", "[k]=2", &other),
+            None
+        );
+        assert_eq!(find_segments("[a]=$'x' [k]=2", "[k]=", "[k]=2", &[]), None);
+        assert_eq!(find_segments("[a]=\t [k]=2", "[k]=", "[k]=2", &[]), None);
+    }
+
+    #[test]
+    fn quote_state_counts_parity_across_blocks_and_escapes() {
+        let long = ["\"", &"a".repeat(200)].concat();
+        assert_eq!(quote_state(long.as_bytes(), false), Some(true));
+        assert_eq!(quote_state(long.as_bytes(), true), Some(false));
+        assert_eq!(quote_state(br#""a\"b""#, false), Some(false));
+        assert_eq!(quote_state(br"a\b", false), None);
+    }
 }
