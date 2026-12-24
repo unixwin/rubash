@@ -513,50 +513,71 @@ where
     true
 }
 
-/// The removal twin of `append_indexed_mirror_segments`: cut the segment of
-/// `index` out of a rendered mirror of `count` elements without parsing or
-/// re-rendering the others. `false` leaves the value untouched.
+/// The removal twin of `append_indexed_mirror_segments`: cut the segments of
+/// `index` out of a mirror without parsing or re-rendering the others.
+/// `false` leaves the value untouched.
 pub(in crate::executor) fn remove_indexed_mirror_segment(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     index: usize,
     element: &str,
-    count: usize,
 ) -> bool {
     let mut segment = String::new();
     push_indexed_segment(&mut segment, index, element);
     let prefix = [STORAGE_WORD_PREFIX_STR, "("].concat();
-    cut_mirror_segment(env_vars, name, &prefix, &segment, count)
+    let head = format!("[{index}]=");
+    cut_mirror_segments(env_vars, name, &prefix, &head, &segment, &[])
 }
 
 /// Assoc counterpart: the mirror is `([k]=v ...)` in the form
 /// `assoc_storage_append_element` writes. Entry order is the string's order,
-/// so cutting one segment is what re-rendering the remaining entries yields.
+/// so cutting one key's segments is what re-rendering the other entries
+/// yields.
 pub(in crate::executor) fn remove_assoc_mirror_segment(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     key: &str,
     element: &str,
-    count: usize,
 ) -> bool {
+    let quoted = crate::executor::assignment_helpers::quote_assoc_key(key);
+    let head = ["[", &quoted, "]="].concat();
     let segment = [
-        "[",
-        &crate::executor::assignment_helpers::quote_assoc_key(key),
-        "]=",
-        &crate::executor::assignment_helpers::quote_assoc_storage_value(element),
+        &head,
+        crate::executor::assignment_helpers::quote_assoc_storage_value(element).as_str(),
     ]
     .concat();
-    cut_mirror_segment(env_vars, name, "(", &segment, count)
+    // Spellings of the same key another writer could have used: one of them
+    // left behind would bring the element back.
+    let escaped: String = key
+        .chars()
+        .flat_map(|ch| {
+            matches!(ch, '"' | '\\' | '`' | '$')
+                .then_some('\\')
+                .into_iter()
+                .chain([ch])
+        })
+        .collect();
+    let others: Vec<String> = [
+        format!("[{key}]="),
+        format!("[\"{escaped}\"]="),
+        format!("['{key}']="),
+    ]
+    .into_iter()
+    .filter(|other| *other != head)
+    .collect();
+    cut_mirror_segments(env_vars, name, "(", &head, &segment, &others)
 }
 
-/// Cut `segment` and one separating space out of `name`'s `prefix ... )`
-/// mirror, only when what stays behind is what a full render would write.
-fn cut_mirror_segment(
+/// Cut every segment starting with `head` out of `name`'s `prefix ... )`
+/// mirror. An overwrite appends a second segment for the same key, so there
+/// may be several; the last one is the live binding and must be `segment`.
+fn cut_mirror_segments(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     prefix: &str,
+    head: &str,
     segment: &str,
-    count: usize,
+    others: &[String],
 ) -> bool {
     let Some(body) = env_vars
         .get(name)
@@ -565,58 +586,167 @@ fn cut_mirror_segment(
     else {
         return false;
     };
-    let Some(at) = find_canonical_segment(body, segment, count) else {
+    let Some(found) = find_segments(body, head, segment, others) else {
         return false;
     };
-    // Take one separator along: the one before, or for the first segment the
-    // one after.
-    let end = at + segment.len();
-    let range = if at == 0 {
-        0..end + usize::from(end < body.len())
-    } else {
-        at - 1..end
-    };
-    let range = range.start + prefix.len()..range.end + prefix.len();
     let Some(mirror) = env_vars.get_mut(name) else {
         return false;
     };
-    mirror.replace_range(range, "");
+    // Back to front, so the earlier offsets stay valid. Each segment takes one
+    // separator along: the one before, or for the first segment the one after.
+    for (start, end) in found.into_iter().rev() {
+        let len = mirror.len() - prefix.len() - 1;
+        let range = if start == 0 {
+            0..end + usize::from(end < len)
+        } else {
+            start - 1..end
+        };
+        mirror.replace_range(range.start + prefix.len()..range.end + prefix.len(), "");
+    }
     true
 }
 
-/// Offset of `segment` in a mirror body that is already in canonical form:
-/// exactly `count` top-level segments (an appended overwrite leaves more,
-/// which only a full render folds) and no byte whose re-render could differ
-/// from its current spelling (`$'...'`, control or carrier characters).
-fn find_canonical_segment(body: &str, segment: &str, count: usize) -> Option<usize> {
+/// Byte ranges of the segments of `body` that start with `head`. `None` when
+/// the text cannot be edited safely: a spelling a re-render could change
+/// (`$'...'`, control or carrier characters), another spelling of the key, or
+/// a last segment that is not `segment`. The checks are plain byte passes the
+/// compiler vectorises; nothing here allocates per element.
+fn find_segments(
+    body: &str,
+    head: &str,
+    segment: &str,
+    others: &[String],
+) -> Option<Vec<(usize, usize)>> {
     let bytes = body.as_bytes();
-    let heads = |at: usize| {
-        bytes[at..].starts_with(segment.as_bytes())
-            && matches!(bytes.get(at + segment.len()), None | Some(b' '))
-    };
-    let mut found = heads(0).then_some(0);
-    let mut segments = 1;
-    let mut quoted = false;
+    // 0xEE/0xEF lead the private use area (carrier characters).
+    let unusual = any_byte(bytes, |byte| (byte < 0x20) | (byte & 0xfe == 0xee));
+    if unusual
+        || find_bytes(bytes, b"$'", 0).is_some()
+        || others
+            .iter()
+            .any(|other| find_bytes(bytes, other.as_bytes(), 0).is_some())
+    {
+        return None;
+    }
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    let (mut scanned, mut quoted) = (0, false);
+    let mut from = 0;
+    while let Some(at) = find_bytes(bytes, head.as_bytes(), from) {
+        from = at + 1;
+        quoted = quote_state(&bytes[scanned..at], quoted)?;
+        scanned = at;
+        if quoted {
+            continue;
+        }
+        if at != 0 && bytes[at - 1] != b' ' {
+            return None;
+        }
+        let mut end = at + head.len();
+        let mut inside = false;
+        while end < bytes.len() && (inside || bytes[end] != b' ') {
+            match bytes[end] {
+                b'"' => inside = !inside,
+                b'\\' if inside => end += 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        if inside || end > bytes.len() {
+            return None;
+        }
+        found.push((at, end));
+    }
+    let &(start, end) = found.last()?;
+    (&body[start..end] == segment).then_some(found)
+}
+
+/// Bytes a block pass covers: large enough for the compiler to vectorise.
+const BLOCK: usize = 64;
+
+/// `bytes.iter().any(wanted)`, testing a whole block before it can stop so
+/// the loop vectorises.
+fn any_byte(bytes: &[u8], wanted: impl Fn(u8) -> bool) -> bool {
+    let mut blocks = bytes.chunks_exact(BLOCK);
+    for block in &mut blocks {
+        let Ok(block) = <&[u8; BLOCK]>::try_from(block) else {
+            return true;
+        };
+        let mut any = 0u8;
+        for at in 0..BLOCK {
+            any |= u8::from(wanted(block[at]));
+        }
+        if any != 0 {
+            return true;
+        }
+    }
+    blocks.remainder().iter().any(|&byte| wanted(byte))
+}
+
+/// Whether a double-quoted span is open after `bytes`, given the state before
+/// them. `None` for a backslash or single quote outside quotes, which no
+/// canonical render writes.
+fn quote_state(bytes: &[u8], mut quoted: bool) -> Option<bool> {
+    if !any_byte(bytes, |byte| (byte == b'\\') | (byte == b'\'')) {
+        // Parity only: one lane-wise xor per block, folded at the end.
+        let mut lanes = [0u8; BLOCK];
+        let mut blocks = bytes.chunks_exact(BLOCK);
+        for block in &mut blocks {
+            let block: &[u8; BLOCK] = block.try_into().ok()?;
+            for at in 0..BLOCK {
+                lanes[at] ^= u8::from(block[at] == b'"');
+            }
+        }
+        let odd = blocks
+            .remainder()
+            .iter()
+            .fold(0u8, |odd, &byte| odd ^ u8::from(byte == b'"'));
+        let odd = lanes.iter().fold(odd, |odd, &lane| odd ^ lane);
+        return Some(quoted ^ (odd == 1));
+    }
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'"' => quoted = !quoted,
             b'\\' if quoted => index += 1,
-            b' ' if !quoted => {
-                segments += 1;
-                if found.is_none() && heads(index + 1) {
-                    found = Some(index + 1);
-                }
-            }
             b'\\' | b'\'' if !quoted => return None,
-            // 0xEE/0xEF lead the private use area (carrier characters).
-            0..=0x1f | 0xee | 0xef => return None,
-            b'$' if bytes.get(index + 1) == Some(&b'\'') && !quoted => return None,
             _ => {}
         }
         index += 1;
     }
-    found.filter(|_| !quoted && segments == count)
+    Some(quoted)
+}
+
+/// First offset of `needle` in `hay` at or after `from`. Whole blocks with no
+/// position matching the needle's first two and last bytes are skipped.
+fn find_bytes(hay: &[u8], needle: &[u8], mut from: usize) -> Option<usize> {
+    let len = needle.len();
+    let last = (hay.len().checked_sub(len))?;
+    let (first, second, tail) = (needle[0], needle[1], needle[len - 1]);
+    while from <= last {
+        // Candidates are tested a block at a time; the short tail one by one.
+        if from + BLOCK <= last + 1 {
+            let lane = |offset: usize| <&[u8; BLOCK]>::try_from(&hay[from + offset..][..BLOCK]);
+            let (Ok(heads), Ok(nexts), Ok(tails)) = (lane(0), lane(1), lane(len - 1)) else {
+                return None;
+            };
+            let mut any = 0u8;
+            for at in 0..BLOCK {
+                any |= u8::from(heads[at] == first)
+                    & u8::from(nexts[at] == second)
+                    & u8::from(tails[at] == tail);
+            }
+            if any == 0 {
+                from += BLOCK;
+                continue;
+            }
+        }
+        let end = (from + BLOCK).min(last + 1);
+        if let Some(offset) = (from..end).find(|&at| &hay[at..at + len] == needle) {
+            return Some(offset);
+        }
+        from = end;
+    }
+    None
 }
 
 /// Append the decimal spelling of `value` to `out` without allocating (the
