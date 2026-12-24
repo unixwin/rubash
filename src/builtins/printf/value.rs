@@ -11,11 +11,12 @@ use std::borrow::Cow;
 /// non-fatal; every numeric parse/ERANGE diagnostic is fatal.
 pub(super) type Diagnostic = (String, bool);
 
-pub(super) fn format_value(
-    value: &str,
+pub(super) fn format_value<'a>(
+    value: &'a str,
     spec: &FormatSpec,
     arg_present: bool,
-) -> (String, bool, Vec<Diagnostic>) {
+    scratch: &'a mut [u8; 64],
+) -> (Cow<'a, str>, bool, Vec<Diagnostic>) {
     let mut stop_output = false;
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let mut invalid_number: Option<String> = None;
@@ -52,7 +53,7 @@ pub(super) fn format_value(
     // failing direction.
     if spec.specifier == 'S' && !crate::locale::is_multi_byte_active() {
         return (
-            String::new(),
+            Cow::Borrowed(""),
             true,
             vec![(
                 "printf: Invalid or incomplete multibyte or wide character".to_string(),
@@ -68,8 +69,11 @@ pub(super) fn format_value(
     } else {
         spec.precision
     };
-    let rendered = match spec.specifier {
-        's' | 'S' => truncate_precision_str(value, effective_precision, byte_mode).into_owned(),
+    let rendered: Cow<'_, str> = match spec.specifier {
+        's' | 'S' => truncate_precision_str(value, effective_precision, byte_mode),
+        'b' if !value.as_bytes().contains(&b'\\') => {
+            truncate_precision_str(value, effective_precision, byte_mode)
+        }
         'b' => {
             let (expanded, stop, diagnostic) = expand_percent_b(value);
             stop_output = stop;
@@ -78,74 +82,42 @@ pub(super) fn format_value(
             if let Some(body) = diagnostic {
                 diagnostics.push((body, false));
             }
-            truncate_precision_locale(expanded, effective_precision, byte_mode)
+            truncate_precision_locale(expanded, effective_precision, byte_mode).into()
         }
         'q' => truncate_precision_locale(
             shell_quote_form(value, spec.alternate_form),
             effective_precision,
             byte_mode,
-        ),
+        )
+        .into(),
         'Q' => {
             let truncated = truncate_precision_str(value, effective_precision, byte_mode);
-            shell_quote_form(&truncated, spec.alternate_form)
+            shell_quote_form(&truncated, spec.alternate_form).into()
         }
-        'c' | 'C' => first_char_or_byte(value, byte_mode),
+        'c' | 'C' => first_char_or_byte(value, byte_mode).into(),
         'd' | 'i' => {
             let parsed = parse_i64(value);
             invalid_number = parsed.invalid;
-            format_signed_integer(parsed.value, spec)
+            format_integer(parsed.value.unsigned_abs(), parsed.value < 0, spec, scratch)
         }
-        'u' => {
+        'u' | 'x' | 'X' | 'o' => {
             let parsed = parse_u64(value);
             invalid_number = parsed.invalid;
-            format_unsigned_integer(parsed.value, 10, false, spec)
-        }
-        'x' => {
-            let parsed = parse_u64(value);
-            invalid_number = parsed.invalid;
-            format_unsigned_integer(parsed.value, 16, false, spec)
-        }
-        'X' => {
-            let parsed = parse_u64(value);
-            invalid_number = parsed.invalid;
-            format_unsigned_integer(parsed.value, 16, true, spec)
-        }
-        'o' => {
-            let parsed = parse_u64(value);
-            invalid_number = parsed.invalid;
-            format_unsigned_integer(parsed.value, 8, false, spec)
+            format_integer(parsed.value, false, spec, scratch)
         }
         'f' | 'F' | 'e' | 'E' | 'g' | 'G' | 'a' | 'A' => {
             let parsed = parse_long_double(value);
             invalid_number = parsed.invalid;
             nonfinite = !matches!(parsed.value, FloatVal::Finite { .. });
-            format_float(parsed.value, spec, spec.specifier)
+            format_float(parsed.value, spec, spec.specifier).into()
         }
         other => {
             let mut fallback = String::from('%');
             fallback.push(other);
-            fallback
+            fallback.into()
         }
     };
 
-    let mut effective_zero_pad = spec.zero_pad;
-    if spec.precision.is_some() && matches!(spec.specifier, 'd' | 'i' | 'u' | 'x' | 'X' | 'o') {
-        effective_zero_pad = false;
-    }
-    // The '0' flag has no effect on a non-finite result: glibc pads
-    // inf/nan with spaces and keeps any sign adjacent to the word
-    // (`%010a` of nan is `       nan`, not `0000000nan`).
-    if nonfinite {
-        effective_zero_pad = false;
-    }
-    // The '0' flag is defined only for numeric conversions. GNU hands
-    // %s/%c to libc printf via the PF macro (builtins/printf.def), where
-    // glibc ignores '0' for non-numeric conversions, and routes %b/%q/%Q
-    // through printstr (printf.def:861), which honors only '-' among the
-    // flags and always pads with spaces (rubash#2336).
-    if matches!(spec.specifier, 's' | 'S' | 'c' | 'C' | 'b' | 'q' | 'Q') {
-        effective_zero_pad = false;
-    }
     // GNU getintmax/getuintmax (printf.def:1416+): a PRESENT but empty
     // numeric operand makes strtoimax leave ep==s, so chk_converror calls
     // sh_invalidnum (`printf: : invalid number') and renders 0; a MISSING
@@ -161,18 +133,21 @@ pub(super) fn format_value(
     if let Some(value) = invalid_number {
         diagnostics.push((invalid_number_error(&value), true));
     }
-    (
+    // Integer fields already include precision and width. For all other
+    // fields only finite floats honor the zero flag (printf.def PF/printstr).
+    let rendered = if matches!(spec.specifier, 'd' | 'i' | 'u' | 'x' | 'X' | 'o') {
+        rendered
+    } else {
         apply_width_locale(
             rendered,
             spec.width,
             spec.left_adjust,
-            effective_zero_pad,
+            spec.zero_pad && numeric_specifier && !nonfinite,
             spec.specifier,
             byte_mode,
-        ),
-        stop_output,
-        diagnostics,
-    )
+        )
+    };
+    (rendered, stop_output, diagnostics)
 }
 
 pub(super) fn truncate_precision(value: String, precision: Option<usize>) -> String {
@@ -210,7 +185,12 @@ fn truncate_precision_str<'a>(
                 Cow::Borrowed(&value[..precision])
             };
         }
-        return Cow::Owned(value.chars().take(precision).collect());
+        return Cow::Borrowed(
+            value
+                .char_indices()
+                .nth(precision)
+                .map_or(value, |(end, _)| &value[..end]),
+        );
     }
     if !has_raw_byte_marker(value) {
         if value.len() <= precision {
@@ -298,13 +278,13 @@ fn first_char_or_byte(value: &str, byte_mode: bool) -> String {
 /// Locale-aware width: counts bytes in a single-byte locale so the padding
 /// reaches the byte target, not the character target.
 fn apply_width_locale(
-    value: String,
+    value: Cow<'_, str>,
     width: Option<usize>,
     left_adjust: bool,
     zero_pad: bool,
     specifier: char,
     byte_mode: bool,
-) -> String {
+) -> Cow<'_, str> {
     let Some(width) = width else {
         return value;
     };
@@ -339,7 +319,7 @@ fn apply_width_locale(
         // specifier keeps the previous sign-only split byte-for-byte.
         let (sign, rest) = match value.as_bytes().first() {
             Some(b'+' | b'-' | b' ') => value.split_at(1),
-            _ => ("", value.as_str()),
+            _ => ("", value.as_ref()),
         };
         let (prefix, digits) = match specifier {
             'x' | 'X' | 'a' | 'A' => {
@@ -358,7 +338,7 @@ fn apply_width_locale(
         out.extend(std::iter::repeat_n(pad_char, pad));
         out.push_str(&value);
     }
-    out
+    Cow::Owned(out)
 }
 
 /// The byte view of a word: raw-byte marker pairs (substitution_metadata)
@@ -399,53 +379,58 @@ fn format_u64_stack(mut value: u64, radix: u64, uppercase: bool, buf: &mut [u8; 
     std::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
-fn format_unsigned_integer(value: u64, radix: u32, uppercase: bool, spec: &FormatSpec) -> String {
+/// GNU printf.def:730-771 passes integer directives to libc. Lay out the
+/// sign/base prefix, precision, width and digits together so a padded field
+/// needs no intermediate String. Only an oversized field needs a heap buffer.
+fn format_integer<'a>(
+    magnitude: u64,
+    negative: bool,
+    spec: &FormatSpec,
+    scratch: &'a mut [u8; 64],
+) -> Cow<'a, str> {
     let mut buf = [0u8; 32];
-    let digits = if value == 0 && spec.precision == Some(0) {
+    let digits = if magnitude == 0 && spec.precision == Some(0) {
         ""
     } else {
-        format_u64_stack(value, u64::from(radix), uppercase, &mut buf)
-    };
-    let prec_zeros = spec.precision.map_or(0, |p| p.saturating_sub(digits.len()));
-    let prefix = if !spec.alternate_form {
-        ""
-    } else {
-        match (radix, uppercase) {
-            (8, _) if prec_zeros == 0 && !digits.starts_with('0') => "0",
-            (16, false) if value != 0 => "0x",
-            (16, true) if value != 0 => "0X",
-            _ => "",
+        match spec.specifier {
+            'x' | 'X' => format_u64_stack(magnitude, 16, spec.specifier == 'X', &mut buf),
+            'o' => format_u64_stack(magnitude, 8, false, &mut buf),
+            _ => format_u64_stack(magnitude, 10, false, &mut buf),
         }
     };
-    let mut out = String::with_capacity(prefix.len() + prec_zeros + digits.len());
-    out.push_str(prefix);
-    out.extend(std::iter::repeat_n('0', prec_zeros));
-    out.push_str(digits);
-    out
-}
-
-fn format_signed_integer(value: i64, spec: &FormatSpec) -> String {
-    let mut buf = [0u8; 32];
-    let digits = if value == 0 && spec.precision == Some(0) {
-        ""
-    } else {
-        format_u64_stack(value.unsigned_abs(), 10, false, &mut buf)
+    let precision_zeros = spec.precision.unwrap_or(0).saturating_sub(digits.len());
+    let prefix = match spec.specifier {
+        'd' | 'i' if negative => "-",
+        'd' | 'i' if spec.explicit_sign => "+",
+        'd' | 'i' if spec.leading_space_sign => " ",
+        'o' if spec.alternate_form && precision_zeros == 0 && !digits.starts_with('0') => "0",
+        'x' if spec.alternate_form && magnitude != 0 => "0x",
+        'X' if spec.alternate_form && magnitude != 0 => "0X",
+        _ => "",
     };
-    let prec_zeros = spec.precision.map_or(0, |p| p.saturating_sub(digits.len()));
-    let sign = if value < 0 {
-        "-"
-    } else if spec.explicit_sign {
-        "+"
-    } else if spec.leading_space_sign {
-        " "
-    } else {
-        ""
+    let len = prefix.len() + precision_zeros + digits.len();
+    let width = spec.width.unwrap_or(0).max(len);
+    let pad = width - len;
+    let zero_pad = spec.zero_pad && !spec.left_adjust && spec.precision.is_none();
+    let write = |field: &mut [u8]| {
+        let start = if spec.left_adjust || zero_pad { 0 } else { pad };
+        let end = if spec.left_adjust { len } else { width };
+        let zeros = start + prefix.len();
+        let number = end - digits.len();
+        field[start..zeros].copy_from_slice(prefix.as_bytes());
+        field[zeros..number].fill(b'0');
+        field[number..end].copy_from_slice(digits.as_bytes());
     };
-    let mut out = String::with_capacity(sign.len() + prec_zeros + digits.len());
-    out.push_str(sign);
-    out.extend(std::iter::repeat_n('0', prec_zeros));
-    out.push_str(digits);
-    out
+    if width <= scratch.len() {
+        let field = &mut scratch[..width];
+        field.fill(b' ');
+        write(field);
+        Cow::Borrowed(std::str::from_utf8(field).expect("integer field is ASCII"))
+    } else {
+        let mut field = vec![b' '; width];
+        write(&mut field);
+        Cow::Owned(String::from_utf8(field).expect("integer field is ASCII"))
+    }
 }
 
 pub(super) fn apply_width(value: String, spec: &FormatSpec) -> String {
@@ -503,29 +488,32 @@ mod printf_value_zero_alloc_tests {
         s.precision = Some(5);
         s.width = Some(8);
         s.left_adjust = true;
-        assert_eq!(format_value("hello world", &s, true).0, "hello   ");
+        assert_eq!(
+            format_value("hello world", &s, true, &mut [0; 64]).0,
+            "hello   "
+        );
 
         let mut d = spec('d');
         d.width = Some(6);
         d.zero_pad = true;
-        assert_eq!(format_value("-42", &d, true).0, "-00042");
+        assert_eq!(format_value("-42", &d, true, &mut [0; 64]).0, "-00042");
 
         let mut d_prec = spec('d');
         d_prec.precision = Some(0);
-        assert_eq!(format_value("0", &d_prec, true).0, "");
+        assert_eq!(format_value("0", &d_prec, true, &mut [0; 64]).0, "");
 
         let mut x = spec('x');
         x.alternate_form = true;
         x.width = Some(8);
         x.zero_pad = true;
-        assert_eq!(format_value("255", &x, true).0, "0x0000ff");
+        assert_eq!(format_value("255", &x, true, &mut [0; 64]).0, "0x0000ff");
 
         let mut o = spec('o');
         o.alternate_form = true;
         o.precision = Some(0);
-        assert_eq!(format_value("0", &o, true).0, "0");
+        assert_eq!(format_value("0", &o, true, &mut [0; 64]).0, "0");
 
         let c = spec('c');
-        assert_eq!(format_value("hello", &c, true).0, "h");
+        assert_eq!(format_value("hello", &c, true, &mut [0; 64]).0, "h");
     }
 }

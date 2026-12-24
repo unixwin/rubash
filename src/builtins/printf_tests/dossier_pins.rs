@@ -157,3 +157,64 @@ fn dossier_percent_n_inside_rescan_counts_the_whole_pass() {
     assert_eq!(env_vars.get("a").map(String::as_str), Some("2"));
     assert_eq!(env_vars.get("c").map(String::as_str), Some("6"));
 }
+
+#[test]
+fn repeated_directives_keep_width_precision_and_errors_local() {
+    let fmt = "<%+0*.*d|%#08x|%#.0o>\\n";
+    let (rc, out, err, _) = run(&[fmt, "-7", "3", "5", "255", "0", "7", "-1", "-42", "0", "1"]);
+    assert_eq!(rc, 0);
+    assert!(err.is_empty());
+    assert_eq!(out, "<+005   |0x0000ff|0>\n<-000042|00000000|01>\n");
+    assert_eq!(run(&[fmt, "oops", "-1", "1", "2", "3"]).0, 1);
+    let (rc, out, err, _) = run(&[fmt, "5", "0", "0", "1", "8"]);
+    assert_eq!(rc, 0);
+    assert!(err.is_empty());
+    assert_eq!(out, "<    +|0x000001|010>\n");
+}
+
+#[test]
+fn integer_padding_across_inline_capacity_preserves_prefixes() {
+    let (rc, out, err, _) = run(&["%#070X|%+065d|%#.65o", "255", "42", "8"]);
+    assert_eq!(rc, 0);
+    assert!(err.is_empty());
+    assert_eq!(
+        out,
+        format!(
+            "0X{}FF|+{}42|{}10",
+            "0".repeat(66),
+            "0".repeat(62),
+            "0".repeat(63)
+        )
+    );
+}
+
+#[test]
+fn format_unicode_escapes_observe_each_invocations_locale() {
+    let mut vars = crate::shell::var_table::VarTable::default();
+    for (locale, expected) in [("C", r"\u00E9"), ("C.UTF-8", "é"), ("C", r"\u00E9")] {
+        vars.insert("LC_ALL".to_owned(), locale.to_owned());
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let rc = execute_with_io([r"\u00e9"], &mut vars, &mut out, &mut err).unwrap();
+        assert_eq!(rc, 0);
+        assert!(err.is_empty());
+        assert_eq!(out, expected.as_bytes());
+    }
+}
+
+#[test]
+fn pending_bytes_cross_pass_and_full_buffer_after_newline() {
+    let block = "a".repeat(STDIO_BUFSIZ);
+    let (rc, events, _) = run_logged(&["%s", "a\nb", "c\n", &block, "\nd"]);
+    assert_eq!(rc, 0);
+    assert_eq!(
+        stdout_writes(&events),
+        [
+            b"a\n".to_vec(),
+            b"bc\n".to_vec(),
+            block.into_bytes(),
+            b"\n".to_vec(),
+            b"d".to_vec(),
+        ]
+    );
+}
