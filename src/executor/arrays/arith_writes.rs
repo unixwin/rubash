@@ -11,9 +11,7 @@ use super::{
     sync_typed_assoc_storage, sync_typed_indexed_storage, upsert_typed_assoc_element,
     AssocElementUpsert,
 };
-use crate::executor::assignment_helpers::{
-    assoc_entries, assoc_storage_append_element, fold_assoc_storage,
-};
+use crate::executor::assignment_helpers::{assoc_storage_append_element, fold_assoc_storage};
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 use crate::executor::Executor;
 use crate::shell::var_table::VarTable;
@@ -433,7 +431,9 @@ pub(in crate::executor) fn assert_copies_agree(
         }
         Some(ShellValue::AssociativeArray(cell)) => {
             let parsed: std::collections::HashMap<String, String> =
-                assoc_entries(&storage).into_iter().collect();
+                crate::executor::assignment_helpers::assoc_entries(&storage)
+                    .into_iter()
+                    .collect();
             assert_eq!(
                 cell.len(),
                 parsed.len(),
