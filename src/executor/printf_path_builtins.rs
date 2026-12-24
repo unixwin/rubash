@@ -128,14 +128,17 @@ impl Executor {
                 .any(|w| w.as_str() == "--help");
         if saw_v_option && !saw_help_option && !has_later_help && no_redirects {
             let mut stderr = Vec::new();
-            let status = crate::builtins::printf::execute_with_io_and_store(
-                words.iter().map(String::as_str),
-                &mut self.shell_state.env_vars,
-                Some(&mut self.shell_state.variables),
-                &mut std::io::sink(),
-                &mut stderr,
-                None,
-            )?;
+            let status = match self.try_printf_element(words, &mut stderr)? {
+                Some(status) => status,
+                None => crate::builtins::printf::execute_with_io_and_store(
+                    words.iter().map(String::as_str),
+                    &mut self.shell_state.env_vars,
+                    Some(&mut self.shell_state.variables),
+                    &mut std::io::sink(),
+                    &mut stderr,
+                    None,
+                )?,
+            };
             if sync_posix {
                 self.sync_posix_mode_from_variable();
             }

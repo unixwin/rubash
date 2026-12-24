@@ -426,7 +426,10 @@ fn readonly_error_prefix<S: BuildHasher>(env_vars: &HashMap<String, String, S>) 
     )
 }
 
-fn valid_printf_array_target(name: &str, env_vars: &crate::shell::var_table::VarTable) -> bool {
+pub(crate) fn valid_printf_array_target(
+    name: &str,
+    env_vars: &crate::shell::var_table::VarTable,
+) -> bool {
     // GNU printf.def:305: valid_array_reference(vname, arrayflags) with the
     // VA_NOEXPAND flags SET_VFLAGS derives from array_expand_once
     // (builtins/common.h:279) — a malformed quoted subscript (`a[80's]`)
@@ -727,7 +730,28 @@ fn parse_printf_array_target(name: &str) -> Option<(&str, &str)> {
     valid_identifier(base).then_some((base, subscript))
 }
 
-fn resolve_printf_indexed_subscript(
+/// `printf -v name[sub]` up to the bind, for the executor's in-place element
+/// write: the value in storage form and the builtin's status.
+pub(crate) fn render_element_value(
+    format: &str,
+    args: &[&str],
+    env_vars: &mut crate::shell::var_table::VarTable,
+    stderr: &mut dyn Write,
+) -> io::Result<(String, i32)> {
+    let _locale_guard = printf_needs_locale_guard(format, args, Some("_"), env_vars)
+        .then(|| crate::locale::ShellLocaleGuard::new(&*env_vars));
+    let rendered = render(format, args, env_vars, true);
+    for error in rendered.errors() {
+        writeln!(stderr, "{error}")?;
+    }
+    let mut output = rendered.var_text;
+    if let Some(nul) = output.find('\0') {
+        output.truncate(nul);
+    }
+    Ok((printf_output_to_storage(&output), rendered.status))
+}
+
+pub(crate) fn resolve_printf_indexed_subscript(
     env_vars: &crate::shell::var_table::VarTable,
     name: &str,
     subscript: &str,

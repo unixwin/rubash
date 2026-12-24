@@ -1,0 +1,117 @@
+//! `-v`, `printf -v` and `read` on one array element answer and write through
+//! the element paths instead of walking the whole storage string. Expected
+//! output is GNU bash 5.3.20's.
+
+use std::process::Command;
+
+fn check(script: &str, expected: &str) {
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg(script)
+        .env("LC_ALL", "C.UTF-8")
+        .env_remove("BASH_COMPAT")
+        .output()
+        .expect("run rubash");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        expected,
+        "{script}"
+    );
+}
+
+#[test]
+fn dash_v_assoc_keys() {
+    check(
+        r#"declare -A m=([k]=1 ["a b"]="x [z]=y" [é]="" [']']=2); for k in k "a b" é ']' z nope; do [[ -v m[$k] ]]; printf '%s ' $?; done; echo
+test -v 'm[a b]'; echo $?; [ -v 'm[z]' ]; echo $?; unset 'm[k]'; [[ -v m[k] ]]; echo $?; m[k]=; [[ -v m[k] ]]; echo $?"#,
+        r#"0 0 0 0 1 1 
+0
+1
+1
+0
+"#,
+    );
+}
+
+#[test]
+fn dash_v_at_and_star() {
+    check(
+        r#"a=(x y); e=(); declare -A m=([k]=1) n=() o=([@]=1); for v in 'a[@]' 'a[*]' 'e[@]' 'm[@]' 'm[*]' 'n[@]' 'o[@]' 'o[*]'; do test -v "$v"; echo "$v $?"; done
+BASH_COMPAT=51; for v in 'm[@]' 'm[*]' 'n[@]'; do test -v "$v"; echo "$v $?"; done"#,
+        r#"a[@] 0
+a[*] 0
+e[@] 1
+m[@] 1
+m[*] 1
+n[@] 1
+o[@] 0
+o[*] 1
+m[@] 0
+m[*] 0
+n[@] 1
+"#,
+    );
+}
+
+#[test]
+fn dash_v_indexed_and_nameref() {
+    check(
+        r#"a=([1]="a [5]=b" [7]=x); i=7; for v in 0 1 5 7 i 'i-6' -1 -7 -8; do [[ -v a[$v] ]]; printf '%s ' $?; done; echo
+declare -A m=([k]=1); declare -n ra=a rm=m; [[ -v ra[7] ]]; echo $?; [[ -v rm[z] ]]; echo $?; [[ -v ra ]]; echo $?"#,
+        r#"1 0 1 0 0 0 0 0 1 
+0
+1
+1
+"#,
+    );
+}
+
+#[test]
+fn printf_v_element() {
+    check(
+        r#"a=(p q); declare -A m=([k]=1); printf -v 'a[1]' %s 'x y'; printf -v 'a[5]' %05d 3; printf -v 'a[-1]' '%s!' z; i=2; printf -v 'a[i+1]' '%q' "a b"; printf -v 'm[n w]' %s "it's"; printf -v'm[k]' 'a\nb'; printf -v 'a[0]' %d zz; echo $?; declare -p a m"#,
+        r#"1
+declare -a a=([0]="0" [1]="x y" [3]="a\\ b" [5]="z!")
+declare -A m=([k]=$'a\nb' ["n w"]="it's" )
+"#,
+    );
+}
+
+#[test]
+fn printf_v_element_refused_targets() {
+    check(
+        r#"declare -ar r=(1); printf -v 'r[0]' x; echo $?; declare -ai n=(1); printf -v 'n[0]' %s 2+3; declare -au u=(a); printf -v 'u[1]' %s bc; printf -v 'new[2]' y; a=(1); printf -v 'a[-5]' x; echo $?; printf -v 'a[0]' '%n' a; printf -v 'm[]]' x; echo $?; declare -p r n u new a"#,
+        r#"1
+1
+2
+declare -ar r=([0]="1")
+declare -ai n=([0]="5")
+declare -au u=([0]="A" [1]="BC")
+declare -a new=([2]="y")
+declare -a a=([0]="")
+"#,
+    );
+}
+
+#[test]
+fn read_element() {
+    check(
+        r#"a=(p q); declare -A m=([k]=1); read 'a[1]' <<< 'x  y'; read -r 'a[4]' <<< 'b\c'; i=2; read 'a[i]' <<< three; read 'm[n w]' <<< '"q"'; read 'm[k]' z <<< 'one two three'; echo $?; read 'a[i++]' <<< inc; echo $i; declare -p a m z"#,
+        r#"0
+3
+declare -a a=([0]="p" [1]="x  y" [2]="inc" [4]="b\\c")
+declare -A m=([k]="one" ["n w"]="\"q\"" )
+declare -- z="two three"
+"#,
+    );
+}
+
+#[test]
+fn read_element_in_function_scope() {
+    check(
+        r#"a=(g); f() { local -a a=(l m); read 'a[1]' <<< in; printf -v 'a[2]' %s pf; declare -p a; }; f; declare -p a"#,
+        r#"declare -a a=([0]="l" [1]="in" [2]="pf")
+declare -a a=([0]="g")
+"#,
+    );
+}
