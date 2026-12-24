@@ -45,6 +45,13 @@ impl Executor {
 
     /// The parameter's value (`None` = unset) for a typed word. Reads only.
     fn typed_parameter<'a>(&'a self, word: &BracedWord<'_>) -> Option<Option<Cow<'a, str>>> {
+        // `${!r}` on a nameref is its target's name and `${r@A}` spells it;
+        // every other operator reads through to the target's value.
+        if matches!(word.op, BracedOp::Indirect | BracedOp::Transform(_))
+            && self.shell_state.env_vars.attr_of(word.name).nameref
+        {
+            return None;
+        }
         let value = if let Some(key) = word.subscript {
             let attrs = self.shell_state.env_vars.attr_of(word.name);
             // An indexed subscript is arithmetic: only a decimal literal

@@ -79,3 +79,21 @@ ba aaaaaa a=b#c a%b=c
 "##,
     );
 }
+
+// `${!r}` on a nameref is the name it refers to, not a second indirection.
+#[test]
+fn nameref_operands_name_their_target() {
+    check(
+        r##"t=hello; hello=deep; declare -n r=t q=r; v=r
+x=${!r}; y="${!q}"; z=${!v}; echo "$x $y $z ${!r}"
+x=${r@A}; y="${r@Q}"; z=${#q}; w=${r%lo}; echo "$x $y $z $w"
+f() { local -n l=$1; x=${!l}; y=${l#h}; echo "$x $y"; }; f t
+declare -n u=unset_target; x=${u:-d}; y=${!u}; echo "$x $y"
+"##,
+        r##"t t hello t
+t='hello' 'hello' 5 hel
+t ello
+d unset_target
+"##,
+    );
+}
