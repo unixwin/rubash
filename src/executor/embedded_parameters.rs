@@ -348,7 +348,13 @@ impl Executor {
         // GNU Bash handles quoting state, operators like ${name:-word},
         // positional/special parameters, arrays, command substitution, and IFS
         // word splitting here. Keep extending this toward subst.c semantics.
-        let mut output = String::new();
+        if word
+            .bytes()
+            .all(|b| (0x20..0x7f).contains(&b) && !matches!(b, b'$' | b'`' | b'\\' | b'\'' | b'"'))
+        {
+            return word.to_string();
+        }
+        let mut output = String::with_capacity(word.len());
         let mut chars = word.chars().peekable();
         let mut in_double = false;
         // Hoisted-carrier quote state (expand_assignment_value_hoisting):
@@ -741,7 +747,7 @@ impl Executor {
                 // within the word (header line offset + comsub ordinal);
                 // the mark is set at the dispatch below.
                 let site_prefix_newlines = word
-                    [..word.len() - chars.clone().collect::<String>().len()]
+                    [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                     .matches('\n')
                     .count();
                 let site_ordinal = comsub_ordinal;
@@ -1292,12 +1298,14 @@ impl Executor {
                         );
                     synthetic.push('}');
                     let name = synthetic[2..synthetic.len() - 1].to_string();
-                    if self.no_closing_brace_verdict(
-                        &name,
-                        terminated,
-                        in_double || double_quoted || heredoc,
-                        &format!("\"{word}\""),
-                    ) {
+                    if !terminated
+                        && self.no_closing_brace_verdict(
+                            &name,
+                            terminated,
+                            in_double || double_quoted || heredoc,
+                            &format!("\"{word}\""),
+                        )
+                    {
                         continue;
                     }
                     if double_quoted {
@@ -1536,7 +1544,7 @@ impl Executor {
                     // the word — one ordinal per `$(` span, arithmetic
                     // resolutions included, matching the mutable walker.
                     let site_prefix_newlines = word
-                        [..word.len() - chars.clone().collect::<String>().len()]
+                        [..word.len() - chars.clone().map(char::len_utf8).sum::<usize>()]
                         .matches('\n')
                         .count();
                     let site_ordinal = comsub_ordinal;
