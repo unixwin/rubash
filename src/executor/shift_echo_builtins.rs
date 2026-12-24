@@ -251,20 +251,43 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<(), ExecuteError> {
+        self.exit_code = 0;
+        let fast_path = self.classify_buffered_stdout_fast_path(cmd);
+        if matches!(
+            fast_path,
+            Some(super::trap_stack_builtins::BufferedStdoutFastPath::DevNull)
+        ) {
+            // `echo` never writes to stderr or fails on its own; a single
+            // literal `>/dev/null` redirect discards all output with no
+            // side effects, skipping locale setup, arg cloning, formatting,
+            // and the ordered redirect router.
+            self.last_builtin_write_failed.set(false);
+            return Ok(());
+        }
+        let echo_args = echo_args_without_background_marker(&cmd.words[1..]);
         // rubash#1488: echo's \u/\U locale gate must observe this shell's
         // variable-table locale (a plain `LC_ALL=C` assignment counts, per
-        // GNU's sv_lc* watchers), not just the process environment.
-        let _locale_guard = crate::locale::ShellLocaleGuard::new(&self.shell_state.env_vars);
-        self.exit_code = 0;
-        // TODO(redir.c/execute_cmd.c/builtins/echo.def): Generalize builtin
-        // redirection. This covers upstream source tests that create sourced
-        // files with `echo ... > file`.
-        let echo_args = echo_args_without_background_marker(&cmd.words[1..]);
+        // GNU's sv_lc* watchers), not just the process environment. Only
+        // pay for the guard when an argument actually contains \u or \U.
+        let _locale_guard = echo_args
+            .iter()
+            .any(|arg| arg.contains("\\u") || arg.contains("\\U"))
+            .then(|| crate::locale::ShellLocaleGuard::new(&self.shell_state.env_vars));
         let mut output = Vec::new();
         crate::builtins::echo::write_echo_decoded(
             echo_args.iter().map(String::as_str),
             &mut output,
         )?;
+        if let Some(super::trap_stack_builtins::BufferedStdoutFastPath::DupFile(file_fd)) =
+            fast_path
+        {
+            let decoded = super::trap_stack_builtins::decode_raw_byte_marker_bytes(&output);
+            if decoded.is_empty() || crate::fd::write_all(file_fd.handle, &decoded).is_ok() {
+                self.last_builtin_write_failed.set(false);
+                return Ok(());
+            }
+            // Write failed: fall through to slow path for exact sh_chkwrite diagnostic.
+        }
         if self.route_builtin_buffered_output(cmd, &output, &[])? {
             return Ok(());
         }
