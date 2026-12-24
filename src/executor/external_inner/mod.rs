@@ -1123,7 +1123,13 @@ impl Executor {
         cmd: &CommandNode,
         assignments_applied: bool,
     ) -> Option<HostExternalCommandOutput> {
-        let mut env_vars = self.shell_state.env_vars.clone();
+        let hosted = self.host_external_command_handler.is_some();
+        if !hosted && cmd.assignments.is_empty() {
+            return None;
+        }
+        // With no host the prefix is still composed for its effects
+        // (expansion, diagnostics), but no environment is built.
+        let mut env_vars = hosted.then(|| self.shell_state.env_vars.clone());
         // rubash#1766, adjudication (c): a nameref cell's plain text is
         // the TARGET NAME, not a value — handing it to the host as an
         // env entry leaks an internal representation. GNU measured:
@@ -1132,8 +1138,10 @@ impl Executor {
         // selected by the NAMEREF_VARS attribute set (never by name);
         // the target cell itself stays, so no information is lost.
         // The prefix composition below is untouched.
-        for name in marked_env_names(&self.shell_state.env_vars, NAMEREF_VARS) {
-            env_vars.remove(&name);
+        if let Some(env_vars) = env_vars.as_mut() {
+            for name in marked_env_names(&self.shell_state.env_vars, NAMEREF_VARS) {
+                env_vars.remove(&name);
+            }
         }
         let raws_aligned = cmd.assignment_raws.len() == cmd.assignments.len();
         // rubash#3456: snapshot the arithmetic flags so the prefix
@@ -1179,8 +1187,10 @@ impl Executor {
                 // Expanding the raw RHS again below would read the
                 // post-bind table and double a self-referencing RHS.
                 if let Some((_, bound)) = self.applied_tempenv_value(cmd, var_name, var_value) {
-                    if is_valid_process_env(&env_name, &bound) {
-                        env_vars.insert(env_name, bound);
+                    if let Some(env_vars) = env_vars.as_mut() {
+                        if is_valid_process_env(&env_name, &bound) {
+                            env_vars.insert(env_name, bound);
+                        }
                     }
                     continue;
                 }
@@ -1210,8 +1220,10 @@ impl Executor {
                 expanded_value.to_string()
             };
             self.stage_composition_bind(&mut composition_undo, &env_name, &expanded_value);
-            if is_valid_process_env(&env_name, &expanded_value) {
-                env_vars.insert(env_name, expanded_value);
+            if let Some(env_vars) = env_vars.as_mut() {
+                if is_valid_process_env(&env_name, &expanded_value) {
+                    env_vars.insert(env_name, expanded_value);
+                }
             }
         }
         self.restore_composition_binds(composition_undo);
@@ -1228,7 +1240,7 @@ impl Executor {
         }
         // The host handler contract takes a std map; the composed
         // environment is a (Fx-hashed, #3232) VarTable, so convert here.
-        let host_env: HashMap<String, String> = env_vars
+        let host_env: HashMap<String, String> = env_vars?
             .values_map()
             .iter()
             .map(|(name, value)| (name.clone(), value.clone()))
