@@ -475,3 +475,38 @@ fn dynamic_fd_takes_the_lowest_free_slot_of_the_walk() {
     assert_eq!(text(&out.stderr), "");
     assert_eq!(text(&out.stdout), "10\n11\n12\n11\n10\n14\n");
 }
+
+#[test]
+fn input_redirect_is_opened_once_before_later_words_expand() {
+    // GNU 5.3.20 holds the descriptor from the first open (redir.c
+    // do_redirections -> redir_open), so a later word that removes the
+    // file does not fail the list.
+    let dir = scratch_dir("input-once");
+    let out = run_in(
+        &dir,
+        "echo a >in; true <in >$(rm -f in; echo out); echo $?; ls\n\
+         echo c >in; command : <in >$(mv in moved; echo out2); echo $?",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "0\nout\n0\n");
+}
+
+#[test]
+fn dynamic_fd_allocation_reuses_holes_up_to_the_soft_limit() {
+    // GNU 5.3.20: the lowest free number at or above 10, holes first,
+    // and the allocation fails once every number below the limit is
+    // taken.
+    let dir = scratch_dir("fd-holes");
+    let out = run_in(
+        &dir,
+        "ulimit -n 64\n\
+         for ((i=0;i<40;i++)); do exec {v}</dev/null; done; echo $v\n\
+         exec 20<&- 21<&- 35<&-\n\
+         for i in 1 2 3 4; do exec {w}</dev/null; echo $w; done\n\
+         exec 51>f 52>&1 53>&51\n\
+         exec {w}</dev/null; echo $w; exec {w}>&51; echo $w\n\
+         ulimit -n 58\n\
+         for ((i=0;i<20;i++)); do unset w; exec {w}</dev/null || break; done; echo $i ${w-unset}",
+    );
+    assert_eq!(text(&out.stdout), "49\n20\n21\n35\n50\n54\n55\n2 unset\n");
+}
