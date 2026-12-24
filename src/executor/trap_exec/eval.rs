@@ -447,7 +447,12 @@ impl Executor {
                         if let Some(off) = tail_start {
                             let tail = &source[off..];
                             if !tail.trim().is_empty() {
-                                return self.execute_eval_source(tail, caller_line + line, cmd, true);
+                                return self.execute_eval_source(
+                                    tail,
+                                    caller_line + line,
+                                    cmd,
+                                    true,
+                                );
                             }
                         }
                         return Ok(());
