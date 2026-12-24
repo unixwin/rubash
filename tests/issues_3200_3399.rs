@@ -1,3 +1,5 @@
+#[path = "issues_3200_3399/comsub_file_read_shortcuts.rs"]
+mod comsub_file_read_shortcuts;
 #[path = "issues_3200_3399/issue3200_arith_element_value_unbound.rs"]
 mod issue3200_arith_element_value_unbound;
 #[path = "issues_3200_3399/issue3201_comsub_ambient_fd.rs"]
