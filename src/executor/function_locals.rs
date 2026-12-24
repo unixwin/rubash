@@ -363,9 +363,9 @@ impl Executor {
         }
     }
 
-    pub(in crate::executor) fn restore_function_locals(&mut self) -> HashSet<String> {
+    pub(in crate::executor) fn restore_function_locals(&mut self) {
         let Some(mut scope) = self.shell_state.local_var_scopes.pop() else {
-            return HashSet::new();
+            return;
         };
         let attr_scope = self.shell_state.local_attr_scopes.pop().unwrap_or_default();
         let typed_scope = self
@@ -374,7 +374,7 @@ impl Executor {
             .pop()
             .unwrap_or_default();
         if scope.is_empty() && attr_scope.is_empty() && typed_scope.is_empty() {
-            return HashSet::new();
+            return;
         }
         // rubash#1525: the frame's PIPESTATUS (shape, vector)
         // snapshot is not a variable binding — pull it out before
@@ -401,9 +401,7 @@ impl Executor {
                 self.apply_options_bitmap(&bitmap);
             }
         }
-        let mut names = HashSet::new();
         for (name, value) in scope {
-            names.insert(name.clone());
             // GNU variables.c pop_var_context reinstalls the frame's saved
             // SHELL_VAR — value AND attributes — in one step. Gate the
             // process-env mirror on the RESTORED attribute set (the saved
@@ -480,7 +478,6 @@ impl Executor {
         if touched_posixly_correct {
             self.sync_posix_mode_from_variable();
         }
-        names
     }
 
     pub(in crate::executor) fn begin_global_declare_for_local_names(
@@ -603,6 +600,36 @@ impl Executor {
                 saved.local_attrs,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod local_restore_tests {
+    use super::*;
+
+    #[test]
+    fn early_return_restores_shadowed_names_one_frame_at_a_time() {
+        let mut executor = Executor::new();
+        let tokens = crate::lexer::tokenize(
+            r#"
+            x=global
+            inner() { local x=inner a b c d e f g; local x=again; OUT=$x; return 37; }
+            outer() { local x=outer; inner; OUT="$OUT:$?:$x"; }
+            outer
+            OUT="$OUT:$x"
+            "#,
+        );
+        executor
+            .execute_ast(&crate::parser::parse(&tokens))
+            .unwrap();
+        let state = &executor.shell_state;
+        assert_eq!(
+            state.env_vars.get("OUT").map(String::as_str),
+            Some("again:37:outer:global")
+        );
+        assert!(state.local_var_scopes.is_empty());
+        assert!(state.local_typed_scopes.is_empty());
+        assert!(state.local_attr_scopes.is_empty());
     }
 }
 
