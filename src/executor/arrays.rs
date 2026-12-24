@@ -968,15 +968,15 @@ fn finalize_comsub_element(value: &str) -> String {
 /// arrayfunc.c:743) and never re-serialises it.
 pub(super) struct IndexedAppendOutcome {
     /// The complete post-write element map — GNU's ARRAY object contents — or
-    /// `None` when the write was a pure append, which `appended` fully
-    /// describes and the caller can apply without ever building the map.
+    /// `None` when `appended` fully describes the write (a pure append, or
+    /// any write over a structured cell) and the caller can apply it without
+    /// ever building the map.
     pub entries: Option<BTreeMap<usize, String>>,
-    /// Every element strictly above `old_max`, ascending — exactly what a
-    /// canonical mirror must grow by.
+    /// The elements a canonical mirror must grow by, ascending: those above
+    /// `old_max`, or every element written when `entries` is `None`.
     pub appended: Vec<(usize, String)>,
-    /// True when every mutation inserted above `old_max` and the integer
-    /// attribute did not rewrite existing elements, so the new render differs
-    /// from the old mirror only by `appended`.
+    /// True when `entries` is `None`: the new array differs from the old one
+    /// only by `appended`.
     pub appended_only: bool,
     /// rubash#631: the first element header whose negative subscript resolved
     /// before the array start. GNU reports `<word>: bad array subscript` for
@@ -1562,19 +1562,22 @@ pub(super) fn append_array_value(
             bad_subscript,
         });
     }
-    let appended = entries.appended_above(old_max);
-    // A pure append is described entirely by `appended`, which the caller can
-    // apply to the canonical mirror in place; only an overwrite (a subscript
-    // at or below `old_max`) needs the full element map for a render.
-    let entries = if appended_only {
-        None
+    // Over a structured cell the writes alone describe the result, so the
+    // caller can splice them into the string (or fold them into its parse of
+    // it). A pure append needs no cell for that; an overwrite of parsed text
+    // needs the full element map.
+    let cell_backed = entries.cell.is_some();
+    let (appended, entries) = if appended_only {
+        (entries.appended_above(old_max), None)
+    } else if cell_backed {
+        (entries.appended_above(None), None)
     } else {
-        Some(entries.materialize())
+        (entries.appended_above(old_max), Some(entries.materialize()))
     };
     Ok(IndexedAppendOutcome {
+        appended_only: entries.is_none(),
         entries,
         appended,
-        appended_only,
         bad_subscript,
     })
 }
