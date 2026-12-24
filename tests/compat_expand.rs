@@ -69,6 +69,12 @@ mod slice_view_regressions;
 #[path = "compat_expand/typed_braced_word_regressions.rs"]
 mod typed_braced_word_regressions;
 
+#[path = "compat_expand/typed_transform_regressions.rs"]
+mod typed_transform_regressions;
+
+#[path = "compat_expand/typed_word_argument_regressions.rs"]
+mod typed_word_argument_regressions;
+
 #[path = "compat_expand/utf8_mojibake_regressions.rs"]
 mod utf8_mojibake_regressions;
 

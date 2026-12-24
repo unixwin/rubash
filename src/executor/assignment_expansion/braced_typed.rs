@@ -3,7 +3,7 @@
 //! report anything about.
 
 use super::*;
-use crate::parser::braced_word::{parse_braced_word, BracedOp, BracedWord};
+use crate::parser::braced_word::{visit_parts, BracedOp, BracedWord, Part};
 use std::borrow::Cow;
 
 /// Bytes on which every later marker, quoting and locale pass is the identity.
@@ -13,10 +13,23 @@ fn plain_text(value: &str) -> bool {
         .all(|b| (0x20..0x7f).contains(&b) || b == b'\n' || b == b'\t')
 }
 
+/// Text no later marker pass can touch: no control byte but newline and tab,
+/// and nothing in the private-use range the carriers live in. Unlike
+/// `plain_text` it admits multibyte characters, which the transforms' own
+/// functions handle by locale.
+fn marker_free(value: &str) -> bool {
+    value.chars().all(|c| {
+        matches!(c, '\n' | '\t') || !c.is_control() && !(0xe000..=0xf8ff).contains(&u32::from(c))
+    })
+}
+
 impl Executor {
     /// The value `name` reads when nothing about the read can be observed:
     /// outer `None` means the general walker has to do it.
     fn typed_scalar(&self, name: &str) -> Option<Option<&str>> {
+        if name == "_" {
+            return None;
+        }
         // Order matters: the name list refuses RANDOM before anything can
         // draw from it.
         let value = self.plain_scalar_value_ref(name)?;
@@ -53,21 +66,117 @@ impl Executor {
         } else {
             self.typed_scalar(word.name)?.map(Cow::Borrowed)
         };
-        value.as_deref().is_none_or(plain_text).then_some(value)
+        let admitted = match word.op {
+            // Escape decoding and prompt decoding can write carrier bytes,
+            // and a prompt string with `$` or a backquote runs code: all of
+            // that stays with the walker.
+            BracedOp::Transform(letter) => value.as_deref().is_none_or(|v| {
+                marker_free(v)
+                    && match letter {
+                        b'E' => !v.contains('\\'),
+                        b'P' => !v.contains(['$', '`', '\\']),
+                        _ => true,
+                    }
+            }),
+            _ => value.as_deref().is_none_or(plain_text),
+        };
+        admitted.then_some(value)
     }
 
-    /// Expand a whole-word typed `${...}`, or `None` to leave it to the
-    /// general passes. Every refusal happens before any side effect.
-    pub(in crate::executor) fn expand_typed_braced_word(&self, text: &str) -> Option<String> {
-        let word = parse_braced_word(text)?;
-        if self.shell_state.env_vars.shell_option_enabled("nounset") {
+    /// Concatenate literal text and typed references, or `None` to leave the
+    /// word to the general passes. Every refusal happens before any side
+    /// effect. `literal` admits the bytes between references and `admit` the
+    /// text each reference produced.
+    fn expand_typed_parts(
+        &self,
+        text: &str,
+        literal: impl Fn(u8) -> bool,
+        admit: impl Fn(&str) -> bool,
+    ) -> Option<String> {
+        if !text.contains('$') || self.shell_state.env_vars.shell_option_enabled("nounset") {
             return None;
         }
-        let value = self.typed_parameter(&word)?;
+        let mut out = String::new();
+        visit_parts(text, |part| {
+            match part {
+                Part::Text(text) => {
+                    text.bytes().all(&literal).then_some(())?;
+                    out.push_str(text);
+                }
+                Part::Dollar(word) => {
+                    let value = self.expand_typed_word(&word)?;
+                    admit(&value).then_some(())?;
+                    out.push_str(&value);
+                }
+            }
+            Some(())
+        })?;
+        Some(out)
+    }
+
+    /// The inside of a double-quoted word or assignment value: no splitting,
+    /// globbing or tilde, so only quoting syntax has to be refused.
+    pub(in crate::executor) fn expand_typed_quoted_body(&self, body: &str) -> Option<String> {
+        self.expand_typed_parts(
+            body,
+            |b| {
+                (0x20..0x7f).contains(&b) && !matches!(b, b'"' | b'\\' | b'`')
+                    || matches!(b, b'\n' | b'\t')
+            },
+            |_| true,
+        )
+    }
+
+    /// An unquoted assignment value: no splitting or globbing.
+    pub(in crate::executor) fn expand_typed_assignment_body(&self, body: &str) -> Option<String> {
+        self.expand_typed_parts(
+            body,
+            |b| b.is_ascii_alphanumeric() || FAST_RHS_LITERAL.contains(&b),
+            |_| true,
+        )
+    }
+
+    /// An unquoted command word. Only the inert bytes of
+    /// `is_expand_fast_literal_word` may appear, none of them in `$IFS`, and
+    /// the result may not be empty: splitting, globbing and null-word removal
+    /// all stay with the pipeline.
+    pub(in crate::executor) fn expand_typed_unquoted_word(&self, word: &str) -> Option<String> {
+        let inert = |b: u8| b.is_ascii_alphanumeric() || b"_./:,-+%@".contains(&b);
+        let ifs = self
+            .shell_state
+            .env_vars
+            .get("IFS")
+            .map_or(" \t\n", String::as_str);
+        self.expand_typed_parts(word, inert, |value| {
+            value
+                .bytes()
+                .all(|b| inert(b) && !ifs.as_bytes().contains(&b))
+        })
+        .filter(|out| !out.is_empty())
+    }
+
+    /// One typed reference; `set -u` is the caller's to refuse.
+    fn expand_typed_word(&self, word: &BracedWord<'_>) -> Option<String> {
+        let value = self.typed_parameter(word)?;
         let set = |colon: bool| value.as_deref().is_some_and(|v| !colon || !v.is_empty());
         let result = match word.op {
             BracedOp::Value | BracedOp::Indirect => value.unwrap_or_default().into_owned(),
             BracedOp::Length => value.map_or(0, |v| v.len()).to_string(),
+            // The general path's own transform, on a value just admitted.
+            BracedOp::Transform(letter) => {
+                if word.subscript.is_some() {
+                    return None;
+                }
+                let spec = format!("{}@{}", word.name, char::from(letter));
+                self.expand_braced_transform_parameter(&spec)
+                    .filter(|result| marker_free(result))?
+            }
+            // The value is ASCII (`plain_text`), so bytes are characters.
+            BracedOp::Substring { offset, length } => value.map_or_else(String::new, |v| {
+                let start = offset.min(v.len());
+                let end = length.map_or(v.len(), |n| v.len().min(start + n));
+                v[start..end].to_string()
+            }),
             BracedOp::Test { op, colon, word } => match (op, set(colon)) {
                 (b'+', true) => word.to_string(),
                 (b'+', false) => String::new(),
@@ -132,15 +241,7 @@ impl Executor {
         // A verdict that depends on a value is only good while no earlier
         // word or assignment of the same command can change that value.
         let alone = cmd.words.len() + cmd.assignments.len() == 1;
-        let inert = |raw: &str| {
-            let unquoted = raw
-                .strip_prefix('"')
-                .and_then(|r| r.strip_suffix('"'))
-                .unwrap_or(raw);
-            let Some(word) = parse_braced_word(unquoted) else {
-                // Other text: nothing that expands.
-                return !raw.contains('$') && !raw.contains('`');
-            };
+        let cannot_fail = |word: BracedWord<'_>| {
             // Reading these draws a number or follows a reference: leave the
             // pre-scan to read them exactly as often as it always has.
             if matches!(word.name, "RANDOM" | "SRANDOM")
@@ -161,6 +262,18 @@ impl Executor {
                 }
                 _ => true,
             }
+        };
+        let inert = |raw: &str| {
+            let unquoted = raw
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .unwrap_or(raw);
+            let typed = visit_parts(unquoted, |part| match part {
+                Part::Text(text) => (!text.contains(['"', '\'', '\\', '`', '{'])).then_some(()),
+                Part::Dollar(word) => cannot_fail(word).then_some(()),
+            });
+            // Other text: nothing that expands.
+            typed.is_some() || !raw.contains('$') && !raw.contains('`')
         };
         cmd.word_metadata
             .iter()
