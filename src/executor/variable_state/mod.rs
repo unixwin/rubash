@@ -571,10 +571,7 @@ impl Executor {
     }
 
     #[inline]
-    pub(in crate::executor) fn plain_scalar_value_ref<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> Option<Option<&'a str>> {
+    pub(in crate::executor) fn plain_scalar_value_ref(&self, name: &str) -> Option<Option<&str>> {
         if Self::is_non_plain_scalar_name(name) {
             return None;
         }
