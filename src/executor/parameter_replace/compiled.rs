@@ -350,11 +350,14 @@ fn staged_pair<'a>(value: &'a str, pattern: &str) -> Option<(ValueUnits<'a>, Vec
     } else {
         pattern.chars().collect()
     };
-    // The pattern stager keeps a doubled sentinel as two atoms.
+    // The pattern stager keeps a doubled sentinel as two atoms. A character
+    // class must not see one either: the value holds an invalid byte, so GNU
+    // matches bytes, and no byte of U+E000 is in any class.
     if value.doubled_sentinel
-        && pattern
+        && (pattern
             .iter()
             .any(|ch| *ch as u32 == RAW_BYTE_MARKER_ESCAPE)
+            || pattern.windows(2).any(|pair| pair == ['[', ':']))
     {
         return None;
     }

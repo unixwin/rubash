@@ -55,8 +55,20 @@ impl Executor {
             {
                 return None;
             }
-            self.array_element_parameter_value(&format!("{}[{key}]", word.name))
-                .map(Cow::Owned)
+            let element = self.array_element_parameter_value(&format!("{}[{key}]", word.name));
+            // `printf -v m` on an associative array stores a bare scalar, which
+            // the general walker reads as key `0`.
+            if element.is_none()
+                && attrs.assoc
+                && self
+                    .shell_state
+                    .env_vars
+                    .get(word.name)
+                    .is_some_and(|storage| !storage.starts_with('('))
+            {
+                return None;
+            }
+            element.map(Cow::Owned)
         } else if word.op == BracedOp::Indirect {
             let target = self.typed_scalar(word.name)??;
             if !is_shell_name(target) {

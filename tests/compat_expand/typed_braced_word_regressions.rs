@@ -57,3 +57,12 @@ fn errors_still_reported() {
         "u: gone\nu: unbound variable\nu: unbound variable\nbad-: invalid variable name\nu: readonly variable\nv\n",
     );
 }
+
+// `printf -v m` leaves a bare scalar in an associative array; it is key `0`.
+#[test]
+fn associative_array_written_by_printf_v() {
+    check(
+        "declare -A m; printf -v m %s qqq\nx=${m[0]}; y=${#m[0]}; z=${m[k]}; w=${m[k]:-d}; echo \"$x $y [$z] $w\"\ndeclare -A n=([k]=v); x=${n[0]}; y=${#n[0]}; echo \"[$x] $y\"\n",
+        "qqq 3 [] d\n[] 0\n",
+    );
+}
