@@ -279,6 +279,85 @@ impl Executor {
         crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars)
     }
 
+    /// Associative twin of `unset_indexed_element_in_place` (assoc.c
+    /// assoc_remove: one hash unlink).
+    fn unset_assoc_element_in_place(&mut self, name: &str, key: &str) -> bool {
+        let state = &mut self.shell_state;
+        if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
+            return false;
+        }
+        let Some(crate::shell::ShellValue::AssociativeArray(cell)) =
+            state.variables.get(name).map(|variable| &variable.value)
+        else {
+            return false;
+        };
+        let Some(element) = cell.get(key) else {
+            return false;
+        };
+        if !crate::executor::arrays::remove_assoc_mirror_segment(
+            &mut state.env_vars,
+            name,
+            key,
+            element,
+        ) {
+            return false;
+        }
+        if !matches!(
+            state.variables.remove_associative_element(name, key),
+            Ok(Some(_))
+        ) {
+            crate::executor::arrays::drop_typed_assoc_array(&mut state.variables, name);
+        }
+        self.note_typed_cell_synced(name);
+        true
+    }
+
+    /// One-element unset as GNU does it (array.c:611 array_remove): drop the
+    /// node from a live structured cell and its segment from the mirror,
+    /// leaving every other element unparsed and unrendered. `false` means
+    /// nothing changed and the full parse/render path must run.
+    fn unset_indexed_element_in_place(&mut self, name: &str, index: i128) -> bool {
+        let state = &mut self.shell_state;
+        // The same trust gate the typed element reads use.
+        if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
+            return false;
+        }
+        let Some((_, max)) = state.variables.indexed_array_shape(name) else {
+            return false;
+        };
+        // A negative subscript counts back from one past the maximum index.
+        let resolved = if index >= 0 {
+            index
+        } else {
+            match max {
+                Some(max) => i128::from(max) + 1 + index,
+                None => return false,
+            }
+        };
+        let (Ok(typed), Ok(position)) = (i64::try_from(resolved), usize::try_from(resolved)) else {
+            return false;
+        };
+        let Some(element) = state.variables.indexed_element(name, typed) else {
+            return false;
+        };
+        if !crate::executor::arrays::remove_indexed_mirror_segment(
+            &mut state.env_vars,
+            name,
+            position,
+            element,
+        ) {
+            return false;
+        }
+        if !matches!(
+            state.variables.remove_indexed_element(name, typed),
+            Ok(Some(_))
+        ) {
+            crate::executor::arrays::drop_typed_indexed_array(&mut state.variables, name);
+        }
+        self.note_typed_cell_synced(name);
+        true
+    }
+
     pub(in crate::executor) fn unset_array_element(
         &mut self,
         name: &str,
@@ -402,6 +481,9 @@ impl Executor {
                 diag.flush_with(|| self.diagnostic_prolog());
                 return Some(1);
             }
+            if self.unset_assoc_element_in_place(array_name, &key) {
+                return Some(0);
+            }
             let mut entries = assoc_entries(&current);
             let before = entries.len();
             entries.retain(|(entry_key, _)| *entry_key != key);
@@ -471,6 +553,10 @@ impl Executor {
                     return Some(1);
                 }
             };
+            if array_name != "PIPESTATUS" && self.unset_indexed_element_in_place(array_name, index)
+            {
+                return Some(0);
+            }
             // GNU arrayfunc.c:1207-1211: negative subscripts to indexed arrays
             // count back from end; if still negative, report "bad array
             // subscript" via builtin_error ("[%s]: %s", sub, ...).
