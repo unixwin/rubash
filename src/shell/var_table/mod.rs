@@ -632,6 +632,11 @@ impl VarTable {
         self.shell_option_bitmap() & (1u64 << bit) != 0
     }
 
+    /// Whether any option in `mask` (`builtins::set::shell_option_mask`) is on.
+    pub(crate) fn any_shell_option(&self, mask: u64) -> bool {
+        self.shell_option_bitmap() & mask != 0
+    }
+
     /// The whole `set -o` option state as one bitmap (bit layout:
     /// `crate::builtins::set::shell_option_bit`), rebuilt only when the
     /// SETOPT generation moved since the last read. Readers that need
@@ -681,6 +686,12 @@ impl VarTable {
     /// word). Absent name = no attributes.
     pub(crate) fn attr_of(&self, name: &str) -> VarAttrs {
         self.attrs.get(name).copied().unwrap_or_default()
+    }
+
+    /// Every name holding at least one attribute, valued or not, in no
+    /// particular order.
+    pub(crate) fn attr_entries(&self) -> impl Iterator<Item = (&String, &VarAttrs)> {
+        self.attrs.iter()
     }
 
     /// Mark typed indexed-array cells potentially stale: a mirror write

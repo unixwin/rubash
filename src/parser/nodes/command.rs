@@ -5,13 +5,62 @@ use super::*;
 /// so a cloned and mutated node never serves stale text.
 // clippy::box_collection: the indirection keeps CommandNode inside its
 // size budget (parser::nodes::node_size_budget_tests::command_node_size_budget).
-#[allow(clippy::box_collection)]
 #[derive(Default)]
-pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<String>>);
+pub(crate) struct CachedCommandText(std::sync::OnceLock<Box<NodeRunCache>>);
+
+/// What repeated runs of one node reuse (behind the one pointer above).
+#[derive(Default)]
+struct NodeRunCache {
+    text: std::sync::OnceLock<String>,
+    ran_before: std::sync::atomic::AtomicBool,
+    plan: std::sync::OnceLock<Option<Box<SimpleCommandPlan>>>,
+}
+
+/// What `Executor::simple_command_plan` proved about a simple command.
+pub(crate) struct SimpleCommandPlan {
+    /// The command word names a builtin the short dispatch may run.
+    pub(crate) builtin: bool,
+    /// The expansion, when it is the same in every shell state. Boxed so a
+    /// plan without one stays two words.
+    pub(crate) expanded: Option<Box<CommandNode>>,
+    /// The node's redirect list, when the short path can realize it;
+    /// `expanded` then carries no redirect.
+    pub(crate) files: Option<PlannedFiles>,
+}
+
+/// `>f`, `>>f`, `>|f` or `2>f` with a literal target, optionally followed
+/// by `2>&1` when the file is on fd 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlannedFiles {
+    pub(crate) fd: u32,
+    pub(crate) dup_stderr: bool,
+}
 
 impl CachedCommandText {
+    fn cache(&self) -> &NodeRunCache {
+        self.0.get_or_init(Box::default)
+    }
+
     pub(crate) fn get_or_init(&self, init: impl FnOnce() -> String) -> &str {
-        self.0.get_or_init(|| Box::new(init())).as_str()
+        self.cache().text.get_or_init(init).as_str()
+    }
+
+    pub(crate) fn plan(&self) -> Option<&SimpleCommandPlan> {
+        self.0.get()?.plan.get()?.as_deref()
+    }
+
+    /// True once, on the second run: straight-line code never pays for the
+    /// plan or the retained expansion.
+    pub(crate) fn wants_plan(&self) -> bool {
+        let cache = self.cache();
+        cache.plan.get().is_none()
+            && cache
+                .ran_before
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_plan(&self, plan: Option<SimpleCommandPlan>) {
+        let _ = self.cache().plan.set(plan.map(Box::new));
     }
 }
 
@@ -24,7 +73,7 @@ impl Clone for CachedCommandText {
 impl std::fmt::Debug for CachedCommandText {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("CachedCommandText")
-            .field(&self.0.get().is_some())
+            .field(&self.0.get().is_some_and(|cache| cache.text.get().is_some()))
             .finish()
     }
 }

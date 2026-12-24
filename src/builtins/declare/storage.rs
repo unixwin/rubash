@@ -1,6 +1,7 @@
 use crate::executor::markers::STORAGE_WORD_PREFIX;
 mod array;
 mod assoc;
+mod render;
 mod words;
 
 pub(in crate::builtins) use array::append_array_value;
@@ -43,50 +44,88 @@ pub(in crate::builtins) fn append_baseline_mirror(
 }
 
 pub(super) fn format_array_value(value: &str) -> String {
+    let mut out = String::new();
+    push_array_value(&mut out, value);
+    out
+}
+
+pub(super) fn push_array_value(out: &mut String, value: &str) {
     if let Some(rendered) = value.strip_prefix(STORAGE_WORD_PREFIX) {
+        // Canonical storage IS the display text; one scan proves it.
+        if render::indexed_storage_is_display(rendered) {
+            out.push_str(rendered);
+            return;
+        }
         // rubash#616: fold transient duplicates from the append-updated
         // write path (identity on canonical mirrors).
-        return fold_indexed_storage_dupes(value, rendered);
+        out.push_str(&fold_indexed_storage_dupes(value, rendered));
+        return;
     }
 
     let elements = parse_array_words(value);
     if elements.is_empty() {
-        return format!("([0]={})", quote_array_element_value(value));
+        out.push_str("([0]=");
+        out.push_str(&quote_array_element_value(value));
+        out.push(')');
+        return;
     }
 
-    elements
-        .iter()
-        .enumerate()
-        .map(|(index, value)| format!("[{index}]={}", quote_array_element_value(value)))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .pipe_parenthesized()
+    out.push('(');
+    for (index, element) in elements.iter().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        out.push_str(&format!("[{index}]="));
+        out.push_str(&quote_array_element_value(element));
+    }
+    out.push(')');
 }
 
 pub(super) fn format_assoc_value(value: &str, nbuckets: usize) -> String {
+    let mut out = String::new();
+    push_assoc_value(&mut out, value, nbuckets);
+    out
+}
+
+pub(super) fn push_assoc_value(out: &mut String, value: &str, nbuckets: usize) {
+    if !render::push_assoc_display(value, nbuckets, out) {
+        push_assoc_value_parsed(out, value, nbuckets);
+    }
+}
+
+/// The reference path: parse, fold duplicates, order and re-quote.
+fn push_assoc_value_parsed(out: &mut String, value: &str, nbuckets: usize) {
     let entries = parse_assoc_words(value);
     if entries.is_empty() {
         if value == "()" {
-            return "()".to_string();
+            out.push_str("()");
+        } else {
+            out.push_str("([0]=");
+            push_quoted_value(out, value);
+            out.push_str(" )");
         }
-        return format!("([0]={} )", quote_declare_value(value));
+        return;
     }
 
     // print_assoc_assignment walks the hash table: bucket order with
     // head-insertion chains (hashlib.c). The general order helper replaces
     // the previous per-test hardcoded key sequences.
-    let ordered = crate::executor::bash_assoc_order(&entries, nbuckets);
-    let rendered = ordered
-        .into_iter()
-        .map(|(_, (key, entry_value))| {
-            format!(
-                "[{}]={}",
-                quote_assoc_display_key(&key),
-                quote_declare_display_value(&entry_value)
-            )
-        })
-        .collect::<Vec<_>>();
-    format!("({} )", rendered.join(" "))
+    out.push('(');
+    for (_, (key, entry_value)) in crate::executor::bash_assoc_order(&entries, nbuckets) {
+        out.push('[');
+        out.push_str(&quote_assoc_display_key(&key));
+        out.push_str("]=");
+        out.push_str(&quote_declare_display_value(&entry_value));
+        out.push(' ');
+    }
+    out.push(')');
+}
+
+/// A scalar in its `declare -p` quoting (see `quote_declare_value`).
+pub(super) fn push_quoted_value(out: &mut String, value: &str) {
+    if !render::push_ascii_quoted(out, value) {
+        out.push_str(&quote_declare_value(value));
+    }
 }
 
 pub(super) fn parse_array_words(value: &str) -> Vec<String> {
@@ -155,16 +194,6 @@ pub(super) fn eval_integer_value(
     crate::executor::arithmetic::eval_conditional_arith_value(value, env_vars).unwrap_or(0)
 }
 
-trait Parenthesized {
-    fn pipe_parenthesized(self) -> String;
-}
-
-impl Parenthesized for String {
-    fn pipe_parenthesized(self) -> String {
-        format!("({self})")
-    }
-}
-
 /// Output boundary: stored values arrive as transport text (C0 carriers,
 /// PUA sentinels, E400 literal-char escapes). GNU prints the decoded
 /// value (subst.c:4807 dequote_string → strtrans.c ansic_quote), so
@@ -198,6 +227,9 @@ pub(super) fn quote_declare_value(value: &str) -> String {
     // Only a genuine E000+payload pair marks stored raw bytes: a literal
     // user U+E000 is printable data (GNU renders `x="<E000>"`), so the
     // byte-view path gates on has_raw_byte_marker_pair (rubash#1060).
+    if render::is_printable_ascii(value) {
+        return quote_plain(value);
+    }
     if crate::executor::substitution_metadata::has_raw_byte_marker_pair(value) {
         return crate::executor::ansic_quote(value);
     }
@@ -233,6 +265,9 @@ pub(super) fn quote_array_element_value(value: &str) -> String {
     // instead (the same boundary executor/arrays/storage.rs ansic_quote
     // uses for storage rendering), so the element renders as $'\021!'
     // exactly like GNU array_to_assign.
+    if render::is_printable_ascii(value) {
+        return quote_plain(value);
+    }
     if crate::executor::substitution_metadata::has_raw_byte_marker_pair(value) {
         return crate::executor::ansic_quote(value);
     }
@@ -306,6 +341,14 @@ fn decode_ansic_escapes(value: &str) -> String {
     // control byte would alias IFS_GLUE/DATA_DQUOTE/QUOTED_WORD_PREFIX and
     // compare unequal to the same byte held in a scalar (unicode1.sub).
     crate::executor::substitution_metadata::bytes_to_assignment_shell_text(&out)
+}
+
+/// The quoted form of printable ASCII, which every decode and re-spell
+/// step of the quoters leaves alone in any locale.
+fn quote_plain(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    render::push_double_quoted(&mut quoted, value);
+    quoted
 }
 
 pub(super) fn quote_double(value: &str) -> String {
@@ -389,6 +432,9 @@ fn quote_assoc_display_key(key: &str) -> String {
 /// for scalars): `$'...'` when the value has non-printing characters,
 /// otherwise always double quotes.
 fn quote_declare_display_value(value: &str) -> String {
+    if render::is_printable_ascii(value) {
+        return quote_plain(value);
+    }
     let visible = display_text(value);
     // rubash#3921: re-spell as transport text before the byte-view
     // quoters (see quote_declare_value) — a lone U+E000 in the visible

@@ -33,3 +33,9 @@ mod signal_trap_coverage_regressions;
 
 #[path = "compat_runtime_api/typed_cell_coherence_fuzz.rs"]
 mod typed_cell_coherence_fuzz;
+
+#[path = "compat_runtime_api/redirected_builtin_descriptors.rs"]
+mod redirected_builtin_descriptors;
+
+#[path = "compat_runtime_api/startup_fd_table.rs"]
+mod startup_fd_table;

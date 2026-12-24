@@ -164,6 +164,16 @@ impl Executor {
             }
             self.set_current_command(cmd);
         }
+        if let Some((expanded, route)) = self.static_simple_command(cmd) {
+            match cmd.cached_command_text.plan().and_then(|plan| plan.files) {
+                None => return self.execute_short_dispatch(expanded, route),
+                Some(files) => {
+                    if let Some(result) = self.execute_short_files(cmd, expanded, route, files) {
+                        return result;
+                    }
+                }
+            }
+        }
         // GNU execute_cmd.c:826-828 (execute_command_internal): a shell
         // control structure carrying redirections records in the global
         // stdin_redir whether fd 0 is among them; the flag is sticky for the
@@ -440,7 +450,7 @@ impl Executor {
         // TWICE — the first draws discarded, the second evaluated
         // (arith3.sub `(( dice[$RANDOM...]++ ))` lost its dice[6]/dice[7]
         // hits to doubled draws).
-        let expanded = if cmd.arithmetic_command.is_some() {
+        let mut expanded = if cmd.arithmetic_command.is_some() {
             cmd.clone()
         } else {
             // rubash#3605: GNU raises comsub_ignore_return around
@@ -487,6 +497,10 @@ impl Executor {
                 Err(error) => return Err(error),
             }
         };
+        Self::note_simple_command_plan(cmd, &expanded);
+        if let Some(result) = self.execute_expanded_short(cmd, &mut expanded) {
+            return result;
+        }
         // Same FORCE_EOF mapping when word expansion completed without an
         // error result but latched the nounset flag. The `(( ))` command
         // form keeps its own check in command_dispatch_late.
@@ -926,6 +940,15 @@ impl Executor {
                 Err(error) => Err(error),
             }
         };
+        self.finish_simple_dispatch(&cmd, dispatch_result)
+    }
+
+    /// Report a dispatched simple command's own redirection failure.
+    pub(in crate::executor) fn finish_simple_dispatch(
+        &mut self,
+        cmd: &CommandNode,
+        dispatch_result: Result<(), ExecuteError>,
+    ) -> Result<(), ExecuteError> {
         match dispatch_result {
             // GNU redir.c:135 redirection_error (from redir.c:260
             // do_redirections) reports a failed redirect open through the fd
@@ -947,7 +970,7 @@ impl Executor {
                 // Executor::compound_redirect_error_prefix (rubash#3183).
                 // When the special prefix's identification fails the
                 // funnel-stamped composition below runs unchanged.
-                let special_prefix = self.compound_redirect_error_prefix(&cmd);
+                let special_prefix = self.compound_redirect_error_prefix(cmd);
                 let mut special_handled = false;
                 if special_prefix != self.error_prefix() {
                     writeln!(
@@ -957,11 +980,11 @@ impl Executor {
                         crate::posix_errors::message(&error)
                     )?;
                     if self
-                        .failing_open_redirect_index_with_prefix(&cmd, &stderr, &special_prefix)
+                        .failing_open_redirect_index_with_prefix(cmd, &stderr, &special_prefix)
                         .is_some()
                     {
                         let _ = self.write_redirect_diagnostic_routed_with_prefix(
-                            &cmd,
+                            cmd,
                             &stderr,
                             &special_prefix,
                         );
@@ -977,7 +1000,7 @@ impl Executor {
                         self.error_prefix(),
                         crate::posix_errors::message(&error)
                     )?;
-                    self.write_redirect_diagnostic_routed(&cmd, &stderr)?;
+                    self.write_redirect_diagnostic_routed(cmd, &stderr)?;
                 }
                 self.exit_code = 1;
                 // rubash#2082: GNU execute_cmd.c:4865-4875 — the failure
@@ -994,7 +1017,7 @@ impl Executor {
                 // below would fire. The diagnostic printed above is the
                 // redirection_error report GNU emits before the jump
                 // (redir.c:135).
-                if self.posix_special_redirect_failure_exits(&cmd) {
+                if self.posix_special_redirect_failure_exits(cmd) {
                     return Err(ExecuteError::ExitCode(1));
                 }
                 if self.errexit_enabled() && self.errexit_is_active() {
@@ -1006,7 +1029,7 @@ impl Executor {
                     // is adjudicated once by the ast_exec time branch
                     // (rubash#1277) — firing here too would double it.
                     if self.timed_dispatch_depth.get() == 0 {
-                        self.maybe_run_error_trap(&cmd)?;
+                        self.maybe_run_error_trap(cmd)?;
                     }
                     // rubash#1611: the command completed (with a
                     // redirection failure status) — mark the conversion

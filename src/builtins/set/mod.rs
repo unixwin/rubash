@@ -9,9 +9,9 @@ mod unset;
 pub(crate) use options::{
     is_flag_only_shell_option, is_shell_option, print_shell_option, print_shell_options,
     print_shell_options_by_state, rebind_shellopts, set_shell_option, set_shell_option_deferred,
-    shell_option_bit, shell_option_bitmap, shell_option_enabled, shell_option_names,
-    shellopts_value, sync_posix_mode_from_variable, sync_shell_option_flag, SET_O_PRINT_WIDTH,
-    SHOPT_O_PRINT_WIDTH,
+    shell_option_bit, shell_option_bitmap, shell_option_enabled, shell_option_mask,
+    shell_option_names, shellopts_value, sync_posix_mode_from_variable, sync_shell_option_flag,
+    SET_O_PRINT_WIDTH, SHOPT_O_PRINT_WIDTH,
 };
 pub use unset::unset;
 pub(crate) use unset::unset_with_stderr;

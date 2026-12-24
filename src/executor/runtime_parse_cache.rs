@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::parser::Ast;
 
@@ -9,11 +11,17 @@ pub(crate) const RUNTIME_PARSE_CACHE_MAX_ENTRIES: usize = 128;
 /// do not retain unbounded memory.
 const RUNTIME_PARSE_CACHE_MAX_SOURCE_BYTES: usize = 256 * 1024;
 
+/// An `EvalReads` entry keeps every read of its string alive, unlike the
+/// per-read entries, so only short strings get one.
+pub(crate) const EVAL_READS_MAX_SOURCE_BYTES: usize = 16 * 1024;
+
 /// Discriminator for runtime text parse entrypoints whose tokenization or
 /// parser options differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum RuntimeParseKind {
     Eval,
+    /// A whole eval string's recorded reads, next to the per-read ASTs.
+    EvalReads,
     Trap,
     Source,
 }
@@ -98,6 +106,21 @@ impl RuntimeParseCacheKey {
     }
 }
 
+/// One read of an eval string whose parse raised nothing, so a rerun under
+/// the same parser state executes it without looking at the text again.
+#[derive(Debug)]
+pub(crate) struct EvalRead {
+    pub(crate) ast: Ast,
+    /// Same replay as `CacheEntry::post_extglob_gate`.
+    pub(crate) post_extglob_gate: bool,
+    /// Index of the first physical line after this read.
+    pub(crate) next_line: usize,
+}
+
+/// A string's reads in order: one for a one-line string, one per command
+/// group otherwise. Recorded as they first run, so it may be a prefix.
+pub(crate) type EvalReads = RefCell<Vec<Rc<EvalRead>>>;
+
 /// Key for the single-slot zero-clone DEBUG trap fast-path cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DebugTrapCacheKey {
@@ -116,6 +139,8 @@ struct CacheEntry {
     /// (its parse-execute simulation), so a hit that skips the re-lex must
     /// replay the net effect to stay identical to the uncached path.
     post_extglob_gate: bool,
+    /// Set for `EvalReads` entries only, whose `ast` is empty.
+    reads: Option<Rc<EvalReads>>,
     last_used: u64,
 }
 
@@ -147,7 +172,36 @@ impl RuntimeParseCache {
         None
     }
 
+    /// A miss is not counted: the per-read lookup that follows counts it.
+    pub(crate) fn eval_reads(&mut self, key: &RuntimeParseCacheKey) -> Option<Rc<EvalReads>> {
+        let entry = self.entries.get_mut(key)?;
+        self.tick = self.tick.wrapping_add(1);
+        entry.last_used = self.tick;
+        let reads = entry.reads.clone()?;
+        if !reads.borrow().is_empty() {
+            self.hits = self.hits.wrapping_add(1);
+        }
+        Some(reads)
+    }
+
     pub(crate) fn insert(&mut self, key: RuntimeParseCacheKey, ast: Ast, post_extglob_gate: bool) {
+        self.insert_entry(key, ast, post_extglob_gate, None);
+    }
+
+    pub(crate) fn insert_eval_reads(&mut self, key: RuntimeParseCacheKey, reads: Rc<EvalReads>) {
+        let empty = Ast {
+            commands: Vec::new(),
+        };
+        self.insert_entry(key, empty, false, Some(reads));
+    }
+
+    fn insert_entry(
+        &mut self,
+        key: RuntimeParseCacheKey,
+        ast: Ast,
+        post_extglob_gate: bool,
+        reads: Option<Rc<EvalReads>>,
+    ) {
         if key.source.len() > RUNTIME_PARSE_CACHE_MAX_SOURCE_BYTES {
             return;
         }
@@ -168,6 +222,7 @@ impl RuntimeParseCache {
             CacheEntry {
                 ast,
                 post_extglob_gate,
+                reads,
                 last_used: self.tick,
             },
         );
@@ -250,6 +305,26 @@ mod tests {
         Ast {
             commands: Vec::new(),
         }
+    }
+
+    fn reads_key(text: &str) -> RuntimeParseCacheKey {
+        let mut key = eval_key(text, 0);
+        key.kind = RuntimeParseKind::EvalReads;
+        key
+    }
+
+    #[test]
+    fn eval_reads_share_the_bound_and_stay_apart_from_read_asts() {
+        let mut cache = RuntimeParseCache::new();
+        cache.insert_eval_reads(reads_key("x=1"), Rc::default());
+        assert!(cache.eval_reads(&reads_key("x=1")).is_some());
+        assert!(cache.eval_reads(&eval_key("x=1", 0)).is_none());
+        assert!(cache.get(&eval_key("x=1", 0)).is_none());
+        for i in 0..(RUNTIME_PARSE_CACHE_MAX_ENTRIES * 3) {
+            assert!(cache.eval_reads(&reads_key("x=1")).is_some(), "evicted {i}");
+            cache.insert_eval_reads(reads_key(&format!("y={i}")), Rc::default());
+        }
+        assert_eq!(cache.stats().0, RUNTIME_PARSE_CACHE_MAX_ENTRIES);
     }
 
     #[test]

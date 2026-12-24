@@ -30,13 +30,14 @@ impl Executor {
         // primary slot is a builtin dispatch (the sudo host-capability
         // arm above is not a GNU builtin and never rolls; an unclaimed
         // name falls through at the None arm and does not roll either).
-        if primary_dispatch_slot(word).is_some() {
+        let slot = primary_dispatch_slot(word);
+        if slot.is_some() {
             self.note_builtin_dispatch(Self::builtin_dispatch_class(word));
         }
         // rubash#2036 S3: the name set is the registry's SimpPrimary
         // projection (command_registry::PRIMARY_DISPATCH); the slot
         // match carries the historical per-name bodies verbatim.
-        let result = match primary_dispatch_slot(word) {
+        let result = match slot {
             Some(PrimarySlot::Exit) => self.execute_exit_command_word(cmd)?,
             Some(PrimarySlot::Echo) => {
                 if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, "echo") {

@@ -99,6 +99,13 @@ pub(crate) struct FdTable {
     pub(crate) placement_undo: Vec<PlacementUndo>,
 }
 
+/// What `FdTable::lend_output` displaced.
+pub(crate) struct LentOutput {
+    fd: u32,
+    prior: Option<FdEntry>,
+    alias: Option<Option<usize>>,
+}
+
 impl FdTable {
     pub(crate) fn new() -> Self {
         let mut table = Self {
@@ -2809,6 +2816,35 @@ impl FdTable {
             .collect()
     }
 
+    /// Bind `fd` to `endpoint`, write-only like `open_output`, for one
+    /// builtin, leaving the displaced descriptions open. `return_output`
+    /// must follow.
+    pub(crate) fn lend_output(&mut self, fd: u32, endpoint: FdWriteEndpoint) -> LentOutput {
+        let alias = self.stdout_alias_generation.remove(&fd);
+        let dynamic = self.entries.get(&fd).is_some_and(|entry| entry.dynamic);
+        let prior = self.entries.insert(
+            fd,
+            FdEntry {
+                read: None,
+                write: Some(endpoint),
+                closed: false,
+                dynamic,
+            },
+        );
+        LentOutput { fd, prior, alias }
+    }
+
+    pub(crate) fn return_output(&mut self, lent: LentOutput) {
+        let LentOutput { fd, prior, alias } = lent;
+        match prior {
+            Some(entry) => self.entries.insert(fd, entry),
+            None => self.entries.remove(&fd),
+        };
+        if let Some(generation) = alias {
+            self.stdout_alias_generation.insert(fd, generation);
+        }
+    }
+
     fn entry_mut(&mut self, fd: u32, dynamic: bool) -> &mut FdEntry {
         self.entries.get_or_insert_with(fd, || FdEntry {
             read: None,
@@ -2846,6 +2882,24 @@ fn materialize_read(endpoint: &FdReadEndpoint) -> MaterializedRead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lent_output_is_write_only_until_returned() {
+        let mut table = FdTable::new();
+        table.open_input(2, FdReadEndpoint::text("a\n"), false);
+        table.close(1);
+        let lent = [1, 2].map(|fd| table.lend_output(fd, FdWriteEndpoint::Stdout));
+        for fd in [1, 2] {
+            let entry = &table.entries[&fd];
+            assert!(entry.read.is_none() && entry.write.is_some() && !entry.closed);
+        }
+        for borrowed in lent.into_iter().rev() {
+            table.return_output(borrowed);
+        }
+        assert!(table.entries[&1].closed);
+        let entry = &table.entries[&2];
+        assert!(entry.read.is_some() && entry.write.is_none() && !entry.closed);
+    }
 
     #[test]
     fn dynamic_slots_reuse_closed_entries() {

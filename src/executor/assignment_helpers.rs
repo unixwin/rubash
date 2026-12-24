@@ -780,7 +780,7 @@ pub(crate) fn assoc_nbuckets(env_vars: &crate::shell::var_table::VarTable, name:
 /// FNV-1 (multiply first, then xor) over `char` bytes, 32 bit — hashlib.c
 /// hash_string. On x86 a plain `char` is signed, so bytes >= 0x80 sign-
 /// extend before the xor.
-fn bash_hash_string(key: &str) -> u32 {
+pub(crate) fn bash_hash_string(key: &str) -> u32 {
     let mut hash: u32 = 2166136261;
     for byte in key.bytes() {
         hash = hash.wrapping_mul(16777619);

@@ -14,7 +14,7 @@ mod print;
 pub(in crate::builtins) mod storage;
 
 pub(crate) use output::{print_declaration, DeclarationAttrs};
-pub(crate) use print::{declaration_line, declaration_names_to_print};
+pub(crate) use print::{declaration_line, declaration_names_to_print, print_named_declarations};
 
 /// A dynamic variable's declaration rendering, supplied by the executor
 /// for a name whose value lives outside the variable table

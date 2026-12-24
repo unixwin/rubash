@@ -8,9 +8,9 @@ use super::*;
 pub(in crate::executor) fn decode_raw_byte_marker_bytes(
     bytes: &[u8],
 ) -> std::borrow::Cow<'_, [u8]> {
-    // U+E000 raw-byte markers are non-ASCII (0xEE 0x80 0x80), so pure ASCII
-    // slices can never contain a marker and avoid UTF-8 scanning + allocation.
-    if bytes.is_ascii() {
+    // 0xEE leads the sentinel's UTF-8 form (0xEE 0x80 0x80); a slice without
+    // it holds no marker and skips the UTF-8 scan and the allocation.
+    if !bytes.contains(&0xee) {
         return std::borrow::Cow::Borrowed(bytes);
     }
     let Ok(text) = std::str::from_utf8(bytes) else {

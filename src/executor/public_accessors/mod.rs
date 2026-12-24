@@ -2153,7 +2153,8 @@ impl Executor {
         // connection/pipeline/&/! wrappers run under the ambient line —
         // the enclosing body's frozen line or, at top level, this
         // command's own parse-end line (see CommandNode::end_line).
-        let line = if command_sets_own_line(cmd) {
+        let own_line = command_sets_own_line(cmd);
+        let line = if own_line {
             // cm_simple stamps Simple->line, which parse.y:5851 captured at
             // the END of the command's first word — a multi-line first word
             // (assignment RHS, quoted word) stamps its last line, and that
@@ -2172,7 +2173,7 @@ impl Executor {
         // (comsub-eof0.sub: `foo=$(cat <<EOF ... EOF)` spanning lines 2-4
         // warns "line 4: ... at line 2" — physical, unaffected by
         // Simple->line).
-        let start_line = if command_sets_own_line(cmd) {
+        let start_line = if own_line {
             cmd.line
         } else {
             self.ambient_line.get().or(cmd.end_line).or(cmd.line)
@@ -2252,8 +2253,13 @@ impl Executor {
             // map-equality gate left the view stale (alias/declare
             // diagnostics reported an earlier line).
             {
-                let rendered = line.to_string();
-                if self.line_session_env_value.borrow().as_deref() != Some(rendered.as_str()) {
+                let stamped = self
+                    .line_session_env_value
+                    .borrow()
+                    .as_deref()
+                    .and_then(|value| value.parse::<usize>().ok());
+                if stamped != Some(line) {
+                    let rendered = line.to_string();
                     self.record_session_env("__RUBASH_CURRENT_LINE", Some(&rendered));
                     *self.line_session_env_value.borrow_mut() = Some(rendered);
                 }
@@ -2291,6 +2297,15 @@ impl Executor {
     /// names nothing, the carrier is removed and readers fall back
     /// to `__RUBASH_SCRIPT_NAME`, the pre-carrier behavior.
     fn stamp_current_file(&mut self) {
+        // Both stores are already current for almost every command.
+        if let Some(name) = self.current_error_file().filter(|name| !name.is_empty()) {
+            let stored = self.shell_state.env_vars.get("__RUBASH_CURRENT_FILE");
+            if stored.is_some_and(|stored| *stored == *name)
+                && self.file_session_env_value.borrow().as_deref() == Some(&*name)
+            {
+                return;
+            }
+        }
         match self
             .current_error_file_name()
             .filter(|name| !name.is_empty())

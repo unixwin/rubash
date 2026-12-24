@@ -47,6 +47,7 @@ mod command_input_scope;
 mod command_no_alias;
 mod command_no_alias_late;
 mod command_prepare;
+mod command_static;
 mod command_substitution;
 mod command_substitution_pipelines;
 mod command_substitution_values;
@@ -250,7 +251,9 @@ use assignment_helpers::*;
 // Shared with builtins::declare for `declare -p` assoc rendering.
 // assoc_value_at is also shared with the locale funnel's scalar
 // projection of a stored binding (rubash#3065).
-pub(crate) use assignment_helpers::{assoc_nbuckets, assoc_value_at, bash_assoc_order};
+pub(crate) use assignment_helpers::{
+    assoc_nbuckets, assoc_value_at, bash_assoc_order, bash_hash_string,
+};
 // Shared with builtins::declare for `declare -p` $'...' value rendering
 // (strtrans.c ansic_shouldquote/ansic_quote over the raw byte stream).
 pub(crate) use arrays::{ansic_quote, ansic_shouldquote};

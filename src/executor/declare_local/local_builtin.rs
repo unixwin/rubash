@@ -5,6 +5,9 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        if self.try_plain_bind(cmd, true) {
+            return Ok(0);
+        }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         // rubash#2974: a nameless `local -F` renders the frame's
