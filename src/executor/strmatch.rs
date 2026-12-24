@@ -73,7 +73,79 @@ pub unsafe extern "C" fn strmatch(
 /// (`is_multi_byte_active()`, the same predicate the expansion engines use);
 /// an unconvertible byte string falls back to the single-byte compile like
 /// xdupmbstowcs' `(size_t)-1`.
+/// Zero-allocation fast path for pure-ASCII plain glob patterns (literals,
+/// `*`, `?`, optional `FNM_CASEFOLD` / `FNM_PERIOD`) when no bracket class,
+/// escape, extglob, leading-dir, dotdot, or pathname-slash interaction applies.
+/// Pure-ASCII literal/`*`/`?` matching is identical in single-byte and UTF-8
+/// multibyte locales, so this also skips `is_multi_byte_active()` and both
+/// `Vec<char>` allocations on hot directory-glob loops.
+#[inline]
+fn try_fast_ascii_glob(pattern: &[u8], string: &[u8], flags: u32) -> Option<bool> {
+    if flags & (FNM_LEADING_DIR | FNM_DOTDOT) != 0 {
+        return None;
+    }
+    if !pattern.is_ascii() || !string.is_ascii() {
+        return None;
+    }
+    let check_slash = flags & FNM_PATHNAME != 0;
+    let check_ext = flags & FNM_EXTMATCH != 0;
+    let check_esc = flags & FNM_NOESCAPE == 0;
+    for &b in pattern {
+        if b == b'['
+            || (check_esc && b == b'\\')
+            || (check_ext && b == b'(')
+            || (check_slash && b == b'/')
+        {
+            return None;
+        }
+    }
+    if check_slash && string.contains(&b'/') {
+        return None;
+    }
+    if flags & FNM_PERIOD != 0 && string.first() == Some(&b'.') && pattern.first() != Some(&b'.') {
+        return Some(false);
+    }
+    let casefold = flags & FNM_CASEFOLD != 0;
+    let mut pi = 0usize;
+    let mut si = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_si = 0usize;
+    while si < string.len() {
+        if pi < pattern.len() && pattern[pi] == b'*' {
+            while pi < pattern.len() && pattern[pi] == b'*' {
+                pi += 1;
+            }
+            if pi == pattern.len() {
+                return Some(true);
+            }
+            star_pi = Some(pi);
+            star_si = si;
+        } else if pi < pattern.len()
+            && (pattern[pi] == b'?'
+                || pattern[pi] == string[si]
+                || (casefold
+                    && pattern[pi].to_ascii_lowercase() == string[si].to_ascii_lowercase()))
+        {
+            pi += 1;
+            si += 1;
+        } else if let Some(sp) = star_pi {
+            star_si += 1;
+            si = star_si;
+            pi = sp;
+        } else {
+            return Some(false);
+        }
+    }
+    while pi < pattern.len() && pattern[pi] == b'*' {
+        pi += 1;
+    }
+    Some(pi == pattern.len())
+}
+
 pub(crate) fn xstrmatch(pattern: &[u8], string: &[u8], flags: u32) -> bool {
+    if let Some(matched) = try_fast_ascii_glob(pattern, string, flags) {
+        return matched;
+    }
     if !crate::locale::is_multi_byte_active() {
         return strmatch_bytes(pattern, string, flags);
     }
@@ -86,6 +158,22 @@ pub(crate) fn xstrmatch(pattern: &[u8], string: &[u8], flags: u32) -> bool {
     let (Ok(pat), Ok(name)) = (std::str::from_utf8(pattern), std::str::from_utf8(string)) else {
         return strmatch_bytes(pattern, string, flags);
     };
+    const STACK_CAP: usize = 128;
+    if pattern.len() <= STACK_CAP && string.len() <= STACK_CAP {
+        let mut pat_buf = ['\0'; STACK_CAP];
+        let mut pat_len = 0usize;
+        for ch in pat.chars() {
+            pat_buf[pat_len] = ch;
+            pat_len += 1;
+        }
+        let mut name_buf = ['\0'; STACK_CAP];
+        let mut name_len = 0usize;
+        for ch in name.chars() {
+            name_buf[name_len] = ch;
+            name_len += 1;
+        }
+        return strmatch_chars(&pat_buf[..pat_len], &name_buf[..name_len], flags);
+    }
     let pat: Vec<char> = pat.chars().collect();
     let name: Vec<char> = name.chars().collect();
     strmatch_chars(&pat, &name, flags)
@@ -132,6 +220,21 @@ fn posix_cclass_only(pattern: &[u8]) -> bool {
 /// `internal_strmatch` entry point (smatch.c FCT, single-byte compile):
 /// GMATCH over bytes lifted to chars through the Latin-1 bijection.
 pub(crate) fn strmatch_bytes(pattern: &[u8], string: &[u8], flags: u32) -> bool {
+    if let Some(matched) = try_fast_ascii_glob(pattern, string, flags) {
+        return matched;
+    }
+    const STACK_CAP: usize = 128;
+    if pattern.len() <= STACK_CAP && string.len() <= STACK_CAP {
+        let mut pat = ['\0'; STACK_CAP];
+        for (dst, &b) in pat.iter_mut().zip(pattern) {
+            *dst = b as char;
+        }
+        let mut s = ['\0'; STACK_CAP];
+        for (dst, &b) in s.iter_mut().zip(string) {
+            *dst = b as char;
+        }
+        return gmatch(&pat[..pattern.len()], &s[..string.len()], flags & !FNM_WIDE);
+    }
     let pat: Vec<char> = pattern.iter().map(|&b| b as char).collect();
     let s: Vec<char> = string.iter().map(|&b| b as char).collect();
     gmatch(&pat, &s, flags & !FNM_WIDE)
