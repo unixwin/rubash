@@ -21,9 +21,11 @@ fn plain_text(value: &str) -> bool {
 /// `plain_text` it admits multibyte characters, which the transforms' own
 /// functions handle by locale.
 fn marker_free(value: &str) -> bool {
-    value.chars().all(|c| {
-        matches!(c, '\n' | '\t') || !c.is_control() && !(0xe000..=0xf8ff).contains(&u32::from(c))
-    })
+    plain_text(value)
+        || value.chars().all(|c| {
+            matches!(c, '\n' | '\t')
+                || !c.is_control() && !(0xe000..=0xf8ff).contains(&u32::from(c))
+        })
 }
 
 impl Executor {
@@ -121,7 +123,11 @@ impl Executor {
                 Part::Dollar(word) => {
                     let value = self.expand_typed_word(&word)?;
                     admit(&value).then_some(())?;
-                    out.push_str(&value);
+                    if out.is_empty() {
+                        out = value;
+                    } else {
+                        out.push_str(&value);
+                    }
                 }
             }
             Some(())
@@ -162,10 +168,11 @@ impl Executor {
             .env_vars
             .get("IFS")
             .map_or(" \t\n", String::as_str);
+        // The default separators are not inert, so only a custom one can split.
+        let splits = ifs.bytes().any(inert);
         self.expand_typed_parts(word, inert, |value| {
-            value
-                .bytes()
-                .all(|b| inert(b) && !ifs.as_bytes().contains(&b))
+            value.bytes().all(inert)
+                && !(splits && value.bytes().any(|b| ifs.as_bytes().contains(&b)))
         })
         .filter(|out| !out.is_empty())
     }

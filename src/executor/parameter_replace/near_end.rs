@@ -193,6 +193,10 @@ pub(in crate::executor) fn remove_near_end(
     longest: bool,
     extglob: bool,
 ) -> Option<String> {
+    // Literal text is one string comparison, which the callers do themselves.
+    if !pattern.is_empty() && pattern.chars().all(is_plain) {
+        return None;
+    }
     if extglob && pattern.contains('(') && pattern_uses_extglob_syntax(pattern) {
         return None;
     }
