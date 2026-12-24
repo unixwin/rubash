@@ -70,7 +70,7 @@ pub(in crate::executor) fn pin_ambient_fds_in_child(
         // source==target pin dup2's in its own list position and the
         // later (command) binding wins the slot, as the merged pin
         // list's order promises.
-        let temp = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, ceiling + 1) };
+        let temp = stage_pin_source(source, ceiling, pins);
         if temp >= 0 {
             staged.push((temp, target));
         }
@@ -126,6 +126,32 @@ pub(in crate::executor) fn pin_ambient_fds_in_child(
         }
     }
     Ok(delivered)
+}
+
+/// A CLOEXEC staging copy of `source` on a number that no pin targets:
+/// above `ceiling` when the descriptor limit has room there. A low
+/// `ulimit -n` leaves none (EINVAL); every pin was then dropped and the
+/// child saw only the transport carriers, at the carriers' numbers, so
+/// any free number that is not a target serves.
+#[cfg(unix)]
+fn stage_pin_source(
+    source: std::os::unix::io::RawFd,
+    ceiling: std::os::unix::io::RawFd,
+    pins: &[(std::os::unix::io::RawFd, u32)],
+) -> std::os::unix::io::RawFd {
+    let temp = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, ceiling + 1) };
+    if temp >= 0 {
+        return temp;
+    }
+    let mut floor = 3;
+    loop {
+        let temp = unsafe { libc::fcntl(source, libc::F_DUPFD_CLOEXEC, floor) };
+        if temp < 0 || !pins.iter().any(|&(_, slot)| slot == temp as u32) {
+            return temp;
+        }
+        unsafe { libc::close(temp) };
+        floor = temp + 1;
+    }
 }
 
 /// rubash#2688: pin the ambient descriptors and retire the spawn

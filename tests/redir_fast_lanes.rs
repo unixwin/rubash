@@ -549,3 +549,22 @@ fn dynamic_fd_allocation_reuses_holes_up_to_the_soft_limit() {
     );
     assert_eq!(text(&out.stdout), "49\n20\n21\n35\n50\n54\n55\n2 unset\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn external_child_keeps_descriptor_numbers_under_a_low_limit() {
+    // GNU 5.3.20 descriptors are real ones, so a child inherits each at
+    // its own number however little room `ulimit -n` leaves above them.
+    let dir = scratch_dir("low-limit-pins");
+    let out = run_in(
+        &dir,
+        "ulimit -n 13\n\
+         exec 12>>hi\n\
+         /bin/bash -c 'echo to-12 >&12'\n\
+         exec 10>>lo\n\
+         /bin/bash -c 'echo to-10 >&10; echo again-12 >&12'\n\
+         cat lo hi",
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(text(&out.stdout), "to-10\nto-12\nagain-12\n");
+}
