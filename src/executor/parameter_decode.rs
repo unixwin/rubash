@@ -132,6 +132,15 @@ pub(in crate::executor) fn remove_matching_prefix(
     length: MatchLength,
     extglob: bool,
 ) -> String {
+    if let Some(output) = remove_near_end(
+        value,
+        pattern,
+        Anchor::Prefix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
+    }
     // rubash#1533: in a byte locale the candidate boundaries are byte
     // positions, not char boundaries — a match may end mid-character
     // (`${v#h?}` under LC_ALL=C leaves the trailing byte of é), so the
@@ -140,7 +149,14 @@ pub(in crate::executor) fn remove_matching_prefix(
     if pattern_has_raw_byte_markers(pattern)
         || super::conditional::pattern::sides_need_byte_locale_units(pattern, value)
     {
-        return remove_matching_prefix_bytes(value, pattern, length, extglob);
+        return remove_plain_glob(
+            value,
+            pattern,
+            Anchor::Prefix,
+            matches!(length, MatchLength::Longest),
+            extglob,
+        )
+        .unwrap_or_else(|| remove_matching_prefix_bytes(value, pattern, length, extglob));
     }
     // Plain-literal pattern (rubash#608): string equality is the only
     // verdict removal_pattern_matches can return for this class (see
@@ -184,6 +200,15 @@ pub(in crate::executor) fn remove_matching_prefix(
             return at.map_or(value, |i| &value[i + tail.len()..]).to_owned();
         }
     }
+    if let Some(output) = remove_plain_glob(
+        value,
+        pattern,
+        Anchor::Prefix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
+    }
     // Char boundaries plus the end offset, in one pass without staging a
     // Vec (rubash#281): the old `collect::<Vec<usize>>` + `Box<dyn
     // Iterator>` pair was two allocations per removal call, paid once per
@@ -222,12 +247,28 @@ pub(in crate::executor) fn remove_matching_suffix(
     length: MatchLength,
     extglob: bool,
 ) -> String {
+    if let Some(output) = remove_near_end(
+        value,
+        pattern,
+        Anchor::Suffix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
+    }
     // rubash#1533: byte-locale candidates are byte positions (see
     // remove_matching_prefix).
     if pattern_has_raw_byte_markers(pattern)
         || super::conditional::pattern::sides_need_byte_locale_units(pattern, value)
     {
-        return remove_matching_suffix_bytes(value, pattern, length, extglob);
+        return remove_plain_glob(
+            value,
+            pattern,
+            Anchor::Suffix,
+            matches!(length, MatchLength::Longest),
+            extglob,
+        )
+        .unwrap_or_else(|| remove_matching_suffix_bytes(value, pattern, length, extglob));
     }
     // Plain-literal suffix (rubash#608): mirror of the prefix fast
     // path above — the only candidate is the suffix of exactly the
@@ -261,6 +302,15 @@ pub(in crate::executor) fn remove_matching_suffix(
             };
             return at.map_or(value, |i| &value[..i]).to_owned();
         }
+    }
+    if let Some(output) = remove_plain_glob(
+        value,
+        pattern,
+        Anchor::Suffix,
+        matches!(length, MatchLength::Longest),
+        extglob,
+    ) {
+        return output;
     }
     // Same allocation-free boundary walk as remove_matching_prefix above,
     // with the same marker-pair split exclusion (rubash#1261: the `%`
