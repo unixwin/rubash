@@ -4151,6 +4151,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
 
     // One accepted readline line -> accumulate into `pending` and run it
     // once the command is complete (same grouping as run_stdin_script).
+    let mut read_scan = StdinReadScan::new(false);
     macro_rules! accept_line {
         ($line:expr) => {{
             let line: &str = $line;
@@ -4203,7 +4204,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
             // a hard syntax error; if so the group is finished (the
             // run below reports the error and the reader moves on).
             let group_complete = pending_heredocs.is_empty()
-                && (!stdin_source_needs_more_posix(&pending, stdin_posix)
+                && (!read_scan.needs_more(&pending, stdin_posix)
                     || interactive_pending_is_hard_syntax_error(executor, &pending, stdin_posix));
             if group_complete {
                 // rubash#2849: a group was just accepted for
