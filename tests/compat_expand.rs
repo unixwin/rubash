@@ -94,3 +94,6 @@ mod glob_patsub_single_pass_regressions;
 mod array_element_view_regressions;
 #[path = "compat_expand/glob_removal_segment_regressions.rs"]
 mod glob_removal_segment_regressions;
+
+#[path = "compat_expand/arith_element_write_regressions.rs"]
+mod arith_element_write_regressions;

@@ -1,6 +1,7 @@
 //! Lvalue/variable/array assignment helpers and octal-literal parsing for `ConditionalArithParser`.
 
 use super::*;
+use crate::executor::{indexed_array_entries, resolve_indexed_array_subscript};
 
 impl ConditionalArithParser<'_> {
     pub(in super::super) fn update_lvalue(
@@ -460,6 +461,16 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        if super::super::super::element_write::write_indexed(
+            self.env_vars,
+            self.cells,
+            name,
+            index,
+            value,
+        ) {
+            return;
+        }
+        let owns_cells = super::super::super::element_write::owns_cells(self.env_vars);
         let mut entries = self
             .env_vars
             .get(name)
@@ -489,7 +500,7 @@ impl ConditionalArithParser<'_> {
         let value = format_indexed_array_storage(entries);
         let old_value = self.env_vars.get(name).cloned();
         self.env_vars.insert(name.to_string(), value);
-        super::super::super::record_arith_write(name, old_value);
+        super::super::super::record_arith_array_write(name, old_value, owns_cells);
         mark_env_name(self.env_vars, ARRAY_VARS, name);
         // No structured store here (parser context): mark typed cells
         // dirty so reads re-parse instead of trusting a stale cell.
@@ -505,6 +516,16 @@ impl ConditionalArithParser<'_> {
             // AssocEmptyKey; this guard covers any other caller spelling.)
             return;
         }
+        if super::super::super::element_write::write_assoc(
+            self.env_vars,
+            self.cells,
+            name,
+            key,
+            value,
+        ) {
+            return;
+        }
+        let owns_cells = super::super::super::element_write::owns_cells(self.env_vars);
         let mut entries = self
             .env_vars
             .get(name)
@@ -520,7 +541,7 @@ impl ConditionalArithParser<'_> {
         let had_value = old_value.is_some();
         self.env_vars
             .insert(name.to_string(), format_assoc_storage(entries));
-        super::super::super::record_arith_write(name, old_value);
+        super::super::super::record_arith_array_write(name, old_value, owns_cells);
         if !is_marked_var(self.env_vars, ASSOC_VARS, name) {
             // GNU arrayfunc.c:481/497 find_or_make_array_variable: an
             // existing scalar converts through convert_var_to_assoc (a
