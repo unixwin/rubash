@@ -33,6 +33,7 @@ pub(in crate::executor) use control_flow::{
     time_dash_word_not_keyword,
 };
 pub(in crate::executor) use transport::{
+    format_line_spans, parse_line_spans,
     decode_function_line_spans, decode_root_line_spans, encode_root_line_spans,
     first_leaf_command_line, fork_respawn_transport_key, respawn_source_needs_file,
     rubash_spawn_inherited_state, ExpansionProbeGuard, FORK_ARGC_TRANSPORT,

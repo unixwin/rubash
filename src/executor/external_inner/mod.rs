@@ -566,7 +566,7 @@ impl Executor {
                     ordered_env_insert(
                         &mut env_vars,
                         exported_function_env_name(&name),
-                        exported_function_env_value(&body.commands, def_redirects),
+                        crate::executor::function_body::function_export_value(body, def_redirects),
                     );
                 }
             }

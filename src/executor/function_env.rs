@@ -58,7 +58,7 @@ pub(in crate::executor) fn import_exported_functions_from_env<S: BuildHasher>(
                 continue;
             }
         };
-        functions.insert(name.to_string(), Rc::new(Ast { commands: body }));
+        functions.insert(name.to_string(), Rc::new(crate::executor::function_body::FunctionAst::new(body)));
         // The exportstr carries the function-definition redirections after
         // the closing brace (`() { ... } 1>&2`), the way GNU's
         // named_function_string(FUNC_EXTERNAL) renders them, so a re-imported

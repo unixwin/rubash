@@ -5888,19 +5888,13 @@ impl Executor {
                 env_entries.push((key, value));
             }
         }
-        for (name, body) in self.shell_state.functions.iter() {
-            if !is_exportable_function_name(name) {
-                continue;
-            }
-            let def_redirects = self
-                .shell_state
-                .function_def_infos
-                .get(name)
-                .map(|info| info.def_redirects.as_slice())
-                .unwrap_or(&[]);
+        let functions = self.fork_exported_functions();
+        env_entries.extend(functions.entries);
+        let function_block = functions.block;
+        if !function_block.is_empty() {
             env_entries.push((
-                exported_function_env_name(name),
-                exported_function_env_value(&body.commands, def_redirects),
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                function_block,
             ));
         }
         // rubash#1184 f4: seed the child's line frame from the
@@ -5977,7 +5971,7 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        for (key, value) in self.fork_context_transport_entries(&functions.textual) {
             env_entries.push((key, value));
         }
         // rubash#2456: process_substitute's fork (subst.c:6412-6445)

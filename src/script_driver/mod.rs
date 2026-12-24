@@ -2883,6 +2883,7 @@ pub(super) fn run_source_impl(
     suppress_unclosed_diagnostic: bool,
     noncounting_newlines: &[usize],
 ) -> i32 {
+    executor.place_fork_function_definitions(line_offset);
     // rubash#2332: mark the call active for its whole duration so the
     // root-span re-seed inside run_source_impl_inner fires only for
     // the outermost reader unit — nested runs (a sourced file or eval
