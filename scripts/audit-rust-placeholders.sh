@@ -72,7 +72,7 @@ $1 == "Rust" && $5 == 0 {
     else if (path == "src/jobs/trap.rs") replacement = "src/builtins/trap.rs;src/executor/trap_exec.rs"
     else if (path == "src/jobs/signals.rs" || path == "src/jobs/siglist.rs") replacement = "host-owned: Windows process/event delivery"
     else if (path == "src/lexer/syntax.rs" || path == "src/lexer/syntax_table.rs") replacement = "src/lexer/classification.rs;src/lexer/scanner.rs"
-    else if (path == "src/parser/ast.rs" || path == "src/parser/copy.rs" || path == "src/parser/dispose.rs" || path == "src/parser/make.rs" || path == "src/parser/print.rs") replacement = "src/parser/nodes.rs;src/parser/parse_loop.rs"
+    else if (path == "src/parser/ast.rs" || path == "src/parser/copy.rs" || path == "src/parser/dispose.rs" || path == "src/parser/make.rs" || path == "src/parser/print.rs") replacement = "src/parser/nodes/mod.rs;src/parser/nodes/words.rs;src/parser/nodes/command.rs;src/parser/parse_loop.rs"
     else if (path == "src/parser/grammar.rs") replacement = "src/parser/mod.rs;src/parser/parse_loop.rs"
     else if (path == "src/shell/alias.rs") replacement = "src/executor/alias_*.rs"
     else if (path ~ /^src\/shell\/arrays\/(assoc|functions|indexed|indexed_extra)\.rs$/) replacement = "src/shell/variables.rs;src/executor/arrays.rs"
