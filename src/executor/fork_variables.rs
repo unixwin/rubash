@@ -195,13 +195,15 @@ impl Executor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::executor::markers::{DATA_DOLLAR, SUBSCRIPT_CARRIER};
 
     #[test]
     fn records_round_trip_across_chunks() {
         let long = "y".repeat(CHUNK_BYTES);
+        let marked = format!("1,2:3\n{SUBSCRIPT_CARRIER}{DATA_DOLLAR}é");
         let input = [
             ("a", ""),
-            ("b", "1,2:3\n\u{1e}\u{1f}é"),
+            ("b", marked.as_str()),
             ("c", long.as_str()),
             ("d", "z"),
         ];

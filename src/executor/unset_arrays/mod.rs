@@ -272,7 +272,7 @@ impl Executor {
                     function_status = 1;
                     continue;
                 }
-                if self.shell_state.functions.contains_key(*name) {
+                if self.shell_state.functions.contains_key(name) {
                     self.shell_state.functions.remove(name);
                     self.shell_state.function_definition_redirects.remove(name);
                     self.shell_state.function_def_infos.remove(name);
