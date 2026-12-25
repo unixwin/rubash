@@ -247,3 +247,46 @@ fn comsub_keeps_pre_rebind_stdin_position_after_exec_fd0() {
 ",
     );
 }
+
+#[test]
+fn a_pipeline_stage_that_reads_before_binding_fd0_hands_back_what_it_read() {
+    for stage in [
+        "{ IFS= read -r -d é v; exec 0</dev/null; p v; }",
+        "( IFS= read -r -d é v; exec 0</dev/null; p v )",
+        "{ IFS= read -r -d é v; exec 0<&3; p v; } 3<<<zz",
+    ] {
+        check(
+            &format!("{{ {stage} | cat; IFS= read -r r; p r; }} <<<'aébécd'\n"),
+            b"v=<a>\nr=<$'\\251b\xc3\xa9cd'>\n",
+        );
+    }
+    check(
+        r#"{ { IFS= read -r -d é v; IFS= read -r -d é w; exec 0</dev/null; p v; p w; } | cat; IFS= read -r r; p r; } <<<'aébécd'
+"#,
+        b"v=<a>\nw=<$'\\251b'>\nr=<$'\\251cd'>\n",
+    );
+}
+
+#[test]
+fn a_child_that_reads_before_binding_fd0_to_a_herestring_hands_back_what_it_read() {
+    check(
+        r#"{ x=$(IFS= read -r -d é a; exec 0<<<'zéw'; IFS= read -r -d é b; printf '%s|%s' "$a" "$b"); IFS= read -r r; p x; p r; } <<<'aébécd'
+"#,
+        b"x=<a\\|z>\nr=<$'\\251b\xc3\xa9cd'>\n",
+    );
+    check(
+        r#"{ x=$(IFS= read -r q; exec <<<é; read -r -d é a; cat >/dev/null; printf %s "$q"); IFS= read -r l; p x; p l; } <<<$'P1é\nP2'
+"#,
+        b"x=<P1\xc3\xa9>\nl=<P2>\n",
+    );
+    check(
+        r#"{ ( IFS= read -r l; exec 0</dev/null; p l ); IFS= read -r m; p m; } <<<$'a\nb\nc'
+"#,
+        b"l=<a>\nm=<b>\n",
+    );
+    check(
+        r#"{ ( IFS= read -r q; exec <<<é; read -r -d é a; cat >/dev/null; p q ); IFS= read -r l; p l; } <<<$'P1é\nP2'
+"#,
+        b"q=<P1\xc3\xa9>\nl=<P2>\n",
+    );
+}

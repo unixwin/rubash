@@ -90,8 +90,7 @@ impl Executor {
         self.stderr_capture = saved_stderr_capture;
         // In-shell stage: the cursor visible on self is the element's real
         // fd-0 consumption within `input` (execute_cmd.c:2758 lastpipe).
-        let rebound = self.fd_table.entries.contains_key(&0);
-        self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars, rebound);
+        self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars);
         // Restore the ambient fd-0 binding the element replaced (GNU's
         // in-shell dup2 is undone after the element — the shell keeps its
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
@@ -541,7 +540,6 @@ impl Executor {
         self.report_stage_stdin(
             self.shell_state.env_vars.stdin_rewrites(),
             &subshell.shell_state.env_vars,
-            subshell.fd_table.entries.contains_key(&0),
         );
 
         Ok((
@@ -998,7 +996,6 @@ impl Executor {
         self.report_stage_stdin(
             self.shell_state.env_vars.stdin_rewrites(),
             &subshell.shell_state.env_vars,
-            subshell.fd_table.entries.contains_key(&0),
         );
         // Drain output substitutions (none expected for <( ) arguments) and
         // delete the materialized input temp files after the call.
@@ -1387,7 +1384,6 @@ impl Executor {
         self.report_stage_stdin(
             self.shell_state.env_vars.stdin_rewrites(),
             &subshell.shell_state.env_vars,
-            subshell.fd_table.entries.contains_key(&0),
         );
         Ok(Some((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
