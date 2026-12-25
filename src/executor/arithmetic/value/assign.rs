@@ -470,7 +470,6 @@ impl ConditionalArithParser<'_> {
         ) {
             return;
         }
-        let owns_cells = super::super::super::element_write::owns_cells(self.env_vars);
         let mut entries = self
             .env_vars
             .get(name)
@@ -500,7 +499,7 @@ impl ConditionalArithParser<'_> {
         let value = format_indexed_array_storage(entries);
         let old_value = self.env_vars.get(name).cloned();
         self.env_vars.insert(name.to_string(), value);
-        super::super::super::record_arith_array_write(name, old_value, owns_cells);
+        super::super::super::record_arith_write(name, old_value);
         mark_env_name(self.env_vars, ARRAY_VARS, name);
         // No structured store here (parser context): mark typed cells
         // dirty so reads re-parse instead of trusting a stale cell.
@@ -525,7 +524,6 @@ impl ConditionalArithParser<'_> {
         ) {
             return;
         }
-        let owns_cells = super::super::super::element_write::owns_cells(self.env_vars);
         let mut entries = self
             .env_vars
             .get(name)
@@ -541,7 +539,7 @@ impl ConditionalArithParser<'_> {
         let had_value = old_value.is_some();
         self.env_vars
             .insert(name.to_string(), format_assoc_storage(entries));
-        super::super::super::record_arith_array_write(name, old_value, owns_cells);
+        super::super::super::record_arith_write(name, old_value);
         if !is_marked_var(self.env_vars, ASSOC_VARS, name) {
             // GNU arrayfunc.c:481/497 find_or_make_array_variable: an
             // existing scalar converts through convert_var_to_assoc (a

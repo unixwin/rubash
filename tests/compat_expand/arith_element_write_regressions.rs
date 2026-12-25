@@ -64,3 +64,48 @@ fn element_writes_keep_case_and_integer_attributes() {
         "7 2 61 4\ndeclare -ai n=([0]=\"7\" [1]=\"2\")\ndeclare -Au u=([k]=\"61\" )\n",
     );
 }
+
+#[test]
+fn failed_conditional_leaves_no_write_to_replay_later() {
+    check(
+        r#"a=(1 2 3); declare -A m=([k]=1); [[ "a[0]++, m[k]++, 1/0" -eq 0 ]] 2>/dev/null; unset a; a=x; declare -A m=([k]=50); [[ 1+1 -eq 2 ]]; declare -p a; echo "${m[k]}""#,
+        "declare -- a=\"x\"\n50\n",
+    );
+}
+
+#[test]
+fn array_name_in_arithmetic_text_is_element_zero_not_the_storage_string() {
+    check(
+        r#"x='b[$a]'; y='b[${h}]'; a=(1 2); b=(5 6); declare -A h=([0]=1 [k]=3); ((a[1]++, h[k]++)); ((a[1]++, h[k]++)); echo $((x)) $((y))"#,
+        "6 6\n",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .arg("-c")
+        .arg(r#"a=("a b" 2); declare -A m=([0]="m x" [k]=1); ((a[1]++)); ((a[1]++, m[k]++)); ((a)); ((m)); a[0]='a+1'; ((a[0]++))"#)
+        .env("LC_ALL", "C.UTF-8")
+        .output()
+        .expect("run rubash");
+    let messages: Vec<String> = String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .map(|line| line.split_once(": ((: ").map_or(line, |x| x.1).to_string())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "a b: expression recursion level exceeded (error token is \"a b\")",
+            "m x: expression recursion level exceeded (error token is \"m x\")",
+            "a+1: expression recursion level exceeded (error token is \"a+1\")",
+        ]
+    );
+}
+
+#[test]
+fn an_element_write_does_not_make_readers_trust_other_cells() {
+    // The failed element of `m=(...)` leaves m's typed cell behind its storage.
+    // The first write comes before it so that a debug build's cell verifier,
+    // which also sees that older defect, is already standing down.
+    check(
+        "a=(1); ((a[0]++))\ndeclare -A m; m=([k]=1 [\"\"]=v)\n((a[0]++)); echo \"${m[k]} ${a[0]}\"",
+        "1 3\n",
+    );
+}

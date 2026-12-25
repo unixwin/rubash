@@ -2,6 +2,7 @@ mod assign;
 use assign::{leading_zero_digit_string, strlong_leading_zero_octal};
 
 use super::{ArithEvalDiag, ArithLValue, ConditionalArithParser, SubscriptIndex};
+use crate::executor::arithmetic::element_write;
 use crate::executor::arithmetic::{
     bash_arith, eval_mutable_arith_value_with_random, strip_arith_double_quotes,
 };
@@ -464,10 +465,7 @@ impl ConditionalArithParser<'_> {
                     let close = rest.find('}');
                     match close {
                         Some(close) if rest[..close].chars().all(is_shell_name_char) => {
-                            let value = self
-                                .env_vars
-                                .get(&rest[..close])
-                                .cloned()
+                            let value = element_write::string_value(self.env_vars, &rest[..close])
                                 .unwrap_or_default();
                             output.push_str(&value);
                             index += 2 + close + 1;
@@ -483,10 +481,7 @@ impl ConditionalArithParser<'_> {
                     while end < bytes.len() && is_shell_name_char(bytes[end] as char) {
                         end += 1;
                     }
-                    let value = self
-                        .env_vars
-                        .get(&text[index + 1..end])
-                        .cloned()
+                    let value = element_write::string_value(self.env_vars, &text[index + 1..end])
                         .unwrap_or_default();
                     output.push_str(&value);
                     index = end;
@@ -529,7 +524,7 @@ impl ConditionalArithParser<'_> {
                 let expr_name = self.resolving[j + (1022usize - j) % l].clone();
                 let tok_name = self.resolving[j + (1023usize - j) % l].clone();
                 (
-                    self.env_vars.get(&expr_name).cloned().unwrap_or(expr_name),
+                    element_write::string_value(self.env_vars, &expr_name).unwrap_or(expr_name),
                     tok_name,
                 )
             }

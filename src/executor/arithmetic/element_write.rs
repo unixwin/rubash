@@ -7,10 +7,19 @@ use crate::executor::Executor;
 use crate::shell::var_table::{VarAttrs, VarTable};
 use crate::shell::VariableStore;
 
-/// Whether this evaluation may write in place: the typed cells were coherent
-/// when it started, or only its own not-yet-synced writes dirtied them.
-pub(super) fn owns_cells(env_vars: &VarTable) -> bool {
-    !env_vars.array_cells_dirty() || super::arith_writes_own_cells()
+/// What the bare name denotes when its text is pasted into an expression or a
+/// diagnostic: element 0 of an array (GNU get_string_value), never the storage
+/// string, whose spelling depends on how the elements were written.
+pub(super) fn string_value(env_vars: &VarTable, name: &str) -> Option<String> {
+    let stored = env_vars.get(name)?;
+    let attrs = env_vars.attr_of(name);
+    Some(if attrs.array {
+        crate::executor::array_value_at(stored, 0).unwrap_or_default()
+    } else if attrs.assoc {
+        crate::executor::assoc_value_at(stored, "0").unwrap_or_default()
+    } else {
+        stored.clone()
+    })
 }
 
 /// Not one of the arrays the shell maintains itself.
@@ -34,7 +43,7 @@ pub(super) fn write_indexed(
     value: i128,
 ) -> bool {
     let attrs = env_vars.attr_of(name);
-    if !(attrs.array && !attrs.assoc && plain_target(name, attrs) && owns_cells(env_vars)) {
+    if !(attrs.array && !attrs.assoc && plain_target(name, attrs)) {
         return false;
     }
     let prefix = [crate::executor::markers::STORAGE_WORD_PREFIX_STR, "("].concat();
@@ -56,10 +65,10 @@ pub(super) fn write_indexed(
     let (Some(cells), Some(index)) = (cells, index) else {
         return false;
     };
-    // May miss an earlier write of this evaluation: that only skews the
-    // compaction budget, the view patch checks for itself.
-    let replaced =
-        i64::try_from(index).is_ok_and(|typed| cells.indexed_element(name, typed).is_some());
+    // Dirty cells cannot say whether the index is new, so assume a duplicate
+    // segment: that costs compaction budget and the canonical mark, no more.
+    let replaced = env_vars.array_cells_dirty()
+        || i64::try_from(index).is_ok_and(|typed| cells.indexed_element(name, typed).is_some());
     let value = value.to_string();
     if !crate::executor::arrays::append_indexed_element_segment(
         env_vars, name, index, &value, replaced,
@@ -80,7 +89,7 @@ pub(super) fn write_assoc(
     value: i128,
 ) -> bool {
     let attrs = env_vars.attr_of(name);
-    if !(attrs.assoc && !attrs.array && plain_target(name, attrs) && owns_cells(env_vars)) {
+    if !(attrs.assoc && !attrs.array && plain_target(name, attrs)) {
         return false;
     }
     if !env_vars
@@ -92,7 +101,7 @@ pub(super) fn write_assoc(
     let Some(cells) = cells else {
         return false;
     };
-    let replaced = cells.associative_element(name, key).is_some();
+    let replaced = env_vars.array_cells_dirty() || cells.associative_element(name, key).is_some();
     let value = value.to_string();
     if !crate::executor::arrays::append_assoc_element_segment(env_vars, name, key, &value, replaced)
     {
@@ -106,15 +115,18 @@ pub(super) fn write_assoc(
 /// Bring the structured cell up to one in-place write. While the variable has
 /// compaction budget this is one insert; otherwise the duplicate segments are
 /// folded and the cell rebuilt, which re-seeds the budget with the element
-/// count (the same amortisation as the assignment path). False when the cell
-/// could not be brought in line.
+/// count (the same amortisation as the assignment path).
+///
+/// The table stays marked dirty, as after any arithmetic array write, so
+/// readers keep taking the storage string. Releasing the bit here would make
+/// them trust every other cell too, including ones another writer left behind.
 pub(super) fn sync_element(
     executor: &mut Executor,
     name: &str,
     key: ElementKey,
     value: &str,
     replaced: bool,
-) -> bool {
+) {
     let state = &mut executor.shell_state;
     let budget = state
         .array_compact_budget
@@ -123,7 +135,7 @@ pub(super) fn sync_element(
     match key {
         ElementKey::Index(index) => {
             let Ok(typed) = i64::try_from(index) else {
-                return false;
+                return;
             };
             let extended = budget.is_some_and(|budget| {
                 let Some((count, _)) = state.variables.indexed_array_shape(name) else {
@@ -137,7 +149,7 @@ pub(super) fn sync_element(
             });
             if !extended {
                 let Some(entries) = state.env_vars.indexed_view(name) else {
-                    return false;
+                    return;
                 };
                 let entries = (*entries).clone();
                 crate::executor::arrays::sync_typed_indexed_array(
@@ -152,6 +164,7 @@ pub(super) fn sync_element(
                     name.to_string(),
                     crate::executor::arrays::format_indexed_array_storage(entries),
                 );
+                executor.note_typed_cell_synced(name);
             }
         }
         ElementKey::Assoc(key) => {
@@ -169,7 +182,7 @@ pub(super) fn sync_element(
             });
             if !extended {
                 let Some(mirror) = state.env_vars.get(name) else {
-                    return false;
+                    return;
                 };
                 // Order lives only in the storage string, not in the view.
                 let folded = crate::executor::assignment_helpers::dedupe_assoc_entries(
@@ -187,9 +200,8 @@ pub(super) fn sync_element(
                     name.to_string(),
                     crate::executor::assignment_helpers::format_assoc_storage(folded),
                 );
+                executor.note_typed_cell_synced(name);
             }
         }
     }
-    executor.note_typed_cell_synced(name);
-    true
 }

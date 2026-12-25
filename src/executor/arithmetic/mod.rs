@@ -288,14 +288,9 @@ pub(super) fn take_arith_unbound_name() -> Option<String> {
 
 /// One entry of the evaluation's write log.
 enum ArithWrite {
-    /// A scalar bind, with the value it replaced.
-    Scalar(Option<String>),
-    /// A full re-render of an array's storage string. `owns_cells` says the
-    /// typed cells were coherent apart from this evaluation's own writes.
-    Array {
-        old_value: Option<String>,
-        owns_cells: bool,
-    },
+    /// A bind or a full re-render of a storage string, with the value it
+    /// replaced.
+    Stored(Option<String>),
     /// An in-place element write (see `element_write`).
     Element {
         key: ElementKey,
@@ -314,15 +309,7 @@ fn push_arith_write(name: &str, write: ArithWrite) {
 }
 
 pub(super) fn record_arith_write(name: &str, old_value: Option<String>) {
-    push_arith_write(name, ArithWrite::Scalar(old_value));
-}
-
-fn record_arith_array_write(name: &str, old_value: Option<String>, owns_cells: bool) {
-    let write = ArithWrite::Array {
-        old_value,
-        owns_cells,
-    };
-    push_arith_write(name, write);
+    push_arith_write(name, ArithWrite::Stored(old_value));
 }
 
 fn record_arith_element_write(name: &str, key: ElementKey, value: String, replaced: bool) {
@@ -332,22 +319,6 @@ fn record_arith_element_write(name: &str, key: ElementKey, value: String, replac
         replaced,
     };
     push_arith_write(name, write);
-}
-
-/// Whether a logged write already vouches for the dirtiness of the cells.
-fn arith_writes_own_cells() -> bool {
-    ARITH_WRITES.with(|log| {
-        log.borrow().iter().any(|(_, write)| {
-            matches!(
-                write,
-                ArithWrite::Element { .. }
-                    | ArithWrite::Array {
-                        owns_cells: true,
-                        ..
-                    }
-            )
-        })
-    })
 }
 
 /// Record one completed arithmetic scalar bind of a locale-family
@@ -479,32 +450,15 @@ pub(in crate::executor) fn sync_arith_writes(executor: &mut Executor) {
 /// equals its pre-evaluation value is left alone; a removed name is ignored
 /// (the diff loop only visited surviving keys).
 fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
-    // The dirty bit is released only when every array write of this batch
-    // has reached its typed cell.
-    let mut owns_cells = false;
-    let mut unsynced = false;
     for (name, write) in take_arith_writes() {
         let old_value = match write {
-            ArithWrite::Scalar(old_value) => old_value,
-            ArithWrite::Array {
-                old_value,
-                owns_cells: owns,
-            } => {
-                // A shell-maintained array keeps the bit set, as before.
-                if element_write::plain_name(&name) {
-                    owns_cells |= owns;
-                } else {
-                    unsynced = true;
-                }
-                old_value
-            }
+            ArithWrite::Stored(old_value) => old_value,
             ArithWrite::Element {
                 key,
                 value,
                 replaced,
             } => {
-                owns_cells = true;
-                unsynced |= !element_write::sync_element(executor, &name, key, &value, replaced);
+                element_write::sync_element(executor, &name, key, &value, replaced);
                 continue;
             }
         };
@@ -526,15 +480,6 @@ fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
         // the scalar branches keep the pre-#616 behavior.
         if new_value.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX) {
             crate::executor::arrays::sync_typed_indexed_storage(
-                &mut executor.shell_state.variables,
-                &name,
-                &new_value,
-            );
-        } else if new_value.starts_with('(')
-            && element_write::plain_name(&name)
-            && executor.shell_state.env_vars.attr_of(&name).assoc
-        {
-            crate::executor::arrays::sync_typed_assoc_storage(
                 &mut executor.shell_state.variables,
                 &name,
                 &new_value,
@@ -569,9 +514,6 @@ fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
                     crate::shell::state::PipestatusShape::Scalar;
             }
         }
-    }
-    if owns_cells && !unsynced {
-        executor.shell_state.env_vars.clear_array_cells_dirty();
     }
     // rubash#3059: GNU expr_bind_variable runs the sv_locale hook
     // after EVERY arithmetic bind (expr.c:352); the evaluator records
@@ -1874,6 +1816,10 @@ impl Executor {
     /// each operand evaluation and then sync writes.
     pub(in crate::executor) fn flush_arith_diags(&mut self) {
         self.drain_arith_eval_events();
+        // `[[ ]]` calls this after each operand, also when the operand
+        // failed and it returns without a sync of its own. A write left in
+        // the log would be replayed over whatever the variable holds later.
+        sync_arith_writes_to_shell_state(self);
     }
 
     /// GNU arrayfunc.c:1353-1391 `array_expand_index` -> subst.c:3981
