@@ -2740,7 +2740,6 @@ impl Executor {
             self.fd_table.close(fd);
         }
         self.close_coproc_endpoints(pid);
-        self.fd_table.close(pid);
         // GNU reaps dead coprocs through wait_for too; coproc_unsetvars runs
         // there, not only on the background-refresh path.
         self.coproc_unset_vars(pid);
@@ -4733,4 +4732,28 @@ where
         "{diagnostic_prefix}wait: `{operand}': not a pid or valid job spec"
     )?;
     Ok(1)
+}
+
+#[cfg(test)]
+mod reaped_pid_is_not_a_descriptor {
+    use crate::executor::Executor;
+
+    /// A job's PID may equal the number of a descriptor the script holds
+    /// open; reaping the job must leave that descriptor alone, and must
+    /// not record the PID in the table (the async fork closes every number
+    /// up to the highest key).
+    #[test]
+    fn reaping_a_job_leaves_the_descriptor_table_alone() {
+        let mut executor = Executor::new();
+        executor.fd_table.close(50);
+        executor.fd_table.entries.get_mut(&50).unwrap().closed = false;
+        let before: Vec<u32> = executor.fd_table.entries.keys().copied().collect();
+
+        executor.forget_background_runtime(50);
+        executor.forget_background_runtime(1_290_883);
+
+        assert!(!executor.fd_table.entries[&50].closed);
+        let after: Vec<u32> = executor.fd_table.entries.keys().copied().collect();
+        assert_eq!(before, after);
+    }
 }
