@@ -98,6 +98,13 @@ impl Executor {
         // command_substitute -> the child's do_redirections die with the
         // child).
         let saved_fd_table = self.fd_table.saved_table();
+        // rubash#5122: `exit_trap_ran` lives on Executor (not ShellState), so
+        // mirror subshell/mod.rs and bracket it across the in-place comsub
+        // boundary: a child's EXIT trap must not leave `exit_trap_ran = true`
+        // on the parent executor (suppressing later `$(f2)` or the caller's
+        // own EXIT trap), while inheriting `true` when already inside an outer
+        // EXIT trap matches GNU bash's `running_trap` inheritance.
+        let saved_exit_trap_ran = self.exit_trap_ran.get();
         // The body is fresh parser input whose alias expansion GNU applies
         // at its read (subst.c:7143 parse_and_execute); it already ran at
         // stream level in comsub_body_alias_splice above, so mark the inner
@@ -308,6 +315,7 @@ impl Executor {
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
         self.end_inplace_comsub_termsig_scope(termsig_scope);
+        self.exit_trap_ran.set(saved_exit_trap_ran);
         self.fd_table = saved_fd_table;
         // rubash#846: the substitution body ran in a fork-equivalent child
         // frame (GNU subst.c:7143 command_substitute has no :1831-style
@@ -389,6 +397,11 @@ impl Executor {
         // `exec 2>/dev/null` inside the function must not silence the
         // caller's stderr after the substitution returns.
         let saved_fd_table = self.fd_table.saved_table();
+        // rubash#5122: bracket Executor-side `exit_trap_ran` across the
+        // in-place `$(f)` child boundary (same contract as the AST fast path
+        // above and subshell/mod.rs) so `$(f1)`'s EXIT trap does not suppress
+        // a subsequent `$(f2)` or the caller's own EXIT trap.
+        let saved_exit_trap_ran = self.exit_trap_ran.get();
         let _saved_fd1 = self.fd_table.entries.insert(
             1,
             crate::executor::fd_table::FdEntry {
@@ -530,6 +543,7 @@ impl Executor {
         self.restore_flat_subshell(saved_state);
         self.restore_discard_latches(&saved_discard_latches);
         self.end_inplace_comsub_termsig_scope(termsig_scope);
+        self.exit_trap_ran.set(saved_exit_trap_ran);
         // Same rubash#485 reap contract as the AST substitution tail above:
         // the substitution's status is the executor's $? the moment the
         // child is reaped, before the enclosing command runs.

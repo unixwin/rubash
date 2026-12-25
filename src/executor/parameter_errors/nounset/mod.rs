@@ -351,15 +351,17 @@ impl Executor {
     pub(super) fn scan_evolved_env_vars(
         &self,
     ) -> std::borrow::Cow<'_, crate::shell::var_table::VarTable> {
-        let pending =
-            crate::executor::expand_braced_indices::env_vars_with_pending_subscript_writes(
-                &self.shell_state.env_vars,
-            );
+        // arith_body_nounset_verdict already evaluates in a scratch copy.
+        // Keep the live table borrowed until an earlier expansion has
+        // actually supplied bindings for this scan to overlay.
+        let env = crate::executor::expand_braced_indices::env_vars_with_pending_subscript_writes(
+            &self.shell_state.env_vars,
+        );
         let records = crate::executor::expand_braced_indices::scan_sim_snapshot();
         if records.is_empty() {
-            return pending;
+            return env;
         }
-        let mut env = pending.into_owned();
+        let mut env = env.into_owned();
         use crate::executor::expand_braced_indices::ScanSimValue;
         // Bare-name records first, element records second: an element
         // record is the more specific statement about its cell (the
@@ -549,5 +551,30 @@ impl Executor {
         } else {
             self.nounset_variable_bound(target)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::executor::expand_braced_indices::{scan_ctx_begin, scan_sim_record, ScanSimValue};
+    use std::borrow::Cow;
+
+    #[test]
+    fn arithmetic_scan_borrows_until_it_must_overlay_an_earlier_binding() {
+        let mut shell = Executor::new();
+        let name = "scan_counter";
+        shell.shell_state.env_vars.insert(name.into(), "1".into());
+        scan_ctx_begin();
+        assert!(matches!(shell.scan_evolved_env_vars(), Cow::Borrowed(_)));
+        scan_sim_record(name.into(), ScanSimValue::Exact("2".into()));
+        let overlay = shell.scan_evolved_env_vars();
+        assert!(matches!(overlay, Cow::Owned(_)));
+        assert_eq!(overlay.get(name).map(String::as_str), Some("2"));
+        assert_eq!(
+            shell.shell_state.env_vars.get(name).map(String::as_str),
+            Some("1")
+        );
+        scan_ctx_begin();
     }
 }
