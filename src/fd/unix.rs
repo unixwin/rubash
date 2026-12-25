@@ -1829,6 +1829,7 @@ mod tests {
 
     use super::*;
 
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn highest_free_fd_passes_over_open_o_path_descriptors() {
         // poll(2) reports POLLNVAL for an O_PATH descriptor although it is open.
