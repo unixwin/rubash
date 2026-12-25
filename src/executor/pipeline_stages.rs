@@ -52,6 +52,7 @@ impl Executor {
         // shadow the staged payload. Clear the slot for the element and
         // restore it below — the parent keeps its descriptor.
         let saved_stage_fd0 = self.fd_table.entries.remove(&0);
+        let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
 
         let saved_stdout_capture = self.stdout_capture.take();
         let saved_stderr_capture = self.stderr_capture.take();
@@ -89,13 +90,8 @@ impl Executor {
         self.stderr_capture = saved_stderr_capture;
         // In-shell stage: the cursor visible on self is the element's real
         // fd-0 consumption within `input` (execute_cmd.c:2758 lastpipe).
-        let consumed = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        let rebound = self.fd_table.entries.contains_key(&0);
+        self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars, rebound);
         // Restore the ambient fd-0 binding the element replaced (GNU's
         // in-shell dup2 is undone after the element — the shell keeps its
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
@@ -542,13 +538,11 @@ impl Executor {
         };
         // The subshell's FUNCTION_STDIN cursor is the element's fd-0
         // consumption within `input`; report it for the driver writeback.
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+            subshell.fd_table.entries.contains_key(&0),
+        );
 
         Ok((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
@@ -1001,13 +995,11 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+            subshell.fd_table.entries.contains_key(&0),
+        );
         // Drain output substitutions (none expected for <( ) arguments) and
         // delete the materialized input temp files after the call.
         self.finish_process_substitutions(procsub_files)?;
@@ -1392,13 +1384,11 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+            subshell.fd_table.entries.contains_key(&0),
+        );
         Ok(Some((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
             crate::executor::substitution_metadata::bytes_to_shell_text(&stderr),

@@ -146,6 +146,7 @@ mod read_io;
 mod read_redirected_fd;
 mod readonly_functions;
 mod shell_options;
+mod stdin_position;
 #[cfg(windows)]
 mod sudo_builtin;
 // Windows-only stand-in (see the module header): unix builds never see it,
@@ -2006,7 +2007,7 @@ pub struct Executor {
     /// cursor. The substitution runs on `&self`; stash the child's final
     /// cursor plus a fingerprint of the shared buffer and apply it lazily at
     /// the next `&mut self` stdin consumer.
-    comsub_stdin_writeback: Cell<Option<(usize, u64)>>,
+    comsub_stdin_writeback: RefCell<Option<stdin_position::StdinWriteback>>,
     /// GNU execute_cmd.c execute_pipeline gives the first pipeline element
     /// the shell's own fd 0: the shared open-file cursor advances only by
     /// what the element actually read. Stage helpers run on subshell clones
@@ -2014,6 +2015,9 @@ pub struct Executor {
     /// through this cell and folded into FUNCTION_STDIN_OFFSET by the
     /// pipeline driver (initial_pipeline_input must not eagerly drain).
     pipeline_stdin_consumed: Cell<Option<usize>>,
+    /// The stage's stdin buffer, when the stage rewrote it: the offset in
+    /// `pipeline_stdin_consumed` indexes this one.
+    pipeline_stdin_rewritten: RefCell<Option<String>>,
     /// rubash#4924: set around stage-0 execution when the stage's stdin comes
     /// from an enclosing buffered channel (`FUNCTION_STDIN` or an fd-0 alias)
     /// so `execute_external_pipeline_stage_inner` hands the child a shared-offset

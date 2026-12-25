@@ -280,23 +280,35 @@ impl Executor {
 
     /// Apply a deferred command-substitution stdin consumption: the comsub
     /// child ran on `&self` and could not write env back, so the next
-    /// `&mut` consumer folds the child's cursor into FUNCTION_STDIN_OFFSET
+    /// `&mut` consumer folds the child's position into FUNCTION_STDIN
     /// (GNU subst.c:7143 — the forked body shares fd 0).
     pub(in crate::executor) fn apply_comsub_stdin_writeback(&mut self) {
-        let Some((offset, fingerprint)) = self.comsub_stdin_writeback.take() else {
+        let Some(writeback) = self.comsub_stdin_writeback.take() else {
             return;
         };
-        let same_buffer = self
-            .shell_state
-            .env_vars
+        Self::apply_stdin_writeback(&mut self.shell_state.env_vars, &writeback);
+    }
+
+    pub(in crate::executor) fn apply_stdin_writeback(
+        env: &mut crate::shell::var_table::VarTable,
+        writeback: &super::stdin_position::StdinWriteback,
+    ) {
+        let same_buffer = env
             .get(FUNCTION_STDIN)
-            .map(|text| Self::function_stdin_fingerprint(text) == fingerprint)
+            .map(|text| Self::function_stdin_fingerprint(text) == writeback.fingerprint)
             .unwrap_or(false);
-        if same_buffer {
-            self.shell_state
-                .env_vars
-                .insert(FUNCTION_STDIN_OFFSET.to_string(), offset.to_string());
+        if !same_buffer {
+            return;
         }
+        if let Some(buffer) = &writeback.rewritten {
+            if let Some(input) = env.get_mut(FUNCTION_STDIN) {
+                input.clone_from(buffer);
+            }
+        }
+        env.insert(
+            FUNCTION_STDIN_OFFSET.to_string(),
+            writeback.offset.to_string(),
+        );
     }
 
     /// GNU builtins/read.def: `read` and an external command in the same
@@ -322,30 +334,12 @@ impl Executor {
     /// consumer that had already patched around the emptiness judge
     /// (read_inherited_process_stdin_to_string, rubash#436) states this
     /// invariant verbatim.
-    /// rubash#4924: current `FUNCTION_STDIN` transport offset including any
-    /// pending `comsub_stdin_writeback` from an earlier `$(...)` within the
-    /// same word expansion (e.g. `echo $(cat) $(cat)`).
-    pub(in crate::executor) fn effective_function_stdin_offset(&self) -> Option<usize> {
-        let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-        let mut offset = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0)
-            .min(input.len());
-        if let Some((wb_offset, wb_fp)) = self.comsub_stdin_writeback.get() {
-            if wb_fp == Self::function_stdin_fingerprint(input) {
-                offset = offset.max(wb_offset.min(input.len()));
-            }
-        }
-        Some(offset)
-    }
-
+    /// The unread text, including the effect of a pending
+    /// `comsub_stdin_writeback` from an earlier `$(...)` within the same
+    /// word expansion (rubash#4924, `echo $(cat) $(cat)`).
     pub(in crate::executor) fn function_stdin_remaining(&self) -> Option<String> {
-        let input = self.shell_state.env_vars.get(FUNCTION_STDIN)?;
-        let offset = self.effective_function_stdin_offset()?;
-        Some(input[offset..].to_string())
+        let view = self.function_stdin_view()?;
+        Some(view.buffer()[view.offset..].to_string())
     }
 
     /// rubash#1651: the winning fd-0 stdin body for a coproc child,

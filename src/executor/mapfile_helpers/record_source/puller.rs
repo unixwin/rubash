@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::executor::substitution_metadata::shell_text_to_raw_bytes;
 
 /// What begin_callback_share installed on the input descriptor, to
 /// be restored by end_callback_share (rubash#3660).
@@ -21,14 +22,21 @@ pub(in crate::executor::mapfile_helpers) enum MapfilePullSource {
         handle: crate::fd::HANDLE,
         chunked: bool,
     },
-    /// The staged FUNCTION_STDIN mirror: already materialized, so the
-    /// fill delivers the unread tail in one chunk and `taken` tracks
-    /// the byte boundary the caller folds back into
-    /// FUNCTION_STDIN_OFFSET (rubash#2779).
+    /// The unread tail of the FUNCTION_STDIN mirror. When it spells raw
+    /// bytes as marker pairs (`encoded`) it is decoded to the stream's
+    /// bytes as the records ask for them; otherwise it is those bytes
+    /// already, marker-range characters included. `published` counts the
+    /// bytes already reflected in the mirror's cursor, which
+    /// `commit_stdin_bytes` advances by the difference to `taken`.
+    /// `cursor` is where that left the mirror (text offset and rewrite
+    /// count), so a callback's own reads can be told apart.
     StagedText {
-        bytes: Vec<u8>,
+        text: String,
         pos: usize,
-        origin: u64,
+        encoded: bool,
+        mirror_encoded: bool,
+        published: u64,
+        cursor: (usize, u64),
     },
     /// A plain file opened by path for the `< file` form. The path
     /// is kept so a callback share can bind a dup of the handle into
@@ -109,13 +117,32 @@ impl MapfileRecordPuller {
                     }
                 }
             }
-            MapfilePullSource::StagedText { bytes, pos, .. } => {
-                if *pos >= bytes.len() {
+            MapfilePullSource::StagedText {
+                text,
+                pos,
+                encoded: false,
+                ..
+            } => {
+                if *pos >= text.len() {
                     self.eof = true;
                     return;
                 }
-                let chunk = bytes[*pos..].to_vec();
-                *pos = bytes.len();
+                let chunk = text.as_bytes()[*pos..].to_vec();
+                *pos = text.len();
+                chunk
+            }
+            MapfilePullSource::StagedText { text, pos, .. } => {
+                let mut chunk = Vec::new();
+                while chunk.len() < 4096 {
+                    let Some(end) = read_helpers::next_text_unit(text, *pos, &mut chunk) else {
+                        break;
+                    };
+                    *pos = end;
+                }
+                if chunk.is_empty() {
+                    self.eof = true;
+                    return;
+                }
                 chunk
             }
             MapfilePullSource::InheritedStdin => {
@@ -245,37 +272,80 @@ impl MapfileRecordPuller {
         self.next_fill_offset = self.taken;
     }
 
-    /// Fold the FUNCTION_STDIN_OFFSET advancement a callback left
-    /// behind back into a staged-text puller's bookkeeping
+    /// Fold what a callback read from the shared stream back into a
+    /// staged-text puller's bookkeeping
     /// (rubash#3660 × rubash#2779). For a StagedText source the share
     /// is the FUNCTION_STDIN mirror itself: mapfile_source_sync
-    /// published `origin + taken` before the callback ran, the call's
-    /// function_call_stdin carve advanced the offset by however much
-    /// the callback read, and those bytes leave the buffered prefix
+    /// committed `taken` before the callback ran, whatever the callback
+    /// read moved that cursor on, and those bytes leave the stream
     /// exactly like a handle's shared-offset advance — one fd, one
     /// cursor (builtins/mapfile.def:195-197 zsyncfd). No-op for every
     /// other source kind.
     pub(super) fn fold_staged_callback_consumption(&mut self, executor: &Executor) {
-        let MapfilePullSource::StagedText { origin, .. } = &self.source else {
+        let MapfilePullSource::StagedText {
+            text,
+            encoded,
+            mirror_encoded,
+            published,
+            cursor,
+            ..
+        } = &self.source
+        else {
             return;
         };
-        let published = *origin + self.taken;
-        let current = executor
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<u64>().ok())
-            .unwrap_or(published);
-        if current <= published {
+        let (offset, rewrites) = executor.stdin_cursor();
+        if (offset, rewrites) == *cursor {
             return;
         }
-        // The staged fill materialized the whole unread tail, so the
-        // consumed prefix always sits at the buffer's head; the min
-        // only guards a cursor that somehow ran past it.
-        let consumed = (current - published) as usize;
-        let drained = consumed.min(self.buffer.len());
-        self.buffer.drain(..drained);
-        self.taken += drained as u64;
+        let Some(input) = executor.shell_state.env_vars.get(FUNCTION_STDIN) else {
+            return;
+        };
+        // In the same buffer the callback's bytes are the ones between
+        // the two cursors; in a rewritten one (which spells raw bytes as
+        // marker pairs), what is left over says.
+        let rewritten = rewrites != cursor.1;
+        let stream_len = |part: &str, is_encoded: bool| {
+            if is_encoded {
+                shell_text_to_raw_bytes(part).len()
+            } else {
+                part.len()
+            }
+        };
+        let consumed = if rewritten {
+            let left = input
+                .get(offset..)
+                .map_or(0, |part| shell_text_to_raw_bytes(part).len());
+            stream_len(text, *encoded).saturating_sub(left + *published as usize)
+        } else {
+            input
+                .get(cursor.0..offset)
+                .map_or(0, |part| stream_len(part, *mirror_encoded))
+        };
+        let mut remaining = consumed;
+        while remaining > 0 {
+            if self.buffer.is_empty() {
+                if self.eof {
+                    break;
+                }
+                self.fill();
+                continue;
+            }
+            let drained = remaining.min(self.buffer.len());
+            self.buffer.drain(..drained);
+            self.taken += drained as u64;
+            remaining -= drained;
+        }
+        if let MapfilePullSource::StagedText {
+            mirror_encoded,
+            published,
+            cursor: seen,
+            ..
+        } = &mut self.source
+        {
+            *mirror_encoded |= rewritten;
+            *published = self.taken;
+            *seen = (offset, rewrites);
+        }
     }
 }
 

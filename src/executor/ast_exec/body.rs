@@ -1072,6 +1072,7 @@ impl Executor {
                             self.shell_state
                                 .env_vars
                                 .insert(FUNCTION_STDIN_OFFSET.to_string(), "0".to_string());
+                            self.shell_state.env_vars.set_stdin_rebound(true);
                             // rubash#1141: the fed text is locally
                             // produced redirect input — the enclosing
                             // stream's production schedule does not

@@ -314,6 +314,8 @@ impl Executor {
             Some(self.fd_table.entries.remove(&0))
         };
         self.pipeline_stdin_consumed.set(None);
+        self.pipeline_stdin_rewritten.replace(None);
+        let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
         let result = if command_has_pipeline_process_substitution(command) {
             // The substitution child inherits the stage's stdin — the
             // upstream pipe — so expose the captured input while the
@@ -430,6 +432,7 @@ impl Executor {
         // do_piping dup2 ran in the forked element, so the parent shell
         // keeps its own descriptor after the pipeline (redir.c RX_ACTIVE
         // persistence for `exec 0<target`).
+        let rebound_fd0 = self.fd_table.entries.contains_key(&0);
         if let Some(saved) = saved_stage_fd0 {
             match saved {
                 Some(entry) => {
@@ -444,13 +447,7 @@ impl Executor {
         // directly; subshell/child stages report through the cell. Whichever
         // is missing falls back to the cursor visible here.
         if self.pipeline_stdin_consumed.get().is_none() {
-            let measured = self
-                .shell_state
-                .env_vars
-                .get(FUNCTION_STDIN_OFFSET)
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(0);
-            self.pipeline_stdin_consumed.set(Some(measured));
+            self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars, rebound_fd0);
         }
         restore_optional_env_var(
             &mut self.shell_state.env_vars,
