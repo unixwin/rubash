@@ -2485,6 +2485,15 @@ impl Drop for Executor {
         // drop — nothing can observe its process state afterward — so the
         // restores below are skipped there.
         if self.is_process_exit_executor {
+            // The process is about to end: leave the large tables to the
+            // kernel instead of freeing them entry by entry.
+            std::mem::forget(std::mem::take(&mut self.shell_state.env_vars));
+            // A second handle to a shared table: dropping the executor's own
+            // then only lowers the count.
+            std::mem::forget(self.shell_state.variables.clone());
+            std::mem::forget(self.shell_state.functions.clone());
+            std::mem::forget(self.shell_state.function_def_infos.clone());
+            std::mem::forget(self.shell_state.function_definition_locations.clone());
             return;
         }
         // rubash#2084: a root executor that held a signal-policy share

@@ -639,26 +639,10 @@ impl Executor {
                 "subshell".to_string(),
             );
         }
-        // rubash#2486: iterate the SNAPSHOT, not the live table. The
-        // VarTable is write-behind for the attribute keys (#916): the
-        // serialized `__RUBASH_*_VARS` strings inside it are stale/absent
-        // and only env_vars_snapshot materializes them from the structured
-        // flags. Iterating the raw table shipped a bg child that had lost
-        // every variable attribute — `declare -A building=()` imported as a
-        // plain string, so `building[app]=1` took the INDEXED path, whose
-        // subscript is arithmetic (arrayfunc.c:425 array_expand_index ->
-        // evalexp), where a bare `app` under `set -u` raised `app: unbound
-        // variable`. GNU's async child is a FORK (execute_cmd.c:1761-1763
-        // execute_in_subshell), inheriting the attribute table whole; for
-        // assoc arrays the subscript is word-expanded
-        // (arrayfunc.c:396 expand_subscript_string, subst.c:11063) and used
-        // literally as the key (arrayfunc.c:408 bind_assoc_variable) — no
-        // unbound check of the expanded key ever runs.
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(&key) {
-                env_map.insert(key, value);
-            }
-        }
+        // rubash#2486: the attribute lists are rendered from the structured
+        // flags (the live table is write-behind for them), so `declare -A`
+        // and friends reach the child.
+        env_map.extend(self.fork_variable_entries());
         // POSIX 2.11 (Signals and Error Handling): caught traps reset to
         // their default in a subshell, and GNU's fork+exec background child
         // never reaches the parent's exit-trap path. The child inherits this
@@ -695,7 +679,7 @@ impl Executor {
         // (including the save/restore idiom `eval "$(trap -p ...)"`).
         // The retain above ran first, so only the live table's entries
         // can land here — no stale OS-env copies.
-        let mut child_trap_table = self.shell_state.env_vars.clone();
+        let mut child_trap_table = self.fork_trap_table();
         crate::builtins::trap::reset_for_subshell_child(&mut child_trap_table);
         // rubash#2982: the wrapper child re-defines the parent's
         // functions from a textual prelude — its table is empty until
