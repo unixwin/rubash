@@ -156,10 +156,10 @@ Lightweight is no excuse for missing limbs. Rubash's codebase is the finished pr
 
 ```
 GNU Bash 5.3.x test suite — 83 files, true-baseline measurement
-(ledger: 2026-10-12 full re-run on master 764b9dde, host WINUXSH_ROOT
+(ledger: full re-run on master 764b9dde, host WINUXSH_ROOT
 pin scrubbed — no upstream-script stubs, niu-mounted /bin/sh fixture,
 per-suite TMPDIR, foreground timeout; environment-bound diffs counted
-as zero after audit; earlier slice: 2026-09-25 on 71c933eb)
+as zero after audit; earlier slice on 71c933eb)
 
   PASS:            83/83 suites  ██████████████████████████████  100%
   ────────────────────────────────────────────────────────────────
@@ -180,7 +180,7 @@ as zero after audit; earlier slice: 2026-09-25 on 71c933eb)
   Was 3427 on Sep 9 → −99%+ raw
 ```
 
-The 2026-10-12 full re-run predates the v1.4.2 tag.
+The full re-run predates the v1.4.2 tag.
 
 ### Fully passing suites (zero diff, environment diffs excluded)
 
