@@ -13,7 +13,7 @@
 //! hand-maintained save/restore lists that drift (the alias/function leak
 //! that motivated this structure came from exactly such a list).
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -134,35 +134,165 @@ pub(crate) struct CwdAnchor {
 /// Values here must have no interior mutation. Expose only immutable map
 /// access and the two binding operations, never DerefMut. This keeps every
 /// mutation behind the same detach point, including Session state views.
+///
+/// Every mutation also takes a new process-unique `stamp`, which a clone
+/// copies: equal stamps mean equal contents, so anything derived from a table
+/// can be cached under its stamp.
+///
+/// A table received from a parent shell starts lazy: `get`, `contains_key`,
+/// `len` and `is_empty` build only what they are asked for; any other map
+/// access builds the whole map once.
 #[derive(Debug, Clone)]
-pub(crate) struct FunctionTable<V>(Rc<HashMap<String, V>>);
+pub(crate) struct FunctionTable<V> {
+    entries: Rc<Entries<V>>,
+    stamp: u64,
+}
 
-impl<V> From<HashMap<String, V>> for FunctionTable<V> {
-    fn from(values: HashMap<String, V>) -> Self {
-        Self(Rc::new(values))
+#[derive(Debug, Clone)]
+enum Entries<V> {
+    Map(HashMap<String, V>),
+    Lazy(LazyEntries<V>),
+}
+
+#[derive(Clone)]
+struct LazyEntries<V> {
+    index: HashMap<String, usize>,
+    cells: Vec<OnceCell<V>>,
+    make: Rc<dyn Fn(usize) -> V>,
+    whole: OnceCell<HashMap<String, V>>,
+}
+
+impl<V> std::fmt::Debug for LazyEntries<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LazyEntries({})", self.index.len())
     }
 }
 
-impl<V> std::ops::Deref for FunctionTable<V> {
+impl<V: Clone> LazyEntries<V> {
+    fn get(&self, index: usize) -> &V {
+        self.cells[index].get_or_init(|| (self.make)(index))
+    }
+
+    fn whole(&self) -> &HashMap<String, V> {
+        self.whole.get_or_init(|| {
+            self.index
+                .iter()
+                .map(|(name, index)| (name.clone(), self.get(*index).clone()))
+                .collect()
+        })
+    }
+}
+
+fn next_table_stamp() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl<V> From<HashMap<String, V>> for FunctionTable<V> {
+    fn from(values: HashMap<String, V>) -> Self {
+        Self {
+            entries: Rc::new(Entries::Map(values)),
+            stamp: next_table_stamp(),
+        }
+    }
+}
+
+impl<V: Clone> std::ops::Deref for FunctionTable<V> {
     type Target = HashMap<String, V>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        match &*self.entries {
+            Entries::Map(map) => map,
+            Entries::Lazy(lazy) => lazy.whole(),
+        }
     }
 }
 
 impl<V: Clone> FunctionTable<V> {
+    /// A table of `names[i]` -> `make(i)`, each value made when first asked
+    /// for. `ready` adds the values that already exist; a name listed in
+    /// `names` wins over one in `ready`.
+    pub(crate) fn lazy(
+        names: impl ExactSizeIterator<Item = String>,
+        make: impl Fn(usize) -> V + 'static,
+        ready: HashMap<String, V>,
+    ) -> Self {
+        let mut index = HashMap::with_capacity(names.len() + ready.len());
+        for (position, name) in names.enumerate() {
+            index.insert(name, position);
+        }
+        let mut cells: Vec<OnceCell<V>> = Vec::new();
+        cells.resize_with(
+            index.values().max().map_or(0, |last| last + 1),
+            OnceCell::new,
+        );
+        for (name, value) in ready {
+            index.entry(name).or_insert_with(|| {
+                cells.push(OnceCell::from(value));
+                cells.len() - 1
+            });
+        }
+        Self {
+            entries: Rc::new(Entries::Lazy(LazyEntries {
+                index,
+                cells,
+                make: Rc::new(make),
+                whole: OnceCell::new(),
+            })),
+            stamp: next_table_stamp(),
+        }
+    }
+
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&V> {
+        match &*self.entries {
+            Entries::Map(map) => map.get(name),
+            Entries::Lazy(lazy) => lazy.index.get(name).map(|index| lazy.get(*index)),
+        }
+    }
+
+    pub(crate) fn contains_key(&self, name: &str) -> bool {
+        match &*self.entries {
+            Entries::Map(map) => map.contains_key(name),
+            Entries::Lazy(lazy) => lazy.index.contains_key(name),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match &*self.entries {
+            Entries::Map(map) => map.len(),
+            Entries::Lazy(lazy) => lazy.index.len(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The map, unshared and built, for a mutation.
+    fn map_mut(&mut self) -> &mut HashMap<String, V> {
+        self.stamp = next_table_stamp();
+        if let Entries::Lazy(lazy) = &*self.entries {
+            self.entries = Rc::new(Entries::Map(lazy.whole().clone()));
+        }
+        match Rc::make_mut(&mut self.entries) {
+            Entries::Map(map) => map,
+            Entries::Lazy(_) => unreachable!("built above"),
+        }
+    }
+
     pub(crate) fn insert(&mut self, name: String, value: V) {
-        Rc::make_mut(&mut self.0).insert(name, value);
+        self.map_mut().insert(name, value);
     }
 
     pub(crate) fn remove(&mut self, name: &str) {
         // A plain unset of a missing variable also probes the function
         // tables. A miss must leave a child sharing its parent's map.
-        if let Some(values) = Rc::get_mut(&mut self.0) {
-            values.remove(name);
-        } else if self.0.contains_key(name) {
-            Rc::make_mut(&mut self.0).remove(name);
+        if self.contains_key(name) {
+            self.map_mut().remove(name);
         }
     }
 }

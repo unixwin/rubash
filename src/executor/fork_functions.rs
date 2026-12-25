@@ -13,7 +13,10 @@ use super::function_body::{function_export_value, FunctionAst};
 use super::*;
 use crate::executor::compound_exec::format_line_spans;
 use crate::executor::function_env::{exported_function_env_name, is_exportable_function_name};
+use crate::shell::state::FunctionTable;
+use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::rc::Rc;
 
 /// Transport key of the block. A `__RUBASH_FORK_*` key: a shell that is not
@@ -28,19 +31,134 @@ const EXPORTED: char = 'i';
 /// would have run at its head: their definition sites are recorded when that
 /// source starts, and the source string gets their text back.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct PendingForkDefinitions(Vec<PendingDefinitionSite>);
+pub(crate) struct PendingForkDefinitions(Option<Rc<ReceivedBlock>>);
 
-#[derive(Debug, Clone)]
-struct PendingDefinitionSite {
-    name: String,
+/// The block as received, and where each entry lies in it.
+#[derive(Debug)]
+pub(crate) struct ReceivedBlock {
+    block: String,
+    entries: Vec<EntryRange>,
+}
+
+#[derive(Debug)]
+struct EntryRange {
+    kind: char,
+    name: Range<usize>,
+    text: Range<usize>,
+    spans: Range<usize>,
     newlines_before: usize,
-    /// Where in the `-c` source the definition was taken out, and what it
-    /// read.
     at: usize,
-    text: String,
+}
+
+impl ReceivedBlock {
+    fn new(block: String) -> Self {
+        let base = block.as_ptr() as usize;
+        let range = |part: &str| {
+            let start = part.as_ptr() as usize - base;
+            start..start + part.len()
+        };
+        let entries = decode_block(&block)
+            .iter()
+            .map(|entry| EntryRange {
+                kind: entry.kind,
+                name: range(entry.name),
+                text: range(entry.text),
+                spans: range(entry.spans),
+                newlines_before: entry.newlines_before,
+                at: entry.at,
+            })
+            .collect();
+        Self { block, entries }
+    }
+
+    fn part(&self, range: &Range<usize>) -> &str {
+        &self.block[range.clone()]
+    }
+
+    fn body(&self, index: usize) -> FunctionBody {
+        let entry = &self.entries[index];
+        let (name, text) = (self.part(&entry.name), self.part(&entry.text));
+        let spans = self.part(&entry.spans).to_string();
+        let body = if entry.kind == EXPORTED {
+            let body = FunctionAst::deferred(name.to_string(), format!("{name} {text}"), spans);
+            body.seed_export_text(text.to_string());
+            body
+        } else {
+            let body = FunctionAst::deferred(name.to_string(), text.to_string(), spans);
+            body.seed_prelude_text(format!("{text}; "), entry.kind == DEFINITION_HEREDOC);
+            body
+        };
+        Rc::new(body)
+    }
+
+    /// The function table and definition shapes: the block's definitions
+    /// over those already imported.
+    pub(in crate::executor) fn tables(
+        self: &Rc<Self>,
+        imported: HashMap<String, FunctionBody>,
+        imported_def_infos: HashMap<String, FunctionDefInfo>,
+    ) -> (FunctionTable<FunctionBody>, FunctionTable<FunctionDefInfo>) {
+        let bodies = self.clone();
+        (
+            FunctionTable::lazy(self.names(), move |index| bodies.body(index), imported),
+            FunctionTable::lazy(
+                self.names(),
+                |_| FunctionDefInfo {
+                    body_kind: Some(crate::parser::FunctionBodyKind::BraceGroup),
+                    def_redirects: Vec::new(),
+                },
+                imported_def_infos,
+            ),
+        )
+    }
+
+    fn names(&self) -> impl ExactSizeIterator<Item = String> + '_ {
+        self.entries
+            .iter()
+            .map(|entry| self.part(&entry.name).to_string())
+    }
+}
+
+/// Everything the two forms of the function table are built from, given that
+/// the block is allowed: the tables (by stamp), the parse gate the printed
+/// text was made under, and the definitions the environment already carries.
+#[derive(Debug, PartialEq)]
+struct ForkKey {
+    functions: u64,
+    def_infos: u64,
+    extglob: bool,
+    env_carried: Vec<String>,
+}
+
+type ForkCache<T> = RefCell<Option<(ForkKey, Rc<T>)>>;
+
+thread_local! {
+    static PRELUDE_CACHE: ForkCache<ForkPrelude> = const { RefCell::new(None) };
+    static EXPORTS_CACHE: ForkCache<ForkExports> = const { RefCell::new(None) };
+}
+
+/// The value built for `key`, building it when the last one was for another.
+fn fork_cached<T: PartialEq + std::fmt::Debug>(
+    cache: &'static std::thread::LocalKey<ForkCache<T>>,
+    key: ForkKey,
+    build: impl Fn() -> T,
+) -> Rc<T> {
+    let held = cache.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|(held, _)| *held == key)
+            .map(|(_, value)| value.clone())
+    });
+    if let Some(value) = held {
+        debug_assert_eq!(*value, build(), "stale function transport");
+        return value;
+    }
+    let value = Rc::new(build());
+    cache.with_borrow_mut(|slot| *slot = Some((key, value.clone())));
+    value
 }
 
 /// The textual part of the prelude plus the block.
+#[derive(Debug, PartialEq)]
 pub(in crate::executor) struct ForkPrelude {
     pub source: String,
     pub block: String,
@@ -49,6 +167,7 @@ pub(in crate::executor) struct ForkPrelude {
 }
 
 /// The block plus the definitions that stay `BASH_FUNC_` entries.
+#[derive(Debug, PartialEq)]
 pub(in crate::executor) struct ForkExports {
     pub block: String,
     pub entries: Vec<(String, String)>,
@@ -162,15 +281,36 @@ impl Executor {
                 .is_none_or(|info| info.def_redirects.is_empty())
     }
 
+    fn fork_key(&self) -> ForkKey {
+        let mut env_carried: Vec<String> =
+            self.env_carried_function_exports().into_iter().collect();
+        env_carried.sort_unstable();
+        ForkKey {
+            functions: self.shell_state.functions.stamp(),
+            def_infos: self.shell_state.function_def_infos.stamp(),
+            extglob: crate::lexer::parse_extended_glob(),
+            env_carried,
+        }
+    }
+
     /// The definitions background_function_prelude spells out, split into
-    /// the text the child still has to read and the block.
-    pub(in crate::executor) fn fork_prelude(&self) -> ForkPrelude {
+    /// the text the child still has to read and the block. Built once per
+    /// state of the table.
+    pub(in crate::executor) fn fork_prelude(&self) -> Rc<ForkPrelude> {
+        if !self.fork_block_allowed() {
+            return Rc::new(self.build_fork_prelude(false));
+        }
+        fork_cached(&PRELUDE_CACHE, self.fork_key(), || {
+            self.build_fork_prelude(true)
+        })
+    }
+
+    fn build_fork_prelude(&self, allowed: bool) -> ForkPrelude {
         let mut prelude = ForkPrelude {
             source: String::new(),
             block: String::new(),
             textual: Vec::new(),
         };
-        let allowed = self.fork_block_allowed();
         let mut newlines = 0usize;
         for (name, body) in self.background_prelude_function_entries() {
             let (chunk, heredoc) = self.function_prelude_chunk(name, body);
@@ -209,11 +349,20 @@ impl Executor {
 
     /// The function table for the spawns that hand it over as exported
     /// definitions: the block, and the `BASH_FUNC_` entries for the rest.
-    pub(in crate::executor) fn fork_exported_functions(&self) -> ForkExports {
+    /// Built once per state of the table.
+    pub(in crate::executor) fn fork_exported_functions(&self) -> Rc<ForkExports> {
+        if !self.fork_block_allowed() {
+            return Rc::new(self.build_fork_exports(false));
+        }
+        fork_cached(&EXPORTS_CACHE, self.fork_key(), || {
+            self.build_fork_exports(true)
+        })
+    }
+
+    fn build_fork_exports(&self, allowed: bool) -> ForkExports {
         let mut block = String::new();
         let mut entries = Vec::new();
         let mut textual = Vec::new();
-        let allowed = self.fork_block_allowed();
         let spanned: std::collections::HashSet<&str> = self
             .background_prelude_function_entries()
             .into_iter()
@@ -255,60 +404,28 @@ impl Executor {
         }
     }
 
-    /// Child side: put the block's definitions into the function table.
-    /// Returns the `BASH_FUNC_` carriers the exported definitions replace.
-    pub(in crate::executor) fn install_fork_function_block(
-        block: &str,
+    /// Child side: take in the block. Returns it for `received_tables`, and
+    /// the `BASH_FUNC_` carriers its exported definitions replace.
+    pub(in crate::executor) fn receive_fork_function_block(
+        block: String,
         env_vars: &mut crate::shell::var_table::VarTable,
-        functions: &mut HashMap<String, FunctionBody>,
-        def_infos: &mut HashMap<String, FunctionDefInfo>,
         pending: &mut PendingForkDefinitions,
-    ) -> Vec<(String, String)> {
-        let entries = decode_block(block);
-        functions.reserve(entries.len());
-        def_infos.reserve(entries.len());
+    ) -> (Rc<ReceivedBlock>, Vec<(String, String)>) {
+        let received = Rc::new(ReceivedBlock::new(block));
         let mut carriers = Vec::new();
         let mut exported = Vec::new();
         let mut defined = std::collections::HashSet::new();
-        for entry in &entries {
-            let name = entry.name.to_string();
-            let body = if entry.kind == EXPORTED {
-                let body = FunctionAst::deferred(
-                    name.clone(),
-                    format!("{name} {}", entry.text),
-                    entry.spans.to_string(),
-                );
-                body.seed_export_text(entry.text.to_string());
-                carriers.push((exported_function_env_name(&name), entry.text.to_string()));
-                exported.push(entry.name);
-                body
+        for entry in &received.entries {
+            let name = received.part(&entry.name);
+            if entry.kind == EXPORTED {
+                carriers.push((
+                    exported_function_env_name(name),
+                    received.part(&entry.text).to_string(),
+                ));
+                exported.push(name);
             } else {
-                let body = FunctionAst::deferred(
-                    name.clone(),
-                    entry.text.to_string(),
-                    entry.spans.to_string(),
-                );
-                body.seed_prelude_text(
-                    format!("{}; ", entry.text),
-                    entry.kind == DEFINITION_HEREDOC,
-                );
-                pending.0.push(PendingDefinitionSite {
-                    name: name.clone(),
-                    newlines_before: entry.newlines_before,
-                    at: entry.at,
-                    text: entry.text.to_string(),
-                });
-                defined.insert(entry.name);
-                body
-            };
-            def_infos.insert(
-                name.clone(),
-                FunctionDefInfo {
-                    body_kind: Some(crate::parser::FunctionBodyKind::BraceGroup),
-                    def_redirects: Vec::new(),
-                },
-            );
-            functions.insert(name, Rc::new(body));
+                defined.insert(name);
+            }
         }
         // One rewrite of each name list: a mark per definition re-scans the
         // list every time.
@@ -319,35 +436,51 @@ impl Executor {
         // input (define_function unmarks it).
         if !defined.is_empty() {
             remove_listed_names(env_vars, UNSTREAMED_FUNCTION_BODIES, &defined);
+            pending.0 = Some(received.clone());
         }
-        carriers
+        (received, carriers)
     }
 
     /// What running the block's `name() {` definitions at the head of the
     /// `-c` source would have left behind: their definition sites, their
     /// text in BASH_EXECUTION_STRING, and status 0.
     pub(crate) fn place_fork_function_definitions(&mut self, line_offset: usize) {
-        if self.pending_fork_definitions.0.is_empty() {
+        let Some(received) = self.pending_fork_definitions.0.take() else {
             return;
-        }
+        };
         let source = self.definition_source();
-        let pending = std::mem::take(&mut self.pending_fork_definitions).0;
         if let Some(stripped) = self.shell_state.env_vars.get("BASH_EXECUTION_STRING") {
-            let whole = restore_definitions(stripped, &pending);
+            let whole = restore_definitions(stripped, &received);
             self.shell_state
                 .env_vars
                 .insert("BASH_EXECUTION_STRING".to_string(), whole);
         }
-        for site in pending {
-            let line = line_offset + 1 + site.newlines_before;
-            self.shell_state.function_definition_locations.insert(
-                site.name,
-                FunctionDefinitionLocation {
-                    line,
-                    source: source.clone(),
-                    body_open_line: Some(line),
-                },
+        let sites = received.clone();
+        let location = move |index: usize| {
+            let line = line_offset + 1 + sites.entries[index].newlines_before;
+            FunctionDefinitionLocation {
+                line,
+                source: source.clone(),
+                body_open_line: Some(line),
+            }
+        };
+        let defined: Vec<usize> = (0..received.entries.len())
+            .filter(|index| received.entries[*index].kind != EXPORTED)
+            .collect();
+        let names = |index: &usize| received.part(&received.entries[*index].name).to_string();
+        if self.shell_state.function_definition_locations.is_empty() {
+            let indexes = defined.clone();
+            self.shell_state.function_definition_locations = FunctionTable::lazy(
+                defined.iter().map(names),
+                move |position| location(indexes[position]),
+                HashMap::new(),
             );
+        } else {
+            for index in &defined {
+                self.shell_state
+                    .function_definition_locations
+                    .insert(names(index), location(*index));
+            }
         }
         self.exit_code = 0;
     }
@@ -355,18 +488,25 @@ impl Executor {
 
 /// The source with each taken-out definition back in place of the newlines
 /// left for it.
-fn restore_definitions(stripped: &str, pending: &[PendingDefinitionSite]) -> String {
-    let extra: usize = pending.iter().map(|site| site.text.len() + 2).sum();
+fn restore_definitions(stripped: &str, received: &ReceivedBlock) -> String {
+    let sites = || {
+        received
+            .entries
+            .iter()
+            .filter(|entry| entry.kind != EXPORTED)
+    };
+    let extra: usize = sites().map(|site| site.text.len() + 2).sum();
     let mut whole = String::with_capacity(stripped.len() + extra);
     let mut copied = 0;
-    for site in pending {
+    for site in sites() {
         let Some(before) = stripped.get(copied..site.at) else {
             return stripped.to_string();
         };
+        let text = received.part(&site.text);
         whole.push_str(before);
-        whole.push_str(&site.text);
+        whole.push_str(text);
         whole.push_str("; ");
-        copied = site.at + site.text.matches('\n').count();
+        copied = site.at + text.matches('\n').count();
     }
     whole.push_str(stripped.get(copied..).unwrap_or_default());
     whole
@@ -442,14 +582,12 @@ mod tests {
 
     #[test]
     fn taken_out_definitions_are_restored_in_place() {
-        let site = |at, text: &str| PendingDefinitionSite {
-            name: String::new(),
-            newlines_before: 0,
-            at,
-            text: text.to_string(),
-        };
+        let mut block = String::new();
+        push_entry(&mut block, DEFINITION, "a", "a() { b\nc; }", "", 0, 0);
+        push_entry(&mut block, EXPORTED, "e", "() { :; }", "", 0, 0);
+        push_entry(&mut block, DEFINITION, "d", "d() { :; }", "", 1, 1);
         assert_eq!(
-            restore_definitions("\nx; :", &[site(0, "a() { b\nc; }"), site(1, "d() { :; }")]),
+            restore_definitions("\nx; :", &ReceivedBlock::new(block)),
             "a() { b\nc; }; d() { :; }; x; :"
         );
     }

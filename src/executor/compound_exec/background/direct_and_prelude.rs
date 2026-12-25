@@ -416,7 +416,9 @@ impl Executor {
     /// carrier (the parent redefined the function after importing it)
     /// renders differently and does not skip: the prelude's fresh
     /// rendering wins, exactly the body GNU's fork would carry.
-    fn env_carried_function_exports(&self) -> std::collections::HashSet<String> {
+    pub(in crate::executor) fn env_carried_function_exports(
+        &self,
+    ) -> std::collections::HashSet<String> {
         let mut carried = std::collections::HashSet::new();
         for (env_name, value) in self.session_env_pairs() {
             let Some(name) = imported_function_name(&env_name) else {
