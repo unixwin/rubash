@@ -96,7 +96,7 @@ fn byte_locale_literal_private_use_beside_multibyte() {
 #[test]
 fn private_use_sentinel_before_an_invalid_byte() {
     check(
-        r##"p=$'\356\200\200\356'; v=$p$'\207\203cbc'; printf '%s|' "${v#$p}" "${v##"$p"}" "${v#$p?}" | od -An -tx1"##,
+        r##"p=$'\356\200\200\356'; v=$'\356\200\200\356\207\203cbc'; printf '%s|' "${v#$p}" "${v##"$p"}" "${v#$p?}" | od -An -tx1"##,
         " 87 83 63 62 63 7c 87 83 63 62 63 7c 83 63 62 63\n 7c\n",
     );
 }
