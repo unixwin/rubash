@@ -549,3 +549,31 @@ fn dynamic_fd_allocation_reuses_holes_up_to_the_soft_limit() {
     );
     assert_eq!(text(&out.stdout), "49\n20\n21\n35\n50\n54\n55\n2 unset\n");
 }
+
+#[test]
+fn numbered_redirects_keep_persistent_and_temporary_bindings_separate() {
+    let dir = scratch_dir("numbered-redirects");
+    let out = run_in(
+        &dir,
+        r#"exec 3>first
+           printf 'persist\n' >&3
+           echo visible 3>side
+           printf 'still-open\n' >&3
+           exec 3>&- 2>errlog
+           exec 9<first
+           read -u 9 -r a
+           read -u 9 -r b
+           exec 9<&-
+           printf '%s:%s\n' "$a" "$b""#,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"visible\npersist:still-open\n");
+    assert!(out.stderr.is_empty());
+    assert_eq!(
+        std::fs::read(dir.join("first")).unwrap(),
+        b"persist\nstill-open\n"
+    );
+    for file in ["side", "errlog"] {
+        assert_eq!(std::fs::metadata(dir.join(file)).unwrap().len(), 0);
+    }
+}
