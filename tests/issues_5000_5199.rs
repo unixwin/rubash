@@ -10,3 +10,5 @@ mod issue5097_5123_comsub_exit_trap_fd_combo;
 mod issue5122_comsub_exit_trap_ran_isolation;
 #[path = "issues_5000_5199/issue5175_assignment_expanded_name_backslashes.rs"]
 mod issue5175_assignment_expanded_name_backslashes;
+#[path = "issues_5000_5199/issue5199_read_rsn1_esc_sequence.rs"]
+mod issue5199_read_rsn1_esc_sequence;

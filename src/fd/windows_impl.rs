@@ -1221,6 +1221,15 @@ pub fn enter_console_noecho_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
 
 /// Enter per-character console read mode. Returns `None` (and changes
 /// nothing) when `h` is not a console handle.
+///
+/// rubash#5199 / niubash#1391: enable `ENABLE_VIRTUAL_TERMINAL_INPUT` along
+/// with clearing `ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT` so Windows ConPTY
+/// delivers raw ESC (`0x1b`) and CSI arrow-key sequences (`\x1b[B`, etc.)
+/// through `ReadFile` instead of translating them into `UnicodeChar == 0`
+/// virtual-key events or swallowing bare `ESC` into Alt-modified keystrokes.
+/// Falls back to the legacy mode without `ENABLE_VIRTUAL_TERMINAL_INPUT` on
+/// pre-VT consoles that reject `0x0200`. `ConsoleOnecharGuard::drop` restores
+/// `saved_mode` on exit.
 pub fn enter_console_onechar_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
     if !is_console_handle(h) {
         return None;
@@ -1230,8 +1239,10 @@ pub fn enter_console_onechar_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
         return None;
     }
     let saved = mode;
-    let raw = mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
-    if unsafe { sys_set_console_mode(h, raw) } == 0 {
+    let (preferred, fallback) = super::windows_console_onechar_modes(saved);
+    if unsafe { sys_set_console_mode(h, preferred) } == 0
+        && unsafe { sys_set_console_mode(h, fallback) } == 0
+    {
         return None;
     }
     Some(ConsoleOnecharGuard {
