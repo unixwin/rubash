@@ -472,6 +472,35 @@ done"#;
     }
 
     #[test]
+    fn printf_v_into_an_array_writes_element_zero() {
+        // Expected values are GNU bash 5.3.20 output.
+        for (script, expected) in [
+            ("declare -A m; printf -v m %s qqq; r=${m[0]}", "qqq"),
+            (
+                "declare -A n=([k]=v); printf -v n %s zz; r=\"${n[0]} ${n[k]} ${#n[@]}\"",
+                "zz v 2",
+            ),
+            (
+                "a=(1 2); printf -v a %s q; r=\"${a[0]} ${a[1]} ${#a[@]}\"",
+                "q 2 2",
+            ),
+            (
+                "a=(5 6); ((a[1]++)); printf -v a %d 8; r=\"$((a[0])) $((a[1]))\"",
+                "8 7",
+            ),
+            (
+                "a=(1 2); declare -n p=a; printf -v p %s q; r=\"${a[*]}\"",
+                "q 2",
+            ),
+        ] {
+            let mut executor = Executor::new();
+            let ast = crate::parser::parse(&crate::lexer::tokenize(script));
+            executor.execute_ast(&ast).unwrap();
+            assert_eq!(executor.get_env("r").as_deref(), Some(expected), "{script}");
+        }
+    }
+
+    #[test]
     fn printf_percent_n_into_an_array_keeps_both_copies() {
         // Arithmetic leaves the typed cells trusted, so a %n that only
         // replaced the string left reads on the old array.

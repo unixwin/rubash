@@ -720,10 +720,24 @@ fn assign_printf_output(
     // printf_output_to_storage) applies after the attribute transform,
     // at the last step before storage.
     let output = printf_output_to_storage(&printf_attribute_value(env_vars, name, output));
-    if let Some(store) = variables {
-        let _ = store.set_scalar(name, output.clone());
+    // GNU bind_variable on an array writes element 0 and keeps the others.
+    // The typed cell follows the mirror, or `${name[0]}` reads the old array.
+    if is_marked(env_vars, "__RUBASH_ASSOC_VARS", name) {
+        assign_printf_assoc_element(env_vars, name, "0", output);
+        if let (Some(store), Some(mirror)) = (variables, env_vars.get(name)) {
+            crate::executor::sync_typed_assoc_storage(store, name, mirror);
+        }
+    } else if is_marked(env_vars, "__RUBASH_ARRAY_VARS", name) {
+        assign_printf_indexed_element(env_vars, name, 0, output);
+        if let (Some(store), Some(mirror)) = (variables, env_vars.get(name)) {
+            crate::executor::sync_typed_indexed_storage(store, name, mirror);
+        }
+    } else {
+        if let Some(store) = variables {
+            let _ = store.set_scalar(name, output.clone());
+        }
+        env_vars.insert(name.to_string(), output);
     }
-    env_vars.insert(name.to_string(), output);
     // rubash#2905: the scalar bind retires the declared-unset bit.
     env_vars.unmark_name(crate::executor::DECLARED_UNSET_VARS, name);
     // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551):
