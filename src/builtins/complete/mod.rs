@@ -2633,21 +2633,22 @@ where
     // dequoted word literally, as GNU does — unescaping there
     // rewrites `a\b` to `ab` and wordlist candidates
     // false-match (rubash#2905 rework).
-    let dequoted = dequote_completion_word(parsed.word());
-    let dequoted_word = if parsed.actions & CA_FILE != 0 {
-        // Inside a live completion attempt the filename generator works
-        // on GNU's own dequoting of the word (which knows the quote the
-        // completed word sits in); a command-line compgen keeps the
-        // backslash-unescape pass below.
+    let dequoted_word = if parsed.actions & (CA_FILE | CA_DIRECTORY) != 0 {
+        // Inside a live completion attempt both the filename and directory
+        // generators work on GNU's own dequoting of the word (pcomplete.c:693
+        // `pcomp_filename_completion_function`, which knows the quote the
+        // completed word sits in); a command-line compgen preserves literal
+        // quote characters in filenames while keeping the #2905
+        // backslash-unescape pass below (rubash#4686).
         match dynamic
             .as_ref()
             .and_then(|dynamic| dynamic.completion_quote.as_ref())
         {
             Some(context) => pcomp_filename_word(parsed.word(), context),
-            None => glob_unescape_word(&dequoted),
+            None => glob_unescape_word(parsed.word()),
         }
     } else {
-        dequoted
+        dequote_completion_word(parsed.word())
     };
     let mut candidates = apply_completion_actions(
         parsed.actions,

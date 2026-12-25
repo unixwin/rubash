@@ -156,4 +156,124 @@ mod quoted_word_cases {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// rubash#4686: `compgen -d` (CA_DIRECTORY, e.g. `_comp_cmd_cd` / `test_cd.py`)
+    /// inside a completion attempt must use `pcomp_filename_word` just like
+    /// `compgen -f` (GNU pcomplete.c:693 `pcomp_filename_completion_function`).
+    #[test]
+    fn compgen_directory_action_inside_an_attempt_matches_the_open_quote_word() {
+        let (dir, env) = quoted_fixture("compgen-dir");
+        for sub in ["q b", "q$b", "q&b", "q'b", "qab"] {
+            std::fs::create_dir_all(dir.join(sub).join("sub")).unwrap();
+        }
+        let aliases = HashMap::new();
+        let (fns, jobs): (Vec<String>, Vec<JobCandidate>) = (Vec::new(), Vec::new());
+        let underlay = crate::shell::var_table::TempenvListingUnderlay::new();
+        for (line, word, expected) in [
+            ("d \"q b/", "\\\"q\\ b/", "q b/sub"),
+            ("d \"q\\$b/", "\\\"q\\\\\\$b/", "q$b/sub"),
+            ("d \"q&b/", "\\\"q\\&b/", "q&b/sub"),
+            ("d \"q'b/", "\\\"q\\'b/", "q'b/sub"),
+            ("d 'q$b/", "q$b/", "q$b/sub"),
+            ("d q\\ b/", "q\\\\\\ b/", "q b/sub"),
+            ("d \"qab/", "\\\"qab/", "qab/sub"),
+        ] {
+            let dynamic = CompgenDynamic {
+                completion_quote: Some(completion_quote_context(line, line.len(), &line[2..])),
+                ..Default::default()
+            };
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let status = execute_compgen_with_dynamic(
+                &["-d".to_string(), "--".to_string(), word.to_string()],
+                &env,
+                &aliases,
+                &fns,
+                &jobs,
+                "compgen",
+                Some(dynamic),
+                &underlay,
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&out),
+                format!("{expected}\n"),
+                "{line:?} / {word:?}"
+            );
+            assert_eq!(status, EXECUTION_SUCCESS, "{line:?} / {word:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// rubash#4686: standalone `compgen -f` / `compgen -d` (outside a live
+    /// completion attempt) must preserve literal quote characters in filenames
+    /// instead of stripping them via `dequote_completion_word`.
+    #[test]
+    fn compgen_standalone_file_and_directory_preserve_literal_quotes() {
+        let (dir, env) = quoted_fixture("compgen-standalone");
+        let aliases = HashMap::new();
+        let (fns, jobs): (Vec<String>, Vec<JobCandidate>) = (Vec::new(), Vec::new());
+        let underlay = crate::shell::var_table::TempenvListingUnderlay::new();
+
+        for (flag, word, expected) in [
+            ("-f", "q'b/e", Some("q'b/e\n")),
+            ("-d", "q'b", Some("q'b\n")),
+            ("-f", "\"\"", None),
+        ] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let status = execute_compgen_with_dynamic(
+                &[flag.to_string(), "--".to_string(), word.to_string()],
+                &env,
+                &aliases,
+                &fns,
+                &jobs,
+                "compgen",
+                None,
+                &underlay,
+                &mut out,
+                &mut err,
+            )
+            .unwrap();
+            match expected {
+                Some(want) => {
+                    assert_eq!(String::from_utf8_lossy(&out), want, "{flag} {word:?}");
+                    assert_eq!(status, EXECUTION_SUCCESS, "{flag} {word:?}");
+                }
+                None => {
+                    assert_eq!(String::from_utf8_lossy(&out), "", "{flag} {word:?}");
+                    assert_eq!(status, EXECUTION_FAILURE, "{flag} {word:?}");
+                }
+            }
+        }
+
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(dir.join("q\"b")).unwrap();
+            std::fs::write(dir.join("q\"b").join("e\""), "x").unwrap();
+            for (flag, word, want) in [("-f", "q\"b/e", "q\"b/e\"\n"), ("-d", "q\"b", "q\"b\n")] {
+                let mut out = Vec::new();
+                let mut err = Vec::new();
+                let status = execute_compgen_with_dynamic(
+                    &[flag.to_string(), "--".to_string(), word.to_string()],
+                    &env,
+                    &aliases,
+                    &fns,
+                    &jobs,
+                    "compgen",
+                    None,
+                    &underlay,
+                    &mut out,
+                    &mut err,
+                )
+                .unwrap();
+                assert_eq!(String::from_utf8_lossy(&out), want, "{flag} {word:?}");
+                assert_eq!(status, EXECUTION_SUCCESS, "{flag} {word:?}");
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
