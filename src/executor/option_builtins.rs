@@ -18,15 +18,38 @@ impl Executor {
             self.write_buffered_builtin_output(cmd, &[], &[])?;
             return Ok(0);
         }
+        if args.is_empty()
+            && crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "hashall")
+            && self
+                .shell_state
+                .env_vars
+                .get("__RUBASH_HASH_TABLE")
+                .is_none_or(String::is_empty)
+        {
+            // GNU builtins/hash.def:141-144 (rubash#1054): POSIX mode is silent
+            // when listing an empty hash table.
+            if crate::builtins::set::shell_option_enabled(&self.shell_state.env_vars, "posix") {
+                self.write_buffered_builtin_output(cmd, &[], &[])?;
+            } else {
+                // Route non-empty listing through the ordered chunk path so
+                // stdout write failures (e.g. /dev/full) emit the builtin
+                // diagnostic and fold exit status to 1.
+                let log = super::trap_stack_builtins::OrderedOutputLog::new();
+                let _ = log.stdout_writer().write_all(b"hash: hash table empty\n");
+                self.write_buffered_builtin_output_chunks(cmd, &log)?;
+            }
+            return Ok(0);
+        }
         // TODO(redir.c/builtins/hash.def): Redirections are command-level in
         // Bash. This covers `hash -t cat 2>/dev/null` from builtins9.sub.
         let log = super::trap_stack_builtins::OrderedOutputLog::new();
         let prolog_parts = self.diagnostic_prolog_parts();
         // GNU hash.def never hashes builtins or functions (rubash#1215);
-        // the pure builtin cannot see either set, so supply their union.
-        let mut unhashable_names: std::collections::HashSet<String> =
-            self.shell_state.functions.keys().cloned().collect();
-        unhashable_names.extend(builtin_names().iter().map(|name| name.to_string()));
+        // borrow functions and sorted builtin_names() without cloning into a HashSet.
+        let functions = &self.shell_state.functions;
+        let is_unhashable = |name: &str| {
+            functions.contains_key(name) || builtin_names().binary_search(&name).is_ok()
+        };
         let status = if let Some(row) = super::builtin_table::builtin_table_row("hash") {
             let mut stdout = log.stdout_writer();
             let mut stderr = log.stderr_writer();
@@ -35,7 +58,7 @@ impl Executor {
                 row,
                 &cmd.words[1..],
                 &mut self.shell_state.env_vars,
-                &unhashable_names,
+                is_unhashable,
                 &mut diag,
                 &mut stdout,
                 &prolog_parts,
@@ -53,6 +76,30 @@ impl Executor {
         &mut self,
         cmd: &CommandNode,
     ) -> Result<i32, ExecuteError> {
+        let args = &cmd.words[1..];
+        if args.len() == 2 && is_fast_shopt_option(&args[1]) {
+            match args[0].as_str() {
+                "-q" => {
+                    let status = i32::from(!crate::builtins::shopt::option_enabled(
+                        &self.shell_state.env_vars,
+                        &args[1],
+                    ));
+                    self.write_buffered_builtin_output(cmd, &[], &[])?;
+                    return Ok(status);
+                }
+                "-s" | "-u" => {
+                    let enable = args[0] == "-s";
+                    let _ = crate::builtins::shopt::set_option(
+                        &mut self.shell_state.env_vars,
+                        &args[1],
+                        enable,
+                    );
+                    self.write_buffered_builtin_output(cmd, &[], &[])?;
+                    return Ok(0);
+                }
+                _ => {}
+            }
+        }
         let log = super::trap_stack_builtins::OrderedOutputLog::new();
         let prolog_parts = self.diagnostic_prolog_parts();
         let mut o_writes: Vec<(String, bool)> = Vec::new();
@@ -194,4 +241,60 @@ impl Executor {
         self.write_buffered_builtin_output(cmd, &stdout, &stderr)?;
         Ok(status)
     }
+}
+
+/// Standard shopt options that need no executor-side special hooks
+/// (excludes `login_shell`, `extdebug`, `restricted_shell`, and `compatNN`).
+fn is_fast_shopt_option(name: &str) -> bool {
+    matches!(
+        name,
+        "array_expand_once"
+            | "assoc_expand_once"
+            | "autocd"
+            | "cdable_vars"
+            | "cdspell"
+            | "checkhash"
+            | "checkjobs"
+            | "checkwinsize"
+            | "cmdhist"
+            | "complete_fullquote"
+            | "direxpand"
+            | "dirspell"
+            | "dotglob"
+            | "execfail"
+            | "expand_aliases"
+            | "extglob"
+            | "extquote"
+            | "failglob"
+            | "force_fignore"
+            | "globasciiranges"
+            | "globskipdots"
+            | "globstar"
+            | "gnu_errfmt"
+            | "histappend"
+            | "histreedit"
+            | "histverify"
+            | "hostcomplete"
+            | "huponexit"
+            | "inherit_errexit"
+            | "interactive_comments"
+            | "lastpipe"
+            | "lithist"
+            | "localvar_inherit"
+            | "localvar_unset"
+            | "mailwarn"
+            | "no_empty_cmd_completion"
+            | "nocaseglob"
+            | "nocasematch"
+            | "noexpand_translation"
+            | "nullglob"
+            | "patsub_replacement"
+            | "progcomp"
+            | "progcomp_alias"
+            | "promptvars"
+            | "shift_verbose"
+            | "sourcepath"
+            | "varredir_close"
+            | "xpg_echo"
+    )
 }

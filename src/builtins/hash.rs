@@ -42,17 +42,18 @@ pub(crate) fn check_hashing_enabled(env_vars: &VarTable, diag: &mut Diag<'_>) ->
     true
 }
 
-pub(crate) fn execute_with_io_and_functions<'a, W>(
+pub(crate) fn execute_with_io_and_functions<'a, W, F>(
     row: &'a BuiltinRow,
     args: &'a [String],
     env_vars: &mut VarTable,
-    unhashable_names: &std::collections::HashSet<String>,
+    is_unhashable: F,
     diag: &mut Diag<'a>,
     stdout: &mut W,
     prolog: &PrologParts,
 ) -> io::Result<i32>
 where
     W: Write,
+    F: Fn(&str) -> bool,
 {
     if !check_hashing_enabled(env_vars, diag) {
         return Ok(EXECUTION_FAILURE);
@@ -386,7 +387,7 @@ where
             // reports not found (rubash#1215). Reserved words are NOT
             // skipped: GNU reports `hash: if: not found` for them, which
             // the PATH search below produces naturally.
-            if unhashable_names.contains(name) {
+            if is_unhashable(name) {
                 continue;
             }
             // Drop any stale remembered location so the PATH scan is
