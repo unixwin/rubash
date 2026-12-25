@@ -181,6 +181,10 @@ fn source_compound_words_keep_their_value() {
         "declare -A m=([\"\\\"\"]=$'x\\ty\\'z' [\"]\"]=\"x\\\" [1]=\\\"y\" [$'q\\nq']=\"\\$'\" )\n",
     );
     check(
+        r##"declare -A m; m=(['"']=1 ["]"]='x" [1]="y' [$'q\nq']=2); declare -p m"##,
+        "declare -A m=([\"\\\"\"]=\"1\" [\"]\"]=\"x\\\" [1]=\\\"y\" [$'q\\nq']=\"2\" )\n",
+    );
+    check(
         r##"declare -A m=([a]=$' \' =\'' [b]=c); declare -p m"##,
         "declare -A m=([b]=\"c\" [a]=\" ' ='\" )\n",
     );
