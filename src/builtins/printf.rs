@@ -64,7 +64,7 @@ struct FormatSpec {
 enum PrintfSegment {
     /// Final bytes handed to fd 1 in one write — exactly where GNU's
     /// line-buffered stdout would flush (see PrintfOutput::settle).
-    Bytes(Vec<u8>),
+    Bytes(std::ops::Range<usize>),
     Error(String),
     /// GNU printf.def:819 checks `ferror (stdout)` once per rendering
     /// pass, so a failed fd-1 write aborts the builtin at a PASS
@@ -85,8 +85,10 @@ struct RenderedPrintf {
     /// (rubash#3324), but `printf '%d,' 5 bad 7` -> diagnostic, 5,0,7,
     /// because nothing reached write(2) before the diagnostic.
     segments: Vec<PrintfSegment>,
+    /// Stream bytes in production order. Flush segments index this buffer.
+    bytes: Vec<u8>,
     /// `-v` mode: the converted text (shell-text transport). Stream mode
-    /// leaves it empty; the bytes live in the Bytes segments.
+    /// leaves it empty.
     var_text: String,
     /// Exit status: EXECUTION_FAILURE when GNU printf.def's global
     /// `conversion_error' was set (printf.def:826-827) or an error-class
@@ -385,8 +387,8 @@ where
     let mut pass_boundary = pass_boundary;
     for segment in &rendered.segments {
         match segment {
-            PrintfSegment::Bytes(bytes) => {
-                stdout.write_all(bytes)?;
+            PrintfSegment::Bytes(range) => {
+                stdout.write_all(&rendered.bytes[range.clone()])?;
             }
             PrintfSegment::Error(body) => {
                 writeln!(stderr, "{body}")?;
@@ -1052,9 +1054,10 @@ struct PrintfOutput {
     segments: Vec<PrintfSegment>,
     /// `-v`: the accumulated value, shell-text transport.
     var: Option<String>,
-    /// Stream mode: bytes accepted by the modelled stdio buffer but not
-    /// yet handed to write(2).
-    pending: Vec<u8>,
+    /// Retain each byte once. A flush records its range without copying
+    /// a line into another allocation or shifting the remaining bytes.
+    bytes: Vec<u8>,
+    pending_start: usize,
     /// GNU `tw`: bytes produced in the current pass (printf.def:368 resets
     /// it per pass; PC adds 1 per byte, PF adds printf's byte count).
     pass_bytes: usize,
@@ -1066,7 +1069,8 @@ impl PrintfOutput {
         PrintfOutput {
             segments: Vec::new(),
             var: to_var.then(String::new),
-            pending: Vec::new(),
+            bytes: Vec::new(),
+            pending_start: 0,
             pass_bytes: 0,
             conversion_error: false,
         }
@@ -1074,7 +1078,9 @@ impl PrintfOutput {
 
     fn begin_pass(&mut self) {
         self.pass_bytes = 0;
-        self.segments.push(PrintfSegment::PassBoundary);
+        if self.var.is_none() {
+            self.segments.push(PrintfSegment::PassBoundary);
+        }
     }
 
     /// Emit converted or literal text (shell-text transport).
@@ -1087,54 +1093,51 @@ impl PrintfOutput {
             var.push_str(text);
             return;
         }
-        let start = self.pending.len();
-        escape::append_raw_bytes(&mut self.pending, text);
-        self.pass_bytes += self.pending.len() - start;
+        let start = self.bytes.len();
+        escape::append_raw_bytes(&mut self.bytes, text);
+        self.pass_bytes += self.bytes.len() - start;
         self.settle(start);
     }
 
     /// Hand the buffer to write(2) wherever glibc's line-buffered putc
     /// would: a newline flushes through itself, and a byte arriving at a
     /// full buffer flushes the full buffer first. `start` is where the
-    /// newly appended bytes begin; everything before it is a pending
-    /// partial line shorter than the buffer.
+    /// newly appended bytes begin. The pending partial line can already
+    /// fill the buffer before the next byte arrives.
     fn settle(&mut self, start: usize) {
-        let len = self.pending.len();
-        let mut cut = 0;
+        let len = self.bytes.len();
+        let mut cut = self.pending_start;
         let mut index = start;
         while index < len {
             let limit = cut + STDIO_BUFSIZ;
             let scan_end = len.min(limit);
-            if let Some(offset) = self.pending[index..scan_end]
+            if let Some(offset) = self.bytes[index..scan_end]
                 .iter()
                 .position(|&byte| byte == b'\n')
             {
                 let newline = index + offset;
-                self.segments
-                    .push(PrintfSegment::Bytes(self.pending[cut..=newline].to_vec()));
+                self.segments.push(PrintfSegment::Bytes(cut..newline + 1));
                 cut = newline + 1;
                 index = cut;
                 continue;
             }
             if len > limit {
-                self.segments
-                    .push(PrintfSegment::Bytes(self.pending[cut..limit].to_vec()));
+                self.segments.push(PrintfSegment::Bytes(cut..limit));
                 cut = limit;
                 index = limit;
                 continue;
             }
             break;
         }
-        if cut > 0 {
-            self.pending.drain(..cut);
-        }
+        self.pending_start = cut;
     }
 
     /// PRETURN's fflush (printf.def:127-128).
     fn finish(&mut self) {
-        if !self.pending.is_empty() {
-            let rest = std::mem::take(&mut self.pending);
-            self.segments.push(PrintfSegment::Bytes(rest));
+        if self.pending_start < self.bytes.len() {
+            self.segments
+                .push(PrintfSegment::Bytes(self.pending_start..self.bytes.len()));
+            self.pending_start = self.bytes.len();
         }
     }
 
@@ -1149,7 +1152,19 @@ fn render(
     env_vars: &mut crate::shell::var_table::VarTable,
     to_var: bool,
 ) -> RenderedPrintf {
-    let ops = program::compile(format);
+    // An empty format still starts one pass but has no ops to cache.
+    if format.is_empty() {
+        return render_program(&[], args, env_vars, to_var);
+    }
+    program::with_compiled(format, |ops| render_program(ops, args, env_vars, to_var))
+}
+
+fn render_program(
+    ops: &[program::Op],
+    args: &[&str],
+    env_vars: &mut crate::shell::var_table::VarTable,
+    to_var: bool,
+) -> RenderedPrintf {
     let mut out = PrintfOutput::new(to_var);
     let mut prefix = LazyPrefix(None);
     let mut arg_index = 0;
@@ -1164,8 +1179,7 @@ fn render(
     loop {
         let before_arg = arg_index;
         out.begin_pass();
-        if let Some(status) = run_pass(&ops, args, &mut arg_index, &mut out, &mut prefix, env_vars)
-        {
+        if let Some(status) = run_pass(ops, args, &mut arg_index, &mut out, &mut prefix, env_vars) {
             stopped = Some(status);
             break;
         }
@@ -1185,6 +1199,7 @@ fn render(
     };
     RenderedPrintf {
         segments: out.segments,
+        bytes: out.bytes,
         var_text: out.var.unwrap_or_default(),
         status,
     }
@@ -1319,7 +1334,9 @@ fn run_pass(
                 // (sh_invalidnum, value 0). printf.tests line 388.
                 let arg_present = *arg_index < args.len();
                 let value = next_arg(args, arg_index);
-                let (rendered, stop_output, diagnostics) = format_value(value, spec, arg_present);
+                let mut scratch = [0; 64];
+                let (rendered, stop_output, diagnostics) =
+                    format_value(value, spec, arg_present, &mut scratch);
                 for (body, fatal) in diagnostics {
                     if fatal {
                         out.conversion_error = true;
