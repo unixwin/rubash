@@ -1455,7 +1455,10 @@ impl Executor {
                 self.applied_tempenv_value(cmd, var_name, var_value)
             {
                 if is_valid_process_env(&record_env_name, &bound) {
-                    if cfg!(windows) && record_env_name == "TMPDIR" {
+                    if cfg!(windows)
+                        && (record_env_name == "TMPDIR"
+                            || record_env_name.eq_ignore_ascii_case("PATH"))
+                    {
                         let value = self.child_env_value(&record_env_name, &bound);
                         crate::executor::readonly_functions::env_pair_supercede(
                             &mut pairs,
@@ -1490,8 +1493,9 @@ impl Executor {
             self.stage_composition_bind(&mut composition_undo, &env_name, expanded_value);
             if is_valid_process_env(&env_name, expanded_value) {
                 // Prefix assignments overwrite compose_child_environment above;
-                // retain its native TMPDIR boundary (niubash#162).
-                if cfg!(windows) && env_name == "TMPDIR" {
+                // retain its native PATH/TMPDIR boundary (niubash#162, rubash#5186).
+                if cfg!(windows) && (env_name == "TMPDIR" || env_name.eq_ignore_ascii_case("PATH"))
+                {
                     let value = self.child_env_value(&env_name, expanded_value);
                     crate::executor::readonly_functions::env_pair_supercede(
                         &mut pairs, env_name, value,
@@ -3358,5 +3362,123 @@ impl Executor {
         };
         writeln!(&mut stderr, "{}{}: {}", prefix, report_name, message)?;
         self.finish_external_error(cmd, &stderr, status)
+    }
+}
+
+#[cfg(test)]
+mod issue5186_prefix_env_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    fn pairs_map(pairs: Vec<(String, String)>) -> HashMap<String, String> {
+        pairs.into_iter().collect()
+    }
+
+    #[test]
+    fn compose_external_environment_preserves_prefix_path_and_tmpdir() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("PATH".to_string(), "/usr/bin:/bin".to_string());
+        exec.shell_state.env_vars.mark_name(EXPORTED_VARS, "PATH");
+        let cmd = CommandNode {
+            words: vec!["env".to_string()],
+            assignments: vec![
+                ("PATH".to_string(), "/custom/bin:/usr/bin".to_string()),
+                ("TMPDIR".to_string(), "/custom/tmp".to_string()),
+            ],
+            ..Default::default()
+        };
+        let env = pairs_map(exec.compose_external_environment(&cmd, Path::new("/usr/bin/env")));
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                env.get("PATH").map(String::as_str),
+                Some("/custom/bin:/usr/bin")
+            );
+            assert_eq!(env.get("TMPDIR").map(String::as_str), Some("/custom/tmp"));
+        }
+        #[cfg(windows)]
+        {
+            assert!(env.contains_key("PATH"));
+            assert!(env.contains_key("TMPDIR"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn issue5186_prefix_path_and_tmpdir_convert_for_native_windows_child() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("PATH".to_string(), "/c/Windows/System32".to_string());
+        exec.shell_state.env_vars.mark_name(EXPORTED_VARS, "PATH");
+        let cmd = CommandNode {
+            words: vec!["cmd.exe".to_string()],
+            assignments: vec![
+                ("PATH".to_string(), "/c/zz:/c/Windows/System32".to_string()),
+                ("TMPDIR".to_string(), "/c/Users".to_string()),
+                ("V".to_string(), "/c/Users".to_string()),
+            ],
+            ..Default::default()
+        };
+        let env = pairs_map(
+            exec.compose_external_environment(&cmd, Path::new(r"C:\Windows\System32\cmd.exe")),
+        );
+        assert_eq!(
+            env.get("PATH").map(String::as_str),
+            Some(r"C:\zz;C:\Windows\System32")
+        );
+        assert_eq!(env.get("TMPDIR").map(String::as_str), Some("C:/Users"));
+        assert_eq!(env.get("V").map(String::as_str), Some(r"C:\Users"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn issue5186_apply_external_child_pairs_converts_native_env() {
+        let mut exec = Executor::new();
+        exec.shell_state
+            .env_vars
+            .insert("E".to_string(), "/c/Windows".to_string());
+        exec.shell_state.env_vars.mark_name(EXPORTED_VARS, "E");
+        let mut pairs = exec.compose_child_environment();
+        crate::executor::readonly_functions::env_pair_supercede(
+            &mut pairs,
+            "PATH".to_string(),
+            exec.child_env_value("PATH", "/c/zz:/c/Windows/System32"),
+        );
+        crate::executor::readonly_functions::env_pair_supercede(
+            &mut pairs,
+            "TMPDIR".to_string(),
+            exec.child_env_value("TMPDIR", "/c/Users"),
+        );
+        crate::executor::readonly_functions::env_pair_supercede(
+            &mut pairs,
+            "V".to_string(),
+            "/c/Users".to_string(),
+        );
+        let mut proc_cmd = Command::new(r"C:\Windows\System32\cmd.exe");
+        exec.apply_external_child_pairs(
+            &mut proc_cmd,
+            Path::new(r"C:\Windows\System32\cmd.exe"),
+            pairs,
+        );
+        let envs: HashMap<String, String> = proc_cmd
+            .get_envs()
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect();
+        assert_eq!(
+            envs.get("PATH").map(String::as_str),
+            Some(r"C:\zz;C:\Windows\System32")
+        );
+        assert_eq!(envs.get("E").map(String::as_str), Some(r"C:\Windows"));
+        assert_eq!(envs.get("V").map(String::as_str), Some(r"C:\Users"));
+        assert_eq!(envs.get("TMPDIR").map(String::as_str), Some("C:/Users"));
     }
 }
