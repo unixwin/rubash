@@ -201,12 +201,11 @@ pub(in crate::executor) fn hoist_data_double_quotes(value: &str, marker: &str) -
             out.push_str(&rest[pos..end]);
             rest = &rest[end..];
         } else if rest[pos..].starts_with("$'") {
-            // $'...' ANSI-C quote: skip everything until the closing '
-            let body_start = pos + 2;
-            match rest[body_start..].find('\'') {
+            // $'...' ANSI-C quote: skip through the closing ' (`\'` is data)
+            match crate::executor::expand_word::ansi_c_literal_end(&rest.as_bytes()[pos..]) {
                 Some(close) => {
-                    out.push_str(&rest[pos..body_start + close + 1]);
-                    rest = &rest[body_start + close + 1..];
+                    out.push_str(&rest[pos..=pos + close]);
+                    rest = &rest[pos + close + 1..];
                 }
                 None => {
                     // Unterminated $'...: keep the rest verbatim

@@ -417,6 +417,7 @@ pub(crate) fn extglob_pattern_group_len(chars: &[char], open: usize) -> Option<u
 /// parse O(n^2)). Returns a byte index, always a char boundary (it stops
 /// just past the ASCII `]`).
 pub(crate) fn arraysub_span_len_str(text: &str) -> Option<usize> {
+    use crate::executor::markers::{ASSIGN_DATA_DQUOTE, ASSIGN_HOISTED_SQUOTE};
     let mut bytes = text.char_indices();
     // The caller guarantees `text[0] == '['`; depth starts covered.
     match bytes.next() {
@@ -427,15 +428,22 @@ pub(crate) fn arraysub_span_len_str(text: &str) -> Option<usize> {
     let mut single = false;
     let mut double = false;
     let mut escaped = false;
+    // A `$'...'` key directly behind the `[` hides its `\'` and `]`.
+    let span_end = crate::executor::assignment_helpers::storage_ansi_c_span_len("[", &text[1..])
+        .map_or(0, |len| 1 + len);
     for (off, ch) in bytes {
+        if off < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
         }
         match ch {
             '\\' if !single => escaped = true,
-            '\'' if !double => single = !single,
-            '"' if !single => double = !double,
+            // The compound walk's quote carriers are the same operators.
+            '\'' | ASSIGN_HOISTED_SQUOTE if !double => single = !single,
+            '"' | ASSIGN_DATA_DQUOTE if !single => double = !double,
             '[' if !single && !double => depth += 1,
             ']' if !single && !double => {
                 depth -= 1;

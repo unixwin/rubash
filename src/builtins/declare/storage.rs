@@ -220,11 +220,22 @@ pub(super) fn quote_declare_value(value: &str) -> String {
     format!("\"{}\"", quote_double(&transport))
 }
 
+/// Printable ASCII without a character that is special inside `"..."`: such
+/// text holds no carrier and no escape, so its quoted form is itself.
+pub(super) fn is_plain_printable(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| matches!(byte, b' '..=b'~') && !matches!(byte, b'\\' | b'"' | b'$' | b'`'))
+}
+
 /// array.c array_to_assign element rule (964-968, same pair in
 /// array_to_kvpair 911-915): $'...' for values holding non-printing
 /// characters (ansic_shouldquote), sh_double_quote otherwise. Indexed
 /// array element renders follow array.c, not the scalar setattr.def rule.
 pub(super) fn quote_array_element_value(value: &str) -> String {
+    if is_plain_printable(value) {
+        return format!("\"{value}\"");
+    }
     // Genuine control bytes ride in storage as U+E000 raw-byte marker pairs
     // (e.g. `local arr=($'\021!')`). Decoding them to visible text first
     // would materialize raw C0 bytes — including \x11, which the output
@@ -366,6 +377,10 @@ fn gnu_sh_contains_shell_metas(value: &str) -> bool {
 /// double quotes for keys with shell metas, double quotes for a bare `*`
 /// or `@` key (ALL_ELEMENT_SUB), otherwise the bare key.
 fn quote_assoc_display_key(key: &str) -> String {
+    // Raw bytes quote from the byte view (see quote_array_element_value).
+    if crate::executor::substitution_metadata::has_raw_byte_marker_pair(key) {
+        return crate::executor::ansic_quote(key);
+    }
     let key = display_text(key);
     // rubash#3921: re-spell as transport text before the byte-view
     // quoters (see quote_declare_value) — a lone U+E000 in the visible
@@ -389,6 +404,10 @@ fn quote_assoc_display_key(key: &str) -> String {
 /// for scalars): `$'...'` when the value has non-printing characters,
 /// otherwise always double quotes.
 fn quote_declare_display_value(value: &str) -> String {
+    // Raw bytes quote from the byte view (see quote_array_element_value).
+    if crate::executor::substitution_metadata::has_raw_byte_marker_pair(value) {
+        return crate::executor::ansic_quote(value);
+    }
     let visible = display_text(value);
     // rubash#3921: re-spell as transport text before the byte-view
     // quoters (see quote_declare_value) — a lone U+E000 in the visible

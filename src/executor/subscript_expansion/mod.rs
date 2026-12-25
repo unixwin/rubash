@@ -1518,7 +1518,12 @@ impl Executor {
                             && ((token.starts_with('"') && token.ends_with('"'))
                                 || (token.starts_with('\'') && token.ends_with('\'')));
                         if wrapped {
-                            elements.push(format!("{ARRAY_FIELD_SPLIT_MARKER}\"{}\"", glob_word));
+                            // Every data character is CTLESC-prefixed here, so
+                            // a bare `\'` is the unquoted pair of `'a'\''b'`;
+                            // inside `"..."` its backslash would be data.
+                            let glob_word = glob_word
+                                .replace(r"\'", &format!("{}'", crate::executor::markers::CTLESC));
+                            elements.push(format!("{ARRAY_FIELD_SPLIT_MARKER}\"{glob_word}\""));
                         } else {
                             elements.push(format!(
                                 "{ARRAY_FIELD_SPLIT_MARKER}{}",

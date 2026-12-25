@@ -456,7 +456,11 @@ impl Iterator for StorageWordIter<'_> {
         let mut word = String::new();
         let mut in_double = false;
         let mut escaped = false;
+        let mut span_end = 0;
         for (relative, ch) in self.input[self.offset..].char_indices() {
+            if relative < span_end {
+                continue;
+            }
             if escaped {
                 word.push(ch);
                 escaped = false;
@@ -466,6 +470,16 @@ impl Iterator for StorageWordIter<'_> {
                 word.push(ch);
                 escaped = true;
                 continue;
+            }
+            if ch == '$' && !in_double {
+                let rest = &self.input[self.offset + relative..];
+                if let Some(len) =
+                    crate::executor::assignment_helpers::storage_ansi_c_span_len(&word, rest)
+                {
+                    word.push_str(&rest[..len]);
+                    span_end = relative + len;
+                    continue;
+                }
             }
             if ch == '"' {
                 in_double = !in_double;

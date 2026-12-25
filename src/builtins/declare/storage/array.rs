@@ -291,12 +291,18 @@ fn rendered_array_entries(rendered: &str) -> BTreeMap<usize, String> {
 pub(in crate::builtins) fn format_indexed_array_storage(
     entries: BTreeMap<usize, String>,
 ) -> String {
-    let rendered = entries
-        .into_iter()
-        .map(|(index, value)| format!("[{index}]={}", super::quote_array_element_value(&value)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{STORAGE_WORD_PREFIX_STR}({rendered})")
+    let mut rendered = format!("{STORAGE_WORD_PREFIX_STR}(");
+    for (position, (index, value)) in entries.into_iter().enumerate() {
+        if position > 0 {
+            rendered.push(' ');
+        }
+        rendered.push_str(&format!(
+            "[{index}]={}",
+            super::quote_array_element_value(&value)
+        ));
+    }
+    rendered.push(')');
+    rendered
 }
 
 /// Fold transient duplicate index segments before printing (rubash#616).
