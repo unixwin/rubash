@@ -874,3 +874,96 @@ mod arith_counter_fast_loop_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod for_cstyle_dec_fastpath_tests {
+    use crate::executor::arithmetic::{
+        arith_counter_loop_general_shape, ArithCounterCmp, ArithCounterLoopSpec,
+    };
+    use crate::executor::Executor;
+
+    fn exec_script(script: &str) -> Executor {
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        let mut exec = Executor::new();
+        exec.execute_ast(&ast).ok();
+        exec
+    }
+
+    #[test]
+    fn general_shape_admits_descending_and_step_loops() {
+        assert_eq!(
+            arith_counter_loop_general_shape("i=5000", "i>0", "i--"),
+            Some(ArithCounterLoopSpec {
+                var: "i".to_string(),
+                init: 5000,
+                cmp: ArithCounterCmp::Gt,
+                bound: 0,
+                step: -1,
+            })
+        );
+        assert_eq!(
+            arith_counter_loop_general_shape("i=5000", "i>=1", "--i"),
+            Some(ArithCounterLoopSpec {
+                var: "i".to_string(),
+                init: 5000,
+                cmp: ArithCounterCmp::Ge,
+                bound: 1,
+                step: -1,
+            })
+        );
+        assert_eq!(
+            arith_counter_loop_general_shape("i=10", "i>0", "i-=2"),
+            Some(ArithCounterLoopSpec {
+                var: "i".to_string(),
+                init: 10,
+                cmp: ArithCounterCmp::Gt,
+                bound: 0,
+                step: -2,
+            })
+        );
+        assert_eq!(
+            arith_counter_loop_general_shape("i=1", "i<=10", "i+=3"),
+            Some(ArithCounterLoopSpec {
+                var: "i".to_string(),
+                init: 1,
+                cmp: ArithCounterCmp::Le,
+                bound: 10,
+                step: 3,
+            })
+        );
+        // Wrong direction or zero step must stay slow.
+        assert_eq!(arith_counter_loop_general_shape("i=5", "i>0", "i++"), None);
+        assert_eq!(arith_counter_loop_general_shape("i=0", "i<5", "i--"), None);
+        assert_eq!(arith_counter_loop_general_shape("i=0", "i<5", "i+=0"), None);
+    }
+
+    #[test]
+    fn descending_for_loops_match_gnu_final_state() {
+        let exec = exec_script(
+            r#"
+for ((a=50; a>0; a--)); do :; done
+for ((b=50; b>=1; --b)); do :; done
+for ((c=10; c>0; c-=3)); do :; done
+for ((d=0; d>0; d--)); do :; done
+s=0
+for ((e=10; e>0; e--)); do ((s+=e)); done
+"#,
+        );
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(exec.get_env("a"), Some("0"));
+        assert_eq!(exec.get_env("b"), Some("0"));
+        assert_eq!(exec.get_env("c"), Some("-2"));
+        assert_eq!(exec.get_env("d"), Some("0"));
+        assert_eq!(exec.get_env("e"), Some("0"));
+        assert_eq!(exec.get_env("s"), Some("55"));
+    }
+
+    #[test]
+    fn descending_for_loop_rejects_underscore_counter() {
+        // Bare `:` rebinds `_` to ":" on the first iteration, so the next
+        // arithmetic test fails with rc=1 in GNU bash.
+        let exec = exec_script("for ((_=2; _>0; _--)); do :; done");
+        assert_ne!(exec.last_exit_code(), 0);
+    }
+}

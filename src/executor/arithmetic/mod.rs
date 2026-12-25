@@ -5889,6 +5889,7 @@ fn arith_value_is_plain_decimal(value: &str) -> bool {
 /// reuse the parse-cache admission (identity alphabet, ticket shape,
 /// forbidden-op rejection, strict `v<N` / `v++` parse, non-dynamic var);
 /// the init half parses its `v=C0` shape here under the same strictness.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ArithCounterLoop {
     /// Loop variable (`i` in `for ((i=0; i<N; i++))`).
@@ -5897,6 +5898,55 @@ pub(crate) struct ArithCounterLoop {
     pub init: i64,
     /// Canonical test bound (`C1`).
     pub bound: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArithCounterCmp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl ArithCounterCmp {
+    #[inline]
+    pub(crate) fn eval(self, lhs: i64, rhs: i64) -> bool {
+        match self {
+            Self::Lt => lhs < rhs,
+            Self::Le => lhs <= rhs,
+            Self::Gt => lhs > rhs,
+            Self::Ge => lhs >= rhs,
+        }
+    }
+
+    #[inline]
+    fn eval_i128(self, lhs: i128, rhs: i128) -> bool {
+        match self {
+            Self::Lt => lhs < rhs,
+            Self::Le => lhs <= rhs,
+            Self::Gt => lhs > rhs,
+            Self::Ge => lhs >= rhs,
+        }
+    }
+}
+
+/// Generalized monotonic counter loop shape admitted for bare-`:` `for ((...))`
+/// fast execution: ascending (`<`/`<=` with `v++`/`++v`/`v+=K`/`v=v+K`) and
+/// descending (`>`/`>=` with `v--`/`--v`/`v-=K`/`v=v-K`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ArithCounterLoopSpec {
+    pub var: String,
+    pub init: i64,
+    pub cmp: ArithCounterCmp,
+    pub bound: i64,
+    pub step: i64,
+}
+
+impl ArithCounterLoopSpec {
+    #[inline]
+    pub(crate) fn continues(&self, current: i64) -> bool {
+        self.cmp.eval(current, self.bound)
+    }
 }
 
 /// Strict canonical decimal: ASCII digits only, no sign, no leading-zero
@@ -5924,6 +5974,7 @@ pub(crate) fn arith_counter_canonical_decimal(text: &str) -> Option<i64> {
 /// `v++` over ONE variable; everything else (`<=`, `==`, `++v`, `v+=1`,
 /// `v=i+1`, signed/octal/huge bounds, empty sections, name mismatches)
 /// stays slow.
+#[cfg(test)]
 pub(crate) fn arith_counter_loop_shapes(
     init: &str,
     test: &str,
@@ -5933,11 +5984,25 @@ pub(crate) fn arith_counter_loop_shapes(
         return None;
     }
     let (test_var, cached_bound) = match arith_parse_cache_try_admit(test)? {
-        (ArithParseCacheKind::CmpLt { var, bound }, _) => (var, bound),
+        (
+            ArithParseCacheKind::Cmp {
+                var,
+                op: ArithCounterCmp::Lt,
+                bound,
+            },
+            _,
+        ) => (var, bound),
         _ => return None,
     };
     let update_var = match arith_parse_cache_try_admit(update)? {
-        (ArithParseCacheKind::PostInc { var }, _) => var,
+        (
+            ArithParseCacheKind::IncDec {
+                var,
+                delta: 1,
+                is_pre: false,
+            },
+            _,
+        ) => var,
         _ => return None,
     };
     if test_var != update_var {
@@ -5964,6 +6029,120 @@ pub(crate) fn arith_counter_loop_shapes(
         var: test_var,
         init: arith_counter_canonical_decimal(value)?,
         bound,
+    })
+}
+
+fn parse_counter_test_general(test: &str) -> Option<(&str, ArithCounterCmp, i64)> {
+    let trimmed = test.trim();
+    if trimmed.is_empty() || !arithmetic_preexpansion_is_identity(trimmed.as_bytes()) {
+        return None;
+    }
+    let (lhs, cmp, rhs) = if let Some((l, r)) = trimmed.split_once("<=") {
+        (l, ArithCounterCmp::Le, r)
+    } else if let Some((l, r)) = trimmed.split_once(">=") {
+        (l, ArithCounterCmp::Ge, r)
+    } else if let Some((l, r)) = trimmed.split_once('<') {
+        (l, ArithCounterCmp::Lt, r)
+    } else if let Some((l, r)) = trimmed.split_once('>') {
+        (l, ArithCounterCmp::Gt, r)
+    } else {
+        return None;
+    };
+    let var = lhs.trim();
+    if !is_shell_name(var)
+        || arith_parse_cache_is_dynamic(var)
+        || crate::locale::is_locale_family_name(var)
+    {
+        return None;
+    }
+    let bound = arith_counter_canonical_decimal(rhs)?;
+    Some((var, cmp, bound))
+}
+
+fn parse_counter_update_general(update: &str, expected_var: &str) -> Option<i64> {
+    let trimmed = update.trim();
+    if trimmed.is_empty() || !arithmetic_preexpansion_is_identity(trimmed.as_bytes()) {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_suffix("++") {
+        return (rest.trim() == expected_var).then_some(1);
+    }
+    if let Some(rest) = trimmed.strip_prefix("++") {
+        return (rest.trim() == expected_var).then_some(1);
+    }
+    if let Some(rest) = trimmed.strip_suffix("--") {
+        return (rest.trim() == expected_var).then_some(-1);
+    }
+    if let Some(rest) = trimmed.strip_prefix("--") {
+        return (rest.trim() == expected_var).then_some(-1);
+    }
+    if let Some((lhs, rhs)) = trimmed.split_once("+=") {
+        if lhs.trim() == expected_var {
+            let k = arith_counter_canonical_decimal(rhs)?;
+            return (k > 0).then_some(k);
+        }
+        return None;
+    }
+    if let Some((lhs, rhs)) = trimmed.split_once("-=") {
+        if lhs.trim() == expected_var {
+            let k = arith_counter_canonical_decimal(rhs)?;
+            return (k > 0).then(|| k.checked_neg()).flatten();
+        }
+        return None;
+    }
+    if let Some((lhs, rhs)) = trimmed.split_once('=') {
+        if lhs.trim() != expected_var || rhs.starts_with('=') {
+            return None;
+        }
+        let rhs = rhs.trim();
+        if let Some((a, b)) = rhs.split_once('+') {
+            if a.trim() == expected_var {
+                let k = arith_counter_canonical_decimal(b)?;
+                return (k > 0).then_some(k);
+            }
+        } else if let Some((a, b)) = rhs.split_once('-') {
+            if a.trim() == expected_var {
+                let k = arith_counter_canonical_decimal(b)?;
+                return (k > 0).then(|| k.checked_neg()).flatten();
+            }
+        }
+    }
+    None
+}
+
+/// Generalized whitelist admission for monotonic canonical counter loops:
+/// supports ascending (`<`/`<=` with positive step) and descending (`>`/`>=`
+/// with negative step) over a single non-dynamic, non-locale variable with
+/// overflow-free canonical decimal bounds.
+pub(crate) fn arith_counter_loop_general_shape(
+    init: &str,
+    test: &str,
+    update: &str,
+) -> Option<ArithCounterLoopSpec> {
+    if init.trim().is_empty() || test.trim().is_empty() || update.trim().is_empty() {
+        return None;
+    }
+    let (var, cmp, bound) = parse_counter_test_general(test)?;
+    let step = parse_counter_update_general(update, var)?;
+    // Direction must match comparison and be provably overflow-free on i64.
+    let monotonic_ok = match cmp {
+        ArithCounterCmp::Lt | ArithCounterCmp::Le => step > 0 && bound.checked_add(step).is_some(),
+        ArithCounterCmp::Gt | ArithCounterCmp::Ge => step < 0 && bound.checked_add(step).is_some(),
+    };
+    if !monotonic_ok {
+        return None;
+    }
+    let (name, value) = init.split_once('=')?;
+    if name.trim() != var || value.starts_with('=') {
+        return None;
+    }
+    let init_val = arith_counter_canonical_decimal(value)?;
+    Some(ArithCounterLoopSpec {
+        var: var.to_string(),
+        init: init_val,
+        cmp,
+        bound,
+        step,
     })
 }
 
@@ -5999,10 +6178,24 @@ pub(crate) fn arith_write_log_is_empty() -> bool {
 /// acceleration; any semantic doubt falls back to the slow parser.
 #[derive(Clone, Debug)]
 enum ArithParseCacheKind {
-    CmpLt { var: String, bound: i128 },
-    PostInc { var: String },
-    AddAssign { dst: String, src: ArithAddAssignSrc },
-    AddImm { var: String, imm: i128 },
+    Cmp {
+        var: String,
+        op: ArithCounterCmp,
+        bound: i128,
+    },
+    IncDec {
+        var: String,
+        delta: i128,
+        is_pre: bool,
+    },
+    AddAssign {
+        dst: String,
+        src: ArithAddAssignSrc,
+    },
+    AddImm {
+        var: String,
+        imm: i128,
+    },
 }
 
 /// AddAssign right-hand side: a live variable read or an immediate literal.
@@ -6023,8 +6216,8 @@ enum ArithParseCacheSlot {
 
 #[derive(Clone, Debug, Default)]
 struct ArithParseCache {
-    cmp_lt: Option<(String, bool, String, i128)>,
-    post_inc: Option<(String, bool, String)>,
+    cmp_lt: Option<(String, bool, String, ArithCounterCmp, i128)>,
+    post_inc: Option<(String, bool, String, i128, bool)>,
     add_assign: Option<(String, bool, String, ArithAddAssignSrc)>,
     add_imm: Option<(String, bool, String, i128)>,
 }
@@ -6210,26 +6403,38 @@ fn arith_parse_cache_parse(expression: &str) -> Option<(ArithParseCacheKind, Ari
     if trimmed.is_empty() {
         return None;
     }
-    // PostInc first: `name++` with optional blanks before `++`.
-    if let Some(stripped) = trimmed.strip_suffix("++") {
-        let base = stripped.trim_end();
-        if !base.is_empty()
-            && is_shell_name(base)
-            && !arith_parse_cache_is_dynamic(base)
-            && stripped.as_bytes().iter().all(|b| {
-                matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b' ' | b'\t' | b'+')
-            })
-            && !base.contains('+')
-            && !trimmed.contains("--")
-        {
-            return Some((
-                ArithParseCacheKind::PostInc {
-                    var: base.to_string(),
-                },
-                ArithParseCacheSlot::PostInc,
-            ));
+    // IncDec first: `name++`, `++name`, `name--`, `--name`.
+    for (op, delta, is_pre) in [("++", 1i128, false), ("--", -1i128, false)] {
+        if let Some(stripped) = trimmed.strip_suffix(op) {
+            let base = stripped.trim_end();
+            if !base.is_empty() && is_shell_name(base) && !arith_parse_cache_is_dynamic(base) {
+                return Some((
+                    ArithParseCacheKind::IncDec {
+                        var: base.to_string(),
+                        delta,
+                        is_pre,
+                    },
+                    ArithParseCacheSlot::PostInc,
+                ));
+            }
+            return None;
         }
-        return None;
+    }
+    for (op, delta, is_pre) in [("++", 1i128, true), ("--", -1i128, true)] {
+        if let Some(stripped) = trimmed.strip_prefix(op) {
+            let base = stripped.trim_start();
+            if !base.is_empty() && is_shell_name(base) && !arith_parse_cache_is_dynamic(base) {
+                return Some((
+                    ArithParseCacheKind::IncDec {
+                        var: base.to_string(),
+                        delta,
+                        is_pre,
+                    },
+                    ArithParseCacheSlot::PostInc,
+                ));
+            }
+            return None;
+        }
     }
     // AddAssign: exactly `dst+=src` / `dst += src` with a plain-name dst
     // and a Var|Imm src. Single `+=`, no `==`/`<=`/`!=`/other symbols, no
@@ -6240,20 +6445,21 @@ fn arith_parse_cache_parse(expression: &str) -> Option<(ArithParseCacheKind, Ari
     if let Some(parsed) = arith_parse_cache_parse_add_imm(expression) {
         return Some(parsed);
     }
-    // CmpLT: exactly one `<`, otherwise only name/digits/blanks.
-    if expression.as_bytes().iter().filter(|b| **b == b'<').count() != 1 {
+    // Relational Cmp: `name < decimal`, `name <= decimal`, `name > decimal`, `name >= decimal`.
+    if expression.contains('!') || expression.contains("<<") || expression.contains(">>") {
         return None;
     }
-    if expression.contains('>') || expression.contains('=') || expression.contains('!') {
+    let (left_raw, op, right_raw) = if let Some((l, r)) = trimmed.split_once("<=") {
+        (l, ArithCounterCmp::Le, r)
+    } else if let Some((l, r)) = trimmed.split_once(">=") {
+        (l, ArithCounterCmp::Ge, r)
+    } else if let Some((l, r)) = trimmed.split_once('<') {
+        (l, ArithCounterCmp::Lt, r)
+    } else if let Some((l, r)) = trimmed.split_once('>') {
+        (l, ArithCounterCmp::Gt, r)
+    } else {
         return None;
-    }
-    let angle = expression.find('<')?;
-    let (left_raw, right_raw) = expression.split_at(angle);
-    let right_raw = &right_raw[1..];
-    // Reject `<=` / `<<` (the byte after `<` must start the bound).
-    if right_raw.starts_with(['=', '<']) {
-        return None;
-    }
+    };
     let left = left_raw.trim();
     let right = right_raw.trim();
     if left.is_empty() || right.is_empty() {
@@ -6274,8 +6480,9 @@ fn arith_parse_cache_parse(expression: &str) -> Option<(ArithParseCacheKind, Ari
     // Bound itself goes through bash_arith wrapping like any literal.
     let bound = bound as i64 as i128;
     Some((
-        ArithParseCacheKind::CmpLt {
+        ArithParseCacheKind::Cmp {
             var: left.to_string(),
+            op,
             bound,
         },
         ArithParseCacheSlot::CmpLt,
@@ -6296,7 +6503,17 @@ fn arith_parse_cache_try_admit(
     if !expression.as_bytes().iter().all(|b| {
         matches!(
             b,
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b' ' | b'\t' | b'<' | b'+' | b'='
+            b'a'..=b'z'
+                | b'A'..=b'Z'
+                | b'0'..=b'9'
+                | b'_'
+                | b' '
+                | b'\t'
+                | b'<'
+                | b'>'
+                | b'+'
+                | b'-'
+                | b'='
         )
     }) {
         return None;
@@ -6324,14 +6541,20 @@ fn arith_parse_cache_exec_cached(
 ) -> Option<(Option<i128>, bool)> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
-        if let Some((expr, flag, var, bound)) = cache.cmp_lt.as_ref() {
+        if let Some((expr, flag, var, op, bound)) = cache.cmp_lt.as_ref() {
             if expr == expression && *flag == no_expand {
-                return Some((arith_parse_cache_exec_cmp_lt(var, *bound, env_vars), false));
+                return Some((
+                    arith_parse_cache_exec_cmp(var, *op, *bound, env_vars),
+                    false,
+                ));
             }
         }
-        if let Some((expr, flag, var)) = cache.post_inc.as_ref() {
+        if let Some((expr, flag, var, delta, is_pre)) = cache.post_inc.as_ref() {
             if expr == expression && *flag == no_expand {
-                return Some((arith_parse_cache_exec_post_inc(var, env_vars), true));
+                return Some((
+                    arith_parse_cache_exec_inc_dec(var, *delta, *is_pre, env_vars),
+                    true,
+                ));
             }
         }
         if let Some((expr, flag, dst, src)) = cache.add_assign.as_ref() {
@@ -6357,11 +6580,11 @@ fn arith_parse_cache_store(
     ARITH_PARSE_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         match (slot, kind) {
-            (ArithParseCacheSlot::CmpLt, ArithParseCacheKind::CmpLt { var, bound }) => {
-                cache.cmp_lt = Some((expression, no_expand, var, bound));
+            (ArithParseCacheSlot::CmpLt, ArithParseCacheKind::Cmp { var, op, bound }) => {
+                cache.cmp_lt = Some((expression, no_expand, var, op, bound));
             }
-            (ArithParseCacheSlot::PostInc, ArithParseCacheKind::PostInc { var }) => {
-                cache.post_inc = Some((expression, no_expand, var));
+            (ArithParseCacheSlot::PostInc, ArithParseCacheKind::IncDec { var, delta, is_pre }) => {
+                cache.post_inc = Some((expression, no_expand, var, delta, is_pre));
             }
             (ArithParseCacheSlot::AddAssign, ArithParseCacheKind::AddAssign { dst, src }) => {
                 cache.add_assign = Some((expression, no_expand, dst, src));
@@ -6406,42 +6629,51 @@ fn arith_parse_cache_var_doubtful(env_vars: &crate::shell::var_table::VarTable, 
         || is_marked_var(env_vars, NAMEREF_VARS, var)
 }
 
-fn arith_parse_cache_exec_cmp_lt(
+fn arith_parse_cache_exec_cmp(
     var: &str,
+    op: ArithCounterCmp,
     bound: i128,
     env_vars: &mut crate::shell::var_table::VarTable,
 ) -> Option<i128> {
     // Read-only shape: readonly cells read fine, but arrays/assocs/namerefs
     // and dynamic spellings re-enter the nested evaluator -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) {
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || (env_vars.shell_option_enabled("nounset") && arith_parse_cache_is_unbound(env_vars, var))
+    {
         return None;
     }
-    let raw = env_vars
-        .get(var)
-        .cloned()
-        .or_else(|| crate::executor::session_env::active_session_env_var(var))
-        .unwrap_or_default();
-    let current = arith_parse_cache_plain_load(&raw)?;
-    Some(i128::from(current < bound))
+    let current = if let Some(raw) = env_vars.get(var) {
+        arith_parse_cache_plain_load(raw)?
+    } else if let Some(raw) = crate::executor::session_env::active_session_env_var(var) {
+        arith_parse_cache_plain_load(&raw)?
+    } else {
+        0
+    };
+    Some(i128::from(op.eval_i128(current, bound)))
 }
 
-fn arith_parse_cache_exec_post_inc(
+fn arith_parse_cache_exec_inc_dec(
     var: &str,
+    delta: i128,
+    is_pre: bool,
     env_vars: &mut crate::shell::var_table::VarTable,
 ) -> Option<i128> {
     // Writes need the exact slow-path guards: readonly must diagnose,
     // arrays/assocs/namerefs bind through their own helpers -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) || is_marked_var(env_vars, READONLY_VARS, var)
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || is_marked_var(env_vars, READONLY_VARS, var)
+        || (env_vars.shell_option_enabled("nounset") && arith_parse_cache_is_unbound(env_vars, var))
     {
         return None;
     }
-    let raw = env_vars
-        .get(var)
-        .cloned()
-        .or_else(|| crate::executor::session_env::active_session_env_var(var))
-        .unwrap_or_default();
-    let current = arith_parse_cache_plain_load(&raw)?;
-    let updated = current.wrapping_add(1) as i64 as i128;
+    let current = if let Some(raw) = env_vars.get(var) {
+        arith_parse_cache_plain_load(raw)?
+    } else if let Some(raw) = crate::executor::session_env::active_session_env_var(var) {
+        arith_parse_cache_plain_load(&raw)?
+    } else {
+        0
+    };
+    let updated = current.wrapping_add(delta) as i64 as i128;
     let old_value = env_vars.get(var).cloned();
     let new_value = updated.to_string();
     env_vars.insert(var.to_string(), new_value.clone());
@@ -6458,7 +6690,7 @@ fn arith_parse_cache_exec_post_inc(
     if var == "PATH" {
         crate::builtins::hash::flush_command_hash_table(env_vars);
     }
-    Some(current)
+    Some(if is_pre { updated } else { current })
 }
 
 fn arith_parse_cache_exec_cached_add_imm(
@@ -6578,6 +6810,12 @@ mod arith_parse_cache_tests {
         assert!(arith_parse_cache_try_admit("i<200000").is_some());
         assert!(arith_parse_cache_try_admit("i++").is_some());
         assert!(arith_parse_cache_try_admit("i ++").is_some());
+        assert!(arith_parse_cache_try_admit("++i").is_some());
+        assert!(arith_parse_cache_try_admit("i--").is_some());
+        assert!(arith_parse_cache_try_admit("--i").is_some());
+        assert!(arith_parse_cache_try_admit("x<=1").is_some());
+        assert!(arith_parse_cache_try_admit("i>0").is_some());
+        assert!(arith_parse_cache_try_admit("i>=1").is_some());
         assert!(arith_parse_cache_try_admit("x+=i").is_some());
         assert!(arith_parse_cache_try_admit("x+=1").is_some());
         assert!(arith_parse_cache_try_admit("x += i").is_some());
@@ -6590,7 +6828,6 @@ mod arith_parse_cache_tests {
             "i==n",
             "i=0",
             "x==i",
-            "x<=1",
             "x!=i",
             "x+=RANDOM",
             "RANDOM+=1",
@@ -6606,8 +6843,6 @@ mod arith_parse_cache_tests {
             "i+170141183460469231731687303715884105728",
             "x+=--1",
             "x+=-1",
-            "i--",
-            "++i",
             "a?b:c",
             "a,b",
             "a/b",
@@ -6692,7 +6927,13 @@ mod arith_parse_cache_tests {
         let _ = arith_parse_cache_parse("i<10");
         assert!(matches!(
             arith_parse_cache_parse("i<10"),
-            Some((ArithParseCacheKind::CmpLt { .. }, _))
+            Some((
+                ArithParseCacheKind::Cmp {
+                    op: super::ArithCounterCmp::Lt,
+                    ..
+                },
+                _
+            ))
         ));
     }
 }
