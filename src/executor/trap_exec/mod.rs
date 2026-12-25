@@ -4042,6 +4042,84 @@ impl Executor {
         Ok(())
     }
 
+    /// The stdio arms hold only the last entry per fd, and no `<>`. Open the file
+    /// targets of the entries they hide, from the previous arm up to
+    /// `redirect`, so the first failing entry ends the list before
+    /// `redirect` is created or truncated (redir.c:237 do_redirections).
+    /// Returns false when a dup in such a list could be what fails: only
+    /// the binder can tell, so it also opens `redirect`.
+    pub(in crate::executor) fn open_hidden_targets_before(
+        &mut self,
+        cmd: &CommandNode,
+        redirect: &Redirect,
+    ) -> Result<bool, ExecuteError> {
+        use crate::parser::RedirectKind;
+        let list = &cmd.redirects;
+        let position_of = |arm: &Redirect| list.iter().rposition(|entry| entry == arm);
+        let Some(position) = position_of(redirect).filter(|position| *position > 0) else {
+            return Ok(true);
+        };
+        let fd = |entry: &Redirect| entry.fd.unwrap_or(1);
+        let hidden = |at: usize| {
+            list[at].writes_output()
+                && list[at].fd_var.is_none()
+                && (list[at].kind == RedirectKind::ReadWrite
+                    || list[at + 1..]
+                        .iter()
+                        .any(|later| later.fd_var.is_none() && fd(later) == fd(&list[at])))
+        };
+        if !(0..position).any(hidden) {
+            return Ok(true);
+        }
+        let first_new = [
+            &cmd.redirect_out,
+            &cmd.append,
+            &cmd.redirect_err,
+            &cmd.redirect_err_append,
+        ]
+        .into_iter()
+        .filter_map(|arm| position_of(arm.as_deref()?))
+        .filter(|arm| *arm < position)
+        .max()
+        .map_or(0, |arm| arm + 1);
+        for at in 0..position {
+            let entry = &list[at];
+            let dup = entry.kind == RedirectKind::DuplicateOutput;
+            if entry.fd_var.is_some() || !(dup || hidden(at)) {
+                continue;
+            }
+            let target = self.expand_redirect_target(entry);
+            if is_closed_redirect_target(&target) || entry.kind == RedirectKind::CloseOutput {
+                continue;
+            }
+            if dup || redirect_target_fd(&target).is_some() {
+                // The binder walks inputs first: with one behind this
+                // entry the prologue's open stays.
+                return Ok(!list[at..].iter().all(Redirect::writes_output));
+            }
+            if at < first_new {
+                continue;
+            }
+            let plain = !std::fs::metadata(
+                self.session_path(self.redirect_target_filesystem_path_for(entry, &target)),
+            )
+            .is_ok_and(|meta| !meta.is_file() && !meta.is_dir());
+            if matches!(
+                entry.kind,
+                RedirectKind::Append | RedirectKind::CombinedAppend | RedirectKind::ReadWrite
+            ) {
+                // Like the binder's open, creates without truncating.
+                if plain {
+                    self.open_append_target_for(Some(entry), &target)
+                        .map_err(|e| crate::posix_errors::path_error(&target, e))?;
+                }
+            } else {
+                self.create_redirect_output_prepared_for(Some(entry), &target, entry.clobber)?;
+            }
+        }
+        Ok(true)
+    }
+
     fn prepare_compound_out_arm(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
         if let Some(redirect) = cmd
             .redirect_out
@@ -4052,6 +4130,7 @@ impl Executor {
             // apply_compound_out_arm; the binder re-expands the same
             // word when it opens the target (the prepared-target record
             // below is what keeps the create itself single).
+            let open_here = self.open_hidden_targets_before(cmd, redirect)?;
             let expanded = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
@@ -4068,7 +4147,10 @@ impl Executor {
             // Mirror of the apply arm's prepare step: `>&1`-style dup
             // targets are entry-bound already (never created), and
             // closed targets (`>&-`) create nothing.
-            if !is_closed_redirect_target(&expanded) && redirect_target_fd(&expanded).is_none() {
+            if !is_closed_redirect_target(&expanded)
+                && redirect_target_fd(&expanded).is_none()
+                && open_here
+            {
                 self.create_redirect_output_prepared_for(
                     Some(redirect),
                     &expanded,
@@ -4081,6 +4163,7 @@ impl Executor {
 
     fn prepare_compound_append_arm(&mut self, cmd: &CommandNode) -> Result<(), ExecuteError> {
         if let Some(redirect) = cmd.append.as_deref().filter(|r| r.fd.unwrap_or(1) == 1) {
+            self.open_hidden_targets_before(cmd, redirect)?;
             let _expanded = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
@@ -4107,6 +4190,7 @@ impl Executor {
             .as_deref()
             .filter(|r| r.fd.unwrap_or(2) == 2)
         {
+            let open_here = self.open_hidden_targets_before(cmd, redirect)?;
             let expanded = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before creating.
             if self.redirect_failglob_aborted() {
@@ -4125,6 +4209,7 @@ impl Executor {
             if redirect_target_fd(&expanded).is_none()
                 && !is_closed_redirect_target(&expanded)
                 && !is_null_device(&expanded)
+                && open_here
             {
                 self.create_redirect_output_prepared_for(
                     Some(redirect),
@@ -4142,6 +4227,7 @@ impl Executor {
             .as_deref()
             .filter(|r| r.fd.unwrap_or(2) == 2)
         {
+            self.open_hidden_targets_before(cmd, redirect)?;
             let _expanded = self.expand_redirect_target(redirect);
             // subst.c:12663-12668 failglob: abort before binding.
             if self.redirect_failglob_aborted() {
@@ -4811,6 +4897,18 @@ impl Executor {
                 crate::parser::RedirectKind::CloseOutput => {
                     let fd = redirect.fd.unwrap_or(1);
                     bindings.insert(fd, ExecSpawnBinding::Closed);
+                }
+                // `1<>f` / `2<>f` replace the fd's binding at this
+                // list position like any output entry.
+                crate::parser::RedirectKind::ReadWrite if redirect.writes_output() => {
+                    let fd = redirect.fd.unwrap_or(0);
+                    match self.readwrite_output_file(redirect)? {
+                        Some(file) => bindings.insert(
+                            fd,
+                            ExecSpawnBinding::File(std::rc::Rc::new(file), Some(target)),
+                        ),
+                        None => bindings.remove(&fd),
+                    };
                 }
                 _ => {}
             }

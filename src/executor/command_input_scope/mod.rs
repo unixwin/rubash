@@ -1264,7 +1264,13 @@ impl Executor {
             // redirects without an explicit number target fd 0
             // (`{ list; } <&3` dups fd 3 onto the group's stdin).
             let fd = redirect.fd.unwrap_or(0);
-            if redirect.fd_var.is_some() {
+            // `1<>f` / `2<>f` belong to the output binder: redir.c:237
+            // do_redirections is one walk, so their order against `>`
+            // and `>&` decides which binding of the fd stands.
+            if redirect.fd_var.is_some()
+                || (redirect.kind == crate::parser::RedirectKind::ReadWrite
+                    && redirect.writes_output())
+            {
                 continue;
             }
             // rubash#3195: a heredoc / here-string entry binds its
@@ -1914,6 +1920,9 @@ impl Executor {
                 | crate::parser::RedirectKind::CloseOutput => redirect.fd.unwrap_or(1),
                 crate::parser::RedirectKind::CombinedOutput
                 | crate::parser::RedirectKind::CombinedAppend => 1,
+                crate::parser::RedirectKind::ReadWrite if redirect.writes_output() => {
+                    redirect.fd.unwrap_or(0)
+                }
                 _ => continue,
             };
             let target = self.expand_redirect_target(redirect);
@@ -1987,6 +1996,21 @@ impl Executor {
             }
 
             match redirect.kind {
+                // redir.c r_input_output: one O_RDWR description.
+                crate::parser::RedirectKind::ReadWrite => {
+                    if is_closed_redirect_target(&target) {
+                        continue;
+                    }
+                    self.save_compound_output_fd(saved, fd)?;
+                    #[cfg(not(unix))]
+                    if is_null_device(&target) {
+                        self.set_fd_input_bytes(fd, Vec::new(), true);
+                    }
+                    self.set_fd_readwrite_file(fd, &target, true)
+                        .map_err(|e| crate::posix_errors::path_error(&target, e))?;
+                    // An earlier `>&-` in this list no longer holds.
+                    self.shell_state.env_vars.remove(&fd_closed_key(fd));
+                }
                 crate::parser::RedirectKind::CloseOutput => {
                     self.save_compound_output_fd(saved, fd)?;
                     self.fd_table.close_output(fd);
