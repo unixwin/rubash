@@ -178,16 +178,23 @@ mod tests {
         }
         for inner in [
             "literal", "$1", "$@", "$*", "$?", "a$", "$(x)", "$((1))", "${#a}", "${a:-b}",
-            "${a[0]}", "${!a}", "$[1]", "a\\$b", "`x`$a", "a\"$b", "\u{e9}$a", "\u{13}$a",
+            "${a[0]}", "${!a}", "$[1]", "a\\$b", "`x`$a", "a\"$b", "\u{e9}$a",
         ] {
             assert!(segments(inner).is_none(), "{inner}");
         }
+        assert!(segments(&format!("{PARAM_NAME_END_MARKER}$a")).is_none());
     }
 
     #[test]
     fn rewritten_words_do_not_match_their_raw_text() {
-        assert!(cooked_matches("\u{1d}${a}", "${a}"));
-        assert!(cooked_matches("a$b\u{13}", "a$b"));
+        assert!(cooked_matches(
+            &format!("{STORAGE_WORD_PREFIX}${{a}}"),
+            "${a}"
+        ));
+        assert!(cooked_matches(
+            &format!("a$b{PARAM_NAME_END_MARKER}"),
+            "a$b"
+        ));
         assert!(!cooked_matches("other", "a$b"));
     }
 }
