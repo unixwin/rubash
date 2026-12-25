@@ -661,11 +661,11 @@ impl Executor {
         // (entry_encode_imported_env_respawn) so raw-byte marker pairs
         // survive the fork this respawn emulates. Every other birth
         // keeps the rubash#2884 entry-encoding of foreign environ data.
-        let mut env_vars = crate::shell::var_table::VarTable::from_values(if internal_respawn {
+        let mut imported = if internal_respawn {
             crate::executor::env_helpers::entry_encode_imported_env_respawn(raw_env)
         } else {
             crate::executor::env_helpers::entry_encode_imported_env(raw_env)
-        });
+        };
         // rubash#2356: out-of-band respawn state transport — the
         // spawn side moved every oversized environment entry into a
         // temp file and left only its path under
@@ -673,31 +673,28 @@ impl Executor {
         // Executor::spill_respawn_env_entries), because execve caps
         // each single env string (MAX_ARG_STRLEN) and a state payload
         // that scales with the parent's function table crossed it.
-        // Splice the entries back into the table HERE, at import,
-        // before the PATH normalization, trap seeding, provenance
-        // validation and every transport consumer below, so a spliced
-        // entry is indistinguishable from one that rode the process
-        // environment directly. The key is consumed unconditionally
-        // (and the file removed after a successful read) so neither
-        // can leak into a grandchild or surface as a shell variable,
-        // exactly the __RUBASH_CMD_FILE contract; a malformed file
-        // applies nothing (decode is all-or-nothing).
+        // Splice the entries back HERE, before the attribute import,
+        // the PATH normalization, trap seeding and every transport
+        // consumer below, so a spliced entry is indistinguishable from
+        // one that rode the process environment directly (an attribute
+        // list spliced after from_values never reached the flags). The
+        // key is consumed unconditionally (and the file removed after a
+        // successful read) so neither can leak into a grandchild or
+        // surface as a shell variable, exactly the __RUBASH_CMD_FILE
+        // contract; a malformed file applies nothing (decode is
+        // all-or-nothing).
         // rubash#3049: only a validated respawn may splice — for every
         // other birth the key was already stripped from raw_env above
         // (a planted pointer must not make this shell read and delete
         // a file it was never spawned through).
         if internal_respawn {
-            if let Some(state_path) = env_vars
-                .get(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY)
-                .cloned()
+            if let Some(state_path) = imported.remove(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY)
             {
-                env_vars.remove(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY);
                 remove_session_env(crate::invocation::RESPAWN_STATE_FILE_ENV_KEY);
                 if let Ok(bytes) = std::fs::read(&state_path) {
                     let _ = std::fs::remove_file(&state_path);
                     if let Some(entries) = crate::invocation::decode_respawn_state_entries(&bytes) {
                         for (key, value) in entries {
-                            env_vars.insert(key.clone(), value.clone());
                             // rubash#3049: restore the execve-shape block
                             // as INHERITED, not as a session write — these
                             // entries are transport residue of this
@@ -706,13 +703,28 @@ impl Executor {
                             // gate re-project them into this process's
                             // real children. rubash#4205: grafted into
                             // the session view, never set_var'd into the
-                            // process block.
-                            session_env.borrow_mut().graft_inherited(&key, &value);
+                            // process block. The variable block is not
+                            // part of the program environment.
+                            if !super::fork_variables::is_fork_variable_key(&key) {
+                                session_env.borrow_mut().graft_inherited(&key, &value);
+                            }
+                            imported.insert(key, value);
                         }
                     }
                 }
             }
         }
+        let variable_block = if internal_respawn {
+            super::fork_variables::take_fork_variable_block(&mut imported)
+        } else {
+            Vec::new()
+        };
+        let mut env_vars = crate::shell::var_table::VarTable::from_values(imported);
+        for (key, _) in &variable_block {
+            remove_session_env(key);
+        }
+        super::fork_variables::install_fork_variable_block(&variable_block, &mut env_vars);
+        drop(variable_block);
         // On Windows, std::env::vars() returns PATH as "Path" (capital P).
         // Every rubash command-lookup site reads env_vars.get("PATH") (all caps),
         // which is a case-sensitive HashMap lookup — it misses on Windows.

@@ -722,18 +722,20 @@ impl VariableStore {
     /// binding source (rubash#3108; binding the whole seeded table
     /// exported made every seed name snapshot as exported).
     pub fn from_var_table(table: &crate::shell::var_table::VarTable) -> Self {
-        let mut variables = BTreeMap::new();
-        for (name, value) in table.iter() {
+        // Collected, not inserted one by one: the map is then built in one
+        // pass over the sorted names.
+        let variables: BTreeMap<_, _> = table
+            .iter()
             // Same identifier gate as from_environment
             // (variables.c:511-526): invalid names never become shell
             // variables in the typed store either.
-            if !is_valid_identifier(name) {
-                continue;
-            }
-            let mut variable = Variable::scalar(value.clone());
-            variable.exported = table.attr_of(name).exported;
-            variables.insert(name.clone(), Rc::new(variable));
-        }
+            .filter(|(name, _)| is_valid_identifier(name))
+            .map(|(name, value)| {
+                let mut variable = Variable::scalar(value.clone());
+                variable.exported = table.attr_of(name).exported;
+                (name.clone(), Rc::new(variable))
+            })
+            .collect();
         Self {
             variables: Rc::new(variables),
             journal: Vec::new(),
