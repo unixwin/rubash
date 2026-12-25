@@ -655,9 +655,11 @@ mod dirty_flag_semantics {
         assert!(!executor.array_cells_dirty());
         assert_eq!(executor.get_env("RUBASH_DIRTY_F3_X"), Some("zero"));
         // An arithmetic element store goes through the parser-context
-        // mirror path (`value.rs` `set_array_element`) and marks dirty.
+        // mirror path (`value.rs` `set_array_element`). The typed cell is
+        // synced at the evaluation boundary, so the flag is clear again
+        // once the command has finished.
         run(&mut executor, "(( RUBASH_DIRTY_F3[1] = 99 ))");
-        assert!(executor.array_cells_dirty());
+        assert!(!executor.array_cells_dirty());
         // Sync + clear: the typed cell follows the mirror again, so the
         // fast path reads the fresh value back.
         executor.sync_array_cells_from_mirror("RUBASH_DIRTY_F3");

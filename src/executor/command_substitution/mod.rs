@@ -1840,6 +1840,7 @@ impl Executor {
             // subshell logout cannot double-source it either.
             bash_logout_sourced: true,
             shell_pid: self.shell_pid,
+            pending_fork_definitions: Default::default(),
             // rubash#1095: a fork copy shares this process's pid, so the
             // spawn-realized BASHPID level carries over unchanged.
             bashpid_origin_depth: self.bashpid_origin_depth,

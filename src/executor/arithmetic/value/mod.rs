@@ -1,9 +1,18 @@
 mod assign;
 use assign::{leading_zero_digit_string, strlong_leading_zero_octal};
 
+use crate::shell::ShellValue;
+
+fn is_indexed_cell(value: &ShellValue) -> bool {
+    matches!(value, ShellValue::IndexedArray(_))
+}
+
 use super::{ArithEvalDiag, ArithLValue, ConditionalArithParser, SubscriptIndex};
 use crate::executor::arithmetic::{
     bash_arith, eval_mutable_arith_value_with_random, strip_arith_double_quotes,
+};
+use crate::executor::arrays::{
+    arith_cells_usable, arith_logged_element, arith_max_index, arith_note_foreign_write, ElementKey,
 };
 use crate::executor::{
     array_value_at, assoc_entries, assoc_value_at, current_epoch_seconds,
@@ -61,17 +70,24 @@ impl ConditionalArithParser<'_> {
         // context snapshot above (rubash#1364 R3). A cell miss falls
         // through to the mirror leg unchanged (holes in a sparse cell
         // and mirror-only arrays keep their existing answers).
-        if name != "PIPESTATUS" && !self.env_vars.array_cells_dirty() {
+        if name != "PIPESTATUS" && arith_cells_usable(self.env_vars) {
             if let Some(cells) = self.cells {
+                let logged = |typed_index| {
+                    arith_logged_element(self.env_vars, name, &ElementKey::Index(typed_index))
+                };
                 if index >= 0 {
                     if let Ok(typed_index) = i64::try_from(index) {
+                        if let Some(text) = logged(typed_index) {
+                            return Some(text);
+                        }
                         if let Some(text) = cells.indexed_element(name, typed_index) {
                             return Some(crate::executor::arrays::normalize_array_expanded_value(
                                 text.to_string(),
                             ));
                         }
                     }
-                } else if let Some((_, max_index)) = cells.indexed_array_shape(name) {
+                } else if cells.indexed_array_shape(name).is_some() {
+                    let max_index = arith_max_index(self.env_vars, cells, name);
                     // Negative subscript: the cell shape rebases exactly
                     // like resolve_indexed_array_subscript does against
                     // the mirror's max index. A still-negative result is
@@ -86,6 +102,9 @@ impl ConditionalArithParser<'_> {
                         return None;
                     }
                     if let Ok(typed_index) = i64::try_from(resolved) {
+                        if let Some(text) = logged(typed_index) {
+                            return Some(text);
+                        }
                         if let Some(text) = cells.indexed_element(name, typed_index) {
                             return Some(crate::executor::arrays::normalize_array_expanded_value(
                                 text.to_string(),
@@ -96,10 +115,26 @@ impl ConditionalArithParser<'_> {
                 }
             }
         }
+        // A current cell is complete, so a miss is an unset element. Parsing
+        // the string to agree would cost Θ(n) on every new key.
+        if index >= 0 && self.complete_cell(name).is_some_and(is_indexed_cell) {
+            return None;
+        }
         self.env_vars.get(name).and_then(|value| {
             resolve_indexed_array_subscript(value, index)
                 .and_then(|resolved| array_value_at(value, resolved))
         })
+    }
+
+    /// The typed cell of `name`, when a miss in it (and in the log laid over
+    /// it) proves the element unset.
+    fn complete_cell(&self, name: &str) -> Option<&ShellValue> {
+        if !arith_cells_usable(self.env_vars)
+            || crate::executor::dynamic_arrays::is_dynamic_array_name(name)
+        {
+            return None;
+        }
+        self.cells?.get(name).map(|variable| &variable.value)
     }
 
     /// Whether the arithmetic base cell for `name` is a real array
@@ -133,10 +168,10 @@ impl ConditionalArithParser<'_> {
         }
         // The typed cell's shape carries the same max index the mirror
         // parse below would fold to, without building the entry map.
-        if name != "PIPESTATUS" && !self.env_vars.array_cells_dirty() {
+        if name != "PIPESTATUS" && arith_cells_usable(self.env_vars) {
             if let Some(cells) = self.cells {
-                if let Some((_, max_index)) = cells.indexed_array_shape(name) {
-                    return match max_index {
+                if cells.indexed_array_shape(name).is_some() {
+                    return match arith_max_index(self.env_vars, cells, name) {
                         Some(max_index) => i128::from(max_index) + 1 + index < 0,
                         None => true,
                     };
@@ -272,17 +307,28 @@ impl ConditionalArithParser<'_> {
                 // Typed-cell leg, same discipline as indexed_element_text:
                 // a hit answers from the complete cell; a miss keeps the
                 // mirror leg (which also owns mirror-only assoc state).
-                if !self.env_vars.array_cells_dirty() {
+                if arith_cells_usable(self.env_vars) {
                     if let Some(cells) = self.cells {
-                        if let Some(text) = cells.associative_element(name, key) {
-                            let value = text.to_string();
+                        let logged = arith_logged_element(
+                            self.env_vars,
+                            name,
+                            &ElementKey::Assoc(key.clone()),
+                        );
+                        if let Some(value) = logged
+                            .or_else(|| cells.associative_element(name, key).map(str::to_string))
+                        {
                             return self.evaluate_variable_text(&format!("{name}[{key}]"), &value);
                         }
                     }
                 }
+                let unset = matches!(
+                    self.complete_cell(name),
+                    Some(ShellValue::AssociativeArray(_))
+                );
                 let value = self
                     .env_vars
                     .get(name)
+                    .filter(|_| !unset)
                     .and_then(|value| assoc_value_at(value, key))
                     .unwrap_or_default();
                 self.evaluate_variable_text(&format!("{name}[{key}]"), &value)
@@ -402,6 +448,9 @@ impl ConditionalArithParser<'_> {
     /// `$name`, `${name}` and `$((...))` resolve against env_vars; anything
     /// else (`$(...)`, backquotes, `$@`, escapes) is left verbatim.
     fn expand_subscript_dollar_text(&mut self, text: &str) -> String {
+        if text.contains('`') || text.contains("$(") || text.contains("${") {
+            arith_note_foreign_write();
+        }
         if !text.contains('$') {
             return text.to_string();
         }

@@ -387,19 +387,23 @@ fn conditional_absorbed_closer(tokens: &[Token], start: usize) -> Option<usize> 
     None
 }
 
-fn conditional_end_candidates(tokens: &[Token], start: usize) -> Vec<usize> {
+/// Lazy: the caller stops at the first candidate that holds, and the token
+/// stream behind `start` is the rest of the script.
+fn conditional_end_candidates(tokens: &[Token], start: usize) -> impl Iterator<Item = usize> + '_ {
     let mut depth = 0isize;
-    let mut candidates = Vec::new();
-    for (offset, token) in tokens[start + 1..].iter().enumerate() {
-        if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
-            depth += 1;
-        } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
-            depth = (depth - 1).max(0);
-        } else if token.raw == "]]" && depth == 0 {
-            candidates.push(start + 1 + offset);
-        }
-    }
-    candidates
+    tokens[start + 1..]
+        .iter()
+        .enumerate()
+        .filter_map(move |(offset, token)| {
+            if token.kind == TokenKind::Keyword && token.raw == "(" && token.value == "(" {
+                depth += 1;
+            } else if token.kind == TokenKind::Keyword && token.raw == ")" && token.value == ")" {
+                depth = (depth - 1).max(0);
+            } else if token.raw == "]]" && depth == 0 {
+                return Some(start + 1 + offset);
+            }
+            None
+        })
 }
 
 /// Find the conditional's real end and the merged argument list for it.
@@ -472,7 +476,7 @@ pub(in crate::parser) fn conditional_eof_error_command(
     let (spec, echo_line) = conditional_syntax_error_spec(
         &merged,
         false,
-        stream_eof_line(tokens, diagnostic_text, source_line_offset),
+        &|| stream_eof_line(tokens, diagnostic_text, source_line_offset),
         follower,
         diagnostic_text,
         source_line_offset,

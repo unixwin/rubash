@@ -1692,19 +1692,30 @@ impl Executor {
         &mut self,
         saved_env: crate::shell::var_table::VarTable,
     ) {
+        self.resync_session_env(&saved_env);
+        self.shell_state.env_vars = saved_env;
+        // rubash#2130: the swap replaced the projection carriers
+        // wholesale — re-derive the typed invocation state from the
+        // restored table so the pair cannot split across a restore.
+        self.sync_invocation_state_from_table();
+    }
+
+    /// Bring the session view from the live table back to `saved_env`. Both
+    /// are borrowed: callers that install the saved table wholesale need no
+    /// copy of either table's names or values.
+    fn resync_session_env(&self, saved_env: &crate::shell::var_table::VarTable) {
         // rubash#4205: the resync targets THIS executor's session view,
         // whichever lineage the thread names (a no-op push inside its
         // own runs).
         let _session_env_guard = push_session_env(&self.session_env);
-        let old_names: Vec<String> = self.shell_state.env_vars.keys().cloned().collect();
-        for name in old_names {
-            if !saved_env.contains_key(&name) {
+        for name in self.shell_state.env_vars.keys() {
+            if !saved_env.contains_key(name) {
                 // G-03: record the removal as this lineage's write.
-                remove_session_env(&name);
+                remove_session_env(name);
             }
         }
 
-        for (name, value) in &saved_env {
+        for (name, value) in saved_env {
             // rubash#237 perf: every map mutation that reaches the session
             // view went through set_session_env/sync (they update both
             // stores), so a variable whose current map value already
@@ -1722,12 +1733,6 @@ impl Executor {
                 remove_session_env(name);
             }
         }
-
-        self.shell_state.env_vars = saved_env;
-        // rubash#2130: the swap replaced the projection carriers
-        // wholesale — re-derive the typed invocation state from the
-        // restored table so the pair cannot split across a restore.
-        self.sync_invocation_state_from_table();
     }
 
     /// GNU execute_cmd.c:1576 execute_in_subshell: a `( )` subshell's parent
@@ -1763,7 +1768,7 @@ impl Executor {
 
     pub(in crate::executor) fn restore_flat_subshell(
         &mut self,
-        saved_state: crate::shell::ShellState,
+        mut saved_state: crate::shell::ShellState,
     ) {
         // rubash#2897: the depth this restore returns to — an in-place
         // `( )` region's process save is tagged with exactly it.
@@ -1801,7 +1806,28 @@ impl Executor {
         // substitutions the region opened before the parent's env (which
         // carries their registrations) is swapped back (rubash#1336).
         self.flush_region_owned_output_process_substitutions(&saved_state.env_vars);
-        self.restore_shell_env(saved_state.env_vars.clone());
+        // An in-place region journaled its writes: take the live stores back
+        // to the boundary and hand them to the saved state. A full clone
+        // already holds the parent's tables.
+        match saved_state.env_vars.boundary_mark() {
+            Some(mark) => {
+                let _session_env_guard = push_session_env(&self.session_env);
+                let mut env_vars = std::mem::take(&mut self.shell_state.env_vars);
+                env_vars.roll_back(mark, |name, _, parent| match parent {
+                    Some(value) if is_valid_process_env(name, value) => {
+                        set_session_env(name, value)
+                    }
+                    _ => remove_session_env(name),
+                });
+                saved_state.env_vars = env_vars;
+            }
+            None => self.resync_session_env(&saved_state.env_vars),
+        }
+        if let Some(mark) = saved_state.variables.boundary_mark() {
+            let mut variables = std::mem::take(&mut self.shell_state.variables);
+            variables.roll_back(mark);
+            saved_state.variables = variables;
+        }
         // rubash#2836 slice 4: a job stopped inside the region is a
         // PARENT-visible job — GNU's parent wait_for registers the
         // stopped subshell in the parent's table (jobs.c), while the

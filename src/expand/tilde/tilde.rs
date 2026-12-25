@@ -402,6 +402,9 @@ pub fn assignment_value_needs_tilde_expansion(value: &str, expand_after_colon: b
     if !expand_after_colon {
         return value.starts_with('~');
     }
+    if !value.contains('~') {
+        return false;
+    }
     // GNU expands every UNQUOTED `~` that starts an assignment value or
     // follows an UNQUOTED `:` — `~user` included (subst.c:11410-11460
     // internal_tilde tracking in expand_word_internal's W_ASSIGNMENT

@@ -1,5 +1,6 @@
 mod ifs_marks;
 mod inert_word;
+mod plain_concat;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -26,6 +27,37 @@ use crate::executor::command_substitution_values::{
     decode_protected_ifs_chars, protect_ifs_field_chars,
 };
 use crate::executor::markers::{DATA_DOLLAR, STORAGE_WORD_PREFIX};
+
+/// A copy without the delimiter and name metadata, which only the parser
+/// reads; a full clone costs four extra boxes of text on every element write.
+fn element_assignment_for_execution(
+    assignment: &crate::parser::ArrayElementAssignment,
+) -> crate::parser::ArrayElementAssignment {
+    let unread = || {
+        Box::new(crate::parser::WordMetadata::new(
+            0,
+            String::new(),
+            String::new(),
+        ))
+    };
+    crate::parser::ArrayElementAssignment {
+        name: assignment.name.clone(),
+        name_metadata: unread(),
+        open_delimiter: String::new(),
+        open_delimiter_metadata: unread(),
+        subscript: assignment.subscript.clone(),
+        subscript_metadata: assignment.subscript_metadata.clone(),
+        close_delimiter: String::new(),
+        close_delimiter_metadata: unread(),
+        value: assignment.value.clone(),
+        raw_value: assignment.raw_value.clone(),
+        operator: assignment.operator.clone(),
+        operator_metadata: unread(),
+        append: assignment.append,
+        word_index: assignment.word_index,
+        word_quotes: assignment.word_quotes.clone(),
+    }
+}
 
 /// The name of a whole word that is exactly one unbraced `$name`
 /// (after the same quote/storage-prefix normalization
@@ -101,6 +133,13 @@ fn materialize_expanded_command_word(word: &str) -> String {
 /// still handled by falling through to that path. A false negative only
 /// costs speed, never semantics (rubash#117 whitelist rule; rubash#156).
 pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool {
+    cmd.and_or.is_none() && arithmetic_command_dispatches_directly(cmd)
+}
+
+/// The same whitelist for dispatch alone, which also admits an `&&`/`||`
+/// operand: the list executor owns the connector, errexit suppression and the
+/// ERR exemption. Loop-shape analysis must keep using the stricter form.
+fn arithmetic_command_dispatches_directly(cmd: &CommandNode) -> bool {
     cmd.assignments.is_empty()
         && cmd.compound_assignments.is_empty()
         && cmd.array_element_assignments.is_empty()
@@ -130,7 +169,6 @@ pub(in crate::executor) fn arithmetic_command_is_bare(cmd: &CommandNode) -> bool
         && !cmd.background
         && cmd.pipe.is_none()
         && cmd.pipeline_command.is_none()
-        && cmd.and_or.is_none()
         && cmd.and_or_list.is_none()
         && !cmd.inverted
         && cmd.inverted_command.is_none()
@@ -307,7 +345,7 @@ impl Executor {
         {
             return Some(self.execute_bare_colon_command(cmd));
         }
-        if cmd.arithmetic_command.is_some() && arithmetic_command_is_bare(cmd) {
+        if cmd.arithmetic_command.is_some() && arithmetic_command_dispatches_directly(cmd) {
             return Some(self.execute_bare_arithmetic_command(cmd));
         }
         if let Some(for_command) = &cmd.for_command {
@@ -753,7 +791,28 @@ impl Executor {
                         }
                     }
                 }
-                None => return false,
+                // Alone only: a later word falling back would re-run this
+                // binding, and a subscript may depend on what it changed.
+                Some(FastPlainRhs::Array(read)) if cmd.assignments.len() == 1 => {
+                    let Some(value) = self.plain_array_read(read) else {
+                        return false;
+                    };
+                    let value = value.into_owned();
+                    if self.bind_marks_free_scalar(name, &value) != Some(true) {
+                        return false;
+                    }
+                }
+                // Alone only, like the array read: `a="x$a"` must not rebind
+                // when a later word falls back to the general route.
+                None if cmd.assignments.len() == 1 => {
+                    let Some(value) = self.expand_plain_quoted_concat(value, raw) else {
+                        return false;
+                    };
+                    if self.bind_marks_free_scalar(name, &value) != Some(true) {
+                        return false;
+                    }
+                }
+                Some(FastPlainRhs::Array(_)) | None => return false,
             }
         }
         true
@@ -2185,7 +2244,11 @@ impl Executor {
             // this raw text after the lexer de-quoted the token value.
             assignment_raws: cmd.assignment_raws.clone(),
             compound_assignments: cmd.compound_assignments.clone(),
-            array_element_assignments: cmd.array_element_assignments.clone(),
+            array_element_assignments: cmd
+                .array_element_assignments
+                .iter()
+                .map(element_assignment_for_execution)
+                .collect(),
             process_substitutions: cmd.process_substitutions.clone(),
             redirects: cmd.redirects.clone(),
             redirect_in: cmd.redirect_in.clone(),
@@ -2841,6 +2904,9 @@ impl Executor {
         {
             return vec![word.to_string()];
         }
+        if let Some(value) = self.plain_quoted_array_word(cmd, index, word, raw) {
+            return vec![value];
+        }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)
             .then(crate::executor::expand_braced_indices::AepvMemoFrame::new);
@@ -2866,6 +2932,9 @@ impl Executor {
         // field-split/unquoted-null tail gates all key on UNquoted words.
         if let Some(values) = self.expand_quoted_single_name_parameter_word(cmd, index, word, raw) {
             return values;
+        }
+        if let Some(value) = self.plain_quoted_concat_word(cmd, index, word, raw) {
+            return vec![value];
         }
         // One cross-pass subscript-eval memo scope per command word —
         // covers this pre-scan and the real expansion below so one `${}`

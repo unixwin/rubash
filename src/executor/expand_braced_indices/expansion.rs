@@ -148,6 +148,11 @@ impl Executor {
             if array_name == "GROUPS" && !self.groups_shadowed() {
                 return Some(self.groups_words().len().to_string());
             }
+            // A visible array with a current cell is set: no nounset case,
+            // and no storage render just to count it.
+            if self.plain_array_cell(array_name).is_some() {
+                return Some(self.array_length(array_name).to_string());
+            }
             // Only whether the name is bound matters here; a plain array
             // answers that without cloning its storage.
             let (bound, resolved) = match self.plain_array_storage_name(array_name) {
@@ -271,7 +276,9 @@ impl Executor {
             // chars for what is one data character.
             return parameter_char_length(&self.expand_parameter_named_value(var_name)).to_string();
         }
-        if let Some((array_name, index)) = parse_array_integer_subscript(var_name) {
+        if let Some((array_name, index)) = parse_array_integer_subscript(var_name)
+            .filter(|(array_name, _)| !self.is_assoc_parameter_array(array_name))
+        {
             // GNU subst.c:7488 array_length_reference: an absent or
             // invisible (declared-unset) variable returns 0 BEFORE the
             // subscript is adjudicated — no diagnostic even for a
@@ -341,7 +348,9 @@ impl Executor {
             }
             return "0".to_string();
         }
-        if let Some((array_name, index)) = parse_array_numeric_subscript(var_name) {
+        if let Some((array_name, index)) = parse_array_numeric_subscript(var_name)
+            .filter(|(array_name, _)| !self.is_assoc_parameter_array(array_name))
+        {
             return self.stored_element_length(array_name, index);
         }
         if let Some((array_name, raw_key)) = parse_array_subscript(var_name) {

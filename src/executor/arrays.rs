@@ -3,9 +3,17 @@
 //! Contains free functions and `Executor` methods for working with
 //! indexed arrays, array storage, and array subscripts.
 
+mod arith_writes;
 mod executor;
 mod mapfile;
+mod plain_read;
 mod storage;
+pub(in crate::executor) use arith_writes::{
+    apply_arith_element_writes, arith_begin_write, arith_cells_usable, arith_logged_element,
+    arith_max_index, arith_note_foreign_write, arith_note_rebuilt, arith_write_element, ElementKey,
+};
+
+pub(super) use plain_read::{array_read_rhs, ArrayRead};
 
 pub(super) use mapfile::split_mapfile_input;
 pub(crate) use storage::{ansic_quote, ansic_shouldquote};

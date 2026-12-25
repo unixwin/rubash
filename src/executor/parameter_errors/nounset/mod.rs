@@ -444,7 +444,8 @@ impl Executor {
             .map_or(body, |cutoff| &body[..cutoff]);
         let reads = crate::executor::arithmetic::arith_body_expansion_reads(body);
         let (unbound, bodies) = self.nounset_unbound_parameter_with_comsubs(&reads);
-        if unbound.is_some() {
+        // A body still holding an expansion gets no evalexp verdict.
+        if unbound.is_some() || crate::executor::arithmetic::arith_expansion_char_present(body) {
             return (unbound, bodies);
         }
         // Judge against the walk's evolved state, not the pre-command

@@ -1,6 +1,6 @@
 use super::brace_scan::{
     skip_arith_substitution_corrected, skip_backtick_corrected, skip_braced_unit_scan,
-    skip_parenthesized_unit_corrected,
+    skip_parenthesized_unit_corrected, BracedUnitScan,
 };
 
 mod comsub_eof;
@@ -337,376 +337,455 @@ pub(super) fn word_is_assignment_list_opener(word: &str) -> bool {
 /// - when an unclosed quote, substitution or subscript is met
 ///   first: that construct's own EOF family reports it.
 pub fn unclosed_extglob_group_line(input: &str, extglob_seed: bool) -> Option<usize> {
-    // Fast reject: a group opens only at a glued PATTERN_CHAR + `(`
-    // byte pair; with no pair in the text no group can be open.
-    let bytes = input.as_bytes();
-    let mut any_pair = false;
-    for pair in bytes.windows(2) {
-        if pair[1] == b'(' && matches!(pair[0], b'@' | b'*' | b'+' | b'?' | b'!') {
-            any_pair = true;
-            break;
-        }
-    }
-    if !any_pair {
+    // Fast reject before collecting chars: a group opens only at a glued
+    // PATTERN_CHAR + `(` pair.
+    let glued = |pair: &[u8]| pair[1] == b'(' && b"@*+?!".contains(&pair[0]);
+    if !input.as_bytes().windows(2).any(glued) {
         return None;
     }
     let chars: Vec<char> = input.chars().collect();
-    let mut index = 0usize;
-    let mut single = false;
-    let mut double = false;
-    let mut ansi_single = false;
-    let mut escaped = false;
-    let mut in_comment = false;
-    // Command-position tracking (parse.y:5899 assignment_acceptable),
-    // the same model as the subscript walk above.
-    let mut command_position = true;
-    let mut word = String::new();
-    // Compound-assignment `name=( ... )` depth (PST_COMPASSIGN); at
-    // element start a `[` opens a subscript with no identifier
-    // prefix needed.
-    let mut compassign_depth = 0usize;
-    let mut element_start = false;
-    let mut in_cond = false;
-    let mut line = 1usize;
-    let mut extglob = extglob_seed;
-    let mut line_start = 0usize;
-    let mut seg_start = 0usize;
+    ExtglobScan::new(extglob_seed).advance(&chars)
+}
 
-    while index < chars.len() {
-        let ch = chars[index];
-        if in_comment {
-            if ch != '\n' {
-                index += 1;
-                continue;
-            }
-            in_comment = false;
+/// The locals of the [`unclosed_extglob_group_line`] walk.
+#[derive(Clone)]
+struct ExtglobWalk {
+    index: usize,
+    single: bool,
+    double: bool,
+    ansi_single: bool,
+    escaped: bool,
+    in_comment: bool,
+    /// Command-position tracking (parse.y:5899 assignment_acceptable),
+    /// the same model as the subscript walk below.
+    command_position: bool,
+    word: String,
+    /// Compound-assignment `name=( ... )` depth (PST_COMPASSIGN); at
+    /// element start a `[` opens a subscript with no identifier
+    /// prefix needed.
+    compassign_depth: usize,
+    element_start: bool,
+    in_cond: bool,
+    line: usize,
+    extglob: bool,
+    line_start: usize,
+    seg_start: usize,
+}
+
+/// The walk over a buffer that only grows by appends. Each call answers for
+/// the whole buffer but reads on from the last line end that no later text
+/// can change the reading of.
+#[derive(Clone)]
+pub(crate) struct ExtglobScan {
+    checkpoint: ExtglobWalk,
+    open_brace: Option<BracedUnitScan>,
+    /// Chars already searched for a glued PATTERN_CHAR + `(`.
+    searched: usize,
+    pair_seen: bool,
+}
+
+impl ExtglobScan {
+    pub(crate) fn new(extglob_seed: bool) -> Self {
+        Self {
+            checkpoint: ExtglobWalk {
+                index: 0,
+                single: false,
+                double: false,
+                ansi_single: false,
+                escaped: false,
+                in_comment: false,
+                command_position: true,
+                word: String::new(),
+                compassign_depth: 0,
+                element_start: false,
+                in_cond: false,
+                line: 1,
+                extglob: extglob_seed,
+                line_start: 0,
+                seg_start: 0,
+            },
+            open_brace: None,
+            searched: 0,
+            pair_seen: false,
         }
-        if escaped {
-            escaped = false;
-            // A quoted newline is a line continuation: the physical
-            // line still advances, so a group opened after it is
-            // attributed to its own line.
-            if ch == '\n' {
-                line += 1;
-                line_start = index + 1;
-                seg_start = index + 1;
-            }
-            index += 1;
-            continue;
-        }
-        if ansi_single {
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '\'' {
-                ansi_single = false;
-            } else if ch == '\n' {
-                line += 1;
-            }
-            index += 1;
-            continue;
-        }
-        if single {
-            if ch == '\'' {
-                single = false;
-            } else if ch == '\n' {
-                line += 1;
-            }
-            index += 1;
-            continue;
-        }
-        if double {
-            // Inside double quotes `$(...)`, `${...}` and `` `...` ``
-            // stay grouping constructs with fresh quote state (the
-            // subscript walk's double-quote arm, parse.y:4044-4051);
-            // skip balanced units, anything else is literal handling.
-            if ch == '$' && chars.get(index + 1) == Some(&'(') {
-                if let Some(end) = skip_parenthesized_unit_corrected(&chars, index + 1) {
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    continue;
-                }
-            } else if ch == '$' && chars.get(index + 1) == Some(&'{') {
-                let (end, newlines, closed) = skip_braced_unit_scan(&chars, index + 1);
-                if closed {
-                    line += newlines;
-                    index = end;
-                    continue;
-                }
-            } else if ch == '`' {
-                if let Some(end) = skip_backtick_corrected(&chars, index) {
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    continue;
-                }
-            }
-            if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                double = false;
-            } else if ch == '\n' {
-                line += 1;
-            }
-            index += 1;
-            continue;
-        }
-        // Top-level heredoc: the body is raw text (make_cmd.c:512),
-        // so its parens never feed this scan (the subscript walk's
-        // heredoc arm).
-        if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) != Some(&'<') {
-            if let Some((next, _terminator_found)) =
-                crate::lexer::heredoc_scan::skip_heredoc_top_level(&chars, index)
-            {
-                line += chars[index..next].iter().filter(|c| **c == '\n').count();
-                command_position = true;
-                word.clear();
-                element_start = false;
-                line_start = next;
-                seg_start = next;
-                index = next;
-                continue;
-            }
-        }
-        // `<<<` here-string (parse.y:3690-3706): one operator.
-        if ch == '<' && chars.get(index + 1) == Some(&'<') && chars.get(index + 2) == Some(&'<') {
-            index += 3;
-            continue;
-        }
-        // A standalone `[[` word at a command position opens a
-        // conditional command: pattern words inside are the
-        // conditional parser's, so the walk only tracks the region
-        // (a token-start `]]` ends it; a glued `]]` is word text,
-        // exactly as GNU reads it).
-        if ch == '['
-            && !in_cond
-            && word.is_empty()
-            && command_position
-            && chars.get(index + 1) == Some(&'[')
-            && chars
-                .get(index + 2)
-                .is_none_or(|c| matches!(c, ' ' | '\t' | '\n' | ';' | '&' | '|'))
-        {
-            in_cond = true;
-            command_position = false;
-            index += 2;
-            continue;
-        }
-        if ch == ']' && in_cond && word.is_empty() && chars.get(index + 1) == Some(&']') {
-            in_cond = false;
-            command_position = false;
-            index += 2;
-            continue;
-        }
-        // GNU parse.y:5466-5489 (read_token_word): while
-        // `extended_glob` is live, a PATTERN_CHAR immediately
-        // followed by `(` hands the whole balanced group to
-        // parse_matched_pair. A balanced group is word data; an
-        // unclosed one is the matched-pair EOF at the group's own
-        // line — unless an outer family owns the tail (compound
-        // assignment, above).
-        if ch == '(' && extglob && !in_cond && word_ends_extglob_operator(&word) {
-            match skip_extglob_group_chars(&chars, index) {
-                Some(end) => {
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    // The group is consumed: the word continues after
-                    // it, and a following `(` needs its own operator.
-                    word.push(')');
-                    element_start = false;
-                    continue;
-                }
-                None => {
-                    if compassign_depth == 0 {
-                        return Some(line);
-                    }
-                    return None;
-                }
-            }
-        }
-        match ch {
-            '\\' => {
-                escaped = true;
-                word.clear();
-                index += 1;
-                continue;
-            }
-            '#' if word.is_empty() => {
-                in_comment = true;
-                index += 1;
-                continue;
-            }
-            '\'' => {
-                single = true;
-                word.clear();
-                index += 1;
-                continue;
-            }
-            '"' => {
-                double = true;
-                word.clear();
-                index += 1;
-                continue;
-            }
-            '$' if chars.get(index + 1) == Some(&'$') => {
-                index += 2;
-                continue;
-            }
-            '$' if chars.get(index + 1) == Some(&'\'') => {
-                ansi_single = true;
-                word.clear();
-                index += 2;
-                continue;
-            }
-            '$' if chars.get(index + 1) == Some(&'{') => {
-                // parse_matched_pair ('{', '}') consumes the body at
-                // the word level; an unclosed body is the close-char
-                // family's `}' EOF, not this walk's claim.
-                let (end, newlines, closed) = skip_braced_unit_scan(&chars, index + 1);
-                if !closed {
-                    return None;
-                }
-                line += newlines;
-                index = end;
-                word.clear();
-                continue;
-            }
-            '$' if chars.get(index + 1) == Some(&'[') => {
-                // The `$[...]` legacy-arithmetic body is a grouping
-                // scan of its own (parse.y:5527); its EOF belongs to
-                // the dollar-bracket family.
-                {
-                    let end = dollar_word_group_len(&chars, index + 1, '[', ']')?;
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    word.clear();
-                    continue;
-                }
-            }
-            '$' if chars.get(index + 1) == Some(&'(') => {
-                // Command-substitution body: skip the balanced unit.
-                // An unclosed one falls through as word text so a
-                // group inside the body still meets the arm above —
-                // the body's own word read owns that EOF.
-                if let Some(end) = skip_parenthesized_unit_corrected(&chars, index + 1) {
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    word.clear();
-                    continue;
-                }
-            }
-            '`' => {
-                // Old-style substitution: skip the balanced unit; an
-                // unclosed one is the backquote family's own EOF.
-                {
-                    let end = skip_backtick_corrected(&chars, index)?;
-                    line += chars[index..end].iter().filter(|c| **c == '\n').count();
-                    index = end;
-                    word.clear();
-                    continue;
-                }
-            }
-            '\n' => {
-                line += 1;
-                command_position = true;
-                word.clear();
-                element_start = false;
-                extglob = shopt_line_sets_extglob(&chars[line_start..index], extglob);
-                line_start = index + 1;
-                seg_start = index + 1;
-                index += 1;
-                continue;
-            }
-            ';' | '&' | '|' => {
-                // A completed command at the boundary: GNU executes
-                // it before reading the next, so a `shopt` flip in
-                // the segment just ended applies from here on.
-                extglob = shopt_line_sets_extglob(&chars[seg_start..index], extglob);
-                seg_start = index + 1;
-                command_position = true;
-                word.clear();
-                element_start = false;
-                index += 1;
-                continue;
-            }
-            '<' | '>' => {
-                word.clear();
-                index += 1;
-                continue;
-            }
-            '{' | '}' => {
-                command_position = true;
-                word.clear();
-                element_start = false;
-                index += 1;
-                continue;
-            }
-            '[' if (word_at_command_position(command_position, &word)
-                || (compassign_depth > 0 && element_start && word.is_empty()))
-                && !in_cond =>
-            {
-                // parse_matched_pair ('[', ']'): the span is word
-                // data (parse.y:5635-5651). An unclosed span is the
-                // subscript family's own EOF — do not claim.
-                {
-                    let len = arraysub_span_len(&chars[index..])?;
-                    line += chars[index..index + len]
-                        .iter()
-                        .filter(|c| **c == '\n')
-                        .count();
-                    index += len;
-                    word.clear();
-                    element_start = false;
-                    command_position = false;
-                    continue;
-                }
-            }
-            '(' => {
-                // `name=(` opens a compound-assignment list; any
-                // other `(` is a subshell/grouping whose body starts
-                // a fresh command position.
-                if word_is_assignment_list_opener(&word) {
-                    compassign_depth += 1;
-                    element_start = true;
-                } else if compassign_depth > 0 {
-                    compassign_depth += 1;
-                } else {
-                    command_position = true;
-                }
-                word.clear();
-                index += 1;
-                continue;
-            }
-            ')' => {
-                if compassign_depth > 0 {
-                    compassign_depth -= 1;
-                } else {
-                    command_position = true;
-                }
-                element_start = false;
-                word.clear();
-                index += 1;
-                continue;
-            }
-            _ => {}
-        }
-        if ch.is_whitespace() {
-            // `if`, `then`, `while`, ... keep the next word in
-            // command position — but only when they themselves stood
-            // at command position; a command word like `echo` ends
-            // it (the subscript walk's whitespace rule).
-            if !word.is_empty() {
-                command_position = command_position && is_command_position_boundary(&word);
-            }
-            word.clear();
-            if compassign_depth > 0 {
-                element_start = true;
-            }
-            index += 1;
-            continue;
-        }
-        word.push(ch);
-        index += 1;
     }
-    None
+
+    pub(crate) fn advance(&mut self, chars: &[char]) -> Option<usize> {
+        if !self.pair_seen {
+            self.pair_seen = chars[self.searched.saturating_sub(1)..]
+                .windows(2)
+                .any(|p| p[1] == '(' && matches!(p[0], '@' | '*' | '+' | '?' | '!'));
+            self.searched = chars.len();
+            if !self.pair_seen {
+                return None;
+            }
+        }
+        if let Some(mut body) = self.open_brace.take() {
+            if !body.advance(chars) {
+                self.open_brace = Some(body);
+                return None;
+            }
+            self.checkpoint.line += body.newlines;
+            self.checkpoint.index = body.pos;
+            self.checkpoint.word.clear();
+        }
+        let mut w = self.checkpoint.clone();
+        let mut clean = true;
+        while w.index < chars.len() {
+            let ch = chars[w.index];
+            if w.in_comment {
+                if ch != '\n' {
+                    w.index += 1;
+                    continue;
+                }
+                w.in_comment = false;
+            }
+            if w.escaped {
+                w.escaped = false;
+                // A quoted newline is a line continuation: the physical
+                // line still advances, so a group opened after it is
+                // attributed to its own line.
+                if ch == '\n' {
+                    w.line += 1;
+                    w.line_start = w.index + 1;
+                    w.seg_start = w.index + 1;
+                }
+                w.index += 1;
+                continue;
+            }
+            if w.ansi_single {
+                if ch == '\\' {
+                    w.escaped = true;
+                } else if ch == '\'' {
+                    w.ansi_single = false;
+                } else if ch == '\n' {
+                    w.line += 1;
+                }
+                w.index += 1;
+                continue;
+            }
+            if w.single {
+                if ch == '\'' {
+                    w.single = false;
+                } else if ch == '\n' {
+                    w.line += 1;
+                }
+                w.index += 1;
+                continue;
+            }
+            if w.double {
+                // Inside double quotes `$(...)`, `${...}` and `` `...` ``
+                // stay grouping constructs with fresh quote state (the
+                // subscript walk's double-quote arm, parse.y:4044-4051);
+                // skip balanced units, anything else is literal handling.
+                if ch == '$' && chars.get(w.index + 1) == Some(&'(') {
+                    if let Some(end) = skip_parenthesized_unit_corrected(chars, w.index + 1) {
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        continue;
+                    }
+                    clean = false;
+                } else if ch == '$' && chars.get(w.index + 1) == Some(&'{') {
+                    let (end, newlines, closed) = skip_braced_unit_scan(chars, w.index + 1);
+                    if closed {
+                        w.line += newlines;
+                        w.index = end;
+                        continue;
+                    }
+                    clean = false;
+                } else if ch == '`' {
+                    if let Some(end) = skip_backtick_corrected(chars, w.index) {
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        continue;
+                    }
+                    clean = false;
+                }
+                if ch == '\\' {
+                    w.escaped = true;
+                } else if ch == '"' {
+                    w.double = false;
+                } else if ch == '\n' {
+                    w.line += 1;
+                }
+                w.index += 1;
+                continue;
+            }
+            // Top-level heredoc: the body is raw text (make_cmd.c:512),
+            // so its parens never feed this scan (the subscript walk's
+            // heredoc arm).
+            if ch == '<'
+                && chars.get(w.index + 1) == Some(&'<')
+                && chars.get(w.index + 2) != Some(&'<')
+            {
+                if let Some((next, terminator_found)) =
+                    crate::lexer::heredoc_scan::skip_heredoc_top_level(chars, w.index)
+                {
+                    clean &= terminator_found;
+                    w.line += chars[w.index..next].iter().filter(|c| **c == '\n').count();
+                    w.command_position = true;
+                    w.word.clear();
+                    w.element_start = false;
+                    w.line_start = next;
+                    w.seg_start = next;
+                    w.index = next;
+                    continue;
+                }
+            }
+            // `<<<` here-string (parse.y:3690-3706): one operator.
+            if ch == '<'
+                && chars.get(w.index + 1) == Some(&'<')
+                && chars.get(w.index + 2) == Some(&'<')
+            {
+                w.index += 3;
+                continue;
+            }
+            // A standalone `[[` word at a command position opens a
+            // conditional command: pattern words inside are the
+            // conditional parser's, so the walk only tracks the region
+            // (a token-start `]]` ends it; a glued `]]` is word text,
+            // exactly as GNU reads it).
+            if ch == '['
+                && !w.in_cond
+                && w.word.is_empty()
+                && w.command_position
+                && chars.get(w.index + 1) == Some(&'[')
+                && chars
+                    .get(w.index + 2)
+                    .is_none_or(|c| matches!(c, ' ' | '\t' | '\n' | ';' | '&' | '|'))
+            {
+                w.in_cond = true;
+                w.command_position = false;
+                w.index += 2;
+                continue;
+            }
+            if ch == ']' && w.in_cond && w.word.is_empty() && chars.get(w.index + 1) == Some(&']') {
+                w.in_cond = false;
+                w.command_position = false;
+                w.index += 2;
+                continue;
+            }
+            // GNU parse.y:5466-5489 (read_token_word): while
+            // `extended_glob` is live, a PATTERN_CHAR immediately
+            // followed by `(` hands the whole balanced group to
+            // parse_matched_pair. A balanced group is word data; an
+            // unclosed one is the matched-pair EOF at the group's own
+            // line — unless an outer family owns the tail (compound
+            // assignment, above).
+            if ch == '(' && w.extglob && !w.in_cond && word_ends_extglob_operator(&w.word) {
+                match skip_extglob_group_chars(chars, w.index) {
+                    Some(end) => {
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        // The group is consumed: the word continues after
+                        // it, and a following `(` needs its own operator.
+                        w.word.push(')');
+                        w.element_start = false;
+                        continue;
+                    }
+                    None => {
+                        if w.compassign_depth == 0 {
+                            return Some(w.line);
+                        }
+                        return None;
+                    }
+                }
+            }
+            match ch {
+                '\\' => {
+                    w.escaped = true;
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                '#' if w.word.is_empty() => {
+                    w.in_comment = true;
+                    w.index += 1;
+                    continue;
+                }
+                '\'' => {
+                    w.single = true;
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                '"' => {
+                    w.double = true;
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                '$' if chars.get(w.index + 1) == Some(&'$') => {
+                    w.index += 2;
+                    continue;
+                }
+                '$' if chars.get(w.index + 1) == Some(&'\'') => {
+                    w.ansi_single = true;
+                    w.word.clear();
+                    w.index += 2;
+                    continue;
+                }
+                '$' if chars.get(w.index + 1) == Some(&'{') => {
+                    // parse_matched_pair ('{', '}') consumes the body at
+                    // the word level; an unclosed body is the close-char
+                    // family's `}' EOF, not this walk's claim.
+                    let mut body = BracedUnitScan::new(w.index + 1);
+                    if !body.advance(chars) {
+                        if clean {
+                            self.checkpoint = w;
+                            self.open_brace = Some(body);
+                        }
+                        return None;
+                    }
+                    w.line += body.newlines;
+                    w.index = body.pos;
+                    w.word.clear();
+                    continue;
+                }
+                '$' if chars.get(w.index + 1) == Some(&'[') => {
+                    // The `$[...]` legacy-arithmetic body is a grouping
+                    // scan of its own (parse.y:5527); its EOF belongs to
+                    // the dollar-bracket family.
+                    {
+                        let end = dollar_word_group_len(chars, w.index + 1, '[', ']')?;
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        w.word.clear();
+                        continue;
+                    }
+                }
+                '$' if chars.get(w.index + 1) == Some(&'(') => {
+                    // Command-substitution body: skip the balanced unit.
+                    // An unclosed one falls through as word text so a
+                    // group inside the body still meets the arm above —
+                    // the body's own word read owns that EOF.
+                    if let Some(end) = skip_parenthesized_unit_corrected(chars, w.index + 1) {
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        w.word.clear();
+                        continue;
+                    }
+                    clean = false;
+                }
+                '`' => {
+                    // Old-style substitution: skip the balanced unit; an
+                    // unclosed one is the backquote family's own EOF.
+                    {
+                        let end = skip_backtick_corrected(chars, w.index)?;
+                        w.line += chars[w.index..end].iter().filter(|c| **c == '\n').count();
+                        w.index = end;
+                        w.word.clear();
+                        continue;
+                    }
+                }
+                '\n' => {
+                    w.line += 1;
+                    w.command_position = true;
+                    w.word.clear();
+                    w.element_start = false;
+                    w.extglob = shopt_line_sets_extglob(&chars[w.line_start..w.index], w.extglob);
+                    w.line_start = w.index + 1;
+                    w.seg_start = w.index + 1;
+                    w.index += 1;
+                    if clean {
+                        self.checkpoint.clone_from(&w);
+                    }
+                    continue;
+                }
+                ';' | '&' | '|' => {
+                    // A completed command at the boundary: GNU executes
+                    // it before reading the next, so a `shopt` flip in
+                    // the segment just ended applies from here on.
+                    w.extglob = shopt_line_sets_extglob(&chars[w.seg_start..w.index], w.extglob);
+                    w.seg_start = w.index + 1;
+                    w.command_position = true;
+                    w.word.clear();
+                    w.element_start = false;
+                    w.index += 1;
+                    continue;
+                }
+                '<' | '>' => {
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                '{' | '}' => {
+                    w.command_position = true;
+                    w.word.clear();
+                    w.element_start = false;
+                    w.index += 1;
+                    continue;
+                }
+                '[' if (word_at_command_position(w.command_position, &w.word)
+                    || (w.compassign_depth > 0 && w.element_start && w.word.is_empty()))
+                    && !w.in_cond =>
+                {
+                    // parse_matched_pair ('[', ']'): the span is word
+                    // data (parse.y:5635-5651). An unclosed span is the
+                    // subscript family's own EOF — do not claim.
+                    {
+                        let len = arraysub_span_len(&chars[w.index..])?;
+                        w.line += chars[w.index..w.index + len]
+                            .iter()
+                            .filter(|c| **c == '\n')
+                            .count();
+                        w.index += len;
+                        w.word.clear();
+                        w.element_start = false;
+                        w.command_position = false;
+                        continue;
+                    }
+                }
+                '(' => {
+                    // `name=(` opens a compound-assignment list; any
+                    // other `(` is a subshell/grouping whose body starts
+                    // a fresh command position.
+                    if word_is_assignment_list_opener(&w.word) {
+                        w.compassign_depth += 1;
+                        w.element_start = true;
+                    } else if w.compassign_depth > 0 {
+                        w.compassign_depth += 1;
+                    } else {
+                        w.command_position = true;
+                    }
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                ')' => {
+                    if w.compassign_depth > 0 {
+                        w.compassign_depth -= 1;
+                    } else {
+                        w.command_position = true;
+                    }
+                    w.element_start = false;
+                    w.word.clear();
+                    w.index += 1;
+                    continue;
+                }
+                _ => {}
+            }
+            if ch.is_whitespace() {
+                // `if`, `then`, `while`, ... keep the next word in
+                // command position — but only when they themselves stood
+                // at command position; a command word like `echo` ends
+                // it (the subscript walk's whitespace rule).
+                if !w.word.is_empty() {
+                    w.command_position =
+                        w.command_position && is_command_position_boundary(&w.word);
+                }
+                w.word.clear();
+                if w.compassign_depth > 0 {
+                    w.element_start = true;
+                }
+                w.index += 1;
+                continue;
+            }
+            w.word.push(ch);
+            w.index += 1;
+        }
+        None
+    }
 }
 
 pub(super) fn unclosed_array_subscript_walk(

@@ -4,6 +4,9 @@
 //! variables, arrays, assignments, and ternary conditionals.
 
 mod parser;
+mod pure;
+pub(in crate::executor) use parser::compiled::PureSubscript;
+pub(in crate::executor) use pure::plain_text;
 
 use parser::ConditionalArithParser;
 pub(crate) use parser::{ArithEvalDiag, ArithEvalError};
@@ -364,6 +367,39 @@ pub(super) fn arith_write_recorded(name: &str) -> bool {
 }
 
 impl Executor {
+    /// `(( name = rhs ))` where the right side only reads and the target is a
+    /// bound, writable scalar. `None` has changed nothing.
+    fn assign_plain_scalar(&mut self, expression: &str) -> Option<i128> {
+        let (name, op, rhs) = split_plain_assignment(expression)?;
+        let current = self.live_scalar(name)?;
+        if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name) {
+            return None;
+        }
+        let current = match op {
+            "=" => 0,
+            _ => arith_parse_cache_plain_load(current)?,
+        };
+        let rhs = self.pure_arith_value(rhs)?;
+        let value = match op {
+            "=" => rhs,
+            "+=" => bash_arith(current + rhs),
+            "-=" => bash_arith(current - rhs),
+            "*=" => bash_arith(current * rhs),
+            "<<=" => bash_arith((current as i64).wrapping_shl(rhs as u32) as i128),
+            ">>=" => bash_arith((current as i64).wrapping_shr(rhs as u32) as i128),
+            "&=" => bash_arith(current & rhs),
+            "^=" => bash_arith(current ^ rhs),
+            "|=" => bash_arith(current | rhs),
+            // Division by zero is the full path's to report.
+            _ if rhs == 0 => return None,
+            "/=" => bash_arith((current as i64).wrapping_div(rhs as i64) as i128),
+            "%=" if current == i128::from(i64::MIN) && rhs == -1 => 0,
+            _ => current % rhs,
+        };
+        bind_plain_scalar(&mut self.shell_state.env_vars, name, value);
+        Some(value)
+    }
+
     /// Rebuild the PIPESTATUS env mirror from the live cell before an
     /// evaluation. GNU has ONE store (the array object
     /// variables.c:6291 set_pipestatus_array writes); rubash's pipeline
@@ -420,6 +456,7 @@ pub(in crate::executor) fn sync_arith_writes(executor: &mut Executor) {
 /// equals its pre-evaluation value is left alone; a removed name is ignored
 /// (the diff loop only visited surviving keys).
 fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
+    crate::executor::arrays::apply_arith_element_writes(executor);
     for (name, old_value) in take_arith_writes() {
         let Some(new_value) = executor.shell_state.env_vars.get(&name).cloned() else {
             continue;
@@ -1269,21 +1306,43 @@ impl Executor {
         // treats missing bindings as zero, so keep the complete entry for
         // that mode. Writes still drain through the same sync boundary;
         // read-only hits provably leave the log untouched and skip it.
-        if arithmetic_preexpansion_is_identity(expression.as_bytes())
-            && arith_write_log_is_empty()
+        if arith_write_log_is_empty()
             && arith_locale_bind_log_is_empty()
             && !self.shell_state.env_vars.shell_option_enabled("nounset")
         {
-            if let Some((Some(result), writes)) =
-                arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
-            {
-                self.shell_state
-                    .env_vars
-                    .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
-                if writes {
-                    sync_arith_writes_to_shell_state(self);
+            if arithmetic_preexpansion_is_identity(expression.as_bytes()) {
+                if let Some((Some(result), writes)) =
+                    arith_parse_cache_exec_cached(expression, true, &mut self.shell_state.env_vars)
+                {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    if writes {
+                        sync_arith_writes_to_shell_state(self);
+                    }
+                    return Some(result);
                 }
-                return Some(result);
+            }
+            // The read-only shortcut `$(( ))` takes: nothing to write, report
+            // or label, else it declines untouched. `let` operands arrive
+            // already expanded, where a `$` is data.
+            if expand
+                && !self.shell_state.arithmetic_fatal_error.get()
+                && !self.shell_state.arithmetic_nonfatal_error.get()
+            {
+                if let Some(value) = self.pure_arith_value(expression) {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    return Some(value);
+                }
+                if let Some(value) = self.assign_plain_scalar(expression) {
+                    self.shell_state
+                        .env_vars
+                        .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+                    sync_arith_writes_to_shell_state(self);
+                    return Some(value);
+                }
             }
             if let Some(result) =
                 parser::compiled::eval_compiled_fast_with_executor(self, expression)
@@ -2151,6 +2210,14 @@ impl Executor {
         self.shell_state
             .env_vars
             .remove("__RUBASH_ARITH_SUBSCRIPT_EXPR");
+
+        if !self.shell_state.arithmetic_fatal_error.get()
+            && !self.shell_state.arithmetic_nonfatal_error.get()
+        {
+            if let Some(value) = self.pure_arith_value(expression) {
+                return Some(value);
+            }
+        }
 
         // $(( )) runs its own expansion pass inside evalexp — the operand is
         // not EXP_EXPANDED, so the assoc subscript scan stays flag-0
@@ -3401,7 +3468,8 @@ pub(in crate::executor) fn arith_body_nounset_verdict(
     let saved_events = take_arith_eval_events();
     let saved_writes = ARITH_WRITES.with(|log| std::mem::take(&mut *log.borrow_mut()));
     let saved_name = take_arith_unbound_name();
-    let mut scratch = env_vars.clone();
+    // Seeded, not cloned: the cost must not follow the variable count.
+    let mut scratch = seed_arith_scratch_env(body, env_vars);
     let (_, category) =
         eval_mutable_arith_result(body, &mut scratch, None, None, true, false, None);
     let trapped = take_arith_unbound_name();
@@ -5164,8 +5232,8 @@ fn eval_mutable_arith_result(
         if let Some(result) = result {
             return (Some(result), None);
         }
-    } else if let Some((kind, slot)) = arith_parse_cache_try_admit(value) {
-        arith_parse_cache_store(slot, value.to_string(), no_expand, kind);
+    } else {
+        arith_parse_cache_admit(value, no_expand);
     }
     let normalized = normalize_arithmetic_quotes(value);
     if normalized.trim().is_empty() {
@@ -6021,20 +6089,31 @@ enum ArithParseCacheSlot {
     AddImm,
 }
 
+/// Several entries per shape: a body `((n++))` and its loop's `i++` must not
+/// evict each other on every iteration.
 #[derive(Clone, Debug, Default)]
 struct ArithParseCache {
-    cmp_lt: Option<(String, bool, String, i128)>,
-    post_inc: Option<(String, bool, String)>,
-    add_assign: Option<(String, bool, String, ArithAddAssignSrc)>,
-    add_imm: Option<(String, bool, String, i128)>,
+    cmp_lt: Vec<(String, bool, String, i128)>,
+    post_inc: Vec<(String, bool, String)>,
+    add_assign: Vec<(String, bool, String, ArithAddAssignSrc)>,
+    add_imm: Vec<(String, bool, String, i128)>,
+}
+
+const ARITH_PARSE_CACHE_PER_SHAPE: usize = 8;
+
+fn arith_parse_cache_push<T>(entries: &mut Vec<T>, entry: T) {
+    if entries.len() == ARITH_PARSE_CACHE_PER_SHAPE {
+        entries.remove(0);
+    }
+    entries.push(entry);
 }
 
 impl ArithParseCache {
     const EMPTY: Self = Self {
-        cmp_lt: None,
-        post_inc: None,
-        add_assign: None,
-        add_imm: None,
+        cmp_lt: Vec::new(),
+        post_inc: Vec::new(),
+        add_assign: Vec::new(),
+        add_imm: Vec::new(),
     };
 }
 
@@ -6324,28 +6403,34 @@ fn arith_parse_cache_exec_cached(
 ) -> Option<(Option<i128>, bool)> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
-        if let Some((expr, flag, var, bound)) = cache.cmp_lt.as_ref() {
+        for (expr, flag, var, bound) in &cache.cmp_lt {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_cmp_lt(var, *bound, env_vars), false));
             }
         }
-        if let Some((expr, flag, var)) = cache.post_inc.as_ref() {
+        for (expr, flag, var) in &cache.post_inc {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_post_inc(var, env_vars), true));
             }
         }
-        if let Some((expr, flag, dst, src)) = cache.add_assign.as_ref() {
+        for (expr, flag, dst, src) in &cache.add_assign {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_add_assign(dst, src, env_vars), true));
             }
         }
-        if let Some((expr, flag, var, imm)) = cache.add_imm.as_ref() {
+        for (expr, flag, var, imm) in &cache.add_imm {
             if expr == expression && *flag == no_expand {
                 return Some((arith_parse_cache_exec_add_imm(var, *imm, env_vars), false));
             }
         }
         None
     })
+}
+
+fn arith_parse_cache_admit(expression: &str, no_expand: bool) {
+    if let Some((kind, slot)) = arith_parse_cache_try_admit(expression) {
+        arith_parse_cache_store(slot, expression.to_string(), no_expand, kind);
+    }
 }
 
 fn arith_parse_cache_store(
@@ -6358,20 +6443,66 @@ fn arith_parse_cache_store(
         let mut cache = cache.borrow_mut();
         match (slot, kind) {
             (ArithParseCacheSlot::CmpLt, ArithParseCacheKind::CmpLt { var, bound }) => {
-                cache.cmp_lt = Some((expression, no_expand, var, bound));
+                arith_parse_cache_push(&mut cache.cmp_lt, (expression, no_expand, var, bound));
             }
             (ArithParseCacheSlot::PostInc, ArithParseCacheKind::PostInc { var }) => {
-                cache.post_inc = Some((expression, no_expand, var));
+                arith_parse_cache_push(&mut cache.post_inc, (expression, no_expand, var));
             }
             (ArithParseCacheSlot::AddAssign, ArithParseCacheKind::AddAssign { dst, src }) => {
-                cache.add_assign = Some((expression, no_expand, dst, src));
+                arith_parse_cache_push(&mut cache.add_assign, (expression, no_expand, dst, src));
             }
             (ArithParseCacheSlot::AddImm, ArithParseCacheKind::AddImm { var, imm }) => {
-                cache.add_imm = Some((expression, no_expand, var, imm));
+                arith_parse_cache_push(&mut cache.add_imm, (expression, no_expand, var, imm));
             }
             _ => {}
         }
     });
+}
+
+/// Store a number in an ordinary scalar, as `set_variable` does for one.
+fn bind_plain_scalar(env_vars: &mut crate::shell::var_table::VarTable, name: &str, value: i128) {
+    let old_value = env_vars.get(name).cloned();
+    let text = value.to_string();
+    env_vars.insert(name.to_string(), text.clone());
+    record_arith_write(name, old_value);
+    record_arith_locale_bind(
+        name,
+        &text,
+        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
+        env_vars.attr_of("LC_ALL").array,
+        env_vars.attr_of("LC_ALL").assoc,
+    );
+    sync_shell_assignment_session_env(env_vars, name, &text);
+    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
+    if name == "PATH" {
+        crate::builtins::hash::flush_command_hash_table(env_vars);
+    }
+}
+
+/// `name = rhs` or `name op= rhs`. The target is lower case, which no variable
+/// with an assignment hook is apart from `histchars`; the comma binds looser
+/// than assignment, so a body holding one is not this shape.
+fn split_plain_assignment(expression: &str) -> Option<(&str, &str, &str)> {
+    let text = expression.trim_start();
+    let end = text
+        .bytes()
+        .position(|b| !matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))?;
+    let (name, rest) = text.split_at(end);
+    if name.is_empty()
+        || name.as_bytes()[0].is_ascii_digit()
+        || name.starts_with("__")
+        || name == "histchars"
+    {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let op = [
+        "<<=", ">>=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "=",
+    ]
+    .into_iter()
+    .find(|op| rest.starts_with(op))?;
+    let rhs = &rest[op.len()..];
+    (!rhs.starts_with('=') && !rhs.contains(',')).then_some((name, op, rhs))
 }
 
 /// Plain-decimal load with octal doubt: mirrors `variable_value` /
@@ -6413,7 +6544,8 @@ fn arith_parse_cache_exec_cmp_lt(
 ) -> Option<i128> {
     // Read-only shape: readonly cells read fine, but arrays/assocs/namerefs
     // and dynamic spellings re-enter the nested evaluator -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) {
+    if arith_parse_cache_var_doubtful(env_vars, var) || arith_parse_cache_is_unbound(env_vars, var)
+    {
         return None;
     }
     let raw = env_vars
@@ -6431,7 +6563,9 @@ fn arith_parse_cache_exec_post_inc(
 ) -> Option<i128> {
     // Writes need the exact slow-path guards: readonly must diagnose,
     // arrays/assocs/namerefs bind through their own helpers -> slow.
-    if arith_parse_cache_var_doubtful(env_vars, var) || is_marked_var(env_vars, READONLY_VARS, var)
+    if arith_parse_cache_var_doubtful(env_vars, var)
+        || is_marked_var(env_vars, READONLY_VARS, var)
+        || arith_parse_cache_is_unbound(env_vars, var)
     {
         return None;
     }
@@ -6442,22 +6576,7 @@ fn arith_parse_cache_exec_post_inc(
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw)?;
     let updated = current.wrapping_add(1) as i64 as i128;
-    let old_value = env_vars.get(var).cloned();
-    let new_value = updated.to_string();
-    env_vars.insert(var.to_string(), new_value.clone());
-    record_arith_write(var, old_value);
-    record_arith_locale_bind(
-        var,
-        &new_value,
-        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
-        env_vars.attr_of("LC_ALL").array,
-        env_vars.attr_of("LC_ALL").assoc,
-    );
-    sync_shell_assignment_session_env(env_vars, var, &new_value);
-    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
-    if var == "PATH" {
-        crate::builtins::hash::flush_command_hash_table(env_vars);
-    }
+    bind_plain_scalar(env_vars, var, updated);
     Some(current)
 }
 
@@ -6468,12 +6587,11 @@ fn arith_parse_cache_exec_cached_add_imm(
 ) -> Option<i128> {
     ARITH_PARSE_CACHE.with(|cache| {
         let cache = cache.borrow();
-        let (expr, flag, var, imm) = cache.add_imm.as_ref()?;
-        if expr == expression && *flag == no_expand {
-            arith_parse_cache_exec_add_imm(var, *imm, env_vars)
-        } else {
-            None
-        }
+        let (_, _, var, imm) = cache
+            .add_imm
+            .iter()
+            .find(|(expr, flag, _, _)| expr == expression && *flag == no_expand)?;
+        arith_parse_cache_exec_add_imm(var, *imm, env_vars)
     })
 }
 
@@ -6548,22 +6666,7 @@ fn arith_parse_cache_exec_add_assign(
         .unwrap_or_default();
     let current = arith_parse_cache_plain_load(&raw_dst)?;
     let updated = current.wrapping_add(addend) as i64 as i128;
-    let old_value = env_vars.get(dst).cloned();
-    let new_value = updated.to_string();
-    env_vars.insert(dst.to_string(), new_value.clone());
-    record_arith_write(dst, old_value);
-    record_arith_locale_bind(
-        dst,
-        &new_value,
-        env_vars.get("LC_ALL").map(String::as_str).unwrap_or(""),
-        env_vars.attr_of("LC_ALL").array,
-        env_vars.attr_of("LC_ALL").assoc,
-    );
-    sync_shell_assignment_session_env(env_vars, dst, &new_value);
-    // GNU variables.c:5819/5919 sv_path -> phash_flush (rubash#1551).
-    if dst == "PATH" {
-        crate::builtins::hash::flush_command_hash_table(env_vars);
-    }
+    bind_plain_scalar(env_vars, dst, updated);
     // `((x+=i))` evaluates to the NEW value, unlike PostInc's old value.
     Some(updated)
 }
@@ -6678,6 +6781,58 @@ mod arith_parse_cache_tests {
         executor.set_env("x", "1+2");
         executor.set_env("i", "3");
         assert_eq!(executor.eval_arithmetic_command_value("x+=i"), Some(6));
+    }
+
+    #[test]
+    fn cached_entries_of_one_shape_coexist_and_unset_names_decline() {
+        let mut executor = Executor::new();
+        executor.set_env("i", "0");
+        executor.set_env("n", "0");
+        for _ in 0..3 {
+            executor.eval_arithmetic_command_value("i++");
+            executor.eval_arithmetic_command_value("n++");
+        }
+        for expression in ["i++", "n++"] {
+            let env_vars = &mut executor.shell_state.env_vars;
+            let hit = super::arith_parse_cache_exec_cached(expression, true, env_vars);
+            assert!(matches!(hit, Some((Some(3), true))), "{expression}");
+        }
+        executor.shell_state.env_vars.remove("n");
+        let env_vars = &mut executor.shell_state.env_vars;
+        let miss = super::arith_parse_cache_exec_cached("n++", true, env_vars);
+        assert!(matches!(miss, Some((None, true))));
+    }
+
+    #[test]
+    fn plain_assignment_shapes() {
+        assert_eq!(
+            super::split_plain_assignment(" v = i%7 "),
+            Some(("v", "=", " i%7 "))
+        );
+        assert_eq!(
+            super::split_plain_assignment("x<<=2"),
+            Some(("x", "<<=", "2"))
+        );
+        for expression in [
+            "v==1",
+            "V=1",
+            "RANDOM=1",
+            "histchars=1",
+            "__x=1",
+            "1=2",
+            "v=1,w",
+            "a[0]=1",
+            "v<=1",
+            "v!=1",
+            "$v=1",
+            "v++",
+        ] {
+            assert_eq!(
+                super::split_plain_assignment(expression),
+                None,
+                "{expression}"
+            );
+        }
     }
 
     #[test]

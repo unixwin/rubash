@@ -469,7 +469,13 @@ impl ComsubPrinter {
                 })
                 .collect::<Vec<_>>()
                 .join(" ");
-            self.cprintf(&format!("[[ {text} ]]"));
+            // The closing `]]` is kept in the argument list; adding it again
+            // printed `]] ]]`, which does not re-parse.
+            if conditional.args.last().map(String::as_str) == Some("]]") {
+                self.cprintf(&format!("[[ {text}"));
+            } else {
+                self.cprintf(&format!("[[ {text} ]]"));
+            }
             self.print_redirects_of(command);
             return;
         }
@@ -803,6 +809,17 @@ mod tests {
     #[test]
     fn issue_3662_comsub_background_then_semicolon_follower() {
         assert_eq!(print_comsub_text("a & b; c", false, 1), "a & b; c");
+    }
+
+    /// The `[[ ]]` words keep their closing `]]`; printing added a second
+    /// one, so a function holding `$([[ ... ]])` printed text that did not
+    /// parse in the child that received it.
+    #[test]
+    fn comsub_conditional_prints_one_closing_bracket_pair() {
+        assert_eq!(
+            print_comsub_text("[[ -d /etc ]] && echo y", false, 1),
+            "[[ -d /etc ]] && echo y"
+        );
     }
 
     /// Control: a plain `;` list is untouched by the background branch.

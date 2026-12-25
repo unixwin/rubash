@@ -31,6 +31,7 @@ mod tty_winsize;
 pub(crate) use parse_errors::{
     apply_parse_error_unit_voiding, command_tree_has_eof_parse_error,
     command_tree_has_hard_parse_error, command_tree_has_parse_error, first_parse_error_node,
+    has_parse_error_unit,
 };
 use parse_errors::{
     command_tree_has_cond_marker, command_tree_has_non_cond_parse_error,
@@ -44,10 +45,14 @@ pub use pre_scan::{
 #[cfg(test)]
 use stdin_scan::stdin_source_has_unclosed_function_delimited_body;
 pub(crate) use stdin_scan::unclosed_compound_open_line;
+use stdin_scan::StdinReadScan;
+pub(crate) use stdin_scan::TokenWalk;
+#[cfg(test)]
+use stdin_scan::WHOLE_TEXT_CALLS;
 use stdin_scan::{
     function_keyword_operand_name, is_stdin_function_keyword_name, is_stdin_function_name,
     stdin_heredoc_declarations_with_state, stdin_source_is_function_signature,
-    strip_word_initial_comment_spans, CommentAwareScan,
+    strip_word_initial_comment_spans, CommentAwareScan, SignatureScan,
 };
 pub use stdin_scan::{
     heredoc_delimiter_unclosed_quote, line_paren_delta, stdin_heredoc_declarations,
@@ -1594,6 +1599,9 @@ pub(super) struct GroupTextScans {
     close_char: Option<ScanCheckpoint<crate::lexer::CloseCharResidualState>>,
     fnbody_brace: Option<ScanCheckpoint<FnBodyResidualState>>,
     fnbody_paren: Option<ScanCheckpoint<FnBodyResidualState>>,
+    signature: SignatureScan,
+    /// Built at the first use, after `extglob_seed` is set.
+    extglob: Option<crate::lexer::ExtglobScan>,
 }
 
 impl GroupTextScans {
@@ -1630,6 +1638,8 @@ impl GroupTextScans {
                 resume: 0,
                 snapshot: FnBodyResidualState::default(),
             }),
+            signature: SignatureScan::new(),
+            extglob: None,
         }
     }
 
@@ -1637,6 +1647,7 @@ impl GroupTextScans {
     /// pushed into `pending`, newline included).
     fn push_raw_line(&mut self, raw: &str) {
         self.chars.extend(raw.chars());
+        self.signature.push(raw);
     }
 
     /// The parked equivalent of `stdin_source_text_needs_more(pending,
@@ -1683,10 +1694,18 @@ impl GroupTextScans {
         // rubash#3229: an unclosed extglob pattern group
         // (parse.y:5466-5489) — word-internal, so no parked machine
         // above can see it (the word tokenizer folds the group into
-        // the word). A fresh probe over the pending text instead; the
-        // scan's operator-byte fast reject keeps it at memchr speed
-        // for the groups that carry no group opener.
-        if crate::lexer::unclosed_extglob_group_line(pending, self.extglob_seed).is_some() {
+        // the word).
+        let extglob_seed = self.extglob_seed;
+        let extglob_open = self
+            .extglob
+            .get_or_insert_with(|| crate::lexer::ExtglobScan::new(extglob_seed))
+            .advance(&self.chars);
+        debug_assert_eq!(
+            extglob_open,
+            crate::lexer::unclosed_extglob_group_line(pending, extglob_seed),
+            "resumed extglob scan differs on {pending:?}"
+        );
+        if extglob_open.is_some() {
             return true;
         }
         // parse.y:5379-5384: trailing unquoted backslash keeps the line
@@ -1694,9 +1713,13 @@ impl GroupTextScans {
         if crate::lexer::stdin_line_ends_with_continuation(pending) {
             return true;
         }
-        // O(tail) fresh probe (fast-reject on the last char / `function `
-        // prefix; the peel only runs on signature-shaped tails).
-        if stdin_source_is_function_signature(pending) {
+        let signature = self.signature.is_signature();
+        debug_assert_eq!(
+            signature,
+            stdin_source_is_function_signature(pending),
+            "resumed signature scan differs on {pending:?}"
+        );
+        if signature {
             return true;
         }
         if self.advance_fnbody('{', pending) {
@@ -1706,6 +1729,27 @@ impl GroupTextScans {
             return true;
         }
         false
+    }
+
+    /// Whether a quote, substitution, subscript, parenthesis, extglob group
+    /// or backslash continuation is open at the end of `pending`.
+    fn input_open(&mut self, pending: &str) -> bool {
+        // Every arm advances, so none falls behind the text.
+        let quotes = self.advance_quotes();
+        let comsub = self.advance_comsub() && !self.advance_balanced();
+        let subscript = self.advance_subscript();
+        let close_char = self.advance_close_char();
+        let seed = self.extglob_seed;
+        let extglob = self
+            .extglob
+            .get_or_insert_with(|| crate::lexer::ExtglobScan::new(seed))
+            .advance(&self.chars);
+        quotes
+            || comsub
+            || subscript
+            || close_char
+            || extglob.is_some()
+            || crate::lexer::stdin_line_ends_with_continuation(pending)
     }
 
     fn advance_quotes(&mut self) -> bool {
@@ -2883,6 +2927,7 @@ pub(super) fn run_source_impl(
     suppress_unclosed_diagnostic: bool,
     noncounting_newlines: &[usize],
 ) -> i32 {
+    executor.place_fork_function_definitions(line_offset);
     // rubash#2332: mark the call active for its whole duration so the
     // root-span re-seed inside run_source_impl_inner fires only for
     // the outermost reader unit — nested runs (a sourced file or eval
@@ -4110,6 +4155,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
 
     // One accepted readline line -> accumulate into `pending` and run it
     // once the command is complete (same grouping as run_stdin_script).
+    let mut read_scan = StdinReadScan::new(false);
     macro_rules! accept_line {
         ($line:expr) => {{
             let line: &str = $line;
@@ -4162,7 +4208,7 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
             // a hard syntax error; if so the group is finished (the
             // run below reports the error and the reader moves on).
             let group_complete = pending_heredocs.is_empty()
-                && (!stdin_source_needs_more_posix(&pending, stdin_posix)
+                && (!read_scan.needs_more(&pending, stdin_posix)
                     || interactive_pending_is_hard_syntax_error(executor, &pending, stdin_posix));
             if group_complete {
                 // rubash#2849: a group was just accepted for
@@ -6938,6 +6984,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
     // stdin line keeps suppressing `<<` on the continuation lines, so it
     // lives as long as the pending group (rubash#3962).
     let mut heredoc_state = HeredocScanState::default();
+    let mut read_scan = StdinReadScan::new(false);
     let mut next_line = 1usize;
     let mut pending_start_line = 1usize;
 
@@ -7019,7 +7066,7 @@ pub fn run_stdin_script(executor: &mut Executor) -> i32 {
         }
 
         let stdin_posix = executor.get_env("__RUBASH_POSIX_MODE") == Some("1");
-        if !pending_heredocs.is_empty() || stdin_source_needs_more_posix(&pending, stdin_posix) {
+        if !pending_heredocs.is_empty() || read_scan.needs_more(&pending, stdin_posix) {
             continue;
         }
 
@@ -7847,3 +7894,6 @@ pub fn read_script_bytes(path: &std::path::Path) -> std::io::Result<String> {
 #[cfg(test)]
 #[path = "../script_driver_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod reading_scan_tests;

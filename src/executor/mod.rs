@@ -104,6 +104,8 @@ mod external_inner;
 mod external_redirects;
 mod external_setup;
 pub(crate) mod fd_table;
+pub(crate) mod fork_functions;
+pub(crate) mod function_body;
 mod function_calls;
 mod function_locals;
 mod getopts_enable;
@@ -259,7 +261,7 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
     array_value_at, drop_typed_indexed_array, indexed_array_entries_cached,
-    replace_typed_indexed_array, sync_typed_indexed_storage,
+    replace_typed_indexed_array, sync_typed_assoc_storage, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;
@@ -462,7 +464,7 @@ enum LoopControlFlow {
     NextIteration,
 }
 
-pub(crate) type FunctionBody = Rc<Ast>;
+pub(crate) type FunctionBody = Rc<function_body::FunctionAst>;
 
 /// Print/roundtrip metadata for a defined function that the body AST alone
 /// does not carry. GNU keeps the whole FUNCTION_DEF command for
@@ -908,6 +910,9 @@ pub struct Executor {
     /// executor) — at real process exit nothing can observe the process
     /// environment anymore, so the restore is skipped. Embedded/child
     /// executors keep the restore.
+    /// Definition sites of functions received from the parent shell, placed
+    /// when the `-c` source starts (fork_functions).
+    pending_fork_definitions: fork_functions::PendingForkDefinitions,
     is_process_exit_executor: bool,
     background_children: HashMap<u32, crate::fd::SpawnedChild>,
     /// rubash#2897: stack of child-process state set aside by nested

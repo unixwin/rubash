@@ -26,7 +26,8 @@ impl Executor {
         // The forked child keeps the parent's functions
         // (background_function_prelude serializes them ahead of the body),
         // so `>(myfunc)` resolves the same definition GNU's fork would see.
-        let mut source = self.background_function_prelude();
+        let prelude = self.fork_prelude();
+        let mut source = prelude.source;
         // The body's first line sits this many lines into the `-c`
         // source; the line-offset seed below compensates for it.
         let prelude_newlines = source.matches('\n').count();
@@ -97,7 +98,13 @@ impl Executor {
         // rubash#2058: the fork-context stamp (call-stack views,
         // PIPESTATUS cell, ARGV bottom state) — same fork, same
         // transport set (see fork_context_transport_entries).
-        for (key, value) in self.fork_context_transport_entries() {
+        if !prelude.block.is_empty() {
+            env_map.insert(
+                crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
+                prelude.block,
+            );
+        }
+        for (key, value) in self.fork_context_transport_entries(&prelude.textual) {
             env_map.insert(key, value);
         }
         // rubash#2456: the output form is the same process_substitute

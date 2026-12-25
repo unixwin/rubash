@@ -164,7 +164,9 @@ impl Executor {
             }
             return Some(String::new());
         }
-        if let Some((array_name, index)) = parse_array_integer_subscript(name) {
+        if let Some((array_name, index)) = parse_array_integer_subscript(name)
+            .filter(|(array_name, _)| !self.is_assoc_parameter_array(array_name))
+        {
             if array_name == "GROUPS" && !self.groups_shadowed() {
                 let Ok(index) = usize::try_from(index) else {
                     return Some(String::new());
@@ -307,7 +309,11 @@ impl Executor {
                     .unwrap_or_default(),
             );
         }
-        if let Some((array_name, index)) = parse_array_numeric_subscript(name) {
+        // A digit subscript of an associative array is a key, never a position:
+        // the assoc arm below owns it.
+        if let Some((array_name, index)) = parse_array_numeric_subscript(name)
+            .filter(|(array_name, _)| !self.is_assoc_parameter_array(array_name))
+        {
             if array_name == "GROUPS" && !self.groups_shadowed() {
                 return Some(self.group_value_at(index).unwrap_or_default());
             }

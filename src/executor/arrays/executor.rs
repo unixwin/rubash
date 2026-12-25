@@ -1285,9 +1285,16 @@ impl Executor {
         // place), so its length is the number of distinct keys the parse
         // folds out, not the number of segments in flight.
         if self.is_assoc_parameter_array(name) {
+            if let Some(crate::shell::ShellValue::AssociativeArray(entries)) =
+                self.plain_array_cell(name)
+            {
+                return entries.len();
+            }
             return self
                 .parameter_array_storage(name)
-                .map(|value| crate::executor::assignment_helpers::assoc_entries(&value).len())
+                .map(|value| {
+                    crate::executor::assignment_helpers::assoc_entries_cached(&value).len()
+                })
                 .unwrap_or(0);
         }
         self.parameter_array_storage(name)

@@ -299,7 +299,6 @@ impl Executor {
             name,
             key,
             element,
-            cell.len(),
         ) {
             return false;
         }
@@ -323,7 +322,7 @@ impl Executor {
         if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
             return false;
         }
-        let Some((count, max)) = state.variables.indexed_array_shape(name) else {
+        let Some((_, max)) = state.variables.indexed_array_shape(name) else {
             return false;
         };
         // A negative subscript counts back from one past the maximum index.
@@ -346,7 +345,6 @@ impl Executor {
             name,
             position,
             element,
-            count,
         ) {
             return false;
         }

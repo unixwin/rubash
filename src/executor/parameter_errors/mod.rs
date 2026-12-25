@@ -7,6 +7,7 @@ use crate::executor::parameter_core::word_contains_current_shell_command_substit
 
 mod nested_prescan;
 mod nounset;
+mod scan_clean;
 
 /// Recognize `=` / `:=` whose parameter name is a bare special parameter
 /// (`!`, `@`, `*`). GNU subst.c parameter_brace_expand treats these like
@@ -1361,6 +1362,20 @@ impl Executor {
         if !nounset && (!has_dollar_brace || self.command_braces_cannot_fail(cmd)) {
             return None;
         }
+        // Checked for the command as a whole: a bind recorded by one word
+        // can change the verdict of a later one.
+        if !nounset
+            && cmd.process_substitutions.is_empty()
+            && cmd
+                .words
+                .iter()
+                .chain(cmd.assignment_values())
+                .chain(cmd.word_metadata.iter().map(|m| &m.raw))
+                .chain(cmd.assignment_raws.iter())
+                .all(|text| scan_clean::scan_cannot_report(text))
+        {
+            return None;
+        }
         // rubash#4323: the fragment walk's per-body arithmetic
         // verdict exists only to record simulated binds for later
         // judgments of this same scan — `${...}` fragment verdicts,
@@ -1725,6 +1740,15 @@ impl Executor {
     ) -> Option<(String, String, i32)> {
         // rubash#2595/#2762: one scan call, one simulated walk.
         crate::executor::expand_braced_indices::scan_ctx_begin();
+        // Posix mode keeps the scan here: it is what makes a readonly
+        // assignment inside `${x:$((..))}` fatal in `case` and `[[`.
+        if !self.shell_state.env_vars.shell_option_enabled("nounset")
+            && !self.posix_mode_enabled()
+            && scan_clean::scan_cannot_report(word)
+            && raw.is_none_or(scan_clean::scan_cannot_report)
+        {
+            return None;
+        }
         let mark = Self::scan_pending_writes_mark();
         let verdict = self.parameter_expansion_error_in_word_with_raw(word, raw);
         if verdict.is_none() {
