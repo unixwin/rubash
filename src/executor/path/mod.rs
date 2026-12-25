@@ -74,6 +74,13 @@ use std::process::Command;
 use windows_argv::file_is_executable;
 #[cfg(all(test, windows))]
 use windows_argv::windows_shell_namespace_argument;
+#[allow(unused_imports)]
+pub(crate) use windows_argv::{
+    apply_clean_env_native_windows_child_environment, completion_executable_qualifies,
+    has_path_separator, is_executable_file, literal_executable_file, process_path_to_shell,
+    shell_path_process_entries, shell_path_to_process, slash_name_is_describable,
+    windows_operand_file_path,
+};
 pub use windows_argv::{
     apply_required_windows_child_environment, required_windows_child_environment_pairs,
 };
@@ -82,12 +89,6 @@ use windows_argv::{
     cmd_compatible_windows_path, external_argument_path,
     windows_external_absolute_argument_needs_translation, windows_mnt_drive_argument,
     windows_virtual_system_root_argument,
-};
-#[allow(unused_imports)]
-pub(crate) use windows_argv::{
-    completion_executable_qualifies, has_path_separator, is_executable_file,
-    literal_executable_file, process_path_to_shell, shell_path_process_entries,
-    shell_path_to_process, slash_name_is_describable, windows_operand_file_path,
 };
 #[cfg(test)]
 use windows_argv::{dispatcher_command_name, native_null_device_argument};

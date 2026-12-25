@@ -198,6 +198,74 @@ pub fn required_windows_child_environment_pairs<S: BuildHasher>(
     Vec::new()
 }
 
+/// rubash#5189: minimal Windows system variables (`SYSTEMROOT`, `WINDIR`)
+/// required by Windows OS libraries (CSPRNG, Winsock, PowerShell) when
+/// starting a native Windows child with a cleared environment (`exec -c`
+/// or `env -i`). Only fills entries absent (case-insensitively) from
+/// `explicit_env`, preserving explicit command-line overrides and keeping
+/// `HOME`/`USERPROFILE`/`APPDATA`/`ComSpec` out of clean environments.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn clean_env_native_windows_pairs<S1: BuildHasher, S2: BuildHasher>(
+    explicit_env: &HashMap<String, String, S1>,
+    fallback_env: &HashMap<String, String, S2>,
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for (canonical, aliases) in [
+        ("SYSTEMROOT", &["SYSTEMROOT", "SystemRoot"][..]),
+        ("WINDIR", &["WINDIR", "windir"][..]),
+    ] {
+        if explicit_env
+            .keys()
+            .any(|key| key.eq_ignore_ascii_case(canonical))
+        {
+            continue;
+        }
+        let value = fallback_env
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(canonical))
+            .map(|(_, value)| value.clone());
+        #[cfg(windows)]
+        let value = value.or_else(|| {
+            aliases
+                .iter()
+                .find_map(|alias| crate::executor::session_env::active_session_env_var(alias))
+        });
+        #[cfg(not(windows))]
+        let _ = aliases;
+        if let Some(value) = value.filter(|value| !value.is_empty() && !value.contains('\0')) {
+            pairs.push((canonical.to_string(), value));
+        }
+    }
+    pairs
+}
+
+/// rubash#5189: apply [`clean_env_native_windows_pairs`] to `process` on
+/// Windows when `program` is a native Windows executable (not a shell
+/// script, namespace bridge, or POSIX-aware applet). No-op on Unix.
+#[cfg(windows)]
+pub(crate) fn apply_clean_env_native_windows_child_environment<S1: BuildHasher, S2: BuildHasher>(
+    process: &mut Command,
+    program: &Path,
+    explicit_env: &HashMap<String, String, S1>,
+    fallback_env: &HashMap<String, String, S2>,
+) {
+    if !super::external_child_uses_native_env(program, fallback_env) {
+        return;
+    }
+    for (name, value) in clean_env_native_windows_pairs(explicit_env, fallback_env) {
+        process.env(name, value);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn apply_clean_env_native_windows_child_environment<S1: BuildHasher, S2: BuildHasher>(
+    _process: &mut Command,
+    _program: &Path,
+    _explicit_env: &HashMap<String, String, S1>,
+    _fallback_env: &HashMap<String, String, S2>,
+) {
+}
+
 #[cfg(windows)]
 pub(in crate::executor::path) fn windows_drive_and_home_path(
     path: &str,
@@ -504,4 +572,63 @@ pub(in crate::executor::path) fn unix_bin_basename(name: &str) -> Option<&str> {
     name.rsplit(['/', '\\'])
         .next()
         .filter(|base| !base.is_empty())
+}
+
+#[cfg(test)]
+mod clean_env_tests {
+    use super::clean_env_native_windows_pairs;
+    use std::collections::HashMap;
+
+    #[test]
+    fn issue5189_fills_only_systemroot_and_windir_case_insensitively() {
+        let explicit: HashMap<String, String> = HashMap::new();
+        let mut fallback = HashMap::new();
+        fallback.insert("SystemRoot".to_string(), r"C:\WINDOWS".to_string());
+        fallback.insert("windir".to_string(), r"C:\WINDOWS".to_string());
+        fallback.insert(
+            "ComSpec".to_string(),
+            r"C:\WINDOWS\system32\cmd.exe".to_string(),
+        );
+        fallback.insert("USERPROFILE".to_string(), r"C:\Users\alice".to_string());
+        fallback.insert("HOME".to_string(), "/c/Users/alice".to_string());
+        fallback.insert(
+            "APPDATA".to_string(),
+            r"C:\Users\alice\AppData\Roaming".to_string(),
+        );
+
+        let pairs = clean_env_native_windows_pairs(&explicit, &fallback);
+        assert_eq!(
+            pairs,
+            vec![
+                ("SYSTEMROOT".to_string(), r"C:\WINDOWS".to_string()),
+                ("WINDIR".to_string(), r"C:\WINDOWS".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn issue5189_respects_explicit_case_insensitive_override() {
+        let mut explicit = HashMap::new();
+        explicit.insert("SystemRoot".to_string(), r"D:\CustomWin".to_string());
+        let mut fallback = HashMap::new();
+        fallback.insert("SYSTEMROOT".to_string(), r"C:\WINDOWS".to_string());
+        fallback.insert("WINDIR".to_string(), r"C:\WINDOWS".to_string());
+
+        let pairs = clean_env_native_windows_pairs(&explicit, &fallback);
+        assert_eq!(
+            pairs,
+            vec![("WINDIR".to_string(), r"C:\WINDOWS".to_string())]
+        );
+    }
+
+    #[test]
+    fn issue5189_skips_empty_or_nul_values() {
+        let explicit: HashMap<String, String> = HashMap::new();
+        let mut fallback = HashMap::new();
+        fallback.insert("SYSTEMROOT".to_string(), String::new());
+        fallback.insert("WINDIR".to_string(), "C:\\WINDOWS\0bad".to_string());
+
+        let pairs = clean_env_native_windows_pairs(&explicit, &fallback);
+        assert!(pairs.is_empty(), "expected empty pairs, got {pairs:?}");
+    }
 }

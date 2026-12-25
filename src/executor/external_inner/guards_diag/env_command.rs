@@ -78,6 +78,7 @@ pub(in crate::executor::external_inner) fn apply_env_command_environment(
     process: &mut Command,
     program: &std::path::Path,
     env_vars: &[(String, String)],
+    shell_env_vars: &crate::shell::var_table::VarTable,
     inherit_required_windows: bool,
 ) {
     process.env_clear();
@@ -128,6 +129,16 @@ pub(in crate::executor::external_inner) fn apply_env_command_environment(
     }
     if inherit_required_windows {
         apply_required_windows_child_environment(process, &env_map);
+    } else {
+        // rubash#5189: under `env -i`, native Windows children still need
+        // SYSTEMROOT and WINDIR unless explicitly supplied on the command line.
+        // No-op on Unix and for POSIX-aware children.
+        crate::executor::path::apply_clean_env_native_windows_child_environment(
+            process,
+            program,
+            &env_map,
+            shell_env_vars,
+        );
     }
 }
 
