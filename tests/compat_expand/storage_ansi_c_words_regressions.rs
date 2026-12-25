@@ -257,3 +257,21 @@ fn printf_v_keeps_neighbours_with_control_characters() {
         "declare -a a=([0]=$'\\001\\t' [1]=\"x\")\n",
     );
 }
+
+/// A raw byte in an associative value or key prints as its octal escape, as
+/// it does for indexed arrays, and the output evaluates back to that byte.
+#[test]
+fn assoc_raw_bytes_print_as_octal() {
+    check(
+        r##"declare -A m=([a]=1); m[b]=$'\n\xff'; printf -v 'm[c]' %s $'\xfe'; declare -p m"##,
+        "declare -A m=([c]=$'\\376' [b]=$'\\n\\377' [a]=\"1\" )\n",
+    );
+    check(
+        r##"declare -A m; k=$'x\xff'; m[$k]=1; declare -p m; eval "$(declare -p m)"; [[ -v m[$k] ]]; echo $?"##,
+        "declare -A m=([$'x\\377']=\"1\" )\n0\n",
+    );
+    check(
+        r##"declare -A m; m[b]=$'\t\xff'; eval "$(declare -p m)"; printf '%q\n' "${m[b]}""##,
+        "$'\\t\\377'\n",
+    );
+}
