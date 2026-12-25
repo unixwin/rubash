@@ -3528,7 +3528,7 @@ impl Executor {
             || command
                 .redirects
                 .iter()
-                .any(|redirect| redirect.is_output_side())
+                .any(|redirect| redirect.writes_output())
         {
             return false;
         }

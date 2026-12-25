@@ -77,6 +77,14 @@ impl Redirect {
         !self.is_input_side() && !matches!(self.kind, RedirectKind::Unknown)
     }
 
+    /// Whether the command's output can land here: every output-side
+    /// kind, plus `1<>f` / `2<>f` (command.h OUTPUT_REDIRECT lists
+    /// r_input_output).
+    pub fn writes_output(&self) -> bool {
+        self.is_output_side()
+            || (self.kind == RedirectKind::ReadWrite && matches!(self.fd, Some(1 | 2)))
+    }
+
     /// The stdio mirror fields (`redirect_in`/`redirect_out`/`append`/
     /// `redirect_err`/`redirect_err_append`) only carry descriptors 0-2;
     /// a numbered fd outside that set or a `{var}` dynamic fd lives solely

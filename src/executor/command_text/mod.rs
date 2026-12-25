@@ -143,7 +143,7 @@ pub(in crate::executor) fn command_has_output_redirects(cmd: &CommandNode) -> bo
         || cmd
             .redirects
             .iter()
-            .any(|redirect| redirect.is_output_side())
+            .any(|redirect| redirect.writes_output())
 }
 
 pub(in crate::executor) fn command_has_input_or_output_redirects(cmd: &CommandNode) -> bool {
