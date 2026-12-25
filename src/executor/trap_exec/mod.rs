@@ -5888,19 +5888,13 @@ impl Executor {
         // order is preserved exactly; spill + apply happen just
         // before the spawn below.
         let mut env_entries: Vec<(String, String)> = Vec::new();
-        // rubash#2486: the snapshot materializes the attribute markers the
-        // write-behind live table no longer carries; the process-substitute
+        // rubash#2486: the attribute lists are rendered from the structured
+        // flags; the process-substitute
         // fork (subst.c:6362) inherits the parent's attributes whole.
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_")
-                || super::compound_exec::rubash_spawn_inherited_state(&key)
-            {
-                env_entries.push((key, value));
-            }
-        }
+        env_entries.extend(self.fork_variable_entries());
         let functions = self.fork_exported_functions();
-        env_entries.extend(functions.entries);
-        let function_block = functions.block;
+        env_entries.extend(functions.entries.iter().cloned());
+        let function_block = functions.block.clone();
         if !function_block.is_empty() {
             env_entries.push((
                 crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),

@@ -1,7 +1,5 @@
 use super::super::background::async_job_pgrp;
-use super::super::transport::{
-    rubash_spawn_inherited_state, test_rubash_binary_from_current_exe, test_rubash_binary_from_env,
-};
+use super::super::transport::{test_rubash_binary_from_current_exe, test_rubash_binary_from_env};
 use super::super::{encode_root_line_spans, first_leaf_command_line};
 use super::fd_helpers::*;
 use crate::executor::*;
@@ -206,15 +204,10 @@ impl Executor {
         };
         let mut env_entries: Vec<(String, String)> = Vec::new();
         if direct_plan.is_none() {
-            // rubash#2486: the snapshot materializes the attribute
-            // markers (`__RUBASH_*_VARS`) the write-behind live table no
-            // longer carries; the coproc fork (execute_cmd.c coproc_getfd
+            // rubash#2486: the attribute lists are rendered from the
+            // structured flags; the coproc fork (execute_cmd.c coproc_getfd
             // -> make_child) inherits the parent's attributes whole.
-            for (key, value) in self.env_vars_snapshot() {
-                if !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(&key) {
-                    env_entries.push((key, value));
-                }
-            }
+            env_entries.extend(self.fork_variable_entries());
             // rubash#2894: GNU's coproc child is a fork that passes
             // through execute_in_subshell (execute_cmd.c:2546,
             // SUBSHELL_COPROC), which runs reset_signal_handlers with
@@ -227,7 +220,7 @@ impl Executor {
             // __RUBASH_TRAP* entries; the child seeds the identical
             // reset-but-listed table and nothing fires there.
             env_entries.retain(|(key, _)| !key.starts_with("__RUBASH_TRAP"));
-            let mut child_trap_table = self.shell_state.env_vars.clone();
+            let mut child_trap_table = self.fork_trap_table();
             crate::builtins::trap::reset_for_subshell_child(&mut child_trap_table);
             for (key, value) in &child_trap_table {
                 if key.starts_with("__RUBASH_TRAP") {
@@ -244,8 +237,8 @@ impl Executor {
             // entries never surface as variables and never leak back into the
             // parent's table (the parent keeps its own functions untouched).
             let functions = self.fork_exported_functions();
-            env_entries.extend(functions.entries);
-            let function_block = functions.block;
+            env_entries.extend(functions.entries.iter().cloned());
+            let function_block = functions.block.clone();
             if !function_block.is_empty() {
                 env_entries.push((
                     crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),

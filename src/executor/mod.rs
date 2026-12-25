@@ -105,6 +105,7 @@ mod external_redirects;
 mod external_setup;
 pub(crate) mod fd_table;
 pub(crate) mod fork_functions;
+mod fork_variables;
 pub(crate) mod function_body;
 mod function_calls;
 mod function_locals;
