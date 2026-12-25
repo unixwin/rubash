@@ -94,6 +94,7 @@ mod glob_patsub_single_pass_regressions;
 mod array_element_view_regressions;
 #[path = "compat_expand/glob_removal_segment_regressions.rs"]
 mod glob_removal_segment_regressions;
+
 #[path = "compat_runtime_api/debugger_flag_gnu_parity.rs"]
 mod debugger_flag_gnu_parity;
 
