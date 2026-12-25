@@ -1752,6 +1752,20 @@ mod tests {
     #[test]
     fn dup_slots_walks_down_past_taken_descriptors() {
         use super::{close_handle, DupSlots};
+        // The order holds only while nothing else opens descriptors or lowers
+        // the limit, so the check runs in a process with no other tests.
+        const ALONE: &str = "RUBASH_TEST_DUP_SLOTS_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads=1"])
+                .arg("fd::unix::tests::dup_slots_walks_down_past_taken_descriptors")
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
         let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
         assert!(null >= 0);
         let mut slots = DupSlots::new();
