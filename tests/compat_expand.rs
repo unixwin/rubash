@@ -131,3 +131,6 @@ mod oils_spec_assoc_append_regressions;
 
 #[path = "oils_spec_regressions/oils_spec_bracket_shift_regressions.rs"]
 mod oils_spec_bracket_shift_regressions;
+
+#[path = "compat_expand/storage_ansi_c_words_regressions.rs"]
+mod storage_ansi_c_words_regressions;
