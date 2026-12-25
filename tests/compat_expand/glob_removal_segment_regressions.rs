@@ -92,6 +92,15 @@ fn byte_locale_literal_private_use_beside_multibyte() {
     );
 }
 
+// The same with U+E000 in front, whose storage form doubles the sentinel.
+#[test]
+fn byte_locale_private_use_after_the_sentinel_character() {
+    check(
+        r##"LC_ALL=C; p=$'\303\251\356\200\200\356\204\243'; v=$'\303\251\356\200\200\356\204\243b'; w=$'b\303\251\356\200\200\356\204\243'; printf '%s|' "${v#$p}" "${v##"$p"}" "${w%$p}" "${w%%$p*}" | od -An -tx1"##,
+        " 62 7c 62 7c 62 7c 62 7c\n",
+    );
+}
+
 // The storage form of U+E000 doubles the raw-byte sentinel.
 #[test]
 fn private_use_sentinel_before_an_invalid_byte() {

@@ -106,13 +106,11 @@ fn operator(rest: &str) -> Option<BracedOp<'_>> {
     let Some(&first) = bytes.first() else {
         return Some(BracedOp::Value);
     };
-    // `${sé}`: no operator starts with a multibyte character, and the byte
-    // offsets below would split it.
     if !first.is_ascii() {
         return None;
     }
     let doubled = bytes.get(1) == Some(&first);
-    let tail = &rest[1 + usize::from(doubled)..];
+    let tail = rest.get(1 + usize::from(doubled)..)?;
     match first {
         b':' | b'-' | b'+' | b'=' | b'?' => {
             let colon = first == b':';
