@@ -92,7 +92,7 @@ impl Executor {
             && !cmd
                 .redirects
                 .iter()
-                .any(|redirect| redirect.is_output_side())
+                .any(|redirect| redirect.writes_output())
         {
             return Ok(false);
         }
@@ -414,6 +414,26 @@ impl Executor {
             }
         }
         Ok(())
+    }
+
+    /// The handle `[12]<> target` puts on an external child's output:
+    /// the plain file (or null device) opened as readwrite_list_bound
+    /// classifies it. None for every other class.
+    pub(in crate::executor) fn readwrite_output_file(
+        &self,
+        redirect: &Redirect,
+    ) -> io::Result<Option<crate::fd::RedirectFile>> {
+        match self.readwrite_list_bound(redirect) {
+            ListBound::Target(OutputTarget::SharedFile(file)) => {
+                file.duplicate_redirect_file().map(Some)
+            }
+            ListBound::Target(OutputTarget::Null) => {
+                let target = self.expand_redirect_target(redirect);
+                self.create_redirect_output_for(Some(redirect), &target, true)
+                    .map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Whether the virtual fd table still holds an OPEN entry for `fd`,

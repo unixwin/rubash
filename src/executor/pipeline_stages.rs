@@ -468,7 +468,21 @@ impl Executor {
             ));
         }
         let result = if command.brace_group.is_some() {
-            subshell.execute_brace_group_pipeline(command).map(|_| ())
+            subshell.compound_redirect_failed.set(false);
+            match subshell.execute_brace_group_pipeline(command) {
+                // The group's own redirect failed (redir.c:237): the
+                // element reports it and exits 1, the others still run.
+                Err(ExecuteError::IoError(error)) if subshell.compound_redirect_failed.get() => {
+                    let message = format!(
+                        "{}{}\n",
+                        subshell.compound_redirect_error_prefix(command),
+                        crate::posix_errors::message(&error)
+                    );
+                    let _ = subshell.write_default_stderr(message.as_bytes());
+                    subshell.finish_brace_redirect_failure(command).map(|_| ())
+                }
+                other => other.map(|_| ()),
+            }
         } else {
             subshell.execute_command(command)
         };
@@ -1160,6 +1174,23 @@ impl Executor {
                 }
                 crate::parser::RedirectKind::DuplicateInput => {
                     matches!(redirect.fd, Some(1) | Some(2))
+                }
+                crate::parser::RedirectKind::ReadWrite => redirect.writes_output(),
+                // `>&- >f`: with `>f` gone the close would outlive it.
+                crate::parser::RedirectKind::CloseOutput => {
+                    let fd = redirect.fd.unwrap_or(1);
+                    let list = &command.redirects;
+                    fd <= 2
+                        && list
+                            .iter()
+                            .rposition(|entry| entry == redirect)
+                            .is_some_and(|close| {
+                                list[close + 1..].iter().any(|later| {
+                                    later.fd_var.is_none()
+                                        && later.writes_output()
+                                        && later.fd.unwrap_or(1) == fd
+                                })
+                            })
                 }
                 _ => false,
             }

@@ -364,7 +364,7 @@ impl Executor {
     /// fires for a command killed by its redirection) and lets errexit act
     /// on the fresh status — the same contract the main dispatch's IoError
     /// arm applies to the loop/if wrappers. The command is NOT re-dispatched.
-    fn finish_brace_redirect_failure(
+    pub(in crate::executor) fn finish_brace_redirect_failure(
         &mut self,
         command: &CommandNode,
     ) -> Result<bool, ExecuteError> {
@@ -3528,7 +3528,7 @@ impl Executor {
             || command
                 .redirects
                 .iter()
-                .any(|redirect| redirect.is_output_side())
+                .any(|redirect| redirect.writes_output())
         {
             return false;
         }

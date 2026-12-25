@@ -604,12 +604,18 @@ pub(super) fn redirect_node_with_raw(
     // consumer sees the effective source descriptor instead of peeking at
     // operator text. `>&word`/`&>file` carry no digits and stay None.
     let fd = fd.or_else(|| redirect_operator_fd(operator));
+    // `>|` is its own instruction in GNU (r_output_force), which
+    // CLOBBERING_REDIRECT (redir.c) leaves out, whatever redirector the
+    // operator token carries (`3>|`, `{v}>|`): derive the flag from the
+    // kind, not from each caller's operator spelling.
+    let kind = redirect_kind(operator, target);
+    let clobber = clobber || kind == RedirectKind::ClobberOutput;
     Redirect {
         fd,
         fd_var: None,
         operator: operator.to_string(),
         operator_metadata: Box::new(build_word_metadata(0, operator, operator)),
-        kind: redirect_kind(operator, target),
+        kind,
         target: target.to_string(),
         target_metadata: Box::new(build_word_metadata(0, target, raw_target)),
         target_start_position: None,
