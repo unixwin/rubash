@@ -40,6 +40,16 @@ pub(crate) struct ReceivedBlock {
     entries: Vec<EntryRange>,
 }
 
+/// A definition taken out of the `-c` source.
+#[derive(Debug)]
+struct PendingDefinitionSite<S = String> {
+    name: S,
+    newlines_before: usize,
+    /// Where in the `-c` source it was taken out, and what it read.
+    at: usize,
+    text: S,
+}
+
 #[derive(Debug)]
 struct EntryRange {
     kind: char,
@@ -110,6 +120,20 @@ impl ReceivedBlock {
                 imported_def_infos,
             ),
         )
+    }
+
+    /// The definitions taken out of the `-c` source, in source order.
+    fn sites(&self) -> Vec<PendingDefinitionSite<&str>> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind != EXPORTED)
+            .map(|entry| PendingDefinitionSite {
+                name: self.part(&entry.name),
+                newlines_before: entry.newlines_before,
+                at: entry.at,
+                text: self.part(&entry.text),
+            })
+            .collect()
     }
 
     fn names(&self) -> impl ExactSizeIterator<Item = String> + '_ {
@@ -449,37 +473,34 @@ impl Executor {
             return;
         };
         let source = self.definition_source();
+        let pending = received.sites();
         if let Some(stripped) = self.shell_state.env_vars.get("BASH_EXECUTION_STRING") {
-            let whole = restore_definitions(stripped, &received);
+            let whole = restore_definitions(stripped, &pending);
             self.shell_state
                 .env_vars
                 .insert("BASH_EXECUTION_STRING".to_string(), whole);
         }
-        let sites = received.clone();
-        let location = move |index: usize| {
-            let line = line_offset + 1 + sites.entries[index].newlines_before;
-            FunctionDefinitionLocation {
-                line,
-                source: source.clone(),
-                body_open_line: Some(line),
-            }
-        };
-        let defined: Vec<usize> = (0..received.entries.len())
-            .filter(|index| received.entries[*index].kind != EXPORTED)
+        let lines: Vec<usize> = pending
+            .iter()
+            .map(|site| line_offset + 1 + site.newlines_before)
             .collect();
-        let names = |index: &usize| received.part(&received.entries[*index].name).to_string();
+        let location = move |line: usize| FunctionDefinitionLocation {
+            line,
+            source: source.clone(),
+            body_open_line: Some(line),
+        };
+        let names = pending.iter().map(|site| site.name.to_string());
         if self.shell_state.function_definition_locations.is_empty() {
-            let indexes = defined.clone();
             self.shell_state.function_definition_locations = FunctionTable::lazy(
-                defined.iter().map(names),
-                move |position| location(indexes[position]),
+                names,
+                move |position| location(lines[position]),
                 HashMap::new(),
             );
         } else {
-            for index in &defined {
+            for (name, line) in names.zip(lines) {
                 self.shell_state
                     .function_definition_locations
-                    .insert(names(index), location(*index));
+                    .insert(name, location(line));
             }
         }
         self.exit_code = 0;
@@ -488,21 +509,21 @@ impl Executor {
 
 /// The source with each taken-out definition back in place of the newlines
 /// left for it.
-fn restore_definitions(stripped: &str, received: &ReceivedBlock) -> String {
-    let sites = || {
-        received
-            .entries
-            .iter()
-            .filter(|entry| entry.kind != EXPORTED)
-    };
-    let extra: usize = sites().map(|site| site.text.len() + 2).sum();
+fn restore_definitions<S: AsRef<str>>(
+    stripped: &str,
+    pending: &[PendingDefinitionSite<S>],
+) -> String {
+    let extra: usize = pending
+        .iter()
+        .map(|site| site.text.as_ref().len() + 2)
+        .sum();
     let mut whole = String::with_capacity(stripped.len() + extra);
     let mut copied = 0;
-    for site in sites() {
+    for site in pending {
         let Some(before) = stripped.get(copied..site.at) else {
             return stripped.to_string();
         };
-        let text = received.part(&site.text);
+        let text = site.text.as_ref();
         whole.push_str(before);
         whole.push_str(text);
         whole.push_str("; ");
@@ -582,12 +603,14 @@ mod tests {
 
     #[test]
     fn taken_out_definitions_are_restored_in_place() {
-        let mut block = String::new();
-        push_entry(&mut block, DEFINITION, "a", "a() { b\nc; }", "", 0, 0);
-        push_entry(&mut block, EXPORTED, "e", "() { :; }", "", 0, 0);
-        push_entry(&mut block, DEFINITION, "d", "d() { :; }", "", 1, 1);
+        let site = |at, text: &str| PendingDefinitionSite {
+            name: String::new(),
+            newlines_before: 0,
+            at,
+            text: text.to_string(),
+        };
         assert_eq!(
-            restore_definitions("\nx; :", &ReceivedBlock::new(block)),
+            restore_definitions("\nx; :", &[site(0, "a() { b\nc; }"), site(1, "d() { :; }")]),
             "a() { b\nc; }; d() { :; }; x; :"
         );
     }
