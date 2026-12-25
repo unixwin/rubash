@@ -9816,13 +9816,16 @@ impl Executor {
             // undo retires it exactly once. A bind whose endpoints
             // cannot be duplicated keeps its plain entry, matching
             // saved_table's per-slot fallback.
+            let mut slots = crate::fd::DupSlots::new();
             let binds: Vec<(String, u32, super::fd_table::FdEntry)> = self
                 .fd_var_external_undo
                 .iter()
                 .filter_map(|(name, _prior, _prior_typed, bound_fd)| {
                     let fd = (*bound_fd)?;
                     let entry = self.fd_table.entries.get(&fd)?;
-                    let entry = entry.dup_file_endpoints().unwrap_or_else(|_| entry.clone());
+                    let entry = entry
+                        .dup_file_endpoints(&mut slots)
+                        .unwrap_or_else(|_| entry.clone());
                     Some((name.clone(), fd, entry))
                 })
                 .collect();
