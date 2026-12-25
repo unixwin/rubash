@@ -453,9 +453,16 @@ impl Executor {
         };
 
         if crate::executor::arithmetic::arith_counter_var_doubtful(&self.shell_state.env_vars, &var)
-            || var == "_"
-            || var == "BASH_XTRACEFD"
-            || var == "LANG"
+            || matches!(
+                var.as_str(),
+                "_" | "BASH_XTRACEFD"
+                    | "BASH_COMPAT"
+                    | "GLOBIGNORE"
+                    | "OPTIND"
+                    | "PATH"
+                    | "POSIXLY_CORRECT"
+                    | "LANG"
+            )
             || var.starts_with("LC_")
         {
             return None;
