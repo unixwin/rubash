@@ -103,6 +103,19 @@ impl Iterator for StorageWordIter<'_> {
                     continue;
                 }
             }
+            if ch == '$' && !in_single && !in_double {
+                let rest = &self.input[self.offset + relative..];
+                if let Some(len) =
+                    crate::executor::assignment_helpers::storage_ansi_c_span_len(&word, rest)
+                {
+                    word.push_str(&rest[..len]);
+                    // The `$` is already consumed.
+                    for _ in 1..rest[..len].chars().count() {
+                        chars.next();
+                    }
+                    continue;
+                }
+            }
             if ch == '$' && !in_single && matches!(chars.peek(), Some((_, '{'))) {
                 // GNU parse_matched_pair scans a `${...}` body with its own
                 // nested-pair quote state: body whitespace never splits the

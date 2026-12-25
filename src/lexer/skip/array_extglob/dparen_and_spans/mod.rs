@@ -427,7 +427,13 @@ pub(crate) fn arraysub_span_len_str(text: &str) -> Option<usize> {
     let mut single = false;
     let mut double = false;
     let mut escaped = false;
+    // A `$'...'` key directly behind the `[` hides its `\'` and `]`.
+    let span_end = crate::executor::assignment_helpers::storage_ansi_c_span_len("[", &text[1..])
+        .map_or(0, |len| 1 + len);
     for (off, ch) in bytes {
+        if off < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;

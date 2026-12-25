@@ -314,6 +314,21 @@ pub(crate) fn assoc_empty_key_words(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// Byte length of the `$'...'` span `rest` starts with, if it sits where the
+/// storage quoter writes one: at the start of a word or after `[`, `]=` or
+/// `]+=` (`head` is the word's text before it). A `\'` in the span is data,
+/// so a storage scanner must take the span whole instead of reading it as a
+/// plain `'...'` quote.
+pub(crate) fn storage_ansi_c_span_len(head: &str, rest: &str) -> Option<usize> {
+    let head = head
+        .strip_prefix(crate::executor::markers::ARRAY_FIELD_SPLIT_MARKER)
+        .unwrap_or(head);
+    if !(head.is_empty() || head == "[" || head.ends_with("]=") || head.ends_with("]+=")) {
+        return None;
+    }
+    crate::executor::expand_word::ansi_c_literal_end(rest.as_bytes()).map(|end| end + 1)
+}
+
 /// Split an assoc assignment token (`[key]=value` / `[key]+=value`) at the
 /// subscript-closing `]`, honoring quotes and escapes: GNU parses the raw
 /// compound assignment text so quoted `]`/`=` inside a key stay literal
@@ -323,13 +338,23 @@ fn assoc_assignment_token(token: &str) -> Option<(&str, &str, bool)> {
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut span_end = 0;
     for (index, ch) in rest.char_indices() {
+        if index < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
         }
         match ch {
             '\\' if !in_single => escaped = true,
+            '$' if !in_single && !in_double => {
+                // `+ 1`: `rest` is `token` without its leading `[`.
+                if let Some(len) = storage_ansi_c_span_len(&token[..index + 1], &rest[index..]) {
+                    span_end = index + len;
+                }
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             ']' if !in_single && !in_double => {
@@ -362,13 +387,22 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
     // counting nested brackets in the key/value text made the merger glue
     // unrelated pairs together.
     let mut subscript_open = token.starts_with('[');
+    let mut span_end = 0;
     for (i, ch) in token.char_indices() {
+        if i < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
         }
         match ch {
             '\\' if !in_single => escaped = true,
+            '$' if !in_single && !in_double => {
+                if let Some(len) = storage_ansi_c_span_len(&token[..i], &token[i..]) {
+                    span_end = i + len;
+                }
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             ']' if !in_single && !in_double && (subscript_open || i > 0) => {
@@ -872,6 +906,22 @@ pub(in crate::executor) fn split_storage_words(value: &str) -> impl Iterator<Ite
     StorageWordIter {
         input: value,
         offset: 0,
+        ansi_c_spans: true,
+    }
+}
+
+/// `split_storage_words` for a compound body as written in the source, which
+/// keeps reading `$'...'` as a plain quote. The declare-operand walk expands
+/// each word it gets back into `'...'` text that does not re-escape a decoded
+/// `'`, so a `$'...'` word holding spaces and `\'` survives only while the
+/// walk does not see it whole.
+pub(in crate::executor) fn split_compound_source_words(
+    value: &str,
+) -> impl Iterator<Item = String> + '_ {
+    StorageWordIter {
+        input: value,
+        offset: 0,
+        ansi_c_spans: false,
     }
 }
 
@@ -1138,6 +1188,7 @@ pub(in crate::executor) fn compound_field_split_transport(
 struct StorageWordIter<'a> {
     input: &'a str,
     offset: usize,
+    ansi_c_spans: bool,
 }
 
 impl Iterator for StorageWordIter<'_> {
@@ -1186,6 +1237,17 @@ impl Iterator for StorageWordIter<'_> {
                 word.push(ch);
                 escaped = true;
                 continue;
+            }
+            if ch == '$' && !in_single && !in_double && self.ansi_c_spans {
+                let rest = &self.input[self.offset + relative..];
+                if let Some(len) = storage_ansi_c_span_len(&word, rest) {
+                    word.push_str(&rest[..len]);
+                    // The `$` is already consumed.
+                    for _ in 1..rest[..len].chars().count() {
+                        chars.next();
+                    }
+                    continue;
+                }
             }
             if ch == '$' && !in_single && matches!(chars.peek(), Some((_, '{'))) {
                 // A `${...}` body is one lexical unit: GNU parse_matched_pair

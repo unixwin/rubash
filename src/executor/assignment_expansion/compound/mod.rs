@@ -78,7 +78,7 @@ impl Executor {
         // Bare (eval-argument) flatten keeps the RAW token text: literal
         // quoted elements like 'a b' must reach eval's reparse with their
         // quotes intact so the element stays one field.
-        for token_raw in split_storage_words(inner) {
+        for token_raw in crate::executor::assignment_helpers::split_compound_source_words(inner) {
             let token = unquote_storage_value(&token_raw);
             // GNU subst.c string_list_dollar_at: "$@" expands to one word
             // per positional parameter. The compound-assignment hoist

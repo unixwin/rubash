@@ -1772,11 +1772,15 @@ fn token_has_unquoted_whitespace(token: &str) -> bool {
             skip = Some(end);
         }
     }
-    for (index, ch) in chars.iter().copied().enumerate() {
+    let mut span_end = 0;
+    for (index, (at, ch)) in token.char_indices().enumerate() {
         if let Some(end) = skip {
             if index < end {
                 continue;
             }
+        }
+        if at < span_end {
+            continue;
         }
         if escaped {
             escaped = false;
@@ -1799,6 +1803,15 @@ fn token_has_unquoted_whitespace(token: &str) -> bool {
         }
         match ch {
             '\\' if !single => escaped = true,
+            // The spaces of a `$'...'` element are data.
+            '$' if !single && !double => {
+                if let Some(len) = crate::executor::assignment_helpers::storage_ansi_c_span_len(
+                    &token[..at],
+                    &token[at..],
+                ) {
+                    span_end = at + len;
+                }
+            }
             '\'' if !double => single = !single,
             '"' if !single => double = !double,
             '(' if extglob

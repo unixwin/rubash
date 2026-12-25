@@ -171,3 +171,25 @@ fn dollar_quote_as_data_is_unchanged() {
         "declare -a a=([0]=\"a\\$'b\" [1]=\"c d\" [2]=\"e\\$\" [3]=\"\\$'\" [9]=\"q\\$\")\ndeclare -A m=([l]=\"\\$'\" [k]=\"a\\$'b\" [j]=\"e\\$\" )\n3\n",
     );
 }
+
+/// A compound word written in the source with spaces and `\'` inside `$'...'`
+/// keeps its whole value through the declare-operand walk.
+#[test]
+fn source_compound_words_keep_their_value() {
+    check(
+        r##"declare -A m; m+=(['"']=$'x\ty\'z' ["]"]='x" [1]="y' [$'q\nq']+="$'"); declare -p m"##,
+        "declare -A m=([\"\\\"\"]=$'x\\ty\\'z' [\"]\"]=\"x\\\" [1]=\\\"y\" [$'q\\nq']=\"\\$'\" )\n",
+    );
+    check(
+        r##"declare -A m=([a]=$' \' =\'' [b]=c); declare -p m"##,
+        "declare -A m=([b]=\"c\" [a]=\" ' ='\" )\n",
+    );
+    check(
+        r##"declare -a a=([0]=$' \' =\'' [1]=b); declare -p a"##,
+        "declare -a a=([0]=\" ' ='\" [1]=\"b\")\n",
+    );
+    check(
+        r##"f(){ local -a a=($'x y\'z w' b); declare -p a; }; f; readonly -a r=($'x y\'z w' b); declare -p r"##,
+        "declare -a a=([0]=\"x y'z w\" [1]=\"b\")\ndeclare -ar r=([0]=\"x y'z w\" [1]=\"b\")\n",
+    );
+}
