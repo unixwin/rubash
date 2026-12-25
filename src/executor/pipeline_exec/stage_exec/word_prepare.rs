@@ -45,6 +45,11 @@ impl Executor {
                 .word_metadata
                 .get(idx)
                 .map(|metadata| metadata.raw.as_str());
+            let word = if idx == 0 {
+                crate::executor::command_prepare::strip_unquoted_command_word_escape(word, raw)
+            } else {
+                word
+            };
             let expanded = self.expand_command_word(command, idx, word, raw);
             if !expanded.is_empty() {
                 lead_idx = Some(idx);
