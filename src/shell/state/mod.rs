@@ -143,10 +143,11 @@ pub(crate) struct CwdAnchor {
 /// `len` and `is_empty` build only what they are asked for; any other map
 /// access builds the whole map once.
 #[derive(Debug, Clone)]
-pub(crate) struct FunctionTable<V> {
-    entries: Rc<Entries<V>>,
-    stamp: u64,
-}
+pub(crate) struct FunctionTable<V>(
+    Rc<Entries<V>>,
+    /// The stamp.
+    u64,
+);
 
 #[derive(Debug, Clone)]
 enum Entries<V> {
@@ -190,10 +191,7 @@ fn next_table_stamp() -> u64 {
 
 impl<V> From<HashMap<String, V>> for FunctionTable<V> {
     fn from(values: HashMap<String, V>) -> Self {
-        Self {
-            entries: Rc::new(Entries::Map(values)),
-            stamp: next_table_stamp(),
-        }
+        Self(Rc::new(Entries::Map(values)), next_table_stamp())
     }
 }
 
@@ -201,7 +199,7 @@ impl<V: Clone> std::ops::Deref for FunctionTable<V> {
     type Target = HashMap<String, V>;
 
     fn deref(&self) -> &Self::Target {
-        match &*self.entries {
+        match &*self.0 {
             Entries::Map(map) => map,
             Entries::Lazy(lazy) => lazy.whole(),
         }
@@ -232,37 +230,35 @@ impl<V: Clone> FunctionTable<V> {
                 cells.len() - 1
             });
         }
-        Self {
-            entries: Rc::new(Entries::Lazy(LazyEntries {
-                index,
-                cells,
-                make: Rc::new(make),
-                whole: OnceCell::new(),
-            })),
-            stamp: next_table_stamp(),
-        }
+        let entries = LazyEntries {
+            index,
+            cells,
+            make: Rc::new(make),
+            whole: OnceCell::new(),
+        };
+        Self(Rc::new(Entries::Lazy(entries)), next_table_stamp())
     }
 
     pub(crate) fn stamp(&self) -> u64 {
-        self.stamp
+        self.1
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<&V> {
-        match &*self.entries {
+        match &*self.0 {
             Entries::Map(map) => map.get(name),
             Entries::Lazy(lazy) => lazy.index.get(name).map(|index| lazy.get(*index)),
         }
     }
 
     pub(crate) fn contains_key(&self, name: &str) -> bool {
-        match &*self.entries {
+        match &*self.0 {
             Entries::Map(map) => map.contains_key(name),
             Entries::Lazy(lazy) => lazy.index.contains_key(name),
         }
     }
 
     pub(crate) fn len(&self) -> usize {
-        match &*self.entries {
+        match &*self.0 {
             Entries::Map(map) => map.len(),
             Entries::Lazy(lazy) => lazy.index.len(),
         }
@@ -274,11 +270,11 @@ impl<V: Clone> FunctionTable<V> {
 
     /// The map, unshared and built, for a mutation.
     fn map_mut(&mut self) -> &mut HashMap<String, V> {
-        self.stamp = next_table_stamp();
-        if let Entries::Lazy(lazy) = &*self.entries {
-            self.entries = Rc::new(Entries::Map(lazy.whole().clone()));
+        self.1 = next_table_stamp();
+        if let Entries::Lazy(lazy) = &*self.0 {
+            self.0 = Rc::new(Entries::Map(lazy.whole().clone()));
         }
-        match Rc::make_mut(&mut self.entries) {
+        match Rc::make_mut(&mut self.0) {
             Entries::Map(map) => map,
             Entries::Lazy(_) => unreachable!("built above"),
         }
