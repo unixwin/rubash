@@ -31,19 +31,71 @@ fn parsed_views_are_dropped_by_every_value_write() {
 }
 
 #[test]
+fn one_element_edits_patch_the_view_and_leave_clones_alone() {
+    let mut t = table();
+    t.insert("a".into(), "([k]=1)".into());
+    assert_eq!(t.assoc_view("a").unwrap().len(), 1);
+    t.mark_canonical_array("a");
+    let child = t.clone();
+    assert!(!child.is_canonical_array("a"));
+    let set = ElementEdit::SetAssoc {
+        segment: "([j]=2)",
+        replaced: false,
+    };
+    assert!(t.edit_element("a", set, |value| {
+        value.replace_range(.., "([k]=1 [j]=2)");
+        true
+    }));
+    assert!(t.is_canonical_array("a"));
+    assert_eq!(t.parsed.borrow()["a"].assoc.as_ref().unwrap().len(), 2);
+    assert_eq!(child.assoc_view("a").unwrap().len(), 1);
+    let remove = ElementEdit::RemoveAssoc("k");
+    assert!(t.edit_element("a", remove, |value| {
+        value.replace_range(.., "([j]=2)");
+        true
+    }));
+    assert_eq!(t.assoc_view("a").unwrap().len(), 1);
+    // A second segment for a bound key ends the canonical form.
+    let again = ElementEdit::SetAssoc {
+        segment: "([j]=3)",
+        replaced: false,
+    };
+    assert!(t.edit_element("a", again, |value| {
+        value.replace_range(.., "([j]=2 [j]=3)");
+        true
+    }));
+    assert!(!t.is_canonical_array("a"));
+    assert_eq!(t.assoc_view("a").unwrap()["j"], "3");
+    // A string that does not parse segment by segment is parsed afresh.
+    t.insert("b".into(), "([k]=$'x' )".into());
+    assert_eq!(t.assoc_view("b").unwrap().len(), 1);
+    let set = ElementEdit::SetAssoc {
+        segment: "([j]=2)",
+        replaced: false,
+    };
+    assert!(t.edit_element("b", set, |_| true));
+    assert!(t.parsed.borrow().get("b").is_none());
+    t.get_mut("a").unwrap().replace_range(.., "()");
+    assert_eq!(t.assoc_view("a").unwrap().len(), 0);
+}
+
+#[test]
 fn parsed_views_are_per_name_and_not_shared_with_clones() {
     let mut t = table();
     t.insert("a".into(), "([k]=1 [0]=two [k]=3)".into());
     let view = t.assoc_view("a").unwrap();
     // Distinct keys, and where key "0" sits.
-    assert_eq!((view.entries.len(), view.zero), (2, Some(1)));
+    assert_eq!(
+        (view.len(), view.get("0").map(String::as_str)),
+        (2, Some("two"))
+    );
     // A write to another name keeps this view.
     t.insert("b".into(), "1".into());
     assert!(t.parsed.borrow().contains_key("a"));
     let mut child = t.clone();
     child.insert("a".into(), "([k]=1)".into());
-    assert_eq!(child.assoc_view("a").unwrap().entries.len(), 1);
-    assert_eq!(t.assoc_view("a").unwrap().entries.len(), 2);
+    assert_eq!(child.assoc_view("a").unwrap().len(), 1);
+    assert_eq!(t.assoc_view("a").unwrap().len(), 2);
 }
 
 #[test]
