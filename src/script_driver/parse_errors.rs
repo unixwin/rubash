@@ -462,6 +462,11 @@ pub(crate) fn first_parse_error_node(command: &CommandNode) -> Option<CommandNod
     None
 }
 
+/// Whether [`apply_parse_error_unit_voiding`] would change `ast`.
+pub(crate) fn has_parse_error_unit(ast: &crate::parser::Ast) -> bool {
+    ast.commands.iter().any(command_tree_has_parse_error)
+}
+
 /// rubash#1138: GNU read_command parses one complete command — a
 /// whole line's list, multi-line compounds included — before executing
 /// any of it, so a syntax error anywhere in that reader unit voids the
