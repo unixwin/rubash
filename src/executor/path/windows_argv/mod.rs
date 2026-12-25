@@ -24,4 +24,4 @@ pub(crate) use exec_probe::{
 };
 
 #[allow(unused_imports)]
-pub(in crate::executor) use arg_translate::{external_child_uses_native_env, external_env_value};
+pub(crate) use arg_translate::{external_child_uses_native_env, external_env_value};
