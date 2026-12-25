@@ -133,6 +133,14 @@ pub(in crate::builtins::exec) fn external_exec_process(
     if !clean_env {
         apply_exported_environment(&mut process, env_vars);
         crate::executor::path::apply_required_windows_child_environment(&mut process, env_vars);
+        // rubash#5188: mirror compose_child_environment by forwarding ignored
+        // signal dispositions in TRAP_ORIG_IGNORES so a child rubash shell
+        // started through `exec` restores SIG_IGN dispositions on platforms
+        // without kernel-inherited signal masks (Windows).
+        let inherited_ignores = crate::builtins::trap::transport_inherited_ignores(env_vars);
+        if !inherited_ignores.is_empty() {
+            process.env(crate::builtins::trap::TRAP_ORIG_IGNORES, inherited_ignores);
+        }
         // rubash#3310: GNU builtins/exec.def:193-201 — `exec` replaces
         // the shell, so adjust_shell_level(-1) runs before
         // maybe_make_export_env (variables.c:848-890), unless this is
@@ -298,4 +306,65 @@ where
         stderr,
         "exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    fn exec_env_value(
+        env_vars: &crate::shell::var_table::VarTable,
+        clean_env: bool,
+        key: &str,
+    ) -> Option<String> {
+        let cmd = external_exec_process(
+            Path::new("/bin/true"),
+            "true",
+            &[],
+            env_vars,
+            clean_env,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        cmd.get_envs().find_map(|(k, v)| {
+            if k == OsStr::new(key) {
+                v.map(|val| val.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+    }
+
+    #[test]
+    fn issue5188_external_exec_forwards_ignored_traps_in_trap_orig_ign() {
+        let mut env_vars = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut env_vars, "SIGTERM", "");
+        crate::builtins::trap::set_trap(&mut env_vars, "SIGHUP", "");
+        crate::builtins::trap::set_trap(&mut env_vars, "EXIT", "");
+        assert_eq!(
+            exec_env_value(&env_vars, false, crate::builtins::trap::TRAP_ORIG_IGNORES).as_deref(),
+            Some("SIGHUP:SIGTERM")
+        );
+    }
+
+    #[test]
+    fn issue5188_external_exec_skips_action_traps_and_clean_env() {
+        let mut action_env = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut action_env, "SIGTERM", "echo x");
+        assert_eq!(
+            exec_env_value(&action_env, false, crate::builtins::trap::TRAP_ORIG_IGNORES),
+            None
+        );
+
+        let mut ignored_env = crate::shell::var_table::VarTable::default();
+        crate::builtins::trap::set_trap(&mut ignored_env, "SIGTERM", "");
+        assert_eq!(
+            exec_env_value(&ignored_env, true, crate::builtins::trap::TRAP_ORIG_IGNORES),
+            None
+        );
+    }
 }
