@@ -3,6 +3,7 @@
 //! Provides parsing and evaluation of shell arithmetic expressions including
 //! variables, arrays, assignments, and ternary conditionals.
 
+mod element_write;
 mod parser;
 
 use parser::ConditionalArithParser;
@@ -52,7 +53,7 @@ thread_local! {
     /// start and end of one top-level evaluation: (name, value before the
     /// first write). Replaces the former whole-env snapshot + O(n) diff,
     /// which cloned the entire variable table on every `$(( ))` evaluation.
-    static ARITH_WRITES: std::cell::RefCell<Vec<(String, Option<String>)>> =
+    static ARITH_WRITES: std::cell::RefCell<Vec<(String, ArithWrite)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 
     /// The evalerror record left by the most recent evaluation — GNU's
@@ -285,10 +286,39 @@ pub(super) fn take_arith_unbound_name() -> Option<String> {
     ARITH_UNBOUND_NAME.with(|slot| slot.borrow_mut().take())
 }
 
+/// One entry of the evaluation's write log.
+enum ArithWrite {
+    /// A bind or a full re-render of a storage string, with the value it
+    /// replaced.
+    Stored(Option<String>),
+    /// An in-place element write (see `element_write`).
+    Element {
+        key: ElementKey,
+        value: String,
+        replaced: bool,
+    },
+}
+
+enum ElementKey {
+    Index(usize),
+    Assoc(String),
+}
+
+fn push_arith_write(name: &str, write: ArithWrite) {
+    ARITH_WRITES.with(|log| log.borrow_mut().push((name.to_string(), write)));
+}
+
 pub(super) fn record_arith_write(name: &str, old_value: Option<String>) {
-    ARITH_WRITES.with(|log| {
-        log.borrow_mut().push((name.to_string(), old_value));
-    });
+    push_arith_write(name, ArithWrite::Stored(old_value));
+}
+
+fn record_arith_element_write(name: &str, key: ElementKey, value: String, replaced: bool) {
+    let write = ArithWrite::Element {
+        key,
+        value,
+        replaced,
+    };
+    push_arith_write(name, write);
 }
 
 /// Record one completed arithmetic scalar bind of a locale-family
@@ -398,7 +428,7 @@ impl Executor {
     }
 }
 
-fn take_arith_writes() -> Vec<(String, Option<String>)> {
+fn take_arith_writes() -> Vec<(String, ArithWrite)> {
     ARITH_WRITES.with(|log| std::mem::take(&mut *log.borrow_mut()))
 }
 
@@ -420,7 +450,18 @@ pub(in crate::executor) fn sync_arith_writes(executor: &mut Executor) {
 /// equals its pre-evaluation value is left alone; a removed name is ignored
 /// (the diff loop only visited surviving keys).
 fn sync_arith_writes_to_shell_state(executor: &mut Executor) {
-    for (name, old_value) in take_arith_writes() {
+    for (name, write) in take_arith_writes() {
+        let old_value = match write {
+            ArithWrite::Stored(old_value) => old_value,
+            ArithWrite::Element {
+                key,
+                value,
+                replaced,
+            } => {
+                element_write::sync_element(executor, &name, key, &value, replaced);
+                continue;
+            }
+        };
         let Some(new_value) = executor.shell_state.env_vars.get(&name).cloned() else {
             continue;
         };
@@ -1775,6 +1816,10 @@ impl Executor {
     /// each operand evaluation and then sync writes.
     pub(in crate::executor) fn flush_arith_diags(&mut self) {
         self.drain_arith_eval_events();
+        // `[[ ]]` calls this after each operand, also when the operand
+        // failed and it returns without a sync of its own. A write left in
+        // the log would be replayed over whatever the variable holds later.
+        sync_arith_writes_to_shell_state(self);
     }
 
     /// GNU arrayfunc.c:1353-1391 `array_expand_index` -> subst.c:3981
