@@ -1,4 +1,7 @@
 use crate::executor::markers::STORAGE_WORD_PREFIX;
+use crate::shell::var_table::{AssocView, VarTable};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const ARRAY_VARS: &str = "__RUBASH_ARRAY_VARS";
 const ASSOC_VARS: &str = "__RUBASH_ASSOC_VARS";
@@ -133,18 +136,16 @@ pub(crate) fn variable_is_set(
             if crate::builtins::shopt::compatibility_level(env_vars) > 51 {
                 return env_vars
                     .get(name)
-                    .map(|value| assoc_key_is_set(value, key))
-                    .unwrap_or(false);
+                    .is_some_and(|value| assoc_has_key(env_vars, name, value, key));
             }
             return env_vars
                 .get(name)
-                .map(|value| assoc_is_nonempty(value))
-                .unwrap_or(false);
+                .is_some_and(|value| assoc_has_any(env_vars, name, value));
         }
         if env_vars.is_marked(ARRAY_VARS, name) {
             return env_vars
                 .get(name)
-                .map(|value| StorageIndexScan::new(value).next_index().is_some())
+                .map(|value| indexed_has_any(env_vars, name, value))
                 .unwrap_or(false);
         }
         return env_vars.contains_key(name);
@@ -178,7 +179,7 @@ pub(crate) fn variable_is_set(
             // `=` or quoting inside a key cannot corrupt the re-parse.
             let key = crate::executor::arithmetic::decode_arithmetic_assoc_key(subscript)
                 .unwrap_or_else(|| subscript.to_string());
-            return assoc_key_is_set(value, &key);
+            return assoc_has_key(env_vars, name, value, &key);
         }
 
         if env_vars.is_marked(ARRAY_VARS, name) || is_array_storage(value) {
@@ -188,9 +189,17 @@ pub(crate) fn variable_is_set(
                 let _arith_label = crate::executor::arithmetic::arith_eval_label_scope(None);
                 crate::executor::arithmetic::eval_conditional_arith_value(subscript, env_vars)
             };
+            // Only a marked array is read through its name's parsed view; a
+            // scalar that merely looks like storage keeps the string walk.
+            let marked = env_vars.is_marked(ARRAY_VARS, name);
             return index
-                .and_then(|index| resolve_array_index(value, index))
-                .map(|index| array_index_is_set(value, index))
+                .and_then(|index| match indexed_view(env_vars, name, value, marked) {
+                    Some(view) => {
+                        resolve_view_index(&view, index).map(|index| view.contains_key(&index))
+                    }
+                    None => resolve_array_index(value, index)
+                        .map(|index| array_index_is_set(value, index)),
+                })
                 .unwrap_or(false);
         }
 
@@ -200,17 +209,79 @@ pub(crate) fn variable_is_set(
     if env_vars.is_marked(ASSOC_VARS, operand) {
         return env_vars
             .get(operand)
-            .map(|value| assoc_key_is_set(value, "0"))
+            .map(|value| assoc_has_key(env_vars, operand, value, "0"))
             .unwrap_or(false);
     }
     if env_vars.is_marked(ARRAY_VARS, operand) {
         return env_vars
             .get(operand)
-            .map(|value| array_index_is_set(value, 0))
+            .map(|value| indexed_has(env_vars, operand, value, 0))
             .unwrap_or(false);
     }
 
     env_vars.contains_key(operand) || dynamic_parameter_is_set(operand, env_vars)
+}
+
+// The verdicts below come from the parsed view the variable table keeps per
+// array name, so they cost a hash or tree lookup instead of a walk of the
+// whole storage string. A value that is not `( ... )` storage takes the walk.
+
+fn is_paren_storage(value: &str) -> bool {
+    value.starts_with('(') && value.ends_with(')')
+}
+
+fn assoc_view(env_vars: &VarTable, name: &str, value: &str) -> Option<AssocView> {
+    is_paren_storage(value)
+        .then(|| env_vars.assoc_view(name))
+        .flatten()
+}
+
+fn assoc_has_key(env_vars: &VarTable, name: &str, value: &str, key: &str) -> bool {
+    match assoc_view(env_vars, name, value) {
+        Some(view) => view.contains_key(key),
+        None => assoc_key_is_set(value, key),
+    }
+}
+
+fn assoc_has_any(env_vars: &VarTable, name: &str, value: &str) -> bool {
+    match assoc_view(env_vars, name, value) {
+        Some(view) => !view.is_empty(),
+        None => assoc_is_nonempty(value),
+    }
+}
+
+fn indexed_view(
+    env_vars: &VarTable,
+    name: &str,
+    value: &str,
+    marked: bool,
+) -> Option<Arc<BTreeMap<usize, String>>> {
+    let body = value.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(value);
+    (marked && is_paren_storage(body))
+        .then(|| env_vars.indexed_view(name))
+        .flatten()
+}
+
+fn indexed_has(env_vars: &VarTable, name: &str, value: &str, index: usize) -> bool {
+    match indexed_view(env_vars, name, value, true) {
+        Some(view) => view.contains_key(&index),
+        None => array_index_is_set(value, index),
+    }
+}
+
+fn indexed_has_any(env_vars: &VarTable, name: &str, value: &str) -> bool {
+    match indexed_view(env_vars, name, value, true) {
+        Some(view) => !view.is_empty(),
+        None => StorageIndexScan::new(value).next_index().is_some(),
+    }
+}
+
+fn resolve_view_index(view: &BTreeMap<usize, String>, index: i128) -> Option<usize> {
+    if index >= 0 {
+        return usize::try_from(index).ok();
+    }
+    let max = i128::try_from(*view.keys().next_back()?).ok()?;
+    usize::try_from(max.checked_add(1)?.checked_add(index)?).ok()
 }
 
 // GNU builtins/set.def:928: `unset -v` unbinds a dynamic variable like an

@@ -99,3 +99,5 @@ mod glob_removal_segment_regressions;
 mod arith_element_write_regressions;
 #[path = "compat_expand/element_append_in_place_regressions.rs"]
 mod element_append_in_place_regressions;
+#[path = "compat_expand/element_builtin_regressions.rs"]
+mod element_builtin_regressions;
