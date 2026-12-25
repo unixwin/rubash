@@ -28,10 +28,11 @@ pub(in crate::executor) use decode::{
 };
 pub(crate) use transport::{
     decode_raw_byte_markers, decode_split_value_with_protocol, encode_split_field_with_protocol,
-    env_entry_c_bytes, env_value_to_os_string, fold_glob_pattern_transport,
-    fold_literal_char_escapes, folded_name_to_path_bytes, transport_name_spelling_bytes,
-    SplitByteOrigin,
+    env_value_to_os_string, fold_glob_pattern_transport, fold_literal_char_escapes,
+    transport_name_spelling_bytes, SplitByteOrigin,
 };
+#[cfg(unix)]
+pub(crate) use transport::{env_entry_c_bytes, folded_name_to_path_bytes};
 
 use crate::executor::command_subst_helpers::trim_capture_terminator_bytes;
 
