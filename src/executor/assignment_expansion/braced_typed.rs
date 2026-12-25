@@ -82,6 +82,11 @@ impl Executor {
             }
             element.map(Cow::Owned)
         } else if word.op == BracedOp::Indirect {
+            // GNU bash: `${!nameref}` expands to the name the nameref points
+            // to, not an indirect lookup through the target's value.
+            if self.shell_state.env_vars.attr_of(word.name).nameref {
+                return None;
+            }
             let target = self.typed_scalar(word.name)??;
             if !is_shell_name(target) {
                 return None;
@@ -323,5 +328,21 @@ impl Executor {
             .map(|metadata| metadata.raw.as_str())
             .chain(cmd.assignment_raws.iter().map(String::as_str))
             .all(|raw| !raw.is_empty() && inert(raw))
+    }
+}
+
+#[cfg(test)]
+mod nameref_indirect_tests {
+    use crate::executor::Executor;
+
+    #[test]
+    fn indirect_expansion_of_nameref_yields_target_name() {
+        let script = "t=hello\nhello=wrong\ndeclare -n nr=t\nnval=${!nr}\n";
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        let mut exec = Executor::new();
+        exec.execute_ast(&ast).ok();
+        assert_eq!(exec.last_exit_code(), 0);
+        assert_eq!(exec.get_env("nval"), Some("t"));
     }
 }
