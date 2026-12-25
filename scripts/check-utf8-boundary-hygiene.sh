@@ -37,15 +37,15 @@ fi
 ALLOWLIST=$(cat <<'EOF'
 # bind.rs: `d` is a delimiter byte parsed from the spec (always ASCII quote);
 # the error message only echoes it.
-src/builtins/bind/mod.rs::no closing.*d as char
+src/builtins/bind/spec_parse.rs::no closing.*d as char
 # bind.rs: `delimiter: Some(d as char)` — same `d` as above: isolate_sequence
 # only accepts b'"' (0x22) / b'\'' (0x27), so the widened byte is ASCII by
 # construction (never a UTF-8 continuation); the value is echoed in
 # diagnostics and compared for equality (BindSpecError::delimiter).
-src/builtins/bind/mod.rs::delimiter: Some\(d as char\)
+src/builtins/bind/spec_parse.rs::delimiter: Some\(d as char\)
 # bind.rs: `upper & 0x1f` is <= 0x1F by construction — a C0 control char,
 # never a UTF-8 continuation byte (bind -x \C-x keyspec lowering).
-src/builtins/bind/mod.rs::\(upper as u8 & 0x1f\) as char
+src/builtins/bind/spec_parse.rs::\(upper as u8 & 0x1f\) as char
 # cd.rs: `windows_bare_drive_operand` folds a bare `D:` operand to the `/d/`
 # slash-drive form (niubash#481); `bytes[0].is_ascii_alphabetic()` on the same
 # condition pins the widened byte to ASCII, never a UTF-8 continuation byte.
