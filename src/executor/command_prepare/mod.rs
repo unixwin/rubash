@@ -17,7 +17,7 @@ pub(in crate::executor) use word_shape::{
     midword_backslash_fallback_word, mixed_assignment_statement_admission,
     raw_empty_word_keeps_field, raw_quoted_at_word_has_quoted_null,
     raw_word_is_fully_single_quoted, raw_word_is_quoted, raw_word_suppresses_pathname_expansion,
-    restore_pathname_escape_markers,
+    restore_pathname_escape_markers, strip_unquoted_command_word_escape,
 };
 
 use super::glob::{pathname_expand_word, source_literal_glob_pattern, PathnameExpansion};
