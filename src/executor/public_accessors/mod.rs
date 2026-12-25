@@ -1803,13 +1803,13 @@ impl Executor {
         self.flush_region_owned_output_process_substitutions(&saved_state.env_vars);
         // The forked region shared fd 0: keep the position it reached.
         self.apply_comsub_stdin_writeback();
-        // A region left with a descriptor on fd 0 no longer stands on the
-        // mirror (the descriptor table is restored after this).
+        // A region that bound a descriptor on fd 0 left the mirror where
+        // it stood before the rebind: what it read until then is gone for
+        // the caller too.
         let child_stdin = super::stdin_position::child_stdin_position(
             &saved_state.env_vars,
             &self.shell_state.env_vars,
-        )
-        .filter(|_| !self.fd_table.entries.contains_key(&0));
+        );
         self.restore_shell_env(saved_state.env_vars.clone());
         // rubash#2836 slice 4: a job stopped inside the region is a
         // PARENT-visible job — GNU's parent wait_for registers the
