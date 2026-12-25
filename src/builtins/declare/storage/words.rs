@@ -244,7 +244,8 @@ pub(in crate::builtins::declare) fn unquote_storage_value(value: &str) -> String
         .strip_prefix('\'')
         .and_then(|value| value.strip_suffix('\''))
     {
-        return inner.to_string();
+        // `'\''` is a quote the declare-operand walk wrote as data.
+        return inner.replace(r"'\''", "'");
     }
 
     let Some(inner) = value

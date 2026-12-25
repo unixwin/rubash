@@ -193,3 +193,63 @@ fn source_compound_words_keep_their_value() {
         "declare -a a=([0]=\"x y'z w\" [1]=\"b\")\ndeclare -ar r=([0]=\"x y'z w\" [1]=\"b\")\n",
     );
 }
+
+/// `declare`, `local` and `readonly` expand the words of `=(...)` before the
+/// storage tokenizer reads them; a decoded `'` must not close the word there.
+#[test]
+fn declare_compound_words_with_an_apostrophe() {
+    check(
+        r##"declare -a a=($'\t\'z' q); declare -p a"##,
+        "declare -a a=([0]=$'\\t\\'z' [1]=\"q\")\n",
+    );
+    check(
+        r##"declare -a a=($'x\'z' q $'*\''); declare -p a"##,
+        "declare -a a=([0]=\"x'z\" [1]=\"q\" [2]=\"*'\")\n",
+    );
+    check(
+        r##"declare -a a=([0]=$'x' [1]=$'\t\'z' [2]=q); declare -p a"##,
+        "declare -a a=([0]=\"x\" [1]=$'\\t\\'z' [2]=\"q\")\n",
+    );
+    check(
+        r##"declare -A m=([a]=$'\'' [b]=q [c]="e'f"); declare -p m"##,
+        "declare -A m=([c]=\"e'f\" [b]=\"q\" [a]=\"'\" )\n",
+    );
+    check(
+        r##"f(){ local -a a=($'\'' b); local -A m=([k]=$'\t\'' [j]=2); declare -p a m; }; f"##,
+        "declare -a a=([0]=\"'\" [1]=\"b\")\ndeclare -A m=([k]=$'\\t\\'' [j]=\"2\" )\n",
+    );
+    check(
+        r##"readonly -a r=($'\'\'' 'c d'); declare -p r"##,
+        "declare -ar r=([0]=\"''\" [1]=\"c d\")\n",
+    );
+}
+
+/// `eval "$(declare -p a)"` is the usual way to copy an array.
+#[test]
+fn declare_p_output_evaluates_back() {
+    check(
+        r##"a=(1 2 3); a[1]=$'\t\'z'; eval "$(declare -p a)"; declare -p a; echo ${#a[@]}"##,
+        "declare -a a=([0]=\"1\" [1]=$'\\t\\'z' [2]=\"3\")\n3\n",
+    );
+    check(
+        r##"w=$'\'\n\t'; a=(z "$w" b); eval "$(declare -p a)"; declare -p a"##,
+        "declare -a a=([0]=\"z\" [1]=$'\\'\\n\\t' [2]=\"b\")\n",
+    );
+    check(
+        r##"declare -A m=([a]=1 [b]=2); m[a]=$'\n\'"'; eval "$(declare -p m)"; declare -p m; echo ${#m[@]}"##,
+        "declare -A m=([b]=\"2\" [a]=$'\\n\\'\"' )\n2\n",
+    );
+}
+
+/// `printf -v` on an element re-renders the others.
+#[test]
+fn printf_v_keeps_neighbours_with_control_characters() {
+    check(
+        r##"k=$' =\001'; declare -A m=([a]=1); m[$k]=$'\'"'; printf -v "m[$k]" %s q; declare -p m; echo ${#m[@]}"##,
+        "declare -A m=([a]=\"1\" [$' =\\001']=\"q\" )\n2\n",
+    );
+    check(
+        r##"a=($'\001\t' 2); printf -v 'a[1]' %s x; declare -p a"##,
+        "declare -a a=([0]=$'\\001\\t' [1]=\"x\")\n",
+    );
+}

@@ -3,7 +3,7 @@
 //! GNU Bash source ownership:
 //! - builtins/printf.def (`printf_builtin`)
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::io::{self, Write};
 
@@ -19,8 +19,9 @@ mod spec;
 pub(crate) mod time;
 mod value;
 
-use crate::executor::markers::STORAGE_WORD_PREFIX;
-use crate::executor::markers::STORAGE_WORD_PREFIX_STR;
+use crate::builtins::declare::storage::{
+    format_assoc_storage, format_indexed_array_storage, indexed_array_entries, parse_assoc_words,
+};
 use identifier::valid_identifier;
 use spec::resolve_dynamic_format_args;
 use time::format_time_value;
@@ -747,7 +748,7 @@ fn resolve_printf_indexed_subscript(
     }
 
     let current = env_vars.get(name)?;
-    let max_index = indexed_entries(current).keys().next_back().copied()?;
+    let max_index = indexed_array_entries(current).keys().next_back().copied()?;
     let resolved = i128::try_from(max_index)
         .ok()?
         .checked_add(1)?
@@ -763,10 +764,10 @@ fn assign_printf_indexed_element(
 ) {
     let mut entries = env_vars
         .get(name)
-        .map(|value| indexed_entries(value))
+        .map(|value| indexed_array_entries(value))
         .unwrap_or_default();
     entries.insert(index, output);
-    env_vars.insert(name.to_string(), format_indexed_storage(entries));
+    env_vars.insert(name.to_string(), format_indexed_array_storage(entries));
     // rubash#3061: the array attribute lives in the VarTable's
     // structured flag map — for the ten attribute keys that map is
     // authoritative and NO serialized string is maintained, so the
@@ -791,7 +792,7 @@ fn assign_printf_assoc_element(
 ) {
     let mut entries = env_vars
         .get(name)
-        .map(|value| assoc_entries(value))
+        .map(|value| parse_assoc_words(value))
         .unwrap_or_default();
     if let Some((_, value)) = entries
         .iter_mut()
@@ -804,210 +805,6 @@ fn assign_printf_assoc_element(
     }
     env_vars.insert(name.to_string(), format_assoc_storage(entries));
     env_vars.unmark_name(crate::executor::types::DECLARED_UNSET_VARS, name);
-}
-
-fn indexed_entries(value: &str) -> BTreeMap<usize, String> {
-    let Some(rendered) = value.strip_prefix(STORAGE_WORD_PREFIX) else {
-        return value
-            .strip_prefix('(')
-            .and_then(|value| value.strip_suffix(')'))
-            .map(split_storage_words)
-            .unwrap_or_default()
-            .into_iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let value = value
-                    .split_once('=')
-                    .map(|(_, value)| value)
-                    .unwrap_or(&value);
-                (index, unquote_storage_value(value))
-            })
-            .collect();
-    };
-
-    let Some(inner) = rendered
-        .strip_prefix('(')
-        .and_then(|value| value.strip_suffix(')'))
-    else {
-        return BTreeMap::new();
-    };
-
-    split_storage_words(inner)
-        .into_iter()
-        .filter_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            let index = key
-                .trim_start_matches('[')
-                .trim_end_matches(']')
-                .parse::<usize>()
-                .ok()?;
-            Some((index, unquote_storage_value(value)))
-        })
-        .collect()
-}
-
-fn assoc_entries(value: &str) -> Vec<(String, String)> {
-    let Some(inner) = value
-        .strip_prefix('(')
-        .and_then(|value| value.strip_suffix(')'))
-    else {
-        return Vec::new();
-    };
-
-    // Fold transient duplicated segments to one binding per key (rubash#618:
-    // the element-write path appends instead of re-rendering, so repeats can
-    // be in flight) — same first-slot / last-value contract as the other two
-    // storage parsers, via the single shared helper.
-    crate::executor::assignment_helpers::dedupe_assoc_entries(
-        split_storage_words(inner)
-            .into_iter()
-            .filter_map(|part| {
-                let (key, value) = part.split_once('=')?;
-                Some((
-                    unquote_storage_value(key.trim_start_matches('[').trim_end_matches(']')),
-                    unquote_storage_value(value),
-                ))
-            })
-            .collect(),
-    )
-}
-
-fn format_indexed_storage(entries: BTreeMap<usize, String>) -> String {
-    let rendered = entries
-        .into_iter()
-        .map(|(index, value)| format!("[{index}]={}", quote_storage_value(&value)))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{STORAGE_WORD_PREFIX_STR}({rendered})")
-}
-
-fn format_assoc_storage(entries: Vec<(String, String)>) -> String {
-    format!(
-        "({})",
-        entries
-            .into_iter()
-            .map(|(key, value)| format!(
-                "[{}]={}",
-                quote_assoc_key(&key),
-                quote_storage_value(&value)
-            ))
-            .collect::<Vec<_>>()
-            .join(" ")
-    )
-}
-
-fn quote_assoc_key(key: &str) -> String {
-    // The storage form is re-parsed by split_storage_words on every
-    // read: a bare `'` opens a single-quote span that swallows the
-    // rest of the pair list (assoc9.sub printf -v a[$b] with
-    // b="80's" stored key `80s`), so it forces quoting like
-    // whitespace, `"`, `\`, `]`, backtick and `$` — matching the
-    // executor/declare quoters.
-    if !key.is_empty()
-        && !key
-            .chars()
-            .any(|ch| ch.is_ascii_whitespace() || matches!(ch, '\'' | '"' | '\\' | ']' | '`' | '$'))
-    {
-        return key.to_string();
-    }
-    quote_storage_value(key)
-}
-
-fn quote_storage_value(value: &str) -> String {
-    if value.contains(['\n', '\r', '\'']) {
-        return format!(
-            "$'{}'",
-            value
-                .replace('\\', "\\\\")
-                .replace('\n', "\\n")
-                .replace('\r', "\\r")
-                .replace('\'', "\\'")
-        );
-    }
-
-    format!(
-        "\"{}\"",
-        value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('$', "\\$")
-            .replace('`', "\\`")
-    )
-}
-
-fn unquote_storage_value(value: &str) -> String {
-    if let Some(inner) = value
-        .strip_prefix("$'")
-        .and_then(|value| value.strip_suffix('\''))
-    {
-        return inner
-            .replace("\\n", "\n")
-            .replace("\\r", "\r")
-            .replace("\\'", "'")
-            .replace("\\\\", "\\");
-    }
-
-    if let Some(inner) = value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-    {
-        return unescape_double_quoted_storage(inner);
-    }
-
-    value.to_string()
-}
-
-fn unescape_double_quoted_storage(value: &str) -> String {
-    let mut output = String::new();
-    let mut chars = value.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(escaped) = chars.next() {
-                output.push(escaped);
-            }
-        } else {
-            output.push(ch);
-        }
-    }
-    output
-}
-
-fn split_storage_words(value: &str) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut quote = None;
-    let mut chars = value.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some(quote_ch) => {
-                current.push(ch);
-                if ch == '\\' {
-                    if let Some(next) = chars.next() {
-                        current.push(next);
-                    }
-                } else if ch == quote_ch {
-                    quote = None;
-                }
-            }
-            None if ch == '"' || ch == '\'' => {
-                quote = Some(ch);
-                current.push(ch);
-            }
-            None if ch.is_whitespace() => {
-                if !current.is_empty() {
-                    parts.push(std::mem::take(&mut current));
-                }
-            }
-            None => current.push(ch),
-        }
-    }
-
-    if !current.is_empty() {
-        parts.push(current);
-    }
-
-    parts
 }
 
 fn is_marked(env_vars: &crate::shell::var_table::VarTable, marker: &str, name: &str) -> bool {

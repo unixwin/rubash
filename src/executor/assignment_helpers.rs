@@ -906,22 +906,6 @@ pub(in crate::executor) fn split_storage_words(value: &str) -> impl Iterator<Ite
     StorageWordIter {
         input: value,
         offset: 0,
-        ansi_c_spans: true,
-    }
-}
-
-/// `split_storage_words` for a compound body as written in the source, which
-/// keeps reading `$'...'` as a plain quote. The declare-operand walk expands
-/// each word it gets back into `'...'` text that does not re-escape a decoded
-/// `'`, so a `$'...'` word holding spaces and `\'` survives only while the
-/// walk does not see it whole.
-pub(in crate::executor) fn split_compound_source_words(
-    value: &str,
-) -> impl Iterator<Item = String> + '_ {
-    StorageWordIter {
-        input: value,
-        offset: 0,
-        ansi_c_spans: false,
     }
 }
 
@@ -1188,7 +1172,6 @@ pub(in crate::executor) fn compound_field_split_transport(
 struct StorageWordIter<'a> {
     input: &'a str,
     offset: usize,
-    ansi_c_spans: bool,
 }
 
 impl Iterator for StorageWordIter<'_> {
@@ -1238,7 +1221,7 @@ impl Iterator for StorageWordIter<'_> {
                 escaped = true;
                 continue;
             }
-            if ch == '$' && !in_single && !in_double && self.ansi_c_spans {
+            if ch == '$' && !in_single && !in_double {
                 let rest = &self.input[self.offset + relative..];
                 if let Some(len) = storage_ansi_c_span_len(&word, rest) {
                     word.push_str(&rest[..len]);
@@ -1540,7 +1523,8 @@ pub(in crate::executor) fn unquote_storage_value(value: &str) -> String {
         .strip_prefix('\'')
         .and_then(|value| value.strip_suffix('\''))
     {
-        return restore_quote_markers(inner);
+        // `'\''` is a quote the compound walk wrote as data.
+        return restore_quote_markers(&inner.replace(r"'\''", "'"));
     }
 
     let Some(inner) = value
