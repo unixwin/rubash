@@ -47,7 +47,7 @@ fn saving_a_descriptor_does_not_probe_every_open_one() {
     }
     let probes = |rounds: u32| -> u64 {
         let script = format!(
-            "for ((i=56;i<256;i++)); do eval \"exec $i</dev/null\"; done\n\
+            "for ((i=56;i<256;i++)); do eval \"exec $i</dev/null\" || exit 1; done\n\
              for ((i=0;i<{rounds};i++)); do exec 9</dev/null 9<&-; done\n"
         );
         let status = Command::new(env!("CARGO_BIN_EXE_rubash"))
@@ -64,5 +64,9 @@ fn saving_a_descriptor_does_not_probe_every_open_one() {
     let _ = std::fs::remove_dir_all(&dir);
     // The open numbers reach the top of the table, where the search starts:
     // about 200 probes a round without the poll.
+    assert!(
+        per_round >= 1,
+        "expected at least 1 F_GETFD call per redirection, got {per_round}"
+    );
     assert!(per_round < 40, "{per_round} F_GETFD calls per redirection");
 }

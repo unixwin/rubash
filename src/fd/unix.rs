@@ -505,11 +505,13 @@ impl DupSlots {
         let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = highest_free_fd(Self::FLOOR, self.unprobed) {
             self.unprobed = slot;
-            if unsafe { libc::dup2(fd, slot) } < 0 {
-                return Err(std::io::Error::last_os_error());
+            if unsafe { libc::dup2(fd, slot) } >= 0 {
+                unsafe { libc::fcntl(slot, libc::F_SETFD, libc::FD_CLOEXEC) };
+                return Ok(slot);
             }
-            unsafe { libc::fcntl(slot, libc::F_SETFD, libc::FD_CLOEXEC) };
-            return Ok(slot);
+            // Fall through to F_DUPFD_CLOEXEC if a cached high slot became
+            // unusable (e.g. an embedding host lowered soft RLIMIT_NOFILE) or
+            // return the F_DUPFD_CLOEXEC error if `fd` itself is invalid.
         }
         self.unprobed = Self::FLOOR;
         for floor in [Self::FLOOR, self.last_resort] {
@@ -1807,9 +1809,14 @@ mod tests {
         let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
         assert!(null >= 0);
         let mut slots = DupSlots::new();
+        let descending = slots.unprobed > DupSlots::FLOOR;
         let dups: Vec<_> = (0..40).map(|_| slots.duplicate(null).unwrap()).collect();
         for pair in dups.windows(2) {
-            assert!(pair[1] < pair[0], "each below the last: {dups:?}");
+            if descending {
+                assert!(pair[1] < pair[0], "each below the last: {dups:?}");
+            } else {
+                assert!(pair[1] > pair[0], "each above the last: {dups:?}");
+            }
         }
         assert!(dups[39] >= DupSlots::FLOOR);
         for fd in &dups {

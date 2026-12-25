@@ -270,7 +270,7 @@ fn subshell_cost_does_not_multiply_descriptors_by_table_slots() {
     let out = run_in(
         &dir,
         r#"
-open() { local i=$1; while ((i<$2)); do eval "exec $i</dev/null"; ((i+=1)); done; }
+open() { local i=$1; while ((i<$2)); do eval "exec $i</dev/null" || exit 1; ((i+=1)); done; }
 fastest() {
     best=999999999
     for sample in 1 2 3; do
@@ -282,6 +282,12 @@ fastest() {
 open 20 44; fastest; few=$best
 open 44 260; fastest; echo "$few $best"
 "#,
+    );
+    assert!(
+        out.status.success(),
+        "fixture setup failed: status={:?} stderr={:?}",
+        out.status.code(),
+        text(&out.stderr)
     );
     let stdout = text(&out.stdout);
     let times: Vec<u64> = stdout
