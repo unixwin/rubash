@@ -393,31 +393,26 @@ impl FileFd {
     /// the spawn path still arranges child layouts explicitly and no
     /// saved descriptor ever leaks raw into a child.
     pub(crate) fn duplicate(&self) -> std::io::Result<Rc<Self>> {
+        self.duplicate_into(&mut crate::fd::DupSlots::new())
+    }
+
+    /// `duplicate`, taking the next of `slots`: one walk down the
+    /// descriptor numbers serves every entry of a table copy.
+    pub(crate) fn duplicate_into(
+        &self,
+        slots: &mut crate::fd::DupSlots,
+    ) -> std::io::Result<Rc<Self>> {
+        // The SHELL_FD_BASE floor the doc comment above cites is
+        // load-bearing, not cosmetic: a save parked on a free low
+        // number is a phantom occupant of that number — the
+        // persistent-exec placement mistakes the snapshot entry
+        // holding it for a live binding there and refuses GNU's
+        // unconditional dup2 (see crate::fd::dup_adopted_fd,
+        // rubash#3917).
         #[cfg(unix)]
-        let handle = {
-            // The SHELL_FD_BASE floor the doc comment above cites is
-            // load-bearing, not cosmetic: a save parked on a free low
-            // number is a phantom occupant of that number — the
-            // persistent-exec placement mistakes the snapshot entry
-            // holding it for a live binding there and refuses GNU's
-            // unconditional dup2 (see crate::fd::dup_adopted_fd,
-            // rubash#3917).
-            let n = unsafe {
-                libc::fcntl(
-                    self.handle,
-                    libc::F_DUPFD_CLOEXEC,
-                    super::FdTable::SHELL_FD_BASE as libc::c_int,
-                )
-            };
-            if n < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if unsafe { libc::sysconf(libc::_SC_OPEN_MAX) } > 64 {
-                crate::fd::move_to_high_fd(n)
-            } else {
-                n
-            }
-        };
+        let handle = slots.duplicate(self.handle)?;
+        #[cfg(windows)]
+        let _ = slots;
         #[cfg(windows)]
         let handle = if self.is_socket {
             // rubash#4211: WSADuplicateSocket (OwnedSocket::try_clone),
@@ -621,7 +616,10 @@ impl FdEntry {
     /// Rc (open_readwrite_pair); that sharing is preserved — the
     /// write arm reuses the read arm's duplicate — so closing one
     /// direction still retires the shared descriptor.
-    pub(crate) fn dup_file_endpoints(&self) -> std::io::Result<Self> {
+    pub(crate) fn dup_file_endpoints(
+        &self,
+        slots: &mut crate::fd::DupSlots,
+    ) -> std::io::Result<Self> {
         let resolved_read = self.read.as_ref().map(FdReadEndpoint::resolve_promoted);
         let read = match &resolved_read {
             // A retired kernel endpoint is already dead — its descriptor
@@ -631,12 +629,12 @@ impl FdEntry {
             // would fcntl whatever now owns the number and silently bind
             // the snapshot to the wrong open file description.
             Some(FdReadEndpoint::File(file)) if !file.is_retired() => {
-                Some(FdReadEndpoint::File(file.duplicate()?))
+                Some(FdReadEndpoint::File(file.duplicate_into(slots)?))
             }
             Some(FdReadEndpoint::CoprocStdout { pid, fd }) if !fd.is_retired() => {
                 Some(FdReadEndpoint::CoprocStdout {
                     pid: *pid,
-                    fd: fd.duplicate()?,
+                    fd: fd.duplicate_into(slots)?,
                 })
             }
             other => other.clone(),
@@ -656,13 +654,13 @@ impl FdEntry {
                     {
                         Some(FdWriteEndpoint::File(dup.clone()))
                     }
-                    _ => Some(FdWriteEndpoint::File(file.duplicate()?)),
+                    _ => Some(FdWriteEndpoint::File(file.duplicate_into(slots)?)),
                 }
             }
             Some(FdWriteEndpoint::CoprocStdin { pid, fd }) if !fd.is_retired() => {
                 Some(FdWriteEndpoint::CoprocStdin {
                     pid: *pid,
-                    fd: fd.duplicate()?,
+                    fd: fd.duplicate_into(slots)?,
                 })
             }
             other => other.clone(),

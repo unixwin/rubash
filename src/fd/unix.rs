@@ -464,6 +464,71 @@ pub fn dup_adopted_fd(fd: u32) -> Option<HANDLE> {
     }
 }
 
+/// Where a run of saved duplicates goes: each to the highest free
+/// descriptor from SHELL_FD_BASE up; the low numbers scripts use are the
+/// last resort (rubash#3917). Copying a whole table (`FdTable::saved_table`)
+/// with one of these is a single walk down the numbers; searching from
+/// the ceiling again for every entry cost N * N probes, 45,000 system
+/// calls per `( : )` with 240 descriptors.
+pub(crate) struct DupSlots {
+    /// Every slot from here up was found taken, or was handed out.
+    unprobed: i32,
+    /// The lowest number a duplicate may take when all others are.
+    last_resort: HANDLE,
+}
+
+impl DupSlots {
+    /// redir.c:86 SHELL_FD_BASE.
+    const FLOOR: HANDLE = 10;
+
+    pub(crate) fn new() -> Self {
+        let ceiling = high_fd_ceiling();
+        if ceiling > 64 {
+            Self {
+                unprobed: ceiling,
+                last_resort: 4,
+            }
+        } else {
+            // A table this small keeps its saves right above the floor and
+            // leaves the few numbers below it to the script.
+            Self {
+                unprobed: Self::FLOOR,
+                last_resort: Self::FLOOR,
+            }
+        }
+    }
+
+    /// Duplicate `fd` close-on-exec onto the next free slot, or with none
+    /// left below the ceiling onto any from the floor up (redir.c:965
+    /// F_DUPFD).
+    pub(crate) fn duplicate(&mut self, fd: HANDLE) -> std::io::Result<HANDLE> {
+        let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        while self.unprobed > Self::FLOOR {
+            self.unprobed -= 1;
+            let slot = self.unprobed;
+            // general.c:718 check_new: a failing F_GETFD is a free slot.
+            if unsafe { libc::fcntl(slot, libc::F_GETFD, 0) } >= 0 {
+                continue;
+            }
+            if unsafe { libc::dup2(fd, slot) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            unsafe { libc::fcntl(slot, libc::F_SETFD, libc::FD_CLOEXEC) };
+            return Ok(slot);
+        }
+        for floor in [Self::FLOOR, self.last_resort] {
+            let low = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, floor) };
+            if low >= 0 {
+                return Ok(low);
+            }
+        }
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Serializes the probe-then-dup2 of `move_to_high_fd` and `DupSlots`.
+static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// GNU general.h:257 HIGH_FD_MAX and general.c:702-733
 /// `move_to_high_fd(fd, check_new=1, maxfd=-1)`: the ceiling a
 /// persistent internal descriptor is moved below — the descriptor
@@ -525,7 +590,6 @@ pub fn move_to_high_fd(fd: HANDLE) -> HANDLE {
     // single-threaded and needs no lock here; serialize the whole
     // scan+dup2+close. The landing band, the cloexec re-arm, and
     // the failure fallbacks are unchanged.
-    static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ceiling = high_fd_ceiling();
     for target in (4..ceiling).rev() {
@@ -1685,6 +1749,46 @@ pub fn controlling_terminal_missing() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dup_slots_walks_down_past_taken_descriptors() {
+        use super::{close_handle, DupSlots};
+        // The order holds only while nothing else opens descriptors or lowers
+        // the limit, so the check runs in a process with no other tests.
+        const ALONE: &str = "RUBASH_TEST_DUP_SLOTS_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads=1"])
+                .arg("fd::unix::tests::dup_slots_walks_down_past_taken_descriptors")
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+        assert!(null >= 0);
+        let mut slots = DupSlots::new();
+        let dups: Vec<_> = (0..40).map(|_| slots.duplicate(null).unwrap()).collect();
+        for pair in dups.windows(2) {
+            assert!(pair[1] < pair[0], "each below the last: {dups:?}");
+        }
+        assert!(dups[39] >= DupSlots::FLOOR);
+        for fd in &dups {
+            let flags = unsafe { libc::fcntl(*fd, libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+        // None left below the ceiling: any number from the floor up.
+        let mut full = DupSlots {
+            unprobed: DupSlots::FLOOR,
+            last_resort: 4,
+        };
+        let low = full.duplicate(null).unwrap();
+        assert!(low >= DupSlots::FLOOR);
+        assert!(slots.duplicate(-1).is_err());
+        dups.into_iter().chain([low, null]).for_each(close_handle);
+    }
+
     use super::*;
 
     #[test]
