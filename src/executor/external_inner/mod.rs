@@ -238,6 +238,7 @@ impl Executor {
             &mut process,
             &program,
             &env_vars,
+            &self.shell_state.env_vars,
             !config.ignore_environment,
         );
         if let Some(chdir) = &config.chdir {

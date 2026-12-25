@@ -19,6 +19,8 @@ mod issue5175_assignment_expanded_name_backslashes;
 mod issue5176_pipeline_backslash_command_word;
 #[path = "issues_5000_5199/issue5188_exec_trap_orig_ign.rs"]
 mod issue5188_exec_trap_orig_ign;
+#[path = "issues_5000_5199/issue5189_windows_clean_env_systemroot.rs"]
+mod issue5189_windows_clean_env_systemroot;
 #[path = "issues_5000_5199/issue5199_read_rsn1_esc_sequence.rs"]
 mod issue5199_read_rsn1_esc_sequence;
 #[path = "issues_5000_5199/issue5344_prefix_rebuild_word_metadata.rs"]

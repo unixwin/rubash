@@ -19,8 +19,9 @@ pub(crate) use arg_translate::{
 };
 #[allow(unused_imports)]
 pub(crate) use exec_probe::{
-    completion_executable_qualifies, has_path_separator, is_executable_file,
-    literal_executable_file, slash_name_is_describable, windows_operand_file_path,
+    apply_clean_env_native_windows_child_environment, completion_executable_qualifies,
+    has_path_separator, is_executable_file, literal_executable_file, slash_name_is_describable,
+    windows_operand_file_path,
 };
 
 #[allow(unused_imports)]
