@@ -496,7 +496,7 @@ done"#;
             let mut executor = Executor::new();
             let ast = crate::parser::parse(&crate::lexer::tokenize(script));
             executor.execute_ast(&ast).unwrap();
-            assert_eq!(executor.get_env("r").as_deref(), Some(expected), "{script}");
+            assert_eq!(executor.get_env("r"), Some(expected), "{script}");
         }
     }
 
