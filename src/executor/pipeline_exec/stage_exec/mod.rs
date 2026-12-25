@@ -485,18 +485,10 @@ impl Executor {
             // external spawner reported `read: command not found` with
             // status 127 where GNU runs the builtin, rubash#525). External
             // programs keep the spawner route below.
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
+            let builtin_stage = self
+                .expand_stage_first_word(command)
+                .into_iter()
+                .next()
                 .is_some_and(|expanded| self.routes_as_builtin(&expanded));
             if !builtin_stage {
                 return self.execute_external_pipeline_stage(
@@ -524,18 +516,10 @@ impl Executor {
         // endpoint's handle into the child. Builtin stages keep the
         // stage-subshell route (their funnel binds fd 0 itself).
         if self.fd0_write_only_dup_source(command).is_some() {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
+            let builtin_stage = self
+                .expand_stage_first_word(command)
+                .into_iter()
+                .next()
                 .is_some_and(|expanded| self.routes_as_builtin(&expanded));
             if !builtin_stage {
                 return self.execute_external_pipeline_stage(
@@ -564,18 +548,10 @@ impl Executor {
         // numbered fds into the clone's table; {var} entries belong
         // to the dynamic-fd applier, not this gate.
         {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
+            let builtin_stage = self
+                .expand_stage_first_word(command)
+                .into_iter()
+                .next()
                 .is_some_and(|expanded| self.routes_as_builtin(&expanded));
             if !builtin_stage
                 && command.redirects.iter().any(|redirect| {
@@ -609,18 +585,10 @@ impl Executor {
         // (`echo hi < /dev/tcp/... | cat` connected zero times). The
         // external route above already owns non-builtin stages.
         {
-            let first_raw = command
-                .word_metadata
-                .first()
-                .map(|metadata| metadata.raw.as_str());
-            let builtin_stage = command
-                .words
-                .first()
-                .and_then(|name| {
-                    self.expand_command_word(command, 0, name, first_raw)
-                        .into_iter()
-                        .next()
-                })
+            let builtin_stage = self
+                .expand_stage_first_word(command)
+                .into_iter()
+                .next()
                 .is_some_and(|expanded| self.routes_as_builtin(&expanded));
             if builtin_stage {
                 let has_net_input = command.redirects.iter().any(|redirect| {

@@ -89,7 +89,10 @@ pub(super) fn mixed_arm_admission(cmd: &CommandNode) -> bool {
 ///   combining `raw_word_is_quoted` with a leading unquoted `\` check)
 ///   suppresses alias expansion on both the streamed and direct-AST paths
 ///   (matching POSIX/GNU).
-pub(super) fn strip_unquoted_command_word_escape<'a>(word: &'a str, raw: Option<&str>) -> &'a str {
+pub(in crate::executor) fn strip_unquoted_command_word_escape<'a>(
+    word: &'a str,
+    raw: Option<&str>,
+) -> &'a str {
     let Some(raw) = raw else {
         return word;
     };
