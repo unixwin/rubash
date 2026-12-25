@@ -1003,15 +1003,15 @@ impl VarTable {
     }
 
     /// This logical table's identity (rubash#3232; see the field docs).
-    /// Unix-only: the sole non-test consumers are the `#[cfg(unix)]`
-    /// trap-reconcile gate in `crate::signals::dispositions`.
-    #[cfg(unix)]
+    /// Read on every platform: the arithmetic write batch checks that it
+    /// still belongs to this table (`executor::arrays::arith_writes`).
     pub(crate) fn instance_id(&self) -> u64 {
         self.instance_id
     }
 
     /// Current `__RUBASH_TRAP_*` family generation (rubash#3232).
-    /// Unix-only: see `instance_id` above.
+    /// Unix-only: the sole non-test consumer is the `#[cfg(unix)]`
+    /// trap-reconcile gate in `crate::signals::dispositions`.
     #[cfg(unix)]
     pub(crate) fn trap_generation(&self) -> u64 {
         self.trap_generation
