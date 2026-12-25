@@ -563,14 +563,10 @@ impl Executor {
         input: &str,
         live_stdin: bool,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
-        let Some(name) = command.words.first() else {
+        if command.words.is_empty() {
             return Ok(Some((String::new(), String::new(), 0)));
-        };
-        let first_raw = command
-            .word_metadata
-            .first()
-            .map(|metadata| metadata.raw.as_str());
-        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
+        }
+        let expanded_first = self.expand_stage_first_word(command);
         let Some(expanded_name) = expanded_first.first().cloned() else {
             return Ok(None);
         };
@@ -1029,18 +1025,14 @@ impl Executor {
         streaming_stdin: bool,
         live_stdin: bool,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
-        let Some(name) = command.words.first() else {
+        if command.words.is_empty() {
             return Ok(None);
-        };
+        }
         // GNU bash field-splits the expanded first word before command
         // dispatch, so `v="echo hi"; $v | cat` runs the builtin echo in this
         // stage. expand_word alone would classify the joined "echo hi" string
         // as a non-builtin name and fall through to the external stage.
-        let first_raw = command
-            .word_metadata
-            .first()
-            .map(|metadata| metadata.raw.as_str());
-        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
+        let expanded_first = self.expand_stage_first_word(command);
         let Some(expanded_name) = expanded_first.first() else {
             return Ok(None);
         };
@@ -1493,7 +1485,13 @@ impl Executor {
             .word_metadata
             .first()
             .map(|metadata| metadata.raw.as_str());
-        self.expand_command_word(command, 0, name, first_raw)
+        // Strip a leading unquoted command-word escape BEFORE expansion so
+        // `expand_command_word` uses the exact same memo key as builtin
+        // redispatch in `command_prepare/mod.rs` (Refs #5211).
+        let name =
+            crate::executor::command_prepare::strip_unquoted_command_word_escape(name, first_raw);
+        let mut fields: Vec<String> = self
+            .expand_command_word(command, 0, name, first_raw)
             .into_iter()
             .map(|word| {
                 crate::executor::command_prepare::restore_pathname_escape_markers(&word.replace(
@@ -1504,7 +1502,17 @@ impl Executor {
                     "\\",
                 ))
             })
-            .collect()
+            .collect();
+        if let Some(first) = fields.first() {
+            if let Some(dequoted) =
+                crate::executor::command_prepare::midword_backslash_fallback_word(
+                    self, first, first_raw,
+                )
+            {
+                fields[0] = dequoted;
+            }
+        }
+        fields
     }
 
     /// The stage's argument words (words[1..]), expanded with the same

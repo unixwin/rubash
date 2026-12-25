@@ -752,7 +752,11 @@ fn midword_backslash_fallback_with(
     if !raw_has_unquoted_data_backslash(source) {
         return None;
     }
-    let dequoted = dequote_data_backslashes(word);
+    let dequoted = if raw.is_some_and(|r| r.contains('\'') || r.contains('"')) {
+        dequote_data_backslashes_with_raw(word, source)
+    } else {
+        dequote_data_backslashes(word)
+    };
     if dequoted == word {
         return None;
     }
@@ -804,4 +808,84 @@ pub(in crate::executor) fn midword_backslash_fallback_builtin_word(
     midword_backslash_fallback_with(word, raw, |name| {
         crate::executor::builtin_names::is_shell_builtin_name(name)
     })
+}
+
+/// Like `dequote_data_backslashes`, but uses `raw` quote spans so only
+/// unquoted `\` before a path-segment byte is dropped while quoted `\`
+/// (e.g. `e\c'\ho'` -> `ec\ho`) is preserved literally (Refs #5211).
+fn dequote_data_backslashes_with_raw(word: &str, raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut keep_flags: Vec<bool> = Vec::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else if ch == '\\' {
+                keep_flags.push(true);
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '\\' {
+            let next = chars.get(index + 1).copied();
+            if in_double {
+                if matches!(next, Some('$' | '`' | '"' | '\\')) {
+                    if next == Some('\\') {
+                        keep_flags.push(true);
+                    }
+                    index += 2;
+                } else {
+                    keep_flags.push(true);
+                    index += 1;
+                }
+                continue;
+            }
+            match next {
+                Some(next) if is_data_backslash_segment_byte(next) => {
+                    keep_flags.push(false);
+                    index += 2;
+                }
+                Some('\\') => {
+                    keep_flags.push(true);
+                    index += 2;
+                }
+                Some(_) => {
+                    index += 2;
+                }
+                None => {
+                    keep_flags.push(true);
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' if !in_double => in_single = true,
+            '"' if !in_single => in_double = !in_double,
+            _ => {}
+        }
+        index += 1;
+    }
+
+    let mut out = String::with_capacity(word.len());
+    let mut flag_iter = keep_flags.into_iter();
+    let mut wchars = word.chars().peekable();
+    while let Some(ch) = wchars.next() {
+        if ch == '\\' {
+            let keep = flag_iter.next().unwrap_or(true);
+            if !keep
+                && wchars
+                    .peek()
+                    .is_some_and(|&next| is_data_backslash_segment_byte(next))
+            {
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
 }
