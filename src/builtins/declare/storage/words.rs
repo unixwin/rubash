@@ -329,6 +329,9 @@ pub(in crate::builtins::declare) fn unquote_storage_value(value: &str) -> String
         );
     };
 
+    if super::is_plain_printable(inner) {
+        return inner.to_string();
+    }
     let mut unquoted = String::new();
     let mut chars = inner.chars().peekable();
     while let Some(ch) = chars.next() {

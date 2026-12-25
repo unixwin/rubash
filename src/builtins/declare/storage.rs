@@ -220,11 +220,22 @@ pub(super) fn quote_declare_value(value: &str) -> String {
     format!("\"{}\"", quote_double(&transport))
 }
 
+/// Printable ASCII without a character that is special inside `"..."`: such
+/// text holds no carrier and no escape, so its quoted form is itself.
+pub(super) fn is_plain_printable(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| matches!(byte, b' '..=b'~') && !matches!(byte, b'\\' | b'"' | b'$' | b'`'))
+}
+
 /// array.c array_to_assign element rule (964-968, same pair in
 /// array_to_kvpair 911-915): $'...' for values holding non-printing
 /// characters (ansic_shouldquote), sh_double_quote otherwise. Indexed
 /// array element renders follow array.c, not the scalar setattr.def rule.
 pub(super) fn quote_array_element_value(value: &str) -> String {
+    if is_plain_printable(value) {
+        return format!("\"{value}\"");
+    }
     // Genuine control bytes ride in storage as U+E000 raw-byte marker pairs
     // (e.g. `local arr=($'\021!')`). Decoding them to visible text first
     // would materialize raw C0 bytes — including \x11, which the output
