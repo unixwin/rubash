@@ -150,7 +150,7 @@ The shells that call themselves bash replacements deserve the same measurement. 
 
 </details>
 
-Lightweight is no excuse for missing limbs. Rubash's 391,758 net lines (tests excluded — the [`docs/code-size.md`](docs/code-size.md) caliber, 2.41× GNU Bash's 162,815) — 456,762 together with niubash's 65,004 (2026-11-20, same caliber) — are the finished price of two giant jobs: complete bash semantics re-implemented path by path without fork, and cross-platform itself. An implementation claiming the same thing at roughly a fifth of the engine mass, which then fails these foundation mechanisms, can be neither a bash replacement nor a reliable login shell.
+Lightweight is no excuse for missing limbs. Rubash's codebase is the finished price of two giant jobs: complete bash semantics re-implemented path by path without fork, and cross-platform itself. An implementation claiming the same thing at a fraction of the engine mass, which then fails these foundation mechanisms, can be neither a bash replacement nor a reliable login shell.
 
 ## Compatibility at a Glance
 
@@ -433,4 +433,3 @@ Commit counts for everyone who has landed code (bots excluded), refreshed weekly
 
 Rubash is the engine inside [niubash](https://github.com/unixwin/niubash). If you build on it, [star the repo](https://github.com/unixwin/rubash/stargazers); the most valuable contributions are compatibility reproductions — see [Contributing](#contributing).
 
-*Last updated: 2026-12-02*
