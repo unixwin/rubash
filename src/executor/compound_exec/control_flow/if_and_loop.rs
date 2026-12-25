@@ -755,6 +755,16 @@ mod arith_counter_fast_loop_tests {
             ("while [[ $i -lt $n ]]; do i=$((i+1)); done", false, 50),
             ("while [[ i -le n ]]; do i=$((i+1)); done", true, 50),
             ("while [ $i -lt $n ]; do :; i=$((i+1)); done", false, 50),
+            ("until (( i >= 50 )); do ((i++)); done", false, 50),
+            ("until (( i > 50 )); do ((i++)); done", true, 50),
+            ("until [[ $i -ge 50 ]]; do i=$((i+1)); done", false, 50),
+            ("until [[ i -gt 50 ]]; do i=$((i + 1)); done", true, 50),
+            ("until [ $i -ge 50 ]; do :; i=$((i+1)); done", false, 50),
+            ("until [ \"$i\" -gt 50 ]; do :; i=$((i+1)); done", true, 50),
+            ("until test $i -ge 50; do i=$((i+1)); done", false, 50),
+            ("until (( i >= n )); do ((i++)); done", false, 50),
+            ("until [[ $i -ge $n ]]; do i=$((i+1)); done", false, 50),
+            ("until [ $i -gt $n ]; do :; i=$((i+1)); done", true, 50),
         ] {
             let loop_command = parsed_loop(script);
             let mut executor = Executor::new();
@@ -826,6 +836,28 @@ mod arith_counter_fast_loop_tests {
                 "i=0; n=50; while [ $i -lt $n ]; do :; i=$((i+1)); done",
                 "50",
             ),
+            ("i=0; until (( i >= 50 )); do ((i++)); done", "50"),
+            ("i=1; until (( i > 50 )); do ((i++)); done", "51"),
+            ("i=0; until [[ $i -ge 50 ]]; do i=$((i+1)); done", "50"),
+            ("i=0; until [[ $i -gt 50 ]]; do :; i=$((i+1)); done", "51"),
+            ("i=0; until [ $i -ge 50 ]; do :; i=$((i+1)); done", "50"),
+            ("i=1; until [ $i -gt 50 ]; do :; i=$((i+1)); done", "51"),
+            ("i=0; until test $i -ge 50; do i=$((i+1)); done", "50"),
+            ("i=0; n=50; until (( i >= n )); do ((i++)); done", "50"),
+            ("i=60; until (( i >= 50 )); do ((i++)); done", "60"),
+            ("i=49; until (( i >= 50 )); do ((i++)); done", "50"),
+            ("i=-5; until (( i >= 5 )); do ((i++)); done", "5"),
+            (
+                "IFS=0; i=1; n=50; until [ \"$i\" -ge $n ]; do i=$((i+1)); done",
+                "5",
+            ),
+            ("IFS=0; i=1; until [ $i -ge 50 ]; do i=$((i+1)); done", "51"),
+            (
+                "IFS=0; i=1; n=50; until [ \"$i\" -ge \"$n\" ]; do i=$((i+1)); done",
+                "50",
+            ),
+            ("i=0; : 50; until (( i >= _ )); do i=$((i+1)); done", "1"),
+            ("i=0; : 50; while (( i < _ )); do i=$((i+1)); done", "1"),
         ] {
             let fast_script = format!(": PIVOT; {body}");
             let (fast_code, fast_state) = run_and_snapshot(&fast_script);
@@ -838,6 +870,41 @@ mod arith_counter_fast_loop_tests {
                 .find(|(key, _)| key == "i")
                 .map(|(_, value)| value.as_str());
             assert_eq!(final_i, Some(expected_i), "final i of {body:?}");
+        }
+    }
+
+    #[test]
+    fn while_counter_rejects_bind_hook_variables() {
+        for var in [
+            "BASH_COMPAT",
+            "GLOBIGNORE",
+            "OPTIND",
+            "PATH",
+            "POSIXLY_CORRECT",
+        ] {
+            let script = format!("until (( {var} >= 56 )); do {var}=$(({var}+1)); done");
+            let loop_command = parsed_loop(&script);
+            let mut executor = Executor::new();
+            executor.set_env(var, "53");
+            assert!(
+                executor
+                    .while_counter_fast_shape(&loop_command, &loop_command.body)
+                    .is_none(),
+                "bind-hook variable {var} must stay on the slow path"
+            );
+        }
+
+        let script = "err=$({ BASH_COMPAT=53; until (( BASH_COMPAT >= 56 )); do BASH_COMPAT=$((BASH_COMPAT+1)); done; } 2>&1)";
+        let tokens = crate::lexer::tokenize(script);
+        let ast = crate::parser::parse(&tokens);
+        let mut executor = Executor::new();
+        executor.execute_ast(&ast).ok();
+        let err = executor.get_env("err").unwrap_or("");
+        for value in ["54", "55", "56"] {
+            assert!(
+                err.contains(&format!("BASH_COMPAT: {value}:")),
+                "expected intermediate BASH_COMPAT diagnostic for {value}, got: {err:?}"
+            );
         }
     }
 
