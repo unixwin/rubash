@@ -59,14 +59,9 @@ impl Executor {
             .into_iter()
             .filter(|(key, _)| !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(key))
             .collect();
-        // rubash#2486: the snapshot, not the write-behind live table, so
-        // the attribute markers (`__RUBASH_*_VARS`) ride to the respawned
-        // child (same reason as the `cmd &` site in compound_exec.rs).
-        for (key, value) in self.env_vars_snapshot() {
-            if !key.starts_with("__RUBASH_") || rubash_spawn_inherited_state(&key) {
-                env_map.insert(key, value);
-            }
-        }
+        // rubash#2486: rendered attribute lists included, as at the `cmd &`
+        // site.
+        env_map.extend(self.fork_variable_entries());
         env_map.retain(|key, _| {
             !(key.starts_with("__RUBASH_TRAP") && key != crate::builtins::trap::TRAP_ORIG_IGNORES)
         });
