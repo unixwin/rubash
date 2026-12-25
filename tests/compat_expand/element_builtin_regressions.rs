@@ -131,3 +131,11 @@ fn a_bind_leaves_later_plain_writes_as_they_were() {
         "declare -a a=([1]=\"\\$'\\\\E'\" [9]=\"y\")\ndeclare -a b=([0]=\"y\" [1]=$'\\'\\001' [2]=\"t\")\n",
     );
 }
+
+#[test]
+fn bracket_key_test_under_expand_once() {
+    check(
+        "declare -A m=([\"x [5]=y\"]=1 [a]=2); test -v m[\"x [5]=y\"]; echo $?; test -v 'm[x [5]=y]'; echo $?; test -v 'm[a]'; echo $?; shopt -s assoc_expand_once; test -v m[\"x [5]=y\"]; echo $?; test -v 'm[x [5]=y]'; echo $?; test -v 'm[a]'; echo $?",
+        "0\n0\n0\n1\n1\n0\n",
+    );
+}

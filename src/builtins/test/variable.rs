@@ -237,6 +237,13 @@ fn assoc_view(env_vars: &VarTable, name: &str, value: &str) -> Option<AssocView>
 }
 
 fn assoc_has_key(env_vars: &VarTable, name: &str, value: &str, key: &str) -> bool {
+    // Under assoc_expand_once GNU's `test -v` finds no key that holds a
+    // bracket. The walk loses its place at one, which is that answer.
+    if key.contains(['[', ']'])
+        && crate::builtins::shopt::option_enabled(env_vars, "assoc_expand_once")
+    {
+        return assoc_key_is_set(value, key);
+    }
     match assoc_view(env_vars, name, value) {
         Some(view) => view.contains_key(key),
         None => assoc_key_is_set(value, key),

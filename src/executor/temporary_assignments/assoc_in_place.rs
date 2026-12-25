@@ -46,7 +46,7 @@ impl Executor {
     /// The text `name[key]+=value` stores on a non-integer array, read from
     /// the cell (GNU arrayfunc.c bind_assoc_variable reads one bucket).
     pub(in crate::executor) fn assoc_element_after_append(
-        &self,
+        &mut self,
         name: &str,
         key: &str,
         value: &str,
@@ -57,7 +57,10 @@ impl Executor {
             .map(String::as_str)
             .unwrap_or_default();
         let result = append_scalar_value(current, value);
-        (splices_verbatim(key) && splices_verbatim(&result)).then_some(result)
+        (splices_verbatim(key)
+            && splices_verbatim(&result)
+            && self.shell_state.env_vars.admits_segment(name, "", true))
+        .then_some(result)
     }
 
     /// `name+=(list)`: run the ordinary compound merge over only the elements
@@ -111,16 +114,14 @@ impl Executor {
         }) {
             return false;
         }
-        // One verdict for the whole list, before the first splice.
+        // One verdict for the whole list, before the first splice. It is the
+        // strict one even when every key is new: the render this replaces
+        // also re-spelled what a builtin's own writer had left in the string.
         let escapes = merged
             .iter()
             .any(|(key, value)| spells_apostrophe(key) || spells_apostrophe(value));
         let probe = if escapes { "\\'" } else { "" };
-        if !self
-            .shell_state
-            .env_vars
-            .admits_segment(name, probe, shadowed > 0)
-        {
+        if !self.shell_state.env_vars.admits_segment(name, probe, true) {
             return false;
         }
         for (key, value) in &merged {

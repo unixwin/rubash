@@ -70,6 +70,10 @@ pub(super) fn write_indexed(
     let replaced = env_vars.array_cells_dirty()
         || i64::try_from(index).is_ok_and(|typed| cells.indexed_element(name, typed).is_some());
     let value = value.to_string();
+    // The strict verdict even for a new element: this replaces a full render.
+    if !env_vars.admits_segment(name, "", true) {
+        return false;
+    }
     if !crate::executor::arrays::append_indexed_element_segment(
         env_vars, name, index, &value, replaced,
     ) {
@@ -103,6 +107,10 @@ pub(super) fn write_assoc(
     };
     let replaced = env_vars.array_cells_dirty() || cells.associative_element(name, key).is_some();
     let value = value.to_string();
+    // The strict verdict even for a new element: this replaces a full render.
+    if !env_vars.admits_segment(name, "", true) {
+        return false;
+    }
     if !crate::executor::arrays::append_assoc_element_segment(env_vars, name, key, &value, replaced)
     {
         return false;

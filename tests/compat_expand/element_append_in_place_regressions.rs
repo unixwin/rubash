@@ -86,3 +86,11 @@ fn ansi_c_spelled_apostrophe_after_a_compound_overwrite() {
         "declare -a a=([0]=\"3\" [1]=$'t\\tt$\\'' [2]=\"a b\" [3]=\"4\")\ndeclare -a a=([0]=\"3\" [1]=\"q\" [2]=\"a b\" [3]=\"4\" [7]=$'x\\ty\\'z' [8]=$'\\'\\t' [9]=\"w\")\n",
     );
 }
+
+#[test]
+fn new_key_beside_a_value_printf_spelled() {
+    check(
+        "declare -A n; printf -v 'n[a.b]' %q $'\\t'; n+=([z]='x]=y'); declare -p n\ndeclare -A n=(); printf -v 'n[a.b]' %q $'\\t'; ((n[z]=7)); declare -p n",
+        "declare -A n=([z]=\"x]=y\" [a.b]=\"\\$'\\\\t'\" )\ndeclare -A n=([z]=\"7\" [a.b]=\"\\$'\\\\t'\" )\n",
+    );
+}
