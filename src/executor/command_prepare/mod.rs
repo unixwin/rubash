@@ -1,5 +1,6 @@
 mod ifs_marks;
 mod inert_word;
+mod plain_concat;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
@@ -797,6 +798,16 @@ impl Executor {
                         return false;
                     };
                     let value = value.into_owned();
+                    if self.bind_marks_free_scalar(name, &value) != Some(true) {
+                        return false;
+                    }
+                }
+                // Alone only, like the array read: `a="x$a"` must not rebind
+                // when a later word falls back to the general route.
+                None if cmd.assignments.len() == 1 => {
+                    let Some(value) = self.expand_plain_quoted_concat(value, raw) else {
+                        return false;
+                    };
                     if self.bind_marks_free_scalar(name, &value) != Some(true) {
                         return false;
                     }
@@ -2921,6 +2932,9 @@ impl Executor {
         // field-split/unquoted-null tail gates all key on UNquoted words.
         if let Some(values) = self.expand_quoted_single_name_parameter_word(cmd, index, word, raw) {
             return values;
+        }
+        if let Some(value) = self.plain_quoted_concat_word(cmd, index, word, raw) {
+            return vec![value];
         }
         // One cross-pass subscript-eval memo scope per command word —
         // covers this pre-scan and the real expansion below so one `${}`
