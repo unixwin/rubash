@@ -6,9 +6,34 @@ use super::{
     StdinReadScan, WHOLE_TEXT_CALLS,
 };
 use crate::lexer::{
-    parse_extended_glob, set_parse_extended_glob, subscript_residuals_advance,
-    unclosed_extglob_group_line, ExtglobScan, SubscriptResidualState,
+    heredoc_overflow_line, parse_extended_glob, set_parse_extended_glob,
+    subscript_residuals_advance, unclosed_extglob_group_line, ExtglobScan, SubscriptResidualState,
 };
+
+/// The reader reads and writes two process-wide values: the extglob parse
+/// gate and the here-document overflow line. Under `cargo test` other tests
+/// share the process, so a test that drives the reader runs in a re-executed
+/// child. True in that child; the parent asserts the child's exit.
+fn in_own_process(test: &str) -> bool {
+    const CHILD: &str = "RUBASH_READING_SCAN_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let name = format!("script_driver::reading_scan_tests::{test}");
+    let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+        .args(["--exact", &name, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("child test process spawns");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{name} in its own process: {}\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
 
 /// The stdin reader over `text`: the parked scan and the whole-text
 /// function must stop each group at the same line and leave the extglob
@@ -42,6 +67,9 @@ fn check_stdin_reader(text: &str, posix: bool, skip: usize, label: &str) {
         }
     }
     set_parse_extended_glob(entry);
+    // More than 16 here-documents park a fatal error for the driver to
+    // report; the next text must not see it.
+    let _ = heredoc_overflow_line();
 }
 
 fn check_lines(text: &str, label: &str) {
@@ -144,6 +172,11 @@ fn resumed_scans_match_fresh_scans_on_repository_scripts() {
 
 #[test]
 fn stdin_reader_stops_where_the_whole_text_function_does_on_repository_scripts() {
+    if !in_own_process(
+        "stdin_reader_stops_where_the_whole_text_function_does_on_repository_scripts",
+    ) {
+        return;
+    }
     for_each_script_window(2, |window, label| {
         check_stdin_reader(window, false, 1, label);
     });
@@ -153,6 +186,9 @@ fn stdin_reader_stops_where_the_whole_text_function_does_on_repository_scripts()
 /// groups after it must not.
 #[test]
 fn a_group_after_an_extglob_toggle_is_resumed_again() {
+    if !in_own_process("a_group_after_an_extglob_toggle_is_resumed_again") {
+        return;
+    }
     let entry = parse_extended_glob();
     for executed in [true, false] {
         set_parse_extended_glob(false);
@@ -182,6 +218,9 @@ fn a_group_after_an_extglob_toggle_is_resumed_again() {
 /// different line than the whole-text function.
 #[test]
 fn stdin_reader_stops_where_the_whole_text_function_does_on_recorded_cases() {
+    if !in_own_process("stdin_reader_stops_where_the_whole_text_function_does_on_recorded_cases") {
+        return;
+    }
     let cases = [
         " esac$;; in [[ shopt -s extglob\" esac  esacf ;;\n",
         "{\n\tx \"$( )\"\n\t) || y 'z' \\\n\ttrue\n}\n",
@@ -199,6 +238,9 @@ fn stdin_reader_stops_where_the_whole_text_function_does_on_recorded_cases() {
 
 #[test]
 fn resumed_scans_match_fresh_scans_on_generated_text() {
+    if !in_own_process("resumed_scans_match_fresh_scans_on_generated_text") {
+        return;
+    }
     const PIECES: &[&str] = &[
         "${",
         "}",
