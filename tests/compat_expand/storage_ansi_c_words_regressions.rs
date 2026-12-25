@@ -275,3 +275,16 @@ fn assoc_raw_bytes_print_as_octal() {
         "$'\\t\\377'\n",
     );
 }
+
+/// A `"` behind a `\'` is data of the `$'..'` word, not an opening quote.
+#[test]
+fn both_quotes_in_an_ansi_c_word() {
+    check(
+        r##"a=($'\'"' "c d"); declare -p a"##,
+        "declare -a a=([0]=\"'\\\"\" [1]=\"c d\")\n",
+    );
+    check(
+        r##"declare -A m=([a]=$'x\'"y' [b]="c d"); declare -p m"##,
+        "declare -A m=([b]=\"c d\" [a]=\"x'\\\"y\" )\n",
+    );
+}
