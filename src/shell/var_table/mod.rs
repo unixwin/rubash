@@ -224,6 +224,16 @@ fn unstable_segment(segment: &str) -> bool {
     unstable_text(chars.as_str())
 }
 
+/// Whether `value` holds a character of the marker block U+E300..=U+E3FF.
+/// `declare -A m=(["$k"]=v)` can leave one in a stored key, and only a full
+/// render turns it back into the character it stands for.
+fn holds_carrier(value: &str) -> bool {
+    value
+        .as_bytes()
+        .windows(2)
+        .any(|pair| matches!(pair, [0xee, 0x8c..=0x8f]))
+}
+
 fn unstable_text(text: &str) -> bool {
     text.contains("$'")
         || text
@@ -611,6 +621,7 @@ impl VarTable {
     /// the storage quoter writes inside `$'...'`: a reader that takes that
     /// quote for the closing one (`declare` does) copes with a canonical
     /// string only. `replaced` says this append makes such a string.
+    /// Nor may it hold a marker character (see `holds_carrier`).
     ///
     /// The string is searched once per whole-string write, so a run of
     /// element writes does not pay for the array's size each time.
@@ -623,7 +634,8 @@ impl VarTable {
             return !(replaced || known);
         }
         if replaced && !known {
-            if !self.get(name).is_some_and(|value| !value.contains("\\'")) {
+            let splices = |value: &String| !value.contains("\\'") && !holds_carrier(value);
+            if !self.get(name).is_some_and(splices) {
                 return false;
             }
             self.shadowed.insert(name.to_string());
