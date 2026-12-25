@@ -27,7 +27,7 @@ impl Executor {
         // (background_function_prelude serializes them ahead of the body),
         // so `>(myfunc)` resolves the same definition GNU's fork would see.
         let prelude = self.fork_prelude();
-        let mut source = prelude.source;
+        let mut source = prelude.source.clone();
         // The body's first line sits this many lines into the `-c`
         // source; the line-offset seed below compensates for it.
         let prelude_newlines = source.matches('\n').count();
@@ -96,7 +96,7 @@ impl Executor {
         if !prelude.block.is_empty() {
             env_map.insert(
                 crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
-                prelude.block,
+                prelude.block.clone(),
             );
         }
         for (key, value) in self.fork_context_transport_entries(&prelude.textual) {

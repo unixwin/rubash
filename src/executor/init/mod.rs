@@ -881,28 +881,24 @@ impl Executor {
         // The parent's function table as one block (fork_functions). Its
         // exported definitions replace the carriers of the same names, so
         // those are not parsed here either.
-        let mut block_functions = HashMap::new();
-        let mut block_def_infos = HashMap::new();
         let mut pending_fork_definitions = Default::default();
-        let block = env_vars
-            .get(super::fork_functions::FORK_FN_BLOCK_TRANSPORT)
-            .filter(|_| internal_respawn)
-            .cloned();
-        if let Some(block) = block {
-            env_vars.remove(super::fork_functions::FORK_FN_BLOCK_TRANSPORT);
-            remove_session_env(super::fork_functions::FORK_FN_BLOCK_TRANSPORT);
-            for (key, value) in Self::install_fork_function_block(
-                &block,
-                &mut env_vars,
-                &mut block_functions,
-                &mut block_def_infos,
-                &mut pending_fork_definitions,
-            ) {
-                env_vars.remove(&key);
-                session_env.borrow_mut().graft_inherited(&key, &value);
+        let mut received_block = None;
+        if internal_respawn {
+            if let Some(block) = env_vars.remove(super::fork_functions::FORK_FN_BLOCK_TRANSPORT) {
+                remove_session_env(super::fork_functions::FORK_FN_BLOCK_TRANSPORT);
+                let (received, carriers) = Self::receive_fork_function_block(
+                    block,
+                    &mut env_vars,
+                    &mut pending_fork_definitions,
+                );
+                for (key, value) in carriers {
+                    env_vars.remove(&key);
+                    session_env.borrow_mut().graft_inherited(&key, &value);
+                }
+                received_block = Some(received);
             }
         }
-        let (mut imported_functions, mut imported_function_def_infos, failed_function_imports) =
+        let (mut imported_functions, imported_function_def_infos, failed_function_imports) =
             import_exported_functions_from_env(&env_vars);
         if let Some(prev) = saved_extglob_gate {
             crate::lexer::set_parse_extended_glob(prev);
@@ -1474,8 +1470,13 @@ impl Executor {
                 }
             }
         }
-        imported_functions.extend(block_functions);
-        imported_function_def_infos.extend(block_def_infos);
+        let (imported_functions, imported_function_def_infos) = match received_block {
+            Some(received) => received.tables(imported_functions, imported_function_def_infos),
+            None => (
+                imported_functions.into(),
+                imported_function_def_infos.into(),
+            ),
+        };
         for key in super::compound_exec::FORK_TRANSPORT_KEYS {
             env_vars.remove(key);
             remove_session_env(key);
@@ -1669,9 +1670,9 @@ impl Executor {
                 history_comment_char_armed: history_comment_char_armed_seed,
                 aliases: HashMap::new(),
                 alias_generation: 0,
-                functions: imported_functions.into(),
+                functions: imported_functions,
                 function_definition_redirects: HashMap::new().into(),
-                function_def_infos: imported_function_def_infos.into(),
+                function_def_infos: imported_function_def_infos,
                 function_definition_locations: HashMap::new().into(),
                 // rubash#2032: a fork-shaped respawn's transported
                 // positional window (consumed above); ordinary shells

@@ -5893,8 +5893,8 @@ impl Executor {
         // fork (subst.c:6362) inherits the parent's attributes whole.
         env_entries.extend(self.fork_variable_entries());
         let functions = self.fork_exported_functions();
-        env_entries.extend(functions.entries);
-        let function_block = functions.block;
+        env_entries.extend(functions.entries.iter().cloned());
+        let function_block = functions.block.clone();
         if !function_block.is_empty() {
             env_entries.push((
                 crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),

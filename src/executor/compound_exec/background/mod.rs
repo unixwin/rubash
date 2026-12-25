@@ -957,7 +957,7 @@ impl Executor {
         if !prelude.block.is_empty() {
             env_map.insert(
                 crate::executor::fork_functions::FORK_FN_BLOCK_TRANSPORT.to_string(),
-                prelude.block,
+                prelude.block.clone(),
             );
         }
         env_map.insert(
