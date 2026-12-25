@@ -1083,7 +1083,8 @@ impl Executor {
             .as_deref(),
         );
 
-        self.apply_child_environment(&mut process);
+        let pairs = self.compose_child_environment();
+        self.apply_external_child_pairs(&mut process, &program, pairs);
         // rubash#4446: the fork-suppressed child occupies the
         // substitution fork's own slot (see the #3932 note below), so
         // its parent is the layer that CREATED the substitution, not
