@@ -244,6 +244,11 @@ impl Executor {
                 .word_metadata
                 .get(index)
                 .map(|metadata| metadata.raw.as_str());
+            let word = if index == 0 {
+                crate::executor::command_prepare::strip_unquoted_command_word_escape(word, raw)
+            } else {
+                word
+            };
             if !self
                 .expand_command_word(command, index, word, raw)
                 .is_empty()

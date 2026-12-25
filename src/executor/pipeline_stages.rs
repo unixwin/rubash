@@ -1485,18 +1485,15 @@ impl Executor {
             .word_metadata
             .first()
             .map(|metadata| metadata.raw.as_str());
+        // Strip a leading unquoted command-word escape BEFORE expansion so
+        // `expand_command_word` uses the exact same memo key as builtin
+        // redispatch in `command_prepare/mod.rs` (Refs #5211).
+        let name =
+            crate::executor::command_prepare::strip_unquoted_command_word_escape(name, first_raw);
         let mut fields: Vec<String> = self
             .expand_command_word(command, 0, name, first_raw)
             .into_iter()
-            .enumerate()
-            .map(|(index, word)| {
-                let word = if index == 0 {
-                    crate::executor::command_prepare::strip_unquoted_command_word_escape(
-                        &word, first_raw,
-                    )
-                } else {
-                    &word
-                };
+            .map(|word| {
                 crate::executor::command_prepare::restore_pathname_escape_markers(&word.replace(
                     [
                         crate::executor::markers::PROTECTED_BACKSLASH,
