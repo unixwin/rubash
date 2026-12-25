@@ -101,7 +101,7 @@ fn windows_spawn_cwd(cwd: &Path) -> PathBuf {
 fn deep_cwd_alias(target: &Path) -> Option<PathBuf> {
     use std::sync::Mutex;
     static ALIAS_LOCK: Mutex<()> = Mutex::new(());
-    let _guard = ALIAS_LOCK.lock().expect("spawn cwd alias lock");
+    let _guard = ALIAS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let alias = alias_path_for(target);
     if alias_resolves_to(&alias, target) {
         return Some(alias);
