@@ -51,16 +51,34 @@ impl Executor {
         key: &str,
         value: &str,
     ) -> Option<String> {
-        let current = self
-            .splice_assoc_cell(name)?
-            .get(key)
-            .map(String::as_str)
-            .unwrap_or_default();
-        let result = append_scalar_value(current, value);
-        (splices_verbatim(key)
-            && splices_verbatim(&result)
-            && self.shell_state.env_vars.admits_segment(name, "", true))
-        .then_some(result)
+        let cell = self.splice_assoc_cell(name)?;
+        let entries = cell.len().max(1) as u32;
+        let current = cell.get(key).map(String::as_str);
+        let replaced = current.is_some();
+        let result = append_scalar_value(current.unwrap_or_default(), value);
+        if !(splices_verbatim(key) && splices_verbatim(&result)) {
+            return None;
+        }
+        let state = &mut self.shell_state;
+        if replaced {
+            match state.array_splice_budget.get_mut(name) {
+                Some(budget) if *budget > 0 => *budget -= 1,
+                _ => {
+                    state.array_splice_budget.insert(name.to_string(), entries);
+                    return None;
+                }
+            }
+        }
+        if !state.env_vars.admits_segment(name, "", true) {
+            return None;
+        }
+        // The caller stores through the `name[key]=value` path, which spends
+        // one unit on a replaced key; the full render this stands in for
+        // leaves that path one unit per element.
+        state
+            .array_compact_budget
+            .insert(name.to_string(), entries + 1);
+        Some(result)
     }
 
     /// `name+=(list)`: run the ordinary compound merge over only the elements
@@ -90,9 +108,9 @@ impl Executor {
             }
         }
         // Each rebound key leaves a shadowed segment behind; the budget that
-        // bounds those is the one `name[key]=value` spends.
+        // bounds those is the splice budget.
         let shadowed = bound.len() as u32;
-        let budget = self.shell_state.array_compact_budget.get(name).copied();
+        let budget = self.shell_state.array_splice_budget.get(name).copied();
         if named.is_empty() {
             return false;
         }
@@ -101,7 +119,7 @@ impl Executor {
             // shadowed segments as the array has entries.
             let entries = cell.len().max(1) as u32;
             self.shell_state
-                .array_compact_budget
+                .array_splice_budget
                 .insert(name.to_string(), entries);
             return false;
         }
@@ -138,7 +156,7 @@ impl Executor {
             }
             upsert_typed_assoc_element(&mut self.shell_state.variables, name, key, value);
         }
-        if let Some(budget) = self.shell_state.array_compact_budget.get_mut(name) {
+        if let Some(budget) = self.shell_state.array_splice_budget.get_mut(name) {
             *budget -= shadowed;
         }
         true

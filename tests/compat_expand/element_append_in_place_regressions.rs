@@ -94,3 +94,13 @@ fn new_key_beside_a_value_printf_spelled() {
         "declare -A n=([z]=\"x]=y\" [a.b]=\"\\$'\\\\t'\" )\ndeclare -A n=([z]=\"7\" [a.b]=\"\\$'\\\\t'\" )\n",
     );
 }
+
+#[test]
+fn element_write_of_an_ansi_c_spelled_apostrophe_stays_last() {
+    // `name[i]=value` splices such a value behind the others; rendering the
+    // whole string here would put it in front of them for `declare` to misread.
+    check(
+        "for ((z=0;z<3;z++)); do b[z]=w$z; done; b+=($'\\ue010' $'\\001z'); b[1]=$'t\\tt\\''; declare -p b\na=(v w '\"q\"'); a[9]=$'\\xc3'; a[1]=$'x\\ty\\'z'; declare -p a\na=($'t\\tt' $'\\x7f'); a[9]+=$'\\xff'; a[0]+=\"$'\"; declare -p a",
+        "declare -a b=([0]=\"w0\" [1]=$'t\\tt\\'' [2]=\"w2\" [3]=\"\u{e010}\" [4]=$'\\001z')\ndeclare -a a=([0]=\"v\" [1]=$'x\\ty\\'z' [2]=\"\\\"q\\\"\" [9]=$'\\303')\ndeclare -a a=([0]=$'t\\tt$\\'' [1]=$'\\177' [9]=$'\\377')\n",
+    );
+}

@@ -219,10 +219,15 @@ fn sound_storage(value: &str) -> bool {
 /// A segment a full render could spell differently (`$'...'`, control or
 /// carrier characters).
 fn unstable_segment(segment: &str) -> bool {
-    segment.contains("$'")
-        || segment
+    let mut chars = segment.chars();
+    chars.next();
+    unstable_text(chars.as_str())
+}
+
+fn unstable_text(text: &str) -> bool {
+    text.contains("$'")
+        || text
             .chars()
-            .skip(1)
             .any(|ch| ch < ' ' || (0xe000..=0xf8ff).contains(&u32::from(ch)))
 }
 
@@ -609,6 +614,9 @@ impl VarTable {
     ///
     /// The string is searched once per whole-string write, so a run of
     /// element writes does not pay for the array's size each time.
+    ///
+    /// For writers that used to render the whole string; `name[i]=value` never
+    /// did (see `must_fold_before`).
     pub(crate) fn admits_segment(&mut self, name: &str, segment: &str, replaced: bool) -> bool {
         let known = self.shadowed.contains(name);
         if segment.contains("\\'") {
@@ -621,6 +629,46 @@ impl VarTable {
             self.shadowed.insert(name.to_string());
         }
         true
+    }
+
+    /// Whether `name`'s string must be rendered before `segment` goes behind
+    /// it: it holds an element twice and `segment` would bring the first `\'`.
+    /// `name[i]=value` keeps such a value last rather than asking
+    /// `admits_segment`, whose full render would move it in front of others.
+    pub(crate) fn must_fold_before(&self, name: &str, segment: &str) -> bool {
+        self.shadowed.contains(name) && segment.contains("\\'")
+    }
+
+    /// `get_mut` for text appended for elements the array does not have yet,
+    /// when there is no parsed map to patch and nothing is shadowed: keeps the
+    /// canonical mark by the rules of `edit_element`. `edit` returns where the
+    /// new text starts, or `None` with the string untouched.
+    pub(crate) fn append_tail(
+        &mut self,
+        name: &str,
+        edit: impl FnOnce(&mut String) -> Option<usize>,
+    ) -> Option<()> {
+        if self.shadowed.contains(name) {
+            return None;
+        }
+        let parsed = self.parsed.get_mut();
+        if parsed
+            .get(name)
+            .is_some_and(|view| view.indexed.is_some() || view.assoc.is_some())
+        {
+            return None;
+        }
+        let taken = parsed.remove_entry(name);
+        let value = self.get_mut(name)?;
+        let start = edit(value)?;
+        if let Some((key, mut view)) = taken.filter(|(_, view)| view.sound) {
+            if unstable_text(&value[start..]) {
+                view.canonical = false;
+                view.sound = false;
+            }
+            self.parsed.get_mut().insert(key, view);
+        }
+        Some(())
     }
 
     /// `get_mut` for an edit that changes exactly one element: the parsed view

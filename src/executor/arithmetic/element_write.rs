@@ -66,7 +66,7 @@ pub(super) fn write_indexed(
         return false;
     };
     // Dirty cells cannot say whether the index is new, so assume a duplicate
-    // segment: that costs compaction budget and the canonical mark, no more.
+    // segment: that costs splice budget and the canonical mark, no more.
     let replaced = env_vars.array_cells_dirty()
         || i64::try_from(index).is_ok_and(|typed| cells.indexed_element(name, typed).is_some());
     let value = value.to_string();
@@ -121,7 +121,7 @@ pub(super) fn write_assoc(
 }
 
 /// Bring the structured cell up to one in-place write. While the variable has
-/// compaction budget this is one insert; otherwise the duplicate segments are
+/// splice budget this is one insert; otherwise the duplicate segments are
 /// folded and the cell rebuilt, which re-seeds the budget with the element
 /// count (the same amortisation as the assignment path).
 ///
@@ -137,7 +137,7 @@ pub(super) fn sync_element(
 ) {
     let state = &mut executor.shell_state;
     let budget = state
-        .array_compact_budget
+        .array_splice_budget
         .get_mut(name)
         .filter(|budget| **budget > 0);
     match key {
@@ -166,7 +166,7 @@ pub(super) fn sync_element(
                     &entries,
                 );
                 state
-                    .array_compact_budget
+                    .array_splice_budget
                     .insert(name.to_string(), entries.len().max(1) as u32);
                 state.env_vars.insert(
                     name.to_string(),
@@ -202,7 +202,7 @@ pub(super) fn sync_element(
                     &folded,
                 );
                 state
-                    .array_compact_budget
+                    .array_splice_budget
                     .insert(name.to_string(), folded.len().max(1) as u32);
                 state.env_vars.insert(
                     name.to_string(),

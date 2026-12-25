@@ -316,7 +316,7 @@ impl Executor {
     /// exactly what GNU's assign_compound_array_list (arrayfunc.c:700)
     /// stored; the mirror grows by those segments alone. An index at or below
     /// the old maximum shadows (or follows) earlier segments until the next
-    /// render, which the compaction budget of `a[i]=v` bounds.
+    /// render, which `array_splice_budget` bounds.
     ///
     /// Returns `false` — leaving the mirror and the cell untouched — when the
     /// cell is absent or readonly, when the mirror is not the canonical
@@ -344,6 +344,27 @@ impl Executor {
         {
             return false;
         }
+        let mut last = max;
+        let tail = outcome.appended.iter().all(|(index, _)| {
+            let index = i64::try_from(*index).unwrap_or(i64::MAX);
+            last.replace(index).is_none_or(|last| last < index)
+        });
+        let segments = outcome.appended.iter();
+        let segments = segments.map(|(index, value)| (*index, value.as_str()));
+        if tail
+            && append_indexed_tail_segments(&mut self.shell_state.env_vars, name, segments)
+                .is_some()
+        {
+            // `all`: a refused cell write stops here, and the caller renders.
+            return outcome.appended.iter().all(|(index, value)| {
+                len += 1;
+                let index = i64::try_from(*index).unwrap_or(i64::MAX);
+                self.shell_state
+                    .variables
+                    .extend_indexed_element(name, index, value, len)
+            });
+        }
+        let variables = &self.shell_state.variables;
         let mut below = 0u32;
         let mut shadowed = Vec::with_capacity(outcome.appended.len());
         for (index, value) in &outcome.appended {
@@ -358,11 +379,11 @@ impl Executor {
             shadowed.push(old.is_some());
         }
         if below > 0 {
-            let budget = self.shell_state.array_compact_budget.get(name).copied();
+            let budget = self.shell_state.array_splice_budget.get(name).copied();
             if below > budget.unwrap_or(0) {
                 // The full path renders canonically now.
                 self.shell_state
-                    .array_compact_budget
+                    .array_splice_budget
                     .insert(name.to_string(), len.max(1) as u32);
                 return false;
             }
@@ -407,7 +428,7 @@ impl Executor {
                 return false;
             }
         }
-        if let Some(budget) = self.shell_state.array_compact_budget.get_mut(name) {
+        if let Some(budget) = self.shell_state.array_splice_budget.get_mut(name) {
             *budget = budget.saturating_sub(below);
         }
         true
