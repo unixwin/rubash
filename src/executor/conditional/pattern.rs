@@ -850,6 +850,9 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
 
     let mut matched = false;
     let mut saw_member = false;
+    let mut no_colon_close = false;
+    let mut no_dot_close = false;
+    let mut no_eq_close = false;
     let candidate = candidate?;
     let candidate_cmp = comparable_char(candidate, nocase);
     while index < pattern.len() {
@@ -906,43 +909,68 @@ pub(in crate::executor) fn case_bracket_expression_matches_with_case(
         // degenerates to its literal characters (posixpat.tests collating
         // section).
         if pattern[index] == '[' {
-            if let Some((members, next_index)) = parse_collating_or_equivalence(pattern, index) {
-                for member in &members {
-                    if chars_match(*member, candidate, nocase) {
-                        matched = true;
-                    }
-                }
-                saw_member = true;
-                if members.len() == 1 {
-                    if let Some((end_char, after)) = collating_range_end(pattern, next_index) {
-                        let start_cmp = comparable_char(members[0], nocase);
-                        let end_cmp = comparable_char(end_char, nocase);
-                        if start_cmp <= candidate_cmp && candidate_cmp <= end_cmp {
+            let next_delim = pattern.get(index + 1).copied();
+            let try_coll_eq = match next_delim {
+                Some('.') => !no_dot_close,
+                Some('=') => !no_eq_close,
+                _ => false,
+            };
+            if try_coll_eq {
+                if let Some((members, next_index)) = parse_collating_or_equivalence(pattern, index)
+                {
+                    for member in &members {
+                        if chars_match(*member, candidate, nocase) {
                             matched = true;
                         }
-                        saw_member = true;
-                        index = after;
-                        continue;
+                    }
+                    saw_member = true;
+                    if members.len() == 1 {
+                        if let Some((end_char, after)) = collating_range_end(pattern, next_index) {
+                            let start_cmp = comparable_char(members[0], nocase);
+                            let end_cmp = comparable_char(end_char, nocase);
+                            if start_cmp <= candidate_cmp && candidate_cmp <= end_cmp {
+                                matched = true;
+                            }
+                            saw_member = true;
+                            index = after;
+                            continue;
+                        }
+                    }
+                    index = next_index;
+                    continue;
+                } else if let Some(open) = next_delim {
+                    // Unless this was an empty `[..]` / `[==]` immediately at
+                    // `index + 2`, no closing `.]` / `=]` exists anywhere in
+                    // the remainder of `pattern`. Remember that so repeated
+                    // malformed `[.` / `[=` sequences stay linear.
+                    let is_empty_delim = pattern.get(index + 2) == Some(&open)
+                        && pattern.get(index + 3) == Some(&']');
+                    if !is_empty_delim {
+                        if open == '.' {
+                            no_dot_close = true;
+                        } else if open == '=' {
+                            no_eq_close = true;
+                        }
                     }
                 }
-                index = next_index;
-                continue;
             }
         }
 
         let current = pattern[index];
-        if let Some((class_matched, next_index)) =
-            bracket_posix_class_matches(pattern, index, candidate)
-        {
-            if class_matched {
-                matched = true;
+        if current == '[' && pattern.get(index + 1) == Some(&':') && !no_colon_close {
+            if let Some((class_matched, next_index)) =
+                bracket_posix_class_matches(pattern, index, candidate)
+            {
+                if class_matched {
+                    matched = true;
+                }
+                saw_member = true;
+                index = next_index;
+                continue;
             }
-            saw_member = true;
-            index = next_index;
-        } else if index + 2 < pattern.len()
-            && pattern[index + 1] == '-'
-            && pattern[index + 2] != ']'
-        {
+            no_colon_close = true;
+        }
+        if index + 2 < pattern.len() && pattern[index + 1] == '-' && pattern[index + 2] != ']' {
             // sm_loop.c BRACKET:568-572: the range end may be an escaped
             // character (`[a-\z]` is the range a-z).
             let mut end_index = index + 2;
