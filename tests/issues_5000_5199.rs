@@ -4,5 +4,7 @@ mod issue5080_external_pipeline_stage_stream;
 mod issue5085_numbered_heredoc_restore_order;
 #[path = "issues_5000_5199/issue5094_exit_trap_fd_restore_order.rs"]
 mod issue5094_exit_trap_fd_restore_order;
+#[path = "issues_5000_5199/issue5097_5123_comsub_exit_trap_fd_combo.rs"]
+mod issue5097_5123_comsub_exit_trap_fd_combo;
 #[path = "issues_5000_5199/issue5122_comsub_exit_trap_ran_isolation.rs"]
 mod issue5122_comsub_exit_trap_ran_isolation;
