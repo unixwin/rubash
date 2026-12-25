@@ -31,10 +31,40 @@ pub(in crate::executor) const FAST_RHS_LITERAL: &[u8] = b"_-@%+=:,./-";
 pub(in crate::executor) enum FastPlainRhs<'a> {
     Literal(&'a str),
     Var(&'a str),
+    Indirect(&'a str),
+    IndirectIndexed(&'a str, i64),
+}
+
+fn parse_fast_non_octal_index(sub: &str) -> Option<i64> {
+    let bytes = sub.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    if bytes.len() > 1 && bytes[0] == b'0' {
+        return None;
+    }
+    if !bytes.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    sub.parse::<i64>().ok()
+}
+
+fn classify_fast_indirect_body<'a>(indirect: &'a str) -> Option<FastPlainRhs<'a>> {
+    if is_shell_name(indirect) && !matches!(indirect, "RANDOM" | "SRANDOM" | "PIPESTATUS") {
+        return Some(FastPlainRhs::Indirect(indirect));
+    }
+    let (base, rest) = indirect.split_once('[')?;
+    let sub = rest.strip_suffix(']')?;
+    if !is_shell_name(base) || matches!(base, "RANDOM" | "SRANDOM" | "PIPESTATUS") {
+        return None;
+    }
+    let index = parse_fast_non_octal_index(sub)?;
+    Some(FastPlainRhs::IndirectIndexed(base, index))
 }
 
 /// Classify a plain scalar assignment RHS (`name=literal`, `name=$var`,
-/// `name=${var}`, or `name="$var"`) without reading or allocating.
+/// `name=${var}`, `name="$var"`, `name=${!ref}`, `name="${!ref}"`,
+/// `name=${!arr[0]}`, or `name="${!arr[0]}"`) without reading or allocating.
 pub(in crate::executor) fn classify_fast_plain_scalar_rhs<'a>(
     value: &'a str,
     raw: Option<&'a str>,
@@ -44,6 +74,9 @@ pub(in crate::executor) fn classify_fast_plain_scalar_rhs<'a>(
         if let Some(inner) = raw.strip_prefix("${").and_then(|r| r.strip_suffix('}')) {
             if is_shell_name(inner) && !matches!(inner, "RANDOM" | "SRANDOM") {
                 return Some(FastPlainRhs::Var(inner));
+            }
+            if let Some(indirect) = inner.strip_prefix('!') {
+                return classify_fast_indirect_body(indirect);
             }
         }
         if raw
@@ -57,6 +90,17 @@ pub(in crate::executor) fn classify_fast_plain_scalar_rhs<'a>(
             return Some(FastPlainRhs::Var(name));
         }
         return None;
+    }
+    if let Some(indirect) = raw
+        .strip_prefix("\"${!")
+        .and_then(|r| r.strip_suffix("}\""))
+    {
+        let stripped_value = value
+            .strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)
+            .or_else(|| value.strip_prefix(STORAGE_WORD_PREFIX));
+        if stripped_value == Some(&raw[1..raw.len() - 1]) {
+            return classify_fast_indirect_body(indirect);
+        }
     }
     let src = raw.strip_prefix("\"$")?.strip_suffix('"')?;
     let tail = value.strip_prefix(markers::QUOTED_WORD_VALUE_PREFIX_STR)?;

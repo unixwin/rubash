@@ -753,10 +753,160 @@ impl Executor {
                         }
                     }
                 }
+                Some(FastPlainRhs::Indirect(src_name)) => {
+                    let copied = {
+                        let src_attrs = self.shell_state.env_vars.attr_of(src_name);
+                        if src_attrs.nameref || src_attrs.array || src_attrs.assoc {
+                            return false;
+                        }
+                        let Some(target) = self.shell_state.env_vars.get(src_name) else {
+                            return false;
+                        };
+                        if is_array_storage(target) {
+                            return false;
+                        }
+                        let Some(resolved) = self.fast_plain_indirect_target_ref(target) else {
+                            return false;
+                        };
+                        let Some(copied) = Self::copy_fast_plain_scalar_ref(resolved) else {
+                            return false;
+                        };
+                        copied
+                    };
+                    if self.bind_marks_free_scalar(name, copied.as_str()) != Some(true) {
+                        return false;
+                    }
+                }
+                Some(FastPlainRhs::IndirectIndexed(base, index)) => {
+                    let copied = {
+                        let Some(target) = self.fast_typed_indexed_element_ref(base, index) else {
+                            return false;
+                        };
+                        let Some(target) = target else {
+                            return false;
+                        };
+                        let Some(resolved) = self.fast_plain_indirect_target_ref(target) else {
+                            return false;
+                        };
+                        let Some(copied) = Self::copy_fast_plain_scalar_ref(resolved) else {
+                            return false;
+                        };
+                        copied
+                    };
+                    if self.bind_marks_free_scalar(name, copied.as_str()) != Some(true) {
+                        return false;
+                    }
+                }
                 None => return false,
             }
         }
         true
+    }
+
+    fn fast_typed_indexed_element_ref(&self, base: &str, index: i64) -> Option<Option<&str>> {
+        if matches!(
+            base,
+            "FUNCNAME"
+                | "BASH_SOURCE"
+                | "BASH_LINENO"
+                | "PIPESTATUS"
+                | "GROUPS"
+                | "DIRSTACK"
+                | "BASH_REMATCH"
+                | "BASH_ARGV"
+                | "BASH_ARGC"
+                | "COMP_WORDS"
+        ) {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(base);
+        if attrs.nameref || attrs.assoc || !attrs.array {
+            return None;
+        }
+        if self.shell_state.env_vars.array_cells_dirty()
+            && !self.shell_state.env_vars.cell_is_fresh(base)
+        {
+            return None;
+        }
+        match &self.shell_state.variables.get(base)?.value {
+            crate::shell::ShellValue::IndexedArray(values) => {
+                Some(values.get(&index).map(String::as_str))
+            }
+            _ => None,
+        }
+    }
+
+    fn fast_plain_indirect_target_ref<'a>(&'a self, target: &str) -> Option<Option<&'a str>> {
+        if target.is_empty() {
+            return None;
+        }
+        if is_shell_name(target) {
+            return self.plain_scalar_value_ref(target);
+        }
+        let (base, rest) = target.split_once('[')?;
+        let sub = rest.strip_suffix(']')?;
+        if sub.is_empty()
+            || sub == "@"
+            || sub == "*"
+            || sub.contains('[')
+            || sub.contains(']')
+            || !is_shell_name(base)
+        {
+            return None;
+        }
+        let attrs = self.shell_state.env_vars.attr_of(base);
+        if attrs.nameref {
+            return None;
+        }
+        if attrs.assoc {
+            if sub
+                .bytes()
+                .any(|b| matches!(b, b'$' | b'`' | b'\\' | b'"' | b'\''))
+            {
+                return None;
+            }
+            if self.shell_state.env_vars.array_cells_dirty()
+                && !self.shell_state.env_vars.cell_is_fresh(base)
+            {
+                return None;
+            }
+            return match &self.shell_state.variables.get(base)?.value {
+                crate::shell::ShellValue::AssociativeArray(values) => {
+                    Some(values.get(sub).map(String::as_str))
+                }
+                _ => None,
+            };
+        }
+        let sub_bytes = sub.as_bytes();
+        if (sub_bytes.len() > 1 && sub_bytes[0] == b'0')
+            || !sub_bytes.iter().all(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        let index = sub.parse::<i64>().ok()?;
+        self.fast_typed_indexed_element_ref(base, index)
+    }
+
+    fn copy_fast_plain_scalar_ref(resolved: Option<&str>) -> Option<FastPlainScalarCopy> {
+        match resolved {
+            None => Some(FastPlainScalarCopy::Empty),
+            Some(s) => {
+                if s.contains([
+                    crate::executor::markers::IFS_GLUE,
+                    crate::executor::markers::ANSI_C_IFS_GUARD,
+                ]) {
+                    return None;
+                }
+                if s.len() <= 128 {
+                    let mut buf = [0u8; 128];
+                    let len = s.len();
+                    buf[..len].copy_from_slice(s.as_bytes());
+                    Some(FastPlainScalarCopy::Inline(buf, len))
+                } else {
+                    Some(FastPlainScalarCopy::Owned(s.to_string()))
+                }
+            }
+        }
     }
 
     pub(in crate::executor) fn execute_empty_words_command_inner(
@@ -6028,4 +6178,23 @@ pub(in crate::executor) fn is_quoted_literal_word(raw: &str, word: &str) -> bool
         }
     }
     open.is_none() && saw_delimiter && cooked.next().is_none()
+}
+
+enum FastPlainScalarCopy {
+    Empty,
+    Inline([u8; 128], usize),
+    Owned(String),
+}
+
+impl FastPlainScalarCopy {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Empty => "",
+            Self::Inline(buf, len) => {
+                // SAFETY: `buf[..*len]` was copied verbatim from a valid `&str`.
+                unsafe { std::str::from_utf8_unchecked(&buf[..*len]) }
+            }
+            Self::Owned(s) => s.as_str(),
+        }
+    }
 }

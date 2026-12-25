@@ -674,6 +674,18 @@ impl Executor {
             return self.expand_embedded_parameters_quote_aware(word);
         }
 
+        // Plain indirect forms (`"${!ref}"`, `"${!arr[sub]}"`, `"${!arr[@]}"`)
+        // carry no operator tail, so dispatch before the quoted operator chain.
+        if let Some(indirect_name) = name.strip_prefix('!') {
+            if is_shell_name(indirect_name)
+                || Self::is_valid_indirect_array_reference(indirect_name)
+            {
+                if let Some(value) = self.expand_braced_special_or_indirect_parameter(name, false) {
+                    return value;
+                }
+            }
+        }
+
         // GNU subst.c:9777-9917 `parameter_brace_expand` dispatches on
         // the ONE character that ends the parameter name: `/` routes to
         // pattern substitution (`want_patsub`), and no operator character
