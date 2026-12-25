@@ -257,6 +257,53 @@ fn fd_var_after_failing_entry_is_not_bound() {
     assert!(text(&out.stderr).contains("/missing-redir-pin: No such file or directory"));
 }
 
+/// A subshell relocates a duplicate of every open descriptor below 256
+/// (redir.c:965 F_DUPFD). Searching for each slot from the ceiling down
+/// made N descriptors cost about N * N system calls. Ten times the
+/// descriptors may cost about ten times as much, not that squared; the bound
+/// is a ratio within one process, so host speed cancels. Fastest of three
+/// samples each. Measured in a debug build: 14x to 17x before, 2x after.
+#[cfg(target_os = "linux")]
+#[test]
+fn subshell_cost_does_not_multiply_descriptors_by_table_slots() {
+    let dir = scratch_dir("subshell-fd-cost");
+    let out = run_in(
+        &dir,
+        r#"
+open() { local i=$1; while ((i<$2)); do eval "exec $i</dev/null" || exit 1; ((i+=1)); done; }
+fastest() {
+    best=999999999
+    for sample in 1 2 3; do
+        a=${EPOCHREALTIME/[.,]/}; i=0
+        while ((i<20)); do ( : ); ((i+=1)); done
+        t=$((${EPOCHREALTIME/[.,]/}-a)); ((t<best)) && best=$t
+    done
+}
+open 20 44; fastest; few=$best
+open 44 260; fastest; echo "$few $best"
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "fixture setup failed: status={:?} stderr={:?}",
+        out.status.code(),
+        text(&out.stderr)
+    );
+    let stdout = text(&out.stdout);
+    let times: Vec<u64> = stdout
+        .split_whitespace()
+        .map(|word| word.parse().expect("microseconds"))
+        .collect();
+    assert_eq!(times.len(), 2, "{stdout:?} {:?}", text(&out.stderr));
+    assert!(
+        times[1] < 10 * times[0],
+        "20 subshells took {} us with 24 descriptors and {} us with 240",
+        times[0],
+        times[1]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn fd_var_before_failing_entry_stays_bound() {
     let dir = scratch_dir("fdvar-before");
