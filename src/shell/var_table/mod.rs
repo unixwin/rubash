@@ -312,6 +312,9 @@ pub struct VarTable {
     /// handed out by `get_mut`/`entry` borrows the table exclusively, so no
     /// view can be filled from the old value while that borrow is alive.
     parsed: RefCell<FxHashMap<String, ParsedArray>>,
+    /// Arrays whose storage string holds an element twice since its last
+    /// whole-string write, and no `\'` (see `admits_segment`).
+    shadowed: FxHashSet<String>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -350,6 +353,7 @@ impl Default for VarTable {
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
             parsed: RefCell::default(),
+            shadowed: FxHashSet::default(),
         }
     }
 }
@@ -385,6 +389,7 @@ impl Clone for VarTable {
             synced_epoch: self.synced_epoch.clone(),
             // Derived data: a clone refills on its own first read.
             parsed: RefCell::default(),
+            shadowed: self.shadowed.clone(),
         }
     }
 }
@@ -421,6 +426,9 @@ impl VarTable {
         let parsed = self.parsed.get_mut();
         if !parsed.is_empty() {
             parsed.remove(name);
+        }
+        if !self.shadowed.is_empty() {
+            self.shadowed.remove(name);
         }
         // rubash#3232: family generations bump FIRST, before the
         // tracked-name early return — trap/option keys are never
@@ -593,6 +601,28 @@ impl VarTable {
         }
     }
 
+    /// Whether `segment` may be appended to `name`'s storage string in place.
+    /// A string that holds an element twice must not also hold a `\'`, which
+    /// the storage quoter writes inside `$'...'`: a reader that takes that
+    /// quote for the closing one (`declare` does) copes with a canonical
+    /// string only. `replaced` says this append makes such a string.
+    ///
+    /// The string is searched once per whole-string write, so a run of
+    /// element writes does not pay for the array's size each time.
+    pub(crate) fn admits_segment(&mut self, name: &str, segment: &str, replaced: bool) -> bool {
+        let known = self.shadowed.contains(name);
+        if segment.contains("\\'") {
+            return !(replaced || known);
+        }
+        if replaced && !known {
+            if !self.get(name).is_some_and(|value| !value.contains("\\'")) {
+                return false;
+            }
+            self.shadowed.insert(name.to_string());
+        }
+        true
+    }
+
     /// `get_mut` for an edit that changes exactly one element: the parsed view
     /// is patched to match instead of being dropped, so the next read parses
     /// nothing. `edit` must leave the string untouched when it returns false.
@@ -603,6 +633,8 @@ impl VarTable {
         edit: impl FnOnce(&mut String) -> bool,
     ) -> bool {
         let taken = self.parsed.get_mut().remove(name);
+        // `get_mut` forgets the mark like any write; this edit keeps it.
+        let shadowed = self.shadowed.take(name);
         let Some(value) = self.get_mut(name) else {
             return false;
         };
@@ -611,6 +643,9 @@ impl VarTable {
             view.sound || ((view.indexed.is_some() || view.assoc.is_some()) && sound_storage(value))
         });
         let done = edit(value);
+        if let Some(name) = shadowed {
+            self.shadowed.insert(name);
+        }
         let Some(mut view) = taken else {
             return done;
         };

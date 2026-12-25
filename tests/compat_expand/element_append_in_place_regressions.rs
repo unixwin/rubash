@@ -68,3 +68,21 @@ fn indexed_tail_unset_after_sparse_append() {
         "declare -a a=([0]=\"q\" [5]=\"s\")\ndeclare -a a=([0]=\"q\" [1]=\"t\" [5]=\"s\")\n",
     );
 }
+
+#[test]
+fn compound_append_beside_an_ansi_c_spelled_apostrophe() {
+    // `declare` loses its place behind a stored `$'..\'..'` once the string
+    // holds a replaced element twice, so such an array is rendered in full.
+    check(
+        "a=(1 2 3 4); a[1]=$'t\\tt$\\''; a+=([2]='a b' [9]=z); declare -p a; echo \"${#a[@]}\"\nfor z in 1 2 3; do a[1]=$z; done; a[1]=$'x\\ty\\'z'; a+=([1]=q [2]+='u v'); declare -p a\nfor ((z=0;z<4;z++)); do b+=([k$z]=$z [j]+=$z); done; b[k]+=q; b[k]=$'t\\tt'; b[k]+=\"$'\"; b[1]+='a b'; declare -p b",
+        "declare -a a=([0]=\"1\" [1]=$'t\\tt$\\'' [2]=\"a b\" [3]=\"4\" [9]=\"z\")\n5\ndeclare -a a=([0]=\"1\" [1]=\"q\" [2]=\"a bu v\" [3]=\"4\" [9]=\"z\")\ndeclare -a b=([0]=$'t\\tt$\\'' [1]=\"a b\")\n",
+    );
+}
+
+#[test]
+fn ansi_c_spelled_apostrophe_after_a_compound_overwrite() {
+    check(
+        "a=(1 2 3 4); for z in 1 2 3; do a[0]=$z; done; a+=([2]='a b'); a[1]=$'t\\tt$\\''; declare -p a\na=(1 2 3 4); for z in 1 2 3; do a[0]=$z; done; a+=([2]='a b'); a+=([1]=q [7]=$'x\\ty\\'z'); a+=($'\\'\\t' w); declare -p a",
+        "declare -a a=([0]=\"3\" [1]=$'t\\tt$\\'' [2]=\"a b\" [3]=\"4\")\ndeclare -a a=([0]=\"3\" [1]=\"q\" [2]=\"a b\" [3]=\"4\" [7]=$'x\\ty\\'z' [8]=$'\\'\\t' [9]=\"w\")\n",
+    );
+}

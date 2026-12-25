@@ -17,6 +17,14 @@ pub(super) fn splices_verbatim(value: &str) -> bool {
         .any(|ch| ch.is_control() || (0xe000..=0xf8ff).contains(&u32::from(ch)))
 }
 
+/// Whether the storage spelling of `value` can hold a `\'`.
+pub(super) fn spells_apostrophe(value: &str) -> bool {
+    value.contains('\'')
+        && value
+            .bytes()
+            .any(|byte| !matches!(byte, b' '..=b'~') || byte == b'\\')
+}
+
 fn cell_has(variables: &crate::shell::VariableStore, name: &str, key: &str) -> bool {
     variables.associative_element(name, key).is_some()
 }
@@ -101,6 +109,18 @@ impl Executor {
             cell_has(&self.shell_state.variables, name, key)
                 && !(splices_verbatim(key) && splices_verbatim(value))
         }) {
+            return false;
+        }
+        // One verdict for the whole list, before the first splice.
+        let escapes = merged
+            .iter()
+            .any(|(key, value)| spells_apostrophe(key) || spells_apostrophe(value));
+        let probe = if escapes { "\\'" } else { "" };
+        if !self
+            .shell_state
+            .env_vars
+            .admits_segment(name, probe, shadowed > 0)
+        {
             return false;
         }
         for (key, value) in &merged {

@@ -542,6 +542,9 @@ pub(in crate::executor) fn append_indexed_element_segment(
     let start = segment.len();
     push_indexed_segment(&mut segment, index, element);
     segment.push(')');
+    if !env_vars.admits_segment(name, &segment, replaced) {
+        return false;
+    }
     let change = ElementEdit::SetIndexed {
         segment: &segment,
         replaced,
@@ -571,6 +574,9 @@ pub(in crate::executor) fn append_assoc_element_segment(
     let mut segment = String::from("()");
     if !crate::executor::assignment_helpers::assoc_storage_append_element(&mut segment, key, value)
     {
+        return false;
+    }
+    if !env_vars.admits_segment(name, &segment, replaced) {
         return false;
     }
     let change = ElementEdit::SetAssoc {

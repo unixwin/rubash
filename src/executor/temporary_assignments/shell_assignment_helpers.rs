@@ -1,6 +1,6 @@
 //! Fast-path scalar bind, integer literal evaluation, and compound-append helpers.
 
-use super::assoc_in_place::splices_verbatim;
+use super::assoc_in_place::{spells_apostrophe, splices_verbatim};
 use super::*;
 
 impl Executor {
@@ -367,6 +367,19 @@ impl Executor {
                 return false;
             }
         }
+        // One verdict for the whole list, before the first splice.
+        let escapes = outcome
+            .appended
+            .iter()
+            .any(|(_, value)| spells_apostrophe(value));
+        let probe = if escapes { "\\'" } else { "" };
+        if !self
+            .shell_state
+            .env_vars
+            .admits_segment(name, probe, below > 0)
+        {
+            return false;
+        }
         // Segment by segment through `edit_element`, which keeps the parsed
         // view and the canonical mark a tail `unset` relies on. A shadowing
         // segment or one a full render could spell differently drops the mark
@@ -404,16 +417,25 @@ impl Executor {
 /// rubash#616 (plan Phase 1c): the render for an `append_array_value` outcome
 /// that was NOT applied in place. An outcome without a full element map
 /// (see `IndexedAppendOutcome::entries`), so the map is rebuilt from the
-/// mirror `current` and the written elements are folded back in — byte-identical
+/// structured `cell` the scan read, or else the mirror `current`, and the written elements are folded back in — byte-identical
 /// to what the scan would have rendered itself.
 pub(super) fn render_indexed_outcome(
     current: &str,
+    cell: Option<&BTreeMap<i64, String>>,
     outcome: super::arrays::IndexedAppendOutcome,
 ) -> String {
     match outcome.entries {
         Some(entries) => format_indexed_array_storage(entries),
         None => {
-            let mut entries = indexed_array_entries(current);
+            let mut entries: BTreeMap<usize, String> = match cell {
+                Some(cell) => cell
+                    .iter()
+                    .filter_map(|(index, value)| {
+                        Some((usize::try_from(*index).ok()?, value.clone()))
+                    })
+                    .collect(),
+                None => indexed_array_entries(current),
+            };
             entries.extend(outcome.appended);
             format_indexed_array_storage(entries)
         }

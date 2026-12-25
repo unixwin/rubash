@@ -512,7 +512,7 @@ impl Executor {
                             &self.shell_state.env_vars,
                             &self.shell_state.cwd,
                         ) {
-                            Ok(outcome) => render_indexed_outcome(&current, outcome),
+                            Ok(outcome) => render_indexed_outcome(&current, None, outcome),
                             Err(_) => current,
                         }
                     };
@@ -678,7 +678,7 @@ impl Executor {
                             mirror_written_in_place = true;
                             String::new()
                         } else if let Some(base_storage) = converted_scalar_base {
-                            render_indexed_outcome(&base_storage, outcome)
+                            render_indexed_outcome(&base_storage, None, outcome)
                         } else {
                             let current = self
                                 .shell_state
@@ -686,7 +686,8 @@ impl Executor {
                                 .get(base_name)
                                 .cloned()
                                 .unwrap_or_default();
-                            render_indexed_outcome(&current, outcome)
+                            let cell = self.shell_state.variables.indexed_array_cell(base_name);
+                            render_indexed_outcome(&current, cell, outcome)
                         }
                     }
                     Err(pattern) => {
@@ -798,7 +799,7 @@ impl Executor {
                 Ok(outcome) => {
                     element_values_converted = true;
                     bad_subscript = outcome.bad_subscript.clone();
-                    render_indexed_outcome("()", outcome)
+                    render_indexed_outcome("()", None, outcome)
                 }
                 Err(pattern) => {
                     return self.fail_compound_array_assignment(base_name, &pattern);
