@@ -115,3 +115,19 @@ declare -a a=([0]="g")
 "#,
     );
 }
+
+#[test]
+fn assoc_overwrite_leaves_one_segment_for_the_key() {
+    check(
+        r#"declare -A d=(); d[9]=z; d[1]=old; d[2]=two; read 'd[1]' <<< q; echo "$? ${#d[1]} ${d[1]}"; printf -v 'd[2]' %s xy; printf -v 'd[2]' %s v; echo "$? ${#d[2]} ${d[2]}"; printf -v 'd[1]' %s 'a b'; echo "$? ${#d[1]} ${d[1]}"; declare -p d"#,
+        "0 1 q\n0 1 v\n0 3 a b\ndeclare -A d=([9]=\"z\" [2]=\"v\" [1]=\"a b\" )\n",
+    );
+}
+
+#[test]
+fn a_bind_leaves_later_plain_writes_as_they_were() {
+    check(
+        r#"a=(); printf -v 'a[9]' z; v=$'\033'; printf -v 'a[1]' %q "$v"; a[9]=y; declare -p a; b=(x); read 'b[0]' <<< y; b[1]=$'\047\001'; b[2]=t; declare -p b"#,
+        "declare -a a=([1]=\"\\$'\\\\E'\" [9]=\"y\")\ndeclare -a b=([0]=\"y\" [1]=$'\\'\\001' [2]=\"t\")\n",
+    );
+}
