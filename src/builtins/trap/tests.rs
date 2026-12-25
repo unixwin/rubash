@@ -356,3 +356,32 @@ fn wire_format_slots_are_linux_numbering() {
     assert_eq!(table[33].sig_name, "SIGRTMIN");
     assert_eq!(table[63].sig_name, "SIGRTMAX");
 }
+
+#[test]
+fn trap_listing_uses_platform_order_and_refreshes_membership() {
+    let mut vars = VarTable::default();
+    let list = |vars: &VarTable, commands| {
+        let mut out = Vec::new();
+        print_traps(vars, None, Platform::Linux, &mut out, false, commands).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    assert!(list(&vars, true).is_empty());
+    set_trap(&mut vars, "ERR", "report");
+    set_trap(&mut vars, "SIGTERM", "");
+    set_trap(&mut vars, "SIGINT", "stop");
+    set_trap(&mut vars, "EXIT", "finish");
+    assert_eq!(
+        list(&vars, true),
+        "trap -- 'finish' EXIT\ntrap -- 'stop' SIGINT\ntrap -- '' SIGTERM\ntrap -- 'report' ERR\n"
+    );
+    remove_trap(&mut vars, "SIGINT");
+    vars.insert("__RUBASH_SETOPT_posix".into(), "1".into());
+    assert_eq!(
+        list(&vars, false),
+        "trap -- 'finish' EXIT\ntrap -- '' TERM\ntrap -- 'report' ERR\n"
+    );
+    let all = list(&vars, true);
+    assert!(all.contains("trap -- - INT\n"));
+    assert!(all.contains("trap -- - 32\ntrap -- - 33\n"));
+    assert!(all.ends_with("trap -- - DEBUG\ntrap -- 'report' ERR\ntrap -- - RETURN\n"));
+}
