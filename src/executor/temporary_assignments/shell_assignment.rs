@@ -568,13 +568,24 @@ impl Executor {
             if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name) {
                 if compound_assignment && value.starts_with('(') && value.ends_with(')') {
                     element_values_converted = true;
-                    append_assoc_value(
-                        current,
-                        &value,
-                        is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
-                        &self.shell_state.env_vars,
-                        base_name,
-                    )
+                    if self.append_assoc_compound_in_place(base_name, &value) {
+                        mirror_written_in_place = true;
+                        String::new()
+                    } else {
+                        let current = self
+                            .shell_state
+                            .env_vars
+                            .get(base_name)
+                            .map(String::as_str)
+                            .unwrap_or_default();
+                        append_assoc_value(
+                            current,
+                            &value,
+                            is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
+                            &self.shell_state.env_vars,
+                            base_name,
+                        )
+                    }
                 } else {
                     element_values_converted = true;
                     append_assoc_scalar_append_value(

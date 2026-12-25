@@ -1789,6 +1789,47 @@ mod tests {
     }
 
     #[test]
+    fn canonical_mark_after_append_means_a_full_render_agrees() {
+        // `cut_mirror_segment` trusts the mark: whenever an appended segment
+        // keeps it, re-rendering the parsed string must change nothing.
+        let mut values: Vec<String> = [
+            "plain",
+            "",
+            "a\"b",
+            "a'b",
+            "a$b",
+            "a`b",
+            "a\\b",
+            "\\",
+            "\") [9]=\"",
+            " [1]=\"y",
+            "$'x'",
+            "a\nb",
+            "a\tb",
+            "é",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        // Control, format and private-use (carrier) characters.
+        for code in [1, 0x7f, 0x85, 0x200b, 0xe000, 0xe010, 0xe400, 0xef80] {
+            values.extend(char::from_u32(code).map(|ch| format!("a{ch}b")));
+        }
+        for value in &values {
+            let mut table = crate::shell::var_table::VarTable::default();
+            table.insert("a".to_string(), format!("{STORAGE_WORD_PREFIX_STR}()"));
+            table.mark_canonical_array("a");
+            assert!(append_indexed_element_segment(
+                &mut table, "a", 0, value, false
+            ));
+            if table.is_canonical_array("a") {
+                let mirror = table.get("a").cloned().unwrap_or_default();
+                let rendered = format_indexed_array_storage(indexed_array_entries(&mirror));
+                assert_eq!(mirror, rendered, "value {value:?}");
+            }
+        }
+    }
+
+    #[test]
     fn assoc_upsert_reports_new_overwrite_and_missing_cell() {
         // The fast-append budget spends only on an OVERWRITE (a new key adds no
         // duplicate segment, so a fill stays compact), so the upsert outcome
