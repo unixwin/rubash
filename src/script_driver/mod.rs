@@ -31,6 +31,7 @@ mod tty_winsize;
 pub(crate) use parse_errors::{
     apply_parse_error_unit_voiding, command_tree_has_eof_parse_error,
     command_tree_has_hard_parse_error, command_tree_has_parse_error, first_parse_error_node,
+    has_parse_error_unit,
 };
 use parse_errors::{
     command_tree_has_cond_marker, command_tree_has_non_cond_parse_error,

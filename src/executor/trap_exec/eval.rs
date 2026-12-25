@@ -794,7 +794,7 @@ impl Executor {
             aliases_enabled,
             alias_generation,
         );
-        let mut ast = match self.runtime_parse_lookup(&cache_key) {
+        let mut ast = match self.runtime_parse_lookup_shared(&cache_key) {
             Some(ast) => ast,
             None => {
                 let mut tokens = crate::lexer::tokenize_with_initial_posix(source, posix_mode);
@@ -821,7 +821,8 @@ impl Executor {
                         source_line_offset: caller_line.saturating_sub(1),
                     },
                 );
-                self.runtime_parse_store(cache_key, &ast);
+                let ast = std::rc::Rc::new(ast);
+                self.runtime_parse_store_shared(cache_key, std::rc::Rc::clone(&ast));
                 ast
             }
         };
@@ -830,7 +831,9 @@ impl Executor {
         // function now returns (Result, bool, bool), so the PR's bare
         // `?` would not compile here.
         if wrap_redirects {
-            if let Err(err) = self.apply_command_output_redirects(cmd, &mut ast) {
+            if let Err(err) =
+                self.apply_command_output_redirects(cmd, std::rc::Rc::make_mut(&mut ast))
+            {
                 return (Err(err), false, false);
             }
         }
@@ -890,7 +893,9 @@ impl Executor {
                 true,
             );
         }
-        crate::script_driver::apply_parse_error_unit_voiding(&mut ast);
+        if crate::script_driver::has_parse_error_unit(&ast) {
+            crate::script_driver::apply_parse_error_unit_voiding(std::rc::Rc::make_mut(&mut ast));
+        }
         // GNU builtins/evalstring.c:351 parse_and_execute: last_result starts
         // at EXECUTION_SUCCESS, so a string that parses to zero commands
         // (empty, blank, or comment-only) returns 0 instead of preserving $?
