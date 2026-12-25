@@ -24,8 +24,8 @@ src/debugger/cli_tests.rs | L1 | \\u\{0*E000\} | test data: expected values / pr
 src/debugger/cli_tests.rs | L1 | \\u\{0*E314\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/debugger/cli_tests.rs | L1 | \\u\{0*E400\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/debugger/cli_tests.rs | L2 | \\u\{0*1B\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/debugger/dap_tests.rs | L1 | \\u\{0*E314\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/debugger/dap_tests.rs | L2 | \\u\{0*1B\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/debugger/dap_tests/watch_and_advanced.rs | L1 | \\u\{0*E314\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/debugger/dap_tests/watch_and_advanced.rs | L2 | \\u\{0*1B\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/debugger/json.rs | L2 | \\u\{0*1\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/executor/alias_helpers/mod.rs | L2 | \\u\{0*1\} | inert placeholder byte in the reserved-word shadow copy (domain-local 0x01; not the readline PROMPT_IGNORE_START protocol)
 src/executor/alias_helpers/simple_sed.rs | L2 | \\u\{0*1F\} | glob character-class range table (cntrl class endpoint): data, not a marker reference
