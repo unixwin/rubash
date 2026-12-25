@@ -381,6 +381,7 @@ impl Clone for ShellState {
             cwd_anchor: RefCell::new(self.cwd_anchor.borrow().clone()),
             logical_cwd: self.logical_cwd.clone(),
             array_compact_budget: self.array_compact_budget.clone(),
+            array_splice_budget: self.array_splice_budget.clone(),
             invocation_interactive: self.invocation_interactive,
             invocation_login: self.invocation_login,
             forced_interactive: self.forced_interactive,

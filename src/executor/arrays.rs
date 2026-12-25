@@ -12,7 +12,8 @@ pub(crate) use storage::{ansic_quote, ansic_shouldquote};
 // rubash#616 (1a): typed-cell writers shared with builtins::declare and
 // builtins::printf (executor/mod.rs re-exports them at crate visibility).
 pub(super) use storage::{
-    append_indexed_mirror_segments, array_indices, array_store_enabled, array_values,
+    append_assoc_element_segment, append_indexed_element_segment, append_indexed_mirror_segments,
+    append_indexed_tail_segments, array_indices, array_store_enabled, array_values,
     clean_negative_literal_subscript, decode_rendered_array_value, format_indexed_array_storage,
     format_indexed_array_values, indexed_array_entries, is_array_storage, is_marked_array_var,
     normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
@@ -24,7 +25,8 @@ pub(super) use storage::{
 };
 pub(crate) use storage::{
     array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, indexed_array_entries_cached,
-    replace_typed_indexed_array, sync_typed_assoc_storage, sync_typed_indexed_storage,
+    indexed_array_segment, replace_typed_indexed_array, sync_typed_assoc_storage,
+    sync_typed_indexed_storage,
 };
 
 use std::collections::{BTreeMap, HashMap};
@@ -966,15 +968,15 @@ fn finalize_comsub_element(value: &str) -> String {
 /// arrayfunc.c:743) and never re-serialises it.
 pub(super) struct IndexedAppendOutcome {
     /// The complete post-write element map — GNU's ARRAY object contents — or
-    /// `None` when the write was a pure append, which `appended` fully
-    /// describes and the caller can apply without ever building the map.
+    /// `None` when `appended` fully describes the write (a pure append, or
+    /// any write over a structured cell) and the caller can apply it without
+    /// ever building the map.
     pub entries: Option<BTreeMap<usize, String>>,
-    /// Every element strictly above `old_max`, ascending — exactly what a
-    /// canonical mirror must grow by.
+    /// The elements a canonical mirror must grow by, ascending: those above
+    /// `old_max`, or every element written when `entries` is `None`.
     pub appended: Vec<(usize, String)>,
-    /// True when every mutation inserted above `old_max` and the integer
-    /// attribute did not rewrite existing elements, so the new render differs
-    /// from the old mirror only by `appended`.
+    /// True when `entries` is `None`: the new array differs from the old one
+    /// only by `appended`.
     pub appended_only: bool,
     /// rubash#631: the first element header whose negative subscript resolved
     /// before the array start. GNU reports `<word>: bad array subscript` for
@@ -1560,19 +1562,22 @@ pub(super) fn append_array_value(
             bad_subscript,
         });
     }
-    let appended = entries.appended_above(old_max);
-    // A pure append is described entirely by `appended`, which the caller can
-    // apply to the canonical mirror in place; only an overwrite (a subscript
-    // at or below `old_max`) needs the full element map for a render.
-    let entries = if appended_only {
-        None
+    // Over a structured cell the writes alone describe the result, so the
+    // caller can splice them into the string (or fold them into its parse of
+    // it). A pure append needs no cell for that; an overwrite of parsed text
+    // needs the full element map.
+    let cell_backed = entries.cell.is_some();
+    let (appended, entries) = if appended_only {
+        (entries.appended_above(old_max), None)
+    } else if cell_backed {
+        (entries.appended_above(None), None)
     } else {
-        Some(entries.materialize())
+        (entries.appended_above(old_max), Some(entries.materialize()))
     };
     Ok(IndexedAppendOutcome {
+        appended_only: entries.is_none(),
         entries,
         appended,
-        appended_only,
         bad_subscript,
     })
 }

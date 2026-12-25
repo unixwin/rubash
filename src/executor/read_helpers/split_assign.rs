@@ -478,9 +478,7 @@ impl Executor {
             // GNU read.def:1156 bind_read_variable: an att_noassign
             // target (ASSIGN_DISALLOWED) fails the bind like a readonly
             // one but silently (rubash#2369).
-            if self.assignment_target_is_noassign(name)
-                || !self.apply_shell_assignment_command("read", name, value, Some(diag))
-            {
+            if self.assignment_target_is_noassign(name) || !self.bind_read_name(name, value, diag) {
                 status = if index + 1 < names.len() { 2 } else { 1 };
                 break;
             }
@@ -506,7 +504,7 @@ impl Executor {
             // failure of the last (only) name -> EXECUTION_FAILURE.
             // An att_noassign target fails silently (rubash#2369).
             return if !self.assignment_target_is_noassign(&names[0])
-                && self.apply_shell_assignment_command("read", &names[0], value, Some(diag))
+                && self.bind_read_name(&names[0], value, diag)
             {
                 0
             } else {
@@ -537,13 +535,16 @@ impl Executor {
             // GNU read.def:1156 bind_read_variable: an att_noassign
             // target fails the bind like a readonly one but silently
             // (rubash#2369).
-            if self.assignment_target_is_noassign(name)
-                || !self.apply_shell_assignment_command("read", name, value, Some(diag))
-            {
+            if self.assignment_target_is_noassign(name) || !self.bind_read_name(name, value, diag) {
                 status = if index + 1 < names.len() { 2 } else { 1 };
                 break;
             }
         }
         status
+    }
+
+    fn bind_read_name(&mut self, name: &str, value: String, diag: &mut Diag) -> bool {
+        (name.ends_with(']') && self.try_read_element(name, &value))
+            || self.apply_shell_assignment_command("read", name, value, Some(diag))
     }
 }

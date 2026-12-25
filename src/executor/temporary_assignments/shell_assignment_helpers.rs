@@ -1,5 +1,6 @@
 //! Fast-path scalar bind, integer literal evaluation, and compound-append helpers.
 
+use super::assoc_in_place::{spells_apostrophe, splices_verbatim};
 use super::*;
 
 impl Executor {
@@ -309,17 +310,19 @@ impl Executor {
         }
     }
 
-    /// rubash#616 (plan Phase 1c): apply an append-only compound write
-    /// (`a+=(...)`) straight to the canonical mirror and the structured cell.
-    /// The decode was seeded from that same cell (`indexed_array_cell`), so
-    /// `outcome.appended` is exactly the tail GNU's assign_compound_array_list
-    /// (arrayfunc.c:700) inserted past `array_max_index` (arrayfunc.c:743);
-    /// the mirror therefore grows by those segments alone.
+    /// rubash#616 (plan Phase 1c): apply a compound `a+=(...)` write straight
+    /// to the canonical mirror and the structured cell. The decode was seeded
+    /// from that same cell (`indexed_array_cell`), so `outcome.appended` is
+    /// exactly what GNU's assign_compound_array_list (arrayfunc.c:700)
+    /// stored; the mirror grows by those segments alone. An index at or below
+    /// the old maximum shadows (or follows) earlier segments until the next
+    /// render, which `array_splice_budget` bounds.
     ///
     /// Returns `false` — leaving the mirror and the cell untouched — when the
-    /// cell is absent or readonly, or when the mirror is not the canonical
+    /// cell is absent or readonly, when the mirror is not the canonical
     /// `STORAGE_WORD_PREFIX(...)` render the in-place segment patch requires,
-    /// so every other shape falls back to `render_indexed_outcome`. The mirror
+    /// or when such a write is over budget or has a value to re-spell, so
+    /// every other shape falls back to `render_indexed_outcome`. The mirror
     /// is extended BEFORE the cell: if the cell write is then refused, the
     /// caller's fallback re-renders and re-syncs from the mirror, landing on
     /// the correct value rather than a stale one.
@@ -331,55 +334,129 @@ impl Executor {
         if outcome.appended.is_empty() {
             return false;
         }
-        let Some((len, _)) = self.shell_state.variables.indexed_array_shape(name) else {
+        let variables = &self.shell_state.variables;
+        let Some((mut len, max)) = variables.indexed_array_shape(name) else {
             return false;
         };
-        if self
-            .shell_state
-            .variables
+        if variables
             .get(name)
             .is_some_and(|variable| variable.readonly)
         {
             return false;
         }
-        if !append_indexed_mirror_segments(
-            &mut self.shell_state.env_vars,
-            name,
-            outcome
-                .appended
-                .iter()
-                .map(|(index, value)| (*index, value.as_str())),
-        ) {
+        let mut last = max;
+        let tail = outcome.appended.iter().all(|(index, _)| {
+            let index = i64::try_from(*index).unwrap_or(i64::MAX);
+            last.replace(index).is_none_or(|last| last < index)
+        });
+        let segments = outcome.appended.iter();
+        let segments = segments.map(|(index, value)| (*index, value.as_str()));
+        if tail
+            && append_indexed_tail_segments(&mut self.shell_state.env_vars, name, segments)
+                .is_some()
+        {
+            // `all`: a refused cell write stops here, and the caller renders.
+            return outcome.appended.iter().all(|(index, value)| {
+                len += 1;
+                let index = i64::try_from(*index).unwrap_or(i64::MAX);
+                self.shell_state
+                    .variables
+                    .extend_indexed_element(name, index, value, len)
+            });
+        }
+        let variables = &self.shell_state.variables;
+        let mut below = 0u32;
+        let mut shadowed = Vec::with_capacity(outcome.appended.len());
+        for (index, value) in &outcome.appended {
+            let typed_index = i64::try_from(*index).unwrap_or(i64::MAX);
+            let old = variables.indexed_element(name, typed_index);
+            if max.is_some_and(|max| typed_index <= max) {
+                if !splices_verbatim(value) || !old.is_none_or(splices_verbatim) {
+                    return false;
+                }
+                below += 1;
+            }
+            shadowed.push(old.is_some());
+        }
+        if below > 0 {
+            let budget = self.shell_state.array_splice_budget.get(name).copied();
+            if below > budget.unwrap_or(0) {
+                // The full path renders canonically now.
+                self.shell_state
+                    .array_splice_budget
+                    .insert(name.to_string(), len.max(1) as u32);
+                return false;
+            }
+        }
+        // One verdict for the whole list, before the first splice.
+        let escapes = outcome
+            .appended
+            .iter()
+            .any(|(_, value)| spells_apostrophe(value));
+        let probe = if escapes { "\\'" } else { "" };
+        if !self
+            .shell_state
+            .env_vars
+            .admits_segment(name, probe, below > 0)
+        {
             return false;
         }
-        for (offset, (index, value)) in outcome.appended.iter().enumerate() {
-            let typed_index = i64::try_from(*index).unwrap_or(i64::MAX);
-            if !self.shell_state.variables.extend_indexed_element(
+        // Segment by segment through `edit_element`, which keeps the parsed
+        // view and the canonical mark a tail `unset` relies on. A shadowing
+        // segment or one a full render could spell differently drops the mark
+        // there. Only the first call can refuse (the string's shape), leaving
+        // it untouched.
+        for ((index, value), replaced) in outcome.appended.iter().zip(&shadowed) {
+            if !append_indexed_element_segment(
+                &mut self.shell_state.env_vars,
                 name,
-                typed_index,
+                *index,
                 value,
-                len + offset + 1,
+                *replaced,
             ) {
                 return false;
             }
+        }
+        for ((index, value), replaced) in outcome.appended.iter().zip(&shadowed) {
+            let typed_index = i64::try_from(*index).unwrap_or(i64::MAX);
+            len += usize::from(!replaced);
+            if !self
+                .shell_state
+                .variables
+                .extend_indexed_element(name, typed_index, value, len)
+            {
+                return false;
+            }
+        }
+        if let Some(budget) = self.shell_state.array_splice_budget.get_mut(name) {
+            *budget = budget.saturating_sub(below);
         }
         true
     }
 }
 
 /// rubash#616 (plan Phase 1c): the render for an `append_array_value` outcome
-/// that was NOT applied in place. A pure append carries no full element map
+/// that was NOT applied in place. An outcome without a full element map
 /// (see `IndexedAppendOutcome::entries`), so the map is rebuilt from the
-/// mirror `current` and the appended tail is folded back in — byte-identical
+/// structured `cell` the scan read, or else the mirror `current`, and the written elements are folded back in — byte-identical
 /// to what the scan would have rendered itself.
 pub(super) fn render_indexed_outcome(
     current: &str,
+    cell: Option<&BTreeMap<i64, String>>,
     outcome: super::arrays::IndexedAppendOutcome,
 ) -> String {
     match outcome.entries {
         Some(entries) => format_indexed_array_storage(entries),
         None => {
-            let mut entries = indexed_array_entries(current);
+            let mut entries: BTreeMap<usize, String> = match cell {
+                Some(cell) => cell
+                    .iter()
+                    .filter_map(|(index, value)| {
+                        Some((usize::try_from(*index).ok()?, value.clone()))
+                    })
+                    .collect(),
+                None => indexed_array_entries(current),
+            };
             entries.extend(outcome.appended);
             format_indexed_array_storage(entries)
         }

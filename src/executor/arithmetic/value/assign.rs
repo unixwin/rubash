@@ -1,6 +1,7 @@
 //! Lvalue/variable/array assignment helpers and octal-literal parsing for `ConditionalArithParser`.
 
 use super::*;
+use crate::executor::{indexed_array_entries, resolve_indexed_array_subscript};
 
 impl ConditionalArithParser<'_> {
     pub(in super::super) fn update_lvalue(
@@ -460,6 +461,15 @@ impl ConditionalArithParser<'_> {
         if is_live_noassign_bash_array(self.env_vars, name) {
             return;
         }
+        if super::super::super::element_write::write_indexed(
+            self.env_vars,
+            self.cells,
+            name,
+            index,
+            value,
+        ) {
+            return;
+        }
         let mut entries = self
             .env_vars
             .get(name)
@@ -503,6 +513,15 @@ impl ConditionalArithParser<'_> {
             // bind_assoc_variable — nothing is stored. (The `(( C['']=1 ))`
             // family reaches its own diagnostic through ArithLValue::
             // AssocEmptyKey; this guard covers any other caller spelling.)
+            return;
+        }
+        if super::super::super::element_write::write_assoc(
+            self.env_vars,
+            self.cells,
+            name,
+            key,
+            value,
+        ) {
             return;
         }
         let mut entries = self

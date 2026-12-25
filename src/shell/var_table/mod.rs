@@ -57,11 +57,12 @@ use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::executor::assignment_helpers::assoc_entries_cached;
+use crate::executor::assignment_helpers::{assoc_entries_cached, assoc_entries_uncached};
 use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
 use crate::executor::{
-    indexed_array_entries_cached, ARRAY_VARS, ASSOC_VARS, DECLARED_UNSET_VARS, EXPORTED_VARS,
-    INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS, TRACE_VARS, UPPERCASE_VARS,
+    indexed_array_entries_cached, indexed_array_segment, ARRAY_VARS, ASSOC_VARS,
+    DECLARED_UNSET_VARS, EXPORTED_VARS, INTEGER_VARS, LOWERCASE_VARS, NAMEREF_VARS, READONLY_VARS,
+    TRACE_VARS, UPPERCASE_VARS,
 };
 
 /// The ten declare-family SHELL_VAR attributes (variables.h:124-133
@@ -161,13 +162,83 @@ static NEXT_TABLE_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 struct ParsedArray {
     indexed: Option<Arc<BTreeMap<usize, String>>>,
     assoc: Option<AssocView>,
+    /// The string is known to be in canonical form: one segment per element,
+    /// each spelled as a full render would spell it. Only the one-element
+    /// edits of `edit_element` carry this forward.
+    canonical: bool,
+    /// Every segment of the string parses on its own, so appending one adds
+    /// exactly that binding. Duplicate segments are allowed.
+    sound: bool,
 }
 
-/// One entry per distinct key, plus where key `0` sits (what `${#name}` reads).
-#[derive(Clone, Debug)]
-pub(crate) struct AssocView {
-    pub(crate) entries: Arc<Vec<(String, String)>>,
-    pub(crate) zero: Option<usize>,
+/// One binding per distinct key. Order lives only in the storage string.
+pub(crate) type AssocView = Arc<FxHashMap<String, String>>;
+
+/// What a one-element edit of an array storage string did to its parse.
+pub(crate) enum ElementEdit<'a> {
+    /// A `[index]=value` segment was appended. `segment` is a storage string
+    /// holding only it; `replaced` says the index was already bound, so the
+    /// string now carries it twice.
+    SetIndexed {
+        segment: &'a str,
+        replaced: bool,
+    },
+    /// The assoc counterpart of `SetIndexed`.
+    SetAssoc {
+        segment: &'a str,
+        replaced: bool,
+    },
+    RemoveIndexed(usize),
+    RemoveAssoc(&'a str),
+}
+
+/// Whether appending a segment to `value` leaves the parse of what is already
+/// there alone: balanced quotes and no spelling (`$'...'`, unquoted escapes,
+/// control or carrier characters) that the parsers read across segments.
+fn sound_storage(value: &str) -> bool {
+    let mut quoted = false;
+    let mut chars = value.chars();
+    if value.starts_with(crate::executor::markers::STORAGE_WORD_PREFIX) {
+        chars.next();
+    }
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => quoted = !quoted,
+            '\\' if quoted => {
+                chars.next();
+            }
+            '\\' | '\'' if !quoted => return false,
+            '$' if !quoted && chars.as_str().starts_with('\'') => return false,
+            _ if ch < ' ' || (0xe000..=0xf8ff).contains(&u32::from(ch)) => return false,
+            _ => {}
+        }
+    }
+    !quoted
+}
+
+/// A segment a full render could spell differently (`$'...'`, control or
+/// carrier characters).
+fn unstable_segment(segment: &str) -> bool {
+    let mut chars = segment.chars();
+    chars.next();
+    unstable_text(chars.as_str())
+}
+
+/// Whether `value` holds a character of the marker block U+E300..=U+E3FF.
+/// `declare -A m=(["$k"]=v)` can leave one in a stored key, and only a full
+/// render turns it back into the character it stands for.
+fn holds_carrier(value: &str) -> bool {
+    value
+        .as_bytes()
+        .windows(2)
+        .any(|pair| matches!(pair, [0xee, 0x8c..=0x8f]))
+}
+
+fn unstable_text(text: &str) -> bool {
+    text.contains("$'")
+        || text
+            .chars()
+            .any(|ch| ch < ' ' || (0xe000..=0xf8ff).contains(&u32::from(ch)))
 }
 
 /// The value map plus the structured attribute map.
@@ -256,6 +327,9 @@ pub struct VarTable {
     /// handed out by `get_mut`/`entry` borrows the table exclusively, so no
     /// view can be filled from the old value while that borrow is alive.
     parsed: RefCell<FxHashMap<String, ParsedArray>>,
+    /// Arrays whose storage string holds an element twice since its last
+    /// whole-string write, and no `\'` (see `admits_segment`).
+    shadowed: FxHashSet<String>,
 }
 
 impl<'a> IntoIterator for &'a VarTable {
@@ -294,6 +368,7 @@ impl Default for VarTable {
             mirror_epoch: FxHashMap::default(),
             synced_epoch: FxHashMap::default(),
             parsed: RefCell::default(),
+            shadowed: FxHashSet::default(),
         }
     }
 }
@@ -329,6 +404,7 @@ impl Clone for VarTable {
             synced_epoch: self.synced_epoch.clone(),
             // Derived data: a clone refills on its own first read.
             parsed: RefCell::default(),
+            shadowed: self.shadowed.clone(),
         }
     }
 }
@@ -365,6 +441,9 @@ impl VarTable {
         let parsed = self.parsed.get_mut();
         if !parsed.is_empty() {
             parsed.remove(name);
+        }
+        if !self.shadowed.is_empty() {
+            self.shadowed.remove(name);
         }
         // rubash#3232: family generations bump FIRST, before the
         // tracked-name early return — trap/option keys are never
@@ -508,14 +587,180 @@ impl VarTable {
             return Some(hit);
         }
         let entries = assoc_entries_cached(self.values.get(name)?);
-        let zero = entries.iter().position(|(key, _)| key == "0");
-        let parsed = AssocView { entries, zero };
+        let parsed: AssocView = Arc::new(entries.iter().cloned().collect());
         self.parsed
             .borrow_mut()
             .entry(name.to_string())
             .or_default()
             .assoc = Some(parsed.clone());
         Some(parsed)
+    }
+
+    /// Whether `name`'s storage string is known to be canonical.
+    pub(crate) fn is_canonical_array(&self, name: &str) -> bool {
+        self.parsed
+            .borrow()
+            .get(name)
+            .is_some_and(|view| view.canonical)
+    }
+
+    /// Record that the caller proved `name`'s storage string canonical.
+    pub(crate) fn mark_canonical_array(&mut self, name: &str) {
+        self.parsed
+            .get_mut()
+            .entry(name.to_string())
+            .or_default()
+            .canonical = true;
+        if let Some(view) = self.parsed.get_mut().get_mut(name) {
+            view.sound = true;
+        }
+    }
+
+    /// Whether `segment` may be appended to `name`'s storage string in place.
+    /// A string that holds an element twice must not also hold a `\'`, which
+    /// the storage quoter writes inside `$'...'`: a reader that takes that
+    /// quote for the closing one (`declare` does) copes with a canonical
+    /// string only. `replaced` says this append makes such a string.
+    /// Nor may it hold a marker character (see `holds_carrier`).
+    ///
+    /// The string is searched once per whole-string write, so a run of
+    /// element writes does not pay for the array's size each time.
+    ///
+    /// For writers that used to render the whole string; `name[i]=value` never
+    /// did (see `must_fold_before`).
+    pub(crate) fn admits_segment(&mut self, name: &str, segment: &str, replaced: bool) -> bool {
+        let known = self.shadowed.contains(name);
+        if segment.contains("\\'") {
+            return !(replaced || known);
+        }
+        if replaced && !known {
+            let splices = |value: &String| !value.contains("\\'") && !holds_carrier(value);
+            if !self.get(name).is_some_and(splices) {
+                return false;
+            }
+            self.shadowed.insert(name.to_string());
+        }
+        true
+    }
+
+    /// Whether `name`'s string must be rendered before `segment` goes behind
+    /// it: it holds an element twice and `segment` would bring the first `\'`.
+    /// `name[i]=value` keeps such a value last rather than asking
+    /// `admits_segment`, whose full render would move it in front of others.
+    pub(crate) fn must_fold_before(&self, name: &str, segment: &str) -> bool {
+        self.shadowed.contains(name) && segment.contains("\\'")
+    }
+
+    /// `get_mut` for text appended for elements the array does not have yet,
+    /// when there is no parsed map to patch and nothing is shadowed: keeps the
+    /// canonical mark by the rules of `edit_element`. `edit` returns where the
+    /// new text starts, or `None` with the string untouched.
+    pub(crate) fn append_tail(
+        &mut self,
+        name: &str,
+        edit: impl FnOnce(&mut String) -> Option<usize>,
+    ) -> Option<()> {
+        if self.shadowed.contains(name) {
+            return None;
+        }
+        let parsed = self.parsed.get_mut();
+        if parsed
+            .get(name)
+            .is_some_and(|view| view.indexed.is_some() || view.assoc.is_some())
+        {
+            return None;
+        }
+        let taken = parsed.remove_entry(name);
+        let value = self.get_mut(name)?;
+        let start = edit(value)?;
+        if let Some((key, mut view)) = taken.filter(|(_, view)| view.sound) {
+            if unstable_text(&value[start..]) {
+                view.canonical = false;
+                view.sound = false;
+            }
+            self.parsed.get_mut().insert(key, view);
+        }
+        Some(())
+    }
+
+    /// `get_mut` for an edit that changes exactly one element: the parsed view
+    /// is patched to match instead of being dropped, so the next read parses
+    /// nothing. `edit` must leave the string untouched when it returns false.
+    pub(crate) fn edit_element(
+        &mut self,
+        name: &str,
+        change: ElementEdit<'_>,
+        edit: impl FnOnce(&mut String) -> bool,
+    ) -> bool {
+        let taken = self.parsed.get_mut().remove(name);
+        // `get_mut` forgets the mark like any write; this edit keeps it.
+        let shadowed = self.shadowed.take(name);
+        let Some(value) = self.get_mut(name) else {
+            return false;
+        };
+        // Read before the edit, and only when there is a parse to keep.
+        let sound = taken.as_ref().is_some_and(|view| {
+            view.sound || ((view.indexed.is_some() || view.assoc.is_some()) && sound_storage(value))
+        });
+        let done = edit(value);
+        if let Some(name) = shadowed {
+            self.shadowed.insert(name);
+        }
+        let Some(mut view) = taken else {
+            return done;
+        };
+        if done
+            && !sound
+            && matches!(
+                change,
+                ElementEdit::SetIndexed { .. } | ElementEdit::SetAssoc { .. }
+            )
+        {
+            return done;
+        }
+        view.sound = sound;
+        if done {
+            match change {
+                ElementEdit::SetIndexed { segment, replaced } => {
+                    view.assoc = None;
+                    view.canonical &= !replaced && !unstable_segment(segment);
+                    view.sound &= !unstable_segment(segment);
+                    if let Some(entries) = &mut view.indexed {
+                        // The first patch copies a map still shared with the
+                        // parse memo; later ones are in place.
+                        let entries = Arc::make_mut(entries);
+                        for (index, value) in indexed_array_segment(segment) {
+                            view.canonical &= entries.insert(index, value).is_none();
+                        }
+                    }
+                }
+                ElementEdit::SetAssoc { segment, replaced } => {
+                    view.indexed = None;
+                    view.canonical &= !replaced && !unstable_segment(segment);
+                    view.sound &= !unstable_segment(segment);
+                    if let Some(entries) = &mut view.assoc {
+                        let entries = Arc::make_mut(entries);
+                        for (key, value) in assoc_entries_uncached(segment) {
+                            view.canonical &= entries.insert(key, value).is_none();
+                        }
+                    }
+                }
+                ElementEdit::RemoveIndexed(index) => {
+                    view.assoc = None;
+                    if let Some(entries) = &mut view.indexed {
+                        Arc::make_mut(entries).remove(&index);
+                    }
+                }
+                ElementEdit::RemoveAssoc(key) => {
+                    view.indexed = None;
+                    if let Some(entries) = &mut view.assoc {
+                        Arc::make_mut(entries).remove(key);
+                    }
+                }
+            }
+        }
+        self.parsed.get_mut().insert(name.to_string(), view);
+        done
     }
 
     // ---- Per-name freshness protocol (read gates consume this in P1c). ----

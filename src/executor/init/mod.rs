@@ -1612,6 +1612,7 @@ impl Executor {
                 // mid-session resetpwd poison (also None) fired it.
                 logical_cwd: (!startup_logical_cwd.is_empty()).then_some(startup_logical_cwd),
                 array_compact_budget: HashMap::new(),
+                array_splice_budget: HashMap::new(),
                 // rubash#2130: born unshaped — the ambient carriers
                 // were stripped from the import above (#2259), and
                 // the owning host declares the shape through the

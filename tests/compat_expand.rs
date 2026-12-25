@@ -69,6 +69,12 @@ mod slice_view_regressions;
 #[path = "compat_expand/typed_braced_word_regressions.rs"]
 mod typed_braced_word_regressions;
 
+#[path = "compat_expand/typed_transform_regressions.rs"]
+mod typed_transform_regressions;
+
+#[path = "compat_expand/typed_word_argument_regressions.rs"]
+mod typed_word_argument_regressions;
+
 #[path = "compat_expand/utf8_mojibake_regressions.rs"]
 mod utf8_mojibake_regressions;
 
@@ -83,6 +89,18 @@ mod array_write_path_regressions;
 
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;
+
+#[path = "compat_expand/array_element_view_regressions.rs"]
+mod array_element_view_regressions;
+#[path = "compat_expand/glob_removal_segment_regressions.rs"]
+mod glob_removal_segment_regressions;
+
+#[path = "compat_expand/arith_element_write_regressions.rs"]
+mod arith_element_write_regressions;
+#[path = "compat_expand/element_append_in_place_regressions.rs"]
+mod element_append_in_place_regressions;
+#[path = "compat_expand/element_builtin_regressions.rs"]
+mod element_builtin_regressions;
 
 #[path = "compat_runtime_api/debugger_flag_gnu_parity.rs"]
 mod debugger_flag_gnu_parity;

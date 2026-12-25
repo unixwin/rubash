@@ -651,7 +651,18 @@ impl Executor {
             // O(1) instead of parsing the whole storage string and re-rendering
             // every key. `+=` and a non-`(...)` storage still take the canonical
             // path below, which reads the current binding or rebuilds the cell.
-            if !append {
+            // `+=` on a non-integer array needs only the one binding, which
+            // the structured cell answers without parsing the string.
+            let spliced: Option<std::borrow::Cow<'_, str>> = if !append {
+                Some(std::borrow::Cow::Borrowed(value))
+            } else if attrs.integer {
+                None
+            } else {
+                self.assoc_element_after_append(name, &key, value)
+                    .map(std::borrow::Cow::Owned)
+            };
+            if let Some(value) = spliced {
+                let value: &str = &value;
                 let stored: std::borrow::Cow<'_, str> = if attrs.integer {
                     std::borrow::Cow::Owned(self.eval_integer_assignment_value(value).to_string())
                 } else {
@@ -689,12 +700,18 @@ impl Executor {
                     .get(name)
                     .is_some_and(|budget| *budget > 0);
                 if fast {
-                    let appended = match self.shell_state.env_vars.get_mut(name) {
-                        Some(storage) => super::assignment_helpers::assoc_storage_append_element(
-                            storage, &key, &stored,
-                        ),
-                        None => false,
-                    };
+                    let replaced = self
+                        .shell_state
+                        .variables
+                        .associative_element(name, &key)
+                        .is_some();
+                    let appended = append_assoc_element_segment(
+                        &mut self.shell_state.env_vars,
+                        name,
+                        &key,
+                        &stored,
+                        replaced,
+                    );
                     if appended {
                         // Same bookkeeping as the canonical path: an element
                         // assignment binds the variable (rubash#371).
@@ -1087,15 +1104,11 @@ impl Executor {
                 let resolved = computed + 1;
                 (resolved >= 0).then(|| usize::try_from(resolved).unwrap_or(usize::MAX))
             } else {
-                resolve_indexed_array_subscript(
-                    &self
-                        .shell_state
-                        .env_vars
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_default(),
-                    computed,
-                )
+                // Through the parsed view: no storage clone, no re-parse.
+                match self.shell_state.env_vars.indexed_view(name) {
+                    Some(entries) => resolve_indexed_subscript_in(&entries, computed),
+                    None => resolve_indexed_array_subscript("", computed),
+                }
             }
         };
         if computed_index < 0 && resolve_negative(computed_index).is_none() {
@@ -1238,10 +1251,12 @@ impl Executor {
                 // the (already extended) mirror and re-inserts the same
                 // element, so a failed cell write still lands on the correct
                 // value instead of a stale mirror.
-                append_indexed_mirror_segments(
+                append_indexed_element_segment(
                     &mut self.shell_state.env_vars,
                     name,
-                    std::iter::once((index, element.as_ref())),
+                    index,
+                    element.as_ref(),
+                    false,
                 ) && self.shell_state.variables.extend_indexed_element(
                     name,
                     typed_index,
@@ -1293,10 +1308,12 @@ impl Executor {
                     } else {
                         len.saturating_add(1)
                     };
-                    let mirror_ok = append_indexed_mirror_segments(
+                    let mirror_ok = append_indexed_element_segment(
                         &mut self.shell_state.env_vars,
                         name,
-                        std::iter::once((index, element.as_ref())),
+                        index,
+                        element.as_ref(),
+                        expected_len == len,
                     );
                     // Mirror first, cell second (same rationale as 1b): the
                     // canonical fallback re-parses the extended mirror and

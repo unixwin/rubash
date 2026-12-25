@@ -292,7 +292,9 @@ impl Executor {
             return false;
         };
         let Some(element) = cell.get(key) else {
-            return false;
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && !matches!(key, "@" | "*");
         };
         if !crate::executor::arrays::remove_assoc_mirror_segment(
             &mut state.env_vars,
@@ -339,7 +341,9 @@ impl Executor {
             return false;
         };
         let Some(element) = state.variables.indexed_element(name, typed) else {
-            return false;
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && resolved >= 0;
         };
         if !crate::executor::arrays::remove_indexed_mirror_segment(
             &mut state.env_vars,
@@ -413,7 +417,11 @@ impl Executor {
             self.sync_dynamic_assoc_vars();
             return Some(0);
         }
-        let current = self.shell_state.env_vars.get(array_name).cloned()?;
+        // Borrowed until a path needs to rewrite it: a one-element unset
+        // must not copy the whole array.
+        if !self.shell_state.env_vars.contains_key(array_name) {
+            return None;
+        }
 
         // GNU unset.def:975-977: with shell_compatibility_level <= 51
         // (BASH_COMPAT=51 or lower) unset passes VA_ALLOWALL, and
@@ -424,7 +432,11 @@ impl Executor {
             && self.shell_compatibility_level() <= 51
             && (is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, array_name)
                 || is_marked_array_var(&self.shell_state.env_vars, array_name)
-                || is_array_storage(&current))
+                || self
+                    .shell_state
+                    .env_vars
+                    .get(array_name)
+                    .is_some_and(|value| is_array_storage(value)))
         {
             self.shell_state.env_vars.remove(array_name);
             crate::executor::local_helpers::remove_session_env(array_name);
@@ -486,6 +498,7 @@ impl Executor {
             if self.unset_assoc_element_in_place(array_name, &key) {
                 return Some(0);
             }
+            let current = self.shell_state.env_vars.get(array_name).cloned()?;
             let mut entries = assoc_entries(&current);
             let before = entries.len();
             entries.retain(|(entry_key, _)| *entry_key != key);
@@ -504,7 +517,12 @@ impl Executor {
             return Some(0);
         }
 
-        if is_marked_array_var(&self.shell_state.env_vars, array_name) || is_array_storage(&current)
+        if is_marked_array_var(&self.shell_state.env_vars, array_name)
+            || self
+                .shell_state
+                .env_vars
+                .get(array_name)
+                .is_some_and(|value| is_array_storage(value))
         {
             // GNU unbind_array_element (arrayfunc.c:1180-1200): with the
             // default compat level (> 51), `unset arr[*]` / `unset arr[@]`
@@ -562,6 +580,7 @@ impl Executor {
             // GNU arrayfunc.c:1207-1211: negative subscripts to indexed arrays
             // count back from end; if still negative, report "bad array
             // subscript" via builtin_error ("[%s]: %s", sub, ...).
+            let current = self.shell_state.env_vars.get(array_name).cloned()?;
             let Some(resolved) = resolve_indexed_array_subscript(&current, index) else {
                 // Same A3-R1 fix as the assoc arm above: through
                 // the Diag, never the process stderr.

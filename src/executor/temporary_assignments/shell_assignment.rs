@@ -512,7 +512,7 @@ impl Executor {
                             &self.shell_state.env_vars,
                             &self.shell_state.cwd,
                         ) {
-                            Ok(outcome) => render_indexed_outcome(&current, outcome),
+                            Ok(outcome) => render_indexed_outcome(&current, None, outcome),
                             Err(_) => current,
                         }
                     };
@@ -568,13 +568,24 @@ impl Executor {
             if is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, base_name) {
                 if compound_assignment && value.starts_with('(') && value.ends_with(')') {
                     element_values_converted = true;
-                    append_assoc_value(
-                        current,
-                        &value,
-                        is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
-                        &self.shell_state.env_vars,
-                        base_name,
-                    )
+                    if self.append_assoc_compound_in_place(base_name, &value) {
+                        mirror_written_in_place = true;
+                        String::new()
+                    } else {
+                        let current = self
+                            .shell_state
+                            .env_vars
+                            .get(base_name)
+                            .map(String::as_str)
+                            .unwrap_or_default();
+                        append_assoc_value(
+                            current,
+                            &value,
+                            is_marked_var(&self.shell_state.env_vars, INTEGER_VARS, base_name),
+                            &self.shell_state.env_vars,
+                            base_name,
+                        )
+                    }
                 } else {
                     element_values_converted = true;
                     append_assoc_scalar_append_value(
@@ -667,7 +678,7 @@ impl Executor {
                             mirror_written_in_place = true;
                             String::new()
                         } else if let Some(base_storage) = converted_scalar_base {
-                            render_indexed_outcome(&base_storage, outcome)
+                            render_indexed_outcome(&base_storage, None, outcome)
                         } else {
                             let current = self
                                 .shell_state
@@ -675,7 +686,8 @@ impl Executor {
                                 .get(base_name)
                                 .cloned()
                                 .unwrap_or_default();
-                            render_indexed_outcome(&current, outcome)
+                            let cell = self.shell_state.variables.indexed_array_cell(base_name);
+                            render_indexed_outcome(&current, cell, outcome)
                         }
                     }
                     Err(pattern) => {
@@ -787,7 +799,7 @@ impl Executor {
                 Ok(outcome) => {
                     element_values_converted = true;
                     bad_subscript = outcome.bad_subscript.clone();
-                    render_indexed_outcome("()", outcome)
+                    render_indexed_outcome("()", None, outcome)
                 }
                 Err(pattern) => {
                     return self.fail_compound_array_assignment(base_name, &pattern);
