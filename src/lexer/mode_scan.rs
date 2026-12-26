@@ -9,9 +9,14 @@ pub(super) enum ExtglobFlip {
     Enable,
     /// `shopt -u extglob` seen: later lines parse with the gate closed.
     Disable,
-    /// A top-level `set -n` executed: from here on GNU parses without
-    /// executing, so shopt lines must stop flipping the gate.
-    ExecutionOff,
+}
+
+/// Separate effects detected on a top-level logical line so a `set -n` does
+/// not discard an earlier `shopt` flip, and later `shopt` commands after
+/// `set -n` do not flip the gate.
+pub(super) struct ExtglobLineEffect {
+    pub(super) flip: ExtglobFlip,
+    pub(super) execution_off: bool,
 }
 
 /// Detect a top-level `shopt -s/-u extglob` (or `set -n`) command in a
@@ -20,8 +25,9 @@ pub(super) enum ExtglobFlip {
 /// GNU parses the whole enclosing definition before any of its body
 /// commands could execute (verified: GNU 5.3.0 rejects
 /// `g() { shopt -s extglob; case x in ?(a)) :;; esac; }` with rc 2).
-pub(super) fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobFlip {
-    let mut result = ExtglobFlip::None;
+pub(super) fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobLineEffect {
+    let mut flip = ExtglobFlip::None;
+    let mut execution_off = false;
     let mut command_start = true;
     // Compound opener stack (innermost last). A closer pops only when it
     // matches the top, so a case-clause `)` inside `case ... esac` never
@@ -78,7 +84,7 @@ pub(super) fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobFlip {
         if command_start && compound.is_empty() {
             if token.kind == TokenKind::Word && token.value == "shopt" {
                 if let Some(enabled) = shopt_extglob_change(&tokens[index + 1..]) {
-                    result = if enabled {
+                    flip = if enabled {
                         ExtglobFlip::Enable
                     } else {
                         ExtglobFlip::Disable
@@ -91,13 +97,17 @@ pub(super) fn line_extglob_mode_change(tokens: &[Token]) -> ExtglobFlip {
                     .take_while(|next| next.kind == TokenKind::Word)
                     .any(|next| next.value == "-n")
             {
-                result = ExtglobFlip::ExecutionOff;
+                execution_off = true;
+                break;
             }
         }
         command_start = false;
         index += 1;
     }
-    result
+    ExtglobLineEffect {
+        flip,
+        execution_off,
+    }
 }
 
 /// `shopt` argument scan: does this command turn `extglob` on or off?
@@ -129,33 +139,36 @@ fn shopt_extglob_change(args: &[Token]) -> Option<bool> {
             // counts.
             break;
         }
-        if !flags_ended && token.value.starts_with('-') && token.value != "-" {
+        if !flags_ended {
             if token.value == "--" {
                 flags_ended = true;
                 continue;
             }
-            for flag in token.value[1..].chars() {
-                match flag {
-                    's' => {
-                        if mode == Some(false) {
-                            // -s and -u together: GNU fails the whole builtin.
-                            return None;
+            if token.value.starts_with('-') && token.value != "-" {
+                for flag in token.value[1..].chars() {
+                    match flag {
+                        's' => {
+                            if mode == Some(false) {
+                                // -s and -u together: GNU fails the whole builtin.
+                                return None;
+                            }
+                            mode = Some(true);
                         }
-                        mode = Some(true);
-                    }
-                    'u' => {
-                        if mode == Some(true) {
-                            return None;
+                        'u' => {
+                            if mode == Some(true) {
+                                return None;
+                            }
+                            mode = Some(false);
                         }
-                        mode = Some(false);
+                        'o' => o_names_only = true,
+                        'p' | 'q' => {}
+                        // Unknown flag letter: GNU prints usage and sets nothing.
+                        _ => return None,
                     }
-                    'o' => o_names_only = true,
-                    'p' | 'q' => {}
-                    // Unknown flag letter: GNU prints usage and sets nothing.
-                    _ => return None,
                 }
+                continue;
             }
-            continue;
+            flags_ended = true;
         }
         match token.value.as_str() {
             "extglob" => return if o_names_only { None } else { mode },
