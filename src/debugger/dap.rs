@@ -314,15 +314,22 @@ impl OutputCapture {
     /// Create the capture directory and the empty stdin file,
     /// and open read handles for the two output captures.
     fn create() -> Option<OutputCapture> {
-        let dir = std::env::temp_dir().join(format!(
+        let name = format!(
             "rubash-dap-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
-        ));
-        std::fs::create_dir_all(&dir).ok()?;
+        );
+        let mut roots = vec![std::env::temp_dir()];
+        if let Ok(current_dir) = std::env::current_dir() {
+            roots.push(current_dir);
+        }
+        let dir = roots
+            .into_iter()
+            .map(|root| root.join(&name))
+            .find(|candidate| std::fs::create_dir_all(candidate).is_ok())?;
         let mut capture = OutputCapture {
             stdout: None,
             stderr: None,
