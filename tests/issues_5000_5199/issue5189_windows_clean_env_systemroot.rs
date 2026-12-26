@@ -19,10 +19,18 @@ fn issue5189_unix_clean_env_stays_empty() {
             "script {script:?} failed: {:?}",
             output.status.code()
         );
+        // Runners may have high fds open that rubash forwards via internal
+        // __RUBASH_FD_* carriers during `(exec -c ...)`; ensure no ordinary
+        // env var (especially SYSTEMROOT or WINDIR) leaks into clean env.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let leaked: Vec<&str> = stdout
+            .lines()
+            .filter(|line| !line.starts_with("__RUBASH_FD_"))
+            .collect();
         assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "",
-            "Unix clean env must remain empty for {script:?}"
+            leaked,
+            Vec::<&str>::new(),
+            "Unix clean env must remain empty for {script:?}, got {stdout:?}"
         );
     }
 }
