@@ -13,10 +13,16 @@ pub(super) fn apply_cli_shell_flags(executor: &mut Executor, option: &str) -> bo
     if flags.is_empty() || flags.contains('c') || flags.contains('o') || flags.contains('s') {
         return false;
     }
-    for flag in flags.chars() {
-        let Some(name) = cli_shell_flag_name(flag) else {
-            return false;
-        };
+    // Validate every letter in the cluster before mutating any shell option
+    // so an unrecognized flag like `-xO` cannot leave earlier flags applied.
+    let Some(names) = flags
+        .chars()
+        .map(cli_shell_flag_name)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    for name in names {
         executor.set_shell_option(name, enabled);
         // rubash#131: under -n nothing executes, so a top-level
         // `shopt -s extglob` line must not open the parse-time extglob
