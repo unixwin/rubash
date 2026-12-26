@@ -1029,18 +1029,21 @@ impl Executor {
         streaming_stdin: bool,
         live_stdin: bool,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
-        let Some(name) = command.words.first() else {
+        if command.words.is_empty() {
             return Ok(None);
-        };
+        }
         // GNU bash field-splits the expanded first word before command
         // dispatch, so `v="echo hi"; $v | cat` runs the builtin echo in this
         // stage. expand_word alone would classify the joined "echo hi" string
         // as a non-builtin name and fall through to the external stage.
-        let first_raw = command
-            .word_metadata
-            .first()
-            .map(|metadata| metadata.raw.as_str());
-        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
+        // Classify through expand_stage_first_word (the shared stage
+        // funnel): it restores the backslash carriers the bare
+        // expand_command_word leaves in the field and applies the #5176
+        // rule (b) dequote, so an escaped builtin word (`\echo`,
+        // `\builtin`) classifies as the builtin it names instead of
+        // falling through to the external stage, whose PATH lookup then
+        // reported the dequoted name as command-not-found.
+        let expanded_first = self.expand_stage_first_word(command);
         let Some(expanded_name) = expanded_first.first() else {
             return Ok(None);
         };
@@ -1493,7 +1496,8 @@ impl Executor {
             .word_metadata
             .first()
             .map(|metadata| metadata.raw.as_str());
-        self.expand_command_word(command, 0, name, first_raw)
+        let mut fields: Vec<String> = self
+            .expand_command_word(command, 0, name, first_raw)
             .into_iter()
             .map(|word| {
                 crate::executor::command_prepare::restore_pathname_escape_markers(&word.replace(
@@ -1504,7 +1508,31 @@ impl Executor {
                     "\\",
                 ))
             })
-            .collect()
+            .collect();
+        // rubash#5176: the #4755 rule (b) fallback, twin of the plain
+        // dispatch rewrite in command_execute::dispatch — a stage's first
+        // word carrying an unquoted DATA_BACKSLASH whose literal form
+        // resolves nowhere (no function, no builtin, no path/PATH hit)
+        // is dispatched under its GNU dequoted form. The plain dispatch
+        // applies that rewrite ahead of every dispatch class; a pipeline
+        // element's name is instead decided here (the sequential stage
+        // executor and both concurrent spec builders all read it from
+        // this function), so without this the escaped word reached the
+        // builtin/function/PATH lookups still carrying the backslash
+        // and died as command-not-found (`echo h | \cat`,
+        // `\echo h | cat`, `printf .. | \sort`, `echo h | c\at`).
+        // The literal form still wins whenever it resolves (#2919),
+        // exactly as in the plain path.
+        if let Some(first) = fields.first_mut() {
+            if let Some(dequoted) =
+                crate::executor::command_prepare::midword_backslash_fallback_word(
+                    self, first, first_raw,
+                )
+            {
+                *first = dequoted;
+            }
+        }
+        fields
     }
 
     /// The stage's argument words (words[1..]), expanded with the same
