@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/unixwin/rubash)](https://github.com/unixwin/rubash/releases)
 [![Rust Version](https://img.shields.io/badge/rust-1.91+-blue)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![净代码规模](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/unixwin/rubash/master/docs/code-size-badge.json)](docs/code-size.md)
+[![净代码规模](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/unixwin/rubash/main/docs/code-size-badge.json)](docs/code-size.md)
 [![Stars](https://img.shields.io/github/stars/unixwin/rubash)](https://github.com/unixwin/rubash/stargazers)
 
 Rubash 是用 Rust 对 GNU Bash 语义的从零重实现——词法分析器、解析器、展开引擎、执行器、内建命令——以**可嵌入的无头引擎**形态交付。目标是与 GNU Bash 5.3.x 逐字节兼容（vendored 上游树已到 Bash-5.3 patch 20 层级，#957），原生运行在 Windows、Linux 与 macOS 上。
@@ -23,7 +23,7 @@ Rubash 本身不是 shell 产品。它自带一个参考 CLI（供兼容性 harn
 | --- | --- |
 | **Bash 语言层级** | GNU Bash 5.3 语义——包括 5.3 独有的无 fork 命令替换 `${ cmd; }`（[#195](https://github.com/unixwin/rubash/issues/195)） |
 | **兼容性** | 自研差分套件对 GNU Bash 5.3.20 为 244/246 · true-baseline 台账上 GNU 上游 83/83 套件全通过（[兼容性一览](#兼容性一览)） |
-| **平台支持** | Windows（全栈主平台） · Linux x86_64（原生运行、发布二进制、CI 车道、每次推送回放上游语料） · macOS aarch64（发布二进制、CI 库测试） |
+| **平台支持** | Windows（全栈主平台） · Linux x86_64（原生运行、发布二进制、CI 车道、推送到 `main` 时回放上游语料） · macOS aarch64（发布二进制、CI 库测试） |
 | **可嵌入性** | Rust 库 + 参考 CLI；自 1.5.0 起提供稳定、带版本号的引擎 API（[#595](https://github.com/unixwin/rubash/issues/595)）；niubash 是参考宿主 |
 | **许可证** | MIT |
 
@@ -34,6 +34,8 @@ Rubash 本身不是 shell 产品。它自带一个参考 CLI（供兼容性 harn
 ### 获取
 
 每个 [release](https://github.com/unixwin/rubash/releases) 都附带 Linux（`x86_64-unknown-linux-gnu`）与 macOS（`aarch64-apple-darwin`）预编译 tarball 及 SHA256 校验和——顶部 Release 徽章即追踪最新版本。Windows 上引擎随 [niubash](https://github.com/unixwin/niubash) 分发——要装的是那个二进制；本仓不单独发布 Windows 二进制。
+
+解压后进入解压目录，运行 `./rubash --version`。Linux 的校验文件为 `SHA256SUMS`，macOS 为 `SHA256SUMS-darwin`。
 
 ### 从源码构建
 
@@ -64,11 +66,14 @@ $ target/debug/rubash path/to/script.sh
 ### 运行兼容性测试套件
 
 ```sh
-# GNU 上游语料回放（CI 车道运行器，Linux）：
+# 在仓库根目录先初始化两种运行方式共用的测试语料。
+git submodule update --init --depth 1 third_party/bash
+
+# Linux CI 进度报告。即使退出码为 0 也要看汇总。
 scripts/run-bash-upstream-tests.sh        # 写 target/bash-upstream-tests/summary.md
 
-# 全量 83 套件 true-baseline 测量（台账背后的 harness；
-# Windows 侧用法照 scripts/true-baseline.sh 文件头）：
+# Windows 台账。先构建 target/debug/rubash.exe，再确认 WSL 中
+# /usr/local/bin/bash 是与 third_party/bash/patchlevel.h 匹配的 GNU Bash 5.3。
 MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh          # 全部 83 套
 MSYS_NO_PATHCONV=1 wsl bash /path/to/rubash/scripts/true-baseline.sh array    # 单个套件
 ```
@@ -100,9 +105,10 @@ let exit_code = session.close(); // 执行 EXIT trap 与登出规则
 
 **路径是一等公民，一个子进程一种方言。** MSYS 的模型是*猜*哪些参数像路径然后改写；MSYS2 官方文档自承这种自动转换「并不完美」，会改写根本不是路径的参数——这就是为什么每个 AI agent 和脚本都得设置 `MSYS_NO_PATHCONV=1`，防止 `/flags` 被改成 `C:/Program Files/Git/flags`。Rubash 用**逐子进程方言契约**把模型反过来（与 GNU 画的是同一条线：`shell_execve` 把原始词字节原样交给 `execve`，从不改写 argv）：
 
-- **POSIX 层子进程**——凡是从 WinuxCmd 安装解析出来的、或经 `winuxcmd` 分发器解析的——保留 shell 拼写，自行解析 `/tmp`、`/dev/*` 与 shell 树。一处有据可查的例外跨子进程类生效：盘符形态操作数（`/d/...`）由引擎漏斗对所有子进程统一翻译（[#592](https://github.com/unixwin/rubash/issues/592)）。
+- **WinuxCmd** 的分发器及其硬链接命令自行解析 `/tmp` 等 shell 路径。Rubash 为它们转换 `/d/repo` 等盘符路径（[#592](https://github.com/unixwin/rubash/issues/592)）。同目录树中的 `rg.exe` 等第三方程序走原生规则。
 - **原生 Windows 程序**收到经分类的路径形操作数的真实 Win32 拼写——虚拟根、`/mnt/X` 与带分量的盘符形态（如 `/d/repo`），无论目标是否已存在都翻译。有据可查的 verbatim 类按原样过界：裸 `/`、盘根形态（`/d`、`/d/`）、附着值（`--opt=/d/x`）与语法数据操作数（[#748](https://github.com/unixwin/niubash/issues/748)、[#779](https://github.com/unixwin/niubash/issues/779)）。
-- **翻译面刻意收窄**：引号参数永不改写，唯一的设备翻译是精确 token `/dev/null` → `nul`（[#1506](https://github.com/unixwin/rubash/issues/1506)）。历次被套件抓到的过度翻译（[#31](https://github.com/unixwin/rubash/issues/31)、[#59](https://github.com/unixwin/rubash/issues/59)、[#60](https://github.com/unixwin/rubash/issues/60)）全部立公开 issue 并固化回归。
+- **设备参数** 在原生路径转换中，`/dev/null`、`--output=/dev/null` 和 `-o/dev/null` 分别变为 `nul`、`--output=nul` 和 `-onul`（[#1506](https://github.com/unixwin/rubash/issues/1506)）。
+- **跨系统命令** 默认向 `wsl`、`ssh`、`scp`、`sftp` 和 `mosh` 原样传参。本地文件用原生路径，例如 `ssh -i C:/Users/me/.ssh/id_ed25519 host`。
 - **紧急回退**：导出 `__RUBASH_ARGV_DIALECT=legacy` 可恢复 Option-B 之前的翻译行为。
 
 契约正本见 niubash 的 `docs/src/windows-path-contract.md`。
@@ -116,7 +122,7 @@ let exit_code = session.close(); // 执行 EXIT trap 与登出规则
 **平台状态——跨平台、Windows 优先。** 引擎语义模型（进程内子壳、fd 表语义、进程边界）刻意保持平台中立，账本随行：
 
 - **Windows**——主平台与全栈支持所在：单一自包含二进制直面经典 Windows bash 痛点（无 POSIX 模拟层、无路径转换猜测、无需 `MSYS_NO_PATHCONV`、原生 Win32 路径为通货、为 bash 生态提供 MSYS2 兼容身份）。
-- **Linux**（`x86_64-unknown-linux-gnu`）——每次发布均提供预编译 tarball；原生构建并运行，具备真实 `getrlimit`/`chmod`/`faccessat`/`uname(2)` 语义与信号投递。CI 在 Ubuntu 上跑引擎测试车道（库测试、兼容性 `cli_tests`、marker goldens），并且每次推送都回放 GNU 上游语料（`Bash upstream test progress` job，`scripts/run-bash-upstream-tests.sh`）；更早在 Linux 二进制上人工跑同一语料的成绩为 17/24 套字节一致（2026-09-27，台账存档于 #477/#581），剩余差距在 issue tracker 跟踪。
+- **Linux**（`x86_64-unknown-linux-gnu`）——每次发布均提供预编译 tarball；原生构建并运行，具备真实 `getrlimit`/`chmod`/`faccessat`/`uname(2)` 语义与信号投递。CI 在 Ubuntu 上跑引擎测试车道（库测试、兼容性 `cli_tests`、marker goldens），并在每次推送到 `main` 时回放 GNU 上游语料（`Bash upstream test progress` job，`scripts/run-bash-upstream-tests.sh`）；更早在 Linux 二进制上人工跑同一语料的成绩为 17/24 套字节一致（2026-09-27，台账存档于 #477/#581），剩余差距在 issue tracker 跟踪。
 - **macOS**（`aarch64-apple-darwin`）——每次发布均随 Linux tarball 一同提供预编译二进制；CI 在 `macos-latest` 上原生运行库测试套件，并伴随交叉编译检查。
 
 ## Rubash vs Git Bash / MSYS2
@@ -207,9 +213,9 @@ GNU Bash 5.3.x 测试套件 — 83 个文件，true-baseline 实测
 | **nvm.sh**（v0.40.x loader） | 加载逐字节干净，含 Windows 原生空 `NVM_DIR` 自动使用（`$PWD` POSIX 人设，#537）；自有测试切片的引擎侧失败已修 |
 | **FFmpeg / OpenSSH / PHP / ltmain / cmake configure 脚本** | `--help`/错误路径输出**逐字节一致** |
 | **git 自家测试框架**（t/test-lib.sh） | 在引擎下端到端运行 |
-| **GNU 83 套件 · Linux 原生二进制** | 17/24 套字节一致（2026-09-27 wt4/linuxrun 车道，台账存档于 #477/#581）；该语料现由 CI 每次推送回放（`Bash upstream test progress`，Ubuntu） |
+| **GNU 83 套件 · Linux 原生二进制** | 17/24 套字节一致（2026-09-27 wt4/linuxrun 车道，台账存档于 #477/#581）；CI 在每次推送到 `main` 时回放该语料（`Bash upstream test progress`，Ubuntu） |
 
-以上全部钉为 [`tests/`](tests/) 下的回归夹具、CI 每次推送都跑：自 [#4219](https://github.com/unixwin/rubash/pull/4219) 起，按 issue 命名的回归测试已合入按域分组的集成 crate，与 `tests/regression.rs` 的 GNU golden 矩阵、套件切片快照、perf 金丝雀并跑——外加一道 C 源码逐行审计（[`docs/SOURCE-AUDIT.md`](docs/SOURCE-AUDIT.md)，已盘点 336 个行为），总在套件踩到之前把缺口找到并关掉。
+以上全部钉为 [`tests/`](tests/) 下的回归夹具、CI 在每次推送到 `main` 时运行：自 [#4219](https://github.com/unixwin/rubash/pull/4219) 起，按 issue 命名的回归测试已合入按域分组的集成 crate，与 `tests/regression.rs` 的 GNU golden 矩阵、套件切片快照、perf 金丝雀并跑——外加一道 C 源码逐行审计（[`docs/SOURCE-AUDIT.md`](docs/SOURCE-AUDIT.md)，已盘点 336 个行为），总在套件踩到之前把缺口找到并关掉。
 
 ## 性能
 
@@ -317,16 +323,16 @@ cargo test --test cli_tests bashdb_compat -- --nocapture
 # source 展开
 cargo test --test cli_tests source_expands -- --nocapture
 
-# 无 console 会话门禁（一个会话一个隐藏 console，零可见窗）
-cargo test --test console_window_gate
+# Windows 控制台测试。将 NIU_SHELL 指向 niu.exe 可运行宿主转发用例。
+cargo test --locked --features windows-shim --test compat_builtins console_window_gate
 ```
 
 引擎还可以端到端运行 [bashdb](https://github.com/Trepan-Debuggers/bashdb) 核心调试循环（list、step、next、where、continue、quit）。
 
 兼容性由四道机械防线守住：
 
-- **GNU 官方语料**——83 套上游测试套件，CI 每次推送回放，台账节律全量重测。
-- **独立差分套件**——246 例手写用例对本地自编译 GNU Bash 5.3.20 oracle，stdout、stderr、退出码逐字节比对：当前 master **244/246**（首次审计 2026-10-22 为 222/246；残差立 issue 跟踪）。
+- **GNU 官方语料**——83 套上游测试套件，CI 在每次推送到 `main` 时回放，台账节律全量重测。
+- **独立差分套件**——246 例手写用例对本地自编译 GNU Bash 5.3.20 oracle，stdout、stderr、退出码逐字节比对：记录为 **244/246**（首次审计 2026-10-22 为 222/246；残差立 issue 跟踪）。
 - **回归矩阵**——每个已修 issue 在同一次变更里带一条以 issue 命名的回归测试，断言 GNU 行为。没有钉住的测试，修复不算完成。
 - **生态夹具**——上方表格里的真实语料（oh-my-bash、bash-completion、nvm、git 的测试框架…）钉为 CI 夹具，语义变更弄坏生态时挂的是构建，不是用户。
 

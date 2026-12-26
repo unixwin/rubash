@@ -379,10 +379,8 @@ warning severity; the remaining info-level SC2016 note is the existing upstream
 The concrete implementation playbook for future agents is
 [`docs/gnu-bash-compatibility-implementation-plan.md`](gnu-bash-compatibility-implementation-plan.md).
 
-The focused `vredir` difference ledger is maintained in
-[`docs/vredir-diff-todo.md`](vredir-diff-todo.md). It records the raw artifact
-paths, root-cause classification, and executable TODOs for the active fd
-slice; this document keeps the broader suite history and checkpoints.
+The [archived `vredir` ledger](https://github.com/unixwin/rubash/blob/07026f2dab071dfa65343842fc8fc34e3e9b76ad/docs/vredir-diff-todo.md)
+records the artifact paths, classifications and open work at that checkpoint.
 
 ## Continuation Checkpoint (2026-08-14)
 

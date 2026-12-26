@@ -60,22 +60,17 @@ execute the upstream Bash `run-*` drivers. In practice this usually means:
 - use Git Bash as the driver shell; if `bash` is not on `PATH`, call it by
   absolute path.
 
-Example from a Windows host where Git for Windows is installed in the default
-location:
+From Git Bash in the repository root, run the full progress check or pass
+one upstream driver for a focused run.
 
 ```sh
-winuxsh -c 'cd C:/path/to/rubash && BASH_UPSTREAM_STRICT=1 C:/Progra~1/Git/bin/bash.exe scripts/run-bash-upstream-tests.sh'
+BASH_UPSTREAM_STRICT=1 scripts/run-bash-upstream-tests.sh
+BASH_UPSTREAM_STRICT=1 scripts/run-bash-upstream-tests.sh run-minimal
 ```
 
-Replace `C:/path/to/rubash` and the Git Bash path for your machine. The short
-`C:/Progra~1/...` form avoids quoting the `Program Files` space through nested
-shells.
-
-For focused debugging, pass one upstream runner name after the script:
-
-```sh
-winuxsh -c 'cd C:/path/to/rubash && BASH_UPSTREAM_STRICT=1 C:/Progra~1/Git/bin/bash.exe scripts/run-bash-upstream-tests.sh run-minimal'
-```
+For the Windows compatibility ledger, use `scripts/true-baseline.sh` under
+WSL with the GNU Bash version required by the vendored `patchlevel.h`.
+See [Run the compatibility suites](../README.md#run-the-compatibility-suites).
 
 ## Safety Model
 
@@ -119,16 +114,14 @@ The runner writes:
 
 The raw artifact directory is intentionally separate from the progress table so a later focused run cannot erase evidence from an earlier run. Set `BASH_UPSTREAM_RUN_ID` when a stable, externally supplied artifact name is required.
 
-By default ordinary upstream compatibility differences are non-blocking and the
-progress run exits successfully even when tests fail. Set
-`BASH_UPSTREAM_STRICT=1` to make any upstream failure fail the command. Every
-runner (one upstream test file/driver) has a 60-second timeout by default; override it with
-`BASH_UPSTREAM_TIMEOUT`. A timed-out runner receives a follow-up kill after
-`BASH_UPSTREAM_KILL_AFTER` seconds (default 5), so child processes do not remain
-attached to the next test. A timeout always fails the command, even when strict
-mode is disabled. The runner validates `BASH_UPSTREAM_TIMEOUT_BIN` with a
-short probe and rejects simplified timeout stubs unless they return GNU
-timeout status `124`.
+Read `summary.md` even when the command exits 0. By default, test failures
+are recorded and timeouts produce warnings. Set `BASH_UPSTREAM_STRICT=1`
+to make either condition return exit status 1.
+
+`BASH_UPSTREAM_TIMEOUT` defaults to 60 seconds per driver. `run-jobs`
+has a 150-second minimum and `run-minimal` has a 120-second minimum.
+The follow-up kill delay is `BASH_UPSTREAM_KILL_AFTER` (default 5 seconds).
+The runner checks that `BASH_UPSTREAM_TIMEOUT_BIN` returns 124 on timeout.
 
 ## Windows Troubleshooting
 
@@ -154,11 +147,11 @@ exits `0` but only one of those banner lines remains in
 semantic failure.
 
 If the command fails before tests start because `bash` is missing, use an
-explicit Git Bash executable as shown above. If it fails during `cargo build`,
+absolute path to Git Bash. If it fails during `cargo build`,
 rerun from a Visual Studio Developer Command Prompt or initialize `vcvars64.bat`
 before starting the harness.
 
-Current local baseline:
+### Recorded local baseline
 
 | Environment | Total | Passed | Failed | Pass rate |
 |-------------|-------|--------|--------|-----------|
@@ -168,8 +161,6 @@ This table is the `.right` expectation-file runner baseline. It is intentionally
 separate from the actual-output comparison against native Bash. The current
 authoritative actual-output status is maintained in the rubash README "Compatibility at a Glance" ledger (snapshot archive: issue #477; `docs/COMPATIBILITY-STATUS.md` was deleted 2026-10-10).
 
-The runner stays non-strict for ordinary compatibility differences in CI so it
-can serve as a progress signal, but timeout failures and invalid timeout
-implementations are always blocking. The current local baseline passes the full
-upstream runner set that ships in the submodule. When Bash adds new `run-*`
-scripts or the submodule advances, re-run the suite and update this table.
+CI runs the progress check in non-strict mode. An invalid timeout tool
+blocks startup in either mode. When Bash adds new `run-*` scripts or the
+submodule advances, re-run the suite and update this table.
