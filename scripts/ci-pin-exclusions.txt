@@ -137,9 +137,9 @@ issues_0600_0999::issue860_assoc_empty_key_regressions PRODUCT: #860 CLOSED; 11 
 cli_tests ELSEWHERE: runs in the dedicated `cli-tests` job (--no-fail-fast; deliberately not a required gate yet, rubash#2176)
 regression ELSEWHERE: runs in the windows-latest `regression` job (GNU goldens/snapshots recorded on Windows)
 compat_expand::marker_leak_golden ELSEWHERE: runs in the named marker-leak lane of the `rust` job (rubash#4202 fold: module of tests/compat_expand.rs)
-compat_runtime_api::multi_session_isolation TIMING: single #[test]; serial+concurrent Executor matrix exceeds the 90s per-test budget (>283s observed on Linux, still running); module header documents it as an on-demand run (`cargo test --test compat_runtime_api multi_session_isolation`, rubash#4202 fold); needs bounding or a local-only marking
+compat_expand::multi_session_isolation TIMING: single #[test]; serial+concurrent Executor matrix exceeds the 90s per-test budget (>283s observed on Linux, still running); module header documents it as an on-demand run (`cargo test --test compat_runtime_api multi_session_isolation`, rubash#4202 fold); needs bounding or a local-only marking
 executor_tests PRODUCT/ENV: 52 of 1561 tests red on a serial re-run (parallel load inflated to ~106); families: env-bound (GROUPS=1000 vs pinned 0:0:1, compgen user/group/hostname/service sources, DIRSTACK), product (FUNCNAME readonly assignment model, redirect-append faces, process-substitution stdin feed, alias-introduced forms, `time` before function body); adjudication owed per family
-oils_spec_regressions::oils_spec_arith_regressions PRODUCT: 11 tests fail; oils spec corpus (invalid const/lvalue wording, nounset, double-subscript cells); product divergence vs recorded GNU expectations
-oils_spec_regressions::oils_spec_array_regressions PRODUCT: 8 tests fail; oils spec corpus (negative/sparse/multi-subscript cells); product divergence
-oils_spec_regressions::oils_spec_bracket_shift_regressions PRODUCT: 12 tests fail; `[ -ef ]` symlink semantics + `bash:`-vs-$0 diagnostic prefixes; product/stale-pin mix
+compat_expand::oils_spec_arith_regressions PRODUCT: 11 tests fail; oils spec corpus (invalid const/lvalue wording, nounset, double-subscript cells); product divergence vs recorded GNU expectations
+compat_expand::oils_spec_array_regressions PRODUCT: 8 tests fail; oils spec corpus (negative/sparse/multi-subscript cells); product divergence
+compat_expand::oils_spec_bracket_shift_regressions PRODUCT: 12 tests fail; `[ -ef ]` symlink semantics + `bash:`-vs-$0 diagnostic prefixes; product/stale-pin mix
 parser_tests PRODUCT: 3 tests fail; `time` before function body + coproc time-word cells; product divergence
