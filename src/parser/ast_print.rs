@@ -21,6 +21,8 @@ use crate::parser::{
 mod ast_print_compound;
 #[path = "ast_print_helpers.rs"]
 mod ast_print_helpers;
+#[path = "ast_print_redirects.rs"]
+mod ast_print_redirects;
 #[path = "ast_print_simple.rs"]
 mod ast_print_simple;
 
