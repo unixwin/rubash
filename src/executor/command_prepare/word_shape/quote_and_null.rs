@@ -740,14 +740,19 @@ fn midword_backslash_fallback_with(
     }
     // The trigger is the DATA_BACKSLASH carrier. The expanded word has
     // already materialized carriers back to `\`, so carrier presence
-    // is re-derived from the raw word text — except when the recorded
-    // raw names a DIFFERENT word (nodes rebuilt by the `command` /
-    // `builtin` prefixes keep the outer node's metadata) or carries no
-    // backslash at all (a word produced by expansion): then the word
-    // itself is the only text that can carry the trigger.
+    // is re-derived from the raw word text. A recorded raw is always
+    // the word's own source text (verified at every call site,
+    // rubash#5175): when it carries no unquoted carrier, any backslash
+    // in the expanded word arrived as expansion DATA (a variable's
+    // value, a quoted string) and is literal — GNU never re-scans
+    // expansion results for escapes, so the fallback must not fire.
+    // Only when no raw was recorded at all (None — the shape the
+    // `command` / `builtin` prefix rebuilds present for the word
+    // behind the prefix) is the word itself the only text that can
+    // carry the trigger.
     let source = match raw {
-        Some(raw) if raw == word || raw.contains('\\') => raw,
-        _ => word,
+        Some(raw) => raw,
+        None => word,
     };
     if !raw_has_unquoted_data_backslash(source) {
         return None;
