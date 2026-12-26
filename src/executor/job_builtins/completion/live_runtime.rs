@@ -1,5 +1,10 @@
 use super::super::*;
 
+enum CompletionHookOutcome {
+    Candidates(Vec<String>),
+    RetryExhausted,
+}
+
 impl Executor {
     /// rubash#4686: the readline quoting facts (lib/readline/complete.c:1137
     /// `_rl_find_completion_word`; published by complete.c:1270
@@ -257,7 +262,7 @@ impl Executor {
         // niubash#1147: same fd feed as the compgen arm.
         dynamic.open_fds = self.open_fds();
         if let Some(funcname) = spec.funcname.as_deref() {
-            dynamic.function_candidates = self.run_completion_function_live(
+            dynamic.function_candidates = match self.run_completion_function_live(
                 funcname,
                 &bind_line,
                 bind_point,
@@ -266,7 +271,10 @@ impl Executor {
                 &cmd_name,
                 &cur_word,
                 &prev_word,
-            );
+            ) {
+                CompletionHookOutcome::Candidates(candidates) => candidates,
+                CompletionHookOutcome::RetryExhausted => Vec::new(),
+            };
         }
         if let Some(command) = spec.command.as_deref() {
             dynamic.command_candidates = self.run_completion_command_live(
@@ -329,24 +337,38 @@ impl Executor {
         cmd_name: &str,
         cur_word: &str,
         prev_word: &str,
-    ) -> Vec<String> {
+    ) -> CompletionHookOutcome {
         if !self.has_function(funcname) {
             // GNU writes internal_error to the completion's stderr; the
             // host completion channel carries no stderr — no candidates.
-            return Vec::new();
+            return CompletionHookOutcome::Candidates(Vec::new());
         }
-        self.bind_compfunc_variables_live(line, point, words, cword);
-        let args = [
-            cmd_name.to_string(),
-            cur_word.to_string(),
-            prev_word.to_string(),
-        ];
-        let _ = self.call_function(funcname, args);
-        let reply = self
-            .array_at_word_values("${COMPREPLY[@]}")
-            .unwrap_or_default();
-        self.unbind_compfunc_variables();
-        reply
+        for attempt in 0..=1 {
+            self.bind_compfunc_variables_live(line, point, words, cword);
+            let args = [
+                cmd_name.to_string(),
+                cur_word.to_string(),
+                prev_word.to_string(),
+            ];
+            let status = self.call_function(funcname, args).ok();
+            let reply = self
+                .array_at_word_values("${COMPREPLY[@]}")
+                .unwrap_or_default();
+            self.unbind_compfunc_variables();
+
+            // pcomplete.c:1506 and 1520-1531 retry a completion function
+            // once when it returns EX_RETRYFAIL (124). COMPREPLY from the
+            // first attempt is discarded, and a second 124 is an explicit
+            // exhausted outcome rather than an unbounded retry loop.
+            if status == Some(124) {
+                if attempt == 0 {
+                    continue;
+                }
+                return CompletionHookOutcome::RetryExhausted;
+            }
+            return CompletionHookOutcome::Candidates(reply);
+        }
+        CompletionHookOutcome::RetryExhausted
     }
 
     /// pcomplete.c:1140 gen_command_matches for a live completion: the -C

@@ -663,7 +663,6 @@ impl Executor {
         Vec<crate::api::capabilities::Candidate>,
         crate::api::capabilities::CompletionPolicy,
     ) {
-        let function_names: Vec<String> = self.shell_state.functions.keys().cloned().collect();
         // Job completion names are the command's first word only
         // (rubash#1052; same rule as the compgen path in job_builtins).
         // The process state rides along so the running/stopped action
@@ -716,6 +715,10 @@ impl Executor {
         let rl_settings = crate::builtins::complete::ReadlineCompletionSettings::from_bind_registry(
             &self.shell_state.bind_registry.borrow(),
         );
+        // pcomplete.c:1520-1531 runs the dynamic hook before the candidate
+        // projection is assembled. A hook may define or remove functions,
+        // so snapshot the function registry after the hook has returned.
+        let function_names: Vec<String> = self.shell_state.functions.keys().cloned().collect();
 
         crate::builtins::complete::complete_line_candidates_with_dynamic_detailed(
             line,

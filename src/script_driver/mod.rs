@@ -4476,8 +4476,8 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                 // (operate-and-get-next) still paints, as an append of
                 // the preloaded text, and per-key repaints diff
                 // against the true baseline.
-                let mut prev_frame: Option<(String, usize)> = Some((String::new(), 0));
-                tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
+                let mut prev_frame = (String::new(), 0);
+                tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame, None);
                 // The #1662 pre-dispatch, duplicated for this branch —
                 // INSIDE the raw-mode region: the guard is acquired
                 // before the wait, because a cooked-mode wait would
@@ -4544,30 +4544,14 @@ pub fn run_interactive_stdin(executor: &mut Executor) -> i32 {
                     match guard.next_key() {
                         Ok(Some(c)) => match apply_edit_char(executor, &mut st, c) {
                             EditOutcome::None => {
-                                if let Some(display) = st.completion_display.take() {
-                                    // A completion attempt staged a
-                                    // match list: emit it on its own
-                                    // lines, then repaint the edited
-                                    // line (redraw_line minus its
-                                    // leading '\r' — the last list
-                                    // line already ended with the
-                                    // list EOL, leaving the cursor at
-                                    // column 0).
-                                    let eol = completion_list_eol();
-                                    let mut frame = String::from(eol);
-                                    frame.push_str(&display);
-                                    frame.push_str(eol);
-                                    let redraw = crate::console_readline::redraw_line(
-                                        &prompt_tail,
-                                        &st.buffer,
-                                        st.cursor,
-                                    );
-                                    frame.push_str(&redraw[1..]);
-                                    guard.write_bytes(&frame);
-                                    prev_frame = Some((st.buffer.clone(), st.cursor));
-                                } else {
-                                    tty_redraw(&guard, &prompt_tail, &st, &mut prev_frame);
-                                }
+                                let display = st.completion_display.take();
+                                tty_redraw(
+                                    &guard,
+                                    &prompt_tail,
+                                    &st,
+                                    &mut prev_frame,
+                                    display.as_deref(),
+                                );
                             }
                             EditOutcome::Eof => {
                                 eof_now = true;
@@ -6765,44 +6749,37 @@ impl Drop for UnixTtyEditGuard {
     }
 }
 
-/// rubash#1722: one repaint of the Unix tty edit line, readline's
-/// rl_redisplay shape (lib/readline/display.c): the common case — text
-/// inserted at the point, nothing else changed — emits ONLY the
-/// inserted text (the terminal already shows the rest of the line);
-/// an unchanged line emits nothing; anything else (motion, deletion,
-/// a widget rewrite) takes the full repaint
-/// (console_readline::redraw_line). `prev` carries the last painted
-/// (buffer, cursor) across the keys of one prompt.
+/// Track the painted line and byte offset across keys at this prompt.
+/// A match list ends on a fresh line, with only the prompt painted.
 #[cfg(unix)]
 fn tty_redraw(
     guard: &UnixTtyEditGuard,
     prompt_tail: &str,
     st: &EditState,
-    prev: &mut Option<(String, usize)>,
+    prev: &mut (String, usize),
+    display: Option<&str>,
 ) {
-    let frame = match prev.as_ref() {
-        Some((prev_buffer, prev_cursor))
-            if *prev_buffer == st.buffer && *prev_cursor == st.cursor =>
-        {
-            String::new()
-        }
-        Some((prev_buffer, prev_cursor)) => {
-            let pc = *prev_cursor;
-            let append_at_point = st.cursor > pc
-                && pc <= st.buffer.len()
-                && st.buffer.is_char_boundary(pc)
-                && st.buffer.is_char_boundary(st.cursor)
-                && st.buffer[..pc] == prev_buffer[..pc]
-                && st.buffer[st.cursor..] == prev_buffer[pc..];
-            if append_at_point {
-                st.buffer[pc..st.cursor].to_string()
-            } else {
-                crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor)
-            }
-        }
-        None => crate::console_readline::redraw_line(prompt_tail, &st.buffer, st.cursor),
-    };
-    *prev = Some((st.buffer.clone(), st.cursor));
+    let mut frame = String::new();
+    if let Some(list) = display {
+        let eol = completion_list_eol();
+        frame.push_str(eol);
+        frame.push_str(list);
+        frame.push_str(eol);
+        frame.push_str(prompt_tail);
+        prev.0.clear();
+        prev.1 = 0;
+    }
+    if prev.0 != st.buffer || prev.1 != st.cursor {
+        frame.push_str(&crate::console_readline::update_line(
+            prompt_tail,
+            &prev.0,
+            prev.1,
+            &st.buffer,
+            st.cursor,
+        ));
+        prev.0.clone_from(&st.buffer);
+        prev.1 = st.cursor;
+    }
     if !frame.is_empty() {
         guard.write_bytes(&frame);
     }

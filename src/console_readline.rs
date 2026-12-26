@@ -152,6 +152,70 @@ pub fn prompt_display_width(line: &str) -> usize {
     width
 }
 
+#[cfg(unix)]
+fn move_line_cursor(out: &mut String, prompt: &str, line: &str, from: usize, to: usize) {
+    if from <= to {
+        out.push_str(&line[from..to]);
+        return;
+    }
+    let back = line[to..from].chars().map(char_width).sum::<usize>();
+    let column = prompt_display_width(prompt) + line[..to].chars().map(char_width).sum::<usize>();
+    // lib/readline/display.c:2871 _rl_move_cursor_relative, CR_FASTER.
+    if column == 0 {
+        out.push('\r');
+        out.push_str(prompt);
+        out.push_str(&line[..to]);
+    } else {
+        // readline's completion repaint uses printable-only backspace motion
+        // for a cursor-left update. Keep the full redraw fallback for the
+        // prompt column, where a backspace would wrap to the previous line.
+        out.push_str(&"\x08".repeat(back));
+    }
+}
+
+/// Unix tty redisplay for a single line without terminal insert/delete
+/// capabilities. Readline's display.c:1768 update_line rewrites from the
+/// first differing character, then rl_redisplay puts point back on screen.
+#[cfg(unix)]
+pub(crate) fn update_line(
+    prompt: &str,
+    old: &str,
+    point: usize,
+    line: &str,
+    cursor: usize,
+) -> String {
+    if point == old.len() && cursor == line.len() {
+        if let Some(append) = line.strip_prefix(old) {
+            return append.to_owned();
+        }
+    }
+    if old.chars().chain(line.chars()).any(char::is_control) {
+        return redraw_line(prompt, line, cursor);
+    }
+
+    let mut out = String::new();
+    if old == line {
+        move_line_cursor(&mut out, prompt, line, point, cursor);
+        return out;
+    }
+    let first = old
+        .char_indices()
+        .zip(line.chars())
+        .find_map(|((pos, a), b)| (a != b).then_some(pos))
+        .unwrap_or(old.len().min(line.len()));
+    move_line_cursor(&mut out, prompt, old, point, first);
+    out.push_str(&line[first..]);
+    let old_width: usize = old[first..].chars().map(char_width).sum();
+    let new_width: usize = line[first..].chars().map(char_width).sum();
+    if old_width > new_width {
+        let clear = old_width - new_width;
+        out.push_str(&" ".repeat(clear));
+        out.push_str(&"\x08".repeat(clear));
+    }
+    move_line_cursor(&mut out, prompt, line, line.len(), cursor);
+    out
+}
+
 /// The per-keystroke repaint (readline.c rl_redisplay, reduced): CR to the
 /// prompt column, the prompt tail, the buffer, erase-to-end, then reposition
 /// the cursor at the edit point. The caller prints the full prompt once per
