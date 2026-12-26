@@ -2417,10 +2417,18 @@ impl FdTable {
         let mut delimiter_found = false;
         let mut limit_reached = false;
         let mut rewind: Option<u64> = None;
-        // The shared FdRecordScan replay of the GNU read loop;
-        // persists across chunk boundaries.
-        let mut scan =
-            FdRecordScan::new(delimiter, self.read_delim_word_byte, char_limit, exact, raw);
+        // GNU builtins/read.def:834 read_builtin, :1193-1209 read_mbchar:
+        // NUL is never a UTF-8 continuation. Even after a malformed lead
+        // byte it is pushed back for the delimiter test. With -r and no
+        // character budget, the first NUL alone decides the boundary.
+        let raw_nul = raw
+            && !exact
+            && char_limit.is_none()
+            && delimiter == '\0'
+            && self.read_delim_word_byte.unwrap_or(0) == 0;
+        let mut scan = (!raw_nul).then(|| {
+            FdRecordScan::new(delimiter, self.read_delim_word_byte, char_limit, exact, raw)
+        });
         'chunks: loop {
             // All previous chunks were consumed in full. Only result and
             // scan carry state across reads; keep the prefetched suffix
@@ -2442,6 +2450,27 @@ impl FdTable {
                     }
                     break;
                 }
+            };
+            let Some(scan) = &mut scan else {
+                consumed = true;
+                let mut chunk = chunk;
+                if let Ok(record) = std::ffi::CStr::from_bytes_until_nul(&chunk) {
+                    let end = record.to_bytes().len();
+                    chunk.truncate(end);
+                    delimiter_found = true;
+                    rewind = Some(origin + (scanned_from + end) as u64 + 1);
+                }
+                // Reuse the read allocation for the first chunk. Never
+                // keep the prefetched suffix for a later command.
+                if result.is_empty() {
+                    result = chunk;
+                } else {
+                    result.extend_from_slice(&chunk);
+                }
+                if delimiter_found {
+                    break;
+                }
+                continue;
             };
             for (index, &byte) in chunk.iter().enumerate() {
                 let absolute = scanned_from + index;
