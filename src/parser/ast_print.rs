@@ -21,6 +21,8 @@ use crate::parser::{
 mod ast_print_compound;
 #[path = "ast_print_helpers.rs"]
 mod ast_print_helpers;
+#[path = "ast_print_redirects.rs"]
+mod ast_print_redirects;
 
 use ast_print_helpers::{
     classify_cond_token, decode_ansi_c_word_spans, render_assignment_value, CondToken,
