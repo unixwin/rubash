@@ -12,8 +12,13 @@ pub use dump_strings::{collect_locale_strings, render_locale_string_dump};
 /// Unlike GNU bash, which calls setlocale() at startup only, rubash checks
 /// the environment dynamically on each call since LC_ALL is often set within
 /// scripts after startup.
+use std::borrow::Cow;
 use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fs;
 use std::hash::BuildHasher;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 // Override for the locale the ANSI-C `\u`/`\U` decoder sees (rubash#353).
 //
@@ -316,6 +321,356 @@ pub fn locale_name_from_vars<S: BuildHasher>(
         }
     }
     String::new()
+}
+
+/// The message locale from a shell variable table. GNU `locale_expand`
+/// resolves `LC_MESSAGES` through `LC_ALL`, then `LC_MESSAGES`, then `LANG`
+/// (`locale.c:get_locale_var`). This is intentionally separate from
+/// [`locale_name_from_vars`], whose `LC_CTYPE` precedence serves character
+/// decoding and collation callers.
+pub fn locale_messages_name_from_vars<S: BuildHasher>(
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> String {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Some(value) = env_vars.get(name) {
+            if !value.is_empty() {
+                return value.clone();
+            }
+        }
+    }
+    String::new()
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct MessageCatalogCacheKey {
+    path: PathBuf,
+    length: u64,
+    modified_nanos: u128,
+}
+
+thread_local! {
+    static MESSAGE_CATALOG_CACHE: RefCell<HashMap<MessageCatalogCacheKey, Option<HashMap<String, String>>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Expand locale-quoted words using the current shell message variables.
+/// The returned text keeps the double-quote span in place, which preserves
+/// GNU's quote semantics when the translated text is sent through the normal
+/// word-expansion walkers.
+pub fn translate_dollar_double_quotes<'a, S: BuildHasher>(
+    input: &'a str,
+    env_vars: &std::collections::HashMap<String, String, S>,
+) -> Cow<'a, str> {
+    if !input.contains("$\"") {
+        return Cow::Borrowed(input);
+    }
+    let locale = locale_messages_name_from_vars(env_vars);
+    let domain = env_vars.get("TEXTDOMAIN").map(String::as_str).unwrap_or("");
+    let directory = env_vars
+        .get("TEXTDOMAINDIR")
+        .map(String::as_str)
+        .unwrap_or("");
+    let expanded = expand_locale_quotes_inner(input, &locale, domain, directory);
+    if expanded == input {
+        Cow::Borrowed(input)
+    } else {
+        Cow::Owned(expanded)
+    }
+}
+
+fn expand_locale_quotes_inner(input: &str, locale: &str, domain: &str, directory: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut output = String::with_capacity(input.len());
+    let mut index = 0usize;
+    let mut in_single = false;
+    let mut in_double = false;
+
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => {
+                let end = (index + 2).min(bytes.len());
+                output.push_str(&input[index..end]);
+                index = end;
+            }
+            b'\'' if !in_double => {
+                in_single = !in_single;
+                output.push('\'');
+                index += 1;
+            }
+            b'"' if !in_single => {
+                in_double = !in_double;
+                output.push('"');
+                index += 1;
+            }
+            b'$' if !in_single && bytes.get(index + 1) == Some(&b'"') && !in_double => {
+                let body_start = index + 2;
+                let Some(close) = find_matching_double_quote(bytes, body_start) else {
+                    output.push_str(&input[index..]);
+                    break;
+                };
+                let body = &input[body_start..close];
+                output.push('"');
+                if let Some(translated) = lookup_message_catalog(body, locale, domain, directory)
+                    .filter(|translated| translated != body)
+                {
+                    append_double_quoted_translation(&mut output, &translated);
+                } else {
+                    // With no catalog hit GNU keeps the original token text
+                    // in place. Preserve its existing expansion semantics,
+                    // including live `$`, backtick, backslash, and quote
+                    // syntax, instead of treating source text as translated
+                    // literal data.
+                    output.push_str(body);
+                }
+                output.push('"');
+                index = close + 1;
+            }
+            b'$' if bytes.get(index + 1) == Some(&b'{') => {
+                let Some(close) = find_balanced(bytes, index + 1, b'{', b'}') else {
+                    output.push('$');
+                    index += 1;
+                    continue;
+                };
+                output.push_str("${");
+                output.push_str(&expand_locale_quotes_inner(
+                    &input[index + 2..close],
+                    locale,
+                    domain,
+                    directory,
+                ));
+                output.push('}');
+                index = close + 1;
+            }
+            b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                let Some(close) = find_balanced(bytes, index + 1, b'(', b')') else {
+                    output.push('$');
+                    index += 1;
+                    continue;
+                };
+                output.push_str("$(");
+                output.push_str(&expand_locale_quotes_inner(
+                    &input[index + 2..close],
+                    locale,
+                    domain,
+                    directory,
+                ));
+                output.push(')');
+                index = close + 1;
+            }
+            ch => {
+                output.push(ch as char);
+                index += 1;
+            }
+        }
+    }
+    output
+}
+
+/// Quote a catalog result before it is sent back through the ordinary
+/// double-quoted word path. GNU parse.y:5579-5601 translates the raw body and
+/// then re-wraps the result as a double-quoted token. The inserted text must
+/// keep the shell-active characters from becoming syntax during the later
+/// expansion walk, while preserving every character of the translation.
+fn append_double_quoted_translation(output: &mut String, translated: &str) {
+    for ch in translated.chars() {
+        if matches!(ch, '"' | '\\' | '$' | '`') {
+            output.push('\\');
+        }
+        output.push(ch);
+    }
+}
+
+fn find_matching_double_quote(bytes: &[u8], mut index: usize) -> Option<usize> {
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'"' => return Some(index),
+            b'`' => index = skip_quoted_bytes(bytes, index, b'`'),
+            b'$' if bytes.get(index + 1) == Some(&b'{') => {
+                index = find_balanced(bytes, index + 1, b'{', b'}')?.saturating_add(1)
+            }
+            b'$' if bytes.get(index + 1) == Some(&b'(') => {
+                index = find_balanced(bytes, index + 1, b'(', b')')?.saturating_add(1)
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn find_balanced(bytes: &[u8], open: usize, opener: u8, closer: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = open;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'\'' => index = skip_quoted_bytes(bytes, index, b'\''),
+            b'"' => index = skip_quoted_bytes(bytes, index, b'"'),
+            b'`' => index = skip_quoted_bytes(bytes, index, b'`'),
+            ch if ch == opener => {
+                depth += 1;
+                index += 1;
+            }
+            ch if ch == closer => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    None
+}
+
+fn skip_quoted_bytes(bytes: &[u8], mut index: usize, quote: u8) -> usize {
+    index += 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            ch if ch == quote => return index + 1,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn lookup_message_catalog(
+    message: &str,
+    locale: &str,
+    domain: &str,
+    directory: &str,
+) -> Option<String> {
+    if message.is_empty()
+        || domain.is_empty()
+        || directory.is_empty()
+        || locale.is_empty()
+        || locale == "C"
+        || locale == "POSIX"
+    {
+        return None;
+    }
+    for locale_variant in locale_variants(locale) {
+        let path = Path::new(directory)
+            .join(locale_variant)
+            .join("LC_MESSAGES")
+            .join(format!("{domain}.mo"));
+        let Some(catalog) = load_message_catalog(&path) else {
+            continue;
+        };
+        if let Some(translation) = catalog.get(message) {
+            return Some(translation.clone());
+        }
+    }
+    None
+}
+
+fn locale_variants(locale: &str) -> Vec<String> {
+    let mut variants = Vec::new();
+    let mut push = |value: &str| {
+        if !value.is_empty() && !variants.iter().any(|existing| existing == value) {
+            variants.push(value.to_string());
+        }
+    };
+    push(locale);
+    let without_modifier = locale.split('@').next().unwrap_or(locale);
+    push(without_modifier);
+    let without_codeset = without_modifier
+        .split('.')
+        .next()
+        .unwrap_or(without_modifier);
+    push(without_codeset);
+    if let Some((language, territory)) = without_codeset.rsplit_once('_') {
+        push(language);
+        push(&format!("{language}_{territory}"));
+    }
+    variants
+}
+
+fn load_message_catalog(path: &Path) -> Option<HashMap<String, String>> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let key = MessageCatalogCacheKey {
+        path: path.to_path_buf(),
+        length: metadata.len(),
+        modified_nanos,
+    };
+    MESSAGE_CATALOG_CACHE.with(|cache| {
+        if let Some(catalog) = cache.borrow().get(&key) {
+            return catalog.clone();
+        }
+        let catalog = fs::read(path)
+            .ok()
+            .and_then(|bytes| parse_message_catalog(&bytes));
+        cache.borrow_mut().insert(key, catalog.clone());
+        catalog
+    })
+}
+
+fn parse_message_catalog(bytes: &[u8]) -> Option<HashMap<String, String>> {
+    if bytes.len() < 28 {
+        return None;
+    }
+    let little_endian = match &bytes[..4] {
+        [0xde, 0x12, 0x04, 0x95] => true,
+        [0x95, 0x04, 0x12, 0xde] => false,
+        _ => return None,
+    };
+    let read_u32 = |offset: usize| -> Option<u32> {
+        let chunk = bytes.get(offset..offset + 4)?;
+        Some(if little_endian {
+            u32::from_le_bytes(chunk.try_into().ok()?)
+        } else {
+            u32::from_be_bytes(chunk.try_into().ok()?)
+        })
+    };
+    let count = usize::try_from(read_u32(8)?).ok()?;
+    let originals = usize::try_from(read_u32(12)?).ok()?;
+    let translations = usize::try_from(read_u32(16)?).ok()?;
+    let table_bytes = count.checked_mul(8)?;
+    if originals.checked_add(table_bytes)? > bytes.len()
+        || translations.checked_add(table_bytes)? > bytes.len()
+    {
+        return None;
+    }
+    let mut catalog = HashMap::new();
+    for index in 0..count {
+        let original_entry = originals.checked_add(index.checked_mul(8)?)?;
+        let translation_entry = translations.checked_add(index.checked_mul(8)?)?;
+        let original_length = usize::try_from(read_u32(original_entry)?).ok()?;
+        let original_offset = usize::try_from(read_u32(original_entry + 4)?).ok()?;
+        let translation_length = usize::try_from(read_u32(translation_entry)?).ok()?;
+        let translation_offset = usize::try_from(read_u32(translation_entry + 4)?).ok()?;
+        let original_end = original_offset.checked_add(original_length)?;
+        let translation_end = translation_offset.checked_add(translation_length)?;
+        if original_end >= bytes.len()
+            || translation_end >= bytes.len()
+            || bytes[original_end] != 0
+            || bytes[translation_end] != 0
+        {
+            return None;
+        }
+        let original = bytes.get(original_offset..original_offset.checked_add(original_length)?)?;
+        let translation =
+            bytes.get(translation_offset..translation_offset.checked_add(translation_length)?)?;
+        let original = std::str::from_utf8(original).ok()?;
+        let translation = std::str::from_utf8(translation).ok()?;
+        if !original.is_empty() {
+            if catalog
+                .insert(original.to_string(), translation.to_string())
+                .is_some()
+            {
+                return None;
+            }
+        }
+    }
+    Some(catalog)
 }
 
 /// The locale name a running builtin should observe: the executing
@@ -795,7 +1150,7 @@ pub fn simple_lowercase(value: &str) -> String {
 /// is one character, matching MB_INVALIDCH -> clen = 1, and a sequence
 /// truncated by the end of `bytes` fails the same way the terminating
 /// NUL fails it for mbrlen.
-fn utf8_mblen(bytes: &[u8]) -> usize {
+pub(crate) fn utf8_mblen(bytes: &[u8]) -> usize {
     debug_assert!(!bytes.is_empty());
     let b0 = bytes[0];
     if b0 < 0x80 {

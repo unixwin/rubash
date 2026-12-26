@@ -719,6 +719,24 @@ impl Executor {
         value: &str,
         raw: Option<&str>,
     ) -> String {
+        // GNU parse.y:5579-5601 performs locale expansion while the raw
+        // assignment word still contains `$"..."`. The stored assignment
+        // value has already lost that prefix, so reconstruct the translated
+        // RHS through the same lexer dequote routine before any assignment
+        // fast path or secondary expansion sees it.
+        let localized_raw = raw.and_then(|raw| {
+            let translated =
+                crate::locale::translate_dollar_double_quotes(raw, &self.shell_state.env_vars);
+            (translated.as_ref() != raw).then(|| translated.into_owned())
+        });
+        let localized_value = localized_raw.as_deref().and_then(|raw| {
+            let full = format!("{name}={raw}");
+            let (value, _) =
+                crate::lexer::word_value_from_raw(&full, self.posix_mode_enabled(), false);
+            value.split_once('=').map(|(_, rhs)| rhs.to_string())
+        });
+        let value = localized_value.as_deref().unwrap_or(value);
+        let raw = localized_raw.as_deref().or(raw);
         if let Some(fast) = self.fast_plain_scalar_rhs(value, raw) {
             return fast;
         }
@@ -1686,7 +1704,9 @@ impl Executor {
         // mixed-substitution splitter runs on raw word text where the $"
         // prefix would otherwise survive as a literal dollar plus a quoted
         // span (y=$"A$(echo B)C" stored `$"ABC` instead of `ABC`).
-        let value = normalize_dollar_double_quotes(value);
+        let localized =
+            crate::locale::translate_dollar_double_quotes(value, &self.shell_state.env_vars);
+        let value = normalize_dollar_double_quotes(localized.as_ref());
         let all_spans = scan_substitution_spans(&value);
         if all_spans.is_empty() {
             return None;

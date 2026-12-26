@@ -1745,6 +1745,14 @@ impl Executor {
             cmd.conditional_command.is_some() || cmd.words.first().is_some_and(|word| word == "[[");
         for (index, word) in cmd.words.iter().enumerate() {
             let metadata = cmd.word_metadata.get(index)?;
+            // A locale quote is semantically dependent on TEXTDOMAIN,
+            // TEXTDOMAINDIR and LC_MESSAGES even though its cooked value
+            // looks like an inert quoted literal. Keep it on the raw-word
+            // expansion path so expand_command_word can perform GNU's
+            // parse.y:5579 locale expansion first.
+            if metadata.raw.contains("$\"") {
+                return None;
+            }
             let admitted = if metadata.raw == *word {
                 crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
             } else {
@@ -2711,6 +2719,24 @@ impl Executor {
         word: &str,
         raw: Option<&str>,
     ) -> Vec<String> {
+        // GNU parse.y:5579-5601 expands a locale-quoted word while it still
+        // has the raw `$"..."` spelling, then feeds the translated,
+        // double-quoted text through the ordinary lexer dequote path. The
+        // parser stores Rubash's cooked value without that prefix, so doing
+        // this in the embedded walker is too late and cannot distinguish a
+        // locale quote from an already-cooked literal. Rebuild only words
+        // whose raw source contains a locale quote and leave every other word
+        // on its existing path.
+        let localized_raw = raw.and_then(|raw| {
+            let translated =
+                crate::locale::translate_dollar_double_quotes(raw, &self.shell_state.env_vars);
+            (translated.as_ref() != raw).then(|| translated.into_owned())
+        });
+        let localized_word = localized_raw
+            .as_deref()
+            .map(|raw| crate::lexer::word_value_from_raw(raw, self.posix_mode_enabled(), true).0);
+        let word = localized_word.as_deref().unwrap_or(word);
+        let raw = localized_raw.as_deref().or(raw);
         // rubash#4190: stamp this word's comsub site frame for the
         // duration of its expansion — the element identity (dispatch
         // generation, word slot, the word's physical start line) the

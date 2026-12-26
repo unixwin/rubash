@@ -8,6 +8,134 @@ use std::sync::{Arc, Barrier, Mutex};
 
 static LOCALE_ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+fn write_test_catalog(path: &std::path::Path, message: &str, translation: &str) {
+    write_test_catalog_with_endian(path, message, translation, true);
+}
+
+fn write_test_catalog_with_endian(
+    path: &std::path::Path,
+    message: &str,
+    translation: &str,
+    little_endian: bool,
+) {
+    let original_table = 28usize;
+    let translation_table = original_table + 8;
+    let strings_start = translation_table + 8;
+    let original_offset = strings_start;
+    let translation_offset = original_offset + message.len() + 1;
+    let mut bytes = Vec::new();
+    let mut push_u32 = |value: u32| {
+        if little_endian {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        } else {
+            bytes.extend_from_slice(&value.to_be_bytes());
+        }
+    };
+    push_u32(0x9504_12de);
+    push_u32(0);
+    push_u32(1);
+    push_u32(original_table as u32);
+    push_u32(translation_table as u32);
+    push_u32(0);
+    push_u32(0);
+    push_u32(message.len() as u32);
+    push_u32(original_offset as u32);
+    push_u32(translation.len() as u32);
+    push_u32(translation_offset as u32);
+    bytes.extend_from_slice(message.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(translation.as_bytes());
+    bytes.push(0);
+    std::fs::write(path, bytes).expect("write test catalog");
+}
+
+#[test]
+fn message_catalog_cache_invalidates_when_file_length_changes() {
+    let root = std::env::temp_dir().join(format!(
+        "rubash-locale-cache-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos()
+    ));
+    let directory = root.join("en_US.UTF-8").join("LC_MESSAGES");
+    std::fs::create_dir_all(&directory).expect("create test catalog directory");
+    let path = directory.join("demo.mo");
+    write_test_catalog(&path, "hello", "a");
+    assert_eq!(
+        super::lookup_message_catalog("hello", "en_US.UTF-8", "demo", root.to_str().unwrap()),
+        Some("a".to_string())
+    );
+    write_test_catalog(&path, "hello", "longer");
+    assert_eq!(
+        super::lookup_message_catalog("hello", "en_US.UTF-8", "demo", root.to_str().unwrap()),
+        Some("longer".to_string())
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn message_catalog_accepts_big_endian_files() {
+    let root = std::env::temp_dir().join(format!(
+        "rubash-locale-big-endian-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos()
+    ));
+    let directory = root.join("en_US.UTF-8").join("LC_MESSAGES");
+    std::fs::create_dir_all(&directory).expect("create test catalog directory");
+    let path = directory.join("demo.mo");
+    write_test_catalog_with_endian(&path, "hello", "bonjour", false);
+    assert_eq!(
+        super::lookup_message_catalog("hello", "en_US.UTF-8", "demo", root.to_str().unwrap()),
+        Some("bonjour".to_string())
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn malformed_message_catalog_is_ignored() {
+    let root = std::env::temp_dir().join(format!(
+        "rubash-locale-malformed-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos()
+    ));
+    let directory = root.join("en_US.UTF-8").join("LC_MESSAGES");
+    std::fs::create_dir_all(&directory).expect("create test catalog directory");
+    let path = directory.join("demo.mo");
+    let mut bytes = vec![0u8; 36];
+    bytes[..4].copy_from_slice(&0x9504_12deu32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&28u32.to_le_bytes());
+    bytes[16..20].copy_from_slice(&36u32.to_le_bytes());
+    bytes[28..32].copy_from_slice(&5u32.to_le_bytes());
+    bytes[32..36].copy_from_slice(&36u32.to_le_bytes());
+    std::fs::write(&path, bytes).expect("write malformed catalog");
+    assert_eq!(
+        super::lookup_message_catalog("hello", "en_US.UTF-8", "demo", root.to_str().unwrap()),
+        None
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn untranslated_locale_quote_keeps_shell_active_text() {
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("LC_MESSAGES".to_string(), "C".to_string());
+    vars.insert("TEXTDOMAIN".to_string(), "demo".to_string());
+    vars.insert("TEXTDOMAINDIR".to_string(), "/missing".to_string());
+    assert_eq!(
+        super::translate_dollar_double_quotes("$\"a$b\"", &vars).as_ref(),
+        "\"a$b\""
+    );
+}
+
 fn locale_env_snapshot() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     super::LOCALE_VAR_NAMES
         .iter()

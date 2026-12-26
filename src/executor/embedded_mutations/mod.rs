@@ -444,6 +444,9 @@ impl Executor {
         cooked_word: bool,
         preserve_quoted_nulls: bool,
     ) -> String {
+        let localized_word =
+            crate::locale::translate_dollar_double_quotes(word, &self.shell_state.env_vars);
+        let word = localized_word.as_ref();
         // rubash#2676: heredoc bodies (and here-string words) expand in
         // GNU's single left-to-right pass (redir.c:374 heredoc_expand ->
         // subst.c expand_string_internal), so an in-order walk must NOT

@@ -344,6 +344,9 @@ impl Executor {
         protect_results: bool,
         protect_data: bool,
     ) -> String {
+        let localized_word =
+            crate::locale::translate_dollar_double_quotes(word, &self.shell_state.env_vars);
+        let word = localized_word.as_ref();
         // TODO(subst.c/subst.h): This is a narrow parameter-expansion subset.
         // GNU Bash handles quoting state, operators like ${name:-word},
         // positional/special parameters, arrays, command substitution, and IFS

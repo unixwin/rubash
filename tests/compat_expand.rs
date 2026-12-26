@@ -72,6 +72,9 @@ mod typed_braced_word_regressions;
 #[path = "compat_expand/utf8_mojibake_regressions.rs"]
 mod utf8_mojibake_regressions;
 
+#[path = "compat_expand/locale_dollar_quote_regressions.rs"]
+mod locale_dollar_quote_regressions;
+
 #[path = "compat_expand/word_byte_char_matching_regressions.rs"]
 mod word_byte_char_matching_regressions;
 
