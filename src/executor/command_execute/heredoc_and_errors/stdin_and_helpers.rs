@@ -357,6 +357,10 @@ mod bare_test_fastpath_tests {
     #[test]
     fn extended_bare_test_shapes_hit_fastpath_and_match_slow_path() {
         let cases = [
+            "test pre_$s = pre_abc",
+            "[ a$s == aabc ]",
+            "test a$s != aabc",
+            "test a$empty = a",
             r#"[ "$s" = "abc" ]"#,
             r#"[ "$s" = 'abc' ]"#,
             r#"[ "${s}" = "abc" ]"#,
@@ -440,6 +444,9 @@ mod bare_test_fastpath_tests {
             .env_vars
             .insert("badint".to_string(), "xyz".to_string());
         for sc in [
+            "test a$s = ab",
+            "test a$missing = a",
+            "test a$badint -eq 0",
             r#"[ $s = "a b" ]"#,
             r#"[ "$badint" -eq 0 ]"#,
             r#"[ "$a" = "x" -a "$b" = "y" -o "$c" = "z" ]"#,

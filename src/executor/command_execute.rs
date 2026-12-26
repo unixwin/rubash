@@ -89,7 +89,7 @@ pub(in crate::executor) use heredoc_and_errors::{
 };
 
 impl Executor {
-    /// Zero-allocation fast path for bare 1-3 arg `[ ... ]` / `test ...`
+    /// Fast path for bare 1-7 arg `[ ... ]` / `test ...`
     /// commands whose operands are fast-literals, quoted `""`, quoted `"$VAR"`,
     /// or safe unquoted `$VAR` scalar reads. Bypasses `expand_command_words`,
     /// `CommandNode` cloning, and `TestParser` while preserving `set -u`,
@@ -138,8 +138,18 @@ impl Executor {
         let nounset = self.shell_state.env_vars.shell_option_enabled("nounset");
         let mut resolved = [""; 7];
         let nargs = inner_end - 1;
-        for (slot, index) in (1..inner_end).enumerate() {
-            resolved[slot] = self.resolve_bare_test_operand(
+        let joined;
+        resolved[0] =
+            match self.resolve_bare_test_operand(&cmd.words[1], &cmd.word_metadata[1], nounset) {
+                Some(value) => value,
+                None if nargs == 3 && matches!(cmd.words[2].as_str(), "=" | "==" | "!=") => {
+                    joined = self.prefixed_test_lhs(&cmd.words[1], &cmd.word_metadata[1])?;
+                    &joined
+                }
+                None => return None,
+            };
+        for index in 2..inner_end {
+            resolved[index - 1] = self.resolve_bare_test_operand(
                 &cmd.words[index],
                 &cmd.word_metadata[index],
                 nounset,
@@ -177,6 +187,32 @@ impl Executor {
             self.bind_underscore(copied);
         }
         Some(Ok(()))
+    }
+
+    /// GNU subst.c:11531 expands the parameter after the literal prefix.
+    /// With default IFS and only name characters, word_list_split (13113)
+    /// and globbing leave one field. Only used for the left operand of
+    /// test.c:805 three_arguments string comparisons. Quoting, special
+    /// parameters and anything requiring splitting go to normal expansion.
+    fn prefixed_test_lhs(&self, word: &str, meta: &crate::parser::WordMetadata) -> Option<String> {
+        let (prefix, name) = word.split_once('$')?;
+        if meta.raw != word
+            || !meta.process_substitutions.is_empty()
+            || !is_shell_name(prefix)
+            || !is_shell_name(name)
+            || self
+                .shell_state
+                .env_vars
+                .get("IFS")
+                .is_some_and(|ifs| ifs != " \t\n")
+        {
+            return None;
+        }
+        let value = self.plain_scalar_value_ref(name)??;
+        value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            .then(|| [prefix, value].concat())
     }
 
     fn resolve_bare_test_operand<'a>(
