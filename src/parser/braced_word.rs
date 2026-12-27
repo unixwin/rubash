@@ -1,0 +1,179 @@
+//! Typed form of the simplest `${...}` words: one parameter, at most one
+//! operator, operand made only of bytes that carry no quoting, expansion or
+//! tilde syntax. GNU subst.c parameter_brace_expand resolves such a word by
+//! reading one value and applying one operator; a word of this form lets the
+//! executor do the same without re-scanning the text.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BracedOp<'a> {
+    /// `${p}`
+    Value,
+    /// `${#p}`
+    Length,
+    /// `${!p}`
+    Indirect,
+    /// `${p-w}` `${p+w}` `${p=w}` `${p?w}` and their `:` forms.
+    Test { op: u8, colon: bool, word: &'a str },
+    /// `${p#w}` `${p##w}` `${p%w}` `${p%%w}`
+    Trim {
+        suffix: bool,
+        longest: bool,
+        pattern: &'a str,
+    },
+    /// `${p/w/r}` `${p//w/r}`
+    Replace {
+        global: bool,
+        pattern: &'a str,
+        replacement: &'a str,
+    },
+    /// `${p^w}` `${p^^w}` `${p,w}` `${p,,w}`
+    Case {
+        upper: bool,
+        all: bool,
+        pattern: &'a str,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BracedWord<'a> {
+    pub(crate) name: &'a str,
+    /// A literal `[sub]`: plain `[A-Za-z0-9_]` text.
+    pub(crate) subscript: Option<&'a str>,
+    pub(crate) op: BracedOp<'a>,
+}
+
+fn literal(text: &str, extra: &[u8]) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"_.,:=@+-".contains(&b) || extra.contains(&b))
+}
+
+/// Split a leading shell identifier off `text`.
+fn identifier(text: &str) -> Option<(&str, &str)> {
+    let bytes = text.as_bytes();
+    if !bytes
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+    {
+        return None;
+    }
+    let end = bytes
+        .iter()
+        .position(|b| !(b.is_ascii_alphanumeric() || *b == b'_'))
+        .unwrap_or(bytes.len());
+    Some(text.split_at(end))
+}
+
+/// Split a literal `[sub]` off `text`; `None` when a bracket group is present
+/// but is not literal.
+fn subscript(text: &str) -> Option<(Option<&str>, &str)> {
+    let Some(inner) = text.strip_prefix('[') else {
+        return Some((None, text));
+    };
+    let (sub, rest) = inner.split_once(']')?;
+    let plain = !sub.is_empty() && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    plain.then_some((Some(sub), rest))
+}
+
+fn operator(rest: &str) -> Option<BracedOp<'_>> {
+    let bytes = rest.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return Some(BracedOp::Value);
+    };
+    let doubled = bytes.get(1) == Some(&first);
+    let tail = &rest[1 + usize::from(doubled)..];
+    match first {
+        b':' | b'-' | b'+' | b'=' | b'?' => {
+            let colon = first == b':';
+            let op = *bytes.get(usize::from(colon))?;
+            if !matches!(op, b'-' | b'+' | b'=' | b'?') {
+                return None;
+            }
+            let word = &rest[1 + usize::from(colon)..];
+            literal(word, b"/%#").then_some(BracedOp::Test { op, colon, word })
+        }
+        b'#' | b'%' => literal(tail, b"/%#*?").then_some(BracedOp::Trim {
+            suffix: first == b'%',
+            longest: doubled,
+            pattern: tail,
+        }),
+        b'/' => {
+            let (pattern, replacement) = tail.split_once('/').unwrap_or((tail, ""));
+            (!pattern.is_empty()
+                && !pattern.starts_with(['#', '%'])
+                && literal(pattern, b"%#*?")
+                && literal(replacement, b"/%#*?"))
+            .then_some(BracedOp::Replace {
+                global: doubled,
+                pattern,
+                replacement,
+            })
+        }
+        b'^' | b',' => tail
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'?')
+            .then_some(BracedOp::Case {
+                upper: first == b'^',
+                all: doubled,
+                pattern: tail,
+            }),
+        _ => None,
+    }
+}
+
+/// Parse `word` when it is exactly one `${...}` of the typed form.
+pub(crate) fn parse_braced_word(word: &str) -> Option<BracedWord<'_>> {
+    let body = word.strip_prefix("${")?.strip_suffix('}')?;
+    let (prefix, body) = match body.as_bytes().first()? {
+        &c @ (b'#' | b'!') => (Some(c), &body[1..]),
+        _ => (None, body),
+    };
+    let (name, rest) = identifier(body)?;
+    let (subscript, rest) = subscript(rest)?;
+    let op = match prefix {
+        Some(b'#') => rest.is_empty().then_some(BracedOp::Length)?,
+        Some(_) => (rest.is_empty() && subscript.is_none()).then_some(BracedOp::Indirect)?,
+        None => operator(rest)?,
+    };
+    Some(BracedWord {
+        name,
+        subscript,
+        op,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_forms_and_refusals() {
+        let trim = parse_braced_word("${s##*/}").unwrap();
+        assert_eq!(
+            trim.op,
+            BracedOp::Trim {
+                suffix: false,
+                longest: true,
+                pattern: "*/"
+            }
+        );
+        assert_eq!(parse_braced_word("${#a[3]}").unwrap().subscript, Some("3"));
+        for word in [
+            "${s:1}",
+            "${s:-$t}",
+            "${s:-~}",
+            "${s/#a/b}",
+            "${s/a/&}",
+            "${s//}",
+            "${a[@]}",
+            "${a[i+1]}",
+            "${!a[0]}",
+            "${#}",
+            "${##}",
+            "${1}",
+            "${s}x${t}",
+            "${s@Q}",
+        ] {
+            assert_eq!(parse_braced_word(word), None, "{word}");
+        }
+    }
+}

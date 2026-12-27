@@ -297,6 +297,10 @@ where
         raw.push_char(ch);
         chars.next();
         if usize_overflowed {
+            // Keep the whole run: it is the overflow diagnostic's text.
+            if let Some(ref mut s) = overflow_str {
+                s.push(ch);
+            }
             continue;
         }
         let d = (ch as u8 - b'0') as usize;
@@ -316,14 +320,26 @@ where
                 }
             }
             None => {
+                // A digit run that does not even fit usize
+                // (`%99999999999999999999s`) is the same overflow as one
+                // past i32: decodeint's ckd_mul fails long before.
                 usize_overflowed = true;
-                overflow_str = None;
+                let mut s = overflow_str.take().unwrap_or_else(|| {
+                    let mut s = String::with_capacity(digit_len + 8);
+                    s.push_str(std::str::from_utf8(&digit_buf[..digit_len]).unwrap_or(""));
+                    s
+                });
+                s.push(ch);
+                overflow_str = Some(s);
             }
         }
     }
 
-    if !saw_digit || usize_overflowed {
+    if !saw_digit {
         return (None, None);
+    }
+    if usize_overflowed {
+        return (None, overflow_str);
     }
     match i32::try_from(val) {
         Ok(w) => (Some(w), None),
@@ -386,18 +402,23 @@ mod tests {
             _ => panic!("expected ParsedFormat::Spec"),
         }
 
-        // Overflows usize -> matches digits.parse::<usize>().ok() == None.
+        // Overflows usize -> the same overflow verdict: GNU decodeint's
+        // ckd_mul fails either way, so bash 5.3.20 prints "Value too large
+        // for defined data type" for `%99999999999999999999s` too.
         let mut chars = "99999999999999999999.99999999999999999999s"
             .chars()
             .peekable();
         match parse_format_spec(&mut chars) {
             ParsedFormat::Spec(spec) => {
-                assert!(!spec.inline_width_overflow);
-                assert_eq!(spec.width, None);
-                assert_eq!(spec.width_digits, None);
-                assert!(!spec.inline_precision_overflow);
+                assert!(spec.inline_width_overflow);
+                assert_eq!(spec.width, Some(0));
+                assert_eq!(spec.width_digits.as_deref(), Some("99999999999999999999"));
+                assert!(spec.inline_precision_overflow);
                 assert_eq!(spec.precision, Some(0));
-                assert_eq!(spec.precision_digits, None);
+                assert_eq!(
+                    spec.precision_digits.as_deref(),
+                    Some("99999999999999999999")
+                );
             }
             _ => panic!("expected ParsedFormat::Spec"),
         }

@@ -10,6 +10,178 @@
 
 - **撤回了 E1 契约：会话内的 `PATH`/`PWD`/`OLDPWD`/`HOME`/`LC_*`/`__RUBASH_*` 写入不再对宿主可观察的进程 environ 中途可见。** 运行时改为每个 Session 自己持有环境视图，在 fork/exec 边界才把子进程的 environ 物化出来（#4205）。此前依赖 `docs/design/session-env-boundary.md` 里 E1 描述的嵌入方，如果要观察某个会话的环境，必须通过新的会话环境 API，而不是读进程 environ。这样改的原因是进程级 `setenv`/`getenv` 在多 Session、多线程下是未定义行为；不撤回 E1 就无法消除该 UB。该契约的撤回合入后，原文档段落标记为已被取代。
 
+## [1.5.9] - 2026-12-25
+
+自 v1.5.8（2026-12-18）至本版冻结头 `3ce1b40d`，共合入 338 张 PR（不含 v1.5.8 的 bump PR #4738 本身），按类归纳如下。
+
+### 性能（70 单）
+
+- perf(fd_table): materialize only fd 0 when a function call reads stdin (C4) (#4716)
+- perf(help): literal fast path for unclosed-bracket topics; skip listing layout for topic operands (#3232 help) (#4769)
+- perf(redirect): skip the second /dev/null open of a probed redirect (#3232 expw/redir) (#4777)
+- perf(executor): zero-clone &&/|| operand execution and alias-free pipeline stages (Refs #3232) (#4783)
+- perf(cond): zero-alloc fast path for plain [[ -n/-z ]] and unquoted [[ ==/!= ]] leaves (Refs #3232) (#4785)
+- perf(expw): fast paths for plain scalar length, literal replacement, and literal default/alt words (Refs #3232) (#4786)
+- perf(redir/echo): fast-path literal /dev/null discard, >&N direct write, and zero-clone echo (#4795)
+- perf(printf): zero-clone args, lazy locale guard/prefix, and skip OrderedOutputLog on redirect-free printf -v (#4796)
+- perf(test): unlock bare [ ]/test fast path for quoted, braced, and compound forms (#4799)
+- perf(executor): unlock dormant non-interactive fast paths via aliases_inactive() (#4800)
+- perf(fn): trim function call frame overhead (positional swap, single def-loc, lazy stdin/streamed/debugger/locals) (#4805)
+- perf(declare): skip listing-only dynamic sync/views/underlay on operand-carrying declare/typeset/local (#4808)
+- perf(procsub): materialize finite builtin input <(...) producers in-process (#4818)
+- perf(shift): zero-alloc fast path for redirect-free in-range shift (#4820)
+- perf(expand): avoid double range expansion in has_brace_expansion and fast-return bare brace ranges (#4822)
+- perf(exec): fast-path static ASCII case arms, catch-all star, and redirect-free brace groups (#4825)
+- perf(arith): zero-alloc compiled scalar fast path and O(log e) binary pow (#4943)
+- perf(nameref): zero-alloc borrowed nameref resolution for scalar reads (#4951)
+- perf(expand): zero-alloc anchored prefix/suffix and O(n) single-star glob patsub fast paths (Refs #4324, #3232) (#4964)
+- perf(printf): zero-alloc spec parsing, borrowed precision truncation, and stack integer formatting (Refs #3232) (#4970)
+- perf(printf): zero-alloc %b/%q escaping and borrowed integer/char-constant parsing (Refs #3232) (#4972)
+- perf(expand): ASCII fast paths for simple case transforms, @Q reusable quoting, and literal & replacement (Refs #4324, #3232) (#4974)
+- perf(echo): zero-alloc streaming escape expansion and borrowed operand path (Refs #3232) (#4978)
+- perf(getopts): borrow optstring/variable, eliminate Vec<char> and redundant env writes (Refs #3232) (#4981)
+- perf(export): zero-alloc fast path for plain scalar NAME=value assignments (Refs #3232) (#4983)
+- perf(eval): zero-alloc operand path, plain assignment fast path, and ASCII/alias guards (Refs #3232) (#4984)
+- perf(pwd): eliminate redundant canonicalize syscalls and PathBuf/String clones (Refs #3232) (#4985)
+- perf(test): extend fast_test_eval to 4-7 arg compound -a/-o expressions (Refs #3232) (#4987)
+- perf(set): reuse positional_params in place for set -- and skip listing views when args present (Refs #3232) (#4989)
+- perf(hash): zero-alloc fast path for plain hash -r (Refs #3232) (#4992)
+- perf(pushd): stream polite dir display, lazy readonly prefix, and skip syscalls on dirs -c / clean paths (Refs #4324, #3232) (#4994)
+- perf(alias): zero-alloc fast paths for alias/unalias definitions and streamed listing (Refs #4324, #3232) (#5001)
+- perf(command): zero-alloc fast paths for command -v/-V and type option prescan (Refs #4324, #3232) (#5003)
+- perf(executor): fast-path session_env lookups and local_helpers dispatch (Refs #4324, #3232) (#5006)
+- perf(unset): zero-alloc fast path for plain scalar/absent unset (Refs #4324, #3232) (#5015)
+- perf(cd): eliminate redundant path allocations and erased-component scans (Refs #4324, #3232) (#5022)
+- perf(arith): eliminate per-eval allocations in let and scalar arithmetic parser (Refs #4324, #3232) (#5026)
+- perf(getopts): zero-alloc scalar bind fast path and stack-formatted OPTIND/offset (Refs #4324, #3232) (#5031)
+- perf(set/shopt): option state without per-call rebuilds (Refs #3232) (#5033)
+- perf(expand): word-expansion hot paths skip copies and collects (Refs #3232) (#5034)
+- perf(redir): fast lanes for common redirections (Refs #3232) (#5035)
+- perf(printf): compile the format once, model line-buffered stdout, native float fast paths (Refs #3232) (#5036)
+- perf(read): read builtin hot paths (Refs #3232) (#5038)
+- perf(pattern): test the ASCII scan before resolving the locale (Refs #3232) (#5039)
+- perf(declare): declare -i evaluates each assignment once (Refs #3232) (#5040)
+- perf(mapfile): skip the array re-read after a callback that left it unchanged (Refs #3232) (#5041)
+- perf(extglob): eliminate per-match Vec<char> and Vec<Vec<char>> allocations (Refs #4324, #3232) (#5044)
+- perf(arrays): zero-alloc fast lane for simple var and binary arith subscripts (Refs #4324, #3232) (#5051)
+- perf(arrays): zero-alloc fast lane for write-side var/arith subscripts and Cow values (Refs #4324, #3232) (#5053)
+- perf(executor): stop copying the heredoc stdin buffer in loop bodies (Refs #3232, #4324) (#5056)
+- perf(expand): fast lane for plain $var/${var}/${#var} and zero-hoist assignment RHS (#5061)
+- perf(test): zero-alloc is_marked and fast-path -v/-R/-o (#5065)
+- perf(patsub): hoist shopt flags, Cow plain pattern/repl, and gate debug strip (#5066)
+- perf(expand): glob substitution, brace products and array lengths stop rescanning whole values (#5069)
+- perf(startup): stop losing 15-50 ms per launch growing the fd table (Refs #3232) (#5081)
+- perf(expand): zero-alloc ASCII fast paths and skip terminated brace format (#5088)
+- perf(declare): O(1) array element append & zero-alloc scalar assign (#5095)
+- perf(expand): array slices, field splits into arrays, element unset and short ${...} assignments (stacked on #5069) (#5101)
+- perf(read): make read -d/-n/-N linear when they split a multibyte character (Refs #3232) (#5103)
+- perf(glob): zero-alloc ASCII byte matcher & stack buffers in strmatch (#5105)
+- perf(redir): index the fd table and open input files once (Refs #3232) (#5106)
+- perf(subscript): binary +/- index & double-quoted plain-name fast paths (#5109)
+- perf(assign): in-place marks-free scalar & integer += fast path (#5115)
+- perf(ast_exec): gate per-command time/if/loop probes on first word & alias state (#5120)
+- perf(comsub): faster $(<file) and cheaper $(...) boundaries (Refs #3232) (#5121)
+- perf(mapfile): hoist attribute check and zero-copy skip/NUL fast path (#5125)
+- perf(redir): avoid rewriting plain echo and printf output redirects (Refs #3232) (#5130)
+- perf(procsub): reduce Linux producer spawn and wait latency (Refs #3232) (#5131)
+- perf(shopt): reuse updated bits for each state and BASHOPTS write (Refs #3232) (#5134)
+- perf(expand): borrow the arithmetic prescan environment until an overlay is needed (Refs #3232) (#5154)
+
+### 修复（62 单）
+
+- fix(case): keep bracketed backslash member with quoted-quote in case patterns (#4509) (#4510)
+- fix(builtins): remove unused dead_code constants in complete/mod.rs (#4673)
+- fix(arithmetic): handle non-fatal ${#arr[@]} nounset errors in (( )) and for (( )) (#4693)
+- fix(expansion): avoid double-expanding pattern/replacement in indirect positional patsub (#4694)
+- fix(fd): promote ambient fd>=3 text endpoints in place so children share read offset (#4698)
+- fix(pattern): dequote the POSIX class-name span in the shared bracket matcher (#4702)
+- fix(completion): GNU wire bytes for the match list, TAB after a word-break character, and ambiguous lists (rubash#4685, refs #2905) (#4703)
+- fix(command_prepare): strip unquoted leading backslash escape on command words (#4709)
+- fix(completion): complete and insert quoted words the way readline does (refs #4686) (#4713)
+- fix(printf): line-buffer stdout across segments in merged streams (#4727)
+- fix(eval): do not treat backslash as escape inside ordinary single quotes (#4728)
+- fix(executor): add mosh to the namespace-bridge argv exemption (#4748)
+- fix(signals): deliver SIGCONT to rubash mailbox so CONT trap fires (#4752)
+- fix(executor): collapse 3+ leading slashes in external argument path normalization (Refs #4743) (#4753)
+- fix(dev): expose virtual /dev directory body for test -d and glob enumeration (Refs #4744) (#4754)
+- fix(executor): propagate shell root markers across nested child shells (Refs #4742) (#4756)
+- fix(completion): display readline printable_part for filename-flavored completions (#4761)
+- fix(pipeline): close dead-pipe stdout read end for external stages (Refs #4620) (#4762)
+- fix(builtins): preserve operand-order stderr/stdout interleaving for alias, hash, and shopt (Refs #4677) (#4764)
+- fix(expansion): expand nested substitutions in array subscript arithmetic (#4768) (#4770)
+- fix(completion): preserve unquoted backslash path separators in word dequote (#4763) (#4771)
+- fix(executor): mid-word backslash command-word fallback, rule (b) (Refs #4755) (#4775)
+- fix(jobs): publish Running immediately for kill -s CONT %job on non-Unix job-control jobs (#4778)
+- fix(interactive): preserve C-n/C-o/C-p/C-r history replay controls on piped stdin (#4779)
+- fix(executor): share preopened FileFd description for in-list stdio dup (#4719) (#4817)
+- fix(declare): preserve 128-bucket assoc conversion on compound/element declare -A/-gA (#4681) (#4819)
+- fix(expansion): support direct and indirect special-parameter transforms (Refs #4842) (#4843)
+- fix(expansion): resolve special targets in indirect patsub and fix $# shortest/longest prefix-suffix split (Refs #4846) (#4849)
+- fix(expansion): skip literal-tail prune under nocasematch and advance UTF-8 tail search by char (#4860)
+- fix(exec): saturate SHLVL decrement at i64::MIN to clamp to 0 (#4864)
+- fix(executor): require unquoted declaration builtin head for W_ASSIGNMENT/PF_ASSIGNRHS (Refs #4831) (#4867)
+- fix(exec): gate unix-only spawn_and_options imports with #[cfg(unix) (#4871)
+- fix(parser): reject compound assignments after quoted declaration builtin heads (Refs #4870) (#4874)
+- fix(executor): memoize = default-assignment alternate for array elements (Refs #4678) (#4875)
+- fix(expand): handle indirect @/* and arr[@]/arr[*] transforms in assignment RHS (#4883)
+- fix(fd): open Windows append redirects with GENERIC_WRITE + EOF seek for MSYS children (Refs #4793) (#4888)
+- fix(expand): treat scalar '()' values as scalars in nounset subscript checks and ${!name[@]} keys (Refs #4689) (#4892)
+- fix(redirect,expand): preserve POSIX/unset-IFS space redirect targets and quoted-null anchoring (Refs #4891) (#4898)
+- fix(eval): route parse-error diagnostics through fd-2 redirect table (Refs #4895) (#4901)
+- fix(read): treat closed pipe EOF as ready and preserve vars on read -t 0 (Refs #4894) (#4903)
+- fix(pipeline): isolate read -t subshell vars and preserve followup redirects (Refs #4893) (#4904)
+- fix(invocation): continue option parsing after -s and drop -- marker (#4910)
+- fix(assignment): keep parenthesized scalar text as scalar on += and preserve element 0 on +=(...) (Refs #4921) (#4923)
+- fix(pipeline): stream output-redirected compound/builtin tails without re-routing compound redirects (Refs #4925) (#4928)
+- fix(stdin): measure actual child stdin consumption in comsub and pipeline stage 0 (Refs #4924) (#4929)
+- fix(init): present $HOME in the POSIX form $PWD uses on Windows (#4936)
+- fix(complete): return static complete -W candidates after trailing = (Refs #4934) (#4944)
+- fix(pipeline): restore resolved nameref target after timed read followup (Refs #4939) (#4945)
+- fix(init): import extglob functions on internal respawn after extglob is disabled (#4965)
+- fix(expand): expand leading unquoted tilde in parameter pattern words (#4976)
+- fix(expansion): preserve embedded indirect arr[@]/@ boundaries and special-target nounset (Refs #4833) (#4988)
+- fix(fd_setup): drop unused use super::* in pin_and_anchor.rs (#4999)
+- fix(printf): a width or precision digit run past usize is an overflow, as in bash 5.3.20 (Refs #3232) (#5037)
+- fix(expand): protect quoted IFS whitespace when IFS is unset (Refs #4683) (#5071)
+- fix(redir): open echo/printf targets once; faster lowest-free-fd search (Refs #3232) (#5082)
+- fix(pipeline): stream external command stdout directly to active stage pipe (Refs #5080) (#5089)
+- fix(read): stop fd-0 Text/ProcessSubstitution EOF from falling through to FUNCTION_STDIN (#5116)
+- fix(heredoc): restore repeated numbered-heredoc bindings in reverse order (#5119)
+- fix(comsub): bracket exit_trap_ran across in-place comsub fast paths (#5123)
+- fix(expand): decouple name lifetime in plain_scalar_value_ref (unblock main) (#5137)
+- fix(expand): do not bypass nameref target name for ${!nr} in typed_parameter (#5143)
+- fix: gate fd naming lookup on Unix or tests (#5144)
+
+### 重构与内部（197 单）
+
+以模块拆分/搬移为主的结构类 PR（纯搬移为主，逐张经行多重集对账与非 test 口径构建面复核），编号清单：
+
+#4674, #4676, #4687, #4695, #4700, #4701, #4704, #4705, #4706, #4710, #4711, #4714, #4722, #4731, #4765, #4766,
+#4767, #4772, #4773, #4776, #4781, #4784, #4787, #4790, #4806, #4812, #4813, #4826, #4827, #4828, #4829, #4830,
+#4832, #4834, #4836, #4837, #4838, #4839, #4840, #4841, #4844, #4845, #4847, #4848, #4850, #4851, #4852, #4853,
+#4854, #4855, #4856, #4858, #4859, #4861, #4866, #4868, #4869, #4872, #4873, #4876, #4877, #4878, #4882, #4884,
+#4885, #4886, #4887, #4889, #4890, #4896, #4899, #4900, #4902, #4905, #4908, #4911, #4912, #4915, #4916, #4917,
+#4918, #4919, #4920, #4922, #4926, #4933, #4937, #4938, #4941, #4942, #4947, #4948, #4949, #4950, #4953, #4954,
+#4957, #4960, #4961, #4962, #4963, #4966, #4967, #4968, #4969, #4971, #4973, #4975, #4977, #4979, #4980, #4982,
+#4986, #4990, #4991, #4993, #4995, #4996, #4998, #5002, #5004, #5005, #5007, #5008, #5009, #5010, #5012, #5013,
+#5014, #5016, #5018, #5019, #5021, #5023, #5025, #5027, #5028, #5029, #5030, #5032, #5042, #5043, #5045, #5047,
+#5050, #5052, #5055, #5057, #5059, #5060, #5062, #5064, #5067, #5068, #5070, #5072, #5073, #5074, #5075, #5076,
+#5077, #5078, #5079, #5083, #5084, #5085, #5086, #5087, #5090, #5091, #5092, #5093, #5096, #5098, #5099, #5100,
+#5102, #5104, #5107, #5108, #5110, #5111, #5112, #5113, #5117, #5118, #5126, #5127, #5129, #5136, #5141, #5145,
+#5146, #5153, #5156, #5157, #5159
+
+### 其他（9 单）
+
+- ecosuite(modernish): vendor the pinned suite, drive the full chain to its death point, record the verdicts (Refs #2902) (#4692)
+- chore(release): automated version bump script (five-piece set) (#4741)
+- test(issue2235): run marker touch before printf in overwritten procsub pin (Refs #4811) (#4824)
+- test(path): give each i164_fixture_root call a unique temp directory (#4865)
+- docs: update 4 stale conditional_command.rs path references (#4881)
+- test(issue1649): bound BASH_MONOSECONDS tick delta against Instant elapsed (Refs #4897) (#4906)
+- test(regression): align issue_759 dirs -l -v assertion with GNU bash after #4936 (#4946)
+- test(eval): add pipeline neighbor pin for #4895 diagnostic redirect (Refs #4895) (#4952)
+- test(issue2793): drain full HTTP request headers in loopback server before closing (Refs #2793) (#5046)
+
 ## [1.5.8] - 2026-12-18
 
 ### 新功能

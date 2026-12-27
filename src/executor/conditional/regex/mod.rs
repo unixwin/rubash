@@ -145,11 +145,13 @@ pub(super) fn conditional_regex_cache_store(
 }
 
 pub(super) fn contains_extglob_pattern(pattern: &str) -> bool {
-    let mut chars = pattern.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if matches!(ch, '@' | '*' | '+' | '?' | '!') && chars.peek() == Some(&'(') {
+    let bytes = pattern.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i + 1] == b'(' && matches!(bytes[i], b'@' | b'*' | b'+' | b'?' | b'!') {
             return true;
         }
+        i += 1;
     }
     false
 }
@@ -166,6 +168,16 @@ pub(super) fn contains_extglob_pattern(pattern: &str) -> bool {
 /// quoted spans are skipped as units, and only an operator character met
 /// in the remaining unquoted text counts.
 pub(super) fn raw_rhs_has_unquoted_extglob_group(raw: &str) -> bool {
+    if !contains_extglob_pattern(raw) {
+        return false;
+    }
+    if !raw
+        .as_bytes()
+        .iter()
+        .any(|&b| matches!(b, b'\\' | b'$' | b'\'' | b'"' | b'`'))
+    {
+        return true;
+    }
     let chars: Vec<char> = raw.chars().collect();
     let mut index = 0;
     while index < chars.len() {

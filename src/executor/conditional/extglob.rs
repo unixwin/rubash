@@ -17,9 +17,11 @@ pub(crate) fn extglob_case_pattern_matches(pattern: &str, word: &str) -> bool {
         let word = stage_word_match_units(word, byte_locale);
         return extglob_matches_at_with_case(&pattern, 0, &word, 0, false);
     }
-    let pattern: Vec<char> = pattern.chars().collect();
-    let word: Vec<char> = word.chars().collect();
-    extglob_matches_at(&pattern, 0, &word, 0)
+    with_str_chars(pattern, |pat_chars| {
+        with_str_chars(word, |word_chars| {
+            extglob_matches_at(pat_chars, 0, word_chars, 0)
+        })
+    })
 }
 
 pub(in crate::executor) fn extglob_case_pattern_matches_nocase(pattern: &str, word: &str) -> bool {
@@ -31,9 +33,11 @@ pub(in crate::executor) fn extglob_case_pattern_matches_nocase(pattern: &str, wo
         let word = stage_word_match_units(word, byte_locale);
         return extglob_matches_at_with_case(&pattern, 0, &word, 0, true);
     }
-    let pattern: Vec<char> = pattern.chars().collect();
-    let word: Vec<char> = word.chars().collect();
-    extglob_matches_at_with_case(&pattern, 0, &word, 0, true)
+    with_str_chars(pattern, |pat_chars| {
+        with_str_chars(word, |word_chars| {
+            extglob_matches_at_with_case(pat_chars, 0, word_chars, 0, true)
+        })
+    })
 }
 
 /// Word-hoisted twin of [`extglob_case_pattern_matches`]: stages only the
@@ -52,8 +56,9 @@ pub(crate) fn extglob_case_pattern_matches_with_word_chars(
         let word: String = word_chars.iter().collect();
         return extglob_case_pattern_matches(pattern, &word);
     }
-    let pattern_chars: Vec<char> = pattern.chars().collect();
-    extglob_matches_at(&pattern_chars, 0, word_chars, 0)
+    with_str_chars(pattern, |pattern_chars| {
+        extglob_matches_at(pattern_chars, 0, word_chars, 0)
+    })
 }
 
 /// Nocase twin of [`extglob_case_pattern_matches_with_word_chars`].
@@ -68,8 +73,25 @@ pub(in crate::executor) fn extglob_case_pattern_matches_nocase_with_word_chars(
         let word: String = word_chars.iter().collect();
         return extglob_case_pattern_matches_nocase(pattern, &word);
     }
-    let pattern_chars: Vec<char> = pattern.chars().collect();
-    extglob_matches_at_with_case(&pattern_chars, 0, word_chars, 0, true)
+    with_str_chars(pattern, |pattern_chars| {
+        extglob_matches_at_with_case(pattern_chars, 0, word_chars, 0, true)
+    })
+}
+
+#[inline]
+fn with_str_chars<R>(s: &str, f: impl FnOnce(&[char]) -> R) -> R {
+    const STACK_CAP: usize = 128;
+    if s.len() <= STACK_CAP {
+        let mut buf = ['\0'; STACK_CAP];
+        let mut len = 0;
+        for ch in s.chars() {
+            buf[len] = ch;
+            len += 1;
+        }
+        return f(&buf[..len]);
+    }
+    let owned: Vec<char> = s.chars().collect();
+    f(&owned)
 }
 
 pub(in crate::executor) fn extglob_group_end(pattern: &[char], open_idx: usize) -> Option<usize> {
@@ -241,6 +263,82 @@ pub(in crate::executor) fn extglob_matches_at_with_case(
     }
 }
 
+/// Whether `alt` contains only plain literal characters (no glob wildcards,
+/// bracket expressions, escapes, or nested extglob groups), so it can only
+/// match a slice of exact length `alt.len()`.
+#[inline]
+fn is_plain_extglob_literal(alt: &[char]) -> bool {
+    !alt.iter().any(|&c| {
+        matches!(
+            c,
+            '*' | '?' | '[' | '\\' | '(' | crate::executor::markers::CTLESC
+        )
+    })
+}
+
+#[inline]
+fn plain_literal_matches(alt: &[char], slice: &[char], nocase: bool) -> bool {
+    if alt.len() != slice.len() {
+        return false;
+    }
+    if !nocase {
+        return alt == slice;
+    }
+    alt.iter().zip(slice.iter()).all(|(&a, &b)| {
+        if a == b {
+            true
+        } else if a.is_ascii() && b.is_ascii() {
+            a.eq_ignore_ascii_case(&b)
+        } else {
+            a.to_lowercase().eq(b.to_lowercase())
+        }
+    })
+}
+
+/// Iterate each `|`-delimited alternative slice of an extglob inner pattern
+/// without heap allocation, stopping early if `visit` returns `true`.
+fn any_extglob_alternative(inner: &[char], mut visit: impl FnMut(&[char]) -> bool) -> bool {
+    let mut seg_start = 0usize;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < inner.len() {
+        match inner[i] {
+            // GNU lib/glob/sm_loop.c:676 PATSCAN skips `\` + char pairs
+            // while scanning a patlist: an escaped character is never a
+            // split point and never moves the paren depth (rubash#3231,
+            // rubash#3189).
+            '\\' | crate::executor::markers::CTLESC if i + 1 < inner.len() => {
+                i += 2;
+                continue;
+            }
+            // PATSCAN requires bnest == 0 for both the `|` split
+            // (sm_loop.c:749-751) and paren counting (sm_loop.c:739-746).
+            '[' => {
+                let close = extglob_bracket_scan_end(inner, i);
+                i = if close < inner.len() {
+                    close + 1
+                } else {
+                    close
+                };
+                continue;
+            }
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            '|' if depth == 0 => {
+                if visit(&inner[seg_start..i]) {
+                    return true;
+                }
+                seg_start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    // Keep empty alternatives: GNU PATSCAN splits `@(|foo)` into an empty
+    // first alternative and `foo` (extglob3.tests `@(|foo)*`).
+    visit(&inner[seg_start..])
+}
+
 /// Try matching inner pattern against word[w..w+len] for all valid lengths >= min_len,
 /// calling `found` with the matched length. Returns true if any succeeds.
 /// The inner pattern may contain `|` for alternation (e.g., `a|b`).
@@ -252,87 +350,23 @@ pub(in crate::executor) fn extglob_try_inner_lengths_with_case<F: Fn(usize) -> b
     nocase: bool,
     found: F,
 ) -> bool {
-    // Split inner on '|' for alternation
-    let alternatives = extglob_split_alternatives(inner);
     let remaining = word.len() - w;
-    for alt in &alternatives {
+    any_extglob_alternative(inner, |alt| {
+        if is_plain_extglob_literal(alt) {
+            let len = alt.len();
+            return len >= min_len
+                && len <= remaining
+                && plain_literal_matches(alt, &word[w..w + len], nocase)
+                && found(len);
+        }
         for len in min_len..=remaining {
             let slice = &word[w..w + len];
             if extglob_matches_at_with_case(alt, 0, slice, 0, nocase) && found(len) {
                 return true;
             }
         }
-    }
-    false
-}
-
-/// Split an extglob inner pattern on '|' to get alternatives.
-pub(in crate::executor) fn extglob_split_alternatives(inner: &[char]) -> Vec<Vec<char>> {
-    let mut result = Vec::new();
-    let mut current = Vec::new();
-    let mut depth = 0;
-    let mut i = 0;
-    while i < inner.len() {
-        let ch = inner[i];
-        match ch {
-            // GNU lib/glob/sm_loop.c:676 PATSCAN skips `\` + char pairs
-            // while scanning a patlist: an escaped character is never a
-            // split point and never moves the paren depth. Quoted
-            // characters inside a group reach the pattern in this
-            // escaped spelling (pathexp.c:212 quote_string_for_globbing),
-            // so `\|` is literal text and `\(`/`\)` are literal parens
-            // (rubash#3231). The same holds for the CTLESC spelling of a
-            // quoted char (parse.y:5694-5706): `CTLESC |` is one literal
-            // `|` — splitting there left a dangling CTLESC and a broken
-            // alternative (rubash#3189). extglob_group_end above skips
-            // pairs the same way; this splitter must agree with it.
-            '\\' | crate::executor::markers::CTLESC if i + 1 < inner.len() => {
-                current.push(ch);
-                current.push(inner[i + 1]);
-                i += 1;
-            }
-            // PATSCAN requires bnest == 0 for both the `|` split
-            // (sm_loop.c:749-751) and paren counting (sm_loop.c:739-746):
-            // a `|` inside a bracket expression is member data, not an
-            // alternative boundary, and parens inside a bracket do not
-            // move the depth. Copy the whole bracket span as data.
-            '[' => {
-                let close = extglob_bracket_scan_end(inner, i);
-                let end = if close < inner.len() {
-                    close + 1
-                } else {
-                    close
-                };
-                current.extend_from_slice(&inner[i..end]);
-                i = end;
-                continue;
-            }
-            '(' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' => {
-                depth -= 1;
-                current.push(ch);
-            }
-            '|' if depth == 0 => {
-                result.push(std::mem::take(&mut current));
-            }
-            _ => {
-                current.push(ch);
-            }
-        }
-        i += 1;
-    }
-    // Keep empty alternatives: GNU PATSCAN splits `@(|foo)` into an empty
-    // first alternative and `foo`, and the empty alternative matches the empty
-    // string (extglob3.tests `@(|foo)*` matches plain files). Dropping it
-    // made the whole group unable to match zero characters.
-    result.push(current);
-    if result.is_empty() {
-        result.push(inner.to_vec());
-    }
-    result
+        false
+    })
 }
 
 /// Match zero or more occurrences of inner, then rest of pattern.
@@ -348,11 +382,15 @@ pub(in crate::executor) fn extglob_match_star_at_with_case(
     if extglob_matches_at_with_case(pattern, rest, word, w, nocase) {
         return true;
     }
-    // Split inner on '|' for alternation
-    let alternatives = extglob_split_alternatives(inner);
-    // Try consuming one or more
     let remaining = word.len() - w;
-    for alt in &alternatives {
+    any_extglob_alternative(inner, |alt| {
+        if is_plain_extglob_literal(alt) {
+            let len = alt.len();
+            return len >= 1
+                && len <= remaining
+                && plain_literal_matches(alt, &word[w..w + len], nocase)
+                && extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase);
+        }
         for len in 1..=remaining {
             if extglob_matches_at_with_case(alt, 0, &word[w..w + len], 0, nocase)
                 && extglob_match_star_at_with_case(inner, pattern, rest, word, w + len, nocase)
@@ -360,8 +398,8 @@ pub(in crate::executor) fn extglob_match_star_at_with_case(
                 return true;
             }
         }
-    }
-    false
+        false
+    })
 }
 
 /// Match negation: word at w must NOT match inner, then rest must match.
@@ -374,12 +412,15 @@ pub(in crate::executor) fn extglob_match_negation_at_with_case(
     nocase: bool,
 ) -> bool {
     // For negation, try every possible remainder; if inner doesn't match that prefix, check rest
-    let alternatives = extglob_split_alternatives(inner);
     for split in w..=word.len() {
         let slice = &word[w..split];
-        let any_alt_matches = alternatives
-            .iter()
-            .any(|alt| extglob_matches_at_with_case(alt, 0, slice, 0, nocase));
+        let any_alt_matches = any_extglob_alternative(inner, |alt| {
+            if is_plain_extglob_literal(alt) {
+                plain_literal_matches(alt, slice, nocase)
+            } else {
+                extglob_matches_at_with_case(alt, 0, slice, 0, nocase)
+            }
+        });
         if !any_alt_matches {
             // This part doesn't match any alternative - good for negation
             // Check if rest of pattern matches remaining word

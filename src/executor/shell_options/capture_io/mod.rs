@@ -209,6 +209,12 @@ pub(in crate::executor) fn set_stdout_capture_budget(budget: Option<usize>) {
     STDOUT_CAPTURE_BUDGET.with(|slot| *slot.borrow_mut() = budget);
 }
 
+/// rubash#5080: whether the active capture frame has a dead-pipe byte budget
+/// armed (downstream pipeline stage never reads stdin).
+pub(in crate::executor) fn stdout_capture_budget_armed() -> bool {
+    STDOUT_CAPTURE_BUDGET.with(|budget| budget.borrow().is_some())
+}
+
 /// rubash#4445: how many of the next `len` capture bytes fit the
 /// active frame's dead-pipe budget (all of them when no budget is
 /// armed). Consumes the budget for the returned count; the caller
