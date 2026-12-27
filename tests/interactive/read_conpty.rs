@@ -23,6 +23,7 @@
 //! The driver skips itself (exit 2) wherever pywinpty is missing — the
 //! console face needs a real console host and cannot run on a pipe.
 
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 const DRIVER: &str = "tests/interactive/support/conpty_read_probe.py";
@@ -133,6 +134,51 @@ fn conpty_deadline_contract_faces() {
 #[test]
 fn conpty_ctrld_read_eof_niubash684() {
     run_conpty_legs(&["ctrld-read-eof", "ctrld-midline-flush"]);
+}
+
+/// rubash#5199: the console's VT input mode keeps an arrow sequence byte-wise
+/// for `read -rsn1`, including a bare ESC and a producer that releases the
+/// sequence in separate writes. The pipe leg below guards the non-console
+/// path against being changed while fixing the ConPTY mode.
+#[test]
+fn issue5199_read_n_preserves_escape_bytes() {
+    run_conpty_legs(&[
+        "issue5199-arrow-bytes",
+        "issue5199-bare-escape",
+        "issue5199-split-escape",
+    ]);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args([
+            "-c",
+            "IFS= read -rsn1 k; rc=$?; printf -v q '%q' \"$k\"; echo E5199#pipe#RC=$rc#L=${#k}#Q=$q",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn the pipe regression shell");
+    child
+        .stdin
+        .take()
+        .expect("pipe regression shell stdin was not piped")
+        .write_all(b"\x1b")
+        .expect("failed to send ESC through the pipe");
+    let output = child
+        .wait_with_output()
+        .expect("failed waiting for the pipe regression shell");
+    assert!(
+        output.status.success(),
+        "pipe ESC read failed: stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("E5199#pipe#RC=0#L=1#Q=$'\\E'"),
+        "pipe ESC was not preserved: stdout={:?} stderr={:?}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// The whole suite in one pass — same legs, one ConPTY session per leg, the

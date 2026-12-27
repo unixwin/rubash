@@ -1160,6 +1160,7 @@ pub fn is_char_device_handle(h: HANDLE) -> bool {
 
 const ENABLE_LINE_INPUT: DWORD = 0x0002;
 const ENABLE_ECHO_INPUT: DWORD = 0x0004;
+const ENABLE_VIRTUAL_TERMINAL_INPUT: DWORD = 0x0200;
 
 /// Guard that switches a console input handle to per-character reads for the
 /// duration of a `read` builtin call. cooked mode (ENABLE_LINE_INPUT) makes
@@ -1230,9 +1231,17 @@ pub fn enter_console_onechar_mode(h: HANDLE) -> Option<ConsoleOnecharGuard> {
         return None;
     }
     let saved = mode;
-    let raw = mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+    // High-level console input only emits the VT escape bytes for enhanced
+    // keys when ENABLE_VIRTUAL_TERMINAL_INPUT is set. Without it, a ConPTY
+    // arrow key remains a console key event and ReadFile never returns the
+    // leading ESC to `read -n` (rubash#5199). Keep the old raw-mode fallback
+    // for console hosts that do not support the Windows 10 VT input flag.
+    let raw = (mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
     if unsafe { sys_set_console_mode(h, raw) } == 0 {
-        return None;
+        let legacy_raw = mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
+        if unsafe { sys_set_console_mode(h, legacy_raw) } == 0 {
+            return None;
+        }
     }
     Some(ConsoleOnecharGuard {
         handle: h,

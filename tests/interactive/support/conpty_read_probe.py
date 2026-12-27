@@ -240,6 +240,66 @@ def leg_ctrld_read_eof(s):
     assert line, "shell did not survive the read EOF"
 
 
+def leg_issue5199_arrow_bytes(s):
+    # rubash#5199: ENABLE_VIRTUAL_TERMINAL_INPUT must expose the arrow's
+    # ESC-prefixed VT sequence to ReadFile. The first read owns ESC and the
+    # following -n2 read owns the remaining `[B` bytes.
+    s.write(
+        "IFS= read -rsn1 -t 2 first; rc1=$?; "
+        "IFS= read -rsn2 -t 2 rest; rc2=$?; "
+        "printf -v q1 '%q' \"$first\"; printf -v q2 '%q' \"$rest\"; "
+        'echo "E5199#arrow#RC1=$rc1#L1=${#first}#Q1=$q1#RC2=$rc2#L2=${#rest}#Q2=$q2"\r'
+    )
+    time.sleep(0.35)
+    s.write("\x1b[B")
+    line = s.marker("E5199#arrow#")
+    assert line and "RC1=0" in line and "L1=1" in line and "Q1=$'\\E'" in line, (
+        f"leading ESC was lost: {line!r}"
+    )
+    assert line and "RC2=0" in line and "L2=2" in line and "Q2=\\[B" in line, (
+        f"arrow suffix was not preserved: {line!r}"
+    )
+
+
+def leg_issue5199_bare_escape(s):
+    # A bare ESC is data too. It must not be held as a readline prefix or
+    # discarded by the console input layer.
+    s.write(
+        "IFS= read -rsn1 -t 2 key; rc=$?; printf -v q '%q' \"$key\"; "
+        'echo "E5199#bare#RC=$rc#L=${#key}#Q=$q"\r'
+    )
+    time.sleep(0.35)
+    s.write("\x1b")
+    line = s.marker("E5199#bare#")
+    assert line and "RC=0" in line and "L=1" in line and "Q=$'\\E'" in line, (
+        f"bare ESC was lost: {line!r}"
+    )
+
+
+def leg_issue5199_split_escape(s):
+    # The sequence remains byte-wise when the producer releases ESC, `[`,
+    # and `B` in separate input writes.
+    s.write(
+        "IFS= read -rsn1 -t 2 first; rc1=$?; "
+        "IFS= read -rsn2 -t 2 rest; rc2=$?; "
+        "printf -v q1 '%q' \"$first\"; printf -v q2 '%q' \"$rest\"; "
+        'echo "E5199#split#RC1=$rc1#L1=${#first}#Q1=$q1#RC2=$rc2#L2=${#rest}#Q2=$q2"\r'
+    )
+    time.sleep(0.35)
+    s.write("\x1b")
+    time.sleep(0.2)
+    s.write("[")
+    time.sleep(0.2)
+    s.write("B")
+    line = s.marker("E5199#split#")
+    assert line and "RC1=0" in line and "L1=1" in line and "Q1=$'\\E'" in line, (
+        f"split leading ESC was lost: {line!r}"
+    )
+    assert line and "RC2=0" in line and "L2=2" in line and "Q2=\\[B" in line, (
+        f"split arrow suffix was not preserved: {line!r}"
+    )
+
+
 def leg_ctrld_midline_flush(s):
     # niubash#684: Ctrl-D mid-line is the VEOF flush — the buffered
     # prefix and the rest of the line form ONE record ("abcdef"),
@@ -265,6 +325,9 @@ LEGS = {
     "t-no-input": leg_t_no_input,
     "ctrld-read-eof": leg_ctrld_read_eof,
     "ctrld-midline-flush": leg_ctrld_midline_flush,
+    "issue5199-arrow-bytes": leg_issue5199_arrow_bytes,
+    "issue5199-bare-escape": leg_issue5199_bare_escape,
+    "issue5199-split-escape": leg_issue5199_split_escape,
 }
 
 
