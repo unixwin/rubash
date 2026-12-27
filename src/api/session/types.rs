@@ -1,7 +1,4 @@
-use std::path::PathBuf;
-
 use super::super::diagnostic::Diagnostic;
-use super::super::syntax::{self, SyntaxView};
 
 /// How a run ended, as a value the host acts on (§5.2): an
 /// embedding host decides whether an exit request closes the
