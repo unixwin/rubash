@@ -117,3 +117,42 @@ printf 'RC=%d\\n%s\\n' \"$rc\" \"$out\"
         "expected translated entry second, got {lines:?}"
     );
 }
+
+#[test]
+fn issue4677_complete_print_interleaves_missing_and_known_names() {
+    let (status, stdout, stderr) =
+        run_script("complete -W 'fast slow' good\ncomplete -p absent good missing good 2>&1\n");
+    assert_eq!(status, Some(1));
+    assert!(stderr.is_empty(), "{stderr:?}");
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout:?}");
+    assert!(lines[0].ends_with("complete: absent: no completion specification"));
+    assert_eq!(lines[1], "complete -W 'fast slow' good");
+    assert!(lines[2].ends_with("complete: missing: no completion specification"));
+    assert_eq!(lines[3], lines[1]);
+}
+
+#[test]
+fn issue4677_compopt_preserves_operand_order_inside_command_substitution() {
+    let (status, stdout, stderr) = run_script(
+        "complete -o filenames -W 'fast slow' good\n\
+         output=$(compopt good absent good 2>&1)\n\
+         rc=$?; printf '%s\\n' \"$output\"; exit \"$rc\"\n",
+    );
+    assert_eq!(status, Some(1));
+    assert!(stderr.is_empty(), "{stderr:?}");
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 3, "{stdout:?}");
+    assert!(lines[0].starts_with("compopt ") && lines[0].ends_with(" good"));
+    assert!(lines[1].ends_with("compopt: absent: no completion specification"));
+    assert_eq!(lines[2], lines[0]);
+}
+
+#[test]
+fn issue4677_complete_keeps_separate_output_channels() {
+    let (status, stdout, stderr) =
+        run_script("complete -W 'fast slow' good\ncomplete -p absent good\n");
+    assert_eq!(status, Some(1));
+    assert_eq!(stdout, "complete -W 'fast slow' good\n");
+    assert!(stderr.ends_with("complete: absent: no completion specification\n"));
+}
