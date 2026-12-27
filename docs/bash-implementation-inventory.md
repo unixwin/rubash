@@ -470,9 +470,9 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `lib/termcap/termcap.h` | `src/input/termcap.rs` |
 | `lib/termcap/tparam.c` | `src/input/termcap.rs` |
 | `lib/termcap/version.c` | `src/input/termcap.rs` |
-| `lib/tilde/shell.c` | `src/expand/tilde/tilde.rs` |
-| `lib/tilde/tilde.c` | `src/expand/tilde/tilde.rs` |
-| `lib/tilde/tilde.h` | `src/expand/tilde/tilde.rs` |
+| `lib/tilde/shell.c` | `src/expand/tilde/tilde/mod.rs` |
+| `lib/tilde/tilde.c` | `src/expand/tilde/tilde/mod.rs` |
+| `lib/tilde/tilde.h` | `src/expand/tilde/tilde/mod.rs` |
 | `list.c` | `src/shell/list.rs` |
 | `locale.c` | `src/locale/mod.rs` |
 | `mailcheck.c` | `src/shell/mailcheck.rs` |
