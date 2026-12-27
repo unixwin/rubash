@@ -29,7 +29,7 @@ are not embedded-host lifetime paths.
 
 ## Test-only spawns
 
-`src/expand/braces.rs`, `src/locale.rs`, and `src/debugger/dap_tests.rs`
+`src/expand/braces.rs`, `src/locale.rs`, and `src/debugger/dap_tests/mod.rs`
 contain test scaffolding spawns. They are either joined directly or bounded by
 `mpsc::recv_timeout` in the test; they do not run in an embedded production
 `Session`.
