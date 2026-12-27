@@ -42,6 +42,9 @@
 //! 2026-09-28).
 
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static FIXTURE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn rubash(script: &str) -> Vec<u8> {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
@@ -63,15 +66,21 @@ fn elements(script_head: &str) -> Vec<u8> {
 /// set (only377a / only377b). The script is built by concatenation so the
 /// caller's `{`/`}` never enter a format string.
 fn fixture(script_body: &str) -> Vec<u8> {
-    let dir = std::env::temp_dir().join("rubash377fx");
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let seq = FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("rubash377fx-{}-{seq}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("mkdir fixture");
+    let _guard = Cleanup(dir.clone());
     std::fs::write(dir.join("only377a"), b"").expect("touch fixture a");
     std::fs::write(dir.join("only377b"), b"").expect("touch fixture b");
     let script = format!("cd '{}'; ", dir.display()) + "a=('*' '*'); x='*'; " + script_body;
-    let out = rubash(&script);
-    let _ = std::fs::remove_dir_all(&dir);
-    out
+    rubash(&script)
 }
 
 #[test]
