@@ -89,7 +89,7 @@ $1 == "Rust" && $5 == 0 {
     else if (path == "src/expand/bracecomp.rs") replacement = "src/expand/braces.rs"
     else if (path ~ /^src\/expand\/glob\//) replacement = "src/executor/glob/mod.rs"
     else if (path == "src/expand/pathname.rs") replacement = "src/executor/glob/mod.rs;src/parser/pathname_pattern.rs"
-    else if (path == "src/expand/tilde/shell.rs") replacement = "src/expand/tilde/tilde.rs"
+    else if (path == "src/expand/tilde/shell.rs") replacement = "src/expand/tilde/tilde/mod.rs"
     else if (path == "src/expand/word.rs") replacement = "src/executor/expand_word.rs;src/executor/parameter_*.rs"
     else if (path ~ /^src\/(complete|history|input|locale|sys)\//) {
         replacement = "deferred/host-owned"
