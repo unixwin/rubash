@@ -1,5 +1,6 @@
 //! Host opt-in flags and Unix process-image replacement for `exec`.
 
+#[cfg(unix)]
 use super::*;
 
 /// rubash#1175 host opt-in for a true process-image replacement. GNU
