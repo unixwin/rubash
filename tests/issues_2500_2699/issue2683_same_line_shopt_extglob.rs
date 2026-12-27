@@ -207,3 +207,48 @@ fn glob_word_blind_to_same_line_shopt() {
     let s = Scratch::new();
     check_syntax_error(s.file("shopt -s extglob; echo @(abc)\n"), "glob same line");
 }
+
+/// GNU Bash 5.3.20 script files, issue #5177. A command after set -n
+/// cannot change the grammar used to read the next line.
+#[test]
+fn noexec_prevents_a_later_same_line_extglob_enable() {
+    let s = Scratch::new();
+    check_syntax_error(
+        s.file("set -n; shopt -s extglob\ncase a in @(a)) echo match ;; *) echo miss ;; esac\necho end\n"),
+        "set -n before enabling extglob",
+    );
+}
+
+#[test]
+fn noexec_prevents_a_later_same_line_extglob_disable() {
+    let s = Scratch::new();
+    check_ok(
+        s.file("shopt -s extglob\nset -n; shopt -u extglob\ncase a in @(a)) echo match ;; *) echo miss ;; esac\necho end\n"),
+        "",
+        "set -n before disabling extglob",
+    );
+}
+
+#[test]
+fn noexec_preserves_an_earlier_same_line_extglob_enable() {
+    let s = Scratch::new();
+    check_ok(
+        s.file("shopt -s extglob; set -n\ncase a in @(a)) echo match ;; *) echo miss ;; esac\necho end\n"),
+        "",
+        "set -n after enabling extglob",
+    );
+}
+
+#[test]
+fn shopt_stops_reading_flags_after_the_first_option_name() {
+    let s = Scratch::new();
+    let (out, err, status) = s.file(
+        "shopt -s nullglob -u extglob\ncase a in @(a)) echo match ;; *) echo miss ;; esac\necho end\n",
+    );
+    assert_eq!(status, Some(0), "{err}");
+    assert_eq!(out, "match\nend\n");
+    assert_eq!(
+        err,
+        "case.sh: line 1: shopt: -u: invalid shell option name\n"
+    );
+}
