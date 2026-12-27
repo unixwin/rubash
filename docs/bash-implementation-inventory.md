@@ -479,7 +479,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `mailcheck.h` | `src/shell/mailcheck.rs` |
 | `make_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `make_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
-| `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner.rs` |
+| `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner/mod.rs` |
 | `nojobs.c` | `src/jobs/table.rs`; host-owned process backend |
 | `parse.y` | `src/parser/mod.rs`; `src/parser/parse_loop.rs` |
 | `parser.h` | `src/parser/mod.rs` |
@@ -511,7 +511,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `support/signames.c` | `skip: build/support/example tool` |
 | `support/xcase.c` | `skip: build/support/example tool` |
 | `support/zecho.c` | `skip: build/support/example tool` |
-| `syntax.h` | `src/lexer/classification.rs`; `src/lexer/scanner.rs` |
+| `syntax.h` | `src/lexer/classification.rs`; `src/lexer/scanner/mod.rs` |
 | `test.c` | `src/builtins/test.rs` |
 | `test.h` | `src/builtins/test.rs` |
 | `trap.c` | `src/builtins/trap.rs`; `src/executor/trap_exec.rs` |
