@@ -154,7 +154,7 @@ pub(super) fn process_substitutions_in_word_with_raw(
 /// the lexer's own parse_matched_pair walker (dollar_word_group_len),
 /// the same rules the P_ARITH span scan uses (rubash#2648:
 /// `$(( 4>(2+3) ? 1 : 32))` executed `2+3` as a command).
-pub(super) fn dollar_group_end(chars: &[char], dollar: usize) -> Option<usize> {
+fn dollar_group_end(chars: &[char], dollar: usize) -> Option<usize> {
     let (open, close) = match chars.get(dollar + 1) {
         Some('(') => ('(', ')'),
         Some('{') => ('{', '}'),
@@ -181,7 +181,7 @@ pub(super) fn dollar_group_end(chars: &[char], dollar: usize) -> Option<usize> {
 /// only the `<`/`>` arms are), so the skip arms gate on `!single`
 /// only; skipping there also keeps a `"` in the body from corrupting
 /// the walker's quote state.
-pub(super) fn backquote_group_end(chars: &[char], tick: usize) -> Option<usize> {
+fn backquote_group_end(chars: &[char], tick: usize) -> Option<usize> {
     crate::lexer::skip_backtick_corrected(chars, tick)
 }
 
@@ -274,7 +274,7 @@ fn embedded_process_substitutions_in_raw(raw: &str) -> Vec<ProcessSubstitution> 
 /// Index of the `)` closing a process-substitution group whose `(` is at
 /// `open` (just past the introducer). Mirrors the nesting/quote rules of
 /// skip_procsub_paren (parser/token_actions.rs) — GNU parse_matched_pair.
-pub(super) fn embedded_procsub_close(chars: &[char], open: usize) -> Option<usize> {
+fn embedded_procsub_close(chars: &[char], open: usize) -> Option<usize> {
     let mut depth = 1i32;
     let mut index = open;
     let mut single = false;
