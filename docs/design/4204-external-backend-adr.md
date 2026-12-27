@@ -7,12 +7,12 @@
 
 ## Context
 
-`rubash` serves a subset of external commands (`cp`, `rm`, `rmdir`, `mkdir`, `touch`, `chmod`, `cat`, `sed`, `mkfifo`, `tty`, plus `tput`, `/bin/pwd`, `/bin/printf`) via an in-process Rust emulation layer (`src/executor/external_file_builtins/`), alongside fast paths inside `pipeline_exec.rs` and `command_substitution*.rs`.
+`rubash` serves a subset of external commands (`cp`, `rm`, `rmdir`, `mkdir`, `touch`, `chmod`, `cat`, `sed`, `mkfifo`, `tty`, plus `tput`, `/bin/pwd`, `/bin/printf`) via an in-process Rust emulation layer (`src/executor/external_file_builtins/`), alongside fast paths inside `pipeline_exec/stage_exec/mod.rs` and `command_substitution*/`.
 
 That tier-1 command set overlaps 1:1 with the planned WinuxCmd FFI surface (`winuxcore.dll`, `WinuxCmd#1487` / `REVIVAL-DOSSIER.md`: `tier1 × 10 = {cp, rm, rmdir, mkdir, touch, chmod, cat, sed, mkfifo, tty}` and `conditional × 8 = {tee, sort, uniq, split, stdbuf, dd, expr, xxd}`). Without a single enforced boundary, reviving WinuxCmd FFI would create four competing execution planes:
 
 1. Built-in `external_file_builtins` emulation
-2. Inline `pipeline_exec.rs` / `command_substitution*.rs` external fast paths
+2. Inline `pipeline_exec/stage_exec/mod.rs` / `command_substitution*/` external fast paths
 3. Host-injected WinuxCmd FFI provider (`winuxcore.dll`)
 4. OS process spawn
 
@@ -20,7 +20,7 @@ That tier-1 command set overlaps 1:1 with the planned WinuxCmd FFI surface (`win
 
 ### 1. Single Outlet at `execute_external`
 
-External-command acceleration — whether built-in Rust emulation or a future host-injected WinuxCmd FFI provider — **may only intercept at the single `execute_external` outlet** (`src/executor/external_inner.rs:1567`, `Executor::try_execute_via_external_backend`), after builtin/function dispatch declines and after redirection, FD binding, job-control stand-down, and `PATH`/`hash` resolution rules are settled per GNU Bash semantics.
+External-command acceleration — whether built-in Rust emulation or a future host-injected WinuxCmd FFI provider — **may only intercept at the single `execute_external` outlet** (`src/executor/external_inner/mod.rs:792`, `Executor::try_execute_via_external_backend`), after builtin/function dispatch declines and after redirection, FD binding, job-control stand-down, and `PATH`/`hash` resolution rules are settled per GNU Bash semantics.
 
 ### 2. Neutral `ExternalCommandProvider` Trait Seam
 
@@ -46,11 +46,11 @@ No WinuxCmd FFI provider implementation may be wired into `rubash` until the ups
 
 ### 5. Remaining Inline Pipeline Fast-Path Guards (Follow-Up Slice)
 
-Three remaining inline external-command fast-path guards in `src/executor/pipeline_exec.rs` still check `self.emulated_external_backend_active()` directly:
+Three remaining inline external-command fast-path guards in `src/executor/pipeline_exec/stage_exec/mod.rs` still check `self.emulated_external_backend_active()` directly:
 
-- `src/executor/pipeline_exec.rs:9400`
-- `src/executor/pipeline_exec.rs:9649`
-- `src/executor/pipeline_exec.rs:9952`
+- `src/executor/pipeline_exec/stage_exec/mod.rs:943`
+- `src/executor/pipeline_exec/stage_exec/mod.rs:1192`
+- `src/executor/pipeline_exec/stage_exec/mod.rs:1495`
 
 Retiring those inline external arms (keeping IO buffering only, no duplicated semantics) belongs to the subsequent `#4204` convergence slice so that `cat`/`sed` and sibling external commands drop to ≤ 1 entry layer.
 
@@ -61,4 +61,4 @@ Retiring those inline external arms (keeping IO buffering only, no duplicated se
 ## Consequences
 
 - `src/executor/external_backend.rs` provides a concrete, testable trait seam without breaking existing `ExternalCommandBackend` callers or duplicating work in `PR #4687`.
-- Future `#4204` slices can migrate `external_file_builtins/` internals out of `impl Executor` and retire the three `pipeline_exec.rs` inline guards incrementally.
+- Future `#4204` slices can migrate `external_file_builtins/` internals out of `impl Executor` and retire the three `pipeline_exec/stage_exec/mod.rs` inline guards incrementally.
