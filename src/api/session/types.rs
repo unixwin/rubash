@@ -233,7 +233,7 @@ pub struct RunClassification {
     /// hand. `exit_jump` remains the adjudicated read; this
     /// is the carrier both reads come from. Populated on
     /// every route that populates `exit_jump`, and by
-    /// [`Session::take_classification`]'s drain.
+    /// [`Session::take_classification`](super::Session::take_classification)'s drain.
     pub exit_jump_raw: bool,
     /// The errexit verdict for the terminal unit: nonzero
     /// status, errexit in effect, and the `!` inversion
@@ -285,7 +285,7 @@ pub struct RunOutcome {
 }
 
 /// How one AST execution through the contract's executor faces
-/// ([`Session::execute_ast`] / [`Session::poll_pending_traps`],
+/// ([`Session::execute_ast`](super::Session::execute_ast) / [`Session::poll_pending_traps`](super::Session::poll_pending_traps),
 /// rubash#4249 Phase 1) ended. The contract-shaped classification
 /// of the executor's error enum, so a host routes on this value
 /// and never names the engine's error type: one variant per
@@ -304,7 +304,7 @@ pub struct RunOutcome {
 #[non_exhaustive]
 pub enum AstRunOutcome {
     /// The program ran to its end; `$?` is the session's last
-    /// status ([`Session::set_last_status`] already holds it).
+    /// status ([`Session::set_last_status`](super::Session::set_last_status) already holds it).
     Completed,
     /// A top-level unwind with this status: an `exit` jump, the
     /// errexit break, or an untrapped termsig death (128 +
@@ -330,7 +330,7 @@ pub enum AstRunOutcome {
     /// cooperative cancellation token. Not a signal: no trap
     /// fired, no 128+N status was synthesized. The host ends
     /// the current input quietly and calls
-    /// [`CancelToken::reset`] before the next run.
+    /// [`CancelToken::reset`](crate::api::CancelToken::reset) before the next run.
     Cancelled,
     /// The command was not found; the host prints the
     /// diagnostic (GNU's `command not found` face is the
@@ -390,7 +390,7 @@ fn is_broken_pipe(error: &crate::executor::ExecuteError) -> bool {
     }
 }
 
-/// What [`Session::close_with_report`] reports (the close
+/// What [`Session::close_with_report`](super::Session::close_with_report) reports (the close
 /// boundary as a value, rubash#2039): the exit path's final
 /// status plus the session state at the close boundary, read
 /// **after** the exit path (EXIT trap, logout rules, the finish
@@ -398,7 +398,7 @@ fn is_broken_pipe(error: &crate::executor::ExecuteError) -> bool {
 ///
 /// A host whose contract reads session state after close takes
 /// it from this value instead of snapshotting before
-/// [`Session::close`] — a pre-close snapshot cannot see the
+/// [`Session::close`](super::Session::close) — a pre-close snapshot cannot see the
 /// EXIT trap's own effects, which is the structural premise the
 /// niu cwd funnel of rubash#668 tripped over. `#[non_exhaustive]`
 /// so the reported state set can grow within a minor version,
@@ -406,7 +406,7 @@ fn is_broken_pipe(error: &crate::executor::ExecuteError) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CloseReport {
-    /// The final status — the same value [`Session::close`]
+    /// The final status — the same value [`Session::close`](super::Session::close)
     /// returns: the close-time status as the exit path resolved
     /// it. GNU trap.c:1027 `run_exit_trap()` saves the entry
     /// status into `trap_saved_exit_value` (trap.c:1036) and
@@ -415,13 +415,13 @@ pub struct CloseReport {
     pub status: i32,
     /// The session's working directory at the close boundary,
     /// read after the exit path ran: the same value the §5.3
-    /// [`Session::cwd`] face reports, at the one point a
+    /// [`Session::cwd`](super::Session::cwd) face reports, at the one point a
     /// pre-close read cannot reach (the EXIT trap's own `cd` is
     /// the session's last cwd write).
     pub cwd: PathBuf,
 }
 
-/// The result of [`Session::parse`]: the tier-B syntax view of
+/// The result of [`Session::parse`](super::Session::parse): the tier-B syntax view of
 /// the unit (Q4: owned view types, never the internal `Ast`),
 /// plus whether the source is incomplete as fed.
 #[derive(Debug, Clone)]
@@ -455,7 +455,7 @@ impl ParsedUnit {
 }
 
 /// One accepted interactive line, after
-/// [`Session::prepare_line`] (§8: the tier-A form of
+/// [`Session::prepare_line`](super::Session::prepare_line) (§8: the tier-A form of
 /// `pre_process_interactive_line`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
