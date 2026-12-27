@@ -3,19 +3,24 @@
 
 use std::process::Command;
 
-fn check(script: &str, expected: &str) {
+fn check_status(script: &str, expected: &str, expected_status: i32) {
     let output = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
         .arg(script)
         .env("LC_ALL", "C.UTF-8")
         .output()
         .expect("run rubash");
-    assert!(
-        output.status.success(),
-        "rubash failed: {:?}",
+    assert_eq!(
+        output.status.code(),
+        Some(expected_status),
+        "unexpected exit status: {:?}",
         output.status
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+}
+
+fn check(script: &str, expected: &str) {
+    check_status(script, expected, 0);
 }
 
 #[test]
@@ -44,17 +49,19 @@ fn assoc_compound_append() {
 
 #[test]
 fn assoc_compound_append_readonly_and_local() {
-    check(
+    check_status(
         "declare -A m=([a]=1); f(){ local -A m=([x]=1); m+=([y]=2); declare -p m; }; f; declare -p m\ng(){ m+=([g]=1); }; g; declare -p m; readonly m; m+=([b]=2); echo \"st $?\"; declare -p m",
         "declare -A m=([y]=\"2\" [x]=\"1\" )\ndeclare -A m=([a]=\"1\" )\ndeclare -A m=([g]=\"1\" [a]=\"1\" )\n",
+        1,
     );
 }
 
 #[test]
 fn indexed_compound_overwrite() {
-    check(
+    check_status(
         "a=(p q r); a+=([1]=x); a+=([1]+=y [9]=n [5]=\"a b\"); declare -p a; echo \"${#a[@]} ${a[-1]}\"\nfor ((i=0;i<12;i++)); do a+=([2]=$i [20]+=.); done; declare -p a; unset \"a[-1]\"; a+=([0]=$'\\001' [1]='\"'); declare -p a\na+=([-1]=last [-30]=bad [3]=no); echo \"st $?\"; declare -p a",
         "declare -a a=([0]=\"p\" [1]=\"xy\" [2]=\"r\" [5]=\"a b\" [9]=\"n\")\n5 n\ndeclare -a a=([0]=\"p\" [1]=\"xy\" [2]=\"11\" [5]=\"a b\" [9]=\"n\" [20]=\"............\")\ndeclare -a a=([0]=$'\\001' [1]=\"\\\"\" [2]=\"11\" [5]=\"a b\" [9]=\"n\")\n",
+        1,
     );
 }
 
