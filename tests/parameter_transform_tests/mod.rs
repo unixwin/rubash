@@ -3,7 +3,6 @@ use rubash::lexer::tokenize;
 use rubash::parser::parse;
 use std::fs;
 
-#[path = "parameter_transform_tests/arrays.rs"]
 mod arrays;
 
 /// Per-test scratch directory (rubash#4270): the tests in this target run
