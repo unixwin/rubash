@@ -1,5 +1,71 @@
 use super::targets::process_substitution_source;
-use super::{backquote_group_end, dollar_group_end, embedded_procsub_close};
+use super::{backquote_group_end, dollar_group_end};
+
+/// Index of the `)` closing a process-substitution group whose `(` is at
+/// `open` (just past the introducer). Mirrors the nesting/quote rules of
+/// skip_procsub_paren (parser/token_actions.rs) — GNU parse_matched_pair.
+pub(super) fn embedded_procsub_close(chars: &[char], open: usize) -> Option<usize> {
+    let mut depth = 1i32;
+    let mut index = open;
+    let mut single = false;
+    let mut double = false;
+    let mut escaped = false;
+    while index < chars.len() && depth > 0 {
+        let ch = chars[index];
+        if escaped {
+            escaped = false;
+            index += 1;
+            continue;
+        }
+        if ch == '\\' && !single {
+            escaped = true;
+            index += 1;
+            continue;
+        }
+        if ch == '\'' && !double {
+            single = !single;
+            index += 1;
+            continue;
+        }
+        if ch == '"' && !single {
+            double = !double;
+            index += 1;
+            continue;
+        }
+        if !single && ch == '`' {
+            // A backquote unit is opaque at this span's level
+            // (backquote_group_end, the lexer's own backquote walker
+            // from PR #3351): its interior — an unmatched `(` or a
+            // quote that would corrupt this walker's quote state —
+            // belongs to the inner command text, never to this
+            // span's paren depth (GNU parse.y:3877
+            // parse_matched_pair consumes nested quote units whole
+            // via the shellquote arm; subst.c:1311
+            // extract_process_subst -> xparse_dolparen (parse.y:4686)
+            // re-parses the body with the real parser, rubash#3354).
+            // The gate is `!single` only, like the sibling scans in
+            // this file: a backquote group stays active inside
+            // double quotes. An unclosed group falls through to the
+            // plain walk below.
+            if let Some(end) = backquote_group_end(chars, index) {
+                index = end;
+                continue;
+            }
+        }
+        if !single && !double {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
 
 /// Byte range of the next UNQUOTED `<(`/`>(` span in `text` at or after
 /// byte offset `from` whose operator matches `operator` and whose body
