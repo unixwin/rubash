@@ -3,7 +3,8 @@ use std::hash::BuildHasher;
 
 use crate::api::capabilities::{Candidate, CandidateKind};
 use crate::executor::path::{
-    anchor_at_session_cwd, shell_directory_entries_in, shell_path_to_windows,
+    anchor_at_session_cwd, completion_executable_qualifies, shell_directory_entries_in,
+    shell_path_to_windows,
 };
 
 use super::{
@@ -100,6 +101,7 @@ pub(crate) fn compgen_varname(args: &[String]) -> Option<String> {
 
 #[derive(Clone, Copy)]
 pub(super) enum PathCompletionKind {
+    Command,
     Directory,
     File,
 }
@@ -191,13 +193,28 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
         // one); a file listing marks the entry's own class — a
         // real directory stays Directory, a symlink (to a file,
         // a directory, or nothing) stays Symlink, a regular file
-        // is File. Executable is NOT marked here: exec-ness needs
+        // is File. A file listing does not mark Executable: that needs
         // mode bits the dirent does not carry, so a regular file
         // that happens to be executable reads File and the host
         // refines it from its memoized verdict. Anything else
         // (fifo, socket, device) has no class in the taxonomy
         // and stays unmarked.
         let kind = match kind {
+            PathCompletionKind::Command => {
+                // bashline.c:1995 executable_completion accepts directories
+                // as well as runnable files outside PATH. Check the prefix
+                // first so we only inspect relevant entries.
+                if !super::completion_candidate_matches_word(&entry.name, typed_part, settings) {
+                    continue;
+                }
+                if entry.is_dir || (entry.is_symlink && entry.path.is_dir()) {
+                    Some(CandidateKind::Directory)
+                } else if completion_executable_qualifies(&entry.path, env_vars) {
+                    Some(CandidateKind::Executable)
+                } else {
+                    continue;
+                }
+            }
             PathCompletionKind::Directory => Some(CandidateKind::Directory),
             PathCompletionKind::File => {
                 if entry.is_dir {

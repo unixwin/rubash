@@ -842,6 +842,14 @@ pub(crate) fn apply_completion_actions_with_settings(
                     .map(|s| s.to_string())
                     .collect(),
             )),
+            // GNU bashline.c:2065 command_word_completion_function and
+            // general.c:864 absolute_program bypass PATH for explicit paths.
+            "command" if word.contains('/') => candidates.extend(path_completion_candidates(
+                word,
+                PathCompletionKind::Command,
+                env_vars,
+                settings,
+            )),
             "command" => candidates.extend(command_completion_candidates(
                 env_vars,
                 aliases,
