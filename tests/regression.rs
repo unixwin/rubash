@@ -46,6 +46,9 @@
 //! user/tool variable — whose name may collide with a fixture variable —
 //! can influence a golden.
 
+#[path = "regression/issue3232_arithmetic/mod.rs"]
+mod issue3232_arithmetic;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
