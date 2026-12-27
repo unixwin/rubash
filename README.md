@@ -432,4 +432,3 @@ Commit counts for everyone who has landed code (bots excluded), refreshed weekly
 ---
 
 Rubash is the engine inside [niubash](https://github.com/unixwin/niubash). If you build on it, [star the repo](https://github.com/unixwin/rubash/stargazers); the most valuable contributions are compatibility reproductions — see [Contributing](#contributing).
-

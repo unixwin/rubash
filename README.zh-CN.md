@@ -425,4 +425,3 @@ MIT — 详见 [`LICENSE`](LICENSE)。
 ---
 
 Rubash 是 [niubash](https://github.com/unixwin/niubash) 背后的引擎。如果你基于它构建，欢迎 [star 本仓](https://github.com/unixwin/rubash/stargazers)；最有价值的贡献是兼容性复现——参见[贡献](#贡献)。
-
