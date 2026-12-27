@@ -14,12 +14,13 @@
 
 use std::process::Command;
 
-fn run_rubash(script: &str) -> (String, String, Option<i32>) {
+fn run_rubash(script: &str, dir: &str) -> (String, String, Option<i32>) {
     let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
         .arg("-c")
         .arg(script)
         .env_remove("BASH_ENV")
         .env("LC_ALL", "C")
+        .env("RUBASH_PIN_DIR", dir)
         .output()
         .expect("run rubash");
     (
@@ -39,35 +40,33 @@ fn issue5097_5123_consecutive_comsub_exit_traps_keep_fd_table_contract() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let dir_str = dir.to_string_lossy().replace('\\', "/");
 
-    let script = format!(
-        r#"
+    let script = r#"
 set +e
-d='{dir_str}'
+d="$RUBASH_PIN_DIR"
 trap 'echo outer' EXIT
 exec 3>"$d/caller_orig"
-f1() {{
+f1() {
     exec 4>"$d/body1"
     trap 'echo t1-saw-body-fd >&4; exec 3>"$d/t1"; echo t1-fd3 >&3; echo trap1' EXIT
     echo body1
-}}
-f2() {{
+}
+f2() {
     trap 'exec 3>"$d/t2"; echo t2-fd3 >&3; echo trap2' EXIT
     echo body2
-}}
+}
 a=$(f1)
 b=$(f2)
 printf 'a=[%s] b=[%s]\n' "$a" "$b"
 echo caller-after >&3
-if {{ echo x >&4; }} 2>/dev/null; then echo fd4=OPEN; else echo fd4=CLOSED; fi
+if { echo x >&4; } 2>/dev/null; then echo fd4=OPEN; else echo fd4=CLOSED; fi
 exec 3>&-
 echo "orig:$(cat "$d/caller_orig")"
 echo "body1:$(tr '\n' , < "$d/body1")"
 echo "t1:$(cat "$d/t1")"
 echo "t2:$(cat "$d/t2")"
-"#
-    );
+"#;
 
-    let (stdout, stderr, code) = run_rubash(&script);
+    let (stdout, stderr, code) = run_rubash(script, &dir_str);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0), "stderr={stderr:?}");
     assert_eq!(

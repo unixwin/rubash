@@ -11,13 +11,14 @@
 
 use std::process::Command;
 
-fn run_rubash(script: &str) -> (String, String, Option<i32>) {
+fn run_rubash(script: &str, dir: &str) -> (String, String, Option<i32>) {
     let bin = env!("CARGO_BIN_EXE_rubash");
     let out = Command::new(bin)
         .arg("-c")
         .arg(script)
         .env_remove("BASH_ENV")
         .env("LC_ALL", "C")
+        .env("RUBASH_PIN_DIR", dir)
         .output()
         .expect("run rubash");
     (
@@ -34,14 +35,13 @@ fn issue5094_exit_trap_exec_redir_does_not_leak_to_caller() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let dir_str = dir.to_string_lossy().replace('\\', "/");
 
-    let script = format!(
-        r#"
+    let script = r#"
 set +e
-d='{dir_str}'
-f1() {{
+d="$RUBASH_PIN_DIR"
+f1() {
     trap 'exec 3>"$d/leak"; echo trap-wrote >&3' EXIT
     echo body1
-}}
+}
 out1=$(f1)
 echo "out1=$out1"
 if echo caller-wrote >&3 2>/dev/null; then
@@ -50,10 +50,9 @@ else
     echo "case1_caller_fd3=CLOSED"
 fi
 echo "leak:$(cat "$d/leak")"
-"#
-    );
+"#;
 
-    let (stdout, stderr, code) = run_rubash(&script);
+    let (stdout, stderr, code) = run_rubash(script, &dir_str);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0), "stderr={stderr:?}");
     assert_eq!(
@@ -69,16 +68,15 @@ fn issue5094_body_fd_stays_live_during_exit_trap_and_closes_on_return() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let dir_str = dir.to_string_lossy().replace('\\', "/");
 
-    let script = format!(
-        r#"
+    let script = r#"
 set +e
-d='{dir_str}'
-f2() {{
+d="$RUBASH_PIN_DIR"
+f2() {
     exec 3>"$d/body_fd"
     trap 'echo trap-saw-body-fd >&3' EXIT
     echo body2 >&3
     echo stdout2
-}}
+}
 out2=$(f2)
 echo "out2=$out2"
 echo "body_fd:$(tr '\n' ',' < "$d/body_fd")"
@@ -87,10 +85,9 @@ if echo caller2 >&3 2>/dev/null; then
 else
     echo "case2_caller_fd3=CLOSED"
 fi
-"#
-    );
+"#;
 
-    let (stdout, stderr, code) = run_rubash(&script);
+    let (stdout, stderr, code) = run_rubash(script, &dir_str);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0), "stderr={stderr:?}");
     assert_eq!(
@@ -106,25 +103,23 @@ fn issue5094_caller_existing_fd_restored_after_exit_trap_override() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let dir_str = dir.to_string_lossy().replace('\\', "/");
 
-    let script = format!(
-        r#"
+    let script = r#"
 set +e
-d='{dir_str}'
+d="$RUBASH_PIN_DIR"
 exec 3>"$d/caller_orig"
-f3() {{
+f3() {
     trap 'exec 3>"$d/trap_override"; echo in-trap >&3' EXIT
     echo body3
-}}
+}
 out3=$(f3)
 echo "out3=$out3"
 echo after-f3 >&3
 exec 3>&-
 echo "orig:$(cat "$d/caller_orig")"
 echo "override:$(cat "$d/trap_override")"
-"#
-    );
+"#;
 
-    let (stdout, stderr, code) = run_rubash(&script);
+    let (stdout, stderr, code) = run_rubash(script, &dir_str);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(code, Some(0), "stderr={stderr:?}");
     assert_eq!(stdout, "out3=body3\norig:after-f3\noverride:in-trap\n");
