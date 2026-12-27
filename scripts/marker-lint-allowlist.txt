@@ -6,10 +6,11 @@
 # hit fails the lint — route it through a pair-aware helper in
 # src/executor/markers.rs instead of adding an entry by reflex.
 
-src/api/consumer_tests.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/api/consumer_tests.rs | L2 | \\u\{0*17\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/api/consumer_tests.rs | L2 | \\u\{0*18\} | test data: expected values / probe inputs spelled with marker literals in test code
-src/api/consumer_tests.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/api/consumer_tests/token_view.rs | L1 | \\u\{0*E000\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/api/consumer_tests/token_view.rs | L2 | \\u\{0*17\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/api/consumer_tests/token_view.rs | L2 | \\u\{0*18\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/api/consumer_tests/token_view.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
+src/api/consumer_tests/views_and_completion.rs | L2 | \\u\{0*1F\} | test data: expected values / probe inputs spelled with marker literals in test code
 src/builtins/declare.rs | L3 | trim_start_matches:ARRAY_FIELD_SPLIT_MARKER | strips a sentinel/prefix this subsystem itself inserted into the text; the stripped text is not raw user input
 src/builtins/declare/assign/helpers.rs | L3 | replace:DATA_BACKSLASH | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
 src/builtins/declare/assign/helpers.rs | L3 | replace:DATA_BACKTICK | owner restore chain: input is engine-encoded word/storage text where a bare carrier is always protocol (user data arrives E400-paired or raw-byte-paired), so the bare strip cannot fold data
