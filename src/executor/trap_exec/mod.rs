@@ -1006,7 +1006,17 @@ impl Executor {
         dynamic: bool,
         file: crate::fd::RedirectFile,
     ) -> std::io::Result<()> {
-        let file_fd = FileFd::from_redirect_file(file, target.clone().into());
+        // A File parked by another walk reaches this bind too: only a
+        // plain filesystem spelling may skip the socket question.
+        let file_fd = if !crate::special_paths::is_net_redirect_target(&target)
+            && matches!(
+                crate::special_paths::classify_special_path(&target),
+                crate::special_paths::SpecialPathClass::Filesystem
+            ) {
+            FileFd::from_filesystem_file(file, target.clone().into())
+        } else {
+            FileFd::from_redirect_file(file, target.clone().into())
+        };
         self.fd_table
             .open_output(fd, FdWriteEndpoint::File(file_fd), dynamic);
         self.shell_state.env_vars.remove(&fd_closed_key(fd));
@@ -5596,7 +5606,7 @@ impl Executor {
     /// already absent) is an OPEN descriptor in GNU and is not
     /// this shape.
     fn exec_stdin_closed(&self) -> bool {
-        self.function_stdin_remaining().is_none()
+        !self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
             && self.fd_table.read_endpoint(0).is_none()
             && self.fd_table.has_entry(0)
             && (self.fd_table.is_closed(0)
@@ -6209,6 +6219,17 @@ impl Executor {
         child.stdout(writer);
         child.stderr(self.procsub_plan_stdio(Some(&stderr_disposition)));
         self.stamp_spawn_cwd(&mut child);
+        // mint_respawn_proof already made its fd (>= 100) inheritable.
+        // With no ambient pins, only stdio is remapped, so the proof
+        // survives at its own number just as in the output procsub.
+        // On Linux an otherwise redundant pre_exec hook would force
+        // std to fork and synchronize exec over a socketpair instead
+        // of letting it use posix_spawn. Keep the hook after any pins
+        // and preserve the existing spawn path on other platforms.
+        #[cfg(unix)]
+        let proof_for_pre_exec = respawn_proof
+            .as_ref()
+            .filter(|_| !cfg!(target_os = "linux") || !ambient_pins.is_empty());
         // A foreign child ignores the __RUBASH_FD_* env stamps: it
         // needs the descriptors themselves at their slot numbers
         // (rubash#1626's pin transport, reused). The pins are the
@@ -6227,10 +6248,9 @@ impl Executor {
         // rubash#3300: a SEPARATE pre_exec closure for the proof —
         // never appended to ambient_pins (the pin pass skips
         // anonymous pipes, so the proof would be dropped there). The
-        // mint already cleared CLOEXEC; re-clear here so the fd
-        // survives exec at its number.
+        // hook runs after slot remapping.
         #[cfg(unix)]
-        if let Some((proof_fd, _)) = respawn_proof {
+        if let Some(&(proof_fd, _)) = proof_for_pre_exec {
             use std::os::unix::process::CommandExt;
             unsafe {
                 child.pre_exec(move || {
@@ -8845,62 +8865,58 @@ impl Executor {
         }
     }
 
-    /// rubash#2615: the descriptor space the owning walk has evolved
-    /// at its current position, as an occupied-slot set for F_DUPFD
-    /// searches: the ambient table's occupied slots plus the slots
-    /// the walk itself has bound or saved so far (`occupied_slots`),
-    /// minus the slots the walk has CLOSED at this position — a
-    /// close frees its descriptor for the walk's later allocations
-    /// in GNU's single space (`exec 10>f` then `cmd 10>&- {v}>g`
-    /// allocates v=10), even though the ambient table — which the
-    /// funnel path never applies the fixed entries to — still holds
-    /// it open.
-    pub(in crate::executor) fn fd_walk_occupied_set(
-        &self,
-        occupied_slots: &std::collections::HashSet<u32>,
-        walk: &FdWalkSpace,
-    ) -> std::collections::HashSet<u32> {
-        let mut occupied: std::collections::HashSet<u32> = self
-            .fd_table
-            .entries
-            .iter()
-            .filter(|(_, entry)| !entry.closed && (entry.read.is_some() || entry.write.is_some()))
-            .map(|(fd, _)| *fd)
-            .collect();
-        occupied.extend(occupied_slots.iter().copied());
-        for (fd, binding) in walk.iter() {
-            if matches!(binding, FdWalkBinding::Closed) {
-                occupied.remove(fd);
-            }
-        }
-        occupied
-    }
-
-    /// The lowest descriptor >= `base` outside `occupied`, under the
-    /// same soft-limit ceiling the fd table's own allocator applies
-    /// (see FdTable::allocate_dynamic_with_limit).
+    /// The lowest descriptor >= `base` that is free in the owning
+    /// walk's descriptor space, under the same soft-limit ceiling the
+    /// fd table's own allocator applies (see
+    /// FdTable::allocate_dynamic_with_limit). A slot is taken when
+    /// this walk has claimed it (`claimed`), or when the ambient table
+    /// or the walk's bound slots (`occupied_slots`) hold it and the
+    /// walk has not CLOSED it at this position: a close frees its
+    /// descriptor for the walk's later allocations in GNU's single
+    /// space (`exec 10>f` then `cmd 10>&- {v}>g` allocates v=10), even
+    /// though the ambient table, which the funnel path never applies
+    /// the fixed entries to, still holds it open.
+    ///
+    /// GNU asks the kernel (redir.c:940 F_DUPFD), which answers from
+    /// the descriptor bitmap. The table keeps its occupied numbers as
+    /// runs (FdEntries::occupied_through), so the search jumps a whole
+    /// run at a time, stopping only at a number the walk closed.
     pub(in crate::executor) fn fd_walk_lowest_free(
         &self,
         base: u32,
-        occupied: &std::collections::HashSet<u32>,
+        occupied_slots: &std::collections::HashSet<u32>,
+        walk: &FdWalkSpace,
+        claimed: &[u32],
     ) -> Option<u32> {
         let limit = self.open_files_limit();
+        let closed = |fd: &u32| matches!(walk.get(fd), Some(FdWalkBinding::Closed));
         let mut candidate = base;
         loop {
-            if let Some(limit) = limit {
-                if candidate >= limit {
-                    return None;
-                }
+            if limit.is_some_and(|limit| candidate >= limit) {
+                return None;
             }
-            if !occupied.contains(&candidate) {
+            let run = self.fd_table.entries.occupied_through(candidate);
+            let taken = claimed.contains(&candidate)
+                || ((run.is_some() || occupied_slots.contains(&candidate)) && !closed(&candidate));
+            if !taken {
                 return Some(candidate);
             }
-            candidate += 1;
+            candidate = match run {
+                // Every number up to the run's end is taken unless the
+                // walk closed it.
+                Some(last) if !closed(&candidate) => walk
+                    .keys()
+                    .copied()
+                    .filter(|fd| *fd > candidate && *fd <= last && closed(fd))
+                    .min()
+                    .unwrap_or(last + 1),
+                _ => candidate + 1,
+            };
         }
     }
 
     /// rubash#2615: allocate a dynamic fd against the descriptor
-    /// space the owning walk has evolved (see fd_walk_occupied_set):
+    /// space the owning walk has evolved (see fd_walk_lowest_free):
     /// like allocate_dynamic_fd_avoiding, except a descriptor the
     /// walk has closed at this position is free even when the
     /// ambient table still holds it open.
@@ -8909,8 +8925,7 @@ impl Executor {
         occupied_slots: &std::collections::HashSet<u32>,
         walk: &FdWalkSpace,
     ) -> Option<u32> {
-        let occupied = self.fd_walk_occupied_set(occupied_slots, walk);
-        self.fd_walk_lowest_free(10, &occupied)
+        self.fd_walk_lowest_free(10, occupied_slots, walk, &[])
     }
 
     /// The diagnostic name GNU's redirection_error (redir.c:149-158)
@@ -8982,35 +8997,36 @@ impl Executor {
         ) {
             return Some(Vec::new());
         }
-        let mut occupied = self.fd_walk_occupied_set(occupied_slots, walk);
+        // Slots this entry's own open and saves take, on top of the
+        // walk's space.
+        let mut claimed: Vec<u32> = Vec::new();
         let mut saves: Vec<(u32, u32)> = Vec::new();
-        let mut claim =
-            |base: u32, source: u32, occupied: &mut std::collections::HashSet<u32>| -> bool {
-                // GNU redir.c:1303-1315 add_undo_redirect:
-                // try fdbase+1 / SHELL_FD_BASE, then SHELL_FD_BASE (10), then 0.
-                let slot = self
-                    .fd_walk_lowest_free(base, occupied)
-                    .or_else(|| {
-                        (base > 10)
-                            .then(|| self.fd_walk_lowest_free(10, occupied))
-                            .flatten()
-                    })
-                    .or_else(|| {
-                        (base > 0)
-                            .then(|| self.fd_walk_lowest_free(0, occupied))
-                            .flatten()
-                    });
-                if let Some(slot) = slot {
-                    occupied.insert(slot);
-                    saves.push((slot, source));
-                    true
-                } else {
-                    false
-                }
-            };
+        let mut claim = |base: u32, source: u32, claimed: &mut Vec<u32>| -> bool {
+            // GNU redir.c:1303-1315 add_undo_redirect:
+            // try fdbase+1 / SHELL_FD_BASE, then SHELL_FD_BASE (10), then 0.
+            let slot = self
+                .fd_walk_lowest_free(base, occupied_slots, walk, claimed)
+                .or_else(|| {
+                    (base > 10)
+                        .then(|| self.fd_walk_lowest_free(10, occupied_slots, walk, claimed))
+                        .flatten()
+                })
+                .or_else(|| {
+                    (base > 0)
+                        .then(|| self.fd_walk_lowest_free(0, occupied_slots, walk, claimed))
+                        .flatten()
+                });
+            if let Some(slot) = slot {
+                claimed.push(slot);
+                saves.push((slot, source));
+                true
+            } else {
+                false
+            }
+        };
         match redirect.kind {
             crate::parser::RedirectKind::CloseInput | crate::parser::RedirectKind::CloseOutput => {
-                if !claim(10, effective_fd, &mut occupied) {
+                if !claim(10, effective_fd, &mut claimed) {
                     return None;
                 }
             }
@@ -9020,11 +9036,11 @@ impl Executor {
                 if let Some((source_fd, move_source)) = redirect_target_fd_and_move(&target) {
                     if source_fd != effective_fd {
                         let base = if source_fd >= 10 { source_fd + 1 } else { 10 };
-                        if !claim(base, effective_fd, &mut occupied) {
+                        if !claim(base, effective_fd, &mut claimed) {
                             return None;
                         }
                     }
-                    if move_source && !claim(10, source_fd, &mut occupied) {
+                    if move_source && !claim(10, source_fd, &mut claimed) {
                         return None;
                     }
                 }
@@ -9042,10 +9058,11 @@ impl Executor {
                 // add_undo_redirect (redir.c:983/1101), so if a slot is
                 // available for the open it is occupied when the save
                 // dup runs.
-                if let Some(open_slot) = self.fd_walk_lowest_free(0, &occupied) {
-                    occupied.insert(open_slot);
+                if let Some(open_slot) = self.fd_walk_lowest_free(0, occupied_slots, walk, &claimed)
+                {
+                    claimed.push(open_slot);
                 }
-                if !claim(10, effective_fd, &mut occupied) {
+                if !claim(10, effective_fd, &mut claimed) {
                     return None;
                 }
             }
@@ -9447,6 +9464,37 @@ impl Executor {
             // snapshot must not outlive it.
             self.fd_var_apply_snapshot = None;
             return Ok(true);
+        }
+        // Redir fast lane: a list with no `{var}` entry (plain list AND
+        // heredoc split) has nothing for redir_varassign to do (GNU 5.3.20
+        // redir.c:1470, reached only from the REDIR_VARASSIGN arms of
+        // do_redirection_internal, redir.c:1008/1113/1186). The ordered
+        // walk below exists so a `{var}` entry resolves against the
+        // descriptor space the earlier entries evolved, and stops at the
+        // first failing entry (redir.c:254-262). With no `{var}` entry its
+        // only effects were (a) the verdict-only probes in
+        // non_fd_var_redirect_fails_at, which expanded every redirect word
+        // ahead of the command's xtrace line (GNU prints the trace at
+        // execute_cmd.c:4649 and expands inside do_redirections,
+        // execute_cmd.c:5606 -> redir.c:932) and opened every file target
+        // one extra time, creating then unlinking a new empty output
+        // target (GNU: one redir_open per entry, redir.c:949), and (b)
+        // the bookkeeping reset below. Keep (b) exactly, skip (a): the
+        // reject gate (reject_invalid_redirects) and the bind walks still
+        // perform every expansion, open and diagnostic, in list order.
+        if !super::redirection::command_has_dynamic_fd_var_redirects(cmd) {
+            self.fd_var_close_generation += 1;
+            self.fd_var_pending_close_generation = self.fd_var_close_generation;
+            self.fd_var_external_undo.clear();
+            self.fd_var_pending_closes.clear();
+            self.fd_var_close_restore.clear();
+            // Same record the full walk leaves after an apply with no
+            // binds: a later replay of this exact list replays nothing.
+            self.fd_var_apply_snapshot = Some(FdVarApplySnapshot {
+                fingerprint: FdVarApplySnapshot::fingerprint_of(cmd),
+                binds: Vec::new(),
+            });
+            return Ok(false);
         }
         let mut redirect_failed = false;
         // rubash#2281: stamp this run's generation on the close records

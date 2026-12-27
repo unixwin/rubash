@@ -599,7 +599,7 @@ fn decode_parameter_pattern_quotes_impl(pattern: &str, source_quotes: bool) -> S
 /// pat_expand honors the quoting), so `$`, `` ` `` and `"` are emitted in
 /// escaped form -- the embedded expander turns `\$` / \` / `\"` into data
 /// characters instead of opening a substitution or a quote span.
-fn push_literal_pattern_str(output: &mut String, value: &str) {
+pub(in crate::executor) fn push_literal_pattern_str(output: &mut String, value: &str) {
     use crate::executor::markers::{COMSUB_PAYLOAD_SENTINEL, LITERAL_CHAR_ESCAPE};
     let mut chars = value.chars();
     while let Some(ch) = chars.next() {

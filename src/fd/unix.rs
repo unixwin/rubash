@@ -1646,6 +1646,30 @@ pub fn waitpid_blocking(pid: u32) -> std::io::Result<std::process::ExitStatus> {
     result
 }
 
+/// Wait for at most one observation slice without reaping. Unlike
+/// waitpid_blocking, the wait builtin must check its signal queue
+/// before consuming a status. Return false to use the usual sleep if
+/// pidfds are unavailable (including when the fd limit is reached).
+#[cfg(target_os = "linux")]
+pub(crate) fn poll_procsub_exit(pid: u32, timeout_ms: u16) -> bool {
+    // SAFETY: pidfd_open takes a pid and flags, with no pointer arguments.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0u32) };
+    if fd < 0 {
+        return false;
+    }
+    let mut pfd = libc::pollfd {
+        fd: fd as RawFd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one initialized pollfd, owned here for this call only.
+    let rc = unsafe { libc::poll(&mut pfd, 1, timeout_ms.into()) };
+    let interrupted =
+        rc < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+    close_handle(pfd.fd);
+    rc >= 0 || interrupted
+}
+
 /// Take ownership of a pipe end as a raw fd (coproc endpoints).
 pub fn into_handle(pipe: impl std::os::unix::io::IntoRawFd) -> HANDLE {
     pipe.into_raw_fd()

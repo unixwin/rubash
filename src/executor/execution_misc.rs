@@ -178,13 +178,13 @@ pub(in crate::executor) fn is_arithmetic_command_words(words: &[String]) -> bool
     matches!(words, [open, _, close] if open == "((" && close == "))")
 }
 
-pub(in crate::executor) fn echo_args_without_background_marker(args: &[String]) -> Vec<String> {
+pub(in crate::executor) fn echo_args_without_background_marker(args: &[String]) -> &[String] {
     // TODO(parse.y/jobs.c): `&` is a command terminator that launches the
     // preceding command asynchronously. The parser now consumes a source-level
     // `&` (token_actions sets CommandNode::background), so args ending in `&`
     // are field-split expansion data (e.g. echo ${s//?/\\& }) and must be
     // printed. Keep the hook for legacy word shapes that still carry `&`.
-    args.to_vec()
+    args
 }
 
 pub(in crate::executor) fn is_null_device(path: &str) -> bool {

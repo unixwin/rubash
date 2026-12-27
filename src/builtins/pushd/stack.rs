@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::path::Path;
 
-const SEP: char = crate::executor::markers::DIR_STACK_FIELD_SEP;
+pub(super) const SEP: char = crate::executor::markers::DIR_STACK_FIELD_SEP;
 
 pub(crate) fn load_stack<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
@@ -37,7 +37,7 @@ pub(crate) fn load_stack<S: BuildHasher>(
 /// here let a forged `PWD=/elsewhere` leak into dirs / ${DIRSTACK[0]} /
 /// ${#DIRSTACK[@]} even though no directory change ever happened
 /// (rubash#2408).
-fn validated_stack_top<S: BuildHasher>(
+pub(super) fn validated_stack_top<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> String {
@@ -60,7 +60,14 @@ pub(crate) fn load_stack_carrier<S: BuildHasher>(
 }
 
 pub(crate) fn save_stack(env_vars: &mut VarTable, stack: &[String]) {
-    env_vars.insert(DIR_STACK.to_string(), stack.join(&SEP.to_string()));
+    let encoded = if stack.is_empty() {
+        String::new()
+    } else {
+        let mut sep_buf = [0u8; 4];
+        let sep = SEP.encode_utf8(&mut sep_buf);
+        stack.join(sep)
+    };
+    env_vars.insert(DIR_STACK.to_string(), encoded);
     // The carrier is the stack's truth; a materialized DIRSTACK typed
     // cell is only a cache of it (GNU keeps ONE array object the
     // stack builtins themselves maintain). Every carrier write —
@@ -167,13 +174,32 @@ pub(super) fn normalize_stack_dir<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
     cwd: &Path,
 ) -> String {
-    let dir = dir.replace('\\', "/");
-    let base = shell_pwd_display_path(&validated_logical_pwd(env_vars, cwd).to_string_lossy());
-    let absolute = dir.starts_with('/') || is_drive_absolute(&dir);
-    let combined = if absolute {
-        dir.clone()
+    let dir: std::borrow::Cow<'_, str> = if dir.contains('\\') {
+        std::borrow::Cow::Owned(dir.replace('\\', "/"))
     } else {
-        format!("{base}/{dir}")
+        std::borrow::Cow::Borrowed(dir)
+    };
+    let absolute = dir.starts_with('/') || is_drive_absolute(&dir);
+    // Fast path for already-normalized absolute POSIX paths (e.g. `/tmp`,
+    // `/usr/local/bin`, `/`): skips validated_logical_pwd syscalls and
+    // component-walk allocations.
+    if dir == "/"
+        || (dir.starts_with('/')
+            && !dir.ends_with('/')
+            && !dir.contains("//")
+            && !dir.contains("/."))
+    {
+        return dir.into_owned();
+    }
+    let base = if absolute {
+        String::new()
+    } else {
+        shell_pwd_display_path(&validated_logical_pwd(env_vars, cwd).to_string_lossy())
+    };
+    let combined: std::borrow::Cow<'_, str> = if absolute {
+        std::borrow::Cow::Borrowed(dir.as_ref())
+    } else {
+        std::borrow::Cow::Owned(format!("{base}/{dir}"))
     };
     // The exactly-two-slashes evidence is the spelling the path was
     // built FROM — the operand itself for an absolute operand, the
@@ -181,17 +207,17 @@ pub(super) fn normalize_stack_dir<S: BuildHasher>(
     // manufactures a double slash at the seam (the rule
     // cd/paths.rs logical_destination_display follows, rubash#2211).
     let slash_evidence = if absolute {
-        dir.as_str()
+        dir.as_ref()
     } else {
         base.as_str()
     };
 
     let (prefix, rest) = if combined.starts_with('/') {
-        ("/", combined.as_str())
+        ("/", combined.as_ref())
     } else if is_drive_absolute(&combined) {
         (&combined[..2], &combined[2..])
     } else {
-        ("", combined.as_str())
+        ("", combined.as_ref())
     };
     let mut parts = Vec::new();
     for part in rest.split('/') {

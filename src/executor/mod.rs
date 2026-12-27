@@ -258,8 +258,8 @@ pub(crate) use arrays::{ansic_quote, ansic_shouldquote};
 // builtins::printf, including the drop helper the declare sparse-cell fix
 // needs to preserve the refuse-to-shadow-mirror rule.
 pub(crate) use arrays::{
-    array_value_at, drop_typed_indexed_array, replace_typed_indexed_array,
-    sync_typed_indexed_storage,
+    array_value_at, drop_typed_indexed_array, indexed_array_entries_cached,
+    replace_typed_indexed_array, sync_typed_indexed_storage,
 };
 use builtin_names::*;
 use command_subst_helpers::*;
@@ -745,7 +745,8 @@ pub(crate) enum RedirectProbeVerdict {
     /// may still carry the entry's real effect (a FIFO's rendezvous
     /// open, a net target's connect, an fd-alias re-open, an input
     /// entry's positional probe): only the setup walks skip; the
-    /// mirror keeps its own open.
+    /// mirror keeps its own open, except for a plain filesystem input
+    /// (`input_open_already_probed`).
     ProbedOther,
 }
 
@@ -2013,6 +2014,11 @@ pub struct Executor {
     /// through this cell and folded into FUNCTION_STDIN_OFFSET by the
     /// pipeline driver (initial_pipeline_input must not eagerly drain).
     pipeline_stdin_consumed: Cell<Option<usize>>,
+    /// rubash#4924: set around stage-0 execution when the stage's stdin comes
+    /// from an enclosing buffered channel (`FUNCTION_STDIN` or an fd-0 alias)
+    /// so `execute_external_pipeline_stage_inner` hands the child a shared-offset
+    /// measured file instead of a pipe that unconditionally claims full consumption.
+    pipeline_stage_measure_stdin: Cell<bool>,
     /// Set by a sequential pipeline stage that wired the child's fd 1/fd 2
     /// DIRECTLY onto their ordered targets (both fds sharing one open file
     /// description — `>f 2>&1`, `>f |&`): the driver then skips
@@ -2856,6 +2862,9 @@ pub struct Executor {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod expw_perf_tests;
 
 #[cfg(test)]
 mod splits_gate;

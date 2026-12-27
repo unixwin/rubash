@@ -92,6 +92,14 @@ pub(in crate::lexer::skip::array_extglob) fn paren_group_close(
 /// (parse.y:4138-4186 parse_dollar_word), every other unquoted paren
 /// shifts the depth. An unclosed group is never arithmetic.
 pub(crate) fn dollar_double_paren_is_arithmetic(open: &str) -> bool {
+    // expw hotspot H2: decide the `((` prefix on bytes before collecting
+    // the whole remainder into a Vec<char>. Every caller that reaches this
+    // with a non-`((` word (each double-quoted command word goes through
+    // whole_word_arithmetic_substitution_body) used to pay the collect for
+    // a guaranteed `false`. `(` is ASCII, so the byte test is exact.
+    if !open.as_bytes().starts_with(b"((") {
+        return false;
+    }
     let chars: Vec<char> = open.chars().collect();
     if chars.first() != Some(&'(') || chars.get(1) != Some(&'(') {
         return false;
