@@ -136,6 +136,78 @@ pub(super) enum PathCompletionKind {
     File,
 }
 
+/// lib/readline/complete.c:2619-2647 rl_filename_completion_function filters
+/// readdir in its original order. read_dir removes "." and "..", whose
+/// positions among the other matches cannot be reconstructed afterwards.
+#[cfg(target_os = "linux")]
+fn explicit_dot_entries(
+    dir: &std::path::Path,
+) -> std::io::Result<Vec<crate::executor::path::ShellDirectoryEntry>> {
+    use crate::executor::path::ShellDirectoryEntry;
+    use std::ffi::{CStr, CString, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    struct Stream(*mut libc::DIR);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            // SAFETY: this guard owns the single successful opendir below.
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+
+    let path = CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: path is a live NUL-terminated string.
+    let raw = unsafe { libc::opendir(path.as_ptr()) };
+    if raw.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stream = Stream(raw);
+    let mut entries = Vec::new();
+    loop {
+        // SAFETY: errno is thread-local. The stream is private and alive.
+        // A null result with unchanged errno denotes end of directory.
+        let entry = unsafe {
+            *libc::__errno_location() = 0;
+            libc::readdir64(stream.0)
+        };
+        if entry.is_null() {
+            let error = std::io::Error::last_os_error();
+            return if error.raw_os_error() == Some(0) {
+                Ok(entries)
+            } else {
+                Err(error)
+            };
+        }
+
+        // SAFETY: the record contains d_type and a NUL-terminated name,
+        // both consumed before the next readdir64. Do not borrow a full
+        // dirent64 as the returned record may be shorter.
+        let (kind, bytes) = unsafe {
+            let name = std::ptr::addr_of!((*entry).d_name).cast();
+            ((*entry).d_type, CStr::from_ptr(name).to_bytes())
+        };
+        let name = OsStr::from_bytes(bytes);
+        let path = dir.join(name);
+        let (is_dir, is_file, is_symlink) = if kind == libc::DT_UNKNOWN {
+            let ty = path.symlink_metadata()?.file_type();
+            (ty.is_dir(), ty.is_file(), ty.is_symlink())
+        } else {
+            (
+                kind == libc::DT_DIR,
+                kind == libc::DT_REG,
+                kind == libc::DT_LNK,
+            )
+        };
+        entries.push(ShellDirectoryEntry {
+            name: name.to_string_lossy().into_owned(),
+            path,
+            is_dir,
+            is_file,
+            is_symlink,
+        });
+    }
+}
+
 pub(super) fn path_completion_candidates<S: BuildHasher>(
     word: &str,
     kind: PathCompletionKind,
@@ -185,13 +257,23 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // session `cd` the listing missed and produced no candidates
     // (rubash#2846, second face).
     let physical_dir = anchor_at_session_cwd(shell_path_to_windows(search_dir, env_vars), env_vars);
-    let entries = match shell_directory_entries_in(&physical_dir) {
+    let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    let read_entries = |dir: &std::path::Path| {
+        // Only these explicit path prefixes can select the special names.
+        // Other completions, the PATH walker and glob keep their usual reader.
+        #[cfg(target_os = "linux")]
+        if !display_prefix.is_empty() && matches!(typed_part, "." | "..") {
+            return explicit_dot_entries(dir);
+        }
+        shell_directory_entries_in(dir)
+    };
+    let entries = match read_entries(&physical_dir) {
         Ok(entries) => entries,
         Err(_) if !cfg!(windows) && search_dir.contains('\\') => {
             let slash_dir = search_dir.replace('\\', "/");
             let fallback_dir =
                 anchor_at_session_cwd(shell_path_to_windows(&slash_dir, env_vars), env_vars);
-            let Ok(entries) = shell_directory_entries_in(&fallback_dir) else {
+            let Ok(entries) = read_entries(&fallback_dir) else {
                 return Vec::new();
             };
             entries
@@ -204,7 +286,6 @@ pub(super) fn path_completion_candidates<S: BuildHasher>(
     // typed filename part (after the last `/`) is empty; a typed prefix
     // (including a typed `.`) still reaches dotfiles through the
     // prefix filter, exactly like complete_fncmp.
-    let typed_part = word.rsplit(['/', '\\']).next().unwrap_or(word);
     let skip_hidden = !settings.match_hidden_files && typed_part.is_empty();
     let mut candidates = Vec::new();
     for entry in entries {

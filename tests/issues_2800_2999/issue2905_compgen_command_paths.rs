@@ -129,3 +129,65 @@ compgen -c -- 'bin/a[p]?.exe'"#,
         "bin/adir\nbin/app.exe\nprebin/app.exepost\nstatus=1\nbin/app.exe\n"
     );
 }
+
+/// Readline filters the directory stream in place. Neither the two special
+/// names nor the other dot entries have fixed positions across filesystems.
+#[cfg(target_os = "linux")]
+#[test]
+fn issue2905_compgen_command_path_preserves_explicit_dot_order() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!("rubash-2905-dots-{}", std::process::id()));
+    let bin = root.join("bin");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&bin).unwrap();
+    for name in [".zed", "..more", ".a", "visible"] {
+        fs::create_dir(bin.join(name)).unwrap();
+    }
+    for (name, mode) in [(".cmd", 0o700), (".data", 0o600)] {
+        let path = bin.join(name);
+        fs::write(&path, b"").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    // ls -aU exposes the host's unsorted order, including . and ..
+    // which Rust's read_dir strips. Use only plain fixture names.
+    let listing = Command::new("ls")
+        .args(["-aU1", "bin"])
+        .current_dir(&root)
+        .env_clear()
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(listing.status.success(), "{listing:?}");
+    let names = String::from_utf8(listing.stdout).unwrap();
+    let expected = |prefix: &str, exclude: &[&str]| {
+        names
+            .lines()
+            .filter(|name| name.starts_with(prefix) && !exclude.contains(name))
+            .map(|name| format!("bin/{name}\n"))
+            .collect::<String>()
+    };
+    let commands = expected(".", &[".data"]);
+    let dirs = expected(".", &[".cmd", ".data"]);
+    for (action, output) in [
+        ("-c -- bin/.", commands.clone()),
+        ("-c -o plusdirs -- bin/.", commands + &dirs),
+        ("-c -- bin/..", expected("..", &[])),
+        ("-c -- bin/", expected("", &[".", "..", ".data"])),
+        ("-f -- bin/.", expected(".", &[])),
+        ("-d -- bin/.", dirs),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+            .args(["--noprofile", "--norc", "-c", &format!("compgen {action}")])
+            .current_dir(&root)
+            .env("LC_ALL", "C")
+            .env_remove("BASH_ENV")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{action}: {out:?}");
+        assert!(out.stderr.is_empty(), "{action}: {out:?}");
+        assert_eq!(out.stdout, output.as_bytes(), "{action}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
