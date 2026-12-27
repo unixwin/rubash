@@ -39,7 +39,7 @@ impl Executor {
     /// session has nothing to consult, whatever the process
     /// gate says. The funnel consult asks this before its
     /// stop-decision machinery (S4; design 4.4).
-    pub(super) fn debugger_consult_can_stop(&self) -> bool {
+    fn debugger_consult_can_stop(&self) -> bool {
         match self.debug_driver.as_ref() {
             Some(driver) => driver.session().can_stop_at_seam(),
             None => false,
@@ -193,7 +193,7 @@ impl Executor {
     /// excludes them), so a watch alone never slows a free run:
     /// the design's documented limit, pinned by the row-10
     /// wiring tests.
-    pub(super) fn debugger_watch_prepass(&mut self) {
+    fn debugger_watch_prepass(&mut self) {
         // Gather the enabled watch entries first: evaluation
         // below runs engine machinery and must not hold the
         // driver borrow while it does.
