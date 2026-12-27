@@ -90,7 +90,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `builtins/getopt.c` | `skip: shared builtin option parsing; consumers are distributed across executor dispatchers` |
 | `builtins/getopt.h` | `skip: shared builtin option parsing; consumers are distributed across executor dispatchers` |
 | `builtins/getopts.def` | `src/executor/getopts_enable.rs` |
-| `builtins/hash.def` | `src/builtins/hash.rs` |
+| `builtins/hash.def` | `src/builtins/hash/mod.rs` |
 | `builtins/help.def` | `src/builtins/help.rs` |
 | `builtins/history.def` | `src/builtins/history.rs` |
 | `builtins/jobs.def` | `src/builtins/jobs.rs` |
@@ -187,10 +187,10 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `flags.h` | `src/executor/shell_options.rs` |
 | `general.c` | `src/shell/general.rs` |
 | `general.h` | `src/shell/general.rs` |
-| `hashcmd.c` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashcmd.h` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashlib.c` | `src/builtins/hash.rs`; `src/executor/path.rs` |
-| `hashlib.h` | `src/builtins/hash.rs`; `src/executor/path.rs` |
+| `hashcmd.c` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashcmd.h` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashlib.c` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
+| `hashlib.h` | `src/builtins/hash/mod.rs`; `src/executor/path.rs` |
 | `include/ansi_stdlib.h` | `src/sys/include.rs` |
 | `include/chartypes.h` | `src/sys/include.rs` |
 | `include/filecntl.h` | `src/sys/include.rs` |
