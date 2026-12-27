@@ -114,7 +114,8 @@ src/executor/parameter_core.rs::bytes\[index\] as char
 src/executor/path/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/command_spawn/shebang_and_winuxcmd.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/path/windows_argv/arg_translate.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
-src/executor/path/shell_root_map.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/shell_root_map/mod.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
+src/executor/path/shell_root_map/roots_and_tools.rs::(as_bytes\(\)|bytes)\[[0-9]+\] as char
 src/executor/pipeline_exec/inline_filters.rs::\|byte\| byte as char
 # read_split.rs: `byte_domain_text` (#2819) widens `*byte` only after the
 # `if *byte < 0x80` guard directly above (the else branch routes >= 0x80
