@@ -2,6 +2,7 @@
 """Run one instrumented request at a time, outside the latency samples."""
 import json
 import os
+import re
 from pathlib import Path
 import statistics
 import tempfile
@@ -13,6 +14,7 @@ def trace_summary(path):
     # Measure the interval through the parent reporting the first record.
     # It includes scheduling and instrumentation, not just time asleep.
     starts = []
+    handoffs = []
     spans = []
     images = children = waits = pauses = 0
     for line in path.read_text().splitlines():
@@ -20,6 +22,14 @@ def trace_summary(path):
         if event.startswith(("execve(", "execveat(")):
             images += 1
             children += int('"-c", "produce"' in event)
+        if re.match(r'write\(\d+, "accepted\\n"', event):
+            handoffs.append("ack")
+        status = re.search(r"WEXITSTATUS\(s\) == (\d+)", event)
+        if status:
+            handoffs.append("reap " + status[1])
+        printed = re.match(r'write\(1, "producer (\d+)\\n"', event)
+        if printed:
+            handoffs.append("print " + printed[1])
         if event.startswith("wait4("):
             waits += 1
         if event.startswith("clock_nanosleep(") and "tv_nsec=100000}" in event:
@@ -30,7 +40,9 @@ def trace_summary(path):
             if times:
                 spans.append(round(1000 * (float(timestamp) - times[0]), 3))
             starts.clear()
-    return {"exec_calls": images, "producer_exec_calls": children, "wait4_calls": waits,
+    cycle = ["ack", "reap 17", "print 17", "ack", "reap 18", "print 18"]
+    return {"exec_calls": images, "producer_exec_calls": children,
+            "ack_reap_print_in_order": handoffs == cycle * 16, "wait4_calls": waits,
             "sleeps_100us": pauses, "first_sleep_to_fd_report_ms": spans,
             "median_ms": statistics.median(spans) if spans else None}
 

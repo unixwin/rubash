@@ -79,3 +79,60 @@ The sampled Linux implementation uses a 5 ms grace period in
 `src/executor/job_builtins/mod.rs` at lines 2138–2172 to handle the race
 between producer EOF and reaping. Any future change must retain EOF
 liveness, callback behavior and wait status. These are baseline data only.
+
+## Producer status and independent controls
+
+The producer deliberately runs `exit "$((17 + i % 2))"` at line 12 of
+`stream.sh`. Each request expects 16 alternating pairs of **exit codes**.
+The consumer records `$!` at line 25 or 30, finishes the batch or closes
+the fd, writes the acknowledgement at line 37, waits on that PID and
+immediately prints `$?`. Each trace on the pinned builds showed all 32
+acknowledgement writes followed by a matching child exit status from
+`wait4` and a status print before the next acknowledgement. A shell can
+reap a child before the explicit wait and report the saved result.
+`diagnose.py` reports this ordering for Linux strace output.
+
+A separate correctness check used the pinned GNU and Rubash release builds
+plus a clean debug build of main `e1a4cc36d273e684f79bb6f8bff117f957258783`.
+All three returned the same bytes for each input below, with empty stderr
+and shell exit 0. Each executable reported all 192 expected producer statuses.
+No debug times enter the measurements.
+
+| Input lines in one shell | stdout bytes | stdout SHA-256 |
+| --- | ---: | --- |
+| map | 3096 | `ac5ed824ae72cbffa62ccfe85a4a50c54a31f9d2dc69da3855da68af95cf7b19` |
+| fd | 918 | `595fd0f92eb2d9e194e9d53c994822a63f3b27d78cd67e3aeba80f4edeb99312` |
+| map, fd, map, fd | 8028 | `4a76cb4ad234456dfe929daa813040b0f0fd60bb3106b6ab8d1d9c2309e7d1dc` |
+
+Run the small controls separately from the full benchmark.
+
+```sh
+taskset -c 2 python3 -B benchmarks/producer-handoff/isolate.py "$GNU_BASH_5320" "$RUBASH_RELEASE"
+```
+
+Three shuffled cold pairs on the pinned release builds gave the following
+differences in milliseconds per 32 producers. Each arm checks the original
+response, stderr and return code. A fourth run collects traces only.
+
+| Difference | Pair 1 | Pair 2 | Pair 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Original Rubash minus GNU, map | 175.759 | 191.471 | 182.339 | 182.339 |
+| GNU with Rubash producer image minus GNU, map | 253.738 | 157.253 | 135.241 | 157.253 |
+| Original Rubash minus GNU, fd | 309.805 | 382.604 | 320.182 | 320.182 |
+| GNU with Rubash producer image minus GNU, fd | 174.263 | 126.860 | 317.303 | 174.263 |
+| Rubash fd read minus one-record mapfile | 133.504 | 167.175 | 148.517 | 148.517 |
+| GNU fd read minus one-record mapfile | 10.277 | 2.788 | -0.845 | 2.788 |
+
+The launch control keeps the GNU consumer and replaces each already-forked
+producer with Rubash executing the same function via `-c`. Total exec calls
+rise from 1 to 33. This includes argument transfer and execution in a
+different interpreter. It approximates the scale of repeated startup.
+
+The read control keeps the Rubash producer, dynamic fd and close sequence
+but reads a single record with `mapfile -n 1 -u`. Both arms have 33 exec
+calls. Only the original fd read showed 100 µs sleep requests (744).
+Its 32 first-sleep-to-report intervals totalled 170.124 ms under tracing
+(median 5.316 ms). The change in reader also changes builtin work.
+
+These two controls have different parents and independent sources of
+variance. Their differences cannot be summed into an estimated saving.
