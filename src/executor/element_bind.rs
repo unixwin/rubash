@@ -301,22 +301,40 @@ impl Executor {
             .map(|word| take_arrayref_flag(word).1)
             .collect();
         let mut diagnostics = Vec::new();
-        let (value, status) = crate::builtins::printf::render_element_value(
+        let (raw_output, value, status) = crate::builtins::printf::render_element_value(
             format,
             &args,
             &mut self.shell_state.env_vars,
             &mut diagnostics,
         )?;
+        // Once rendering ran, `%n` or conversion side effects have already
+        // touched live state; any late refusal must bind `raw_output` directly
+        // instead of returning `None` and triggering a second render.
+        let fallback_assign = |shell_state: &mut crate::shell::ShellState,
+                               raw: String,
+                               mut diag: Vec<u8>,
+                               stderr: &mut Vec<u8>|
+         -> Result<Option<i32>, ExecuteError> {
+            stderr.append(&mut diag);
+            let assign_status = crate::builtins::printf::assign_printf_output(
+                &mut shell_state.env_vars,
+                operand,
+                raw,
+                Some(&mut shell_state.variables),
+                stderr,
+            )?;
+            Ok(Some(assign_status.unwrap_or(status)))
+        };
         // `%n` in the format may have just changed the target.
         let Some(kind) = self.plain_element_kind(name) else {
-            return Ok(None);
+            return fallback_assign(&mut self.shell_state, raw_output, diagnostics, stderr);
         };
         let subscript = match kind {
             Kind::Assoc => {
                 let key = super::arithmetic::decode_arithmetic_assoc_key(subscript)
                     .unwrap_or_else(|| subscript.to_string());
                 if matches!(key.as_str(), "" | "@" | "*") {
-                    return Ok(None);
+                    return fallback_assign(&mut self.shell_state, raw_output, diagnostics, stderr);
                 }
                 super::arithmetic::encode_arithmetic_assoc_key(&key)
             }
@@ -326,13 +344,13 @@ impl Executor {
                     name,
                     subscript,
                 ) else {
-                    return Ok(None);
+                    return fallback_assign(&mut self.shell_state, raw_output, diagnostics, stderr);
                 };
                 index.to_string()
             }
         };
         let Some(stored) = self.store_plain_element(name, kind, &subscript, &value) else {
-            return Ok(None);
+            return fallback_assign(&mut self.shell_state, raw_output, diagnostics, stderr);
         };
         stderr.append(&mut diagnostics);
         Ok(Some(if stored { status } else { 1 }))
@@ -380,6 +398,9 @@ impl Executor {
             || subscript.contains("++")
             || subscript.contains("--")
             || subscript.contains("RANDOM")
+            || subscript.contains("SECONDS")
+            || subscript.contains("EPOCH")
+            || subscript.contains("BASH_MONOSECONDS")
         {
             return None;
         }

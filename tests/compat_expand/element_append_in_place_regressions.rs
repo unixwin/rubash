@@ -10,14 +10,19 @@ fn check(script: &str, expected: &str) {
         .env("LC_ALL", "C.UTF-8")
         .output()
         .expect("run rubash");
+    assert!(
+        output.status.success(),
+        "rubash failed: {:?}",
+        output.status
+    );
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
 }
 
 #[test]
 fn assoc_element_append() {
     check(
-        "declare -A m; m=([k]=a [j]=b); m[k]+=x; m[k]+='\"q\\''; m[new]+=' ]=$'; m[j]+='é'\ndeclare -p m; echo \"${m[k]}|${m[new]}|${#m[@]}\"\nfor ((i=0;i<9;i++)); do m[k]+=$i; done; declare -p m",
-        "",
+        "declare -A m; m=([k]=a [j]=b); m[k]+=x; m[k]+=$'\"q\\''; m[new]+=' ]=$'; m[j]+='é'\ndeclare -p m; echo \"${m[k]}|${m[new]}|${#m[@]}\"\nfor ((i=0;i<9;i++)); do m[k]+=$i; done; declare -p m",
+        "declare -A m=([k]=\"ax\\\"q'\" [j]=\"bé\" [new]=\" ]=\\$\" )\nax\"q'| ]=$|3\ndeclare -A m=([k]=\"ax\\\"q'012345678\" [j]=\"bé\" [new]=\" ]=\\$\" )\n",
     );
 }
 

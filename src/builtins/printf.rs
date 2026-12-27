@@ -571,7 +571,7 @@ fn printf_output_to_storage(text: &str) -> String {
     )
 }
 
-fn assign_printf_output(
+pub(crate) fn assign_printf_output(
     env_vars: &mut crate::shell::var_table::VarTable,
     name: &str,
     output: String,
@@ -737,18 +737,23 @@ pub(crate) fn render_element_value(
     args: &[&str],
     env_vars: &mut crate::shell::var_table::VarTable,
     stderr: &mut dyn Write,
-) -> io::Result<(String, i32)> {
+) -> io::Result<(String, String, i32)> {
     let _locale_guard = printf_needs_locale_guard(format, args, Some("_"), env_vars)
         .then(|| crate::locale::ShellLocaleGuard::new(&*env_vars));
     let rendered = render(format, args, env_vars, true);
     for error in rendered.errors() {
         writeln!(stderr, "{error}")?;
     }
-    let mut output = rendered.var_text;
-    if let Some(nul) = output.find('\0') {
-        output.truncate(nul);
+    let raw_output = rendered.var_text;
+    let mut storage_src = raw_output.as_str();
+    if let Some(nul) = storage_src.find('\0') {
+        storage_src = &storage_src[..nul];
     }
-    Ok((printf_output_to_storage(&output), rendered.status))
+    Ok((
+        raw_output.clone(),
+        printf_output_to_storage(storage_src),
+        rendered.status,
+    ))
 }
 
 pub(crate) fn resolve_printf_indexed_subscript(
