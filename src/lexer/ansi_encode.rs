@@ -116,7 +116,7 @@ pub(super) fn push_unicode_ansi_c(output: &mut String, value: Option<(u32, Strin
     }
 }
 
-pub(super) fn push_ansi_c_codepoint(output: &mut String, value: u32) {
+fn push_ansi_c_codepoint(output: &mut String, value: u32) {
     // Values with the top bit set (>= 0x80000000) produce NOTHING in every
     // locale (rubash#1465): lib/sh/unicode.c u32cconv reaches wctomb only
     // for `c <= 0x7fffffff`, and its u32toutf8 length table tops out below
