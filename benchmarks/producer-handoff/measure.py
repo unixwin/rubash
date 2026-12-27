@@ -131,19 +131,23 @@ def measure(shells, script, request, reply, warm, rng):
             for k, ns in samples.items()}
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def settings(timing=False):
+    parser = argparse.ArgumentParser(description=__doc__ if timing else "Profile one streaming request")
     parser.add_argument("gnu", type=Path)
     parser.add_argument("rubash", type=Path)
-    parser.add_argument("--controls", action="store_true", help="include #5263 and #5266 from local git")
-    parser.add_argument("--seed", type=int, default=3232)
+    parser.add_argument("--revision", default="83db5d8587549a0a6efec1c15e0ab5c5b300298b",
+                        help="expected full Rubash commit ID")
+    if timing:
+        parser.add_argument("--controls", action="store_true", help="include #5263 and #5266 from local git")
+        parser.add_argument("--seed", type=int, default=3232)
     args = parser.parse_args()
     shells = {k: getattr(args, k).resolve(strict=True) for k in ("gnu", "rubash")}
     affinity = sorted(os.sched_getaffinity(0))
     if len(affinity) != 1:
         parser.error("pin one CPU with taskset -c CPU")
-    result = {"cpu": affinity[0], "seed": args.seed, "builds": {}, "cases": {}}
-    rng = random.Random(args.seed)
+    if len(args.revision) != 40 or any(c not in "0123456789abcdef" for c in args.revision):
+        parser.error("expected a full lowercase commit ID")
+    result = {"cpu": affinity[0], "revision": args.revision, "builds": {}, "cases": {}}
     with tempfile.TemporaryDirectory() as tmp:
         for key, exe in shells.items():
             with process([exe, "--version"], Path(tmp)) as child:
@@ -151,10 +155,21 @@ def main():
             if key == "gnu" and (not version.startswith(b"GNU bash, version 5.3.20(")
                                  or b"build:" in version):
                 parser.error("GNU Bash 5.3.20 required")
-            if key == "rubash" and not version.rstrip().endswith(b"build: 83db5d858 (release)"):
-                parser.error("use the pinned 83db5d858 Rubash release build")
+            if key == "rubash":
+                stamp = version.splitlines()[-1].split()
+                if (len(stamp) != 3 or stamp[0] != b"build:" or stamp[2] != b"(release)"
+                        or len(stamp[1]) < 7 or not args.revision.startswith(stamp[1].decode())):
+                    parser.error("Rubash release stamp does not match the selected revision")
             result["builds"][key] = {"sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
                                      "version": version.decode().strip()}
+    return shells, result, args
+
+
+def main():
+    shells, result, args = settings(timing=True)
+    result["seed"] = args.seed
+    rng = random.Random(args.seed)
+    with tempfile.TemporaryDirectory() as tmp:
         for name, mode, script, request, reply in cases(Path(tmp), args.controls):
             row = measure(shells, script, request, reply, mode == "warm", rng)
             row["stdout_bytes"] = len(reply)
