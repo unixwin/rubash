@@ -194,11 +194,7 @@ pub(super) fn parse_error_source_line(
     (!source.is_empty()).then_some(source)
 }
 
-pub(super) fn append_parse_source_token(
-    source: &mut String,
-    previous: Option<&TokenKind>,
-    token: &Token,
-) {
+fn append_parse_source_token(source: &mut String, previous: Option<&TokenKind>, token: &Token) {
     if token.raw.is_empty() {
         return;
     }
