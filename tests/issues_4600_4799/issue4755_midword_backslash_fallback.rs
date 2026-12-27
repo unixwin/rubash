@@ -260,3 +260,45 @@ ec\\ho -c 'echo PATHBODY'; echo rc=$?
     assert_eq!(stdout, "PATHBODY\nrc=0\n", "stderr: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// rubash#5175: the #4755 fallback belongs to the raw command word. A
+/// backslash produced by parameter expansion remains data in an assignment
+/// value or an expanded command name, so it must not be dequoted during
+/// dispatch (GNU parse.y:5366-5398 read_token_word).
+#[test]
+fn issue5175_expanded_backslashes_remain_data() {
+    let script = "\
+x='a\\Mic \\\\srv\\d'
+a[0]=$x;   echo \"a=${a[0]}\"
+a[1]=\"$x\"; echo \"a1=${a[1]}\"
+declare -A m; m[k]=$x; echo \"m=${m[k]}\"
+c='ec\\ho'
+$c hi; echo rc1=$?
+\"$c\" hi; echo rc2=$?
+";
+    let (stdout, stderr, _code) = run_script(script);
+    assert_eq!(
+        stdout,
+        "a=a\\Mic \\\\srv\\d\na1=a\\Mic \\\\srv\\d\nm=a\\Mic \\\\srv\\d\nrc1=127\nrc2=127\n",
+        "stderr: {stderr}"
+    );
+}
+
+/// rubash#5176: every pipeline element uses the same command-word quote
+/// removal as a standalone command (GNU execute_cmd.c:2620 and
+/// parse.y:5366-5398). This covers the leading, mid-word, builtin-wrapper,
+/// and external-name forms.
+#[test]
+fn issue5176_escaped_command_words_work_in_pipelines() {
+    let script = "\
+echo h | \\cat
+\\echo h | cat; echo rc1=$?
+x=$(\\builtin echo h | cat); echo \"x=[$x]\"
+printf 'b\\na\\n' | \\sort
+echo h | c\\at
+";
+    let (stdout, stderr, code) = run_script(script);
+    assert_eq!(code, Some(0), "stderr: {stderr}");
+    assert_eq!(stdout, "h\nh\nrc1=0\nx=[h]\na\nb\nh\n", "stderr: {stderr}");
+    assert!(stderr.is_empty(), "stderr: {stderr}");
+}
