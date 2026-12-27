@@ -15,8 +15,8 @@ themselves claim that behavior is implemented.
 | `redir.c`, `redir.h`, `tests/redir*.tests`, `tests/vredir*.sub` | Ordered redirections, dynamic descriptors, dup/move/close, heredoc precedence | `src/executor/fd_table.rs`; `src/executor/redirection.rs`; `src/executor/trap_exec.rs`; `src/executor/inherited_stdin.rs` | active | partial | `executor_tests::command_chaining::part_080`; `issue615_inherited_stdin`; `run-redir`; `run-vredir` | migrate external child setup and remove the fd env mirror |
 | `variables.c`, `subst.c`, `builtins/set.def` | Typed shell values, export view, positional/status state | `src/shell/state.rs`; `src/shell/variables.rs` | active | scaffold | `array`; `assoc`; `builtins`; Rust variable tests | route assignment and expansion reads through `VariableStore` |
 | `array.c`, `array2.c`, `arrayfunc.c`, `assoc.c` | Sparse indexed arrays, associative arrays, attributes, nameref | `src/shell/variables.rs`; `src/shell/arrays/` | active | scaffold | `array`; `assoc`; `nameref` | replace delimiter encoding in internal array mutations |
-| `jobs.c`, `nojobs.c`, `builtins/wait.def`, `tests/jobs.tests` | Job identity, completion retention, jobspec resolution, wait ordering | `src/jobs/table.rs`; `src/executor/job_builtins.rs` | active | partial | `run-jobs`; `trap`; focused wait tests | register pipelines and coprocess endpoints in `JobTable` |
-| `coproc_command.c`, `process_substitution.c`, `tests/coproc.tests`, `tests/procsub.tests` | Background endpoints and descriptor lifetime across coproc/procsub | `src/jobs/table.rs`; `src/executor/fd_table.rs`; `src/parser/coproc_command/mod.rs` | active | bridge | `run-coproc`; `run-procsub` | remove upstream bridge after endpoint tests are green |
+| `jobs.c`, `nojobs.c`, `builtins/wait.def`, `tests/jobs.tests` | Job identity, completion retention, jobspec resolution, wait ordering | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` | active | partial | `run-jobs`; `trap`; focused wait tests | register pipelines and coprocess endpoints in `JobTable` |
+| `coproc_command.c`, `process_substitution.c`, `tests/coproc.tests`, `tests/procsub.tests` | Background endpoints and descriptor lifetime across coproc/procsub | `src/jobs/table/mod.rs`; `src/executor/fd_table.rs`; `src/parser/coproc_command/mod.rs` | active | bridge | `run-coproc`; `run-procsub` | remove upstream bridge after endpoint tests are green |
 | `lib/readline/*`, `input.c`, `tests/input*.tests` | Interactive line editing and history | `src/input/readline/`; host integration | unreferenced | deferred | interactive host tests | host/editor contract and noninteractive boundary |
 | `lib/intl/*`, locale sources | Locale and message catalog portability | host-owned | active | host-owned | environment-specific | document host locale contract |
 
@@ -218,8 +218,8 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `include/unlocked-io.h` | `src/sys/include.rs` |
 | `input.c` | `src/input/input.rs` |
 | `input.h` | `src/input/input.rs` |
-| `jobs.c` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
-| `jobs.h` | `src/jobs/table.rs`; `src/executor/job_builtins.rs` |
+| `jobs.c` | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` |
+| `jobs.h` | `src/jobs/table/mod.rs`; `src/executor/job_builtins.rs` |
 | `lib/glob/collsyms.h` | `src/executor/glob/mod.rs` |
 | `lib/glob/glob.c` | `src/executor/glob/mod.rs` |
 | `lib/glob/glob.h` | `src/executor/glob/mod.rs` |
@@ -480,7 +480,7 @@ This appendix assigns each implementation-shaped GNU Bash source file to a Rubas
 | `make_cmd.c` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `make_cmd.h` | `src/parser/nodes/mod.rs`; `src/parser/nodes/words.rs`; `src/parser/nodes/command.rs`; `src/parser/parse_loop.rs` |
 | `mksyntax.c` | `src/lexer/classification.rs`; `src/lexer/scanner/mod.rs` |
-| `nojobs.c` | `src/jobs/table.rs`; host-owned process backend |
+| `nojobs.c` | `src/jobs/table/mod.rs`; host-owned process backend |
 | `parse.y` | `src/parser/mod.rs`; `src/parser/parse_loop.rs` |
 | `parser.h` | `src/parser/mod.rs` |
 | `patchlevel.h` | `src/shell/version.rs` |

@@ -114,7 +114,7 @@ Current scaffold status:
 | Explicit skip categories | 3 |
 
 The current semantic kernels are `executor/fd_table.rs`, `shell/state.rs`,
-`shell/variables.rs`, and `jobs/table.rs`. They are owners with focused APIs;
+`shell/variables.rs`, and `jobs/table/mod.rs`. They are owners with focused APIs;
 their presence does not mean every caller has migrated. See
 `docs/semantic-ownership.tsv` for the promotion gates.
 
