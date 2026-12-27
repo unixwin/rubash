@@ -2,6 +2,312 @@
 
 use super::*;
 
+// ---------------------------------------------------------------------
+// The stop loop
+// ---------------------------------------------------------------------
+
+/// What the adapter owes the client when an evaluation outcome
+/// comes back: the serve that returns `Evaluate` is re-entered
+/// with the outcome installed on the session, and the reply is
+/// built there.
+enum PendingReply {
+    Evaluate {
+        seq: i64,
+    },
+    SetVariable {
+        seq: i64,
+        /// The variable to re-render from the refreshed
+        /// snapshot: the container name, and the element's
+        /// display name when the write targeted an element.
+        parent: String,
+        element: Option<String>,
+        /// The value as sent, the fallback rendering when the
+        /// refreshed snapshot cannot show the write.
+        sent_value: String,
+    },
+}
+
+/// One entry in the per-stop variables registry.
+enum VarRefKey {
+    /// A scope of one frame: its locals, or the globals.
+    Scope { frame: usize, locals: bool },
+    /// The elements of one array variable, by name.
+    ArrayOf(String),
+}
+
+/// The DAP stop loop: serves each parked stop as protocol
+/// traffic. All state here is presentation state — registries
+/// that map DAP's integer handles onto the current snapshot —
+/// never debugging state.
+pub(super) struct DapStopLoop<W: Write> {
+    shared: Rc<RefCell<Shared<W>>>,
+    pending_reply: Option<PendingReply>,
+    frame_ids: HashMap<i64, usize>,
+    next_frame_serial: i64,
+    var_refs: HashMap<i64, VarRefKey>,
+    next_var_ref: i64,
+    /// Watch expressions registered through `evaluate` with
+    /// context `watch`, by their stored table text.
+    watch_registered: HashSet<String>,
+}
+
+impl<W: Write + 'static> DapStopLoop<W> {
+    pub(super) fn new(shared: Rc<RefCell<Shared<W>>>) -> DapStopLoop<W> {
+        DapStopLoop {
+            shared,
+            pending_reply: None,
+            frame_ids: HashMap::new(),
+            next_frame_serial: 1,
+            var_refs: HashMap::new(),
+            next_var_ref: 1,
+            watch_registered: HashSet::new(),
+        }
+    }
+
+    fn alloc_ref(&mut self, key: VarRefKey) -> i64 {
+        let reference = self.next_var_ref;
+        self.next_var_ref += 1;
+        self.var_refs.insert(reference, key);
+        reference
+    }
+
+    /// Mark the debuggee as running free: from here the reader
+    /// thread owns any `pause` that arrives, via the bridge.
+    /// Resume-class request handlers call this BEFORE sending
+    /// their response, so a client that answers the response
+    /// with an immediate `pause` can never race the flag.
+    fn mark_running(&mut self) {
+        self.shared
+            .borrow()
+            .bridge
+            .running
+            .store(true, Ordering::Release);
+    }
+
+    /// Mark running and produce the resume outcome.
+    fn resume(&mut self, arming: StepArming) -> StopLoopOutcome {
+        self.mark_running();
+        StopLoopOutcome::Resume(arming)
+    }
+
+    /// Answer the request an `Evaluate` outcome belongs to,
+    /// from the outcome the executor installed on the session.
+    fn answer_evaluation(&mut self, session: &DebugSession, pending: PendingReply) {
+        // Output the evaluation itself produced (an explicit
+        // `echo`, say) precedes its response.
+        self.shared.borrow_mut().drain_output();
+        let result = session.last_evaluation().map(|outcome| &outcome.result);
+        match pending {
+            PendingReply::Evaluate { seq } => match result {
+                Some(EvaluationResult::Value(value)) => {
+                    let value = crate::debugger::inspect::display_value(value);
+                    self.shared.borrow_mut().transport.response(
+                        seq,
+                        "evaluate",
+                        true,
+                        Some(Json::obj(vec![
+                            ("result", Json::from(value)),
+                            ("variablesReference", Json::Int(0)),
+                        ])),
+                    );
+                }
+                Some(EvaluationResult::Status(_)) => {
+                    self.shared.borrow_mut().transport.response(
+                        seq,
+                        "evaluate",
+                        true,
+                        Some(Json::obj(vec![
+                            ("result", Json::from("")),
+                            ("variablesReference", Json::Int(0)),
+                        ])),
+                    );
+                }
+                Some(EvaluationResult::Rejected(diag)) | Some(EvaluationResult::Failed(diag)) => {
+                    let message = diag.message.clone();
+                    self.shared
+                        .borrow_mut()
+                        .transport
+                        .error_response(seq, "evaluate", &message);
+                }
+                None => {
+                    self.shared.borrow_mut().transport.error_response(
+                        seq,
+                        "evaluate",
+                        "the evaluation produced no outcome",
+                    );
+                }
+            },
+            PendingReply::SetVariable {
+                seq,
+                parent,
+                element,
+                sent_value,
+            } => match result {
+                Some(EvaluationResult::Rejected(diag)) | Some(EvaluationResult::Failed(diag)) => {
+                    let message = diag.message.clone();
+                    self.shared
+                        .borrow_mut()
+                        .transport
+                        .error_response(seq, "setVariable", &message);
+                }
+                Some(_) => {
+                    let value =
+                        refreshed_value(session, &parent, element.as_deref()).unwrap_or(sent_value);
+                    self.shared.borrow_mut().transport.response(
+                        seq,
+                        "setVariable",
+                        true,
+                        Some(Json::obj(vec![("value", Json::from(value))])),
+                    );
+                }
+                None => {
+                    self.shared.borrow_mut().transport.error_response(
+                        seq,
+                        "setVariable",
+                        "the write-back produced no outcome",
+                    );
+                }
+            },
+        }
+    }
+
+    /// Register a watch for an `evaluate` in the `watch`
+    /// context, in the session's own table (the stop-and-diff
+    /// machinery then tracks it across stops; standard DAP has
+    /// no setWatch request, so the watch list arrives exactly
+    /// this way). Idempotent per stored text.
+    fn register_watch(&mut self, session: &mut DebugSession, expression: &str) {
+        let trimmed = expression.trim();
+        let (kind, stored) = watch_registration_form(trimmed);
+        if self.watch_registered.contains(&stored) {
+            return;
+        }
+        let exists = session
+            .breakpoints()
+            .watch_entries()
+            .any(|entry| matches!(&entry.target, BreakpointTarget::Expression { text } if text == &stored));
+        if !exists {
+            match kind {
+                BreakpointKind::Watch => {
+                    session.breakpoints_mut().insert_watch(stored.clone());
+                }
+                _ => {
+                    session
+                        .breakpoints_mut()
+                        .insert_watch_expression(stored.clone());
+                }
+            }
+        }
+        self.watch_registered.insert(stored);
+    }
+}
+
+/// The table form of a watch expression: a bare name (with or
+/// without the leading `$`) is a name watch; anything else is
+/// a watch expression, normalized to its `$`-form when it is a
+/// plain subscript so the strict re-check can evaluate it.
+fn watch_registration_form(expression: &str) -> (BreakpointKind, String) {
+    let bare = expression.strip_prefix('$').unwrap_or(expression);
+    if is_identifier(bare) {
+        return (BreakpointKind::Watch, bare.to_string());
+    }
+    if let Some(open) = bare.find('[') {
+        if is_identifier(&bare[..open]) && bare.ends_with(']') {
+            return (BreakpointKind::WatchExpression, format!("${bare}"));
+        }
+    }
+    (BreakpointKind::WatchExpression, expression.to_string())
+}
+
+/// Whether `text` is a plain shell identifier.
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// The refreshed rendering of a variable (or one element)
+/// after a write-back, read from the session's new inspection
+/// snapshot — the same rendering the variables face shows.
+fn refreshed_value(session: &DebugSession, parent: &str, element: Option<&str>) -> Option<String> {
+    let snapshot = session.inspection()?;
+    let variable = snapshot.variable(parent)?;
+    match (element, &variable.value) {
+        (None, VariableValue::Scalar(value)) => {
+            Some(crate::debugger::inspect::display_value(value))
+        }
+        (None, VariableValue::Unset) => Some(String::new()),
+        (None, _) => Some(array_display_value(variable)),
+        (Some(child), VariableValue::Indexed(elements)) => {
+            let index: i64 = child.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?;
+            elements
+                .iter()
+                .find(|(at, _)| *at == index)
+                .map(|(_, value)| crate::debugger::inspect::display_value(value))
+        }
+        (Some(child), VariableValue::Associative(elements)) => elements
+            .iter()
+            .find(|(key, _)| key == child)
+            .map(|(_, value)| crate::debugger::inspect::display_value(value)),
+        _ => None,
+    }
+}
+
+/// The `value` text of an array variable: its `declare -p`
+/// rendering past the `=`, when the snapshot carries one, else
+/// a parenthesized element list.
+fn array_display_value(variable: &VariableSnapshot) -> String {
+    if let Some(declaration) = &variable.declaration {
+        if let Some((_, rhs)) = declaration.split_once('=') {
+            return rhs.to_string();
+        }
+    }
+    let quote = |value: &str| {
+        let mut out = String::from("\"");
+        for ch in value.chars() {
+            match ch {
+                '"' | '\\' | '$' | '`' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                ch => out.push(ch),
+            }
+        }
+        out.push('"');
+        out
+    };
+    match &variable.value {
+        VariableValue::Indexed(elements) => {
+            let parts: Vec<String> = elements
+                .iter()
+                .map(|(index, value)| {
+                    format!(
+                        "[{index}]={}",
+                        quote(&crate::debugger::inspect::display_value(value))
+                    )
+                })
+                .collect();
+            format!("({})", parts.join(" "))
+        }
+        VariableValue::Associative(elements) => {
+            let parts: Vec<String> = elements
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "[{key}]={}",
+                        quote(&crate::debugger::inspect::display_value(value))
+                    )
+                })
+                .collect();
+            format!("({})", parts.join(" "))
+        }
+        _ => String::new(),
+    }
+}
+
 impl<W: Write + 'static> StopLoop for DapStopLoop<W> {
     /// A mid-run announcement (design 5.3's condition failure
     /// report) rides the adapter's console channel, the same
