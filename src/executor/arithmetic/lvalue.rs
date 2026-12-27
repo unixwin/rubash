@@ -55,12 +55,15 @@ impl ConditionalArithParser<'_> {
     pub(super) fn parse_lvalue_for_assignment(&mut self) -> Option<ArithLValue> {
         self.skip_ws();
         let start = self.pos;
-        let first = self.peek()? as char;
-        if !is_shell_name_start(first) {
+        let first = self.peek()?;
+        if !(first == b'_' || first.is_ascii_alphabetic()) {
             return None;
         }
         self.pos += 1;
-        while self.peek().is_some_and(|ch| is_shell_name_char(ch as char)) {
+        while self
+            .peek()
+            .is_some_and(|ch| ch == b'_' || ch.is_ascii_alphanumeric())
+        {
             self.pos += 1;
         }
         let name = std::str::from_utf8(&self.input[start..self.pos]).ok()?;
@@ -204,12 +207,15 @@ impl ConditionalArithParser<'_> {
     pub(super) fn parse_lvalue(&mut self) -> Option<ArithLValue> {
         self.skip_ws();
         let start = self.pos;
-        let first = self.peek()? as char;
-        if !is_shell_name_start(first) {
+        let first = self.peek()?;
+        if !(first == b'_' || first.is_ascii_alphabetic()) {
             return None;
         }
         self.pos += 1;
-        while self.peek().is_some_and(|ch| is_shell_name_char(ch as char)) {
+        while self
+            .peek()
+            .is_some_and(|ch| ch == b'_' || ch.is_ascii_alphanumeric())
+        {
             self.pos += 1;
         }
         let name = std::str::from_utf8(&self.input[start..self.pos]).ok()?;
@@ -291,6 +297,13 @@ impl ConditionalArithParser<'_> {
             written: name.to_string(),
             subscript,
         })
+    }
+
+    pub(super) fn resolved_lvalue_name_cow<'a>(&self, name: &'a str) -> std::borrow::Cow<'a, str> {
+        if !is_marked_var(self.env_vars, NAMEREF_VARS, name) {
+            return std::borrow::Cow::Borrowed(name);
+        }
+        std::borrow::Cow::Owned(self.resolved_lvalue_name(name))
     }
 
     pub(super) fn resolved_lvalue_name(&self, name: &str) -> String {

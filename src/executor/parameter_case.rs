@@ -128,6 +128,36 @@ fn case_mod_pattern_matches(pattern: &str, single_char: &str) -> bool {
     crate::executor::conditional::extglob_case_pattern_matches(pattern, single_char)
 }
 
+/// The per-character verdict is a function of the pattern and the character
+/// alone, so each distinct character of a value is matched once.
+struct CaseModVerdicts<'a> {
+    pattern: &'a str,
+    ascii: [Option<bool>; 128],
+    other: HashMap<char, bool>,
+}
+
+impl<'a> CaseModVerdicts<'a> {
+    fn new(pattern: &'a str) -> Self {
+        Self {
+            pattern,
+            ascii: [None; 128],
+            other: HashMap::new(),
+        }
+    }
+
+    fn matches(&mut self, ch: char) -> bool {
+        let pattern = self.pattern;
+        let run = || {
+            let mut buf = [0u8; 4];
+            case_mod_pattern_matches(pattern, ch.encode_utf8(&mut buf))
+        };
+        match self.ascii.get_mut(ch as usize) {
+            Some(slot) => *slot.get_or_insert_with(run),
+            None => *self.other.entry(ch).or_insert_with(run),
+        }
+    }
+}
+
 pub(in crate::executor) fn apply_parameter_case_mod(
     value: &str,
     operation: CaseMod,
@@ -237,10 +267,9 @@ pub(in crate::executor) fn apply_parameter_case_mod(
     // First operators returned above; only All operators reach here.
     let pattern = if pattern.is_empty() { "?" } else { pattern };
     let mut out = String::with_capacity(value.len());
+    let mut verdicts = CaseModVerdicts::new(pattern);
     for ch in value.chars() {
-        // Stack buffer instead of the per-character heap `to_string()`.
-        let mut buf = [0u8; 4];
-        if !case_mod_pattern_matches(pattern, ch.encode_utf8(&mut buf)) {
+        if !verdicts.matches(ch) {
             out.push(ch);
             continue;
         }

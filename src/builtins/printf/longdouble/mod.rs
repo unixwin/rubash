@@ -416,3 +416,93 @@ fn round_scaled_to_ld(
         false,
     )
 }
+
+/// Powers of five that fit the u128 fast path (5^0 ..= 5^27 < 2^63).
+const POW5: [u64; 28] = {
+    let mut table = [1u64; 28];
+    let mut i = 1;
+    while i < 28 {
+        table[i] = table[i - 1] * 5;
+        i += 1;
+    }
+    table
+};
+
+/// `floor(log2(n / d))` for `n, d > 0` (u128 twin of floor_log2_ratio).
+fn floor_log2_ratio_u128(n: u128, d: u128) -> i64 {
+    let bn = 128 - n.leading_zeros() as i64;
+    let bd = 128 - d.leading_zeros() as i64;
+    if bn >= bd {
+        let diff = (bn - bd) as u32;
+        if n >= d << diff {
+            diff as i64
+        } else {
+            diff as i64 - 1
+        }
+    } else {
+        let diff = (bd - bn) as u32;
+        if n << diff >= d {
+            -(diff as i64)
+        } else {
+            -(diff as i64) - 1
+        }
+    }
+}
+
+/// Decimal subject `sig * 10^exp10` (sig: significant digits, no leading
+/// or trailing zeros) rounded once to the long-double mantissa, computed
+/// in u128 when every intermediate provably fits; `None` hands the value
+/// to the exact BigUint path. Mirrors round_scaled_to_ld's normal-range
+/// arm step for step (the operands here are far from the denormal and
+/// overflow ranges: |value| lies within [1e-45, 1e47]).
+///
+/// Bounds: sig < 10^19 < 2^64. exp10 >= 0: n = sig * 5^exp10 < 2^127,
+/// d = 1. exp10 < 0: n = sig, d = 5^-exp10 < 2^61 (exp10 >= -26), and
+/// the scaled numerator n * 2^(66 - floor_log2(n/d)) has at most
+/// 67 + bits(d) <= 128 bits.
+fn parse_decimal_small(sig: &str, exp10: i128, neg: bool) -> Option<FloatVal> {
+    if sig.is_empty() || sig.len() > 19 || !(-26..=27).contains(&exp10) {
+        return None;
+    }
+    let mut digits: u64 = 0;
+    for byte in sig.bytes() {
+        digits = digits * 10 + u64::from(byte - b'0');
+    }
+    let (n, d): (u128, u128) = if exp10 >= 0 {
+        (u128::from(digits) * u128::from(POW5[exp10 as usize]), 1)
+    } else {
+        (u128::from(digits), u128::from(POW5[(-exp10) as usize]))
+    };
+    let shift = exp10 as i64;
+    let fl = floor_log2_ratio_u128(n, d);
+    let binary_exp = fl + shift;
+    let t = 66 - fl;
+    let (wide, rem_nonzero) = if t >= 0 {
+        let numerator = n << t;
+        (numerator / d, !numerator.is_multiple_of(d))
+    } else {
+        // Only reachable with d == 1 (n wider than 67 bits).
+        let drop = (-t) as u32;
+        (n >> drop, n & ((1u128 << drop) - 1) != 0)
+    };
+    debug_assert!(wide >> 67 == 0);
+    let kept = (wide >> 3) as u64;
+    let low3 = (wide & 0b111) as u64;
+    let guard = (low3 >> 2) & 1;
+    let tie = low3 == 0b100 && !rem_nonzero;
+    let round_up = guard == 1 && (!tie || (kept & 1) == 1);
+    let (mut mant, mut exp) = (kept, binary_exp - 63);
+    if round_up {
+        mant = mant.wrapping_add(1);
+        if mant == 0 {
+            mant = 1u64 << 63;
+            exp += 1;
+        }
+    }
+    debug_assert!(mant >> 63 == 1);
+    Some(FloatVal::Finite {
+        neg,
+        mant,
+        exp: exp as i32,
+    })
+}

@@ -84,7 +84,7 @@ pub(super) fn default_state() -> HashSet<String> {
 /// `shopt`), and the per-call HashSet rebuild (63 String allocations +
 /// hashing) was ~40% of the ifs-posix profile (rubash#237 perf wall).
 pub(super) fn default_state_contains(name: &str) -> bool {
-    default_enabled(name) && SHOPT_OPTIONS.contains(&name)
+    default_enabled(name) && shopt_bit(name).is_some()
 }
 
 pub(super) fn print_all_shopts<W, S: BuildHasher>(
@@ -136,7 +136,37 @@ where
 }
 
 pub(crate) fn is_supported_option(name: &str) -> bool {
-    SHOPT_OPTIONS.contains(&name)
+    shopt_bit(name).is_some()
+}
+
+/// Position of `name` in [`SHOPT_OPTIONS`] — its bit in a shopt state
+/// bitmap. The table is byte-sorted (GNU builtins/shopt.def:178-270
+/// shopt_vars[] is alphabetical as well), so this is a binary search
+/// (~6 compares) rather than a linear scan of 63 names; the invariant is
+/// pinned by `shopt_table_is_sorted_and_fits_a_u64`.
+pub(crate) fn shopt_bit(name: &str) -> Option<u32> {
+    SHOPT_OPTIONS
+        .binary_search(&name)
+        .ok()
+        .map(|index| index as u32)
+}
+
+/// The default shopt state ([`default_state`]) as a bitmap over
+/// [`shopt_bit`] positions. Computed once.
+pub(super) fn default_state_bits() -> u64 {
+    static BITS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BITS.get_or_init(|| {
+        SHOPT_OPTIONS
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| default_enabled(name))
+            .fold(0u64, |bits, (index, _)| bits | (1u64 << index))
+    })
+}
+
+/// Number of default-on options (the size of [`default_state`]).
+pub(super) fn default_state_len() -> usize {
+    default_state_bits().count_ones() as usize
 }
 
 fn default_enabled(name: &str) -> bool {
@@ -156,4 +186,40 @@ fn default_enabled(name: &str) -> bool {
             | "promptvars"
             | "sourcepath"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shopt_table_is_sorted_and_fits_a_u64() {
+        assert!(SHOPT_OPTIONS.len() <= 64, "shopt bitmaps are u64");
+        for pair in SHOPT_OPTIONS.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "{} must sort before {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        for (index, name) in SHOPT_OPTIONS.iter().enumerate() {
+            assert_eq!(shopt_bit(name), Some(index as u32), "{name}");
+        }
+        assert_eq!(shopt_bit("bogus"), None);
+        assert_eq!(shopt_bit("errexit"), None);
+    }
+
+    #[test]
+    fn default_bits_match_default_state() {
+        let state = default_state();
+        assert_eq!(default_state_len(), state.len());
+        for (index, name) in SHOPT_OPTIONS.iter().enumerate() {
+            assert_eq!(
+                default_state_bits() & (1u64 << index) != 0,
+                state.contains(*name),
+                "{name}"
+            );
+        }
+    }
 }

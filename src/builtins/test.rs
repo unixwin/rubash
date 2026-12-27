@@ -1158,6 +1158,11 @@ fn eval_fast_unary(
     match op {
         "-z" => Some(operand.is_empty()),
         "-n" => Some(!operand.is_empty()),
+        "-o" => Some(
+            crate::builtins::set::is_shell_option(operand)
+                && crate::builtins::set::shell_option_enabled(env_vars, operand),
+        ),
+        "-R" => Some(env_vars.is_marked(NAMEREF_VARS, operand)),
         _ => fast_file_unary(op, operand, env_vars),
     }
 }
@@ -1177,9 +1182,8 @@ pub(crate) fn fast_test_eval(
     match args {
         [single] => Some(!single.is_empty()),
         [op, operand] => match *op {
-            "!" | "-z" => Some(operand.is_empty()),
-            "-n" => Some(!operand.is_empty()),
-            _ => fast_file_unary(op, operand, env_vars),
+            "!" => Some(operand.is_empty()),
+            _ => eval_fast_unary(op, operand, env_vars),
         },
         [left, mid, right] => match *mid {
             "=" | "==" => Some(left == right),
@@ -1193,9 +1197,8 @@ pub(crate) fn fast_test_eval(
             // fall into the leading `!` / `(` arms below.
             "-nt" | "-ot" | "-ef" => None,
             _ if *left == "!" => match *mid {
-                "!" | "-z" => Some(!right.is_empty()),
-                "-n" => Some(right.is_empty()),
-                _ => fast_file_unary(mid, right, env_vars).map(|b| !b),
+                "!" => Some(!right.is_empty()),
+                _ => eval_fast_unary(mid, right, env_vars).map(|b| !b),
             },
             _ if *left == "(" && *right == ")" => Some(!mid.is_empty()),
             _ => None,

@@ -607,10 +607,11 @@ impl Executor {
 
         let slurp_values = if bounded_values.is_none() {
             self.mapfile_input_for_command(cmd, read_fd).map(|input| {
-                let mut values = split_mapfile_input(&input, delimiter, trim_newline)
-                    .into_iter()
-                    .skip(skip)
-                    .collect::<Vec<_>>();
+                let mut values = split_mapfile_input(&input, delimiter, trim_newline);
+                if skip > 0 {
+                    let drop_n = skip.min(values.len());
+                    values.drain(..drop_n);
+                }
                 if let Some(count) = count.filter(|count| *count > 0) {
                     values.truncate(count);
                 }
@@ -620,8 +621,12 @@ impl Executor {
             None
         };
 
-        if let Some(values) = bounded_values.or(slurp_values) {
+        if let Some(mut values) = bounded_values.or(slurp_values) {
             let start = origin.unwrap_or(0);
+            let mut needs_convert = self.shell_state.env_vars.attr_of(&name).integer
+                || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, &name)
+                || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, &name)
+                || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, &name);
             if callback.is_none() && origin.is_none() {
                 // GNU mapfile.def:177-209 zgetline loop + bind_array_element:
                 // a fresh read replaces the array wholesale, so the split
@@ -629,18 +634,19 @@ impl Executor {
                 // intermediate index map (one owner per line, not two).
                 // rubash#3659: convert each record through the array's
                 // attributes before the wholesale store (no callback here,
-                // so no raw-record observer to preserve).
-                let values: Vec<String> = values
-                    .iter()
-                    .map(|value| self.convert_array_element_value(&name, value))
-                    .collect();
+                // so no raw-record observer to preserve). Skip the per-record
+                // pass entirely when the target has no integer/case attribute.
+                if needs_convert {
+                    for value in &mut values {
+                        *value = self.convert_array_element_value(&name, value);
+                    }
+                }
                 replace_typed_indexed_array(
                     &mut self.shell_state.variables,
                     &name,
                     values.iter().cloned(),
                 );
                 store_indexed_array(&mut self.shell_state.env_vars, &name, values);
-                mark_env_name(&mut self.shell_state.env_vars, "__RUBASH_ARRAY_VARS", &name);
                 let _ = self.write_buffered_builtin_output(cmd, &[], &stderr);
                 return 0;
             }
@@ -673,12 +679,20 @@ impl Executor {
                             .get(&name)
                             .map(|current| indexed_array_entries(current))
                             .unwrap_or_default();
+                        needs_convert = self.shell_state.env_vars.attr_of(&name).integer
+                            || is_marked_var(&self.shell_state.env_vars, UPPERCASE_VARS, &name)
+                            || is_marked_var(&self.shell_state.env_vars, LOWERCASE_VARS, &name)
+                            || is_marked_var(&self.shell_state.env_vars, CAPCASE_VARS, &name);
                     }
                 }
                 // rubash#3659: the callback above received the raw record
                 // (GNU mapfile.def:195-203); the attribute conversion
                 // applies at the bind, like bind_array_element.
-                let value = self.convert_array_element_value(&name, &value);
+                let value = if needs_convert {
+                    self.convert_array_element_value(&name, &value)
+                } else {
+                    value
+                };
                 entries.insert(target_index, value);
             }
             // rubash#616 (1a): mirror written — sync the structured cell from
