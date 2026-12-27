@@ -21,6 +21,36 @@ pub(super) use shell_and_command::{
     write_compgen_matches,
 };
 
+/// bashline.c:2236-2275 command_word_completion_function uses the sorted
+/// shell glob results for command patterns. Only TAB restricts this to a
+/// single match; compgen keeps each executable or directory.
+pub(super) fn command_glob_candidates<S: BuildHasher>(
+    word: &str,
+    env_vars: &HashMap<String, String, S>,
+    open_fds: &[u32],
+) -> Vec<Candidate> {
+    use crate::executor::glob::{compgen_globpat_expand_word, env_cwd_path, PathnameExpansion};
+    let PathnameExpansion::Matches(paths) =
+        compgen_globpat_expand_word(word, env_vars, &env_cwd_path(env_vars), open_fds)
+    else {
+        return Vec::new();
+    };
+    paths
+        .into_iter()
+        .filter_map(|name| {
+            let path = anchor_at_session_cwd(shell_path_to_windows(&name, env_vars), env_vars);
+            let kind = if path.is_dir() {
+                CandidateKind::Directory
+            } else if completion_executable_qualifies(&path, env_vars) {
+                CandidateKind::Executable
+            } else {
+                return None;
+            };
+            Some(Candidate::kinded(name, kind))
+        })
+        .collect()
+}
+
 /// pcomplete.c:1431-1450: gen_action_completions(CA_DIRECTORY, word) —
 /// directory entries under the word's directory prefix, filtered by the
 /// word prefix the way the file/directory actions filter.

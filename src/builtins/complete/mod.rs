@@ -851,6 +851,7 @@ pub(crate) fn apply_completion_actions_with_settings(
                 settings,
             )),
             "command" => candidates.extend(command_completion_candidates(
+                Some(word),
                 env_vars,
                 aliases,
                 function_names,
@@ -2171,7 +2172,7 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
         }
         c
     } else if cur_idx == 0 {
-        command_completion_candidates(env_vars, aliases, function_names)
+        command_completion_candidates(None, env_vars, aliases, function_names)
     } else {
         path_completion_candidates(
             &generators_word,
@@ -2414,7 +2415,7 @@ fn bash_default_candidates(
             .collect();
     }
     if cur_idx == 0 {
-        return command_completion_candidates(env_vars, aliases, function_names)
+        return command_completion_candidates(None, env_vars, aliases, function_names)
             .into_iter()
             .filter(|candidate| candidate.text.starts_with(word))
             .collect();
@@ -2706,14 +2707,33 @@ where
     } else {
         dequote_completion_word(parsed.word())
     };
-    let actions = if quoted_paths.is_some() {
+    let mut actions = if quoted_paths.is_some() {
         parsed.actions & !(CA_FILE | CA_DIRECTORY)
     } else {
         parsed.actions
     };
+    // bashline.c:3996 completion_glob_pattern. An explicit command
+    // pattern selects its own matches, not a literal prefix. Keep the
+    // prefix filter for any other actions, -W and -G in this invocation.
+    let word = dequoted_word.as_str();
+    let mut selected = Vec::new();
+    if actions & CA_COMMAND != 0
+        && word.contains('/')
+        && crate::executor::glob::glob_pattern_p_component(word)
+    {
+        actions &= !CA_COMMAND;
+        selected = command_glob_candidates(
+            word,
+            env_vars,
+            dynamic
+                .as_ref()
+                .map(|d| d.open_fds.as_slice())
+                .unwrap_or(&[]),
+        );
+    }
     let mut candidates = apply_completion_actions(
         actions,
-        &dequoted_word,
+        word,
         env_vars,
         aliases,
         function_names,
@@ -2769,11 +2789,11 @@ where
     // function's COMPREPLY / command's output unfiltered. Prefix-filter the
     // static set only, append the dynamic candidates, then run the -X
     // filter over the whole list (pcomplete.c:1402-1407).
-    let word = dequoted_word.as_str();
-    let mut selected = candidates
-        .into_iter()
-        .filter(|candidate| candidate.text.starts_with(word))
-        .collect::<Vec<_>>();
+    selected.extend(
+        candidates
+            .into_iter()
+            .filter(|candidate| candidate.text.starts_with(word)),
+    );
     if let Some(dynamic) = dynamic.as_ref() {
         selected.extend(dynamic.function_candidates.iter().map(Candidate::new));
         selected.extend(dynamic.command_candidates.iter().map(Candidate::new));

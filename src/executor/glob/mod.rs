@@ -784,7 +784,7 @@ fn glob_vector_expand<S: BuildHasher>(
 /// single component): wildcards, a completed bracket expression, or an
 /// extglob operator followed by `(` make a pattern. Note there is no slash
 /// handling and no extglob flag check here, matching bash 5.3.
-fn glob_pattern_p_component(pattern: &str) -> bool {
+pub(crate) fn glob_pattern_p_component(pattern: &str) -> bool {
     let chars: Vec<char> = pattern.chars().collect();
     let mut i = 0usize;
     let mut bopen = 0usize;
