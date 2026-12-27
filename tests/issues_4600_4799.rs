@@ -55,6 +55,8 @@ mod issue4691_completion_printable_part;
 mod issue4696_herestring_fd_shared_offset;
 #[path = "issues_4600_4799/issue4725_sigcont_trap.rs"]
 mod issue4725_sigcont_trap;
+#[path = "issues_4600_4799/issue4726_printf_file_order.rs"]
+mod issue4726_printf_file_order;
 #[path = "issues_4600_4799/issue4742_nested_shell_root_inheritance.rs"]
 mod issue4742_nested_shell_root_inheritance;
 #[path = "issues_4600_4799/issue4755_midword_backslash_fallback.rs"]
