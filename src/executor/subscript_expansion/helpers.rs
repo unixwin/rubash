@@ -528,16 +528,6 @@ pub(super) fn dequote_compound_subscript(sub: &str) -> String {
     )
 }
 
-/// Pass-1 expansion products (`${x}` -> `$y`, a value's `` ` ``/`\`/quotes)
-/// ride data carriers so earlier passes cannot re-read them as syntax.
-/// GNU's subscript evaluator re-lexes the expanded text wholesale —
-/// arrayfunc.c:1368 `array_expand_index` -> `expand_arith_string`
-/// (subst.c:3981 `param_expand` + `sub_append_string` on the RAW text),
-/// so `$y` produced by the first pass expands again and its value parses
-/// as arithmetic (`y='`echo 1`'` -> error token `` `echo 1` `` —
-/// rubash#3613). Decode the carriers back to plain source bytes between
-/// passes; E400-escaped user literals stay escaped.
-
 /// Mirror GNU `arrayfunc.c:assign_compound_array_list` -> `array_expand_index`
 /// -> `expand_arith_string` -> `remove_quoted_escapes` (rubash#4682,
 /// upstream `exp8.sub:30`): on the compound indexed-array path, the element
@@ -547,14 +537,14 @@ pub(super) fn dequote_compound_subscript(sub: &str) -> String {
 /// pass (`\001c` -> `c`, trailing `\001` dropped; a lone `\001` stays `\001`
 /// so `evalexp` reports operand expected instead of empty subscript).
 pub(super) fn strip_gnu_ctlesc_pairs(text: &str) -> std::borrow::Cow<'_, str> {
-    const GNU_CTLESC: char = 1u8 as char;
-    if !text.contains(GNU_CTLESC) || text.len() == 1 {
+    const GNU_CTLESC_BYTE: u8 = 0x01;
+    if !text.as_bytes().contains(&GNU_CTLESC_BYTE) || text.len() == 1 {
         return std::borrow::Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {
-        if ch == GNU_CTLESC {
+        if ch as u32 == u32::from(GNU_CTLESC_BYTE) {
             if let Some(next) = chars.next() {
                 out.push(next);
             }
@@ -569,6 +559,15 @@ pub(super) fn strip_gnu_ctlesc_pairs(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Pass-1 expansion products (`${x}` -> `$y`, a value's `` ` ``/`\`/quotes)
+/// ride data carriers so earlier passes cannot re-read them as syntax.
+/// GNU's subscript evaluator re-lexes the expanded text wholesale —
+/// arrayfunc.c:1368 `array_expand_index` -> `expand_arith_string`
+/// (subst.c:3981 `param_expand` + `sub_append_string` on the RAW text),
+/// so `$y` produced by the first pass expands again and its value parses
+/// as arithmetic (`y='`echo 1`'` -> error token `` `echo 1` `` —
+/// rubash#3613). Decode the carriers back to plain source bytes between
+/// passes; E400-escaped user literals stay escaped.
 pub(in crate::executor) fn decode_subscript_reparse_markers(text: &str) -> String {
     crate::executor::markers::restore_bare_sentinels(
         text,
