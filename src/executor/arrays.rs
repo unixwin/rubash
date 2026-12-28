@@ -12,19 +12,21 @@ pub(crate) use storage::{ansic_quote, ansic_shouldquote};
 // rubash#616 (1a): typed-cell writers shared with builtins::declare and
 // builtins::printf (executor/mod.rs re-exports them at crate visibility).
 pub(super) use storage::{
-    append_indexed_mirror_segments, array_indices, array_store_enabled, array_values,
-    clean_negative_literal_subscript, decode_rendered_array_value, format_indexed_array_storage,
-    format_indexed_array_values, indexed_array_entries, is_array_storage, is_marked_array_var,
-    normalize_array_expanded_value, parse_array_integer_subscript, parse_array_numeric_subscript,
-    parse_array_subscript, parse_expanded_array_subscript, quote_array_value,
-    remove_assoc_mirror_segment, remove_indexed_mirror_segment, resolve_indexed_array_subscript,
-    resolve_indexed_subscript_in, skipsubscript_close, store_indexed_array,
-    store_indexed_array_state, sync_typed_assoc_array, sync_typed_indexed_array,
-    sync_typed_indexed_element, upsert_typed_assoc_element, AssocElementUpsert,
+    append_assoc_element_segment, append_indexed_element_segment, append_indexed_mirror_segments,
+    array_indices, array_store_enabled, array_values, clean_negative_literal_subscript,
+    decode_rendered_array_value, format_indexed_array_storage, format_indexed_array_values,
+    indexed_array_entries, is_array_storage, is_marked_array_var, normalize_array_expanded_value,
+    parse_array_integer_subscript, parse_array_numeric_subscript, parse_array_subscript,
+    parse_expanded_array_subscript, quote_array_value, remove_assoc_mirror_segment,
+    remove_indexed_mirror_segment, resolve_indexed_array_subscript, resolve_indexed_subscript_in,
+    skipsubscript_close, store_indexed_array, store_indexed_array_state, sync_typed_assoc_array,
+    sync_typed_indexed_array, sync_typed_indexed_element, upsert_typed_assoc_element,
+    AssocElementUpsert,
 };
 pub(crate) use storage::{
     array_value_at, drop_typed_assoc_array, drop_typed_indexed_array, indexed_array_entries_cached,
-    replace_typed_indexed_array, sync_typed_assoc_storage, sync_typed_indexed_storage,
+    indexed_array_segment, replace_typed_indexed_array, sync_typed_assoc_storage,
+    sync_typed_indexed_storage,
 };
 
 use std::collections::{BTreeMap, HashMap};
