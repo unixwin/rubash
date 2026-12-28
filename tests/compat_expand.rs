@@ -54,6 +54,9 @@ mod markers;
 #[path = "compat_expand/marker_registry_roundtrips.rs"]
 mod marker_registry_roundtrips;
 
+#[path = "compat_expand/fuzz_quoted_star_split_regressions.rs"]
+mod fuzz_quoted_star_split_regressions;
+
 #[path = "compat_expand/perf_assoc_element_miss_regressions.rs"]
 mod perf_assoc_element_miss_regressions;
 

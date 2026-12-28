@@ -49,9 +49,10 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
     // site's result through add_quoted_string (subst.c:11862); the
     // cooked word has lost the quote characters, so the site verdict
     // is carried in-band as QUOTED_EXPANSION_SITE and the expansion
-    // walkers IFS-protect that one result span. `$@`/`$*` sites are
-    // NOT recorded: their results are assembled by the positional
-    // junction machinery, not spliced as one string.
+    // walkers IFS-protect that one result span. `$@` sites are NOT
+    // recorded: their results are assembled by the positional
+    // junction machinery, not spliced as one string. A quoted `$*` is
+    // one string (subst.c:2902 string_list_dollar_star).
     let mut quoted_expansion_sites = Vec::new();
     // rubash#4682: byte positions in `simulated` where an empty quoted span
     // (`''`, `""`, `$''`, `$""`) occurred, so field splitting preserves the
@@ -339,9 +340,9 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
                     // Special parameters travel as the raw pair.
                     Some(c @ ('?' | '$' | '!' | '#' | '-' | '@' | '*' | '0'..='9')) => {
                         // rubash#2706: record the quoted site (except
-                        // $@/$* — positional junction machinery, see
-                        // the quoted_expansion_sites declaration).
-                        if !matches!(c, '@' | '*') {
+                        // $@ — positional junction machinery, see the
+                        // quoted_expansion_sites declaration).
+                        if *c != '@' {
                             quoted_expansion_sites.push(simulated.len());
                         }
                         simulated.push(ch);

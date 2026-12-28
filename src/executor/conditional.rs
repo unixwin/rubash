@@ -853,7 +853,7 @@ impl Executor {
                 );
                 if ok && site_marked != word {
                     marked_word = site_marked;
-                    (marked_word.as_str(), false)
+                    (marked_word.as_str(), true)
                 } else {
                     (word, false)
                 }
@@ -884,8 +884,10 @@ impl Executor {
         // (CI census). A conditional word is a comparison VALUE with no
         // field-split consumer downstream, so drop the glue for marked
         // words (markers::strip_ifs_glue: a bare \x1c is always protocol,
-        // never user data). Unmarked words keep the old path: their glue
-        // was already consumed by expand_assignment_word.
+        // never user data). Site-marked words need it too: the walkers
+        // glue the IFS characters of each quoted site's result. Unmarked
+        // words keep the old path: their glue was already consumed by
+        // expand_assignment_word.
         let expanded = if marked {
             crate::executor::markers::strip_ifs_glue(&expanded)
         } else {
