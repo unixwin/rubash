@@ -39,6 +39,8 @@ mod issue4679_piped_interactive_history_replay;
 mod issue4681_assoc_declare_p_bucket_order;
 #[path = "issues_4600_4799/issue4681_unset_tempenv_shadow.rs"]
 mod issue4681_unset_tempenv_shadow;
+#[path = "issues_4600_4799/issue4682_compound_indexed_subscript_ctlesc.rs"]
+mod issue4682_compound_indexed_subscript_ctlesc;
 #[path = "issues_4600_4799/issue4682_quoted_null_field_anchoring.rs"]
 mod issue4682_quoted_null_field_anchoring;
 #[path = "issues_4600_4799/issue4684_unquoted_command_word_escape.rs"]
