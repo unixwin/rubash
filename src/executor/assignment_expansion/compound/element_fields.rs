@@ -14,9 +14,10 @@ impl Executor {
         token_raw: &str,
         bare: bool,
     ) -> Option<Vec<String>> {
-        if bare {
+        if bare || !token_raw.as_bytes().contains(&b'{') {
             // The eval-argument flatten keeps element text verbatim for its
-            // reparse; only the storage-form path re-quotes members.
+            // reparse; only the storage-form path re-quotes members. Every
+            // guard shape is a braced `${...}` parameter.
             return None;
         }
         let core = crate::executor::markers::trim_bare_sentinel_suffix(
@@ -152,8 +153,12 @@ impl Executor {
         token_raw: &str,
         changed: &mut bool,
     ) -> Option<Vec<String>> {
-        if !token_raw.contains('"')
-            && !token_raw.contains(crate::executor::markers::ASSIGN_DATA_DQUOTE)
+        // Fast reject: every glued list span (`$@`, `${arr[@]}`, `${!p@}`)
+        // requires `$` and `@` (or `*`), plus a quote delimiter.
+        if !token_raw.as_bytes().contains(&b'$')
+            || !token_raw.bytes().any(|b| matches!(b, b'@' | b'*'))
+            || (!token_raw.as_bytes().contains(&b'"')
+                && !token_raw.contains(crate::executor::markers::ASSIGN_DATA_DQUOTE))
         {
             return None;
         }
@@ -283,6 +288,14 @@ impl Executor {
     ) -> Vec<String> {
         if bare {
             // Bare (eval-argument) flatten keeps the raw token verbatim.
+            return vec![token_raw.to_string()];
+        }
+        // Whitelist fast path: printable ASCII without any expansion, quote,
+        // escape, tilde, or transport-carrier byte cannot expand or raise a
+        // diagnostic, so skip the glued-list scan and compound walker.
+        if token_raw.bytes().all(|b| {
+            (0x20..0x7f).contains(&b) && !matches!(b, b'$' | b'`' | b'\\' | b'"' | b'\'' | b'~')
+        }) {
             return vec![token_raw.to_string()];
         }
         if let Some(fields) = self.glued_quoted_list_element_fields(token_raw, changed) {
