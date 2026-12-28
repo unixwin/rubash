@@ -37,6 +37,8 @@ mod issue4768_subscript_nested_arith_expansion;
 mod issue4679_piped_interactive_history_replay;
 #[path = "issues_4600_4799/issue4681_assoc_declare_p_bucket_order.rs"]
 mod issue4681_assoc_declare_p_bucket_order;
+#[path = "issues_4600_4799/issue4681_declare_g_tempenv_and_nested_local.rs"]
+mod issue4681_declare_g_tempenv_and_nested_local;
 #[path = "issues_4600_4799/issue4681_unset_tempenv_shadow.rs"]
 mod issue4681_unset_tempenv_shadow;
 #[path = "issues_4600_4799/issue4682_quoted_null_field_anchoring.rs"]
