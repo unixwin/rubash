@@ -254,6 +254,7 @@ impl Executor {
             Option<VarAttrs>,
         )>,
     ) {
+        let popped_frame_depth = self.tempenv_marks.len();
         if let Some(mark) = self.tempenv_marks.pop() {
             self.tempenv_names.truncate(mark);
         }
@@ -297,8 +298,21 @@ impl Executor {
         // restore, and it keeps the tempvar's exported attribute.
         let promoted = std::mem::take(&mut self.tempenv_promoted_names);
         let mut deferred_attrs = Vec::new();
-        for (name, value, typed_value, saved_attrs) in previous.into_iter().rev() {
+        for (name, mut value, mut typed_value, mut saved_attrs) in previous.into_iter().rev() {
             self.tempenv_previous.remove(&name);
+            if self
+                .tempenv_global_underlay
+                .get(&name)
+                .is_some_and(|(owner_depth, ..)| *owner_depth == popped_frame_depth)
+            {
+                if let Some((_, ov_env, ov_typed, ov_attrs)) =
+                    self.tempenv_global_underlay.remove(&name)
+                {
+                    value = ov_env;
+                    typed_value = ov_typed;
+                    saved_attrs = Some(ov_attrs);
+                }
+            }
             // rubash#1525: the PIPESTATUS shape/vector snapshot is
             // not a variable binding — reinstall the pair directly.
             // A promoted PIPESTATUS keeps the tempenv shape: its

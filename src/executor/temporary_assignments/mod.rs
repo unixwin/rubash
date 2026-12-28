@@ -473,6 +473,19 @@ impl Executor {
                     saved_attrs,
                 ));
             }
+            if self.visible_local_scope_index(base_name).is_none()
+                && !self.tempenv_global_underlay.contains_key(base_name)
+            {
+                self.tempenv_global_underlay.insert(
+                    base_name.to_string(),
+                    (
+                        self.tempenv_marks.len(),
+                        saved_env.clone(),
+                        saved_typed.clone(),
+                        saved_attrs,
+                    ),
+                );
+            }
             previous.push((
                 base_name.to_string(),
                 saved_env,
@@ -974,6 +987,7 @@ impl Executor {
             if let Some(frame) = self.tempenv_frame_snapshots.last_mut() {
                 frame.saved.remove(name);
             }
+            self.tempenv_global_underlay.remove(name);
             self.apply_shell_assignment(name, value, None);
         }
     }

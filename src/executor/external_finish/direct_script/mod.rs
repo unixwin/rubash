@@ -193,12 +193,14 @@ impl Executor {
         let saved_tempenv_promoted = self.tempenv_promoted_names.clone();
         let saved_tempenv_previous = self.tempenv_previous.clone();
         let saved_tempenv_frame_snapshots = self.tempenv_frame_snapshots.clone();
+        let saved_tempenv_global_underlay = self.tempenv_global_underlay.clone();
         if fresh_shell {
             self.tempenv_names.clear();
             self.tempenv_marks.clear();
             self.tempenv_promoted_names.clear();
             self.tempenv_previous.clear();
             self.tempenv_frame_snapshots.clear();
+            self.tempenv_global_underlay.clear();
         }
         if fresh_shell {
             // from_values imports child_shell_environment's serialized
@@ -976,6 +978,7 @@ impl Executor {
         self.tempenv_promoted_names = saved_tempenv_promoted;
         self.tempenv_previous = saved_tempenv_previous;
         self.tempenv_frame_snapshots = saved_tempenv_frame_snapshots;
+        self.tempenv_global_underlay = saved_tempenv_global_underlay;
         self.shell_state.bash_source_stack = saved_bash_source_stack;
         self.shell_state.bash_source_seed = saved_bash_source_seed;
         self.shell_state.script_name_from_argv0 = saved_script_name_from_argv0;
