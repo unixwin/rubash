@@ -1,0 +1,67 @@
+//! `$!` after `<( )`: `wait` must find a producer that is still running, and
+//! a `read` that stops at its delimiter must not wait for the producer.
+//! Expected values come from GNU Bash 5.3.20.
+#![cfg(unix)]
+
+use std::process::Command;
+
+/// A function body is what runs in a separate shell process.
+const P: &str = "p() { echo a; sleep \"$2\"; exit \"$1\"; }\n";
+
+fn run(body: &str) -> (String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", &format!("{P}{body}")])
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn check(body: &str, stdout: &str) {
+    assert_eq!(run(body), (stdout.into(), String::new()), "script: {body}");
+}
+
+#[test]
+fn wait_n_finds_a_running_producer_by_pid() {
+    check(
+        "read x < <(p 9 0.2); wait -n $!; echo $?; wait $!; echo $?",
+        "9\n9\n",
+    );
+    check(
+        "read x < <(p 9 0.2); q=$!; wait -n -p v $q; echo $? $((v == q))",
+        "9 1\n",
+    );
+}
+
+#[test]
+fn wait_n_without_operands_returns_producers_as_they_finish() {
+    check(
+        "read x < <(p 3 0.6); read x < <(p 4 0.1)\n\
+         wait -n; echo $?; wait -n; echo $?; wait -n; echo $?",
+        "4\n3\n127\n",
+    );
+}
+
+#[test]
+fn wait_with_several_operands_or_options_finds_running_producers() {
+    check(
+        "read x < <(p 3 0.2); a=$!; read x < <(p 4 0.2); b=$!\n\
+         wait $a $b; echo $?; wait $b $a; echo $?",
+        "4\n3\n",
+    );
+    check(
+        "read x < <(p 9 0.2); q=$!; wait -p v $q; echo $? $((v == q))",
+        "9 1\n",
+    );
+    check("read x < <(p 9 0.2); wait -f $!; echo $?", "9\n");
+}
+
+#[test]
+fn a_running_producer_is_still_not_a_job() {
+    let (stdout, stderr) = run("read x < <(p 9 0.1); jobs; disown $!; echo $?");
+    assert_eq!(stdout, "1\n");
+    assert!(stderr.ends_with(": no such job\n"), "{stderr}");
+}
