@@ -3,7 +3,7 @@ use super::cpu_count;
 /// Standard per-CPU block. Win32 exposes CPUID, so vendor/family/flags come
 /// from the real CPU rather than placeholders where cheap to fetch.
 #[cfg(windows)]
-pub(super) fn cpuinfo() -> String {
+pub(in crate::proc_vfs) fn cpuinfo() -> String {
     let cores = cpu_count();
     let (vendor, family, model, stepping, flags, mhz) = cpuid_identity();
     let mut out = String::new();

@@ -331,6 +331,6 @@ pub(super) fn net_dev() -> String {
 }
 
 #[cfg(windows)]
-mod cpuinfo;
+mod cpu_info;
 #[cfg(windows)]
-pub(super) use cpuinfo::cpuinfo;
+pub(super) use cpu_info::cpuinfo;
