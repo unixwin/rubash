@@ -1,0 +1,194 @@
+use super::super::*;
+use crate::executor::markers::{DATA_DOLLAR, DATA_DOLLAR_STR};
+use crate::shell::var_table::VarTable;
+use std::hash::BuildHasher;
+
+/// The export candidates for the standalone shell PROCESS's own
+/// startup import (rubash#2212, bats-core's BATS_TMPDIR case): GNU
+/// variables.c initialize_shell_variables binds EVERY imported
+/// environment entry as an exported shell variable, whatever the
+/// name's case — a lowercase `expected`/`http_proxy` set by the
+/// parent reaches the shell's children exactly like an uppercase
+/// one. Since rubash#2723 the embedded path
+/// (is_initial_export_candidate) applies the same rule, so both
+/// predicates are one: only rubash's internal transport names and
+/// bash-managed names stay unmarked.
+pub(in crate::executor) fn is_process_startup_export_candidate(name: &str) -> bool {
+    is_initial_export_candidate(name)
+}
+
+pub(in crate::executor) fn mark_initial_exported_vars(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    process_startup: bool,
+) {
+    let mut names: Vec<String> = env_vars
+        .keys()
+        .filter(|name| {
+            if process_startup {
+                is_process_startup_export_candidate(name)
+            } else {
+                is_initial_export_candidate(name)
+            }
+        })
+        .cloned()
+        .collect();
+    names.sort();
+    // replace_attr_list writes the serialized string AND the structured
+    // exported bits together (the two forms never diverge).
+    env_vars.replace_attr_list(EXPORTED_VARS, names);
+}
+
+pub(in crate::executor) fn initialize_shell_level(env_vars: &mut VarTable) {
+    let next_level = env_vars
+        .get("SHLVL")
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|level| *level >= 0)
+        .map(|level| level.saturating_add(1))
+        .unwrap_or(1);
+    env_vars.insert("SHLVL".to_string(), next_level.to_string());
+}
+
+pub(in crate::executor) fn is_initial_export_candidate(name: &str) -> bool {
+    // GNU variables.c:506-517 initialize_shell_variables: EVERY
+    // environment entry that becomes a shell variable is bound with
+    // att_exported|att_imported (the ordinary-variable branch),
+    // whatever the name — there is no "bash-managed" exclusion list.
+    // Each name's own initializer then decides whether the mark
+    // survives: set_ppid (variables.c:970-982) removes it, uidset
+    // (variables.c:984-1008) keeps it on an imported UID/EUID, the
+    // INIT_DYNAMIC_VAR rebuilds (variables.c:1844-1897) keep it while
+    // discarding the imported VALUE, and the early-return array
+    // initializers (init_dynamic_array_var/assoc_var
+    // variables.c:1255-1277, init_funcname_var variables.c:1831) keep
+    // both. Those per-name decisions live in
+    // initialize_fresh_shell_env_vars — the mark itself always lands.
+    //
+    // An earlier uppercase-first heuristic (plus a length<=1
+    // exclusion) de-exported every lowercase-first name for executors
+    // constructed inside a shared process, on the theory that a
+    // sibling executor's shell-local mirror writes could accumulate in
+    // the process environment; that surface no longer exists — the
+    // mirror recorded only a fixed uppercase/internal whitelist
+    // (shell_assignment_needs_session_env), and since rubash#4205 it
+    // never writes the process environment at all, so no lowercase
+    // name in the environment can be a mirror write (rubash#2723:
+    // `http_proxy`, `my_var`, `x=1` reached GNU's children but not an
+    // embedded session's). What stays excluded is only what never came
+    // from the caller's environment at all: rubash's internal
+    // transport names.
+    // GNU variables.c:3307 bind_invalid_envvar covers the invalid-name
+    // arm of the same rule: an entry whose name is not a valid
+    // identifier never becomes a shell variable but stays in the export
+    // environment — `env 'v[0]=help' sh -c ...` propagates `v[0]` to the
+    // child (varenv13.sub).
+    !name.starts_with("__RUBASH_")
+}
+
+pub(in crate::executor) fn unmark_env_name(
+    env_vars: &mut crate::shell::var_table::VarTable,
+    key: &str,
+    name: &str,
+) {
+    env_vars.unmark_name(key, name);
+}
+
+pub(in crate::executor) fn marked_env_names(
+    env_vars: &crate::shell::var_table::VarTable,
+    key: &str,
+) -> Vec<String> {
+    env_vars.marked_names(key)
+}
+
+/// Whether a marked-exported variable may carry its value into a child
+/// process environment. GNU variables.c make_env_array_from_var_list skips
+/// array and associative variables when the child env list is assembled
+/// (ARRAY_EXPORT off): `declare -a A=(x y); export A; printenv A` prints
+/// nothing — the exported attribute stays on the cell (declare -p shows
+/// -a -x) but the name never crosses the boundary. rubash#534: the
+/// storage-encoded array value must not leak into the child env block.
+pub(in crate::executor) fn is_exportable_env_name(
+    env_vars: &crate::shell::var_table::VarTable,
+    name: &str,
+) -> bool {
+    !env_vars.is_marked(crate::executor::types::ARRAY_VARS, name)
+        && !env_vars.is_marked(crate::executor::types::ASSOC_VARS, name)
+}
+
+/// Whether a LOCAL_EXPORT_ENV stash entry for `name` still applies to a
+/// child environment. The stash stands in for the shadowed outer
+/// binding's export-env slot while a local covers it; GNU
+/// variables.c:4336 export_environment_candidate collects candidates
+/// innermost-context-first and dedupes by name (variables.c:4149
+/// vlist_add), so the innermost visible exported binding wins and an
+/// invisible (declared-unset) or unexported local drops out — letting
+/// the shadowed outer value pass through. The stash therefore applies
+/// only while the live binding is NOT itself a live export candidate:
+/// bound in env_vars, marked exported, and of an exportable shape
+/// (rubash#970: `local FOO; FOO=localval` exports `localval`, not the
+/// inherited `parent`).
+pub(in crate::executor) fn local_export_env_entry_applies(
+    env_vars: &crate::shell::var_table::VarTable,
+    name: &str,
+) -> bool {
+    !(env_vars.is_marked(EXPORTED_VARS, name)
+        && is_exportable_env_name(env_vars, name)
+        && env_vars.get(name).is_some())
+}
+
+pub(in crate::executor) fn local_export_env_values<S: BuildHasher>(
+    env_vars: &HashMap<String, String, S>,
+) -> Vec<(String, String)> {
+    env_vars
+        .get(LOCAL_EXPORT_ENV)
+        .map(|value| {
+            value
+                .split(DATA_DOLLAR)
+                .filter_map(|entry| entry.split_once('='))
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(in crate::executor) fn set_local_export_env_value(
+    env_vars: &mut VarTable,
+    name: &str,
+    value: String,
+) {
+    let mut entries = local_export_env_values(env_vars);
+    if let Some((_, entry_value)) = entries
+        .iter_mut()
+        .find(|(entry_name, _)| entry_name == name)
+    {
+        *entry_value = value;
+    } else {
+        entries.push((name.to_string(), value));
+    }
+    write_local_export_env_values(env_vars, entries);
+}
+
+pub(in crate::executor) fn remove_local_export_env_value(env_vars: &mut VarTable, name: &str) {
+    let entries = local_export_env_values(env_vars)
+        .into_iter()
+        .filter(|(entry_name, _)| entry_name != name)
+        .collect();
+    write_local_export_env_values(env_vars, entries);
+}
+
+pub(in crate::executor) fn write_local_export_env_values(
+    env_vars: &mut VarTable,
+    entries: Vec<(String, String)>,
+) {
+    if entries.is_empty() {
+        env_vars.remove(LOCAL_EXPORT_ENV);
+        return;
+    }
+    env_vars.insert(
+        LOCAL_EXPORT_ENV.to_string(),
+        entries
+            .into_iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(DATA_DOLLAR_STR),
+    );
+}
