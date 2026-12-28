@@ -786,6 +786,19 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                 continue;
             }
 
+            '\\' if index + 1 < chars.len() => {
+                // An escaped character is quoted data (subst.c:11614, the
+                // `\\` arm of expand_word_internal), so it is a verbatim
+                // quoted segment and leaves `"$@"` a word list.
+                push_quoted_positional_literal_segment(
+                    &mut segments,
+                    &chars[literal_start..index],
+                    false,
+                )?;
+                index = push_escaped_char_segment(&mut segments, &chars, index);
+                literal_start = index;
+                continue;
+            }
             '\\' => {
                 index += 2;
                 continue;

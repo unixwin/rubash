@@ -272,15 +272,14 @@ pub(super) fn quoted_body_positional_at_segments<S: BuildHasher>(
 /// whole expansion result; leaving the span inside the unquoted run
 /// cooked it into unquoted text and the junction split landed inside
 /// it. Returns false — leaving the span in the run, byte-for-byte the
-/// historic path — when either piece carries backtick/backslash
-/// content, which the literal pushers decline by design.
+/// historic path — when the run carries backtick/backslash content or the
+/// body a backtick, which the literal pushers decline by design.
 pub(super) fn push_quoted_span_segment(
     segments: &mut Vec<QuotedPositionalAtSegment>,
     run: &[char],
     body: &[char],
 ) -> bool {
-    let admissible = |piece: &[char]| !piece.iter().any(|ch| matches!(ch, '`' | '\\'));
-    if !admissible(run) || !admissible(body) {
+    if run.iter().any(|ch| matches!(ch, '`' | '\\')) || body.contains(&'`') {
         return false;
     }
     if push_quoted_positional_literal_segment(segments, run, false).is_none() {
@@ -290,6 +289,30 @@ pub(super) fn push_quoted_span_segment(
         return false;
     }
     true
+}
+
+/// Emit the unquoted escape at `chars[index]` (a `\\` with a character after
+/// it) as a verbatim quoted segment and return the index after it. The
+/// spelling follows `remove_shell_quotes`, including the rubash#2919 rule
+/// that a backslash before a path-segment byte is itself literal.
+pub(super) fn push_escaped_char_segment(
+    segments: &mut Vec<QuotedPositionalAtSegment>,
+    chars: &[char],
+    index: usize,
+) -> usize {
+    let is_path_byte = |ch: &char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.');
+    let escaped = chars[index + 1];
+    let text = if escaped == '\n' {
+        return index + 2;
+    } else if is_path_byte(&escaped) {
+        format!("\\{escaped}")
+    } else if escaped == '\\' && index == 0 && chars.get(2).is_some_and(is_path_byte) {
+        "\\\\".to_string()
+    } else {
+        escaped.to_string()
+    };
+    segments.push(QuotedPositionalAtSegment::VerbatimQuoted(text));
+    index + 2
 }
 
 /// Emit a `'...'` / `$'...'` span as a verbatim quoted segment,
@@ -332,27 +355,24 @@ fn push_body_piece(
         return None;
     }
     let raw = chars.iter().collect::<String>();
-    if in_at_span {
-        // The piece sits inside a `"..."` body, so cook it with the same
-        // double-quote walker the lexer runs on that context
-        // (remove_double_quoted_into_cursor): `\` escapes only before
-        // `$"/`` ` ``\`/newline and stays literal otherwise, `'` travels
-        // as DATA_SQUOTE, and `$(`/`${`/`$name` keep their expansion
-        // spelling for the expander. remove_shell_quotes would wrongly
-        // strip literal `''` pairs (`"''$@"` -> `''a`, not `a`).
-        let mut text = String::with_capacity(raw.len());
-        let (rest, segment_cut) =
-            crate::lexer::remove_double_quoted_into_cursor(&mut text, &raw, false, false);
-        if segment_cut || !rest.is_empty() {
-            return None;
-        }
-        segments.push(QuotedPositionalAtSegment::LiteralInAtSpan { text });
-    } else {
-        segments.push(QuotedPositionalAtSegment::Literal {
-            text: crate::lexer::remove_shell_quotes(&raw),
-            quoted: true,
-        });
+    // The piece sits inside a `"..."` body, so cook it with the same
+    // double-quote walker the lexer runs on that context
+    // (remove_double_quoted_into_cursor): `\` escapes only before
+    // `$"/`` ` ``\`/newline and stays literal otherwise, `'` travels
+    // as DATA_SQUOTE, and `$(`/`${`/`$name` keep their expansion
+    // spelling for the expander. remove_shell_quotes would wrongly
+    // strip literal `''` pairs (`"''$@"` -> `''a`, not `a`).
+    let mut text = String::with_capacity(raw.len());
+    let (rest, segment_cut) =
+        crate::lexer::remove_double_quoted_into_cursor(&mut text, &raw, false, false);
+    if segment_cut || !rest.is_empty() {
+        return None;
     }
+    segments.push(if in_at_span {
+        QuotedPositionalAtSegment::LiteralInAtSpan { text }
+    } else {
+        QuotedPositionalAtSegment::Literal { text, quoted: true }
+    });
     Some(())
 }
 
