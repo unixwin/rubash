@@ -87,6 +87,9 @@ mod wt56_dolbrace_first_close_regressions;
 #[path = "compat_expand/array_write_path_regressions.rs"]
 mod array_write_path_regressions;
 
+#[path = "compat_expand/fuzz_suffix_replace_underflow_regressions.rs"]
+mod fuzz_suffix_replace_underflow_regressions;
+
 #[path = "compat_expand/glob_patsub_single_pass_regressions.rs"]
 mod glob_patsub_single_pass_regressions;
 
