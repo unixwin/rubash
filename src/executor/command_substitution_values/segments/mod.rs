@@ -372,7 +372,7 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
             match chars[index] {
                 '\\' => index += 2,
                 '\'' => index = skip_single_quote(&chars, index + 1)?,
-                '"' => index = skip_double_quote(&chars, index + 1)?,
+                '"' => index = skip_double_quote(&chars, index + 1)? + 1,
                 '$' if chars.get(index + 1) == Some(&'\'') => {
                     index = skip_single_quote(&chars, index + 2)?
                 }
@@ -797,6 +797,11 @@ pub(super) fn quoted_positional_at_segments<S: BuildHasher>(
                 )?;
                 index = push_escaped_char_segment(&mut segments, &chars, index);
                 literal_start = index;
+                continue;
+            }
+            '`' => {
+                // Backtick body: a separate parse, like `$(...)` above.
+                index = skip_backtick(&chars, index + 1)?;
                 continue;
             }
             '\\' => {
