@@ -189,21 +189,14 @@ impl Executor {
 
     /// Report a pipeline stage's consumption to the driver, which indexes
     /// its own buffer (fold_stage0_stdin). `rewrites` is the table's
-    /// rewrite count when the stage started; `rebound` says it left a
-    /// descriptor on fd 0, so a buffer it rewrote is not the shell's.
-    pub(in crate::executor) fn report_stage_stdin(
-        &self,
-        rewrites: u64,
-        stage: &VarTable,
-        rebound: bool,
-    ) {
-        let mut consumed = stdin_offset(stage);
-        let mut rewritten = (stage.stdin_rewrites() != rewrites)
+    /// rewrite count when the stage started. A stage that bound a
+    /// descriptor on fd 0 left the mirror where it stood before the rebind,
+    /// so what it read until then is reported like any other read.
+    pub(in crate::executor) fn report_stage_stdin(&self, rewrites: u64, stage: &VarTable) {
+        let consumed = stdin_offset(stage);
+        let rewritten = (stage.stdin_rewrites() != rewrites)
             .then(|| stage.get(FUNCTION_STDIN).cloned())
             .flatten();
-        if rebound && rewritten.take().is_some() {
-            consumed = 0;
-        }
         self.pipeline_stdin_consumed.set(Some(consumed));
         self.pipeline_stdin_rewritten.replace(rewritten);
     }
