@@ -451,11 +451,7 @@ impl Executor {
             self.current_ifs(),
         );
         let expanded = restore_deferred_operator_backslashes(&expanded);
-        let expanded = tilde_expand::expand_assignment_tilde_value(
-            &expanded,
-            &self.shell_state.env_vars,
-            false,
-        );
+        let expanded = self.expand_operand_tilde(word, expanded);
         // GNU subst.c:12123 + :12153 expand_word_internal end-of-word:
         // when the rhs word's expansion produced a $@-family word list
         // (has_dollar_at), the assembled istring is list_string'd over
@@ -514,11 +510,7 @@ impl Executor {
             crate::executor::expand_word::with_pending_diagnostic_raw(word, false, || {
                 self.expand_unquoted_operator_rhs_mut(word)
             });
-        let expanded = tilde_expand::expand_assignment_tilde_value(
-            &expanded,
-            &self.shell_state.env_vars,
-            false,
-        );
+        let expanded = self.expand_operand_tilde(word, expanded);
         // Same subst.c:12123/12153 has_dollar_at rejoin as
         // expand_parameter_word; W_ASSIGNRHS keeps the verbatim string.
         if !self.inside_assignment_rhs.get() && rhs_expansion_has_dollar_at(word) {
@@ -546,7 +538,7 @@ impl Executor {
             crate::executor::expand_word::with_pending_diagnostic_raw(word, false, || {
                 self.expand_unquoted_operator_rhs_mut(word)
             });
-        tilde_expand::expand_assignment_tilde_value(&expanded, &self.shell_state.env_vars, false)
+        self.expand_operand_tilde(word, expanded)
     }
 
     /// GNU subst.c pos_params (3745) + string_list_pos_params (3030):
@@ -902,6 +894,17 @@ impl Executor {
         }
 
         self.expand_word(word)
+    }
+
+    /// Tilde-expand an expanded operand whose SOURCE starts with a bare `~`.
+    /// GNU tests the word text before quote removal (subst.c:11497
+    /// expand_word_internal, case '~'), so a quoted, escaped or
+    /// expansion-produced `~` stays literal.
+    fn expand_operand_tilde(&self, word: &str, expanded: String) -> String {
+        if !word.starts_with('~') {
+            return expanded;
+        }
+        tilde_expand::expand_assignment_tilde_value(&expanded, &self.shell_state.env_vars, false)
     }
 
     // GNU param_expand: the word of ${var-word}/${var:=word}/${var+word}/...

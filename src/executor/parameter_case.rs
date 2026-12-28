@@ -90,28 +90,49 @@ pub(in crate::executor) enum CaseMod {
 }
 
 pub(in crate::executor) fn parse_parameter_case_mod(name: &str) -> Option<(&str, CaseMod, &str)> {
-    if name.contains("//") {
-        return None;
-    }
-    if let Some((var_name, pattern)) = name.split_once("^^") {
-        return Some((var_name, CaseMod::UpperAll, pattern));
-    }
-    if let Some((var_name, pattern)) = name.split_once(",,") {
-        return Some((var_name, CaseMod::LowerAll, pattern));
-    }
-    if let Some((var_name, pattern)) = name.split_once("~~") {
-        return Some((var_name, CaseMod::ToggleAll, pattern));
-    }
-    if let Some((var_name, pattern)) = name.split_once('^') {
-        return Some((var_name, CaseMod::UpperFirst, pattern));
-    }
-    if let Some((var_name, pattern)) = name.split_once(',') {
-        return Some((var_name, CaseMod::LowerFirst, pattern));
-    }
-    if let Some((var_name, pattern)) = name.split_once('~') {
-        return Some((var_name, CaseMod::ToggleFirst, pattern));
+    let (var_name, rest) = name.split_at(case_mod_parameter_len(name));
+    for (operator, operation) in [
+        ("^^", CaseMod::UpperAll),
+        (",,", CaseMod::LowerAll),
+        ("~~", CaseMod::ToggleAll),
+        ("^", CaseMod::UpperFirst),
+        (",", CaseMod::LowerFirst),
+        ("~", CaseMod::ToggleFirst),
+    ] {
+        if let Some(pattern) = rest.strip_prefix(operator) {
+            return Some((var_name, operation, pattern));
+        }
     }
     None
+}
+
+/// Length of the parameter that heads a `${...}` body: a name with an
+/// optional subscript, or one special character, after an optional `!`.
+/// GNU reads the operator from the character right after it (subst.c:9807
+/// parameter_brace_expand), so a `^`, `,` or `~` further on is text.
+fn case_mod_parameter_len(body: &str) -> usize {
+    let is_name_byte = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+    let bytes = body.as_bytes();
+    let indirect = bytes.first() == Some(&b'!')
+        && bytes
+            .get(1)
+            .is_some_and(|b| is_name_byte(b) || matches!(b, b'@' | b'*' | b'#'));
+    let start = usize::from(indirect);
+    let name_len = bytes[start..]
+        .iter()
+        .take_while(|b| is_name_byte(b))
+        .count();
+    if name_len == 0 {
+        return body[start..]
+            .chars()
+            .next()
+            .map_or(start, |ch| start + ch.len_utf8());
+    }
+    let end = start + name_len;
+    if bytes.get(end) != Some(&b'[') {
+        return end;
+    }
+    skipsubscript_close(bytes, end).map_or(end, |close| close + 1)
 }
 
 /// GNU lib/sh/casemod.c:99 sh_modcase matches each character of the
