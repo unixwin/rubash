@@ -100,11 +100,11 @@ pub(super) fn windows_slash_drive_display_to_native(path: &str) -> Option<String
 
     let bytes = path.as_bytes();
     if bytes.len() == 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() {
-        let drive = (bytes[1] as char).to_ascii_uppercase();
+        let drive = char::from(bytes[1]).to_ascii_uppercase();
         return Some(format!("{drive}:/"));
     }
     if bytes.len() >= 3 && bytes[0] == b'/' && bytes[2] == b'/' && bytes[1].is_ascii_alphabetic() {
-        let drive = (bytes[1] as char).to_ascii_uppercase();
+        let drive = char::from(bytes[1]).to_ascii_uppercase();
         return Some(format!("{drive}:{}", &path[2..]));
     }
 
