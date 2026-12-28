@@ -57,6 +57,9 @@ impl Executor {
         &self,
         token_raw: &str,
     ) -> Option<Vec<String>> {
+        if !token_raw.as_bytes().contains(&b'{') {
+            return None;
+        }
         let core = crate::executor::markers::trim_bare_sentinel_suffix(
             token_raw.trim_start_matches(ASSIGN_DATA_DQUOTE),
             crate::executor::markers::ASSIGN_DATA_DQUOTE,

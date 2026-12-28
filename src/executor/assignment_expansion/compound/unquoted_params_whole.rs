@@ -6,6 +6,9 @@ impl Executor {
         token: &str,
         force_quoted: bool,
     ) -> Option<Vec<String>> {
+        if !token.as_bytes().contains(&b'$') {
+            return None;
+        }
         let dq_wrapped = token.starts_with(ASSIGN_DATA_DQUOTE)
             && crate::executor::markers::ends_with_bare_sentinel(
                 token,
@@ -194,6 +197,9 @@ impl Executor {
         assoc: bool,
         bare: bool,
     ) -> Option<String> {
+        if !token_raw.starts_with('[') || !token_raw.as_bytes().contains(&b'$') {
+            return None;
+        }
         let (sub_end, tail) =
             crate::executor::subscript_expansion::scan_compound_subscript(token_raw, 0)?;
         if tail != crate::executor::subscript_expansion::CompoundSubscriptTail::Assignment {
