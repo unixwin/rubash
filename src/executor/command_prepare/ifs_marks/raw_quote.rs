@@ -36,8 +36,17 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
         c.is_ascii_alphanumeric() || c == '_'
     }
 
+    if let Some(fast) = try_mark_quoted_ifs_fast(raw, cooked_with_marks, ifs) {
+        return fast;
+    }
+
     // Strip existing \x1c marks to get the base cooked word for comparison.
-    let cooked: String = cooked_with_marks.replace(IFS_GLUE, "");
+    let cooked: std::borrow::Cow<'_, str> =
+        if cooked_with_marks.bytes().any(|b| b == IFS_GLUE as u8) {
+            std::borrow::Cow::Owned(cooked_with_marks.replace(IFS_GLUE, ""))
+        } else {
+            std::borrow::Cow::Borrowed(cooked_with_marks)
+        };
 
     let raw_chars: Vec<char> = raw.chars().collect();
     let mut simulated = String::with_capacity(raw.len());
@@ -520,8 +529,14 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
         index += 1;
     }
     // Only apply if our simulation matches the actual cooked word.
-    if simulated != cooked {
+    if simulated != cooked.as_ref() {
         return (cooked_with_marks.to_string(), false);
+    }
+    if quoted_ifs_positions.is_empty()
+        && quoted_expansion_sites.is_empty()
+        && quoted_null_positions.is_empty()
+    {
+        return (cooked_with_marks.to_string(), true);
     }
     // Apply \x1c marks at the recorded positions. The cooked_with_marks may
     // already have marks from mark_literal_ifs_chars; we need to account for
@@ -534,15 +549,32 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
     // IFS_GLUE is skipped without advancing the counter, every other char
     // advances it by its UTF-8 length, so the counter always names the byte
     // offset of the current char.
-    let mut result = String::with_capacity(cooked_with_marks.len() + quoted_ifs_positions.len());
+    // All three position vectors record monotonic `simulated.len()` offsets,
+    // so linear cursors replace three HashSet allocations.
+    #[inline]
+    fn cursor_matches(positions: &[usize], cursor: &mut usize, target: usize) -> bool {
+        while *cursor < positions.len() && positions[*cursor] < target {
+            *cursor += 1;
+        }
+        *cursor < positions.len() && positions[*cursor] == target
+    }
+    let mut result = String::with_capacity(
+        cooked_with_marks.len()
+            + quoted_ifs_positions.len()
+            + quoted_expansion_sites.len() * QUOTED_EXPANSION_SITE.len_utf8()
+            + quoted_null_positions.len() * QUOTED_NULL_MARKER.len_utf8(),
+    );
     let mut cooked_pos = 0usize;
     let mut prev_glued = false;
-    let quoted_set: std::collections::HashSet<usize> = quoted_ifs_positions.into_iter().collect();
-    let site_set: std::collections::HashSet<usize> = quoted_expansion_sites.into_iter().collect();
-    let null_set: std::collections::HashSet<usize> = quoted_null_positions.into_iter().collect();
+    let mut qi = 0usize;
+    let mut si = 0usize;
+    let mut ni = 0usize;
     let mut emitted_null_pos: Option<usize> = None;
     for ch in cooked_with_marks.chars() {
-        if !prev_glued && null_set.contains(&cooked_pos) && emitted_null_pos != Some(cooked_pos) {
+        if !prev_glued
+            && cursor_matches(&quoted_null_positions, &mut ni, cooked_pos)
+            && emitted_null_pos != Some(cooked_pos)
+        {
             result.push(QUOTED_NULL_MARKER);
             emitted_null_pos = Some(cooked_pos);
         }
@@ -555,18 +587,105 @@ pub(in crate::executor) fn mark_quoted_ifs_from_raw_checked(
         // rubash#2706: the site marker goes immediately before the
         // expansion introducer so the walkers' one-shot flag attaches
         // to exactly that expansion.
-        if site_set.contains(&cooked_pos) {
+        if cursor_matches(&quoted_expansion_sites, &mut si, cooked_pos) {
             result.push(QUOTED_EXPANSION_SITE);
         }
-        if quoted_set.contains(&cooked_pos) && !prev_glued {
+        if cursor_matches(&quoted_ifs_positions, &mut qi, cooked_pos) && !prev_glued {
             result.push(IFS_GLUE);
         }
         result.push(ch);
         prev_glued = false;
         cooked_pos += ch.len_utf8();
     }
-    if null_set.contains(&cooked_pos) && emitted_null_pos != Some(cooked_pos) {
+    if cursor_matches(&quoted_null_positions, &mut ni, cooked_pos)
+        && emitted_null_pos != Some(cooked_pos)
+    {
         result.push(QUOTED_NULL_MARKER);
     }
     (result, true)
+}
+
+/// Fast path for the two dominant quoted-word shapes in shell loops:
+/// 1. Whole double-quoted simple variable (`"$var"` / `"$1"` / `"$?"` etc.)
+///    under standard whitespace IFS (`" \t\n"`).
+/// 2. Whole non-empty plain ASCII literal `'...'` or `"..."` with no escapes,
+///    expansions, glob metacharacters (in `"..."`), or IFS characters.
+fn try_mark_quoted_ifs_fast(
+    raw: &str,
+    cooked_with_marks: &str,
+    ifs: &str,
+) -> Option<(String, bool)> {
+    use crate::executor::markers::{PARAM_NAME_END_MARKER, QUOTED_EXPANSION_SITE};
+
+    let bytes = raw.as_bytes();
+    if bytes.len() < 3 {
+        return None;
+    }
+    let first = bytes[0];
+    let last = bytes[bytes.len() - 1];
+    if first != last {
+        return None;
+    }
+    let inner = &raw[1..raw.len() - 1];
+    let inner_bytes = inner.as_bytes();
+
+    if first == b'"' {
+        // Shape 1: `"$var"` or `"$1"` / `"$?"` / `"$$"` / `"$!"` / `"$#"` / `"$-"` / `"$0"`.
+        if inner_bytes.len() >= 2 && inner_bytes[0] == b'$' && ifs == " \t\n" {
+            let tail = &inner_bytes[1..];
+            if tail.len() == 1 && matches!(tail[0], b'?' | b'$' | b'!' | b'#' | b'-' | b'0'..=b'9')
+            {
+                if cooked_with_marks == inner {
+                    let mut out = String::with_capacity(
+                        QUOTED_EXPANSION_SITE.len_utf8() + cooked_with_marks.len(),
+                    );
+                    out.push(QUOTED_EXPANSION_SITE);
+                    out.push_str(cooked_with_marks);
+                    return Some((out, true));
+                }
+                return None;
+            }
+            if (tail[0] == b'_' || tail[0].is_ascii_alphabetic())
+                && tail[1..]
+                    .iter()
+                    .all(|&b| b == b'_' || b.is_ascii_alphanumeric())
+            {
+                if cooked_with_marks.strip_suffix(PARAM_NAME_END_MARKER) == Some(inner) {
+                    let mut out = String::with_capacity(
+                        QUOTED_EXPANSION_SITE.len_utf8() + cooked_with_marks.len(),
+                    );
+                    out.push(QUOTED_EXPANSION_SITE);
+                    out.push_str(cooked_with_marks);
+                    return Some((out, true));
+                }
+                return None;
+            }
+        }
+        // Shape 2a: plain ASCII `"literal"` without escapes, expansions, quotes,
+        // glob metacharacters, or IFS characters.
+        if inner.is_ascii()
+            && !inner_bytes.iter().any(|&b| {
+                matches!(
+                    b,
+                    b'"' | b'\'' | b'\\' | b'$' | b'`' | b'*' | b'?' | b'[' | b'@' | b'+' | b'!'
+                )
+            })
+            && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
+            && cooked_with_marks == inner
+        {
+            return Some((cooked_with_marks.to_string(), true));
+        }
+    } else if first == b'\'' {
+        // Shape 2b: plain ASCII `'literal'` without quotes, backticks, or IFS characters.
+        if inner.is_ascii()
+            && !inner_bytes
+                .iter()
+                .any(|&b| matches!(b, b'\'' | b'"' | b'`'))
+            && !ifs.as_bytes().iter().any(|b| inner_bytes.contains(b))
+            && cooked_with_marks == inner
+        {
+            return Some((cooked_with_marks.to_string(), true));
+        }
+    }
+    None
 }

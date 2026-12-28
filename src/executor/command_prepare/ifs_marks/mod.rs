@@ -49,6 +49,13 @@ pub(super) fn raw_has_ifs_quote_bytes(raw: &str) -> bool {
 /// whitespace protection is handled separately by mark_quoted_ifs_from_raw
 /// (rubash#743), which uses the raw word's quote positions.
 pub(in crate::executor) fn mark_literal_ifs_chars(word: &str, ifs: &str) -> String {
+    if !ifs_literal_marks_possible(ifs)
+        || !word
+            .chars()
+            .any(|ch| !matches!(ch, ' ' | '\t' | '\n') && ifs.contains(ch))
+    {
+        return word.to_string();
+    }
     let chars: Vec<char> = word.chars().collect();
     let mut output = String::with_capacity(word.len());
     let mut index = 0;
