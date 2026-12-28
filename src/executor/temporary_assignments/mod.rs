@@ -268,6 +268,11 @@ impl Executor {
             self.shell_state.history_comment_char_armed = true;
         }
         self.tempenv_marks.push(self.tempenv_names.len());
+        self.tempenv_frame_snapshots.push(TempenvFrameSnapshot {
+            scope_depth: self.shell_state.local_var_scopes.len(),
+            saved: HashMap::new(),
+            unset_names: HashSet::new(),
+        });
         // rubash#3071: the bound-value frame for this apply, popped by
         // restore_temporary_assignments in lockstep with the mark. The
         // word list is cloned only when the command carries assignments
@@ -461,6 +466,13 @@ impl Executor {
                 base_name.to_string(),
                 (saved_env.clone(), saved_typed.clone(), saved_attrs),
             );
+            if let Some(frame) = self.tempenv_frame_snapshots.last_mut() {
+                frame.saved.entry(base_name.to_string()).or_insert((
+                    saved_env.clone(),
+                    saved_typed.clone(),
+                    saved_attrs,
+                ));
+            }
             previous.push((
                 base_name.to_string(),
                 saved_env,
@@ -959,6 +971,9 @@ impl Executor {
                 }
             }
             self.tempenv_previous.remove(name);
+            if let Some(frame) = self.tempenv_frame_snapshots.last_mut() {
+                frame.saved.remove(name);
+            }
             self.apply_shell_assignment(name, value, None);
         }
     }

@@ -260,6 +260,7 @@ impl Executor {
         // rubash#3071: the bound-value records die with their frame,
         // in lockstep with the mark above.
         self.tempenv_bound_frames.pop();
+        let frame_snapshot = self.tempenv_frame_snapshots.pop();
         // GNU variables.c:5760 { "BASH_COMPAT", sv_shcompat }: reinstalling
         // the saved binding re-runs the hook — flags re-derive from the
         // restored value and a restored invalid value re-reports
@@ -335,6 +336,16 @@ impl Executor {
                 .map(|(_, attrs)| *attrs)
             {
                 deferred_attrs.push((name, attrs));
+                continue;
+            }
+            if frame_snapshot
+                .as_ref()
+                .is_some_and(|frame| frame.unset_names.contains(&name))
+            {
+                deferred_attrs.push((
+                    name.clone(),
+                    capture_var_attrs(&self.shell_state.env_vars, &name),
+                ));
                 continue;
             }
             if promoted.iter().any(|promoted_name| promoted_name == &name) {

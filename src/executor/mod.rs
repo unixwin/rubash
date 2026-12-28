@@ -605,6 +605,15 @@ impl From<std::io::Error> for ExecuteError {
 /// under `use super::*`.
 pub(crate) use crate::shell::var_table::VarAttrs;
 
+type TempenvSavedBinding = (Option<String>, Option<crate::shell::Variable>, VarAttrs);
+
+#[derive(Debug, Default, Clone)]
+struct TempenvFrameSnapshot {
+    scope_depth: usize,
+    saved: HashMap<String, TempenvSavedBinding>,
+    unset_names: HashSet<String>,
+}
+
 #[derive(Debug)]
 struct SavedGlobalDeclareLocal {
     name: String,
@@ -1610,6 +1619,11 @@ pub struct Executor {
     /// tempenv value itself (which would otherwise leak back into the
     /// global scope at frame restore).
     tempenv_previous: HashMap<String, (Option<String>, Option<crate::shell::Variable>, VarAttrs)>,
+    /// Per-frame pre-tempenv snapshots in lockstep with `tempenv_marks`, so
+    /// `unset` inside a tempenv-prefixed call pops only the innermost tempenv
+    /// shadow and exposes the underlying binding without corrupting outer
+    /// locals or being clobbered at command exit (rubash#4681).
+    tempenv_frame_snapshots: Vec<TempenvFrameSnapshot>,
     /// GNU variables.c:4485-4525 (push_posix_temp_var): a posix special
     /// builtin's tempenv merged into a function context gets att_propagate
     /// when the bound cell is not a local, so the binding descends into the
