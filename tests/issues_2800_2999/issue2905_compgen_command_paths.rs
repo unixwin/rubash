@@ -150,20 +150,36 @@ fn issue2905_compgen_command_path_preserves_explicit_dot_order() {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
-    // ls -aU exposes the host's unsorted order, including . and ..
-    // which Rust's read_dir strips. Use only plain fixture names.
-    let listing = Command::new("ls")
-        .args(["-aU1", "bin"])
-        .current_dir(&root)
-        .env_clear()
-        .env("LC_ALL", "C")
-        .output()
-        .unwrap();
-    assert!(listing.status.success(), "{listing:?}");
-    let names = String::from_utf8(listing.stdout).unwrap();
+    // Read the directory stream with libc::opendir/readdir64 directly so the
+    // oracle matches explicit_dot_entries and GNU readline (ls -aU1 can reorder
+    // `.` and `..` relative to raw readdir64 on some filesystems).
+    let names: Vec<String> = {
+        use std::ffi::{CStr, CString};
+        use std::os::unix::ffi::OsStrExt;
+
+        let c_bin = CString::new(bin.as_os_str().as_bytes()).unwrap();
+        let mut entries = Vec::new();
+        // SAFETY: c_bin is a valid NUL-terminated path; dir is checked non-null
+        // before readdir64 and closed unconditionally with closedir.
+        unsafe {
+            let dir = libc::opendir(c_bin.as_ptr());
+            assert!(!dir.is_null(), "opendir failed for {}", bin.display());
+            loop {
+                let ent = libc::readdir64(dir);
+                if ent.is_null() {
+                    break;
+                }
+                let raw = CStr::from_ptr((*ent).d_name.as_ptr()).to_bytes();
+                entries.push(String::from_utf8(raw.to_vec()).unwrap());
+            }
+            libc::closedir(dir);
+        }
+        entries
+    };
     let expected = |prefix: &str, exclude: &[&str]| {
         names
-            .lines()
+            .iter()
+            .map(String::as_str)
             .filter(|name| name.starts_with(prefix) && !exclude.contains(name))
             .map(|name| format!("bin/{name}\n"))
             .collect::<String>()
