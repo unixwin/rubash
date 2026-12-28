@@ -2111,6 +2111,7 @@ impl Executor {
             self.reader_command_line.get(),
             self.foreground_wait_count.get(),
         );
+        let pipe_read_saw_eof = self.pipe_read_saw_eof.replace(false);
         // rubash#4594: a retained jobspec link (completed_job_pids)
         // is pending state too — the line-advanced cleanup round
         // below is the only pass that expires it, so a link left
@@ -2175,12 +2176,17 @@ impl Executor {
                 // reapable; GNU wins the same race because wait_for
                 // (jobs.c:3064) reaps while blocked on the foreground
                 // process. Give a streamed producer one bounded grace
-                // wait (5 ms) at the first boundary that finds it
+                // wait (5 ms) at the first such boundary that finds it
                 // unreaped, so `$!` liveness (`kill -0`) is
                 // deterministic for a producer that already delivered
                 // EOF. A genuinely live producer pays the grace once
                 // and stays registered.
-                let grace = (foreground_blocked
+                //
+                // A `read` that stopped at its delimiter is not such a
+                // boundary. GNU's read builtin never waits for a child;
+                // only sigchld_handler (jobs.c:4035) can reap there, so
+                // the producer normally still answers `kill -0 $!`.
+                let grace = ((disposal_blocked || pipe_read_saw_eof)
                     && matches!(self.procsub_stream_children.get(pid), Some(false)))
                     || (line_advanced
                         && self.pipe_read_drained_coprocs.contains(pid)

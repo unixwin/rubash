@@ -65,3 +65,26 @@ fn a_running_producer_is_still_not_a_job() {
     assert_eq!(stdout, "1\n");
     assert!(stderr.ends_with(": no such job\n"), "{stderr}");
 }
+
+/// GNU reaps the producer from its SIGCHLD handler only, so a producer that
+/// still has to exit normally answers `kill -0` (347 of 360 rounds measured).
+/// One live answer in 20 rounds tolerates a slow machine.
+#[test]
+fn read_that_stops_at_its_delimiter_does_not_wait_for_the_producer() {
+    let (stdout, stderr) = run("q() { echo a; }\n\
+         for ((i = 0; i < 20; i++)); do\n\
+         read x < <(q); kill -0 $! 2>/dev/null && echo alive\n\
+         done");
+    assert!(stdout.contains("alive"), "stderr: {stderr}");
+}
+
+#[test]
+fn read_that_reaches_eof_sees_the_producer_gone() {
+    check(
+        "q() { echo a; }\n\
+         for ((i = 0; i < 20; i++)); do\n\
+         while read x; do :; done < <(q); kill -0 $! 2>/dev/null && echo alive\n\
+         done",
+        "",
+    );
+}

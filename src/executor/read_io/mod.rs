@@ -340,7 +340,8 @@ impl Executor {
         // successful read is not EOF evidence, so a sibling coproc —
         // or this coproc while unread bytes remain buffered — survives
         // the boundary (the #2053 named-coproc fd race invariant).
-        if self.read_source_is_pipe(cmd, read_fd) {
+        let source_is_pipe = self.read_source_is_pipe(cmd, read_fd);
+        if source_is_pipe {
             self.note_blocking_read();
         }
         // rubash#3944: mirror the `-d` word's first byte (read.def:385)
@@ -367,6 +368,15 @@ impl Executor {
             raw,
         );
         self.fd_table.read_delim_word_byte = None;
+        let stopped_early = self.read_timed_out
+            || self.fd_table.read_timed_out
+            || self.read_interrupted_signal.is_some();
+        if source_is_pipe
+            && !stopped_early
+            && (line.is_none() || self.read_eof_no_delimiter || self.fd_table.read_eof_no_delimiter)
+        {
+            self.pipe_read_saw_eof.set(true);
+        }
         if let Some(pid) = self.fd_table.read_coproc_pipe_eof.take() {
             if !self.pipe_read_drained_coprocs.contains(&pid) {
                 self.pipe_read_drained_coprocs.push(pid);

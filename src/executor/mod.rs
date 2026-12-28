@@ -1027,6 +1027,11 @@ pub struct Executor {
     /// window, not evidence that disposal is safe (rubash#2053,
     /// rubash#3633 / rubash#4088).
     pipe_read_drained_coprocs: Vec<u32>,
+    /// A pipe `read` reached EOF since the previous
+    /// refresh_background_jobs call. Only then can a streamed procsub
+    /// producer be closing its pipe on the way out; a read that stopped
+    /// at its delimiter says nothing about the producer's exit.
+    pipe_read_saw_eof: Cell<bool>,
     coproc_stderr_forwarders: HashMap<u32, std::thread::JoinHandle<Result<(), std::io::Error>>>,
     /// Assignment-RHS output process substitutions awaiting their
     /// finish, in materialization order (GNU forks left-to-right
