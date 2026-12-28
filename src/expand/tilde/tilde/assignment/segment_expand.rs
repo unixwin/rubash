@@ -22,7 +22,7 @@ pub fn expand_assignment_tilde_value<S: BuildHasher>(
         .join(":")
 }
 
-/// The rewalk-safe twin of [`expand_assignment_value`], for callers
+/// The rewalk-safe twin of [`super::expand_assignment_value`], for callers
 /// that feed the tilde-expanded value through a SECOND expansion walk
 /// (the two-pass assignment expanders). GNU runs the tilde pass
 /// INSIDE the one word walk and joins the result as a quoted string
