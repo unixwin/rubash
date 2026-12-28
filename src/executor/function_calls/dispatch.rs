@@ -104,6 +104,8 @@ impl Executor {
                     .collect()
             })
             .unwrap_or_default();
+        let mut call_opened = Vec::new();
+        let mut definition_opened = Vec::new();
         let redirected_body = if body_needs_redirects {
             let mut commands = body.commands.clone();
             // GNU applies the invocation's redirects first
@@ -117,9 +119,11 @@ impl Executor {
             // `fn 5<&-' therefore keeps fd 5 open in the body (fatal.sh
             // FTL_FNREDIR); splicing in the definition redirects first let
             // the call-site `5<&-' close what the body still needed.
-            self.apply_function_call_redirects(&mut commands, call_cmd, &definition_stdio_fds)?;
+            call_opened =
+                self.apply_function_call_redirects(&mut commands, call_cmd, &definition_stdio_fds)?;
             if let Some(definition_redirects) = &definition_redirects {
-                self.apply_function_call_redirects(&mut commands, definition_redirects, &[])?;
+                definition_opened =
+                    self.apply_function_call_redirects(&mut commands, definition_redirects, &[])?;
             }
             Some(Ast { commands })
         } else {
@@ -562,15 +566,20 @@ impl Executor {
         };
         let definition_body_redirects = definition_redirects.as_ref().map(|definition| {
             let mut selected = CommandNode::new();
-            selected.redirects = definition
-                .redirects
-                .iter()
-                .filter(|redirect| {
-                    redirect.fd_var.is_none()
-                        && (is_output_leg(redirect) || redirect.fd.is_some_and(|fd| fd > 2))
-                })
-                .cloned()
-                .collect();
+            for (position, redirect) in definition.redirects.iter().enumerate() {
+                if redirect.fd_var.is_none()
+                    && (is_output_leg(redirect) || redirect.fd.is_some_and(|fd| fd > 2))
+                {
+                    // The bind walk numbers the selected list.
+                    if let Some(opened) = definition_opened
+                        .iter_mut()
+                        .find(|opened| opened.position == position)
+                    {
+                        opened.position = selected.redirects.len();
+                    }
+                    selected.redirects.push(redirect.clone());
+                }
+            }
             // rubash#1867: keep the numbered heredoc/herestring bodies
             // that pair with the selected redirect nodes (same fd > 2
             // cut) so with_numbered_fd_bindings can stage them.
@@ -651,6 +660,7 @@ impl Executor {
                 executor.execute_ast_inner(&body_ast.commands)
             })
         } else {
+            self.park_function_redirects(call_opened);
             self.with_compound_output_redirects(call_cmd, |executor| {
                 // rubash#1867: the call's numbered input redirects and
                 // heredoc/herestring entries bind around the body,
@@ -676,6 +686,7 @@ impl Executor {
                         };
                         match &definition_body_redirects {
                             Some(definition) => {
+                                executor.park_function_redirects(definition_opened);
                                 executor.with_numbered_fd_bindings(definition, body_run)
                             }
                             None => body_run(executor),

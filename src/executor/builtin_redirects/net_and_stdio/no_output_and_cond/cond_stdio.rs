@@ -31,6 +31,9 @@ impl Executor {
             if fd != 1 && fd != 2 {
                 continue;
             }
+            if self.injected_redirect_fd_is_bound(redirect, fd) {
+                continue;
+            }
             let target = self.expand_redirect_target(redirect);
             match redirect.kind {
                 RedirectKind::CloseInput | RedirectKind::CloseOutput => {

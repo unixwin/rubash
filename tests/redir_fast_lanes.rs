@@ -308,6 +308,60 @@ fn umask_without_owner_write_still_writes_new_file_once() {
     assert_eq!(text(&out.stderr), "");
 }
 
+// GNU applies a function's call list and definition list by opening each
+// entry once (redir.c:790 do_redirection_internal). A second open fails on a
+// file the umask created without owner-write.
+#[cfg(unix)]
+#[test]
+fn function_redirect_target_without_owner_write_is_written() {
+    let dir = scratch_dir("fn-umask");
+    let out = run_in(
+        &dir,
+        r#"umask 222
+f() { echo out; echo err >&2; }
+d() { echo def; } >d1
+f >o1 2>e1; echo "call=$?"
+f &>c1; echo "both=$?"
+d; echo "def=$?"
+cat o1 e1 c1 d1"#,
+    );
+    assert_eq!(text(&out.stderr), "");
+    assert_eq!(
+        text(&out.stdout),
+        "call=0\nboth=0\ndef=0\nout\nerr\nout\nerr\ndef\n"
+    );
+}
+
+// The body runs on the descriptors its caller bound, so a command that writes
+// nothing must not open the target again and bring back an unlinked name.
+#[cfg(unix)]
+#[test]
+fn function_body_builtins_do_not_recreate_an_unlinked_target() {
+    for body in [":", "true", "[ x ]", "[[ x ]]"] {
+        for redirect in [">gone", "2>gone", "&>gone", ">>gone"] {
+            let dir = scratch_dir("fn-unlinked");
+            let script = format!("f() {{ rm gone; {body}; }}; f {redirect}; echo *");
+            let out = run_in(&dir, &script);
+            assert_eq!(text(&out.stdout), "*\n", "{script}");
+            assert_eq!(text(&out.stderr), "", "{script}");
+        }
+    }
+}
+
+// The bind adopts the file, so the noclobber record of its creation must not
+// survive to excuse the next command.
+#[cfg(unix)]
+#[test]
+fn function_redirect_leaves_noclobber_armed_for_the_next_command() {
+    let dir = scratch_dir("fn-noclobber");
+    let out = run_in(
+        &dir,
+        r#"set -C; f() { echo a; }; f >new; { echo b; } >new; echo "st=$?"; cat new"#,
+    );
+    assert_eq!(text(&out.stdout), "st=1\na\n");
+    assert!(text(&out.stderr).contains("new: cannot overwrite existing file"));
+}
+
 #[test]
 fn tempenv_stays_invisible_to_redirect_words() {
     let dir = scratch_dir("tempenv");
