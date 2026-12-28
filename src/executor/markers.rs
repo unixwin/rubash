@@ -583,12 +583,9 @@ pub(crate) fn decode_word_position_carriers(value: &str) -> String {
 pub(crate) fn contains_word_marker_bytes(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() >= 16 {
-        let chunks = bytes.chunks_exact(8);
-        let rem = chunks.remainder();
+        let (chunks, rem) = bytes.as_chunks::<8>();
         for chunk in chunks {
-            let word = u64::from_ne_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
+            let word = u64::from_ne_bytes(*chunk);
             // If every byte is in 0x20..=0x7f, none can be in 0x11..=0x1f or 0xEE.
             if ((word | word.wrapping_sub(0x2020_2020_2020_2020)) & 0x8080_8080_8080_8080) == 0 {
                 continue;
