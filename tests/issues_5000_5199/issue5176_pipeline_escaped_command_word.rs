@@ -125,3 +125,28 @@ fn literal_backslash_path_entry_still_wins_in_pipeline() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
     assert_eq!(output.status.code(), Some(0));
 }
+
+#[test]
+fn escaped_builtin_with_fd0_redirect_routes_to_builtin() {
+    let (stdout, stderr, code) =
+        run_rubash("echo h | \\read x </dev/null; echo \"pipestatus=${PIPESTATUS[*]}\"");
+    assert_eq!(stdout, "pipestatus=0 1\n");
+    assert_eq!(stderr, "");
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn escaped_function_beats_path_in_pipeline() {
+    assert_clean(
+        "sort() { printf 'FUNCTION\\n'; }; printf 'b\\na\\n' | \\sort",
+        "FUNCTION\n",
+    );
+}
+
+#[test]
+fn escaped_exec_respects_function_precedence_in_sandwich_pipeline() {
+    assert_clean(
+        "exec() { printf 'EXEC_FN:%s\\n' \"$*\"; }; f() { cat; }; \\exec echo hi | f",
+        "EXEC_FN:echo hi\n",
+    );
+}

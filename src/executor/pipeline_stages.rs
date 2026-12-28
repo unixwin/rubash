@@ -563,15 +563,10 @@ impl Executor {
         input: &str,
         live_stdin: bool,
     ) -> Result<Option<(String, String, i32)>, ExecuteError> {
-        let Some(name) = command.words.first() else {
+        if command.words.is_empty() {
             return Ok(Some((String::new(), String::new(), 0)));
-        };
-        let first_raw = command
-            .word_metadata
-            .first()
-            .map(|metadata| metadata.raw.as_str());
-        let expanded_first = self.expand_command_word(command, 0, name, first_raw);
-        let Some(expanded_name) = expanded_first.first().cloned() else {
+        }
+        let Some(expanded_name) = self.expand_stage_first_word(command).into_iter().next() else {
             return Ok(None);
         };
         // GNU execute_cmd.c:4657-4663 (execute_simple_command — reached

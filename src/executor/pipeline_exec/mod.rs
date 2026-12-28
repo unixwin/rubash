@@ -4986,13 +4986,19 @@ impl Executor {
             // that happens to be named `exec` — the special builtin is
             // what GNU's element runs.
             let spec = if self.stage_first_word_expands_to(command, "exec") {
-                self.exec_unwrapped_stage(command).and_then(|shifted| {
-                    self.concurrent_external_stage_spec(
-                        &shifted,
-                        index,
-                        index + 1 == commands.len(),
-                    )
-                })
+                if !self.posix_mode_enabled()
+                    && self.function_name_for_command_word("exec").is_some()
+                {
+                    None
+                } else {
+                    self.exec_unwrapped_stage(command).and_then(|shifted| {
+                        self.concurrent_external_stage_spec(
+                            &shifted,
+                            index,
+                            index + 1 == commands.len(),
+                        )
+                    })
+                }
             } else {
                 self.concurrent_external_stage_spec(command, index, index + 1 == commands.len())
             };
