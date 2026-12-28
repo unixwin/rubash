@@ -825,14 +825,14 @@ pub(in crate::executor) fn raw_word_has_unquoted_parameter_expansion(raw: &str) 
                 Some('{') => {
                     if chars.get(index + 2).is_some_and(|ch| {
                         is_shell_name_start(*ch)
-                            || matches!(*ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0')
+                            || matches!(*ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0'..='9')
                     }) {
                         return true;
                     }
                 }
                 Some(ch)
                     if is_shell_name_start(ch)
-                        || matches!(ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0') =>
+                        || matches!(ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0'..='9') =>
                 {
                     return true;
                 }
@@ -942,7 +942,10 @@ pub(in crate::executor) fn raw_word_has_unquoted_parameter_expansion_outside_quo
                 match chars.get(index + 1).copied() {
                     Some(ch)
                         if is_shell_name_start(ch)
-                            || matches!(ch, '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0') =>
+                            || matches!(
+                                ch,
+                                '@' | '*' | '#' | '?' | '$' | '!' | '-' | '0'..='9'
+                            ) =>
                     {
                         return true;
                     }
