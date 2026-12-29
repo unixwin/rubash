@@ -134,7 +134,7 @@ jobs:
       # visible-but-not-yet-gating cli-tests job below).
       - name: Run marker leak golden tests
         run: >-
-          cargo nextest run --test compat_expand --test issues_0600_0999
+          cargo nextest run --test compat_expand --test issues_1000_1299
           -E 'test(/^marker_leak_golden::/) or test(/^issue824_marker_decode_boundary_regressions::/)'
           --profile ci
 
@@ -184,7 +184,7 @@ jobs:
       # so they belong with the other named regression lanes here.
       - name: Run test-builtin word expansion regressions
         run: >-
-          cargo nextest run --test issues_1300_1499
+          cargo nextest run --test issues_1000_1299
           --test issues_2000_2299 issue1467_test_procsub_path_regressions
           issue2237_bracket_word_expansion --profile ci
 
