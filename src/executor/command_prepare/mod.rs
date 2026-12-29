@@ -3553,14 +3553,6 @@ impl Executor {
                         }
                         continue;
                     }
-                    // Read per product: an earlier product's side effects
-                    // (`{1,2}$((i++))$v`) are visible here.
-                    if cmd.process_substitutions.is_empty() {
-                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
-                            values.push(value);
-                            continue;
-                        }
-                    }
                     if let Some(raw_product) = product.raw.as_deref() {
                         // The product text has lost its quotes; `"$@"` needs
                         // them to stay one word per element.
@@ -3577,6 +3569,16 @@ impl Executor {
                             }
                             continue;
                         }
+                    }
+                    // Read per product: an earlier product's side effects
+                    // (`{1,2}$((i++))$v`) are visible here.
+                    if cmd.process_substitutions.is_empty() {
+                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
+                            values.push(value);
+                            continue;
+                        }
+                    }
+                    if let Some(raw_product) = product.raw.as_deref() {
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(
                             raw_product,
                             false,
