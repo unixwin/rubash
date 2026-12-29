@@ -24,7 +24,7 @@ pub(super) fn remove_double_quoted_into(
         }
         if quoted == '$' && chars.peek() == Some(&'{') {
             pending_name = false;
-            copy_braced_parameter_after_dollar(out, chars, posix);
+            super::copy_braced_parameter_after_dollar(out, chars, posix);
             continue;
         }
         if quoted == '$' && chars.peek() == Some(&'[') {
