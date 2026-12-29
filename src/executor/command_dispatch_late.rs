@@ -32,7 +32,7 @@ impl Executor {
         // strip is borrow-only (GNU copies word->flags, it does not touch
         // the text); the owned per-argument clone existed only so the `-v`
         // rewrite could replace an operand in place, so rewrites are kept
-        // in a side table and merged once below. Single `Vec<&str>` collect:
+        // in a side table and merged once below. Single borrowed argument list:
         // the old `stripped` + `resolve` + `builtins/test.rs` three-`Vec`
         // chain (GNU test.c test_command works on `argv` in place) is one
         // merge; `-t` presence fuses into the same `-v` scan so `while [ ]`
@@ -79,7 +79,7 @@ impl Executor {
         let mut has_fd_alias = false;
         // rubash#2710: bases of `-v` operands, for the frame-array
         // overlay below (FUNCNAME & friends live outside env_vars).
-        let mut v_bases: Vec<String> = Vec::new();
+        let mut v_bases: Vec<&str> = Vec::new();
         let mut index = 0;
         // rubash#1202: the -v subscript rewrite's evalerror diagnostic is
         // a diagnostic OF THIS BUILTIN (GNU test.c via execute_cmd.c
@@ -112,7 +112,7 @@ impl Executor {
             // rewritten value — borrow-only compare, no resolve table scan.
             if current == "-v" && index + 1 < args.len() {
                 let operand = strip(&args[index + 1]);
-                v_bases.push(operand.split('[').next().unwrap_or(operand).to_string());
+                v_bases.push(operand.split('[').next().unwrap_or(operand));
                 if operand == "-t" {
                     has_t = true;
                 }
@@ -146,22 +146,22 @@ impl Executor {
         // capture; anything collected belongs to this builtin, and the
         // Err path above already flushed it).
         let _ = crate::executor::arithmetic::take_operand_subscript_diag_capture();
-        // Overrides arrive in increasing index order, so merge with a moving
-        // pointer: each side advances once (early-exit when past the index),
-        // no per-index linear `find` over the table.
-        let mut merged: Vec<&str> = Vec::with_capacity(args.len());
-        {
-            let mut next_override = 0usize;
-            for (position, arg) in args.iter().enumerate() {
-                while next_override < overrides.len() && overrides[next_override].0 < position {
-                    next_override += 1;
-                }
-                if next_override < overrides.len() && overrides[next_override].0 == position {
-                    merged.push(overrides[next_override].1.as_str());
-                } else {
-                    merged.push(strip(arg));
-                }
-            }
+        // #3232: keep short test expressions on the stack, including
+        // the closing bracket. Rewrites borrow their final text from
+        // overrides, which is complete before any references escape.
+        let mut inline = [""; 8];
+        let mut heap;
+        let merged = if args.len() <= inline.len() {
+            &mut inline[..args.len()]
+        } else {
+            heap = vec![""; args.len()];
+            heap.as_mut_slice()
+        };
+        for (slot, arg) in merged.iter_mut().zip(args) {
+            *slot = strip(arg);
+        }
+        for (position, value) in &overrides {
+            merged[*position] = value;
         }
         // The fd-terminal marks (__RUBASH_FD_TERMINAL_<fd>, consumed ONLY by
         // the `-t` operator arm in builtins/test.rs) are rebuilt by
@@ -198,12 +198,11 @@ impl Executor {
         // rubash#2710: `test -v` over a frame-stack carrier consults
         // the composed array (GNU find_variable sees the live cells);
         // the overlay is built only when a `-v` operand names one.
-        let v_bases_ref: Vec<&str> = v_bases.iter().map(String::as_str).collect();
-        let overlaid_env = self.env_with_frame_arrays(&v_bases_ref);
+        let overlaid_env = self.env_with_frame_arrays(&v_bases);
         let env_vars = overlaid_env.as_ref().unwrap_or(&self.shell_state.env_vars);
         let mut stderr = Vec::new();
         let status = crate::builtins::test::execute_with_stderr(
-            &merged,
+            merged,
             bracket,
             env_vars,
             self.shell_state.positional_len(),
