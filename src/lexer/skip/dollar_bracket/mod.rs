@@ -371,8 +371,10 @@ fn db_scan_dolbrace_body(
     (DbScan::Defer, i, line)
 }
 
+mod comsub_and_quotes;
 mod subshells_and_quotes;
-use subshells_and_quotes::{db_scan_comsub_body, db_scan_dquote_span, db_scan_funsub_body};
+use comsub_and_quotes::{db_scan_comsub_body, db_scan_dquote_span, db_skip_dparen_span};
+use subshells_and_quotes::db_scan_funsub_body;
 
 /// Line (1-based) of the char at `index` — only used for construct-line
 /// bookkeeping of openers this scan saw (cheap; error path only).
