@@ -1,6 +1,14 @@
 use super::*;
 use std::hash::BuildHasher;
 
+#[cfg(test)]
+thread_local! {
+    // Test-only count of full snapshots built on this thread, pinning
+    // that call-heavy plain-decimal arithmetic skips the snapshot.
+    pub(crate) static ARITH_DYNAMIC_CONTEXT_BUILDS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Lazy dynamic-parameter context for arithmetic evaluation — the port of
 /// GNU's read-time `dynamic_value` getters (variables.c:1844
 /// initialize_dynamic_variables / INIT_DYNAMIC_VAR at :1202, resolved
