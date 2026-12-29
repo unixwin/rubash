@@ -2003,6 +2003,7 @@ impl Executor {
             if cmd.here_string.is_none() && cmd.heredoc.is_none() {
                 return None;
             }
+            self.pipeline_stage_word_memo.replace(None);
             let mut expanded = Self::expansion_node(cmd, Vec::new(), false);
             expanded.words = cmd.words.clone();
             return Some(expanded);

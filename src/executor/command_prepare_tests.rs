@@ -916,7 +916,11 @@ fn literal_argv_preserves_unexpanded_stdin() {
     for source in ["read -r x <<< \"$v\"", "read x <<EOF\n$v\nEOF\n"] {
         let ast = crate::parser::parse(&crate::lexer::tokenize(source));
         let cmd = &ast.commands[0];
+        executor
+            .pipeline_stage_word_memo
+            .replace(Some(std::collections::HashMap::new()));
         let expanded = executor.try_expand_literal_words_command(cmd).unwrap();
+        assert!(executor.pipeline_stage_word_memo.borrow().is_none());
         assert_eq!(expanded.words, cmd.words);
         assert_eq!(expanded.here_string, cmd.here_string);
         assert_eq!(expanded.heredoc, cmd.heredoc);
