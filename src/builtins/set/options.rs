@@ -253,20 +253,46 @@ pub(crate) fn shell_option_enabled<S: BuildHasher>(
 /// `restricted` in the slot right after them. `None` for a name outside
 /// the bitmap universe.
 ///
-/// `SHELL_OPTIONS` is byte-sorted (GNU set.def:194-237 o_options is
-/// alphabetical too), so the lookup is a binary search — ~5 compares —
-/// instead of the old linear `position` scan, which cost up to 27
-/// string compares per probe (xtrace is the last row) and sat under
-/// every cached probe and all 23 letters of `$-`. The ordering invariant
-/// is pinned by `shell_options_table_is_sorted`.
+/// Match directly on names in SHELL_OPTIONS order. The table-position
+/// tests pin the mapping when the option list changes.
 pub(crate) fn shell_option_bit(name: &str) -> Option<u32> {
     if name == "restricted" {
         return Some(SHELL_OPTIONS.len() as u32);
     }
-    SHELL_OPTIONS
-        .binary_search_by(|option| option.name.cmp(name))
-        .ok()
-        .map(|index| index as u32)
+    // A `match` on the name switches on length first, so a hit is a
+    // couple of memcmps instead of a compare per table entry (the linear
+    // scan was ~10% of a `for` loop, rubash#3232). The arms are the
+    // SHELL_OPTIONS order; `shell_option_bit_matches_table_order` pins it.
+    match name {
+        "allexport" => Some(0),
+        "braceexpand" => Some(1),
+        "emacs" => Some(2),
+        "errexit" => Some(3),
+        "errtrace" => Some(4),
+        "functrace" => Some(5),
+        "hashall" => Some(6),
+        "histexpand" => Some(7),
+        "history" => Some(8),
+        "ignoreeof" => Some(9),
+        "interactive-comments" => Some(10),
+        "keyword" => Some(11),
+        "monitor" => Some(12),
+        "noclobber" => Some(13),
+        "noexec" => Some(14),
+        "noglob" => Some(15),
+        "nolog" => Some(16),
+        "notify" => Some(17),
+        "nounset" => Some(18),
+        "onecmd" => Some(19),
+        "physical" => Some(20),
+        "pipefail" => Some(21),
+        "posix" => Some(22),
+        "privileged" => Some(23),
+        "verbose" => Some(24),
+        "vi" => Some(25),
+        "xtrace" => Some(26),
+        _ => None,
+    }
 }
 
 /// The [`shell_option_bitmap`] bits of `names`; fails to compile for a name
@@ -764,5 +790,22 @@ mod tests {
         assert!(shellopts.contains("errtrace") && shellopts.contains("functrace"));
         set_shell_option(&mut env, "extdebug", false);
         assert!(!env.get("SHELLOPTS").unwrap().contains("trace"));
+    }
+}
+
+#[cfg(test)]
+mod shell_option_bit_tests {
+    use super::*;
+
+    #[test]
+    fn shell_option_bit_matches_table_order() {
+        for (index, option) in SHELL_OPTIONS.iter().enumerate() {
+            assert_eq!(shell_option_bit(option.name), Some(index as u32));
+        }
+        assert_eq!(
+            shell_option_bit("restricted"),
+            Some(SHELL_OPTIONS.len() as u32)
+        );
+        assert_eq!(shell_option_bit("not-an-option"), None);
     }
 }
