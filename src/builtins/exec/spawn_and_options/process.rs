@@ -158,6 +158,19 @@ pub(in crate::builtins::exec) fn external_exec_process(
             process.env("SHLVL", exec_decremented_shlvl(env_vars));
         }
     }
+    // GNU exec.def:218 reset_signal_handlers preserves SIG_IGN
+    // (trap.c:1453). Carry the same dispositions as a normal spawn.
+    // Windows also needs the transport on clean shell replacements,
+    // where there is no kernel disposition to inherit.
+    if !clean_env
+        || (cfg!(windows)
+            && !crate::executor::path::external_child_uses_native_env(program, env_vars))
+    {
+        let ignores = crate::builtins::trap::transport_inherited_ignores(env_vars);
+        if !ignores.is_empty() {
+            process.env(crate::builtins::trap::TRAP_ORIG_IGNORES, ignores);
+        }
+    }
     // rubash#3219: an exec simulation born inside an in-process fork
     // region hands the child the region's recorded ulimit pairs —
     // GNU's exec'd image inherits the forked subshell's own rlimit
@@ -348,6 +361,33 @@ mod tests {
                 ))
             })
             .collect()
+    }
+
+    #[test]
+    fn issue5188_exec_merges_ignored_signals_without_actions() {
+        use crate::builtins::trap::{set_trap, TRAP_ORIG_IGNORES};
+        let mut vars = crate::shell::var_table::VarTable::default();
+        vars.insert(TRAP_ORIG_IGNORES.to_string(), "HUP".to_string());
+        set_trap(&mut vars, "TERM", "");
+        set_trap(&mut vars, "INT", "echo caught");
+        set_trap(&mut vars, "EXIT", "");
+        let cmd = external_exec_process(
+            Path::new("rubash"),
+            "rubash",
+            &[],
+            &vars,
+            false,
+            None,
+            Path::new("."),
+            crate::executor::ChildCwdStamp::Unstamped,
+            false,
+        );
+        assert_eq!(
+            collected_envs(&cmd)
+                .get(TRAP_ORIG_IGNORES)
+                .map(String::as_str),
+            Some("HUP:TERM")
+        );
     }
 
     #[test]
