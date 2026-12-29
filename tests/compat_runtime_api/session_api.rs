@@ -1071,6 +1071,32 @@ mod phase1_faces {
     };
 
     #[test]
+    fn host_supplied_cancellation_is_distinct_from_sigint() {
+        use rubash::api::{CancelToken, Flow};
+
+        let token = CancelToken::new();
+        let mut session = Session::builder()
+            .cancel_token(token.clone())
+            .build()
+            .unwrap();
+        token.cancel();
+        assert!(session.cancellation_token().is_cancelled());
+        let outcome = session.run_line(":").unwrap();
+        assert_eq!(outcome.flow, Flow::Cancelled);
+        assert!(outcome.classification.cancelled);
+        assert!(!outcome.classification.signal_discard);
+        assert_ne!(outcome.status, 130);
+
+        token.reset();
+        let resumed = session.run_line("RESULT=resumed").unwrap();
+        assert!(!resumed.classification.cancelled);
+        assert_eq!(
+            session.variables().resolved_value("RESULT").as_deref(),
+            Some("resumed")
+        );
+    }
+
+    #[test]
     fn prepared_history_runs_one_alias_pass_at_the_document_offset() {
         use super::{ListProvider, PreparedLine, RunOptions};
         use rubash::api::InvocationShape;
