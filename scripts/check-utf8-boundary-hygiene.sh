@@ -94,6 +94,7 @@ src/executor/declare_local/mod.rs::is_shell_name_(start|char)\(c as char\)
 # half of the same scan is NOT allowlisted: it comes from user argv
 # and is rendered lossy, see declare_option_scan.)
 src/executor/declare_local/mod.rs::Opt\(c\) => letters\.push\(\(c as char
+src/executor/declare_local/option_scan.rs::Opt\(c\) => letters\.push\(\(c as char
 # declare_local.rs: `scan_flag_only_spec` (the byte-scan twin of the
 # machine path above) pushes `c` only after `letter_bytes.contains(&c)`
 # succeeds, where `letter_bytes` is the same row spec's letter bytes
@@ -101,7 +102,7 @@ src/executor/declare_local/mod.rs::Opt\(c\) => letters\.push\(\(c as char
 # construction, never a UTF-8 continuation byte. (The `optopt` half of
 # the same scan is NOT allowlisted: it comes from user argv and is
 # rendered lossy via String::from_utf8_lossy, see scan_flag_only_spec.)
-src/executor/declare_local/mod.rs::letters\.push\(\(c as char, sign == b'-'\)\)
+src/executor/declare_local/option_scan.rs::letters\.push\(\(c as char, sign == b'-'\)\)
 src/executor/execution_misc.rs::(as_bytes\(\)\[0\] as char|out\.push\(byte as char\)|b'0' \+ .*as char)
 # external_file_builtins.rs: `mkdir_drive_root_prefix` (#4150) widens the
 # matched byte only under the same match arm's `is_ascii_alphabetic()`
