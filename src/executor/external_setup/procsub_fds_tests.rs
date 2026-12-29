@@ -175,6 +175,7 @@ mod procsub_stream_registry_tests {
         for source in [
             "printf '%s\\n' {1..30000}",
             "printf '%99999d' 1",
+            r"printf %\99999d 1",
             "printf '%.99999d' 1",
             "printf '%*d' 99999 1",
             "echo $big",

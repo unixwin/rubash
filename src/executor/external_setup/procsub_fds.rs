@@ -127,18 +127,28 @@ impl Executor {
     /// output fits completes whatever the reader does.
     ///
     /// Whitelist: a short literal body. No expansion can grow it, and
-    /// printf directives carry no width or precision (`%%` splits into an
-    /// empty directive and the text after it). printf repeats its format
+    /// printf directives carry no width or precision (`%%` is literal). printf repeats its format
     /// per argument, so output is at most quadratic in the source length.
     pub(in crate::executor) fn procsub_source_fits_pipe_in_process(&self, source: &str) -> bool {
         source.len() <= 128
             && !source
                 .bytes()
                 .any(|byte| matches!(byte, b'$' | b'{' | b'*' | b'?' | b'[' | b'~'))
-            && source.split('%').skip(1).all(|directive| {
-                directive.is_empty()
-                    || directive.starts_with(['s', 'b', 'c', 'd', 'i', 'u', 'x', 'q', '\\'])
-            })
+            && {
+                // printf.def:415-437 printf_builtin handles %% before widths.
+                // Quote removal can turn an unquoted %\99999d into %99999d,
+                // so require a literal conversion letter immediately after %.
+                let mut bytes = source.bytes();
+                while bytes.any(|b| b == b'%') {
+                    if !matches!(
+                        bytes.next(),
+                        Some(b'%' | b's' | b'b' | b'c' | b'd' | b'i' | b'u' | b'x' | b'q')
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
             && self.procsub_source_is_finite_in_process(source)
     }
 
