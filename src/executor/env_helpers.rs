@@ -21,11 +21,9 @@ pub(in crate::executor) use export::*;
 /// environ order.
 pub(crate) fn process_env_pairs() -> Vec<(String, String)> {
     std::env::vars_os()
-        .filter_map(|(name, value)| {
-            let name = name.to_str()?.to_owned();
-            let value = value.to_str()?.to_owned();
-            Some((name, value))
-        })
+        // vars_os already owns both buffers. Consume them without copying
+        // while still rejecting the whole pair if either half is invalid.
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
 
