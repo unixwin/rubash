@@ -156,3 +156,51 @@ fn issue4677_complete_keeps_separate_output_channels() {
     assert_eq!(stdout, "complete -W 'fast slow' good\n");
     assert!(stderr.ends_with("complete: absent: no completion specification\n"));
 }
+
+// Like run-comsub2, merge the descriptors in the parent. No redirect on
+// the builtin itself should be needed to preserve the order of its writes.
+fn merged_bytes(script: &str) -> Vec<u8> {
+    use std::io::Read;
+
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args(["-c", script, "bash"])
+        .env_remove("BASH_ENV")
+        .env_remove("WINUXSH_ROOT")
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).unwrap();
+    assert!(child.wait().unwrap().success());
+    bytes
+}
+
+#[test]
+fn issue4677_alias_parent_merged_bytes() {
+    assert_eq!(
+        merged_bytes("alias e='echo inside redefine'\nalias a e\necho \"rc=$?\""),
+        b"bash: line 2: alias: a: not found\nalias e='echo inside redefine'\nrc=1\n"
+    );
+}
+
+#[test]
+fn issue4677_completion_queries_interleave_diagnostics_and_listings() {
+    for (query, name, listing) in [
+        ("complete -p", "complete", "complete -W 'foo' hello"),
+        (
+            "compopt",
+            "compopt",
+            "compopt +o bashdefault +o default +o dirnames +o filenames +o fullquote +o noquote +o nosort +o nospace +o plusdirs hello",
+        ),
+    ] {
+        let script = format!("complete -W foo hello\n{query} missing hello absent\necho \"rc=$?\"");
+        let expected = format!(
+            "bash: line 2: {name}: missing: no completion specification\n\
+             {listing}\n\
+             bash: line 2: {name}: absent: no completion specification\nrc=1\n"
+        );
+        assert_eq!(merged_bytes(&script), expected.as_bytes(), "{query}");
+    }
+}
