@@ -378,3 +378,13 @@ fn issue2905_pty_ambiguous_list_keeps_the_typed_word() {
         "the typed word must not be replaced by the empty common prefix; got {out:?}"
     );
 }
+
+/// GNU readline display.c:3015 _rl_move_cursor_relative backs up over
+/// the suffix both before TAB and after redisplaying the matches.
+#[cfg(unix)]
+#[test]
+fn issue4690_pty_completion_at_point_restores_the_cursor() {
+    let out = PtySession::run(b"f foo\x02\x02\x02\t", "bar foo");
+    let expected = b"f foo\x08\x08\x08\r\nbar\r\nfoo\r\n/@f foo\x08\x08\x08";
+    assert!(contains(&out, expected), "unexpected PTY output: {out:?}");
+}
