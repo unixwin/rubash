@@ -9,19 +9,6 @@
 //!
 //! Consumers import `crate::fd::*` unchanged on both platforms.
 
-#[cfg(windows)]
-#[allow(dead_code)] // Refs #4206: the FdTable harness + Windows-only helpers; separate slice
-pub(crate) mod windows_impl;
-
-#[cfg(windows)]
-pub use windows_impl::*;
-
-#[cfg(unix)]
-pub(crate) mod unix;
-
-#[cfg(unix)]
-pub use unix::*;
-
 /// A redirect's socket takes its own platform-specific send path.
 pub(crate) fn write_redirect_for_fd(
     fd: u32,
@@ -34,3 +21,16 @@ pub(crate) fn write_redirect_for_fd(
     }
     write_all_with_fd(Some(fd), file.as_raw(), bytes)
 }
+
+#[cfg(windows)]
+#[allow(dead_code)] // Refs #4206: the FdTable harness + Windows-only helpers; separate slice
+pub(crate) mod windows_impl;
+
+#[cfg(windows)]
+pub use windows_impl::*;
+
+#[cfg(unix)]
+pub(crate) mod unix;
+
+#[cfg(unix)]
+pub use unix::*;
