@@ -158,4 +158,56 @@ mod procsub_stream_registry_tests {
             assert_eq!(out_fast, out_slow, "stdout mismatch for {fast_src}");
         }
     }
+
+    #[test]
+    fn mapfile_early_stop_prefills_only_output_that_fits_the_pipe() {
+        let mut exec = crate::executor::Executor::new();
+        for source in [
+            "printf 'a\\nb\\n'",
+            "printf '%s\\n' a b",
+            "echo hi",
+            ":",
+            "printf '100%%\\n'",
+        ] {
+            assert!(exec.procsub_source_fits_pipe_in_process(source), "{source}");
+        }
+        let long = format!("echo {}", "x".repeat(600));
+        for source in [
+            "printf '%s\\n' {1..30000}",
+            "printf '%99999d' 1",
+            "printf '%.99999d' 1",
+            "printf '%*d' 99999 1",
+            "echo $big",
+            "echo *",
+            "yes",
+            long.as_str(),
+        ] {
+            assert!(
+                !exec.procsub_source_fits_pipe_in_process(source),
+                "{source}"
+            );
+        }
+
+        // The prefilled and streamed forms agree, and the callback still
+        // shares the input stream with the driver.
+        for (args, body) in [
+            ("-n 1 -t a", ":"),
+            ("-n 2 -s 1 a", ":"),
+            ("-C cb -c 1 -t a", "read -r z; echo \"$1 $2 $z ${#a[@]}\""),
+            // A second open of the stream must not see consumed records.
+            ("-C cb -c 1 -t a", "echo \"$2\"; cat /dev/stdin"),
+        ] {
+            let mut outputs = Vec::new();
+            for tail in ["", "; :"] {
+                let script = format!(
+                    "cb() {{ {body}; }}; mapfile {args} < <(printf 'p\\nq\\nr\\ns\\n'{tail}); declare -p a"
+                );
+                exec = crate::executor::Executor::new();
+                outputs.push(crate::executor::shell_options::capture_stdout(|| {
+                    crate::script_driver::run_source(&mut exec, &script, false)
+                }));
+            }
+            assert_eq!(outputs[0], outputs[1], "mapfile {args}");
+        }
+    }
 }
