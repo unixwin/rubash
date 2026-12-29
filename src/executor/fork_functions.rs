@@ -440,8 +440,9 @@ impl Executor {
         // The block transports private functions too. As in init (#4935),
         // preserve the parent's export attributes (GNU subst.c:6412
         // process_substitute, variables.c:4942 make_func_export_array).
-        let exported: std::collections::HashSet<_> =
-            marked_env_names(env_vars, EXPORTED_FUNCTIONS).into_iter().collect();
+        let exported: std::collections::HashSet<_> = marked_env_names(env_vars, EXPORTED_FUNCTIONS)
+            .into_iter()
+            .collect();
         let mut defined = std::collections::HashSet::new();
         for entry in &received.entries {
             let name = received.part(&entry.name);
