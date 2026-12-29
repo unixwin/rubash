@@ -208,6 +208,7 @@ where
                 print_usage(stderr)?;
                 return Ok(EX_USAGE_INTERNAL);
             }
+            free_reset_trap_strings(env_vars);
             remove_trap(env_vars, &signal);
             #[cfg(unix)]
             crate::signals::reconcile_kernel_trap_dispositions(env_vars);
@@ -217,6 +218,9 @@ where
         return Ok(EX_USAGE);
     }
 
+    // GNU builtins/trap.def trap_builtin: SUBSHELL_RESETTRAP is honoured
+    // after the usage checks and before any signal is decoded.
+    free_reset_trap_strings(env_vars);
     let signals = normalized_signals(&args[index..], env_vars, stderr)?;
     if action == "-" || action == "0" {
         for signal in signals.signals {
@@ -486,12 +490,13 @@ fn shell_quote(value: &str) -> String {
 mod state;
 
 pub(crate) use state::{
-    active_trap_action_ref, clear_debug_trap, clear_error_trap, clear_return_trap, get_trap_action,
-    get_trap_action_fast_ref, has_active_trap_action, install_fork_inherited_ignore,
-    is_hard_ignored, mark_inherited_signal_traps_reset, mark_startup_ignores,
-    maybe_restore_debug_trap, maybe_restore_error_trap, maybe_restore_return_trap, remove_trap,
-    reset_for_subshell, reset_for_subshell_child, reset_traps_for_background_wrapper,
-    seed_startup_traps, set_trap, take_exit_trap, transport_inherited_ignores,
+    active_trap_action_ref, clear_debug_trap, clear_error_trap, clear_return_trap,
+    free_reset_trap_strings, get_trap_action, get_trap_action_fast_ref, has_active_trap_action,
+    install_fork_inherited_ignore, is_hard_ignored, mark_inherited_signal_traps_reset,
+    mark_startup_ignores, maybe_restore_debug_trap, maybe_restore_error_trap,
+    maybe_restore_return_trap, remove_trap, reset_for_subshell, reset_for_subshell_child,
+    reset_traps_for_background_wrapper, seed_startup_traps, set_trap, take_exit_trap,
+    transport_inherited_ignores,
 };
 #[cfg(test)]
 use state::{canonicalize_orig_ignored_signals, entry_ignored_key};

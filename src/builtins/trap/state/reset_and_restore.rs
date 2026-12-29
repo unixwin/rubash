@@ -202,6 +202,25 @@ fn reset_for_subshell_inner(env_vars: &mut VarTable, inherit_errtrace: bool) {
     store_reset_traps(env_vars, reset);
 }
 
+/// GNU trap.c free_trap_strings, which trap.def trap_builtin runs once,
+/// before the first signal it sets or resets in a subshell: the inherited
+/// entries that reset_signal_handlers only disarmed are now forgotten.
+/// Ignored signals and still-armed DEBUG/ERR/RETURN traps are not in the
+/// reset set, so they stay.
+pub(crate) fn free_reset_trap_strings(env_vars: &mut VarTable) {
+    let reset = reset_trap_signals(env_vars);
+    if reset.is_empty() {
+        return;
+    }
+    let mut signals = trap_list(env_vars);
+    for signal in &reset {
+        env_vars.remove(&trap_key(signal));
+        signals.remove(signal);
+    }
+    store_trap_list(env_vars, signals);
+    env_vars.remove(TRAP_RESET);
+}
+
 pub(super) fn reset_trap_signals<S: BuildHasher>(
     env_vars: &HashMap<String, String, S>,
 ) -> BTreeSet<String> {

@@ -17,9 +17,10 @@ pub(crate) use orig_ignores::{
     is_hard_ignored, mark_startup_ignores, seed_startup_traps, transport_inherited_ignores,
 };
 pub(crate) use reset_and_restore::{
-    clear_debug_trap, clear_error_trap, clear_return_trap, mark_inherited_signal_traps_reset,
-    maybe_restore_debug_trap, maybe_restore_error_trap, maybe_restore_return_trap,
-    reset_for_subshell, reset_for_subshell_child, reset_traps_for_background_wrapper,
+    clear_debug_trap, clear_error_trap, clear_return_trap, free_reset_trap_strings,
+    mark_inherited_signal_traps_reset, maybe_restore_debug_trap, maybe_restore_error_trap,
+    maybe_restore_return_trap, reset_for_subshell, reset_for_subshell_child,
+    reset_traps_for_background_wrapper,
 };
 use reset_and_restore::{reset_trap_signals, store_reset_traps, store_trap_list};
 pub(in crate::builtins::trap) use reset_and_restore::{trap_key, trap_list};
