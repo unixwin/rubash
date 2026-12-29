@@ -103,6 +103,19 @@ impl Iterator for StorageWordIter<'_> {
                     continue;
                 }
             }
+            if ch == '$' && !in_single && !in_double {
+                let rest = &self.input[self.offset + relative..];
+                if let Some(len) =
+                    crate::executor::assignment_helpers::storage_ansi_c_span_len(&word, rest)
+                {
+                    word.push_str(&rest[..len]);
+                    // The `$` is already consumed.
+                    for _ in 1..rest[..len].chars().count() {
+                        chars.next();
+                    }
+                    continue;
+                }
+            }
             if ch == '$' && !in_single && matches!(chars.peek(), Some((_, '{'))) {
                 // GNU parse_matched_pair scans a `${...}` body with its own
                 // nested-pair quote state: body whitespace never splits the
@@ -231,7 +244,8 @@ pub(in crate::builtins::declare) fn unquote_storage_value(value: &str) -> String
         .strip_prefix('\'')
         .and_then(|value| value.strip_suffix('\''))
     {
-        return inner.to_string();
+        // `'\''` is a quote the declare-operand walk wrote as data.
+        return inner.replace(r"'\''", "'");
     }
 
     let Some(inner) = value
@@ -315,6 +329,9 @@ pub(in crate::builtins::declare) fn unquote_storage_value(value: &str) -> String
         );
     };
 
+    if super::is_plain_printable(inner) {
+        return inner.to_string();
+    }
     let mut unquoted = String::new();
     let mut chars = inner.chars().peekable();
     while let Some(ch) = chars.next() {

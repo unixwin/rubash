@@ -919,10 +919,14 @@ impl Executor {
                         if decoded.is_empty() {
                             output.push_str("\"\"");
                         } else if preserve_quotes {
+                            // A decoded `'` leaves the span (`'\''`): its data
+                            // marker turns back into a bare `'` before the
+                            // storage tokenizer runs and would close the span.
                             output.push('\'');
-                            output.push_str(
+                            output.push_str(&crate::executor::markers::restore_bare_sentinels(
                                 &crate::lexer::escape_decoded_ansi_c_quotes_unprotected(&decoded),
-                            );
+                                &[(crate::lexer::ANSI_C_QUOTE_MARKER, "'\\''")],
+                            ));
                             output.push('\'');
                         } else {
                             let encoded = crate::lexer::escape_decoded_ansi_c_quotes(&decoded);

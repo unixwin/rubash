@@ -269,13 +269,26 @@ fn assoc_assignment_token(token: &str) -> Option<(&str, &str, bool)> {
     let mut in_single = false;
     let mut in_double = false;
     let mut escaped = false;
+    let mut span_end = 0;
     for (index, ch) in rest.char_indices() {
+        if index < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
         }
         match ch {
             '\\' if !in_single => escaped = true,
+            '$' if !in_single && !in_double => {
+                // `+ 1`: `rest` is `token` without its leading `[`.
+                if let Some(len) = crate::executor::assignment_helpers::storage_ansi_c_span_len(
+                    &token[..index + 1],
+                    &rest[index..],
+                ) {
+                    span_end = index + len;
+                }
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             ']' if !in_single && !in_double => {
@@ -308,13 +321,25 @@ fn assoc_token_scan_state(token: &str) -> (usize, bool, bool) {
     // counting nested brackets in the key/value text made the merger glue
     // unrelated pairs together.
     let mut subscript_open = token.starts_with('[');
+    let mut span_end = 0;
     for (i, ch) in token.char_indices() {
+        if i < span_end {
+            continue;
+        }
         if escaped {
             escaped = false;
             continue;
         }
         match ch {
             '\\' if !in_single => escaped = true,
+            '$' if !in_single && !in_double => {
+                if let Some(len) = crate::executor::assignment_helpers::storage_ansi_c_span_len(
+                    &token[..i],
+                    &token[i..],
+                ) {
+                    span_end = i + len;
+                }
+            }
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
             ']' if !in_single && !in_double && (subscript_open || i > 0) => {
