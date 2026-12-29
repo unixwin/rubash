@@ -91,6 +91,9 @@ impl Executor {
                 let mut file = open_redirect_append(
                     &self.session_path(self.redirect_target_filesystem_path_for_write(&target)),
                 )?;
+                if !output.is_empty() {
+                    crate::fault_injection::maybe_inject_write_fault(Some(1))?;
+                }
                 file.write_all(&output)?;
                 self.exit_code = 0;
                 return Ok(true);
@@ -165,7 +168,7 @@ impl Executor {
                         self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                     }
                 };
-                crate::fd::write_redirect_file_all(&file, &output)?;
+                crate::fd::write_redirect_for_fd(1, &file, &output)?;
                 self.exit_code = 0;
                 return Ok(true);
             }
@@ -313,7 +316,8 @@ impl Executor {
                             if !output.is_empty() {
                                 match procsub_sink.as_mut() {
                                     Some(sink_file) => {
-                                        crate::fd::write_redirect_file_all(
+                                        crate::fd::write_redirect_for_fd(
+                                            1,
                                             sink_file,
                                             &filter(&output),
                                         )?;
@@ -514,7 +518,7 @@ impl Executor {
                     // remainder there — write_cat_output would
                     // re-create and truncate the target.
                     match procsub_sink.as_mut() {
-                        Some(sink_file) => crate::fd::write_redirect_file_all(sink_file, &output)?,
+                        Some(sink_file) => crate::fd::write_redirect_for_fd(1, sink_file, &output)?,
                         None => self.write_cat_output(cmd, &output)?,
                     }
                 } else {

@@ -320,11 +320,11 @@ impl OutputFdState {
                 // rubash#2121: a dup-aliased binding routes through
                 // open_flush_file so the alias pair shares one open.
                 let file = self.open_flush_file(executor, fd, &path)?;
-                crate::fd::write_redirect_file_all(&file, output)?;
+                crate::fd::write_redirect_for_fd(fd, &file, output)?;
                 Ok(())
             }
             OutputTarget::SharedFile(file) => {
-                crate::fd::write_all(file.handle, output)?;
+                crate::fd::write_all_with_fd(Some(fd), file.handle, output)?;
                 Ok(())
             }
             OutputTarget::PipeChannel(channel) => {

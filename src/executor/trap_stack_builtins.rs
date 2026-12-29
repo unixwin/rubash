@@ -244,6 +244,12 @@ impl Executor {
             RedirectKind::DuplicateOutput
                 if cmd.redirect_err.is_none() && cmd.redirect_err_append.is_none() =>
             {
+                // The fast path retries errors through the full router. A
+                // one-shot write fault must reach that router exactly once.
+                #[cfg(any(test, debug_assertions))]
+                if crate::fault_injection::write_fault_armed() {
+                    return None;
+                }
                 let fd_digits = redirect.target.strip_prefix('&')?;
                 if fd_digits.is_empty()
                     || !fd_digits.bytes().all(|b| b.is_ascii_digit())

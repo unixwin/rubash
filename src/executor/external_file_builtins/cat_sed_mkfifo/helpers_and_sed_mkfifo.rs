@@ -224,7 +224,7 @@ impl Executor {
             }
             wrote_any = true;
             match sink.as_mut() {
-                Some(file) => crate::fd::write_redirect_file_all(file, &buffer[..count])?,
+                Some(file) => crate::fd::write_redirect_for_fd(1, file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
         }
@@ -251,7 +251,7 @@ impl Executor {
                 break;
             }
             match sink.as_mut() {
-                Some(sink_file) => crate::fd::write_redirect_file_all(sink_file, &chunk)?,
+                Some(sink_file) => crate::fd::write_redirect_for_fd(1, sink_file, &chunk)?,
                 None => self.write_cat_output(cmd, &chunk)?,
             }
         }
@@ -319,7 +319,7 @@ impl Executor {
             if !out.is_empty() {
                 let chunk = std::mem::take(&mut out);
                 match sink.as_mut() {
-                    Some(file) => crate::fd::write_redirect_file_all(file, &chunk)?,
+                    Some(file) => crate::fd::write_redirect_for_fd(1, file, &chunk)?,
                     None => self.write_cat_output(cmd, &chunk)?,
                 }
             }
@@ -376,7 +376,7 @@ impl Executor {
             }
             wrote_any = true;
             match sink.as_mut() {
-                Some(file) => crate::fd::write_redirect_file_all(file, &buffer[..count])?,
+                Some(file) => crate::fd::write_redirect_for_fd(1, file, &buffer[..count])?,
                 None => self.write_cat_output(cmd, &buffer[..count])?,
             }
         }

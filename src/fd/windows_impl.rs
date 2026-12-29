@@ -1513,7 +1513,12 @@ pub fn read_some(h: HANDLE, n: usize) -> std::io::Result<Vec<u8>> {
 }
 
 pub fn write_all(h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
-    crate::fault_injection::maybe_inject_write_fault(None)?;
+    write_all_with_fd(None, h, bytes)
+}
+
+/// Keep the shell descriptor distinct from the backing OS handle.
+pub(crate) fn write_all_with_fd(fd: Option<u32>, h: HANDLE, bytes: &[u8]) -> std::io::Result<()> {
+    crate::fault_injection::maybe_inject_write_fault(fd)?;
     // rubash#1976: send, not WriteFile, on a netopen endpoint (see
     // is_socket_handle); write_all loops send until the buffer is out,
     // the same contract as the WriteFile loop below.

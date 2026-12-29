@@ -79,6 +79,19 @@ fn run_with_plan(
         .build()
         .expect("session builds");
 
+    if plan.fd_watermark.is_some() {
+        // Earlier spawn tests can initialize the process-wide signal socket pair.
+        // Start the watermark walk with only stdio in the tested range, closing
+        // the Session's inherited aliases before installing the fault plan.
+        let setup = session
+            .run(
+                "exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- 10>&- 11>&- 12>&- 13>&-",
+                &RunOptions::default(),
+            )
+            .expect("prepare watermark descriptors");
+        assert_eq!(setup.status, 0);
+    }
+
     let body = script_fn(&dir);
     let wrapped = format!(
         "{{ {body}\n}} > \"{}\" 2> \"{}\"",
@@ -487,5 +500,57 @@ fn gnu_oracle_fault_parity_for_enospc_and_eintr_survival() {
                 assert_eq!(String::from_utf8_lossy(&out.stderr), "");
             }
         }
+    }
+}
+
+#[test]
+fn arm4_stdout_filter_spares_file_backed_stderr() {
+    let plan = FaultPlan {
+        write_fail_on: Some(1),
+        write_fail_kind: WriteFaultKind::Enospc,
+        write_only_fd: Some(1),
+        ..Default::default()
+    };
+    let snap = run_with_plan("arm4-filter", plan, |_| {
+        "cd ./missing-directory; echo payload; echo after=$?".to_string()
+    });
+    assert!(snap.stderr.contains("missing-directory"), "{snap:?}");
+    assert!(snap.stderr.contains("No space left on device"), "{snap:?}");
+    assert_eq!(snap.stdout, "after=1\n");
+    assert_eq!(snap.trace.write_calls, 2);
+    assert_eq!(snap.trace.write_faults, 1);
+}
+
+#[test]
+fn arm4_duplicate_stdout_preserves_one_shot_failure() {
+    let plan = FaultPlan {
+        write_fail_on: Some(1),
+        write_fail_kind: WriteFaultKind::Enospc,
+        write_only_fd: Some(1),
+        ..Default::default()
+    };
+    let snap = run_with_plan("arm4-dup", plan, |_| {
+        r#"exec 7>"$OUT/sink.txt"; echo payload >&7; echo after=$?"#.to_string()
+    });
+    assert_eq!(snap.trace.write_faults, 1);
+    assert_eq!(snap.stdout, "after=1\n", "{snap:?}");
+}
+
+#[test]
+fn arm4_seeded_cat_redirects_count_stdout_only() {
+    for script in [
+        r#"cat < "$OUT/in.txt" > "$OUT/out.txt""#,
+        r#"cat "$OUT/in.txt" >> "$OUT/out.txt""#,
+        "cat <<EOF >> \"$OUT/out.txt\"\npayload\nEOF",
+    ] {
+        let plan = FaultPlan::seeded(0x4404, FaultArm::WriteFailure);
+        assert_eq!(plan.write_fail_on, Some(1));
+        let snap = run_with_plan("arm4-cat", plan, |dir| {
+            std::fs::write(dir.join("in.txt"), "payload\n").unwrap();
+            format!("cd ./missing-directory; {script}")
+        });
+        assert!(snap.stderr.contains("missing-directory"), "{snap:?}");
+        assert_eq!(snap.trace.write_faults, 1, "{script}: {snap:?}");
+        assert_ne!(snap.status, 0, "{script}: {snap:?}");
     }
 }

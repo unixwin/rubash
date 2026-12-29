@@ -211,7 +211,7 @@ impl Executor {
                 redirect.clobber,
             ) {
                 let file = opened?;
-                crate::fd::write_redirect_file_all(&file, output)?;
+                crate::fd::write_redirect_for_fd(1, &file, output)?;
                 return Ok(());
             }
             // /dev/std*, /dev/fd/N: resolve as a dup of the aliased fd's
@@ -229,7 +229,7 @@ impl Executor {
                     self.create_redirect_output_for(Some(redirect), &target, redirect.clobber)?
                 }
             };
-            crate::fd::write_redirect_file_all(&file, output)?;
+            crate::fd::write_redirect_for_fd(1, &file, output)?;
         } else if let Some(redirect) = &cmd.append {
             let target = self.expand_redirect_target(redirect);
             // rubash#4301: an injected group redirect
@@ -257,7 +257,7 @@ impl Executor {
                 true,
             ) {
                 let file = opened?;
-                crate::fd::write_redirect_file_all(&file, output)?;
+                crate::fd::write_redirect_for_fd(1, &file, output)?;
                 return Ok(());
             }
             if let Some(result) = self.write_dev_stdio_redirect_output(&target, output, true, true)
@@ -275,7 +275,7 @@ impl Executor {
                 Some(file) => file,
                 None => self.open_append_target_for(Some(redirect), &target)?,
             };
-            crate::fd::write_redirect_file_all(&file, output)?;
+            crate::fd::write_redirect_for_fd(1, &file, output)?;
         } else {
             self.write_cat_default_stdout(cmd, output)?;
         }

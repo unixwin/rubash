@@ -147,7 +147,9 @@ impl Executor {
                 channel.append(output);
                 Ok(())
             }
-            FdWriteEndpoint::File(file_fd) => crate::fd::write_all(file_fd.handle, output),
+            FdWriteEndpoint::File(file_fd) => {
+                crate::fd::write_all_with_fd(Some(2), file_fd.handle, output)
+            }
         };
         let _ = result;
     }
@@ -241,7 +243,7 @@ impl Executor {
                 })?;
             }
             FdWriteEndpoint::File(file_fd) => {
-                crate::fd::write_all(file_fd.handle, output)?;
+                crate::fd::write_all_with_fd(Some(fd), file_fd.handle, output)?;
             }
             FdWriteEndpoint::FullDevice => {
                 // rubash#1898: every write to a /dev/full binding
