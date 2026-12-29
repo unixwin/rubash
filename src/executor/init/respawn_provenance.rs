@@ -1,4 +1,5 @@
-use super::super::*;
+#[cfg(unix)]
+use super::super::remove_session_env;
 use super::parent_process_id;
 
 /// Process-global flag: this process is a respawned internal `rubash -c`
