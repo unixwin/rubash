@@ -224,6 +224,24 @@ mod simple_execution {
     use super::*;
 
     #[test]
+    fn echo_plain_buffer_boundaries_and_options() {
+        let _cwd_guard = CwdGuard::take();
+        // Two separators, one empty operand, a two-byte character and LF.
+        for size in [511, 512, 513] {
+            let data = "x".repeat(size - 5);
+            let script = format!("echo -eE '{data}' '' é\necho -n '{data}'\n");
+            let (out, err, code) = run_cli_script(&script);
+            assert_eq!(code, Some(0), "{err}");
+            assert_eq!(out, format!("{data}  é\n{data}"));
+        }
+        let (out, err, code) =
+            run_cli_script("echo -n\necho -nx -n\necho -eE 'a\\tb'\necho -Ee 'c\\td' >&2\n");
+        assert_eq!(code, Some(0));
+        assert_eq!(out, "-nx -n\na\\tb\n");
+        assert_eq!(err, "c\td\n");
+    }
+
+    #[test]
     fn test_echo_command() {
         let _cwd_guard = CwdGuard::take();
         let input = "echo hello";

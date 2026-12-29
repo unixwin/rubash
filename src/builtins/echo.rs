@@ -32,17 +32,9 @@ where
     let mut first_operand: Option<&'a str> = None;
 
     for arg in iter.by_ref() {
-        if !is_echo_option(arg) {
+        if !consume_echo_option(arg, &mut display_newline, &mut interpret_escapes) {
             first_operand = Some(arg);
             break;
-        }
-        for &option in &arg.as_bytes()[1..] {
-            match option {
-                b'n' => display_newline = false,
-                b'e' => interpret_escapes = true,
-                b'E' => interpret_escapes = false,
-                _ => unreachable!("validated by is_echo_option"),
-            }
         }
     }
 
@@ -129,12 +121,30 @@ fn remove_residual_shell_quotes(arg: &str, unescape_alias_quotes: bool) -> Cow<'
     Cow::Borrowed(arg)
 }
 
+// GNU builtins/echo.def:110 echo_builtin validates the entire word
+// before applying any option, including earlier letters in the same word.
 #[inline]
-fn is_echo_option(arg: &str) -> bool {
+pub(crate) fn consume_echo_option(
+    arg: &str,
+    display_newline: &mut bool,
+    interpret_escapes: &mut bool,
+) -> bool {
     let bytes = arg.as_bytes();
-    bytes.len() >= 2
-        && bytes[0] == b'-'
-        && bytes[1..].iter().all(|&b| matches!(b, b'n' | b'e' | b'E'))
+    if bytes.len() < 2
+        || bytes[0] != b'-'
+        || !bytes[1..].iter().all(|&b| matches!(b, b'n' | b'e' | b'E'))
+    {
+        return false;
+    }
+    for &option in &bytes[1..] {
+        match option {
+            b'n' => *display_newline = false,
+            b'e' => *interpret_escapes = true,
+            b'E' => *interpret_escapes = false,
+            _ => unreachable!("validated echo option"),
+        }
+    }
+    true
 }
 
 /// Stream backslash-expanded bytes directly to `writer` without intermediate

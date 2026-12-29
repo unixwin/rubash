@@ -4,14 +4,6 @@ use std::io::Write as _;
 const ECHO_STACK_BUF_LEN: usize = 512;
 
 #[inline]
-fn is_echo_option(arg: &str) -> bool {
-    let bytes = arg.as_bytes();
-    bytes.len() >= 2
-        && bytes[0] == b'-'
-        && bytes[1..].iter().all(|&b| matches!(b, b'n' | b'e' | b'E'))
-}
-
-#[inline]
 fn arg_needs_echo_slow_path(arg: &str) -> bool {
     let bytes = arg.as_bytes();
     // Raw-byte markers begin with U+E000 / U+E400 (UTF-8 lead byte 0xEE).
@@ -60,15 +52,13 @@ impl Executor {
         let mut display_newline = true;
         let mut interpret_escapes = crate::builtins::shopt::xpg_echo_enabled();
         let mut opt_count = 0usize;
-        while opt_count < echo_args.len() && is_echo_option(&echo_args[opt_count]) {
-            for &option in &echo_args[opt_count].as_bytes()[1..] {
-                match option {
-                    b'n' => display_newline = false,
-                    b'e' => interpret_escapes = true,
-                    b'E' => interpret_escapes = false,
-                    _ => unreachable!("validated by is_echo_option"),
-                }
-            }
+        while opt_count < echo_args.len()
+            && crate::builtins::echo::consume_echo_option(
+                &echo_args[opt_count],
+                &mut display_newline,
+                &mut interpret_escapes,
+            )
+        {
             opt_count += 1;
         }
         let operands = &echo_args[opt_count..];
