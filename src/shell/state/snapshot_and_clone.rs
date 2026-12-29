@@ -370,6 +370,7 @@ impl ShellState {
 
 impl ShellState {
     pub(crate) fn bump_alias_generation(&mut self) {
+        crate::executor::loop_plan::bump_armed_epoch();
         self.alias_generation = self.alias_generation.wrapping_add(1);
     }
 }

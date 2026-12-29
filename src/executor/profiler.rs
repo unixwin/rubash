@@ -45,6 +45,12 @@ use std::time::Instant;
 /// session is active.
 static PROFILE_SESSION: AtomicBool = AtomicBool::new(false);
 
+/// Is a profiling session recording right now? The loop-plan admission
+/// (executor::loop_plan) refuses to replace the walker while one is active.
+pub(crate) fn session_active() -> bool {
+    PROFILE_SESSION.load(Ordering::Relaxed)
+}
+
 thread_local! {
     static RUNTIME: RefCell<Option<Runtime>> = const { RefCell::new(None) };
 }

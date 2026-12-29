@@ -147,6 +147,8 @@ pub(crate) fn is_special(name: &str) -> bool {
 /// the plugin's own flags field, like GNU's `enable_shell_command`
 /// (`enable.def:279-306`).
 pub(crate) fn set_enabled(name: &str, enabled: bool) {
+    // rubash#3232 R1: enable/disable of a loaded builtin changes dispatch.
+    crate::executor::loop_plan::bump_armed_epoch();
     let mut registry = registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -425,6 +427,8 @@ pub(crate) fn load_builtin(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         registry.extend(pending);
         LOADED_COUNT.store(registry.len(), Ordering::Relaxed);
+        // rubash#3232 R1: a loadable builtin shadows the compiled table.
+        crate::executor::loop_plan::bump_armed_epoch();
     }
     Ok(outcome)
 }
@@ -478,6 +482,8 @@ pub(crate) fn unload_builtin(name: &str) -> Result<(), String> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     registry.retain(|builtin| builtin.name != name);
     LOADED_COUNT.store(registry.len(), Ordering::Relaxed);
+    // rubash#3232 R1: the registry changed under the plan epoch.
+    crate::executor::loop_plan::bump_armed_epoch();
     Ok(())
 }
 

@@ -153,6 +153,9 @@ impl<V> std::ops::Deref for FunctionTable<V> {
 
 impl<V: Clone> FunctionTable<V> {
     pub(crate) fn insert(&mut self, name: String, value: V) {
+        // rubash#3232 R1: a function definition changes what a command
+        // word resolves to; move the plan epoch.
+        crate::executor::loop_plan::bump_armed_epoch();
         Rc::make_mut(&mut self.0).insert(name, value);
     }
 
@@ -160,8 +163,11 @@ impl<V: Clone> FunctionTable<V> {
         // A plain unset of a missing variable also probes the function
         // tables. A miss must leave a child sharing its parent's map.
         if let Some(values) = Rc::get_mut(&mut self.0) {
-            values.remove(name);
+            if values.remove(name).is_some() {
+                crate::executor::loop_plan::bump_armed_epoch();
+            }
         } else if self.0.contains_key(name) {
+            crate::executor::loop_plan::bump_armed_epoch();
             Rc::make_mut(&mut self.0).remove(name);
         }
     }

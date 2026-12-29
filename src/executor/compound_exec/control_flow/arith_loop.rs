@@ -97,6 +97,7 @@ impl Executor {
         }
 
         let mut ran_body = false;
+        let mut body_plan = crate::executor::loop_plan::LoopBodyPlan::new();
         // Canonical-counter fast loop (see run_arith_counter_fast_loop): the
         // slow init above already ran with full semantics (DEBUG fire,
         // xtrace, failure handling), so a failed init never reaches here.
@@ -216,8 +217,9 @@ impl Executor {
             // stored body by POINTER per iteration; execute_ast_inner walks
             // the borrowed slice the same way (while/until and for-in bodies
             // already skip the reader-level wrapper through it).
-            let result =
-                self.with_ambient_line(for_line, |executor| executor.execute_ast_inner(body));
+            let result = self.with_ambient_line(for_line, |executor| {
+                executor.execute_loop_body_planned(body, &mut body_plan)
+            });
             drop(_t);
             match result {
                 Ok(()) => {}
