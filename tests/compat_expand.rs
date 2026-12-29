@@ -54,9 +54,6 @@ mod markers;
 #[path = "compat_expand/marker_registry_roundtrips.rs"]
 mod marker_registry_roundtrips;
 
-#[path = "compat_expand/fuzz_quoted_operator_operand_regressions.rs"]
-mod fuzz_quoted_operator_operand_regressions;
-
 #[path = "compat_expand/perf_assoc_element_miss_regressions.rs"]
 mod perf_assoc_element_miss_regressions;
 
@@ -68,6 +65,9 @@ mod quote_in_double_quote_regressions;
 
 #[path = "compat_expand/slice_view_regressions.rs"]
 mod slice_view_regressions;
+
+#[path = "compat_expand/fuzz_quoted_operator_operand_regressions.rs"]
+mod fuzz_quoted_operator_operand_regressions;
 
 #[path = "compat_expand/typed_braced_word_regressions.rs"]
 mod typed_braced_word_regressions;
