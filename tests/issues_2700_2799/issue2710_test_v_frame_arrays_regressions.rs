@@ -130,3 +130,21 @@ f"#
         "0\n0\n1\n"
     );
 }
+
+#[test]
+fn arithmetic_subscripts_are_rewritten_in_each_operand_slot() {
+    // GNU test.c:664-675. Exercise nonliteral indices on both sides
+    // of the inline limit and change only the final index on the heap.
+    assert_eq!(
+        run_dash_c(
+            r#"f() {
+    local i=0
+    [ -v 'FUNCNAME[i]' -a -v 'BASH_SOURCE[i+0]' -a x ]; echo "$?"
+    [ -v 'FUNCNAME[i]' -a -v 'BASH_SOURCE[i+0]' -a -v 'FUNCNAME[i+2]' ]; echo "$?"
+    [ -v 'FUNCNAME[i]' -a -v 'BASH_SOURCE[i+0]' -a -v 'FUNCNAME[i]' ]; echo "$?"
+}
+f"#
+        ),
+        "0\n1\n0\n"
+    );
+}
