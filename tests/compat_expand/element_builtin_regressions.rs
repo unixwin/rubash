@@ -24,12 +24,7 @@ fn dash_v_assoc_keys() {
     check(
         r#"declare -A m=([k]=1 ["a b"]="x [z]=y" [é]="" [']']=2); for k in k "a b" é ']' z nope; do [[ -v m[$k] ]]; printf '%s ' $?; done; echo
 test -v 'm[a b]'; echo $?; [ -v 'm[z]' ]; echo $?; unset 'm[k]'; [[ -v m[k] ]]; echo $?; m[k]=; [[ -v m[k] ]]; echo $?"#,
-        r#"0 0 0 0 1 1 
-0
-1
-1
-0
-"#,
+        "0 0 0 0 1 1\x20\n0\n1\n1\n0\n",
     );
 }
 
@@ -58,11 +53,7 @@ fn dash_v_indexed_and_nameref() {
     check(
         r#"a=([1]="a [5]=b" [7]=x); i=7; for v in 0 1 5 7 i 'i-6' -1 -7 -8; do [[ -v a[$v] ]]; printf '%s ' $?; done; echo
 declare -A m=([k]=1); declare -n ra=a rm=m; [[ -v ra[7] ]]; echo $?; [[ -v rm[z] ]]; echo $?; [[ -v ra ]]; echo $?"#,
-        r#"1 0 1 0 0 0 0 0 1 
-0
-1
-1
-"#,
+        "1 0 1 0 0 0 0 0 1\x20\n0\n1\n1\n",
     );
 }
 
