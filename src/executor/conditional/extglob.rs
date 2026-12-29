@@ -10,6 +10,32 @@ use super::pattern::{
     sides_need_byte_locale_units_staged, stage_pattern_match_units, stage_word_match_units,
 };
 
+/// GNU lib/glob/sm_loop.c:862 EXTMATCH: a terminal @() consumes one
+/// alternative, and ?() can also consume nothing. For literal alternatives
+/// the matcher compares one char per unit even with nocasematch.
+pub(in crate::executor) fn literal_extglob_widths(pattern: &str) -> Option<(usize, usize)> {
+    with_str_chars(pattern, |chars| {
+        let [op @ ('@' | '?'), '(', ..] = chars else {
+            return None;
+        };
+        let end = extglob_group_end(chars, 1)?;
+        if end + 1 != chars.len() {
+            return None;
+        }
+        let mut min = if *op == '?' { 0 } else { usize::MAX };
+        let mut max = 0;
+        let complex = any_extglob_alternative(&chars[2..end], |alt| {
+            if !is_plain_extglob_literal(alt) {
+                return true;
+            }
+            min = min.min(alt.len());
+            max = max.max(alt.len());
+            false
+        });
+        (!complex).then_some((min, max))
+    })
+}
+
 pub(crate) fn extglob_case_pattern_matches(pattern: &str, word: &str) -> bool {
     // Byte-spelling gate first (same invariant as case_pattern_matches): a
     // comsub payload sentinel or raw-byte marker pair must normalize to the
