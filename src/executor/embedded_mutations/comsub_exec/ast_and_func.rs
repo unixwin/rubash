@@ -493,7 +493,6 @@ impl Executor {
                 executor.execute_function(name, &args, &call)
             })
         });
-        self.fd_table = saved_fd_table;
         // GNU subst.c:7340-7341: the child ends with `rc = run_exit_trap ();
         // exit (rc);` — an EXIT trap the function installed runs HERE, its
         // stdout joining the capture and its status becoming the
@@ -544,6 +543,12 @@ impl Executor {
         self.restore_discard_latches(&saved_discard_latches);
         self.end_inplace_comsub_termsig_scope(termsig_scope);
         self.exit_trap_ran.set(saved_exit_trap_ran);
+        // rubash#5094: restore the caller's descriptor table AFTER the EXIT
+        // trap finishes (matching the AST substitution tail above) so that
+        // (a) descriptors opened in the function body remain live while its
+        // EXIT trap runs, and (b) `exec` redirections performed by the EXIT
+        // trap do not leak into the caller after `$(f)` returns.
+        self.fd_table = saved_fd_table;
         // Same rubash#485 reap contract as the AST substitution tail above:
         // the substitution's status is the executor's $? the moment the
         // child is reaped, before the enclosing command runs.
