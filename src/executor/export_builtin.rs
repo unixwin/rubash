@@ -1,28 +1,38 @@
 use super::*;
 
 impl Executor {
-    /// Zero-alloc fast path for plain scalar `export NAME=value ...` calls.
+    /// Fast path for plain scalar `export [-n] [--] NAME[=value] ...` calls.
     ///
     /// Bypasses subscript rewriting, integer-attribute evaluation, DIRSTACK
     /// routing, tempenv listing underlay construction, `BuiltinOpt` scanning,
     /// and multi-pass `Vec<String>` cloning when every operand is a simple
-    /// valid identifier assignment with no special attributes or watcher hooks.
+    /// valid identifier (or assignment) with no special attributes or watcher hooks.
     fn try_execute_export_plain_scalar(
         &mut self,
         cmd: &CommandNode,
     ) -> Result<Option<i32>, ExecuteError> {
-        let words = &cmd.words[1..];
+        let mut words = &cmd.words[1..];
         if words.is_empty() || self.xtrace_enabled() {
             return Ok(None);
         }
+        let mut unexport = false;
+        if words[0] == "-n" {
+            unexport = true;
+            words = &words[1..];
+        }
+        if words.first().map(String::as_str) == Some("--") {
+            words = &words[1..];
+        }
+        if words.is_empty() {
+            return Ok(None);
+        }
         for word in words {
-            let Some((name, value)) = word.split_once('=') else {
-                return Ok(None);
+            let (name, value_opt) = match word.split_once('=') {
+                Some((n, v)) => (n, Some(v)),
+                None => (word.as_str(), None),
             };
             if name.ends_with('+')
                 || !crate::builtins::setattr::value::valid_identifier(name)
-                || value.starts_with('(')
-                || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
                 || name == "DIRSTACK"
                 || name == "PIPESTATUS"
                 || name == "PATH"
@@ -30,6 +40,15 @@ impl Executor {
                 || crate::locale::is_locale_family_name(name)
                 || crate::builtins::shopt::binds_bashcompat_operand(word)
             {
+                return Ok(None);
+            }
+            if let Some(value) = value_opt {
+                if value.starts_with('(')
+                    || value.starts_with(crate::executor::markers::COMPOUND_ASSIGNMENT_MARKER)
+                {
+                    return Ok(None);
+                }
+            } else if !self.shell_state.env_vars.contains_key(name) {
                 return Ok(None);
             }
             let attrs = self.shell_state.env_vars.attr_of(name);
@@ -49,23 +68,40 @@ impl Executor {
             }
         }
         for word in words {
-            let Some((name, value)) = word.split_once('=') else {
-                unreachable!("validated above");
-            };
-            self.shell_state
-                .env_vars
-                .insert(name.to_string(), value.to_string());
-            crate::executor::local_helpers::sync_shell_assignment_session_env(
-                &self.shell_state.env_vars,
-                name,
-                value,
-            );
-            self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
-            if let Some(variable) = self.shell_state.variables.get_mut(name) {
-                variable.value = crate::shell::ShellValue::Scalar(value.to_string());
+            if let Some((name, value)) = word.split_once('=') {
+                self.shell_state
+                    .env_vars
+                    .insert(name.to_string(), value.to_string());
+                crate::executor::local_helpers::sync_shell_assignment_session_env(
+                    &self.shell_state.env_vars,
+                    name,
+                    value,
+                );
+                if unexport {
+                    unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_VARS, name);
+                } else {
+                    self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
+                }
+                if let Some(variable) = self.shell_state.variables.get_mut(name) {
+                    variable.value = crate::shell::ShellValue::Scalar(value.to_string());
+                }
+            } else {
+                let name = word.as_str();
+                if unexport {
+                    unmark_env_name(&mut self.shell_state.env_vars, EXPORTED_VARS, name);
+                } else {
+                    self.shell_state.env_vars.mark_name(EXPORTED_VARS, name);
+                }
             }
         }
-        self.write_buffered_builtin_output(cmd, &[], &[])?;
+        if !cmd.redirects.is_empty()
+            || cmd.redirect_out.is_some()
+            || cmd.append.is_some()
+            || cmd.redirect_err.is_some()
+            || cmd.redirect_err_append.is_some()
+        {
+            self.write_buffered_builtin_output(cmd, &[], &[])?;
+        }
         Ok(Some(0))
     }
 
