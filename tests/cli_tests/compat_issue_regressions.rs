@@ -1735,6 +1735,28 @@ fn external_pipeline_preserves_quoted_awk_field_separator_argument() {
 }
 
 #[test]
+fn command_substitution_preserves_shifted_arguments_across_builtin_and_function() {
+    let output = crate::rubash_command()
+        .arg("-c")
+        .arg(
+            r#"f() { shift; printf '%s\n\n' "$1"; set -- local; return 7; }
+set -- skip "a b" "" tail
+shift
+x=$(echo hi)
+y=$(f one two)
+printf '%s|%s|%s|%s\n' "$?" "$x" "$y" "$#"
+printf '<%s>\n' "$@"
+"#,
+        )
+        .output()
+        .expect("run shifted arguments through command substitutions");
+
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"7|hi|two|3\n<a b>\n<>\n<tail>\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn unquoted_function_substitution_preserves_quoted_positional_arguments() {
     let output = crate::rubash_command()
         .arg("-c")
