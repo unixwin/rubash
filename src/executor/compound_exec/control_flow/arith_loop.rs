@@ -619,13 +619,19 @@ impl Executor {
         &self,
         arithmetic: &ArithmeticForCommand,
         body: &[CommandNode],
-    ) -> Option<crate::executor::arithmetic::ArithCounterLoop> {
+    ) -> Option<crate::executor::arithmetic::ArithCounterLoopSpec> {
         for_body_is_bare_colon(body)?;
-        let counter = crate::executor::arithmetic::arith_counter_loop_shapes(
+        let counter = crate::executor::arithmetic::arith_counter_loop_general_shape(
             &arithmetic.init,
             &arithmetic.test,
             &arithmetic.update,
         )?;
+        // `_` is rebound to ":" by the body's bare `:` on every slow
+        // iteration, so the slow loop's counter reads ":" and fails. The
+        // fast driver never performs that rebinding, so it must not admit `_`.
+        if counter.var == "_" {
+            return None;
+        }
         // The slow init ran first: the binding must be exactly its canonical
         // decimal rendering, proving the variable reads plainly.
         let rendered = counter.init.to_string();
@@ -650,7 +656,7 @@ impl Executor {
         if !crate::executor::arithmetic::arith_locale_bind_log_is_empty() {
             return None;
         }
-        if self.arith_counter_trap_installed() {
+        if self.arith_counter_trap_installed() || self.debugger_session_here() {
             return None;
         }
         if self.shell_state.env_vars.shell_option_enabled("xtrace")
@@ -714,7 +720,7 @@ impl Executor {
     /// (delivery timing is inherently racy either way).
     fn run_arith_counter_fast_loop(
         &mut self,
-        counter: &crate::executor::arithmetic::ArithCounterLoop,
+        counter: &crate::executor::arithmetic::ArithCounterLoopSpec,
         body: &[CommandNode],
         for_line: Option<usize>,
     ) -> Result<(), ExecuteError> {
@@ -726,13 +732,14 @@ impl Executor {
         };
         let var = counter.var.clone();
         let mut current = counter.init;
+        let mut prev = counter.init;
         let mut iters: u64 = 0;
         // GNU pins the for line as the ambient line_number while the body
         // runs (execute_cmd.c:3236); the envelope keeps that net effect
         // while nothing inside observes it.
         let result: Result<(), ExecuteError> = self.with_ambient_line(for_line, |executor| {
-            loop {
-                if current >= counter.bound {
+            let loop_res: Result<(), ExecuteError> = loop {
+                if !counter.continues(current) {
                     break Ok(());
                 }
                 // Signal-death parity with the slow body's per-command
@@ -747,15 +754,22 @@ impl Executor {
                     if executor.host_cancel_requested() {
                         break Err(ExecuteError::HostCancelled);
                     }
-                    executor.run_pending_signal_traps()?;
+                    if let Err(err) = executor.run_pending_signal_traps() {
+                        break Err(err);
+                    }
                 }
-                // Wrapping increment mirrors bash_arith (`value as i64`).
-                let updated = current.wrapping_add(1);
-                let new_value = updated.to_string();
-                // By induction `old` is exactly the stored rendering: entry
-                // verified the canonical init and only fast writes (same
-                // rendering) touch the binding mid-loop.
-                let old_value = Some(current.to_string());
+                // Wrapping step mirrors bash_arith (`value as i64`); entry
+                // verified monotonic overflow-free progression, bare `:` body,
+                // no traps/xtrace/jobs, and plain non-locale scalar var so
+                // intermediate env writes are unobservable and we flush once
+                // at loop exit.
+                prev = current;
+                current = current.wrapping_add(counter.step);
+                iters += 1;
+            };
+            if iters > 0 {
+                let new_value = current.to_string();
+                let old_value = Some(prev.to_string());
                 executor
                     .shell_state
                     .env_vars
@@ -779,9 +793,13 @@ impl Executor {
                     &new_value,
                 );
                 crate::executor::arithmetic::sync_arith_writes(executor);
-                current = updated;
-                iters += 1;
+                if var == "PATH" {
+                    crate::builtins::hash::flush_command_hash_table(
+                        &mut executor.shell_state.env_vars,
+                    );
+                }
             }
+            loop_res
         });
         result?;
         if iters > 0 {
