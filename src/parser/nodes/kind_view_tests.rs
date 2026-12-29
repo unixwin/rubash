@@ -75,7 +75,8 @@ fn assert_tree_single_kind_invariant(nodes: &[CommandNode], script: &str) {
 
 #[test]
 fn kind_view_classifies_all_structured_command_variants() {
-    let cases: &[(&str, fn(&CommandKind<'_>) -> bool)] = &[
+    type KindPredicate = fn(&CommandKind<'_>) -> bool;
+    let cases: &[(&str, KindPredicate)] = &[
         ("echo hello", |k| matches!(k, CommandKind::Simple)),
         ("a=1 b=2", |k| matches!(k, CommandKind::Simple)),
         ("! true", |k| matches!(k, CommandKind::Inverted(_))),
