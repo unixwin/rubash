@@ -437,24 +437,25 @@ impl Executor {
     ) -> (Rc<ReceivedBlock>, Vec<(String, String)>) {
         let received = Rc::new(ReceivedBlock::new(block));
         let mut carriers = Vec::new();
-        let mut exported = Vec::new();
+        // The block transports private functions too. As in init (#4935),
+        // preserve the parent's export attributes (GNU subst.c:6412
+        // process_substitute, variables.c:4942 make_func_export_array).
+        let exported: std::collections::HashSet<_> =
+            marked_env_names(env_vars, EXPORTED_FUNCTIONS).into_iter().collect();
         let mut defined = std::collections::HashSet::new();
         for entry in &received.entries {
             let name = received.part(&entry.name);
             if entry.kind == EXPORTED {
+                if !exported.contains(name) {
+                    continue;
+                }
                 carriers.push((
                     exported_function_env_name(name),
                     received.part(&entry.text).to_string(),
                 ));
-                exported.push(name);
             } else {
                 defined.insert(name);
             }
-        }
-        // One rewrite of each name list: a mark per definition re-scans the
-        // list every time.
-        if !exported.is_empty() {
-            add_listed_names(env_vars, EXPORTED_FUNCTIONS, &exported);
         }
         // A definition the child reads from `-c` is alias-expanded reader
         // input (define_function unmarks it).
@@ -531,26 +532,6 @@ fn restore_definitions<S: AsRef<str>>(
     }
     whole.push_str(stripped.get(copied..).unwrap_or_default());
     whole
-}
-
-fn add_listed_names(env_vars: &mut crate::shell::var_table::VarTable, key: &str, names: &[&str]) {
-    let present: std::collections::HashSet<String> =
-        marked_env_names(env_vars, key).into_iter().collect();
-    let mut list = marked_env_names(env_vars, key);
-    let mut fresh: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| !present.contains(*name))
-        .collect();
-    if fresh.is_empty() {
-        return;
-    }
-    fresh.sort_unstable();
-    list.extend(fresh.into_iter().map(str::to_string));
-    env_vars.insert(
-        key.to_string(),
-        list.join(crate::executor::markers::DATA_DOLLAR_STR),
-    );
 }
 
 fn remove_listed_names(
