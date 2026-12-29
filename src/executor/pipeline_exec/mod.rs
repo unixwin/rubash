@@ -4501,7 +4501,7 @@ impl Executor {
                 &writer.word_metadata,
             );
             if let Some((child, reader)) =
-                self.spawn_shell_writer(&source, None, &[], 0, None, false)
+                self.spawn_shell_writer(&source, None, &[], 0, None, false, None)
             {
                 return self.finish_streaming_tail(
                     tail,
@@ -4514,6 +4514,37 @@ impl Executor {
         }
         if !self.streaming_builtin_tail(tail) {
             return Ok(None);
+        }
+        // GNU execute_cmd.c:2620 execute_pipeline connects the stages
+        // before either finishes. A compound writer can block indefinitely
+        // waiting for its reader. Use the same fork transport as function
+        // pairs, keeping the reader in the normal streaming tail executor.
+        let writer = commands[0];
+        if tail_index == 1
+            && self.real_shell_children_apply()
+            && self.host_external_command_handler.is_none()
+            && !self.lastpipe_enabled()
+            && !self.shell_state.job_control.get()
+            && pipeline_streaming_plain_stage(writer)
+            && (writer.brace_group.is_some()
+                || writer.subshell_command.is_some()
+                || writer.loop_command.is_some()
+                || writer.for_command.is_some())
+            && !self.pipeline_stage_never_reads_stdin(tail)
+            && self.stdin_string_for_command(writer).is_none()
+        {
+            let source = super::command_text::bash_command_source_text(writer);
+            if let Some((child, reader)) =
+                self.spawn_shell_writer(&source, None, &[], 0, None, false, Some(writer))
+            {
+                return self.finish_streaming_tail(
+                    tail,
+                    reader,
+                    vec![Some(child)],
+                    vec![0; 2],
+                    vec![],
+                );
+            }
         }
         // Every prefix member must be a plain external: the OS-pipe spawner
         // below wires only stdio, so any redirect/tempenv/heredoc/procsub/time
