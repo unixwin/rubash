@@ -58,6 +58,7 @@ impl Executor {
         macro_rules! close_subshell_region_if_ended {
             ($command:expr) => {
                 if $command.subshell_end {
+                    self.settle_discard_status();
                     self.evalerror_pending.set(false);
                     self.nounset_force_eof.set(false);
                     self.evalerror_subscript_pending.set(false);
@@ -554,6 +555,7 @@ impl Executor {
                 // marker restore the saved parent state.
                 if subshell_state.is_some() {
                     if command.subshell_end {
+                        self.settle_discard_status();
                         if let Some(saved_state) = subshell_state.take() {
                             self.restore_flat_subshell(saved_state);
                             if let Some(saved) = subshell_fd_table.take() {
@@ -635,6 +637,7 @@ impl Executor {
                     // the WHOLE eval'd string is abandoned (`eval "exit 1 2
                     // \necho IN"` never prints IN — probe V2) and the
                     // pending discard keeps unwinding to the reader.
+                    self.settle_discard_status();
                     return Ok(());
                 }
                 if self.evalerror_line.get().is_none() {
@@ -2654,6 +2657,7 @@ impl Executor {
             }
 
             if command.subshell_end {
+                self.settle_discard_status();
                 // A pending evalerror was raised inside the subshell that just
                 // ended: GNU's jump_to_top_level(DISCARD) cannot cross the
                 // forked process boundary, so the abort dies with the
@@ -2711,6 +2715,7 @@ impl Executor {
                 ));
             }
         }
+        self.settle_discard_status();
         self.run_pending_signal_traps()?;
         Ok(())
     }

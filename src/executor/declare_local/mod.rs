@@ -383,9 +383,20 @@ impl Executor {
         // already rewritten. `pending` overlays them on env_vars only for
         // the duration of each compound-body expansion.
         let mut pending: Vec<(String, String, bool)> = Vec::new();
-        args.iter()
+        // array_expand_index -> evalexp failure jumps DISCARD out of the
+        // builtin (arrayfunc.c:1381-1388): the failing operand keeps what it
+        // bound and no later operand is processed.
+        let was_discarding = self.evalerror_pending.get();
+        let mut processed = args.len();
+        let was_arith_error = self.shell_state.arithmetic_expansion_error.get();
+        let rewritten = args
+            .iter()
             .enumerate()
             .map(|(index, arg)| {
+                if !was_discarding && self.evalerror_pending.get() {
+                    processed = processed.min(index);
+                    return Ok(String::new());
+                }
                 // GNU declare.def:429: assoc_noexpand requires W_ASSIGNMENT
                 // on the operand word, and parse.y:5787 only sets it on an
                 // UNQUOTED assignment-shaped token (general.c:480
@@ -975,13 +986,29 @@ impl Executor {
                         partial
                     }
                 };
+                // An arithmetic error while the element words expand jumps
+                // DISCARD before any element binds (subst.c:13219
+                // expand_word_list_internal under expand_words_no_vars,
+                // arrayfunc.c:610): the array stays as flushed.
+                let rewritten = if !was_arith_error
+                    && self.shell_state.arithmetic_expansion_error.get()
+                {
+                    self.raise_evalerror_abort();
+                    "()".to_string()
+                } else {
+                    rewritten
+                };
                 let marker = if marked { COMPOUND_ASSIGNMENT_MARKER } else { "" };
                 Ok(format!(
                     "{lhs}{}={marker}{rewritten}",
                     if append { "+" } else { "" }
                 ))
             })
-            .collect()
+            .collect::<Result<Vec<_>, ()>>();
+        rewritten.map(|mut args| {
+            args.truncate(processed);
+            args
+        })
     }
 
     /// rubash#2424: partition a global declare/typeset operand list,

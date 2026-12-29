@@ -2026,6 +2026,15 @@ impl Executor {
         self.evalerror_pending.set(true);
     }
 
+    /// GNU eval.c:111-116 `case DISCARD:`: an abandoned list never leaves
+    /// status 0; a non-zero status is kept. Called where a pending discard
+    /// ends with no later command to observe it (end of list, subshell).
+    pub(in crate::executor) fn settle_discard_status(&mut self) {
+        if self.evalerror_pending.get() && self.exit_code == 0 {
+            self.exit_code = 1;
+        }
+    }
+
     /// rubash#1318: arm the reader-level DISCARD for a standalone
     /// assignment failure (GNU subst.c bash_variable_assignment_error ->
     /// exp_jump_to_top_level(DISCARD): the rest of the current list is
