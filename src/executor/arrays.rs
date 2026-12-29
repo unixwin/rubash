@@ -84,8 +84,16 @@ pub(super) fn is_array_element_assignment_word(word: &str) -> bool {
 /// quoted `]` (`A["]"]=v`, cooked `A[]]=v`) is recognized even though the
 /// de-quoted text no longer shows the real delimiter. The cooked-text scan
 /// remains as a fallback for synthetic commands built without parser
-/// metadata.
+/// metadata. A word whose source token is not assignment-shaped is never
+/// one, whatever it expands to (GNU parse.y:5786, general.c:480).
 pub(super) fn command_word_is_array_element_assignment(cmd: &CommandNode, index: usize) -> bool {
+    let raw_is_not_assignment = cmd.word_metadata.iter().any(|metadata| {
+        metadata.word_index == index
+            && !crate::lexer::classification::is_assignment_word(&metadata.raw)
+    });
+    if raw_is_not_assignment {
+        return false;
+    }
     if cmd
         .array_element_assignments
         .iter()
