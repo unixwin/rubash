@@ -244,6 +244,27 @@ impl Executor {
 
     fn expand_braced_case_parameter(&self, name: &str) -> Option<String> {
         let (var_name, operation, pattern) = parse_parameter_case_mod(name)?;
+        // Fast path for plain set scalar variables with a plain ASCII pattern:
+        // avoids cloning the pattern, cloning the variable value, and running
+        // 6 consecutive `dequote_storage_marks` passes when neither side holds
+        // quotes, expansions, escapes, or internal storage markers.
+        if is_shell_name(var_name)
+            && pattern.bytes().all(|b| {
+                (b.is_ascii_graphic() || b == b' ')
+                    && !matches!(b, b'\'' | b'"' | b'$' | b'{' | b'}' | b'\\' | b'`')
+            })
+        {
+            match self.plain_scalar_value_ref(var_name) {
+                Some(Some(value))
+                    if !value
+                        .bytes()
+                        .any(|b| matches!(b, 0x14 | 0x17 | 0x18 | 0x1a | 0x1f | 0xEE)) =>
+                {
+                    return Some(apply_parameter_case_mod(value, operation, pattern));
+                }
+                _ => {}
+            }
+        }
         // GNU subst.c:9604-9608 parameter_brace_casemod: the same
         // `if (value == 0) return NULL` gate as patsub — an unset parameter
         // word never expands its pattern (rubash#3501).

@@ -967,6 +967,15 @@ pub fn open_file_readwrite(path: &std::path::Path) -> std::io::Result<HANDLE> {
     create_file(path, GENERIC_READ | GENERIC_WRITE, OPEN_ALWAYS)
 }
 
+/// The unix table copy's slot cursor: handles carry no numbers to choose.
+pub(crate) struct DupSlots;
+
+impl DupSlots {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+}
+
 /// `N>&M` at the kernel level: the duplicate refers to the same file
 /// object, so the file offset stays shared.
 pub fn duplicate_handle(h: HANDLE) -> std::io::Result<HANDLE> {

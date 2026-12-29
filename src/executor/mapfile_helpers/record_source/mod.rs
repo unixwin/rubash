@@ -50,6 +50,20 @@ pub(in crate::executor) struct MapfileMirrorSync {
     saved_fd0_entry: Option<crate::executor::fd_table::FdEntry>,
 }
 
+/// Whether `text` spells any byte as a raw-byte marker pair.
+fn has_raw_byte_pair(text: &str) -> bool {
+    use crate::executor::markers::{
+        RAW_BYTE_MARKER_ESCAPE, RAW_BYTE_MARKER_FIRST, RAW_BYTE_MARKER_LAST,
+    };
+    let mut after_escape = false;
+    text.chars().any(|ch| {
+        let code = ch as u32;
+        let pair = after_escape && (RAW_BYTE_MARKER_FIRST..=RAW_BYTE_MARKER_LAST).contains(&code);
+        after_escape = !after_escape && code == RAW_BYTE_MARKER_ESCAPE;
+        pair
+    })
+}
+
 impl MapfileRecordSource {
     pub(super) fn values(input: String) -> Self {
         MapfileRecordSource::Values {
@@ -163,15 +177,18 @@ impl MapfileRecordSource {
     }
 
     /// Incremental pull over the staged FUNCTION_STDIN mirror
-    /// (rubash#2779). `origin` is the FUNCTION_STDIN_OFFSET the mirror
-    /// was read at; `taken` counts consumed bytes, so the publish
-    /// target is `origin + taken` — idempotent across repeated syncs.
-    pub(super) fn staged(text: String, origin: u64) -> Self {
+    /// (rubash#2779). `cursor` is the mirror's position `text` was read
+    /// from.
+    pub(super) fn staged(text: String, cursor: (usize, u64)) -> Self {
+        let encoded = has_raw_byte_pair(&text);
         MapfileRecordSource::Pull(MapfileRecordPuller {
             source: MapfilePullSource::StagedText {
-                bytes: text.into_bytes(),
+                encoded,
+                mirror_encoded: encoded,
+                text,
                 pos: 0,
-                origin,
+                published: 0,
+                cursor,
             },
             buffer: Vec::new(),
             eof: false,
@@ -182,16 +199,42 @@ impl MapfileRecordSource {
         })
     }
 
-    /// Absolute FUNCTION_STDIN_OFFSET a staged-text pull consumed to,
-    /// or None for every other source kind.
-    pub(in crate::executor) fn staged_target_offset(&self) -> Option<u64> {
-        match self {
-            MapfileRecordSource::Pull(puller) => match &puller.source {
-                MapfilePullSource::StagedText { origin, .. } => Some(origin + puller.taken),
-                _ => None,
-            },
-            _ => None,
+    /// Commit what a staged-text pull consumed since the last call to the
+    /// mirror's cursor. A no-op for every other source kind.
+    pub(in crate::executor) fn publish_staged(&mut self, executor: &mut Executor) {
+        let MapfileRecordSource::Pull(puller) = self else {
+            return;
+        };
+        let taken = puller.taken;
+        let MapfilePullSource::StagedText {
+            mirror_encoded,
+            published,
+            cursor,
+            ..
+        } = &mut puller.source
+        else {
+            return;
+        };
+        let (offset, rewrites) = executor.stdin_cursor();
+        let read = (taken - *published) as usize;
+        let plain_end = offset + read;
+        let on_boundary = executor
+            .shell_state
+            .env_vars
+            .get(FUNCTION_STDIN)
+            .is_some_and(|input| input.is_char_boundary(plain_end));
+        if !*mirror_encoded && on_boundary {
+            executor
+                .shell_state
+                .env_vars
+                .insert(FUNCTION_STDIN_OFFSET.to_string(), plain_end.to_string());
+        } else {
+            executor.commit_stdin_bytes(offset, read);
         }
+        *published = taken;
+        let next_cursor = executor.stdin_cursor();
+        *mirror_encoded |= next_cursor.1 != rewrites;
+        *cursor = next_cursor;
     }
 
     pub(super) fn from_endpoint(endpoint: &FdReadEndpoint) -> Option<Self> {

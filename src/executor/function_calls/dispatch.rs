@@ -129,6 +129,7 @@ impl Executor {
         // GNU shares fd 0 between caller and function: capture the parent's
         // FUNCTION_STDIN cursor before function_call_stdin carves the
         // remainder so the child's consumed prefix can fold back onto it.
+        self.apply_comsub_stdin_writeback();
         let parent_stdin_base = if self.shell_state.env_vars.contains_key(FUNCTION_STDIN) {
             self.shell_state
                 .env_vars
@@ -143,8 +144,16 @@ impl Executor {
         // this call's staged FUNCTION_STDIN text serves the body;
         // restored on the exit path next to the fd0_bindings restore.
         let mut displaced_fd0_entry: Option<Option<crate::executor::fd_table::FdEntry>> = None;
-        let (call_stdin, stdin_carved_from_parent) =
-            if let Some(definition_redirects) = &definition_redirects {
+        // A call that leaves fd 0 alone reads the caller's stream where it
+        // is: nothing to stage, restore or fold back.
+        let mut shares_stdin = false;
+        let (call_stdin, stdin_carved_from_parent) = if let Some(definition_redirects) =
+            &definition_redirects
+        {
+            if self.function_call_shares_stdin(definition_redirects) {
+                shares_stdin = true;
+                (None, false)
+            } else {
                 match self.function_call_stdin(definition_redirects)? {
                     (Some(input), carved, binding) => {
                         if let Some(binding) = binding {
@@ -173,17 +182,21 @@ impl Executor {
                         }
                     }
                 }
-            } else {
-                let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
-                if let Some(binding) = binding {
-                    fd0_bindings.push(binding);
-                }
-                (input, carved)
-            };
+            }
+        } else if self.function_call_shares_stdin(call_cmd) {
+            shares_stdin = true;
+            (None, false)
+        } else {
+            let (input, carved, binding) = self.function_call_stdin(call_cmd)?;
+            if let Some(binding) = binding {
+                fd0_bindings.push(binding);
+            }
+            (input, carved)
+        };
         // GNU redir.c do_redirections applies the call's redirects last;
         // when materialized FUNCTION_STDIN text serves the body, a device
         // bind installed by an earlier redirect would shadow it — undo.
-        if call_stdin.is_some() {
+        if call_stdin.is_some() || shares_stdin {
             while let Some(binding) = fd0_bindings.pop() {
                 self.restore_function_call_fd0(binding);
             }
@@ -700,7 +713,13 @@ impl Executor {
         }
         // rubash#2239: reinstate the fd-0 entry the staged body
         // displaced on entry (see the displacement above).
-        if let Some(entry) = displaced_fd0_entry.take() {
+        // A process substitution's producer inside the body moves a shared
+        // mirror onto fd 0 as a file (procsub_producer_stdin): that
+        // descriptor is the caller's stream now and stays.
+        let mirror_moved_to_fd0 = shares_stdin
+            && !self.shell_state.env_vars.contains_key(FUNCTION_STDIN)
+            && self.fd_table.entries.contains_key(&0);
+        if let Some(entry) = displaced_fd0_entry.take().filter(|_| !mirror_moved_to_fd0) {
             match entry {
                 Some(entry) => {
                     self.fd_table.entries.insert(0, entry);

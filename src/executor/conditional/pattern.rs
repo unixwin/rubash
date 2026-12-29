@@ -1139,6 +1139,11 @@ fn bracket_posix_class_matches(
 
     let mut end = start + 2;
     while end + 1 < pattern.len() {
+        // GNU lib/glob/sm_loop.c:383 PARSE_SUBBRACKET stops a class
+        // name at a bare ']' before a later ':]' can claim the suffix.
+        if pattern[end] == ']' {
+            return None;
+        }
         if pattern[end] == ':' && pattern[end + 1] == ']' {
             // lib/glob/sm_loop.c:460-474 BRACKMATCH: the class name is the
             // span between `[:` and the first `:]` copied VERBATIM, and then

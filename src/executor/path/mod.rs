@@ -95,7 +95,7 @@ use windows_argv::{executable_candidate, find_standard_unix_shell};
 #[cfg(windows)]
 use windows_argv::{executable_extensions, is_standard_unix_bash_path, unix_bin_basename};
 #[allow(unused_imports)]
-pub(in crate::executor) use windows_argv::{external_child_uses_native_env, external_env_value};
+pub(crate) use windows_argv::{external_child_uses_native_env, external_env_value};
 
 /// Process-wide command-resolution cache, sliced per session (rubash#2078).
 ///

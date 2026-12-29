@@ -464,6 +464,69 @@ pub fn dup_adopted_fd(fd: u32) -> Option<HANDLE> {
     }
 }
 
+/// Where a run of saved duplicates goes: each to the highest free
+/// descriptor from SHELL_FD_BASE up; the low numbers scripts use are the
+/// last resort (rubash#3917). Copying a whole table (`FdTable::saved_table`)
+/// with one of these is a single walk down the numbers; searching from
+/// the ceiling again for every entry cost N * N probes, 45,000 system
+/// calls per `( : )` with 240 descriptors.
+pub(crate) struct DupSlots {
+    /// Every slot from here up was found taken, or was handed out.
+    unprobed: i32,
+    /// The lowest number a duplicate may take when all others are.
+    last_resort: HANDLE,
+}
+
+impl DupSlots {
+    /// redir.c:86 SHELL_FD_BASE.
+    const FLOOR: HANDLE = 10;
+
+    pub(crate) fn new() -> Self {
+        let ceiling = high_fd_ceiling();
+        if ceiling > 64 {
+            Self {
+                unprobed: ceiling,
+                last_resort: 4,
+            }
+        } else {
+            // A table this small keeps its saves right above the floor and
+            // leaves the few numbers below it to the script.
+            Self {
+                unprobed: Self::FLOOR,
+                last_resort: Self::FLOOR,
+            }
+        }
+    }
+
+    /// Duplicate `fd` close-on-exec onto the next free slot, or with none
+    /// left below the ceiling onto any from the floor up (redir.c:965
+    /// F_DUPFD).
+    pub(crate) fn duplicate(&mut self, fd: HANDLE) -> std::io::Result<HANDLE> {
+        let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = highest_free_fd(Self::FLOOR, self.unprobed) {
+            self.unprobed = slot;
+            if unsafe { libc::dup2(fd, slot) } >= 0 {
+                unsafe { libc::fcntl(slot, libc::F_SETFD, libc::FD_CLOEXEC) };
+                return Ok(slot);
+            }
+            // Fall through to F_DUPFD_CLOEXEC if a cached high slot became
+            // unusable (e.g. an embedding host lowered soft RLIMIT_NOFILE) or
+            // return the F_DUPFD_CLOEXEC error if `fd` itself is invalid.
+        }
+        self.unprobed = Self::FLOOR;
+        for floor in [Self::FLOOR, self.last_resort] {
+            let low = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, floor) };
+            if low >= 0 {
+                return Ok(low);
+            }
+        }
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Serializes the probe-then-dup2 of `move_to_high_fd` and `DupSlots`.
+static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// GNU general.h:257 HIGH_FD_MAX and general.c:702-733
 /// `move_to_high_fd(fd, check_new=1, maxfd=-1)`: the ceiling a
 /// persistent internal descriptor is moved below — the descriptor
@@ -486,6 +549,54 @@ fn high_fd_ceiling() -> i32 {
     } else {
         n.min(HIGH_FD_MAX as libc::c_long) as i32
     }
+}
+
+/// Numbers probed one at a time before the rest of a range is polled.
+const HIGH_FD_PROBES: i32 = 8;
+
+/// general.c:718 check_new: a failing F_GETFD is a free descriptor.
+fn fd_is_free(fd: HANDLE) -> bool {
+    unsafe { libc::fcntl(fd, libc::F_GETFD, 0) < 0 }
+}
+
+/// The highest free descriptor in `floor..below` (`below` at most
+/// HIGH_FD_MAX), the one general.c:715-719 reaches by probing downwards.
+/// With many descriptors open that was a probe per number on every
+/// `exec N<file` save; on Linux one poll(2) names the free numbers of the
+/// whole range. Nothing is remembered between calls.
+fn highest_free_fd(floor: HANDLE, below: i32) -> Option<HANDLE> {
+    let top = floor.max(below - HIGH_FD_PROBES);
+    if let Some(fd) = (top..below).rev().find(|&fd| fd_is_free(fd)) {
+        return Some(fd);
+    }
+    if top <= floor {
+        return None;
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut slots = [libc::pollfd {
+            fd: -1,
+            events: 0,
+            revents: 0,
+        }; HIGH_FD_MAX as usize];
+        if let Some(slots) = slots.get_mut(..(top - floor) as usize) {
+            for (slot, fd) in slots.iter_mut().zip(floor..top) {
+                slot.fd = fd;
+            }
+            // EINVAL (more entries than RLIMIT_NOFILE) or EINTR: probe below.
+            if unsafe { libc::poll(slots.as_mut_ptr(), slots.len() as libc::nfds_t, 0) } >= 0 {
+                // POLLNVAL marks every free number, and also an open O_PATH
+                // descriptor, which dup2 must not overwrite: confirm each.
+                return slots
+                    .iter()
+                    .rev()
+                    .filter(|slot| slot.revents & libc::POLLNVAL != 0)
+                    .map(|slot| slot.fd)
+                    .find(|&fd| fd_is_free(fd));
+            }
+        }
+    }
+    (floor..top).rev().find(|&fd| fd_is_free(fd))
 }
 
 /// rubash#3640: GNU general.c:702 `move_to_high_fd` (check_new=1,
@@ -525,27 +636,20 @@ pub fn move_to_high_fd(fd: HANDLE) -> HANDLE {
     // single-threaded and needs no lock here; serialize the whole
     // scan+dup2+close. The landing band, the cloexec re-arm, and
     // the failure fallbacks are unchanged.
-    static HIGH_FD_MOVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _move_guard = HIGH_FD_MOVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let ceiling = high_fd_ceiling();
-    for target in (4..ceiling).rev() {
-        // F_GETFD < 0 means the slot is free (EBADF) — the same probe
-        // GNU's check_new loop runs. `fd` itself is open, so it never
-        // passes this test and can never be dup2'd onto itself.
-        if unsafe { libc::fcntl(target, libc::F_GETFD, 0) } >= 0 {
-            continue;
-        }
-        if unsafe { libc::dup2(fd, target) } < 0 {
-            return fd;
-        }
-        let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
-        unsafe {
-            libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-            libc::close(fd);
-        }
-        return target;
+    let Some(target) = highest_free_fd(4, high_fd_ceiling()) else {
+        return fd;
+    };
+    // `fd` is open, so it is never `target`.
+    if unsafe { libc::dup2(fd, target) } < 0 {
+        return fd;
     }
-    fd
+    let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
+    unsafe {
+        libc::fcntl(target, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        libc::close(fd);
+    }
+    target
 }
 
 /// `move_to_high_fd` for an owned `File`: the returned File owns the
@@ -1685,7 +1789,72 @@ pub fn controlling_terminal_missing() -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dup_slots_walks_down_past_taken_descriptors() {
+        use super::{close_handle, DupSlots};
+        // The order holds only while nothing else opens descriptors or lowers
+        // the limit, so the check runs in a process with no other tests.
+        const ALONE: &str = "RUBASH_TEST_DUP_SLOTS_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--test-threads=1"])
+                .arg("fd::unix::tests::dup_slots_walks_down_past_taken_descriptors")
+                .env(ALONE, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let null = unsafe { libc::open(c"/dev/null".as_ptr(), libc::O_RDONLY) };
+        assert!(null >= 0);
+        let mut slots = DupSlots::new();
+        let descending = slots.unprobed > DupSlots::FLOOR;
+        let dups: Vec<_> = (0..40).map(|_| slots.duplicate(null).unwrap()).collect();
+        for pair in dups.windows(2) {
+            if descending {
+                assert!(pair[1] < pair[0], "each below the last: {dups:?}");
+            } else {
+                assert!(pair[1] > pair[0], "each above the last: {dups:?}");
+            }
+        }
+        assert!(dups[39] >= DupSlots::FLOOR);
+        for fd in &dups {
+            let flags = unsafe { libc::fcntl(*fd, libc::F_GETFD) };
+            assert_eq!(flags & libc::FD_CLOEXEC, libc::FD_CLOEXEC);
+        }
+        // None left below the ceiling: any number from the floor up.
+        let mut full = DupSlots {
+            unprobed: DupSlots::FLOOR,
+            last_resort: 4,
+        };
+        let low = full.duplicate(null).unwrap();
+        assert!(low >= DupSlots::FLOOR);
+        assert!(slots.duplicate(-1).is_err());
+        dups.into_iter().chain([low, null]).for_each(close_handle);
+    }
+
     use super::*;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn highest_free_fd_passes_over_open_o_path_descriptors() {
+        // poll(2) reports POLLNVAL for an O_PATH descriptor although it is open.
+        let held = unsafe { libc::open(c"/".as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+        assert!(held >= 0);
+        // From 100 up, so that free numbers remain below the run. Other tests
+        // lower the process's descriptor limit, so claim nothing without it.
+        let run: Vec<_> = (0..24)
+            .map(|_| unsafe { libc::fcntl(held, libc::F_DUPFD_CLOEXEC, 100) })
+            .filter(|fd| *fd >= 0)
+            .collect();
+        if let Some(&top) = run.iter().max() {
+            if let Some(found) = highest_free_fd(DupSlots::FLOOR, (top + 1).min(HIGH_FD_MAX)) {
+                assert!(!run.contains(&found), "{found} is taken: {run:?}");
+            }
+        }
+        run.into_iter().chain([held]).for_each(close_handle);
+    }
 
     #[test]
     fn duplicate_shares_offset_like_windows() {

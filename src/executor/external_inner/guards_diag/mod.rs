@@ -1,11 +1,16 @@
 //! Foreground SIGINT guards, spawn-error diagnostics, and `env` command helpers.
 
 mod env_command;
+#[cfg(unix)]
+mod raw_fork;
 mod sigint_guards;
 mod spawn_diag;
 
 #[allow(unused_imports)]
 pub(super) use env_command::*;
+#[cfg(unix)]
+#[allow(unused_imports)]
+pub(super) use raw_fork::*;
 #[allow(unused_imports)]
 pub(super) use sigint_guards::*;
 #[allow(unused_imports)]

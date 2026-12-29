@@ -1438,7 +1438,9 @@ impl FdTable {
     /// failed F_DUPFD save).
     pub(crate) fn saved_entry(&self, fd: u32) -> std::io::Result<Option<FdEntry>> {
         match self.entries.get(&fd) {
-            Some(entry) => Ok(Some(entry.dup_file_endpoints()?)),
+            Some(entry) => Ok(Some(
+                entry.dup_file_endpoints(&mut crate::fd::DupSlots::new())?,
+            )),
             None => Ok(None),
         }
     }
@@ -1556,8 +1558,9 @@ impl FdTable {
     /// pre-fix behaviour for that slot only.
     pub(crate) fn saved_table(&self) -> Self {
         let mut table = self.clone();
+        let mut slots = crate::fd::DupSlots::new();
         for entry in table.entries.values_mut() {
-            if let Ok(dup) = entry.dup_file_endpoints() {
+            if let Ok(dup) = entry.dup_file_endpoints(&mut slots) {
                 *entry = dup;
             }
         }

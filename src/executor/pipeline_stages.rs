@@ -52,6 +52,7 @@ impl Executor {
         // shadow the staged payload. Clear the slot for the element and
         // restore it below — the parent keeps its descriptor.
         let saved_stage_fd0 = self.fd_table.entries.remove(&0);
+        let stdin_rewrites = self.shell_state.env_vars.stdin_rewrites();
 
         let saved_stdout_capture = self.stdout_capture.take();
         let saved_stderr_capture = self.stderr_capture.take();
@@ -89,13 +90,7 @@ impl Executor {
         self.stderr_capture = saved_stderr_capture;
         // In-shell stage: the cursor visible on self is the element's real
         // fd-0 consumption within `input` (execute_cmd.c:2758 lastpipe).
-        let consumed = self
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(stdin_rewrites, &self.shell_state.env_vars);
         // Restore the ambient fd-0 binding the element replaced (GNU's
         // in-shell dup2 is undone after the element — the shell keeps its
         // own descriptor, redir.c RX_ACTIVE persistence for `exec
@@ -556,13 +551,10 @@ impl Executor {
         };
         // The subshell's FUNCTION_STDIN cursor is the element's fd-0
         // consumption within `input`; report it for the driver writeback.
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
 
         Ok((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
@@ -1015,13 +1007,10 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
         // Drain output substitutions (none expected for <( ) arguments) and
         // delete the materialized input temp files after the call.
         self.finish_process_substitutions(procsub_files)?;
@@ -1423,13 +1412,10 @@ impl Executor {
             (Err(ExecuteError::BrokenPipe), Ok(_)) => 141,
             (_, Err(error)) | (Err(error), _) => return Err(error),
         };
-        let consumed = subshell
-            .shell_state
-            .env_vars
-            .get(FUNCTION_STDIN_OFFSET)
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(0);
-        self.pipeline_stdin_consumed.set(Some(consumed));
+        self.report_stage_stdin(
+            self.shell_state.env_vars.stdin_rewrites(),
+            &subshell.shell_state.env_vars,
+        );
         Ok(Some((
             crate::executor::substitution_metadata::bytes_to_shell_text(&output),
             crate::executor::substitution_metadata::bytes_to_shell_text(&stderr),
@@ -1922,7 +1908,7 @@ impl Executor {
             .as_deref(),
         );
 
-        self.apply_child_environment(&mut process);
+        let mut pairs = self.compose_child_environment();
         // rubash#3456: snapshot the arithmetic flags so the prefix
         // composition below can be adjudicated before the spawn (the
         // absolute variant below reads them — the host channel already
@@ -1951,7 +1937,7 @@ impl Executor {
             if append {
                 // A pipeline stage's assignments are NOT pre-applied to
                 // the variable table (the direct external path's child
-                // inherits the window binding via apply_child_environment;
+                // inherits the window binding via compose_child_environment;
                 // a stage's table still holds the outer value), so the
                 // spawner composes the window value itself, mirroring
                 // assign_in_env with ASS_APPEND: the target's scalar view
@@ -1960,18 +1946,34 @@ impl Executor {
                 let window = format!("{}{}", self.tempenv_scalar_view(base_name), expanded_value);
                 self.stage_composition_bind(&mut composition_undo, base_name, &window);
                 if is_valid_process_env(base_name, &window) {
-                    process.env(
-                        base_name,
-                        crate::executor::substitution_metadata::env_value_to_os_string(&window),
+                    let value = if cfg!(windows)
+                        && (base_name == "TMPDIR" || base_name.eq_ignore_ascii_case("PATH"))
+                    {
+                        self.child_env_value(base_name, &window)
+                    } else {
+                        window
+                    };
+                    crate::executor::readonly_functions::env_pair_supercede(
+                        &mut pairs,
+                        base_name.to_string(),
+                        value,
                     );
                 }
                 continue;
             }
             self.stage_composition_bind(&mut composition_undo, base_name, expanded_value);
             if is_valid_process_env(base_name, expanded_value) {
-                process.env(
-                    base_name,
-                    crate::executor::substitution_metadata::env_value_to_os_string(expanded_value),
+                let value = if cfg!(windows)
+                    && (base_name == "TMPDIR" || base_name.eq_ignore_ascii_case("PATH"))
+                {
+                    self.child_env_value(base_name, expanded_value)
+                } else {
+                    expanded_value.to_string()
+                };
+                crate::executor::readonly_functions::env_pair_supercede(
+                    &mut pairs,
+                    base_name.to_string(),
+                    value,
                 );
             }
         }
@@ -1986,6 +1988,11 @@ impl Executor {
         if let Some(status) = self.take_prefix_arith_failure_absolute(&prefix_arith_before) {
             return Ok(self.dead_member_stage_result(String::new(), String::new(), status));
         }
+        // rubash#5186: apply the composed child + prefix pairs through the
+        // native-Windows conversion gate so later pipeline stages receive
+        // Windows-form PATH/TMPDIR and converted path variables just like
+        // direct external spawns.
+        self.apply_external_child_pairs(&mut process, &program, pairs);
         let mut measured_stdin: Option<crate::executor::external_setup::MeasuredStdinFile> = None;
         if fd0_redirect_wins {
             self.apply_external_stdin_redirect(command, &mut process)?;

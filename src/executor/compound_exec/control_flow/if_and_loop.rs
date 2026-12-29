@@ -71,7 +71,7 @@ impl Executor {
         // IoError is the if's OWN redirect failure — mark it for the
         // `!` flip sites. Body-stage errors flow through unmarked and
         // flip normally.
-        let result = match self.prepare_compound_output_redirects(redirect_cmd) {
+        let result = match self.prepare_compound_output_redirects(redirect_cmd, true) {
             Err(error) => {
                 if matches!(error, ExecuteError::IoError(_)) {
                     self.note_compound_redirect_failure();
@@ -137,7 +137,7 @@ impl Executor {
         // IoError is the loop's OWN redirect failure — mark it for the
         // `!` flip sites. Body-stage errors flow through unmarked and
         // flip normally.
-        let result = match self.prepare_compound_output_redirects(redirect_cmd) {
+        let result = match self.prepare_compound_output_redirects(redirect_cmd, true) {
             Err(error) => {
                 if matches!(error, ExecuteError::IoError(_)) {
                     self.note_compound_redirect_failure();
