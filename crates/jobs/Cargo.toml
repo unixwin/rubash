@@ -1,0 +1,17 @@
+[package]
+name = "rubash-jobs"
+version = "1.5.9"
+edition = "2021"
+rust-version = "1.91"
+authors = ["unixwin team <arookieofc@gmail.com>"]
+description = "POSIX job-table semantics and lifecycle state machine for the rubash shell"
+repository = "https://github.com/unixwin/rubash"
+license = "MIT"
+
+# rubash#4207: job-table state and lifecycle live in their own std-only
+# workspace crate so the dependency-direction gate
+# (`scripts/check-workspace-deps.py`) pins it as a leaf below the shell
+# crate with zero backward edges. `src/lib.rs` re-exports it as
+# `jobs`, keeping `rubash::jobs` and every internal `crate::jobs` call
+# site unchanged.
+[dependencies]
