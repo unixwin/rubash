@@ -255,6 +255,15 @@ impl RawConsole {
     /// `Ok(None)` marks the console EOF (the handle closed); non-key
     /// records (focus, resize, menu) are drained.
     pub fn next_key(&mut self) -> std::io::Result<Option<Vec<char>>> {
+        self.next_key_until(None)
+    }
+
+    /// A timed editor must recheck the deadline even when the console
+    /// returns only resize, key-up or partial surrogate records.
+    pub(crate) fn next_key_until(
+        &mut self,
+        deadline: Option<std::time::Instant>,
+    ) -> std::io::Result<Option<Vec<char>>> {
         loop {
             let mut record = INPUT_RECORD {
                 event_type: 0,
@@ -268,6 +277,29 @@ impl RawConsole {
                 },
             };
             let mut read = 0u32;
+            if let Some(end) = deadline {
+                // A ConPTY handle can be signalled with an empty queue.
+                // Peek for any record, including events we need to discard.
+                let remaining = end.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                let ok = unsafe {
+                    windows_sys::Win32::System::Console::PeekConsoleInputW(
+                        self.handle,
+                        &mut record as *mut INPUT_RECORD as *mut WIN_INPUT_RECORD,
+                        1,
+                        &mut read,
+                    )
+                };
+                if ok == 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                if read == 0 {
+                    std::thread::sleep(remaining.min(std::time::Duration::from_millis(2)));
+                    continue;
+                }
+            }
             let ok = unsafe {
                 ReadConsoleInputW(
                     self.handle,

@@ -247,3 +247,19 @@ fn issue2339_read_e_rs24_c_d_empty() {
         "expected suffix \"<> rc=1\" in captured output {out:?}"
     );
 }
+
+#[cfg(unix)]
+read_e_case!(
+    issue5124_read_e_keeps_pasted_second_line,
+    r#"read -e -t 2 a; read -e -t 1 b; echo "<$?:$a:$b>""#,
+    b"first\rsecond\r",
+    "<0:first:second>"
+);
+
+#[cfg(unix)]
+read_e_case!(
+    issue5124_read_e_deadline_keeps_partial_input,
+    r#"read -e -t 1 a; echo "<$?:$a>""#,
+    b"part",
+    "<142:part>"
+);

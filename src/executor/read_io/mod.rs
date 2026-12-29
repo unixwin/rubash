@@ -532,7 +532,10 @@ impl Executor {
             {
                 return Some(self.read_editor_stream_eof(editor));
             }
-            let mut buf = [0u8; 4096];
+            // GNU readline/input.c:885 rl_getc consumes one byte at a time.
+            // Leave bytes after accept-line for the next reader, which
+            // may even be an external command inheriting this terminal.
+            let mut buf = [0u8; 1];
             let count = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
             if count < 0 {
                 if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
@@ -584,8 +587,7 @@ impl Executor {
     /// as char batches (ENABLE_PROCESSED_INPUT is off in raw mode, so
     /// Ctrl-C arrives as a 0x03 char rather than a signal — it aborts
     /// the read like the Unix SIGINT path, 128+SIGINT, assigning
-    /// nothing). The deadline is checked between key events; a -t
-    /// expiry mid-wait resolves at the next keypress.
+    /// nothing). The console checks the deadline inside its event loop.
     #[cfg(windows)]
     fn pump_line_editor(
         &mut self,
@@ -614,7 +616,8 @@ impl Executor {
                     return Some(Some(partial));
                 }
             }
-            let batch = match console.next_key() {
+            let batch = match console.next_key_until(self.read_deadline) {
+                Err(err) if err.kind() == std::io::ErrorKind::TimedOut => continue,
                 Ok(Some(chars)) => chars,
                 Ok(None) => return Some(self.read_editor_stream_eof(editor)),
                 Err(_) => return Some(self.read_editor_stream_eof(editor)),
