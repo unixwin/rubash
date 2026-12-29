@@ -2443,6 +2443,9 @@ impl Executor {
         // token was a syntactic array reference, which the expanded
         // text cannot recover.
         || cmd.words.first().is_some_and(|word| word == "read" || word == "printf")
+        // Prefix dispatch can promote an operand to the command word.
+        // Preserve the source of lexical escapes even for nested prefixes.
+        || cmd.word_metadata.iter().skip(1).any(|m| m.raw.contains('\\'))
         || !cmd.process_substitutions.is_empty()
         || {
             // Whitelist short-circuit for the all-literal shape (same shared
@@ -2529,6 +2532,17 @@ impl Executor {
         }
 
         let preserve_word_metadata = Self::preserves_word_metadata(cmd);
+        // GNU subst.c:13062 shell_expand_word_list splits each source word
+        // independently. An operand promoted by command/builtin must keep
+        // its own lexical escapes even if another word vanishes or splits.
+        let track_sources = preserve_word_metadata
+            && !cmd.words.first().is_some_and(|word| word == "[[")
+            && cmd.word_metadata.len() == cmd.words.len()
+            && cmd
+                .word_metadata
+                .iter()
+                .skip(1)
+                .any(|m| m.raw.contains('\\'));
 
         // rubash#353: assignment RHS values get the same read-time locale
         // re-derivation as command words (GNU decodes the RHS's `$'...'`
@@ -2574,7 +2588,9 @@ impl Executor {
         };
         let mut variable_expanded = CommandNode {
             words: Vec::new(),
-            word_metadata: if preserve_word_metadata {
+            word_metadata: if track_sources {
+                Vec::with_capacity(cmd.words.len())
+            } else if preserve_word_metadata {
                 cmd.word_metadata.clone()
             } else {
                 Vec::new()
@@ -2755,7 +2771,7 @@ impl Executor {
                     } else {
                         word
                     };
-                    (word, suppress_glob, source_glob_pattern.clone())
+                    (index, word, suppress_glob, source_glob_pattern.clone())
                 })
             })
             .collect::<Vec<_>>();
@@ -2797,7 +2813,7 @@ impl Executor {
         if is_conditional_cmd {
             variable_expanded.words = expanded_words
                 .iter()
-                .map(|(word, _, _)| materialize_expanded_command_word(word))
+                .map(|(_, word, _, _)| materialize_expanded_command_word(word))
                 .collect();
         }
         variable_expanded.word_kinds = Vec::new();
@@ -2805,7 +2821,12 @@ impl Executor {
         if !is_conditional_cmd {
             let mut words = Vec::new();
             let mut open_fds_cache: Option<Vec<u32>> = None;
-            for (word, suppress_glob, source_glob_pattern) in expanded_words {
+            for (index, word, suppress_glob, source_glob_pattern) in expanded_words {
+                if track_sources {
+                    let mut source = cmd.word_metadata[index].clone();
+                    source.word_index = words.len();
+                    variable_expanded.word_metadata.push(source);
+                }
                 // W_ARRAYREF rides as an in-band prefix through expansion;
                 // strip it for pathname matching and re-attach to each
                 // result the way GNU copies word->flags to every output
@@ -2856,6 +2877,18 @@ impl Executor {
                     };
                     match outcome {
                         PathnameExpansion::Matches(matches) => {
+                            if track_sources {
+                                // Matched filenames are data, never lexical escapes.
+                                variable_expanded.word_metadata.pop();
+                                for value in &matches {
+                                    let metadata = &mut variable_expanded.word_metadata;
+                                    metadata.push(crate::parser::WordMetadata::literal(
+                                        metadata.len(),
+                                        value.clone(),
+                                        String::new(),
+                                    ));
+                                }
+                            }
                             words.extend(matches.into_iter().map(|value| {
                                 remark(value.replace(crate::executor::markers::DATA_SQUOTE, "'"))
                             }))
