@@ -4846,3 +4846,28 @@ fn version_appends_build_metadata_after_the_gnu_block_rubash_488() {
         assert_eq!(lines.len(), 7, "full --version output: {stdout:?}");
     }
 }
+
+#[test]
+fn trailing_shopt_in_flag_cluster_consumes_one_operand() {
+    for (cluster, command) in [
+        ("-euO", "shopt -q extglob && echo yes"),
+        ("+xO", "shopt -q extglob || echo yes"),
+    ] {
+        let out = rubash_command()
+            .args([cluster, "extglob", "-c", command])
+            .output()
+            .expect("run rubash");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"yes\n");
+        assert!(out.stderr.is_empty());
+    }
+    let out = rubash_command()
+        .args(["-xO", "-c", "echo no"])
+        .output()
+        .expect("run rubash");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(out
+        .stderr
+        .ends_with(b"line 0: -c: invalid shell option name\n"));
+}
