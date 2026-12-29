@@ -5,6 +5,16 @@ pub(in crate::executor) fn split_mapfile_input(
     delimiter: Option<u8>,
     trim_delimiter: bool,
 ) -> Vec<String> {
+    split_mapfile_input_sliced(input, delimiter, trim_delimiter, 0, None)
+}
+
+fn split_mapfile_input_sliced(
+    input: &str,
+    delimiter: Option<u8>,
+    trim_delimiter: bool,
+    skip: usize,
+    count: Option<usize>,
+) -> Vec<String> {
     use crate::executor::substitution_metadata::{bytes_to_shell_text, shell_text_to_raw_bytes};
 
     // GNU builtins/mapfile.def:177-209: the zgetline loop splits raw input
@@ -14,6 +24,7 @@ pub(in crate::executor) fn split_mapfile_input(
     // each segment exactly once (subst.c raw-byte marker contract keeps
     // `-d $'\xff'` byte-exact).
     let delim = delimiter.unwrap_or(b'\n');
+    let limit = count.filter(|&c| c > 0);
     // Fast path (rubash#680 slice 2, rescue/stash-perf-680 merge): when the
     // delimiter is a plain non-NUL ASCII byte and the input carries no
     // text-layer carrier byte and no 0xEE marker-zone lead, the decode is
@@ -33,40 +44,51 @@ pub(in crate::executor) fn split_mapfile_input(
     // tightens the gate; NUL stays on the decode path by contract
     // (delim != 0, rubash#117) and non-carrier C0 bytes (tab/LF/CR/VT…)
     // encode to themselves.
-    if delim != 0
-        && delim.is_ascii()
-        && !is_assignment_carrier_byte(u32::from(delim))
-        && input
-            .bytes()
-            .all(|b| !is_assignment_carrier_byte(u32::from(b)) && b != 0xEE)
-    {
-        let strip = trim_delimiter;
-        let mut values = Vec::with_capacity(std::cmp::min(input.len() / 8, 65_536) + 1);
-        let mut start = 0;
-        for (index, &byte) in input.as_bytes().iter().enumerate() {
-            if byte != delim {
-                continue;
+    if delim != 0 && delim.is_ascii() && !is_assignment_carrier_byte(u32::from(delim)) {
+        let mut has_carrier = false;
+        let mut has_nul = false;
+        for &b in input.as_bytes() {
+            if is_assignment_carrier_byte(u32::from(b)) || b == 0xEE {
+                has_carrier = true;
+                break;
             }
-            let end = if strip { index } else { index + 1 };
-            // GNU mapfile.def: input is C-string, truncate at first NUL
-            // (rubash#1420).
-            let segment = &input[start..end];
-            let value = match segment.find('\0') {
-                Some(pos) => segment[..pos].to_string(),
-                None => segment.to_string(),
-            };
-            values.push(value);
-            start = index + 1;
+            if b == 0 {
+                has_nul = true;
+            }
         }
-        if start < input.len() {
-            let segment = &input[start..];
-            let value = match segment.find('\0') {
-                Some(pos) => segment[..pos].to_string(),
-                None => segment.to_string(),
+        if !has_carrier {
+            if input.is_empty() {
+                return Vec::new();
+            }
+            let delim_ch = char::from(delim);
+            let cap = match limit {
+                Some(n) => n.min(65_536),
+                None => std::cmp::min(input.len() / 8, 65_536) + 1,
             };
-            values.push(value);
+            let mut values = Vec::with_capacity(cap);
+            let mut segments = input.split_inclusive(delim_ch).skip(skip);
+            let remaining = limit.unwrap_or(usize::MAX);
+            for raw_seg in segments.by_ref().take(remaining) {
+                let segment = if trim_delimiter {
+                    raw_seg.strip_suffix(delim_ch).unwrap_or(raw_seg)
+                } else {
+                    raw_seg
+                };
+                // GNU mapfile.def: input is C-string, truncate at first NUL
+                // (rubash#1420). Skip the per-line NUL scan when the single
+                // pre-pass proved the input contains no NUL bytes.
+                let value = if has_nul {
+                    match segment.find('\0') {
+                        Some(pos) => segment[..pos].to_string(),
+                        None => segment.to_string(),
+                    }
+                } else {
+                    segment.to_string()
+                };
+                values.push(value);
+            }
+            return values;
         }
-        return values;
     }
     let bytes = shell_text_to_raw_bytes(input);
     if bytes.is_empty() {
@@ -104,5 +126,43 @@ pub(in crate::executor) fn split_mapfile_input(
         };
         values.push(bytes_to_shell_text(&filtered));
     }
+    if skip > 0 {
+        let drop_n = skip.min(values.len());
+        values.drain(..drop_n);
+    }
+    if let Some(n) = limit {
+        values.truncate(n);
+    }
     values
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_mapfile_input_sliced_matches_full_skip_truncate() {
+        let input = "alpha\nbeta\ngamma\ndelta\n";
+        let full: Vec<String> = split_mapfile_input(input, None, true)
+            .into_iter()
+            .skip(1)
+            .take(2)
+            .collect();
+        assert_eq!(
+            split_mapfile_input_sliced(input, None, true, 1, Some(2)),
+            full
+        );
+        assert_eq!(
+            split_mapfile_input_sliced("a\0b\nc\n", None, true, 0, None),
+            vec!["a".to_string(), "c".to_string()]
+        );
+        assert_eq!(
+            split_mapfile_input_sliced("\n\n", None, true, 0, None),
+            vec!["".to_string(), "".to_string()]
+        );
+        assert_eq!(
+            split_mapfile_input_sliced("", None, true, 0, None),
+            Vec::<String>::new()
+        );
+    }
 }

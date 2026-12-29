@@ -2064,12 +2064,22 @@ pub(crate) fn complete_line_candidates_with_dynamic_detailed(
     if settings.disable_completion {
         return (Vec::new(), completion_policy(0));
     }
-    let split = split_for_completion(line, cursor, &comp_wordbreaks(env_vars));
+    let wordbreaks = comp_wordbreaks(env_vars);
+    let split = split_for_completion(line, cursor, &wordbreaks);
     let (words, cur_idx, cur_word) = (split.words, split.cur_idx, split.cur_word);
+    // rubash#4934: lib/readline/complete.c:1137 `_rl_find_completion_word`
+    // advances past an unquoted word-break character (`mycmd --opt=` ->
+    // empty `text` at cursor), while `COMP_WORDS` keeps the break token
+    // (`=`). Derive readline's word slice from `completion_word_span` so
+    // static generators (including `complete -W`) filter against `""`
+    // after a trailing unquoted word-break rather than against `"="`.
+    let clamped_cursor = line.floor_char_boundary(cursor.min(line.len()));
+    let (span_start, _span_end) = completion_word_span(line, clamped_cursor, &wordbreaks);
+    let rl_word = &line[span_start..clamped_cursor];
     // lib/readline/complete.c:2103: the generators receive readline's own
     // view of the word — the text after an unclosed opening quote, which
     // they match dequoted when the line holds any quoting (rubash#4686).
-    let quote = completion_quote_context(line, cursor, &cur_word);
+    let quote = completion_quote_context(line, cursor, rl_word);
     let generators_word = completion_generators_word(&quote);
     // rubash#2576: GNU bashline.c:1681 — programmable completion is
     // attempted only when prog_completion_enabled (the progcomp

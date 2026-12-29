@@ -183,11 +183,56 @@ impl Executor {
         if is_marked_var(&self.shell_state.env_vars, READONLY_VARS, name) {
             return false;
         }
+        // GNU variables.c:makunbound / unbind_variable: if an active tempenv
+        // frame sits inside every local scope that shadows `name`, `unset`
+        // pops that tempenv binding and immediately reveals the underlying
+        // binding (outer local, outer tempenv, or global) without touching
+        // outer local scopes or letting command-exit restore clobber later
+        // writes (rubash#4681).
+        let local_index = self.visible_local_scope_index(name);
+        if let Some(tempenv_idx) = self
+            .tempenv_frame_snapshots
+            .iter()
+            .rposition(|frame| frame.saved.contains_key(name))
+        {
+            let scope_depth = self.tempenv_frame_snapshots[tempenv_idx].scope_depth;
+            if local_index.is_none_or(|li| scope_depth > li) {
+                if let Some((prev_env, prev_typed, prev_attrs)) =
+                    self.tempenv_frame_snapshots[tempenv_idx].saved.remove(name)
+                {
+                    self.tempenv_frame_snapshots[tempenv_idx]
+                        .unset_names
+                        .insert(name.to_string());
+                    if let Some(&mark) = self.tempenv_marks.get(tempenv_idx) {
+                        if let Some(pos) = self.tempenv_names[mark..]
+                            .iter()
+                            .rposition(|saved| saved == name)
+                        {
+                            self.tempenv_names.remove(mark + pos);
+                        }
+                    }
+                    restore_optional_shell_var(&mut self.shell_state.env_vars, name, prev_env);
+                    self.shell_state.variables.remove(name);
+                    if let Some(variable) = prev_typed {
+                        let _ = self.shell_state.variables.set(name.to_string(), variable);
+                    }
+                    set_var_attrs(&mut self.shell_state.env_vars, name, prev_attrs);
+                    if matches!(name, "IGNOREEOF" | "ignoreeof") {
+                        crate::builtins::set::sync_shell_option_flag(
+                            &mut self.shell_state.env_vars,
+                            "ignoreeof",
+                            false,
+                        );
+                    }
+                    return true;
+                }
+            }
+        }
         let Some(current_scope_index) = self.shell_state.local_var_scopes.len().checked_sub(1)
         else {
             return false;
         };
-        let Some(scope_index) = self.visible_local_scope_index(name) else {
+        let Some(scope_index) = local_index else {
             return false;
         };
         // GNU variables.c:3984-4001 makunbound: unsetting a local in its own
@@ -279,6 +324,91 @@ impl Executor {
         crate::builtins::shopt::compatibility_level(&self.shell_state.env_vars)
     }
 
+    /// Associative twin of `unset_indexed_element_in_place` (assoc.c
+    /// assoc_remove: one hash unlink).
+    fn unset_assoc_element_in_place(&mut self, name: &str, key: &str) -> bool {
+        let state = &mut self.shell_state;
+        if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
+            return false;
+        }
+        let Some(crate::shell::ShellValue::AssociativeArray(cell)) =
+            state.variables.get(name).map(|variable| &variable.value)
+        else {
+            return false;
+        };
+        let Some(element) = cell.get(key) else {
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && !matches!(key, "@" | "*");
+        };
+        if !crate::executor::arrays::remove_assoc_mirror_segment(
+            &mut state.env_vars,
+            name,
+            key,
+            element,
+            cell.len(),
+        ) {
+            return false;
+        }
+        if !matches!(
+            state.variables.remove_associative_element(name, key),
+            Ok(Some(_))
+        ) {
+            crate::executor::arrays::drop_typed_assoc_array(&mut state.variables, name);
+        }
+        self.note_typed_cell_synced(name);
+        true
+    }
+
+    /// One-element unset as GNU does it (array.c:611 array_remove): drop the
+    /// node from a live structured cell and its segment from the mirror,
+    /// leaving every other element unparsed and unrendered. `false` means
+    /// nothing changed and the full parse/render path must run.
+    fn unset_indexed_element_in_place(&mut self, name: &str, index: i128) -> bool {
+        let state = &mut self.shell_state;
+        // The same trust gate the typed element reads use.
+        if state.env_vars.array_cells_dirty() && !state.env_vars.cell_is_fresh(name) {
+            return false;
+        }
+        let Some((count, max)) = state.variables.indexed_array_shape(name) else {
+            return false;
+        };
+        // A negative subscript counts back from one past the maximum index.
+        let resolved = if index >= 0 {
+            index
+        } else {
+            match max {
+                Some(max) => i128::from(max) + 1 + index,
+                None => return false,
+            }
+        };
+        let (Ok(typed), Ok(position)) = (i64::try_from(resolved), usize::try_from(resolved)) else {
+            return false;
+        };
+        let Some(element) = state.variables.indexed_element(name, typed) else {
+            // Nothing is bound there; on a canonical string a rewrite would
+            // change nothing either.
+            return state.env_vars.is_canonical_array(name) && resolved >= 0;
+        };
+        if !crate::executor::arrays::remove_indexed_mirror_segment(
+            &mut state.env_vars,
+            name,
+            position,
+            element,
+            count,
+        ) {
+            return false;
+        }
+        if !matches!(
+            state.variables.remove_indexed_element(name, typed),
+            Ok(Some(_))
+        ) {
+            crate::executor::arrays::drop_typed_indexed_array(&mut state.variables, name);
+        }
+        self.note_typed_cell_synced(name);
+        true
+    }
+
     pub(in crate::executor) fn unset_array_element(
         &mut self,
         name: &str,
@@ -332,7 +462,11 @@ impl Executor {
             self.sync_dynamic_assoc_vars();
             return Some(0);
         }
-        let current = self.shell_state.env_vars.get(array_name).cloned()?;
+        // Borrowed until a path needs to rewrite it: a one-element unset
+        // must not copy the whole array.
+        if !self.shell_state.env_vars.contains_key(array_name) {
+            return None;
+        }
 
         // GNU unset.def:975-977: with shell_compatibility_level <= 51
         // (BASH_COMPAT=51 or lower) unset passes VA_ALLOWALL, and
@@ -343,7 +477,11 @@ impl Executor {
             && self.shell_compatibility_level() <= 51
             && (is_marked_var(&self.shell_state.env_vars, ASSOC_VARS, array_name)
                 || is_marked_array_var(&self.shell_state.env_vars, array_name)
-                || is_array_storage(&current))
+                || self
+                    .shell_state
+                    .env_vars
+                    .get(array_name)
+                    .is_some_and(|value| is_array_storage(value)))
         {
             self.shell_state.env_vars.remove(array_name);
             crate::executor::local_helpers::remove_session_env(array_name);
@@ -402,6 +540,10 @@ impl Executor {
                 diag.flush_with(|| self.diagnostic_prolog());
                 return Some(1);
             }
+            if self.unset_assoc_element_in_place(array_name, &key) {
+                return Some(0);
+            }
+            let current = self.shell_state.env_vars.get(array_name).cloned()?;
             let mut entries = assoc_entries(&current);
             let before = entries.len();
             entries.retain(|(entry_key, _)| *entry_key != key);
@@ -420,7 +562,12 @@ impl Executor {
             return Some(0);
         }
 
-        if is_marked_array_var(&self.shell_state.env_vars, array_name) || is_array_storage(&current)
+        if is_marked_array_var(&self.shell_state.env_vars, array_name)
+            || self
+                .shell_state
+                .env_vars
+                .get(array_name)
+                .is_some_and(|value| is_array_storage(value))
         {
             // GNU unbind_array_element (arrayfunc.c:1180-1200): with the
             // default compat level (> 51), `unset arr[*]` / `unset arr[@]`
@@ -471,9 +618,14 @@ impl Executor {
                     return Some(1);
                 }
             };
+            if array_name != "PIPESTATUS" && self.unset_indexed_element_in_place(array_name, index)
+            {
+                return Some(0);
+            }
             // GNU arrayfunc.c:1207-1211: negative subscripts to indexed arrays
             // count back from end; if still negative, report "bad array
             // subscript" via builtin_error ("[%s]: %s", sub, ...).
+            let current = self.shell_state.env_vars.get(array_name).cloned()?;
             let Some(resolved) = resolve_indexed_array_subscript(&current, index) else {
                 // Same A3-R1 fix as the assoc arm above: through
                 // the Diag, never the process stderr.

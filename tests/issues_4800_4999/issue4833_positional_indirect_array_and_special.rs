@@ -238,3 +238,209 @@ printf '<%s>\n' ''"${!ref@U}"
         "<A>\n<B>\n<C>\n<D>\n---\n<A B>\n<C D>\n"
     );
 }
+
+#[test]
+fn issue4833_indirect_special_targets_honor_nounset() {
+    let out = run_script(
+        r#"
+set -u
+false
+set -- '?'
+printf 'q=<%s>\n' "${!1}"
+set -- '#'
+printf 'n=<%s>\n' "${!1}"
+set -- '-'
+flags="${!1}"
+case "$flags" in *u*) echo 'dash=ok' ;; *) echo "dash=bad:$flags" ;; esac
+set -- '$'
+pid="${!1}"
+test -n "$pid" && test "$pid" = "$$" && echo 'pid=ok'
+set -- '@'
+printf 'at=<%s>\n' "${!1}"
+set -- '*'
+printf 'star=<%s>\n' "${!1}"
+v='?'
+printf 'vq=<%s>\n' "${!v}"
+v='@'
+set --
+printf 'empty_at=<%s>\n' "${!v}"
+true & wait
+set -- '!'
+bg="${!1}"
+test -n "$bg" && echo 'bang_set=ok'
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "q=<0>\nn=<1>\ndash=ok\npid=ok\nat=<@>\nstar=<*>\nvq=<0>\nempty_at=<>\nbang_set=ok\n"
+    );
+
+    // Unset `$!` and empty `$*` remain unbound under `set -u` (GNU bash 5.2).
+    let unset_bang = run_script(r#"set -u; set -- '!'; printf '<%s>\n' "${!1}""#);
+    assert!(!unset_bang.status.success());
+
+    let empty_star = run_script(r#"v='*'; set --; set -u; printf '<%s>\n' "${!v}""#);
+    assert!(!empty_star.status.success());
+}
+
+#[test]
+fn issue4833_embedded_quoted_indirect_array_and_at_preserve_boundaries() {
+    let out = run_script(
+        r#"
+arr=(ab ac)
+set -- 'arr[@]'
+printf '<%s>|' "P${!1}S"; echo
+printf '<%s>|' "P${!1//a/A}S"; echo
+printf '<%s>|' "P${!1#a}S"; echo
+printf '<%s>|' "P${!1^^}S"; echo
+printf '<%s>|' "P${!1@Q}S"; echo
+printf '<%s>|' "P${arr[@]@Q}S"; echo
+arr=(ab cd ef)
+printf '<%s>|' "P${!1:0:2}S"; echo
+set -- '@' ab ac ef
+printf '<%s>|' "P${!1}S"; echo
+printf '<%s>|' "P${!1//a/A}S"; echo
+printf '<%s>|' "P${!1:2:2}S"; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        concat!(
+            "<Pab>|<acS>|\n",
+            "<PAb>|<AcS>|\n",
+            "<Pb>|<cS>|\n",
+            "<PAB>|<ACS>|\n",
+            "<P'ab'>|<'ac'S>|\n",
+            "<P'ab'>|<'ac'S>|\n",
+            "<Pab>|<cdS>|\n",
+            "<P@>|<ab>|<ac>|<efS>|\n",
+            "<P@>|<Ab>|<Ac>|<efS>|\n",
+            "<Pab>|<acS>|\n",
+        )
+    );
+}
+
+#[test]
+fn issue4833_indirect_array_default_operators_preserve_boundaries() {
+    let out = run_script(
+        r#"
+arr=(ab cd)
+set -- 'arr[@]'
+ref='arr[@]'
+printf '<%s>|' "${!1:-Z}"; echo
+printf '<%s>|' "${!1-Z}"; echo
+printf '<%s>|' "P${!1:-Z}S"; echo
+printf '<%s>|' "P${!1-Z}S"; echo
+printf '<%s>|' "${!ref:-Z}"; echo
+printf '<%s>|' "P${!ref:-Z}S"; echo
+printf '<%s>|' "P${arr[@]:-Z}S"; echo
+arr=()
+printf '<%s>|' "${!1:-Z}"; echo
+printf '<%s>|' "P${!1:-Z}S"; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        concat!(
+            "<ab>|<cd>|\n",
+            "<ab>|<cd>|\n",
+            "<Pab>|<cdS>|\n",
+            "<Pab>|<cdS>|\n",
+            "<ab>|<cd>|\n",
+            "<Pab>|<cdS>|\n",
+            "<Pab>|<cdS>|\n",
+            "<Z>|\n",
+            "<PZS>|\n",
+        )
+    );
+}
+
+#[test]
+fn issue4833_coderabbit_embedded_list_default_indirect_split_and_key_list() {
+    let out = run_script(
+        r#"
+# 1. Earliest operator wins in embedded list default (`-` before `:-` in RHS)
+arr=(x y)
+printf '<%s>' "${arr[@]-a:-b}"; echo
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+printf '<%s>' "P${arr[@]:-a-b}S"; echo
+unset arr
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+arr=()
+printf '<%s>' "P${arr[@]-a:-b}S"; echo
+printf '<%s>' "P${arr[@]:-a-b}S"; echo
+
+# 2. Embedded list-default fallback with shell metacharacters in scalar RHS
+arr=()
+v=VALUE
+printf '<%s>' "P${arr[@]:-a;b$v}S"; echo
+printf '<%s>' "P${arr[@]:-"a;b$v"}S"; echo
+printf '<%s>' "P${arr[@]:-a b $v}S"; echo
+
+# 3. Unquoted embedded indirect transform/pattern/patsub/casemod defers IFS splitting until after affix attachment
+(
+    IFS=:
+    arr=('a:')
+    ref='arr[@]'
+    printf '<%s>' P${!ref@U}S; echo
+    arr=('a:b' 'c:d')
+    printf '<%s>' P${!ref@U}S; echo
+    arr=('a:b')
+    printf '<%s>' P${!ref#a}S; echo
+    printf '<%s>' P${!ref/a/X}S; echo
+    printf '<%s>' P${!ref^^}S; echo
+)
+
+# 4. Plain indirect key-list forms `${!name[@]}` / `${!name[*]}` stay key lists
+arr=(ab cd)
+ref='arr[@]'
+printf '<%s>' "P${!ref[@]}S"; echo
+printf '<%s>' "P${!ref[*]}S"; echo
+printf '<%s>' P${!ref[@]}S; echo
+printf '<%s>' P${!ref[*]}S; echo
+"#,
+    );
+    assert!(
+        out.status.success(),
+        "stderr={:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        concat!(
+            "<x><y>\n",
+            "<Px><yS>\n",
+            "<Px><yS>\n",
+            "<Pa:-bS>\n",
+            "<Pa:-bS>\n",
+            "<Pa-bS>\n",
+            "<Pa;bVALUES>\n",
+            "<Pa;bVALUES>\n",
+            "<Pa b VALUES>\n",
+            "<PA><S>\n",
+            "<PA><B><C><DS>\n",
+            "<P><bS>\n",
+            "<PX><bS>\n",
+            "<PA><BS>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+            "<P0S>\n",
+        )
+    );
+}

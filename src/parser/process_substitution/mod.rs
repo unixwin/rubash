@@ -1,0 +1,273 @@
+use super::{parse, ProcessSubstitution};
+use crate::lexer::{Token, TokenKind};
+
+mod targets;
+use targets::delimiter_metadata;
+pub(super) use targets::{
+    append_process_substitution_redirect_target, collect_process_substitution_target,
+    combined_process_substitution_redirect_target, input_process_substitution_after_err_redirect,
+    output_process_substitution_redirect_target, output_process_substitution_word_target,
+    stderr_process_substitution_redirect_target,
+};
+
+mod raw_spans;
+use raw_spans::embedded_procsub_close;
+pub(crate) use raw_spans::{
+    raw_word_has_unquoted_process_substitution, verbatim_process_substitution_span,
+};
+
+pub(super) fn process_substitution_redirect_target(
+    tokens: &[Token],
+    redirect_index: usize,
+) -> Option<(ProcessSubstitution, usize)> {
+    if tokens.get(redirect_index)?.kind != TokenKind::RedirectIn {
+        return None;
+    }
+
+    let mut index = redirect_index + 1;
+    if !tokens
+        .get(index)
+        .is_some_and(|token| token.kind == TokenKind::RedirectIn)
+        || !tokens
+            .get(index + 1)
+            .is_some_and(|token| token.kind == TokenKind::Keyword && token.value == "(")
+    {
+        return None;
+    }
+    index += 2;
+
+    collect_process_substitution_target(tokens, index)
+}
+
+/// `<> <(:)` — the read-write operator (tokenized as RedirectOut with a
+/// `<>`-suffixed value) followed by an INPUT process-substitution word.
+/// GNU parse.y's redirection grammar takes any WORD after LESS_GREATER
+/// (`LESS_GREATER WORD`, the `<>` production), and read_token lexes a
+/// word-initial `<(` as a process substitution — make_redirection then
+/// carries r_input_output with the substitution as the filename. The
+/// pbb read_sleep idiom `read -rt 0.1 <> <(:)` (rubash#325) relies on it:
+/// fd 0 binds read-write onto the empty pipe so `read -t` times out.
+pub(super) fn read_write_process_substitution_redirect_target(
+    tokens: &[Token],
+    redirect_index: usize,
+) -> Option<(ProcessSubstitution, usize)> {
+    let operator = tokens.get(redirect_index)?;
+    if operator.kind != TokenKind::RedirectOut || !operator.value.ends_with("<>") {
+        return None;
+    }
+
+    let mut index = redirect_index + 1;
+    if !tokens
+        .get(index)
+        .is_some_and(|token| token.kind == TokenKind::RedirectIn)
+        || !tokens
+            .get(index + 1)
+            .is_some_and(|token| token.kind == TokenKind::Keyword && token.value == "(")
+    {
+        return None;
+    }
+    index += 2;
+
+    collect_process_substitution_target(tokens, index)
+}
+
+pub(super) fn process_substitution_word_target(
+    tokens: &[Token],
+    redirect_index: usize,
+) -> Option<(ProcessSubstitution, usize)> {
+    if tokens.get(redirect_index)?.kind != TokenKind::RedirectIn
+        || !tokens
+            .get(redirect_index + 1)
+            .is_some_and(|token| token.kind == TokenKind::Keyword && token.value == "(")
+    {
+        return None;
+    }
+
+    collect_process_substitution_target(tokens, redirect_index + 2)
+}
+
+pub(super) fn any_process_substitution_word_target(
+    tokens: &[Token],
+    redirect_index: usize,
+) -> Option<(ProcessSubstitution, usize)> {
+    process_substitution_word_target(tokens, redirect_index)
+        .or_else(|| output_process_substitution_word_target(tokens, redirect_index))
+}
+
+pub(super) fn process_substitutions_in_word_with_raw(
+    word: &str,
+    raw: &str,
+) -> Vec<ProcessSubstitution> {
+    // Provably-empty admission (rubash#117 whitelist discipline): every
+    // production this scan can find requires the trigger byte below, so its
+    // absence proves the empty answer and skips the char collect + walk.
+    // GNU anchor: parse.y:5305 read_token_word reads a word once; GNU runs
+    // NO per-word expansion scans at parse time at all (subst.c analyzes at
+    // execution) — this port's scans are the executor-facing metadata
+    // source, and the gate only skips scans that cannot match.
+    if !raw.contains('(') {
+        return Vec::new();
+    }
+
+    if !raw_word_has_unquoted_process_substitution(raw) {
+        return Vec::new();
+    }
+
+    let tokens = crate::lexer::tokenize(word);
+    let mut substitutions = Vec::new();
+    let mut index = 0usize;
+
+    while index < tokens.len() {
+        if let Some((substitution, next_index)) =
+            any_process_substitution_word_target(&tokens, index)
+        {
+            substitutions.push(substitution);
+            index = next_index + 1;
+        } else {
+            index += 1;
+        }
+    }
+
+    // GNU subst.c:11349-11378 (expand_word_internal, cases '<'/'>'): an
+    // unquoted `<('/`>(' ANYWHERE in the word — not just word-initial — is
+    // extracted by extract_process_subst (subst.c:1311) and executed by
+    // process_substitute (subst.c:6362), its `/dev/fd/N` result spliced into
+    // the expanding word (`echo p<(echo x)q` -> `p/dev/fd/63q`,
+    // rubash#339). The token-shape scan above finds only word-initial
+    // substitutions; this raw-anchored scan owns the embedded spans (start
+    // > 0, so a word-initial `<(` already found above is not duplicated).
+    // The span text comes from the RAW word: the body keeps its own quoting
+    // the same way GNU pulls the span out of the word string before quote
+    // removal.
+    substitutions.extend(embedded_process_substitutions_in_raw(raw));
+
+    substitutions
+}
+
+/// End index (just past the closer) of the `$`-introduced group whose
+/// `$` sits at `dollar` in `chars` — `$(`/`${`/`$[` — or None when the
+/// `$` introduces no group or the group never closes. GNU
+/// expand_word_internal consumes these units whole in its `$` arm
+/// (subst.c:10915 extract_arithmetic_subst for `$((`, the comsub and
+/// brace arms likewise), so a `<`/`>` inside one is data for the inner
+/// construct and never reaches the `<`/`>` process-substitution arms
+/// (subst.c:11365-11378) at this word's level. The balanced skip is
+/// the lexer's own parse_matched_pair walker (dollar_word_group_len),
+/// the same rules the P_ARITH span scan uses (rubash#2648:
+/// `$(( 4>(2+3) ? 1 : 32))` executed `2+3` as a command).
+fn dollar_group_end(chars: &[char], dollar: usize) -> Option<usize> {
+    let (open, close) = match chars.get(dollar + 1) {
+        Some('(') => ('(', ')'),
+        Some('{') => ('{', '}'),
+        Some('[') => ('[', ']'),
+        _ => return None,
+    };
+    crate::lexer::dollar_word_group_len(chars, dollar + 1, open, close)
+}
+
+/// End index (just past the closing backquote) of the backquote command
+/// substitution whose opening backquote sits at `tick` in `chars` — or
+/// None when the span never closes. GNU expand_word_internal consumes
+/// a backquote unit whole in its own switch arm (subst.c:11572: the
+/// body is pulled out by string_extract and executed by
+/// command_substitute, subst.c:7143), so a `<`/`>` inside one is data
+/// for the inner command text and never reaches the `<`/`>`
+/// process-substitution arms (subst.c:11364-11378) at this word's
+/// level — the same opacity the `$` arm gives `$(`/`${`/`$[`
+/// (dollar_group_end, rubash#3132), extended to the backquote group
+/// (rubash#3337). The span walk is the lexer's own backquote walker
+/// (skip_backtick_corrected), the same rules the tokenizer uses.
+/// Unlike the `$` groups, a backquote span also opens inside double
+/// quotes (the backquote arm is not suppressed by Q_DOUBLE_QUOTES —
+/// only the `<`/`>` arms are), so the skip arms gate on `!single`
+/// only; skipping there also keeps a `"` in the body from corrupting
+/// the walker's quote state.
+fn backquote_group_end(chars: &[char], tick: usize) -> Option<usize> {
+    crate::lexer::skip_backtick_corrected(chars, tick)
+}
+
+/// Quote-aware extraction of every UNQUOTED `<(`/`>(` span at raw offset > 0
+/// (word-initial spans belong to the token-shape scan in
+/// process_substitutions_in_word_with_raw). The paren matcher honors the
+/// same quote/escape/nesting rules as GNU parse_matched_pair (parse.y:3877)
+/// reached from the read_token_word shellexp arm (parse.y:5490-5524).
+fn embedded_process_substitutions_in_raw(raw: &str) -> Vec<ProcessSubstitution> {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut substitutions = Vec::new();
+    let mut index = 0usize;
+    let mut single = false;
+    let mut double = false;
+    let mut escaped = false;
+    while index < chars.len() {
+        let ch = chars[index];
+        if escaped {
+            escaped = false;
+            index += 1;
+            continue;
+        }
+        if ch == '\\' && !single {
+            escaped = true;
+            index += 1;
+            continue;
+        }
+        if ch == '\'' && !double {
+            single = !single;
+            index += 1;
+            continue;
+        }
+        if ch == '"' && !single {
+            double = !double;
+            index += 1;
+            continue;
+        }
+        if !single && !double && ch == '$' {
+            // A `$(`/`${`/`$[` unit is opaque at this word's level
+            // (dollar_group_end): its interior belongs to the inner
+            // construct's own scan.
+            if let Some(end) = dollar_group_end(&chars, index) {
+                index = end;
+                continue;
+            }
+        }
+        if !single && ch == '`' {
+            // A backquote unit is opaque at this word's level
+            // (backquote_group_end): its interior is the inner
+            // command text, whose own execution materializes any
+            // process substitution inside it.
+            if let Some(end) = backquote_group_end(&chars, index) {
+                index = end;
+                continue;
+            }
+        }
+        if !single
+            && !double
+            && matches!(ch, '<' | '>')
+            && chars.get(index + 1) == Some(&'(')
+            && index > 0
+        {
+            if let Some(end) = embedded_procsub_close(&chars, index + 2) {
+                let source: String = chars[index + 2..end].iter().collect();
+                let operator = if ch == '>' { ">" } else { "<" };
+                let target: String = chars[index..=end].iter().collect();
+                substitutions.push(ProcessSubstitution {
+                    target,
+                    open_delimiter_metadata: delimiter_metadata(&format!("{operator}(")),
+                    open_delimiter: format!("{operator}("),
+                    operator: operator.to_string(),
+                    operator_metadata: delimiter_metadata(operator),
+                    source: source.clone(),
+                    close_delimiter_metadata: delimiter_metadata(")"),
+                    close_delimiter: ")".to_string(),
+                    commands: parse(&crate::lexer::tokenize(&source)).commands,
+                    output: ch == '>',
+                    word_index: None,
+                    redirect_fd: None,
+                });
+                index = end + 1;
+                continue;
+            }
+        }
+        index += 1;
+    }
+    substitutions
+}

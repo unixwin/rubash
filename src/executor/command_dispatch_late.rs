@@ -256,9 +256,11 @@ impl Executor {
             }
         }
         // rubash#2036 S3: the name set is the registry's SimpLate
-        // projection (command_registry::LATE_DISPATCH); the slot
-        // match carries the historical per-name bodies verbatim and
-        // preserves the historical arm order — in particular the
+        // projection (command_registry::LATE_DISPATCH); the funnel-only
+        // arms keep their historical bodies, the twenty ordinary arms
+        // shared with the `command` re-dispatch live in
+        // `execute_shared_late_slot` (rubash#4204 slice 1), and the
+        // historical arm order is preserved — in particular the
         // function guard arm keeps its position between the ordinary
         // slots and the hidden fast-path slots (uname/arch/stty).
         match late_dispatch_slot(word) {
@@ -300,69 +302,36 @@ impl Executor {
                 }
             }
             Some(LateSlot::Shift) => self.execute_shift_command(cmd),
-            Some(LateSlot::Times) => self.execute_status_builtin(cmd, Executor::execute_times),
-            Some(LateSlot::Caller) => self.execute_status_builtin(cmd, Executor::execute_caller),
-            Some(LateSlot::Jobs) => self.execute_status_builtin(cmd, Executor::execute_jobs),
-            Some(LateSlot::Disown) => self.execute_status_builtin(cmd, Executor::execute_disown),
-            Some(LateSlot::Wait) => self.execute_status_builtin(cmd, Executor::execute_wait),
-            Some(LateSlot::Fg) => {
-                self.execute_job_control_builtin(cmd, crate::builtins::fg_bg::JobControlBuiltin::Fg)
-            }
-            Some(LateSlot::Bg) => {
-                self.execute_job_control_builtin(cmd, crate::builtins::fg_bg::JobControlBuiltin::Bg)
-            }
-            Some(LateSlot::Suspend) => self.execute_status_builtin(cmd, Executor::execute_suspend),
-            Some(LateSlot::History) => self.execute_status_builtin(cmd, Executor::execute_history),
-            Some(LateSlot::Bind) => self.execute_status_builtin(cmd, Executor::execute_bind),
-            Some(LateSlot::Fc) => self.execute_status_builtin(cmd, Executor::execute_fc),
-            Some(LateSlot::Complete) => self.execute_completion_builtin_status(
-                cmd,
-                crate::builtins::complete::CompletionBuiltin::Complete,
-            ),
-            Some(LateSlot::Compgen) => self.execute_completion_builtin_status(
-                cmd,
-                crate::builtins::complete::CompletionBuiltin::Compgen,
-            ),
-            Some(LateSlot::Compopt) => self.execute_completion_builtin_status(
-                cmd,
-                crate::builtins::complete::CompletionBuiltin::Compopt,
-            ),
+            // rubash#4204 slice 1: the twenty ordinary arms the
+            // `command` re-dispatch claims share ONE body set with
+            // this funnel — `execute_shared_late_slot` below; the
+            // `command`-prefix face (command_no_alias_late.rs)
+            // delegates to the same function.
+            Some(
+                slot @ (LateSlot::Times
+                | LateSlot::Caller
+                | LateSlot::Jobs
+                | LateSlot::Disown
+                | LateSlot::Wait
+                | LateSlot::Fg
+                | LateSlot::Bg
+                | LateSlot::Suspend
+                | LateSlot::History
+                | LateSlot::Bind
+                | LateSlot::Fc
+                | LateSlot::Complete
+                | LateSlot::Compgen
+                | LateSlot::Compopt
+                | LateSlot::Trap
+                | LateSlot::Type
+                | LateSlot::Test
+                | LateSlot::TestBracket
+                | LateSlot::Dirname
+                | LateSlot::Basename),
+            ) => self.execute_shared_late_slot(cmd, slot),
             Some(LateSlot::Time) => {
                 self.execute_time_command_node(cmd)?;
                 Ok(())
-            }
-            Some(LateSlot::Trap) => self.execute_status_builtin(cmd, Executor::execute_trap),
-            Some(LateSlot::Type) => {
-                // niubash #108: route every invocation through the buffered
-                // path. Command substitution (`$(type -t ls)`) swaps in
-                // `stdout_capture` above this layer and is NOT visible to
-                // `command_has_output_redirects`, so gating on explicit
-                // redirects leaked the description to the process stdout.
-                // `execute_type_with_io` also handles the disabled-builtin
-                // state (`enable -n type`) internally.
-                self.execute_status_builtin(cmd, Executor::execute_type_redirected)
-            }
-            Some(LateSlot::Test) => {
-                if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, "test") {
-                    self.execute_external(cmd)
-                } else {
-                    // rubash#2131: GNU applies the command's own
-                    // redirections before the builtin runs (redir.c
-                    // do_redirections) — the other two test entries
-                    // (builtin_direct_command, command_no_alias_late)
-                    // already open them via this walk; without it the
-                    // fd-1 target existed only once the buffered writer
-                    // emitted, so the fd-fact sync's own-redirect
-                    // overlay stated a file that was not there yet.
-                    self.execute_test_builtin(cmd, false)
-                }
-            }
-            Some(LateSlot::TestBracket) => {
-                if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, "[") {
-                    self.execute_external(cmd)
-                } else {
-                    self.execute_test_builtin(cmd, true)
-                }
             }
             Some(LateSlot::Conditional) => {
                 // GNU has no `[[` builtin: the word only works when the parser
@@ -475,27 +444,6 @@ impl Executor {
                 }
                 Ok(())
             }
-            Some(LateSlot::Dirname) => {
-                // The fast paths emulate external commands: when the
-                // name does not resolve (PATH unset, rubash#1126; or a
-                // set PATH without it, rubash#1545) they must not run.
-                self.execute_fastpath_or_external(
-                    cmd,
-                    "dirname",
-                    Executor::try_execute_dirname_fast_path,
-                    |env_vars, name| {
-                        super::execution_misc::record_fastpath_command_resolution(env_vars, name)
-                    },
-                )
-            }
-            Some(LateSlot::Basename) => self.execute_fastpath_or_external(
-                cmd,
-                "basename",
-                Executor::try_execute_basename_fast_path,
-                |env_vars, name| {
-                    super::execution_misc::record_fastpath_command_resolution(env_vars, name)
-                },
-            ),
             // Bash posix-mode notes (item 19): in POSIX mode a function whose
             // name contains a slash is never executed — the word falls
             // through to the PATH search (`a/b` -> command not found, 127),
@@ -511,14 +459,127 @@ impl Executor {
             // named `uname`/`arch` must keep winning over the engine
             // builtin. The `command`-builtin path (command_no_alias_late)
             // bypasses functions by definition and dispatches directly.
-            Some(LateSlot::Uname) => {
+            // rubash#4204 slice 1: the hidden three share the same body
+            // set (execute_shared_late_slot); the guard arm above keeps
+            // its position, so a shell function named uname/arch/stty
+            // still wins over the engine claim (rubash#154).
+            Some(slot @ (LateSlot::Uname | LateSlot::Arch | LateSlot::Stty)) => {
+                self.execute_shared_late_slot(cmd, slot)
+            }
+            _ => self.execute_external(cmd),
+        }
+    }
+
+    /// The per-name bodies shared between this funnel and the
+    /// `command`-builtin re-dispatch (command_no_alias_late.rs;
+    /// rubash#4204 slice 1): one body set for the 23 CmdLate slots,
+    /// not two. The funnel calls the ordinary twenty from its match
+    /// arm ahead of the function guard and the hidden three after it
+    /// (rubash#154); the `command` face calls it for both groups,
+    /// functions being bypassed by definition there. The `test`/`[`
+    /// disabled checks are funnel-shaped and inert under `command`:
+    /// that face's entry (command_no_alias.rs) already routed a
+    /// disabled word to `execute_external` ahead of the late
+    /// fallback, so the re-check never fires there.
+    pub(in crate::executor) fn execute_shared_late_slot(
+        &mut self,
+        cmd: &CommandNode,
+        slot: LateSlot,
+    ) -> Result<(), ExecuteError> {
+        match slot {
+            LateSlot::Times => self.execute_status_builtin(cmd, Executor::execute_times),
+            LateSlot::Caller => self.execute_status_builtin(cmd, Executor::execute_caller),
+            LateSlot::Jobs => self.execute_status_builtin(cmd, Executor::execute_jobs),
+            LateSlot::Disown => self.execute_status_builtin(cmd, Executor::execute_disown),
+            LateSlot::Wait => self.execute_status_builtin(cmd, Executor::execute_wait),
+            LateSlot::Fg => {
+                self.execute_job_control_builtin(cmd, crate::builtins::fg_bg::JobControlBuiltin::Fg)
+            }
+            LateSlot::Bg => {
+                self.execute_job_control_builtin(cmd, crate::builtins::fg_bg::JobControlBuiltin::Bg)
+            }
+            LateSlot::Suspend => self.execute_status_builtin(cmd, Executor::execute_suspend),
+            LateSlot::History => self.execute_status_builtin(cmd, Executor::execute_history),
+            LateSlot::Bind => self.execute_status_builtin(cmd, Executor::execute_bind),
+            LateSlot::Fc => self.execute_status_builtin(cmd, Executor::execute_fc),
+            LateSlot::Complete => self.execute_completion_builtin_status(
+                cmd,
+                crate::builtins::complete::CompletionBuiltin::Complete,
+            ),
+            LateSlot::Compgen => self.execute_completion_builtin_status(
+                cmd,
+                crate::builtins::complete::CompletionBuiltin::Compgen,
+            ),
+            LateSlot::Compopt => self.execute_completion_builtin_status(
+                cmd,
+                crate::builtins::complete::CompletionBuiltin::Compopt,
+            ),
+            LateSlot::Trap => self.execute_status_builtin(cmd, Executor::execute_trap),
+            LateSlot::Type => {
+                // niubash #108: always the buffered path — see the
+                // funnel comment above. Command substitution is not an
+                // explicit redirect, so the old gate leaked
+                // `$(type -t ls)` output to the process stdout.
+                self.execute_status_builtin(cmd, Executor::execute_type_redirected)
+            }
+            LateSlot::Test => {
+                if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, "test") {
+                    self.execute_external(cmd)
+                } else {
+                    // rubash#2131: GNU applies the command's own
+                    // redirections before the builtin runs (redir.c
+                    // do_redirections) — the other two test entries
+                    // (builtin_direct_command, command_no_alias_late)
+                    // already open them via this walk; without it the
+                    // fd-1 target existed only once the buffered writer
+                    // emitted, so the fd-fact sync's own-redirect
+                    // overlay stated a file that was not there yet.
+                    self.execute_test_builtin(cmd, false)
+                }
+            }
+            LateSlot::TestBracket => {
+                if crate::builtins::enable::is_disabled(&self.shell_state.env_vars, "[") {
+                    self.execute_external(cmd)
+                } else {
+                    self.execute_test_builtin(cmd, true)
+                }
+            }
+            LateSlot::Dirname => {
+                // The fast paths emulate external commands: when the
+                // name does not resolve (PATH unset, rubash#1126; or a
+                // set PATH without it, rubash#1545) they must not run.
+                self.execute_fastpath_or_external(
+                    cmd,
+                    "dirname",
+                    Executor::try_execute_dirname_fast_path,
+                    |env_vars, name| {
+                        super::execution_misc::record_fastpath_command_resolution(env_vars, name)
+                    },
+                )
+            }
+            LateSlot::Basename => self.execute_fastpath_or_external(
+                cmd,
+                "basename",
+                Executor::try_execute_basename_fast_path,
+                |env_vars, name| {
+                    super::execution_misc::record_fastpath_command_resolution(env_vars, name)
+                },
+            ),
+            LateSlot::Uname => {
                 // The stand-down decision is the registry row's
                 // two-axis policy (ScriptYield/FailClosed, #2104),
                 // not a per-name check.
                 self.execute_identity_tool_or_external(cmd, "uname")
             }
-            Some(LateSlot::Arch) => self.execute_identity_tool_or_external(cmd, "arch"),
-            Some(LateSlot::Stty) => self.execute_console_mode_tool_or_external(cmd),
+            LateSlot::Arch => self.execute_identity_tool_or_external(cmd, "arch"),
+            LateSlot::Stty => self.execute_console_mode_tool_or_external(cmd),
+            // The funnel-only slots (`let`, `umask`, `ulimit`, `unset`,
+            // `read`, `mapfile`/`readarray`, `shift`, `time`, `[[`,
+            // `((`) never route here: the funnel claims them in its own
+            // match, and the `command` face's claim table
+            // (CMD_LATE_DISPATCH) excludes them. The sink keeps the
+            // match total; a stray arrival declines to the same
+            // external fallback the funnel's `_` arm would take.
             _ => self.execute_external(cmd),
         }
     }

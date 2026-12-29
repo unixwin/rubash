@@ -75,5 +75,5 @@ eco chain) is #3033's decision. This pin deliberately adds no CI job;
 it runs wherever the full integration-test set runs:
 
 ```
-cargo test --test issues_2800_2999 issue2906_mvdan_sh_execution_differential
+cargo test --test issues_2500_2699 issue2906_mvdan_sh_execution_differential
 ```

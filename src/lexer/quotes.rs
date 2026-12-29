@@ -206,7 +206,11 @@ pub(crate) fn cook_double_quoted_segment(body: &str) -> String {
         if chars[index] == '\'' {
             out.push(crate::executor::markers::DATA_SQUOTE);
         } else {
-            out.push(chars[index]);
+            // The body is raw source text handed to a pattern builder: a
+            // literal byte colliding with a transport carrier is data and
+            // rides owner-tagged (rubash#3816; GNU parse.y:5695-5700
+            // got_character, reached from the double-quote scanner too).
+            super::ansi::push_tagged_source_char(&mut out, chars[index]);
         }
         index += 1;
     }
@@ -2230,7 +2234,16 @@ fn copy_braced_parameter_inner_cursor<'a>(
         // Original counts consumed CHARS of `wrapped[..scan.end]` minus the
         // synthetic '$' and re-pushes them; the same bytes are `rest[..take]`.
         let take = scan.end.saturating_sub(1).min(rest.len());
-        out.push_str(&rest[..take]);
+        // The body is SOURCE text handed to the expansion stage as
+        // transport without passing through the dequote walk, so the
+        // walk's entry contract applies here (rubash#3816): a literal
+        // byte that collides with a transport carrier is owner-tagged as
+        // a raw-byte marker pair instead of riding bare. GNU read_token_word
+        // routes every character of the body through got_character
+        // (parse.y:5695-5700), which puts a CTLESC in front of a raw
+        // CTLESC/CTLNUL byte for the same reason: the byte is data and
+        // must never be read as the quoting it collides with.
+        super::ansi::push_tagged_source_span(out, &rest[..take]);
         return &rest[take..];
     }
     // Fallback: byte walk with nested `${` tracking, pushing verbatim.
@@ -2239,7 +2252,7 @@ fn copy_braced_parameter_inner_cursor<'a>(
     let mut idx = 1usize; // past '{'
     let mut depth = 1usize;
     while let Some(ch) = rest[idx..].chars().next() {
-        out.push(ch);
+        super::ansi::push_tagged_source_char(out, ch);
         idx += ch.len_utf8();
         if ch == '$' && bytes.get(idx) == Some(&b'{') {
             out.push('{');
@@ -2267,7 +2280,9 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
     let mut single = false;
     let mut double = false;
     while let Some(ch) = rest[idx..].chars().next() {
-        out.push(ch);
+        // Same verbatim-source entry contract as the scan path above
+        // (rubash#3816 owner-tagging of literal carrier bytes).
+        super::ansi::push_tagged_source_char(out, ch);
         idx += ch.len_utf8();
         if ch == '$' && bytes.get(idx) == Some(&b'$') && !single && !double {
             out.push('$');
@@ -2280,7 +2295,7 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
             idx += 1;
             let mut escaped = false;
             while let Some(sub) = rest[idx..].chars().next() {
-                out.push(sub);
+                super::ansi::push_tagged_source_char(out, sub);
                 idx += sub.len_utf8();
                 if escaped {
                     escaped = false;
@@ -2299,7 +2314,7 @@ fn copy_braced_parameter_with_ansi_c_cursor<'a>(out: &mut String, rest: &'a str)
         // Backslash escaping (not in single quotes)
         if ch == '\\' && !single {
             if let Some(escaped) = rest[idx..].chars().next() {
-                out.push(escaped);
+                super::ansi::push_tagged_source_char(out, escaped);
                 idx += escaped.len_utf8();
             }
             continue;
@@ -3437,7 +3452,9 @@ fn copy_braced_parameter_inner(
         let consumed = wrapped[..scan.end].chars().count().saturating_sub(1);
         for _ in 0..consumed {
             if let Some(ch) = chars.next() {
-                out.push(ch);
+                // Verbatim source copy: rubash#3816 owner-tagging (see the
+                // cursor form).
+                super::ansi::push_tagged_source_char(out, ch);
             }
         }
         return;
@@ -3449,7 +3466,7 @@ fn copy_braced_parameter_inner(
     out.push(open);
     let mut depth = 1usize;
     while let Some(ch) = chars.next() {
-        out.push(ch);
+        super::ansi::push_tagged_source_char(out, ch);
         if ch == '$' && chars.peek() == Some(&'{') {
             chars.next();
             out.push('{');
@@ -3534,14 +3551,16 @@ fn copy_braced_parameter_with_ansi_c(
     let mut single = false;
     let mut double = false;
     while let Some(ch) = chars.next() {
-        out.push(ch);
+        // Verbatim source copy: rubash#3816 owner-tagging (see the cursor
+        // form).
+        super::ansi::push_tagged_source_char(out, ch);
         // $'...' ANSI-C quoting: consume to the closing ' (handling \' escapes)
         if ch == '$' && chars.peek() == Some(&'\'') && !single && !double {
             chars.next();
             out.push('\'');
             let mut escaped = false;
             for quoted_ch in chars.by_ref() {
-                out.push(quoted_ch);
+                super::ansi::push_tagged_source_char(out, quoted_ch);
                 if escaped {
                     escaped = false;
                     continue;
@@ -3559,7 +3578,7 @@ fn copy_braced_parameter_with_ansi_c(
         // Backslash escaping (not in single quotes)
         if ch == '\\' && !single {
             if let Some(escaped) = chars.next() {
-                out.push(escaped);
+                super::ansi::push_tagged_source_char(out, escaped);
             }
             continue;
         }

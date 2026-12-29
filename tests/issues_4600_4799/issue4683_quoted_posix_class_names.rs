@@ -84,6 +84,8 @@ fn quoted_posix_class_names_negative_controls_and_glob() {
         r#"
 cd "{dir_shell}" || exit 99
 
+p='[[:a]b:]]'
+case 'ab:]]' in $p) echo stop ;; *) echo wrong ;; esac
 echo "glob_dq=$(echo [[:"alpha":]])"
 echo "glob_sq=$(echo [[:'alpha':]])"
 echo "glob_bs=$(echo [[:\alpha:]])"
@@ -104,6 +106,16 @@ case x in $p) echo var_quotes=ok ;; *) echo var_quotes=bad ;; esac
     );
 
     let out = run_script(&script);
+    // Use raw bytes in the script source, not an expanded variable.
+    for byte in ['\x14', '\x18'] {
+        let pat = format!("[[:al{byte}pha:]]");
+        let raw = run_script(&format!(
+            "cd \"{dir_shell}\" || exit 99\ncase x in {pat}) echo wrong ;; *) echo data ;; esac\nprintf '<%s>\\n' {pat}\n"
+        ));
+        assert!(raw.status.success());
+        assert!(raw.stderr.is_empty());
+        assert_eq!(raw.stdout, format!("data\n<{pat}>\n").as_bytes());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(
@@ -115,6 +127,7 @@ case x in $p) echo var_quotes=ok ;; *) echo var_quotes=bad ;; esac
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
         concat!(
+            "stop\n",
             "glob_dq=a x\n",
             "glob_sq=a x\n",
             "glob_bs=a x\n",

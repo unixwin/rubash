@@ -1,11 +1,13 @@
 mod ifs_marks;
+mod inert_word;
 mod word_shape;
 pub(in crate::executor) use word_shape::is_unquoted_declaration_builtin;
 
 use ifs_marks::*;
 pub(in crate::executor) use ifs_marks::{
-    alternate_raw_has_dollar_at, embedded_braced_alternate_parts, mark_literal_ifs_chars,
-    mark_quoted_ifs_from_raw, mark_quoted_ifs_from_raw_checked,
+    alternate_raw_has_dollar_at, embedded_braced_alternate_parts,
+    embedded_braced_list_default_parts, mark_literal_ifs_chars, mark_quoted_ifs_from_raw,
+    mark_quoted_ifs_from_raw_checked,
 };
 pub(in crate::executor) use word_shape::field_split_values_with_quoted_nulls;
 use word_shape::*;
@@ -687,7 +689,9 @@ impl Executor {
     /// allocation on read, and post-assignment hook overhead when every binding
     /// is a plain scalar without special side-effect names.
     fn try_execute_fast_plain_scalar_assignments(&mut self, cmd: &CommandNode) -> bool {
-        use crate::executor::assignment_expansion::{classify_fast_plain_scalar_rhs, FastPlainRhs};
+        use crate::executor::assignment_expansion::{
+            classify_fast_plain_scalar_rhs, holds_ifs_carrier, FastPlainRhs,
+        };
         for ((name, value), raw) in cmd.assignments.iter().zip(cmd.assignment_raws.iter()) {
             if name.ends_with('+')
                 || name.contains('[')
@@ -727,10 +731,7 @@ impl Executor {
                             }
                         }
                         Some(s) => {
-                            if s.contains([
-                                crate::executor::markers::IFS_GLUE,
-                                crate::executor::markers::ANSI_C_IFS_GUARD,
-                            ]) {
+                            if holds_ifs_carrier(s) {
                                 return false;
                             }
                             if s.len() <= 128 {
@@ -751,7 +752,19 @@ impl Executor {
                         }
                     }
                 }
-                None => return false,
+                None => {
+                    // Only alone: a refusal of a later assignment reruns the
+                    // whole command, and `s=a$s` may not bind twice.
+                    if cmd.assignments.len() != 1 {
+                        return false;
+                    }
+                    let Some(expanded) = self.typed_rhs(value, raw) else {
+                        return false;
+                    };
+                    if self.bind_marks_free_scalar(name, &expanded) != Some(true) {
+                        return false;
+                    }
+                }
             }
         }
         true
@@ -1736,15 +1749,26 @@ impl Executor {
         if cmd.words.len() < 2 {
             return None;
         }
+        // expw hotspot H10: `[[` keeps quoting-sensitive operands (a
+        // quoted right-hand side matches literally); it never takes the
+        // quoted-literal admission below.
+        let conditional =
+            cmd.conditional_command.is_some() || cmd.words.first().is_some_and(|word| word == "[[");
         for (index, word) in cmd.words.iter().enumerate() {
-            if !crate::executor::assignment_helpers::is_expand_fast_literal_word(word) {
-                return None;
-            }
-            let raw_matches = cmd
-                .word_metadata
-                .get(index)
-                .is_some_and(|metadata| metadata.raw == *word);
-            if !raw_matches {
+            let metadata = cmd.word_metadata.get(index)?;
+            let admitted = if metadata.raw == *word {
+                crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
+            } else {
+                // expw hotspot H10: a word whose raw text is inert
+                // characters plus quote delimiters, and whose cooked
+                // text is exactly that raw with the delimiters removed,
+                // expands to its cooked text as one field (GNU
+                // expand_word_internal: quoted characters are pushed
+                // CTLESC-protected, there is no expansion result to
+                // split, and dequote_string removes only the CTLESCs).
+                !conditional && is_quoted_literal_word(&metadata.raw, word)
+            };
+            if !admitted {
                 return None;
             }
         }
@@ -2064,14 +2088,7 @@ impl Executor {
                         // The expanded value carries CTLESC markers between the
                         // metacharacters (`<` CTLESC `(`), so compare against the
                         // dequoted form.
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains("<(")
-                        || metadata
-                            .value
-                            .replace(crate::executor::markers::CTLESC, "")
-                            .contains(">(")
+                        || ctlesc_transparent_procsub_opener(&metadata.value)
                 })
             }
         }
@@ -2336,13 +2353,18 @@ impl Executor {
         // expand_command_word path sets arithmetic_nonfatal_error; check it
         // here and skip the command with ExpansionFailure(1).
         if self.shell_state.arithmetic_nonfatal_error.take() {
+            let allow_errexit = self.shell_state.arithmetic_nonfatal_errexit.replace(false);
             // rubash#439: expansion error, not a failed command — no ERR trap.
             self.command_expansion_failed.set(true);
             // rubash#1518: this funnel's population is arithmetic
             // evalerror (a subscript evaluated by evalexp, e.g.
             // `${#a[1/0]}`) — GNU discards and continues even under
             // `set -e`, so the reader's promotion skips the class.
-            self.evalerror_arith_pending.set(true);
+            // rubash#4689: non-fatal parameter-expansion errors such as
+            // `${#UNDEF[@]}` under `set -u` remain eligible for `set -e`.
+            if !allow_errexit {
+                self.evalerror_arith_pending.set(true);
+            }
             return Err(ExecuteError::ExpansionFailure(1));
         }
         // The pre-glob materialization below feeds ONLY the [[ branch:
@@ -2367,6 +2389,7 @@ impl Executor {
 
         if !is_conditional_cmd {
             let mut words = Vec::new();
+            let mut open_fds_cache: Option<Vec<u32>> = None;
             for (word, suppress_glob, source_glob_pattern) in expanded_words {
                 // W_ARRAYREF rides as an in-band prefix through expansion;
                 // strip it for pathname matching and re-attach to each
@@ -2399,12 +2422,24 @@ impl Executor {
                     words.push(remark(materialized));
                 } else {
                     let glob_pattern = source_glob_pattern.as_deref().unwrap_or(word_text);
-                    match pathname_expand_word(
-                        glob_pattern,
-                        &self.shell_state.env_vars,
-                        &self.shell_state.cwd,
-                        &self.open_fds(),
-                    ) {
+                    // expw hotspot H4: `open_fds()` walks the fd table and
+                    // allocates a Vec; it used to run for every unsuppressed
+                    // word even though pathname_expand_word rejects a
+                    // metacharacter-free word before reading it. Ask the
+                    // exact pre-admission first and build the fd list at
+                    // most once per command.
+                    let outcome = if crate::executor::glob::pathname_word_may_glob(glob_pattern) {
+                        let open_fds = open_fds_cache.get_or_insert_with(|| self.open_fds());
+                        pathname_expand_word(
+                            glob_pattern,
+                            &self.shell_state.env_vars,
+                            &self.shell_state.cwd,
+                            open_fds,
+                        )
+                    } else {
+                        PathnameExpansion::NoMatch
+                    };
+                    match outcome {
                         PathnameExpansion::Matches(matches) => {
                             words.extend(matches.into_iter().map(|value| {
                                 remark(value.replace(crate::executor::markers::DATA_SQUOTE, "'"))
@@ -2556,6 +2591,37 @@ impl Executor {
             &[(crate::executor::markers::QUOTED_NULL_MARKER, "")],
         );
         Some(vec![strip_ifs_protection_markers(&restored).into_owned()])
+    }
+
+    /// A command word made of literal text and typed references, quoted as a
+    /// whole or not at all.
+    fn expand_typed_command_word(
+        &self,
+        cmd: &CommandNode,
+        index: usize,
+        word: &str,
+        raw: Option<&str>,
+    ) -> Option<String> {
+        let raw = raw?;
+        if cmd.conditional_command.is_some()
+            || cmd.words.first().is_some_and(|first| first == "[[")
+            || !cmd.process_substitutions.is_empty()
+            || cmd
+                .word_metadata
+                .get(index)
+                .is_some_and(|metadata| !metadata.process_substitutions.is_empty())
+        {
+            return None;
+        }
+        match raw.strip_prefix('"') {
+            None if raw == word => self.expand_typed_unquoted_word(word),
+            None => None,
+            Some(rest) => {
+                let body = rest.strip_suffix('"')?;
+                crate::executor::assignment_expansion::cooked_is_source_text(word, body)
+                    .then(|| self.expand_typed_quoted_body(body))?
+            }
+        }
     }
 
     fn expand_simple_substitution_fragments(
@@ -2711,19 +2777,29 @@ impl Executor {
                     .map(|prior| prior.matches('\n').count())
                     .sum::<usize>()
         });
-        let memo_key = (
-            index,
-            word.to_string(),
-            raw.map(std::string::ToString::to_string),
-        );
-        if let Some(cached) = self
-            .pipeline_stage_word_memo
-            .borrow()
-            .as_ref()
-            .and_then(|map| map.get(&memo_key).cloned())
-        {
-            return cached;
-        }
+        // expw hotspot H1: the memo is only live inside a pipeline-stage
+        // expansion (`pipeline_stage_word_memo` is `None` for every plain
+        // command), so build the owned `(index, word, raw)` key only when
+        // a map exists — two String allocations per command word otherwise
+        // bought nothing. Same lookup, same insert, same restore order.
+        let memo_key = if self.pipeline_stage_word_memo.borrow().is_some() {
+            let memo_key = (
+                index,
+                word.to_string(),
+                raw.map(std::string::ToString::to_string),
+            );
+            if let Some(cached) = self
+                .pipeline_stage_word_memo
+                .borrow()
+                .as_ref()
+                .and_then(|map| map.get(&memo_key).cloned())
+            {
+                return cached;
+            }
+            Some(memo_key)
+        } else {
+            None
+        };
         let saved_memo = self.pipeline_stage_word_memo.take();
         let saved_frame = self
             .comsub_site_frame
@@ -2734,7 +2810,7 @@ impl Executor {
             }));
         let expanded = self.expand_command_word_inner(cmd, index, word, raw);
         self.comsub_site_frame.set(saved_frame);
-        if let Some(mut map) = saved_memo {
+        if let (Some(mut map), Some(memo_key)) = (saved_memo, memo_key) {
             map.insert(memo_key, expanded.clone());
             self.pipeline_stage_word_memo.replace(Some(map));
         }
@@ -2783,6 +2859,32 @@ impl Executor {
             && crate::executor::assignment_helpers::is_expand_fast_literal_word(word)
         {
             return vec![word.to_string()];
+        }
+        if raw.is_none_or(|raw| raw == word)
+            && cmd.process_substitutions.is_empty()
+            && cmd
+                .word_metadata
+                .get(index)
+                .is_none_or(|metadata| metadata.process_substitutions.is_empty())
+        {
+            if let Some(value) = self.expand_inert_scalar_word(word) {
+                return vec![value];
+            }
+        }
+        // expw hotspot H10, per-word form: a quoted literal word (see
+        // is_quoted_literal_word) expands to its cooked text, one field,
+        // in a command whose other words need the full pipeline. `[[`
+        // operands keep the general path (quoting changes their
+        // pattern semantics).
+        if raw.is_some_and(|raw| is_quoted_literal_word(raw, word))
+            && cmd.process_substitutions.is_empty()
+            && cmd.conditional_command.is_none()
+            && cmd.words.first().is_none_or(|first| first != "[[")
+        {
+            return vec![word.to_string()];
+        }
+        if let Some(value) = self.expand_typed_command_word(cmd, index, word, raw) {
+            return vec![value];
         }
         let braced_word = word.strip_prefix(STORAGE_WORD_PREFIX).unwrap_or(word);
         let _memo_frame = braced_parameter_spans_whole_word(braced_word)
@@ -2964,6 +3066,14 @@ impl Executor {
         }) {
             if let Some(value) = self.eval_arithmetic_expansion_value(expression) {
                 return vec![value.to_string()];
+            }
+            // rubash#4689: preserve already-diagnosed non-fatal expansion errors
+            // (e.g. `${#UNDEF[@]}` under `set -u`) without promoting to fatal.
+            if self.shell_state.arithmetic_nonfatal_error.get()
+                && !self.shell_state.arithmetic_fatal_error.get()
+                && !self.shell_state.arithmetic_nounset_error.get()
+            {
+                return Vec::new();
             }
             // GNU expr.c:1524-1535 evalerror prints its diagnostic from the
             // expansion site — `echo "$((7<=))"` reports exactly like the
@@ -3437,6 +3547,14 @@ impl Executor {
                         }
                         continue;
                     }
+                    // Read per product: an earlier product's side effects
+                    // (`{1,2}$((i++))$v`) are visible here.
+                    if cmd.process_substitutions.is_empty() {
+                        if let Some(value) = self.expand_inert_scalar_word(&product.text) {
+                            values.push(value);
+                            continue;
+                        }
+                    }
                     if let Some(raw_product) = product.raw.as_deref() {
                         values.extend(crate::executor::expand_word::with_pending_diagnostic_raw(
                             raw_product,
@@ -3548,7 +3666,7 @@ impl Executor {
                 .env_vars
                 .get("IFS")
                 .map(String::as_str)
-                .unwrap_or("");
+                .unwrap_or(" \t\n");
             // IFS-marking skip (whitelist admission, rubash#117 discipline:
             // any doubt runs the full passes below). Two independent
             // identities, each proven by the pass's own code:
@@ -3880,6 +3998,16 @@ impl Executor {
         &self,
         var_name: &str,
     ) -> Option<(Vec<String>, bool)> {
+        if let Some(indirect_name) = var_name.strip_prefix('!') {
+            if is_shell_name(indirect_name) && self.nameref_target_name(indirect_name).is_some() {
+                return None;
+            }
+            let target = self.indirect_holder_target_name(indirect_name)?;
+            if !Self::is_valid_indirect_target(&target) {
+                return None;
+            }
+            return self.braced_operator_list_values(&target);
+        }
         if var_name == "@" {
             return Some((self.shell_state.positional_window_cloned(), true));
         }
@@ -4744,6 +4872,42 @@ impl Executor {
         &mut self,
         inner: &str,
     ) -> Option<Vec<String>> {
+        if let Some((name, rhs, false, require_non_empty)) =
+            embedded_braced_list_default_parts(inner)
+        {
+            let is_at_target = match self.braced_operator_list_values(name) {
+                Some((values, true)) => {
+                    let null = values.join(" ").is_empty();
+                    if !values.is_empty() && !(require_non_empty && null) {
+                        return Some(values);
+                    }
+                    true
+                }
+                Some((_, false)) => false,
+                None => {
+                    name.strip_suffix("[@]").is_some_and(is_shell_name)
+                        || name.strip_prefix('!').is_some_and(|holder| {
+                            !(is_shell_name(holder) && self.nameref_target_name(holder).is_some())
+                                && self
+                                    .indirect_holder_target_name(holder)
+                                    .is_some_and(|target| {
+                                        target.strip_suffix("[@]").is_some_and(is_shell_name)
+                                    })
+                        })
+                }
+            };
+            if is_at_target {
+                if !alternate_raw_has_dollar_at(rhs, true) {
+                    return Some(vec![self.expand_parameter_word(rhs)]);
+                }
+                let fields = self.expand_alternate_word_fragment(rhs, true);
+                return Some(if fields.is_empty() {
+                    vec![String::new()]
+                } else {
+                    fields
+                });
+            }
+        }
         let (name, rhs, use_when_set, require_non_empty) = embedded_braced_alternate_parts(inner)?;
         let resolved = self.resolved_variable_name(name)?;
         let value = self.shell_state.env_vars.get(&resolved);
@@ -5843,4 +6007,70 @@ fn raw_braced_expansion_is_quoted(raw: Option<&str>) -> bool {
         i += 1;
     }
     false
+}
+
+/// expw hotspot H3: `value.replace(CTLESC, "")` followed by
+/// `.contains("<(") || .contains(">(")`, without the two String
+/// allocations per word (`preserves_word_metadata` runs it for every
+/// word of every non-literal command). CTLESC is transparent: the
+/// opener matches when a `<`/`>` and a `(` are adjacent once CTLESC
+/// chars are dropped, exactly as in the replaced form.
+pub(in crate::executor) fn ctlesc_transparent_procsub_opener(value: &str) -> bool {
+    if !value.as_bytes().contains(&b'(') {
+        return false;
+    }
+    let mut previous: Option<char> = None;
+    for ch in value.chars() {
+        if ch == crate::executor::markers::CTLESC {
+            continue;
+        }
+        if ch == '(' && matches!(previous, Some('<' | '>')) {
+            return true;
+        }
+        previous = Some(ch);
+    }
+    false
+}
+
+/// expw hotspot H10: `raw` is a quoted literal word whose quote removal
+/// is exactly `word`. Admitted raw bytes: ASCII letters and digits,
+/// space, `_ . , : / - %`, and `'`/`"` used only as delimiters (a
+/// quote character inside the other kind of quotes declines). Nothing
+/// in that set can introduce an expansion (`$`, backtick, backslash),
+/// a glob (`* ? [ ]`, extglob `@ ! (`), a brace or tilde expansion
+/// (`{`, `~`), an extglob operator the lexer CTLESC-marks inside quotes
+/// (`+`), an assignment or subscript (`=`, `[`), a redirection
+/// or process substitution (`<`, `>`), or a marker byte. At least one
+/// delimiter must be present (the unquoted form is the plain literal
+/// path), quotes must balance, and the word must be non-empty (an
+/// empty quoted word is a quoted null, which keeps the general path).
+/// The byte-for-byte comparison with the cooked word also rejects any
+/// word the lexer decorated with a marker.
+pub(in crate::executor) fn is_quoted_literal_word(raw: &str, word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let mut cooked = word.bytes();
+    let mut open: Option<u8> = None;
+    let mut saw_delimiter = false;
+    for byte in raw.bytes() {
+        match (open, byte) {
+            (None, b'\'' | b'"') => {
+                open = Some(byte);
+                saw_delimiter = true;
+                continue;
+            }
+            (Some(quote), _) if byte == quote => {
+                open = None;
+                continue;
+            }
+            _ => {}
+        }
+        let inert = byte.is_ascii_alphanumeric()
+            || matches!(byte, b' ' | b'_' | b'.' | b',' | b':' | b'/' | b'-' | b'%');
+        if !inert || cooked.next() != Some(byte) {
+            return false;
+        }
+    }
+    open.is_none() && saw_delimiter && cooked.next().is_none()
 }

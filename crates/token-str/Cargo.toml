@@ -1,0 +1,18 @@
+[package]
+name = "rubash-token-str"
+version = "1.5.7"
+edition = "2021"
+rust-version = "1.91"
+authors = ["unixwin team <arookieofc@gmail.com>"]
+description = "Small-string-optimized owned text for rubash lexer tokens"
+repository = "https://github.com/unixwin/rubash"
+license = "MIT"
+
+# rubash#4207: TokStr lives in its own workspace crate so the lexer's
+# text representation has a dependency edge the `cargo metadata` gate
+# (`scripts/check-workspace-deps.py`) can pin: this crate depends on
+# nothing but std, and the shell crate depends on it — never the other
+# way around. `src/lib.rs` re-exports it as `token_str`, so the public
+# path and every internal `crate::token_str` call site keep their
+# pre-split shape.
+[dependencies]

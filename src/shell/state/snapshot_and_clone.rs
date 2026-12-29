@@ -175,6 +175,7 @@ pub(crate) struct InteriorSnapshot {
     xtrace_suspended: usize,
     arithmetic_expansion_error: bool,
     arithmetic_nonfatal_error: bool,
+    arithmetic_nonfatal_errexit: bool,
     arithmetic_fatal_error: bool,
     arithmetic_nounset_error: bool,
     arithmetic_readonly_error: bool,
@@ -204,7 +205,7 @@ pub(crate) struct InteriorSnapshot {
     /// setrlimit), while GNU's substitution child discards its
     /// limits at exit. Twin of `process_umask` above; the `( )`
     /// boundary's version rides `fork_saved_process_rlimits`.
-    process_rlimits: Option<Vec<(char, u64, u64)>>,
+    process_rlimits: Option<crate::builtins::ulimit::RlimitMark>,
 }
 
 impl ShellState {
@@ -252,6 +253,7 @@ impl ShellState {
             xtrace_suspended: self.xtrace_suspended.get(),
             arithmetic_expansion_error: self.arithmetic_expansion_error.get(),
             arithmetic_nonfatal_error: self.arithmetic_nonfatal_error.get(),
+            arithmetic_nonfatal_errexit: self.arithmetic_nonfatal_errexit.get(),
             arithmetic_fatal_error: self.arithmetic_fatal_error.get(),
             arithmetic_nounset_error: self.arithmetic_nounset_error.get(),
             arithmetic_readonly_error: self.arithmetic_readonly_error.get(),
@@ -324,6 +326,8 @@ impl ShellState {
             .set(snapshot.arithmetic_expansion_error);
         self.arithmetic_nonfatal_error
             .set(snapshot.arithmetic_nonfatal_error);
+        self.arithmetic_nonfatal_errexit
+            .set(snapshot.arithmetic_nonfatal_errexit);
         self.arithmetic_fatal_error
             .set(snapshot.arithmetic_fatal_error);
         self.arithmetic_nounset_error
@@ -463,6 +467,7 @@ impl Clone for ShellState {
             interactive_hist_engine: self.interactive_hist_engine.clone(),
             arithmetic_expansion_error: Cell::new(self.arithmetic_expansion_error.get()),
             arithmetic_nonfatal_error: Cell::new(self.arithmetic_nonfatal_error.get()),
+            arithmetic_nonfatal_errexit: Cell::new(self.arithmetic_nonfatal_errexit.get()),
             arithmetic_fatal_error: Cell::new(self.arithmetic_fatal_error.get()),
             arithmetic_nounset_error: Cell::new(self.arithmetic_nounset_error.get()),
             arithmetic_readonly_error: Cell::new(self.arithmetic_readonly_error.get()),

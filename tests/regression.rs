@@ -2516,8 +2516,22 @@ mod issue_759 {
         );
         let long_numbered = run("cd a\npushd ../b >/dev/null\ndirs -l -v");
         assert_eq!(
-            long_numbered, numbered,
-            "`dirs -l -v` renders like `dirs -v`"
+            long_numbered.lines().count(),
+            2,
+            "`dirs -l -v` is numbered, one per line: {long_numbered:?}"
+        );
+        // After #4936 ($HOME uses the same POSIX form as $PWD on Windows),
+        // `dirs -v` collapses $HOME to `~` while `dirs -l -v` keeps it expanded,
+        // matching GNU bash.
+        let home = run("printf '%s' \"$HOME\"");
+        assert_eq!(
+            numbered, " 0  ~/b\n 1  ~/a",
+            "`dirs -v` collapses $HOME to `~`: {numbered:?}"
+        );
+        assert_eq!(
+            long_numbered,
+            format!(" 0  {home}/b\n 1  {home}/a"),
+            "`dirs -l -v` keeps $HOME expanded: {long_numbered:?}"
         );
     }
 }
@@ -7112,4 +7126,23 @@ mod harness_isolation_tests {
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+}
+
+/// Startup grows the descriptor table to 256 slots before the second thread
+/// exists (main.rs presize_descriptor_table): growing it later, when the
+/// cwd anchor lands on fd 255, costs an RCU grace period per launch.
+/// Builtins only, so nothing but startup can have grown the table.
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_presizes_the_descriptor_table() {
+    let out = Command::new(env!("CARGO_BIN_EXE_rubash"))
+        .args([
+            "-c",
+            "while read -r k v; do case $k in FDSize:) echo $((v >= 256));; esac; \
+             done </proc/$$/status",
+        ])
+        .output()
+        .expect("run rubash");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "1\n");
+    assert!(out.stderr.is_empty(), "{:?}", out.stderr);
 }

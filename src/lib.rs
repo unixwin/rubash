@@ -33,11 +33,20 @@ pub mod shell;
 pub(crate) mod signals;
 pub mod special_paths;
 pub(crate) mod stack_growth;
-pub mod token_str;
+// rubash#4207: TokStr lives in the `rubash-token-str` workspace crate
+// (`crates/token-str`, std-only, no backward edge into the shell). This
+// re-export keeps the `rubash::token_str` public path and every internal
+// `crate::token_str` call site exactly where they were before the split.
+pub use rubash_token_str as token_str;
 pub mod usage;
 #[cfg(windows)]
 pub(crate) mod win32_ffi;
 pub(crate) mod winuxcmd_fifo;
+// Byte-pin gate for the vendored ecosuite fixture trees. Test-only: it
+// reads `tests/fixtures/` from the crate root at run time, so it is not a
+// compile-time input of the library.
+#[cfg(test)]
+mod ecosuite_pin_tests;
 
 // The DAP frontend entry points (1.5.0 debugger design section
 // 13; PLAN row 10): the one part of the debugger the binaries and

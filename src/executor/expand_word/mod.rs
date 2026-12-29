@@ -844,6 +844,15 @@ impl Executor {
             crate::executor::parameter_ops::whole_word_arithmetic_substitution_body(word)
         {
             let expression = self.expand_arithmetic_special_parameters(expression);
+            // rubash#4689: a non-fatal or fatal expansion error inside the
+            // arithmetic body (e.g. `${#UNDEF[@]}` under `set -u`) abandons
+            // the arithmetic expansion before evaluating side effects like
+            // `(x=7)` or synthesizing a bogus syntax error.
+            if self.shell_state.arithmetic_nonfatal_error.get()
+                || self.shell_state.arithmetic_fatal_error.get()
+            {
+                return Some(String::new());
+            }
             // Pending deferred arithmetic writes are part of the effective
             // environment for this expansion (GNU applies redirect-side-effect
             // assignments immediately, so a later `$((` in the same command

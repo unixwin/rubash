@@ -1689,19 +1689,29 @@ impl Executor {
         // child's cursor lives in its env clone; fold it back when both
         // sides still name the same FUNCTION_STDIN buffer.
         if let (Some(parent_input), Some(child_input)) = (
-            self.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
-            subshell.shell_state.env_vars.get(FUNCTION_STDIN).cloned(),
+            self.shell_state.env_vars.get(FUNCTION_STDIN),
+            subshell.shell_state.env_vars.get(FUNCTION_STDIN),
         ) {
-            if parent_input == child_input {
-                if let Some(child_offset) = subshell
+            if let Some(child_offset) = subshell
+                .shell_state
+                .env_vars
+                .get(FUNCTION_STDIN_OFFSET)
+                .and_then(|value| value.parse::<usize>().ok())
+            {
+                // A body that left the cursor where it was has nothing
+                // to fold back; fingerprinting the buffer costs the
+                // whole stream, so do it only when something moved.
+                let parent_offset = self
                     .shell_state
                     .env_vars
                     .get(FUNCTION_STDIN_OFFSET)
-                    .and_then(|value| value.parse::<usize>().ok())
-                {
+                    .and_then(|value| value.parse::<usize>().ok());
+                let moved = parent_offset != Some(child_offset)
+                    || self.comsub_stdin_writeback.get().is_some();
+                if moved && parent_input == child_input {
                     self.comsub_stdin_writeback.set(Some((
                         child_offset,
-                        Self::function_stdin_fingerprint(&parent_input),
+                        Self::function_stdin_fingerprint(parent_input),
                     )));
                 }
             }
@@ -1765,6 +1775,7 @@ impl Executor {
         // real fork, where no such rubash-internal latch exists).
         shell_state.arithmetic_expansion_error.set(false);
         shell_state.arithmetic_nonfatal_error.set(false);
+        shell_state.arithmetic_nonfatal_errexit.set(false);
         shell_state.arithmetic_fatal_error.set(false);
         shell_state.arithmetic_nounset_error.set(false);
         shell_state.arithmetic_last_error_category.set(None);
@@ -1856,6 +1867,8 @@ impl Executor {
             applying_temporary_assignments: false,
             tempenv_promoted_names: Vec::new(),
             tempenv_previous: HashMap::new(),
+            tempenv_frame_snapshots: Vec::new(),
+            tempenv_global_underlay: HashMap::new(),
             tempenv_propagated_names: Vec::new(),
             function_tempenv_names: Vec::new(),
             evalerror_pending: Cell::new(false),
@@ -2038,6 +2051,7 @@ impl Executor {
             word_expansion_comsub_exit: Cell::new(None),
             comsub_stdin_writeback: Cell::new(None),
             pipeline_stdin_consumed: Cell::new(None),
+            pipeline_stage_measure_stdin: Cell::new(false),
             pipeline_stage_fds_pre_wired: std::cell::Cell::new(false),
             stage_dup_channel_payloads: std::cell::RefCell::new(Vec::new()),
             pipeline_stage_ordered_chunks: std::cell::RefCell::new(None),
@@ -2763,6 +2777,11 @@ impl Executor {
         } else {
             self.shell_state.cwd.join(&read_path)
         };
+        // Windows only: its open of a directory fails "Permission
+        // denied". On unix the open succeeds and the read fails EISDIR
+        // (mapped below), and a directory that cannot be opened reports
+        // that failure as GNU does.
+        #[cfg(not(unix))]
         if read_path.is_dir() {
             self.last_command_substitution_status.set(Some(0));
             return String::new();
