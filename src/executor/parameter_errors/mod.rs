@@ -44,6 +44,39 @@ enum QuestionOutcome {
     ProvisionalPending,
 }
 
+/// A `${` that never closes is a parse error in a command word, but a
+/// here-document body is only read by the expansion, which reports the whole
+/// body and abandons the command with status 1 (subst.c param_expand). If an
+/// operator follows the name, extracting its word fails with `no closing`
+/// (subst.c extract_dollar_brace_string); otherwise the name itself is bad.
+fn unterminated_brace_in_heredoc(
+    body: &str,
+    verdict: (String, String, i32),
+) -> (String, String, i32) {
+    let (name, message, status) = verdict;
+    let text = match name.strip_prefix("${") {
+        Some(text) if status == 2 && message.ends_with("matching `}'") => text,
+        _ => return (name, message, status),
+    };
+    // A leading `#`, `!` or special parameter is part of the name.
+    let text = text
+        .strip_prefix(['#', '!', '?', '-', '@', '*', '$'])
+        .unwrap_or(text);
+    let mut rest = text.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    if rest.starts_with('[') {
+        rest = rest.find(']').map_or("", |close| &rest[close + 1..]);
+    }
+    if rest.starts_with(['#', '%', '^', ',', '~', ':', '-', '=', '?', '+', '/', '@']) {
+        (
+            "bad substitution".to_string(),
+            format!("no closing `}}' in {body}"),
+            1,
+        )
+    } else {
+        (body.to_string(), "bad substitution".to_string(), 1)
+    }
+}
+
 impl Executor {
     pub(in crate::executor) fn parameter_assignment_error(
         &self,
@@ -1317,7 +1350,8 @@ impl Executor {
         // odd backslash run before `$`/`` ` `` can never open an expansion
         // here, while `\\$name` (collapsed `\` + real `$name`) still does.
         let prepared = super::command_input_scope::prepare_unquoted_heredoc_expansion(body);
-        self.parameter_expansion_error_in_word_context(&prepared, false)
+        let verdict = self.parameter_expansion_error_in_word_context(&prepared, false)?;
+        Some(unterminated_brace_in_heredoc(body, verdict))
     }
 
     pub(in crate::executor) fn parameter_expansion_error_in_word_with_raw(
