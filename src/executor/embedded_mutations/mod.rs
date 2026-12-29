@@ -1273,7 +1273,11 @@ impl Executor {
                     // compound tag for the storage pass, independent of IFS.
                     let no_split =
                         super::expand_braced_replacement::NO_SPLIT_DOLLAR_STAR.with(|f| f.get());
-                    let ifs_first = if assign_rhs || no_split {
+                    // In a here-document the `$@` elements are split apart
+                    // and joined with spaces again (subst.c:12153
+                    // quoted_dollar_at under Q_HERE_DOCUMENT).
+                    let heredoc_at = matches!(context, SubstitutionQuoteContext::HereDocument);
+                    let ifs_first = if assign_rhs || no_split || heredoc_at {
                         ' '
                     } else {
                         self.shell_state

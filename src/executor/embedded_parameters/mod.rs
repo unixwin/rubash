@@ -925,7 +925,10 @@ impl Executor {
                     let quoted_at = in_double || double_quoted || heredoc || fragment_site_quoted;
                     let ifs_value = self.shell_state.env_vars.get("IFS");
                     let ifs_is_null = ifs_value.is_some_and(|ifs| ifs.is_empty());
-                    let ifs_first = if assign_rhs || no_split {
+                    // In a here-document the `$@` elements are split apart
+                    // and joined with spaces again (subst.c:12153
+                    // quoted_dollar_at under Q_HERE_DOCUMENT).
+                    let ifs_first = if assign_rhs || no_split || heredoc {
                         ' '.to_string()
                     } else {
                         ifs_value
