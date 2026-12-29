@@ -484,7 +484,8 @@ impl Executor {
             // returns final values, so a whole-word UNQUOTED ${a[@]}/${a[*]}
             // splice must be globbed here or the loop iterates the literal
             // pattern (rubash#1067: `for i in ${arr[@]}` yielded `*.sh`).
-            if !suppress_glob && word_is_unquoted_array_list_expansion(word) {
+            // A mixed word (`x$@`, `"a"$@`) takes the argv verdict.
+            if !suppress_glob && (raw.is_some() || word_is_unquoted_array_list_expansion(word)) {
                 // rubash#3649: commit deferred substring-offset writes.
                 self.apply_pending_subscript_writes();
                 return self.glob_for_list_fields(values);

@@ -57,6 +57,12 @@ mod markers;
 #[path = "compat_expand/marker_registry_roundtrips.rs"]
 mod marker_registry_roundtrips;
 
+#[path = "compat_expand/fuzz_at_word_escape_regressions.rs"]
+mod fuzz_at_word_escape_regressions;
+
+#[path = "compat_expand/fuzz_at_word_substitution_regressions.rs"]
+mod fuzz_at_word_substitution_regressions;
+
 #[path = "compat_expand/perf_assoc_element_miss_regressions.rs"]
 mod perf_assoc_element_miss_regressions;
 

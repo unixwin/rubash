@@ -271,18 +271,12 @@ pub(super) fn quoted_body_positional_at_segments<S: BuildHasher>(
 /// (rubash#2759). The segment expander IFS-protects a quoted literal's
 /// whole expansion result; leaving the span inside the unquoted run
 /// cooked it into unquoted text and the junction split landed inside
-/// it. Returns false — leaving the span in the run, byte-for-byte the
-/// historic path — when either piece carries backtick/backslash
-/// content, which the literal pushers decline by design.
+/// it. Returns false — leaving the span in the run — when a piece declines.
 pub(super) fn push_quoted_span_segment(
     segments: &mut Vec<QuotedPositionalAtSegment>,
     run: &[char],
     body: &[char],
 ) -> bool {
-    let admissible = |piece: &[char]| !piece.iter().any(|ch| matches!(ch, '`' | '\\'));
-    if !admissible(run) || !admissible(body) {
-        return false;
-    }
     if push_quoted_positional_literal_segment(segments, run, false).is_none() {
         return false;
     }
@@ -292,15 +286,37 @@ pub(super) fn push_quoted_span_segment(
     true
 }
 
+/// Emit the unquoted escape at `chars[index]` (a `\\` with a character after
+/// it) as a verbatim quoted segment and return the index after it. The
+/// spelling follows `remove_shell_quotes`, including the rubash#2919 rule
+/// that a backslash before a path-segment byte is itself literal.
+pub(super) fn push_escaped_char_segment(
+    segments: &mut Vec<QuotedPositionalAtSegment>,
+    chars: &[char],
+    index: usize,
+) -> usize {
+    let is_path_byte = |ch: &char| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.');
+    let escaped = chars[index + 1];
+    let text = if escaped == '\n' {
+        return index + 2;
+    } else if is_path_byte(&escaped) {
+        format!("\\{escaped}")
+    } else if escaped == '\\' && index == 0 && chars.get(2).is_some_and(is_path_byte) {
+        "\\\\".to_string()
+    } else {
+        escaped.to_string()
+    };
+    segments.push(QuotedPositionalAtSegment::VerbatimQuoted(text));
+    index + 2
+}
+
 /// Emit a `'...'` / `$'...'` span as a verbatim quoted segment,
 /// flushing the pending unquoted literal run first — the
 /// single-quote twin of push_quoted_span_segment (rubash#3192). The
 /// body needs no admissibility decline of its own: unlike a
 /// double-quoted body it never reaches an expansion pass, so `$`,
-/// backtick and backslash inside it are inert data. The RUN keeps the
-/// historic decline (the literal pushers refuse backtick/backslash
-/// runs by design); on decline the span stays in the run,
-/// byte-for-byte the historic path.
+/// backtick and backslash inside it are inert data. If the RUN
+/// declines, the span stays in it.
 pub(super) fn push_verbatim_quoted_span_segment(
     segments: &mut Vec<QuotedPositionalAtSegment>,
     run: &[char],
@@ -328,31 +344,29 @@ fn push_body_piece(
     if chars.is_empty() {
         return Some(());
     }
-    if chars.contains(&'`') {
+    // The at-span scanner does not track backtick bodies.
+    if in_at_span && chars.contains(&'`') {
         return None;
     }
     let raw = chars.iter().collect::<String>();
-    if in_at_span {
-        // The piece sits inside a `"..."` body, so cook it with the same
-        // double-quote walker the lexer runs on that context
-        // (remove_double_quoted_into_cursor): `\` escapes only before
-        // `$"/`` ` ``\`/newline and stays literal otherwise, `'` travels
-        // as DATA_SQUOTE, and `$(`/`${`/`$name` keep their expansion
-        // spelling for the expander. remove_shell_quotes would wrongly
-        // strip literal `''` pairs (`"''$@"` -> `''a`, not `a`).
-        let mut text = String::with_capacity(raw.len());
-        let (rest, segment_cut) =
-            crate::lexer::remove_double_quoted_into_cursor(&mut text, &raw, false, false);
-        if segment_cut || !rest.is_empty() {
-            return None;
-        }
-        segments.push(QuotedPositionalAtSegment::LiteralInAtSpan { text });
-    } else {
-        segments.push(QuotedPositionalAtSegment::Literal {
-            text: crate::lexer::remove_shell_quotes(&raw),
-            quoted: true,
-        });
+    // The piece sits inside a `"..."` body, so cook it with the same
+    // double-quote walker the lexer runs on that context
+    // (remove_double_quoted_into_cursor): `\` escapes only before
+    // `$"/`` ` ``\`/newline and stays literal otherwise, `'` travels
+    // as DATA_SQUOTE, and `$(`/`${`/`$name` keep their expansion
+    // spelling for the expander. remove_shell_quotes would wrongly
+    // strip literal `''` pairs (`"''$@"` -> `''a`, not `a`).
+    let mut text = String::with_capacity(raw.len());
+    let (rest, segment_cut) =
+        crate::lexer::remove_double_quoted_into_cursor(&mut text, &raw, !in_at_span, false);
+    if segment_cut || !rest.is_empty() {
+        return None;
     }
+    segments.push(if in_at_span {
+        QuotedPositionalAtSegment::LiteralInAtSpan { text }
+    } else {
+        QuotedPositionalAtSegment::Literal { text, quoted: true }
+    });
     Some(())
 }
 
@@ -365,7 +379,8 @@ pub(super) fn push_quoted_positional_literal_segment(
         return Some(());
     }
     let raw = chars.iter().collect::<String>();
-    if raw.contains(['`', '\\']) {
+    // Escapes are their own segments, so only a dangling `\` is left.
+    if raw.ends_with('\\') {
         return None;
     }
     segments.push(QuotedPositionalAtSegment::Literal {
@@ -476,11 +491,17 @@ where
                 // RAW literal before expansion keeps e.g. `+"$@"` literal
                 // under IFS='+' while expansion-produced separators inside
                 // the literal's own `$v` text still split (more-exp
-                // `recho + "$@"` / `+"$@"` -> `+`).
+                // `recho + "$@"` / `+"$@"` -> `+`). Expansion spans are
+                // source, not literal text: a mark inside `$(echo k)`
+                // would become part of the command (subst.c:7143
+                // command_substitute parses the body verbatim).
                 let expanded = if *quoted {
                     expand_literal(text)
                 } else {
-                    expand_literal(&protect_ifs_field_chars(text, ifs))
+                    expand_literal(&crate::executor::command_prepare::mark_literal_ifs_chars(
+                        text,
+                        ifs.unwrap_or(" \t\n"),
+                    ))
                 };
                 if !expanded.is_empty() {
                     saw_non_empty_expansion = true;
@@ -668,10 +689,19 @@ pub(super) fn skip_double_quote(chars: &[char], mut index: usize) -> Option<usiz
                 index = crate::lexer::skip_parenthesized_unit_corrected(chars, index + 1)
                     .unwrap_or(chars.len());
             }
+            '`' => index = skip_backtick(chars, index + 1)?,
             _ => index += 1,
         }
     }
     None
+}
+
+/// Index after the backtick that closes the body starting at `index`.
+pub(super) fn skip_backtick(chars: &[char], mut index: usize) -> Option<usize> {
+    while *chars.get(index)? != '`' {
+        index += if chars[index] == '\\' { 2 } else { 1 };
+    }
+    Some(index + 1)
 }
 
 pub(super) fn skip_single_quote(chars: &[char], mut index: usize) -> Option<usize> {
