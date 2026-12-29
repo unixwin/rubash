@@ -89,7 +89,7 @@ pub(in crate::executor) use heredoc_and_errors::{
 };
 
 impl Executor {
-    /// Fast path for bare 1-7 arg `[ ... ]` / `test ...`
+    /// Zero-allocation fast path for bare 1-7 arg `[ ... ]` / `test ...`
     /// commands whose operands are fast-literals, quoted `""`, quoted `"$VAR"`,
     /// or safe unquoted `$VAR` scalar reads. Bypasses `expand_command_words`,
     /// `CommandNode` cloning, and `TestParser` while preserving `set -u`,
@@ -138,30 +138,30 @@ impl Executor {
         let nounset = self.shell_state.env_vars.shell_option_enabled("nounset");
         let mut resolved = [""; 7];
         let nargs = inner_end - 1;
-        let joined;
-        resolved[0] =
-            match self.resolve_bare_test_operand(&cmd.words[1], &cmd.word_metadata[1], nounset) {
-                Some(value) => value,
-                None if nargs == 3 && matches!(cmd.words[2].as_str(), "=" | "==" | "!=") => {
-                    joined = self.prefixed_test_lhs(&cmd.words[1], &cmd.word_metadata[1])?;
-                    &joined
-                }
-                None => return None,
-            };
-        for index in 2..inner_end {
-            resolved[index - 1] = self.resolve_bare_test_operand(
-                &cmd.words[index],
-                &cmd.word_metadata[index],
-                nounset,
+        let (passed, last) = 'eval: {
+            for (slot, index) in (1..inner_end).enumerate() {
+                let Some(value) = self.resolve_bare_test_operand(
+                    &cmd.words[index],
+                    &cmd.word_metadata[index],
+                    nounset,
+                ) else {
+                    if slot == 0 && nargs == 3 {
+                        break 'eval self.eval_prefixed_test(cmd, nounset)?;
+                    }
+                    return None;
+                };
+                resolved[slot] = value;
+            }
+            let passed = crate::builtins::test::fast_test_eval(
+                &resolved[..nargs],
+                &self.shell_state.env_vars,
             )?;
-        }
-        let passed =
-            crate::builtins::test::fast_test_eval(&resolved[..nargs], &self.shell_state.env_vars)?;
+            (passed, resolved[nargs - 1])
+        };
         let mut last_buf = [0u8; 128];
         let mut last_len = 0usize;
         let mut last_owned: Option<String> = None;
         if !bracket {
-            let last = resolved[nargs - 1];
             if last.len() <= last_buf.len() {
                 last_len = last.len();
                 last_buf[..last_len].copy_from_slice(last.as_bytes());
@@ -194,7 +194,18 @@ impl Executor {
     /// and globbing leave one field. Only used for the left operand of
     /// test.c:805 three_arguments string comparisons. Quoting, special
     /// parameters and anything requiring splitting go to normal expansion.
-    fn prefixed_test_lhs(&self, word: &str, meta: &crate::parser::WordMetadata) -> Option<String> {
+    #[inline(never)]
+    fn eval_prefixed_test<'a>(
+        &'a self,
+        cmd: &'a CommandNode,
+        nounset: bool,
+    ) -> Option<(bool, &'a str)> {
+        let op = cmd.words[2].as_str();
+        if !matches!(op, "=" | "==" | "!=") {
+            return None;
+        }
+        let word = cmd.words[1].as_str();
+        let meta = &cmd.word_metadata[1];
         let (prefix, name) = word.split_once('$')?;
         if meta.raw != word
             || !meta.process_substitutions.is_empty()
@@ -209,10 +220,16 @@ impl Executor {
             return None;
         }
         let value = self.plain_scalar_value_ref(name)??;
-        value
+        if !value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            .then(|| [prefix, value].concat())
+        {
+            return None;
+        }
+        let op = self.resolve_bare_test_operand(op, &cmd.word_metadata[2], nounset)?;
+        let rhs = self.resolve_bare_test_operand(&cmd.words[3], &cmd.word_metadata[3], nounset)?;
+        let equal = rhs.strip_prefix(prefix) == Some(value);
+        Some((if op == "!=" { !equal } else { equal }, rhs))
     }
 
     fn resolve_bare_test_operand<'a>(
