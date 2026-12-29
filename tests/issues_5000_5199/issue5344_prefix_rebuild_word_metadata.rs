@@ -59,3 +59,24 @@ fn issue5344_quoted_or_expanded_name_behind_prefix_stays_literal() {
     assert_eq!(code, Some(0));
     assert_eq!(stdout, "rc1=127\nrc2=127\nrc3=1\n");
 }
+
+#[test]
+fn issue5445_prefix_does_not_reparse_expanded_backslashes() {
+    let (stdout, stderr, code) = run_script(
+        r#"c='ec\ho'
+builtin $c hi; echo $?
+command $c hi; echo $?
+builtin "$c" hi; echo $?
+command -p "$c" hi; echo $?
+d='command ec\ho'; $d hi; echo $?
+builtin $c hi | cat; echo "${PIPESTATUS[*]}"
+command ec\ho literal
+builtin ec\ho literal
+"#,
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        stdout, "1\n127\n1\n127\n127\n1 0\nliteral\nliteral\n",
+        "{stderr}"
+    );
+}

@@ -2443,6 +2443,9 @@ impl Executor {
         // token was a syntactic array reference, which the expanded
         // text cannot recover.
         || cmd.words.first().is_some_and(|word| word == "read" || word == "printf")
+        // Prefix dispatch can promote an operand to the command word.
+        // Preserve the source of lexical escapes even for nested prefixes.
+        || cmd.word_metadata.iter().skip(1).any(|m| m.raw.contains('\\'))
         || !cmd.process_substitutions.is_empty()
         || {
             // Whitelist short-circuit for the all-literal shape (same shared

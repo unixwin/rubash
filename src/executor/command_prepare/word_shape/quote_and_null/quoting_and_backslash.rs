@@ -256,14 +256,11 @@ fn midword_backslash_fallback_with(
     // in the expanded word arrived as expansion DATA (a variable's
     // value, a quoted string) and is literal — GNU never re-scans
     // expansion results for escapes, so the fallback must not fire.
-    // Only when no raw was recorded at all (None — the shape the
-    // `command` / `builtin` prefix rebuilds present for the word
-    // behind the prefix) is the word itself the only text that can
-    // carry the trigger.
-    let source = match raw {
-        Some(raw) => raw,
-        None => word,
-    };
+    // GNU builtins/builtin.def:69 builtin_builtin looks up the expanded
+    // name directly. builtins/command.def:126 command_builtin inhibits
+    // re-expansion. Missing metadata (including field splitting) gives us
+    // no evidence of a lexical escape. Never parse argv as shell source.
+    let source = raw?;
     if !raw_has_unquoted_data_backslash(source) {
         return None;
     }
