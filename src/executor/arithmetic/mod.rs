@@ -1623,9 +1623,7 @@ impl Executor {
         // dynamic context (no dynamic-context name is spelled, and every
         // identifier reads as unset/0 or a plain decimal with no nested
         // evaluation), so the snapshot — and its per-evaluation clones —
-        // are skipped and the parser runs context-free. RANDOM/SRANDOM
-        // travel on the RNG state, LINENO on `__RUBASH_CURRENT_LINE` and
-        // SECONDS/EPOCH* on the env-derived helper, none of which need it.
+        // are skipped and the parser runs context-free.
         let dynamic_values = if fast_ticket {
             None
         } else {
@@ -5850,21 +5848,10 @@ fn arithmetic_preexpansion_is_identity(bytes: &[u8]) -> bool {
 /// INIT_DYNAMIC_VAR getters resolved through find_variable at expr.c:1150
 /// expr_streval): an operand spelling one of these reads the
 /// per-evaluation context, so the fast ticket — which skips building it —
-/// admits no expression mentioning them. Every other dynamic spelling
-/// (RANDOM/SRANDOM via the RNG state, LINENO via `__RUBASH_CURRENT_LINE`,
-/// SECONDS/EPOCHSECONDS/EPOCHREALTIME via the env-derived helper) resolves
-/// without the context and stays eligible.
-const ARITH_DYNAMIC_CONTEXT_NAMES: [&str; 9] = [
-    "BASHPID",
-    "BASH_SUBSHELL",
-    "BASH_ARGV0",
-    "FUNCNAME",
-    "GROUPS",
-    "BASH_COMMAND",
-    "SHELLOPTS",
-    "BASHOPTS",
-    "PIPESTATUS",
-];
+/// admits no expression mentioning them. Even clocks and random
+/// values need the snapshot to distinguish a local from a live getter
+/// (GNU variables.c:1963 find_variable_internal).
+const ARITH_DYNAMIC_CONTEXT_NAMES: [&str; 21] = ARITH_PARSE_CACHE_DYNAMIC_NAMES;
 
 /// Syntax half of the #607 fast-ticket gate, over an expression the
 /// identity whitelist already admitted (so only the pure arithmetic
@@ -6296,7 +6283,8 @@ impl ArithParseCache {
 /// volatile read into a cached shape, so admission rejects them outright
 /// and execution double-checks. Covers the fast-ticket context names plus
 /// the RNG/derived-clock spellings and the noassign bash arrays.
-const ARITH_PARSE_CACHE_DYNAMIC_NAMES: [&str; 20] = [
+const ARITH_PARSE_CACHE_DYNAMIC_NAMES: [&str; 21] = [
+    "HISTCMD",
     "RANDOM",
     "SRANDOM",
     "SECONDS",
