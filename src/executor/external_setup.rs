@@ -502,6 +502,33 @@ fn mapfile_drain_redirect_form(
     mapfile_drain_form(words, |name| functions.contains_key(name))
 }
 
+/// The index of the first argument when `words` invoke the
+/// mapfile/readarray builtin itself: assignment prefixes and a
+/// `builtin`/`command` prefix are skipped, and a function shadowing
+/// the name declines.
+fn mapfile_args_start(words: &[String], shadowed: impl Fn(&str) -> bool) -> Option<usize> {
+    let mut index = 0;
+    while index < words.len() && assignment_shaped_word(&words[index]) {
+        index += 1;
+    }
+    let command_word = words.get(index)?;
+    match command_word.as_str() {
+        "mapfile" | "readarray" => {
+            if shadowed(command_word) {
+                return None;
+            }
+            Some(index + 1)
+        }
+        // `builtin` / `command` suppress function lookup, so the
+        // builtin runs under its own name.
+        "builtin" | "command" => match words.get(index + 1).map(String::as_str) {
+            Some("mapfile" | "readarray") => Some(index + 2),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Whether `words` invoke the mapfile/readarray builtin in a form
 /// that drains fd 0 to EOF: no `-n` bound (other than the unlimited
 /// `-n 0`), no `-C` callback (whose early return can stop the read
@@ -517,27 +544,8 @@ fn mapfile_drain_redirect_form(
 /// its cluster or the next word. Anything unrecognized declines, so
 /// the preference can only ever fire on a plainly draining form.
 fn mapfile_drain_form(words: &[String], shadowed: impl Fn(&str) -> bool) -> bool {
-    let mut index = 0;
-    while index < words.len() && assignment_shaped_word(&words[index]) {
-        index += 1;
-    }
-    let Some(command_word) = words.get(index) else {
+    let Some(args_start) = mapfile_args_start(words, shadowed) else {
         return false;
-    };
-    let args_start = match command_word.as_str() {
-        "mapfile" | "readarray" => {
-            if shadowed(command_word) {
-                return false;
-            }
-            index + 1
-        }
-        // `builtin` / `command` suppress function lookup, so the
-        // builtin runs under its own name.
-        "builtin" | "command" => match words.get(index + 1).map(String::as_str) {
-            Some("mapfile" | "readarray") => index + 2,
-            _ => return false,
-        },
-        _ => return false,
     };
     let args = &words[args_start..];
     let mut i = 0;

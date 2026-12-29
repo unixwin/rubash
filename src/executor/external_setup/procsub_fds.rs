@@ -118,24 +118,74 @@ impl Executor {
         true
     }
 
-    fn register_process_substitution_child_with_plan(
+    /// Whether a finite in-process `source` also provably writes less
+    /// than 4096 bytes, the smallest pipe buffer the supported platforms
+    /// give. GNU forks every producer (subst.c:6362 process_substitute),
+    /// and a reader that stops early (builtins/mapfile.def:213) closes
+    /// the pipe under it: a producer with more than the pipe holds dies
+    /// of SIGPIPE, which `wait $!` reports as 141. One whose whole
+    /// output fits completes whatever the reader does.
+    ///
+    /// Whitelist: a short literal body. No expansion can grow it, and
+    /// printf directives carry no width or precision (`%%` is literal). printf repeats its format
+    /// per argument, so output is at most quadratic in the source length.
+    pub(in crate::executor) fn procsub_source_fits_pipe_in_process(&self, source: &str) -> bool {
+        source.len() <= 128
+            && !source
+                .bytes()
+                .any(|byte| matches!(byte, b'$' | b'{' | b'*' | b'?' | b'[' | b'~'))
+            && {
+                // printf.def:415-437 printf_builtin handles %% before widths.
+                // Quote removal can turn an unquoted %\99999d into %99999d,
+                // so require a literal conversion letter immediately after %.
+                let mut bytes = source.bytes();
+                while bytes.any(|b| b == b'%') {
+                    if !matches!(
+                        bytes.next(),
+                        Some(b'%' | b's' | b'b' | b'c' | b'd' | b'i' | b'u' | b'x' | b'q')
+                    ) {
+                        return false;
+                    }
+                }
+                true
+            }
+            && self.procsub_source_is_finite_in_process(source)
+    }
+
+    /// The streamed word form (process_substitution_child_fd_word) for a
+    /// body procsub_source_fits_pipe_in_process admits: the body runs in
+    /// process and its output is parked in a real pipe, so the consumer
+    /// reads the same kind of descriptor a spawned producer would give
+    /// it, including through `/dev/stdin` or an inherited fd 0. Under
+    /// xtrace the producer stays a child, because GNU traces the command
+    /// before do_redirections forks the producer.
+    pub(in crate::executor) fn process_substitution_prefilled_pipe_word(
         &mut self,
         source: &str,
-        line: Option<usize>,
-        spawn_plan: Option<&ProcsubSpawnPlan>,
-    ) -> Option<u32> {
-        let file_fd =
-            self.spawn_input_process_substitution_child(source, line, &[], 0, spawn_plan)?;
+    ) -> Option<String> {
+        if self.xtrace_enabled() || !self.procsub_source_fits_pipe_in_process(source) {
+            return None;
+        }
+        let (reader, mut writer) = std::io::pipe().ok()?;
+        let (output, _) = self.process_substitution_output_bytes_timed(source)?;
+        std::io::Write::write_all(&mut writer, &output).ok()?;
+        drop(writer);
+        let file = crate::fd::handle_to_file(crate::fd::into_handle(reader));
+        let file_fd = FileFd::from_file(file, format!("<({source})").into());
+        Some(self.bind_process_substitution_pipe(file_fd))
+    }
+
+    fn bind_process_substitution_pipe(&mut self, file_fd: std::rc::Rc<FileFd>) -> String {
         let fd = self.allocate_process_substitution_word_fd();
         self.fd_table
             .open_input(fd, FdReadEndpoint::File(file_fd), true);
         self.command_scoped_procsub_input_fds.push(fd);
-        Some(fd)
+        format!("/dev/fd/{fd}")
     }
 
     /// The word form of a streamed input process substitution:
     /// `/dev/fd/N` per GNU subst.c:6362, naming the pipe read end
-    /// bound by register_process_substitution_child.
+    /// bound by bind_process_substitution_pipe.
     pub(in crate::executor) fn process_substitution_child_fd_word(
         &mut self,
         source: &str,
@@ -145,15 +195,16 @@ impl Executor {
     }
 
     /// rubash#4189: the word form with the producer's entry-time
-    /// spawn plan (see register_process_substitution_child_with_plan).
+    /// spawn plan (see spawn_input_process_substitution_child).
     pub(in crate::executor) fn process_substitution_child_fd_word_with_plan(
         &mut self,
         source: &str,
         line: Option<usize>,
         spawn_plan: Option<&ProcsubSpawnPlan>,
     ) -> Option<String> {
-        self.register_process_substitution_child_with_plan(source, line, spawn_plan)
-            .map(|fd| format!("/dev/fd/{fd}"))
+        let file_fd =
+            self.spawn_input_process_substitution_child(source, line, &[], 0, spawn_plan)?;
+        Some(self.bind_process_substitution_pipe(file_fd))
     }
 
     fn fd_table_fd_free(&self, fd: u32) -> bool {

@@ -206,6 +206,10 @@ impl Executor {
         let redirect_in_words_drain = mapfile_drain_form(&rewritten.words, |name| {
             self.shell_state.functions.contains_key(name)
         });
+        let redirect_in_words_mapfile = mapfile_args_start(&rewritten.words, |name| {
+            self.shell_state.functions.contains_key(name)
+        })
+        .is_some();
         if let Some(redirect) = &mut rewritten.redirect_in {
             if let Some(source) = redirect
                 .target
@@ -276,14 +280,25 @@ impl Executor {
                     && self.procsub_source_is_finite_in_process(source);
                 let prefer_collected = (redirect.fd.unwrap_or(0) == 0 && redirect_in_words_drain)
                     || read_finite_in_process;
+                // `-n`/`-C` forms read a small literal body from a
+                // prefilled pipe instead of a spawned producer.
+                let prefill_pipe = redirect_in_words_mapfile
+                    && redirect.fd.unwrap_or(0) == 0
+                    && original_redirects.len() == 1
+                    && spawn_plan.as_ref().is_none_or(|plan| plan.fds().is_empty());
                 let streamed = if prefer_collected {
                     None
                 } else {
-                    self.process_substitution_child_fd_word_with_plan(
-                        source,
-                        cmd_line,
-                        spawn_plan.as_ref(),
-                    )
+                    prefill_pipe
+                        .then(|| self.process_substitution_prefilled_pipe_word(source))
+                        .flatten()
+                        .or_else(|| {
+                            self.process_substitution_child_fd_word_with_plan(
+                                source,
+                                cmd_line,
+                                spawn_plan.as_ref(),
+                            )
+                        })
                 };
                 if let Some(streamed) = streamed {
                     let old_target = redirect.target.clone();
