@@ -123,3 +123,19 @@ IFS=; p $2"x"
         (0, expected.to_string(), String::new())
     );
 }
+
+#[test]
+fn positional_digits_keep_quotes_after_bang_and_brace_expansion() {
+    let script = r#"p(){ printf '<%s>' "$#" "$@"; echo; }
+set -- p1 'p 2' ''
+p !"a b"$3
+p $1{'a',b}" x "
+p !"a b"$2
+p $2{'a',b}" x "
+"#;
+    let expected = "<1><!a b>\n<2><p1a x ><p1b x >\n<2><!a bp><2>\n<4><p><2a x ><p><2b x >\n";
+    assert_eq!(
+        run_script("bang_braces", script),
+        (0, expected.to_string(), String::new())
+    );
+}
