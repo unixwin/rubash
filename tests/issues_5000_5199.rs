@@ -12,3 +12,5 @@ mod issue5122_comsub_exit_trap_ran_isolation;
 mod issue5175_assignment_expanded_name_backslashes;
 #[path = "issues_5000_5199/issue5344_prefix_rebuild_word_metadata.rs"]
 mod issue5344_prefix_rebuild_word_metadata;
+#[path = "issues_5000_5199/issue5189_clean_native_env.rs"]
+mod issue5189_clean_native_env;
