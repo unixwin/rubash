@@ -6003,8 +6003,15 @@ impl Executor {
         spawn_index: usize,
         spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
     ) -> Option<Rc<FileFd>> {
-        let (child_proc, reader) =
-            self.spawn_shell_writer(source, line, binder_saves, spawn_index, spawn_plan, true)?;
+        let (child_proc, reader) = self.spawn_shell_writer(
+            source,
+            line,
+            binder_saves,
+            spawn_index,
+            spawn_plan,
+            true,
+            None,
+        )?;
         let pid = child_proc.id();
         self.background_children
             .insert(pid, crate::fd::SpawnedChild::from(child_proc));
@@ -6032,6 +6039,7 @@ impl Executor {
         spawn_index: usize,
         spawn_plan: Option<&super::external_setup::ProcsubSpawnPlan>,
         procsub: bool,
+        root: Option<&CommandNode>,
     ) -> Option<(std::process::Child, Rc<FileFd>)> {
         use std::process::Command;
         let exe = test_rubash_binary_from_env()
@@ -6061,6 +6069,17 @@ impl Executor {
         // order is preserved exactly; spill + apply happen just
         // before the spawn below.
         let mut env_entries: Vec<(String, String)> = Vec::new();
+        // GNU execute_cmd.c:936 execute_command_internal uses each parsed
+        // command's line. Rendering a compound writer flattens its body,
+        // so restore the entire tree as we do for coprocess children.
+        if let Some(root) = root {
+            let mut spans = Vec::new();
+            crate::parser::collect_command_line_spans(std::slice::from_ref(root), &mut spans);
+            env_entries.push((
+                super::compound_exec::FORK_ROOT_SPANS_TRANSPORT.to_string(),
+                super::compound_exec::encode_root_line_spans(0, &spans),
+            ));
+        }
         // rubash#2486: the attribute lists are rendered from the structured
         // flags; the process-substitute
         // fork (subst.c:6362) inherits the parent's attributes whole.

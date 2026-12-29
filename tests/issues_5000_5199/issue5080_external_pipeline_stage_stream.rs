@@ -185,3 +185,20 @@ echo "${PIPESTATUS[*]}"
     assert_eq!(stderr, "");
     assert_eq!(stdout, "got y\n141 0\ngot y\n141 0\n");
 }
+
+#[test]
+fn issue5446_streaming_writer_inherits_source_line() {
+    // GNU execute_cmd.c:936 execute_command_internal uses the parsed
+    // simple command's line even in a forked pipeline member.
+    let script = r#"
+:
+{
+  echo "$LINENO"
+  echo "$LINENO"
+} | while read -r n; do echo "$n"; done
+"#;
+    let (stdout, stderr, code) = run_rubash_with_timeout(script, Duration::from_secs(5));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(stdout, "4\n5\n");
+}

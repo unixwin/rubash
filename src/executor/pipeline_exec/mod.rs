@@ -4501,7 +4501,7 @@ impl Executor {
                 &writer.word_metadata,
             );
             if let Some((child, reader)) =
-                self.spawn_shell_writer(&source, None, &[], 0, None, false)
+                self.spawn_shell_writer(&source, None, &[], 0, None, false, None)
             {
                 return self.finish_streaming_tail(
                     tail,
@@ -4535,7 +4535,7 @@ impl Executor {
         {
             let source = super::command_text::bash_command_source_text(writer);
             if let Some((child, reader)) =
-                self.spawn_shell_writer(&source, None, &[], 0, None, false)
+                self.spawn_shell_writer(&source, None, &[], 0, None, false, Some(writer))
             {
                 return self.finish_streaming_tail(
                     tail,
