@@ -807,7 +807,8 @@ impl Executor {
                     // body-parse `command substitution:` diagnostic GNU's
                     // parse_and_execute child reports (subst.c:7413).
                     let saved_backtick_context = self.backtick_body_diagnostic.replace(true);
-                    self.comsub_site_mark
+                    self.comsub_site
+                        .mark
                         .set(Some(crate::executor::ComsubSiteMark {
                             ordinal: site_ordinal,
                             line_offset: site_prefix_newlines,
@@ -1848,7 +1849,8 @@ impl Executor {
                                 || matches!(source_ch, ';' | '&' | '|' | '(' | ')' | '<' | '>');
                         }
                     }
-                    self.comsub_site_mark
+                    self.comsub_site
+                        .mark
                         .set(Some(crate::executor::ComsubSiteMark {
                             ordinal: site_ordinal,
                             line_offset: site_prefix_newlines,

@@ -1511,7 +1511,8 @@ impl Executor {
         // occurrence ordinal 0 at offset 0 of the site frame (outside
         // command-word expansion no frame is stamped and the mark
         // never resolves).
-        self.comsub_site_mark
+        self.comsub_site
+            .mark
             .set(Some(crate::executor::ComsubSiteMark {
                 ordinal: 0,
                 line_offset: 0,
@@ -1543,7 +1544,8 @@ impl Executor {
         let saved_backtick_context = self.backtick_body_diagnostic.replace(true);
         // rubash#4190: whole-word substitution — ordinal 0, offset 0
         // (see the typed twin above).
-        self.comsub_site_mark
+        self.comsub_site
+            .mark
             .set(Some(crate::executor::ComsubSiteMark {
                 ordinal: 0,
                 line_offset: 0,

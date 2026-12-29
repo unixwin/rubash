@@ -169,10 +169,8 @@ impl Executor {
         else {
             return expand(self);
         };
-        let saved_frame = self.comsub_site_frame.replace(Some(frame));
-        let expanded = expand(self);
-        self.comsub_site_frame.set(saved_frame);
-        expanded
+        let scope = crate::executor::comsub_site::FrameScope::enter(self, frame);
+        expand(scope.executor)
     }
 
     /// Expand a redirect target during preparatory scans (before
@@ -215,10 +213,8 @@ impl Executor {
         let Some(frame) = self.comsub_site_frame_for_redirect(redirect) else {
             return self.expand_redirect_target_inner(redirect);
         };
-        let saved_frame = self.comsub_site_frame.replace(Some(frame));
-        let expanded = self.expand_redirect_target_inner(redirect);
-        self.comsub_site_frame.set(saved_frame);
-        expanded
+        let scope = crate::executor::comsub_site::FrameScope::enter(self, frame);
+        scope.executor.expand_redirect_target_inner(redirect)
     }
 
     fn expand_redirect_target_inner(&self, redirect: &crate::parser::Redirect) -> String {

@@ -3058,7 +3058,8 @@ impl Executor {
                     .context
                     .unwrap_or(SubstitutionQuoteContext::Unquoted);
                 let source = fragment.text.strip_prefix("$(")?.strip_suffix(')')?;
-                self.comsub_site_mark
+                self.comsub_site
+                    .mark
                     .set(Some(crate::executor::ComsubSiteMark {
                         ordinal: fragment_comsub_ordinal,
                         line_offset: fragment_prefix_newlines,
@@ -3173,15 +3174,17 @@ impl Executor {
             None
         };
         let saved_memo = self.pipeline_stage_word_memo.take();
-        let saved_frame = self
-            .comsub_site_frame
-            .replace(Some(crate::executor::ComsubSiteFrame {
-                generation: self.preopened_generation.get(),
-                slot: crate::executor::ComsubElementSlot::CommandWord(index as u32),
-                line: frame_line,
-            }));
-        let expanded = self.expand_command_word_inner(cmd, index, word, raw, expand_braces);
-        self.comsub_site_frame.set(saved_frame);
+        let frame = crate::executor::ComsubSiteFrame {
+            generation: self.preopened_generation.get(),
+            slot: crate::executor::ComsubElementSlot::CommandWord(index as u32),
+            line: frame_line,
+        };
+        let expanded = {
+            let scope = super::comsub_site::FrameScope::enter(&mut *self, frame);
+            scope
+                .executor
+                .expand_command_word_inner(cmd, index, word, raw, expand_braces)
+        };
         if let (Some(mut map), Some(memo_key)) = (saved_memo, memo_key) {
             map.insert(memo_key, expanded.clone());
             self.pipeline_stage_word_memo.replace(Some(map));
@@ -3518,7 +3521,8 @@ impl Executor {
         }) {
             // rubash#4190: the word is exactly this one substitution —
             // occurrence ordinal 0 at offset 0 of the word's site frame.
-            self.comsub_site_mark
+            self.comsub_site
+                .mark
                 .set(Some(crate::executor::ComsubSiteMark {
                     ordinal: 0,
                     line_offset: 0,

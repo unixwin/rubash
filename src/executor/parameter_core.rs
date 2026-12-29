@@ -623,7 +623,8 @@ impl Executor {
                 // — occurrence ordinal 0 at offset 0 of the site frame
                 // (no frame is stamped outside command-word expansion,
                 // where the mark simply never resolves).
-                self.comsub_site_mark
+                self.comsub_site
+                    .mark
                     .set(Some(crate::executor::ComsubSiteMark {
                         ordinal: 0,
                         line_offset: 0,

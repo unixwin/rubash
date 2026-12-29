@@ -1290,7 +1290,8 @@ impl Executor {
                         .replace(crate::executor::markers::DATA_DOLLAR, "$")
                         .replace(crate::executor::markers::PROTECTED_BACKSLASH, "\\");
                     let saved_backtick_context = self.backtick_body_diagnostic.replace(true);
-                    self.comsub_site_mark
+                    self.comsub_site
+                        .mark
                         .set(Some(crate::executor::ComsubSiteMark {
                             ordinal: site_ordinal,
                             line_offset: site_prefix_newlines,
@@ -1871,7 +1872,8 @@ impl Executor {
                                 // read-time failure of the enclosing command.
                                 let saved_arith_fallback =
                                     self.arith_fallback_comsub_body.replace(true);
-                                self.comsub_site_mark
+                                self.comsub_site
+                                    .mark
                                     .set(Some(crate::executor::ComsubSiteMark {
                                         ordinal: site_ordinal,
                                         line_offset: site_prefix_newlines,
@@ -2032,7 +2034,8 @@ impl Executor {
                         self.shell_state.arithmetic_expansion_error.set(true);
                         continue;
                     }
-                    self.comsub_site_mark
+                    self.comsub_site
+                        .mark
                         .set(Some(crate::executor::ComsubSiteMark {
                             ordinal: site_ordinal,
                             line_offset: site_prefix_newlines,

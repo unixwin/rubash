@@ -27,8 +27,8 @@ impl Executor {
     /// memo (which skips the readback re-plan), so a taken mark never
     /// strands a later plan of the same occurrence.
     fn take_comsub_site(&self) -> Option<crate::executor::ComsubSite> {
-        let mark = self.comsub_site_mark.take()?;
-        let frame = self.comsub_site_frame.get()?;
+        let mark = self.comsub_site.mark.take()?;
+        let frame = self.comsub_site.frame.get()?;
         if frame.generation != self.preopened_generation.get() {
             return None;
         }

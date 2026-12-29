@@ -54,6 +54,7 @@ mod command_substitution_values;
 mod command_words;
 #[allow(dead_code)] // Refs #4206: clean after #4224 merges
 mod compound_exec;
+mod comsub_site;
 pub(crate) use compound_exec::test_rubash_binary_from_current_exe;
 pub(crate) use compound_exec::test_rubash_binary_from_env;
 mod copy_source;
@@ -721,7 +722,7 @@ pub(in crate::executor) enum ComsubElementSlot {
 
 /// rubash#4190: the driver half of a comsub occurrence's identity —
 /// stamped by an element's expansion driver around that element's
-/// expansion (see the `comsub_site_frame` field). `generation` binds
+/// expansion (see the `comsub_site.frame` field). `generation` binds
 /// the stamp to one command dispatch: a frame inherited by a cloned
 /// child executor (whose dispatches run under later generations) is
 /// stale by construction and ignored.
@@ -736,7 +737,7 @@ pub(in crate::executor) struct ComsubSiteFrame {
 
 /// rubash#4190: the dispatch-site half of a comsub occurrence's
 /// identity — set immediately before a funnel call (see the
-/// `comsub_site_mark` field).
+/// `comsub_site.mark` field).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::executor) struct ComsubSiteMark {
     /// The substitution's enumeration ordinal within its element's
@@ -2192,8 +2193,7 @@ pub struct Executor {
     /// `heredoc_comsub_plan` resolves frame+mark into a `ComsubSite`
     /// only when the frame's generation is the current dispatch's;
     /// anything unstamped keeps the legacy seed and dedup.
-    comsub_site_frame: Cell<Option<ComsubSiteFrame>>,
-    comsub_site_mark: Cell<Option<ComsubSiteMark>>,
+    comsub_site: comsub_site::ComsubSiteState,
     /// rubash#4190: identities that have already emitted the
     /// delimited-by-end-of-file warning in the current dispatch
     /// generation, keyed (slot, ordinal) — the per-occurrence
