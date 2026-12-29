@@ -382,6 +382,43 @@ pub(crate) fn compgen_globpat_expand_word<S: BuildHasher>(
     pathname_expand_word_gated(word, env_vars, cwd, true, open_fds)
 }
 
+// pathexp.c:212 quote_string_for_globbing, lines 364-390: a raw
+// backslash before CTLESC quotes the backslash generated for the next
+// glob character. Our matcher understands either quote byte on its own,
+// but treating the second byte as literal CTLESC would match a control
+// character instead of a backslash. Do this *after* the shell pattern
+// check and skip paired quotes so an already quoted backslash stays data.
+fn filename_quotes(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains(CTLESC) || !word.contains('\\') {
+        return std::borrow::Cow::Borrowed(word);
+    }
+    let mut chars = word.chars().peekable();
+    let mut out = String::with_capacity(word.len());
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c != '\\' && c != CTLESC {
+            continue;
+        }
+        let Some(next) = chars.next() else { break };
+        if c != '\\' || next != CTLESC {
+            out.push(next);
+            continue;
+        }
+        // glob_char_p and glob_quote_char (pathexp.c:164-196).
+        let mut rest = chars.clone();
+        match rest.next() {
+            Some('+' | '@') if rest.next() == Some('(') => out.push('\\'),
+            Some(
+                '(' | '|' | ')' | '!' | '^' | '-' | '.' | ':' | '=' | '*' | '[' | ']' | '?' | '\\'
+                | '%' | '#',
+            ) => out.push('\\'),
+            Some(_) => out.push(chars.next().unwrap()),
+            None => out.push(CTLESC),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 fn pathname_expand_word_gated<S: BuildHasher>(
     word: &str,
     env_vars: &std::collections::HashMap<String, String, S>,
@@ -455,6 +492,9 @@ fn pathname_expand_word_gated<S: BuildHasher>(
     if !for_compgen && !unquoted_glob_pattern_p(word, extglob) {
         return PathnameExpansion::NoMatch;
     }
+
+    let quoted = filename_quotes(word);
+    let word = quoted.as_ref();
 
     // GNU glob (glob.c glob_filename / pathexp.c): globstar recursion is
     // a property of a WHOLE path segment — a `**` that is only part of a

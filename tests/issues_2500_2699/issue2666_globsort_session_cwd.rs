@@ -76,3 +76,35 @@ echo m*
         "GLOBSORT orders without cd (stdout: {stdout:?})"
     );
 }
+
+// glob8.sub needs a filesystem where backslash is a filename character.
+#[cfg(unix)]
+#[test]
+fn issue2666_backslash_before_quoted_glob_operator() {
+    let dir = tempdir("quote");
+    for name in [r"a*b", r"a\*b", r"a\xb", r"a\xyb"] {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    let stdout = run_script(
+        &dir,
+        "s.sh",
+        r#"
+LC_ALL=C
+var='a\'
+printf '<%s>\n' $var\*b*
+printf '<%s>\n' $var\?b*
+printf '<%s>\n' $var\*z*
+"#,
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(
+        stdout,
+        r"<a\*b>
+<a\xb>
+<a\xyb>
+<a\*b>
+<a\xb>
+<a\*z*>
+"
+    );
+}
