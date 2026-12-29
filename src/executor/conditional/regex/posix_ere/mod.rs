@@ -554,6 +554,28 @@ pub(in super::super) fn regexp_error_reason(pattern: &str) -> &'static str {
     "Invalid regular expression"
 }
 
+/// Quoted text as GNU `set -x` shows it in a `[[ == ]]` pattern:
+/// pathexp.c:212 quote_string_for_globbing backslashes only what
+/// pathexp.c:193 glob_quote_char accepts. `+` and `@` count only before an
+/// unquoted `(` (`followed_by_paren`, for the last character); a quoted
+/// `(` is preceded by its CTLESC there.
+pub(in super::super) fn append_traced_quoted_text(
+    output: &mut String,
+    text: &str,
+    followed_by_paren: bool,
+) {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let special = matches!(ch, '!' | '^' | '-' | '.' | ':' | '=' | '*' | '?')
+            || matches!(ch, '[' | ']' | '\\' | '%' | '#' | '(' | '|' | ')')
+            || (matches!(ch, '+' | '@') && followed_by_paren && chars.peek().is_none());
+        if special {
+            output.push('\\');
+        }
+        output.push(ch);
+    }
+}
+
 pub(in super::super) fn append_literal_glob_text(output: &mut String, text: &str) {
     for ch in text.chars() {
         // GNU pathexp.c:212 quote_string_for_globbing backslash-escapes
