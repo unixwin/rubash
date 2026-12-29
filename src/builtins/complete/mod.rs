@@ -880,9 +880,19 @@ pub(crate) fn apply_completion_actions_with_settings(
                 env_vars, underlay,
             ))),
             "helptopic" => candidates.extend(plain(
+                // GNU pcomplete.c:500 it_init_helptopics enumerates
+                // shell_builtins, including reserved-word documentation.
+                // Local help for emulated externals (#3951) is separate.
                 crate::builtins::help::help_topic_names()
-                    .iter()
-                    .map(|s| s.to_string())
+                    .into_iter()
+                    .filter(|name| {
+                        use crate::executor::command_registry::{registry_row, ClaimClass};
+                        !matches!(
+                            registry_row(name).map(|row| row.class),
+                            Some(ClaimClass::EmulatedExternal)
+                        )
+                    })
+                    .map(str::to_owned)
                     .collect(),
             )),
             "hostname" => candidates.extend(plain(hostname_completion_candidates(env_vars))),

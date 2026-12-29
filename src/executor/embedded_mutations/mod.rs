@@ -167,7 +167,10 @@ impl Executor {
         )
     }
 
-    /// Prompt-render walk (expand_prompt_string_mut): the input is
+    /// Expand raw input whose escapes are still syntax (GNU subst.c:11614
+    /// expand_word_internal). Both eval operand paths pass source slices
+    /// here, so an escaped dollar must survive until eval reparses it.
+    /// In the prompt-render walk (expand_prompt_string_mut), the input is
     /// decode_prompt_string's output — synthetic text whose backslash
     /// pairs are the decoder's own quoting (a non-root `\$` is emitted
     /// backslash-quoted so this pass keeps the dollar literal,
@@ -175,7 +178,7 @@ impl Executor {
     /// cooked-word gate therefore stays off for this entry: a raw `\`
     /// here is escape syntax the general `\` arm must resolve, exactly
     /// like the operator-half entry below.
-    pub(in crate::executor) fn expand_embedded_parameters_mut_prompt(
+    pub(in crate::executor) fn expand_raw_embedded_parameters_mut(
         &mut self,
         word: &str,
         context: SubstitutionQuoteContext,
